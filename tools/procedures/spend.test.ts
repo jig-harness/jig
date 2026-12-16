@@ -1,0 +1,523 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  expectSpawnExited,
+  expectSpawnKilled,
+} from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { ok } from "../../plugin/shared/outcome.ts";
+import {
+  ledgerReport,
+  withLedgerPath,
+} from "../../plugin/shared/outbound/ledger.ts";
+import {
+  daySpend,
+  launchPass,
+} from "../../plugin/shared/outbound/provider-budget.ts";
+import { capDay } from "../../plugin/shared/outbound/provider-money.ts";
+import { currentMs } from "../../plugin/shared/time.ts";
+import { CEILINGS } from "./contract.ts";
+import { currentAuthority, type Authority } from "./grants.ts";
+import {
+  type Attempts,
+  type AttemptState,
+  beginCheck,
+  chargeFor,
+  type CaseKey,
+  findAttempt,
+  markSending,
+  openAttempts,
+  procedureMicros,
+  reconcile,
+  recordOutcome,
+  recover,
+  releaseAttempt,
+  reserveJudge,
+  settleJudge,
+  worstCharge,
+} from "./spend.ts";
+import { INSTANCE, REPOSITORY, type TestHost, testHost } from "./test-host.ts";
+
+const MANIFEST = "a".repeat(64);
+const WORST = 100_000;
+
+let host: TestHost;
+let store: Attempts;
+let authority: Authority;
+
+beforeEach(() => {
+  host = testHost();
+  const opened = openAttempts(host.store);
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  store = opened.value;
+  const read = currentAuthority(host.request, host.sources);
+  if (!read.ok) throw new Error(read.failure.reason);
+  authority = read.value;
+});
+afterEach(() => host.cleanup());
+
+/** Run `body` on this test's own ledger, never the machine's. */
+const here = <T>(body: () => T): T => withLedgerPath(host.ledger, body);
+
+const key = (name = "T"): CaseKey => ({
+  study: "pilot",
+  instance: INSTANCE,
+  case: name,
+});
+
+const reserve = (
+  name = "T",
+  over: { worst?: number; limits?: Partial<Authority["limits"]> } = {},
+) =>
+  here(() =>
+    reserveJudge(store, key(name), MANIFEST, {
+      repository: REPOSITORY,
+      route: authority.route,
+      limits: { ...authority.limits, ...over.limits },
+      worstMicros: over.worst ?? WORST,
+    }),
+  );
+
+function reserved(
+  name = "T",
+  over: Parameters<typeof reserve>[1] = {},
+): string {
+  const launch = reserve(name, over);
+  if (!launch.ok) throw new Error(launch.failure.reason);
+  return launch.value;
+}
+
+const code = (outcome: ReturnType<typeof reserve>): string =>
+  outcome.ok ? "admitted" : outcome.failure.code;
+
+const judged = (name = "T") => findAttempt(store, key(name), "judge");
+
+/** What the shared budget counts against the account's day. */
+const shared = () =>
+  daySpend(
+    authority.route.identity,
+    capDay(currentMs(), authority.route.cap.zone),
+    host.ledger,
+  );
+
+/** The micro-dollar rows the cost ledger holds. */
+const ledgerRows = () =>
+  ledgerReport({ path: host.ledger }).rows.filter(
+    (row) => row.unit === "micro-dollars",
+  );
+
+describe("the worst a request can cost", () => {
+  const route = () => authority.route;
+
+  test("takes a token for every byte sent and all that may be generated, each side rounded up", () => {
+    const worst = worstCharge(1_001, route(), {
+      ...CEILINGS,
+      outputTokens: 7,
+    });
+    expect(worst).toEqual({ ok: true, value: 1_001 * 4 + 7 * 20 });
+    const fine = { ...route(), price: { input: 1, output: 1_000_001 } };
+    expect(worstCharge(1, fine, { ...CEILINGS, outputTokens: 1 })).toEqual({
+      ok: true,
+      value: 1 + 2,
+    });
+  });
+
+  test("is refused over the input limit, over the account's cap of one launch, and where it cannot be counted", () => {
+    const limits = { ...CEILINGS, inputTokens: 100 };
+    expect(worstCharge(100, route(), limits).ok).toBe(true);
+    expect(worstCharge(101, route(), limits)).toMatchObject({
+      failure: { code: "too-large" },
+    });
+    const capped = { ...route(), cap: { ...route().cap, perRun: 80_399 } };
+    expect(worstCharge(100, capped, limits)).toMatchObject({
+      failure: { code: "unaffordable" },
+    });
+    const endless = {
+      ...route(),
+      price: { input: Number.MAX_SAFE_INTEGER, output: 1 },
+    };
+    expect(worstCharge(100, endless, limits)).toMatchObject({
+      failure: { code: "unaffordable" },
+    });
+  });
+});
+
+describe("an attempt", () => {
+  test("is held in the procedure's total and in the shared budget before it may send", () => {
+    const launch = reserved();
+    expect(judged()).toMatchObject({
+      launch,
+      state: "reserved",
+      manifest: MANIFEST,
+      reservedMicros: WORST,
+      chargedMicros: null,
+    });
+    expect(procedureMicros(store, key())).toBe(WORST);
+    expect(shared()).toMatchObject({ runningMicros: WORST, spentMicros: 0 });
+  });
+
+  test("sends once, and only from its reservation", () => {
+    const launch = reserved();
+    expect(markSending(store, launch)).toBe(true);
+    expect(judged()?.state).toBe("sending");
+    expect(markSending(store, launch)).toBe(false);
+    expect(markSending(store, "another")).toBe(false);
+  });
+
+  test("is priced from reported usage, in the total, the shared budget and the ledger alike", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    const usage = { inputTokens: 1_000, outputTokens: 300 };
+    expect(here(() => settleJudge(store, launch, usage))).toBe(true);
+    expect(chargeFor(store, key())).toEqual({
+      state: "settled",
+      micros: 10_000,
+    });
+    expect(judged()).toMatchObject({
+      state: "settled",
+      chargedMicros: 10_000,
+      inputTokens: 1_000,
+      outputTokens: 300,
+    });
+    expect(procedureMicros(store, key())).toBe(10_000);
+    expect(shared()).toMatchObject({
+      runningMicros: 0,
+      spentMicros: 10_000,
+      retainedMicros: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { system: "model-provider:anthropic", requests: 1, cost: 10_000 },
+    ]);
+  });
+
+  test("with no reported usage keeps its whole reservation everywhere", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    expect(here(() => settleJudge(store, launch, null))).toBe(true);
+    expect(chargeFor(store, key())).toEqual({
+      state: "unresolved",
+      reservedMicros: WORST,
+    });
+    expect(judged()).toMatchObject({ state: "unknown", chargedMicros: null });
+    expect(procedureMicros(store, key())).toBe(WORST);
+    expect(shared()).toMatchObject({ runningMicros: 0, retainedMicros: WORST });
+    expect(ledgerRows()).toMatchObject([{ requests: 1, unknownCost: 1 }]);
+  });
+
+  test("that never left gives everything back, and may be made again", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    here(() => releaseAttempt(store, launch, "cancelled"));
+    expect(judged()).toBeNull();
+    expect(chargeFor(store, key())).toEqual({ state: "none" });
+    expect(procedureMicros(store, key())).toBe(0);
+    expect(shared()).toMatchObject({ runningMicros: 0, retainedMicros: 0 });
+    expect(ledgerRows()).toEqual([]);
+    expect(reserved()).not.toBe(launch);
+  });
+
+  test("keeps the frozen response with the digest it was stored under", () => {
+    const begun = beginCheck(store, key(), MANIFEST, authority.limits);
+    if (!begun.ok) throw new Error(begun.failure.reason);
+    const response = { text: "{}", digest: "d".repeat(64), redactions: 2 };
+    const frozen = ok(response);
+    expect(recordOutcome(store, begun.value, frozen)).toBe(frozen);
+    expect(findAttempt(store, key(), "check")).toMatchObject({
+      state: "settled",
+      reason: null,
+      response,
+    });
+    const launch = reserved();
+    markSending(store, launch);
+    here(() => settleJudge(store, launch, null));
+    expect(recordOutcome(store, launch, frozen)).toBe(frozen);
+    // The first result stands in either arm, and one that is not stored is not used.
+    for (const [arm, id] of [
+      ["check", begun.value],
+      ["judge", launch],
+    ] as const) {
+      expect(
+        recordOutcome(store, id, ok({ ...response, text: "[]" })),
+      ).toMatchObject({ failure: { code: "unaffordable" } });
+      expect(findAttempt(store, key(), arm)).toMatchObject({ response });
+    }
+  });
+});
+
+describe("what is refused before anything is sent", () => {
+  const settle: Record<
+    Exclude<AttemptState, "released">,
+    (id: string) => void
+  > = {
+    prepared: () => undefined,
+    reserved: () => undefined,
+    sending: (id) => void markSending(store, id),
+    settled: (id) => {
+      markSending(store, id);
+      here(() => settleJudge(store, id, { inputTokens: 1, outputTokens: 1 }));
+    },
+    unknown: (id) => {
+      markSending(store, id);
+      here(() => settleJudge(store, id, null));
+    },
+  };
+  test.each(["reserved", "sending", "settled", "unknown"] as const)(
+    "a second attempt while the first is %s",
+    (state) => {
+      settle[state](reserved());
+      expect(judged()?.state).toBe(state);
+      expect(code(reserve())).toBe("already-attempted");
+    },
+  );
+
+  test("a second live attempt, of either arm, until the first ends", () => {
+    const launch = reserved("T");
+    expect(code(reserve("U"))).toBe("busy");
+    expect(
+      beginCheck(store, key("U"), MANIFEST, authority.limits),
+    ).toMatchObject({ failure: { code: "busy" } });
+    expect(shared().runningMicros).toBe(WORST);
+    settle.settled(launch);
+    expect(code(reserve("U"))).toBe("admitted");
+  });
+
+  test("a total over the procedure's ceiling, counting settled, open and unresolved attempts", () => {
+    const limits = { procedureMicros: 2 * WORST + 24, concurrent: 2 };
+    settle.settled(reserved("A", { limits }));
+    settle.unknown(reserved("B", { limits }));
+    reserved("C", { limits });
+    expect(procedureMicros(store, key())).toBe(24 + 2 * WORST);
+    expect(code(reserve("D", { limits, worst: 1 }))).toBe("unaffordable");
+    expect(judged("D")).toBeNull();
+    expect(
+      code(
+        reserve("D", {
+          limits: { ...limits, procedureMicros: limits.procedureMicros + 1 },
+          worst: 1,
+        }),
+      ),
+    ).toBe("admitted");
+  });
+
+  test("a worst case over what is left of the account's day", () => {
+    const cap = authority.route.cap.daily;
+    settle.unknown(reserved("A", { worst: cap - WORST }));
+    expect(code(reserve("B", { worst: WORST + 1 }))).toBe("unaffordable");
+    expect(judged("B")).toBeNull();
+    expect(shared().runningMicros).toBe(0);
+    expect(code(reserve("B"))).toBe("admitted");
+  });
+
+  test("anything, when the shared budget cannot be written", () => {
+    mkdirSync(host.ledger);
+    expect(code(reserve())).toBe("unaffordable");
+    expect(judged()).toBeNull();
+  });
+
+  test("a store inside a Git working tree", () => {
+    const tree = join(host.dir, "checkout");
+    mkdirSync(join(tree, ".git"), { recursive: true });
+    const path = join(tree, "procedures", "attempts.sqlite");
+    expect(openAttempts(path)).toMatchObject({
+      failure: { code: "unrecorded" },
+    });
+    expect(existsSync(path)).toBe(false);
+  });
+});
+
+/** A child that runs `body` on this test's store and ledger, with every function of the module in scope. */
+function child(body: string, args: Record<string, unknown> = {}) {
+  const script = `
+    import * as spend from ${JSON.stringify(join(import.meta.dir, "spend.ts"))};
+    import { withLedgerPath } from ${JSON.stringify(
+      join(import.meta.dir, "../../plugin/shared/outbound/ledger.ts"),
+    )};
+    const input = JSON.parse(process.argv.at(-1));
+    const opened = spend.openAttempts(input.store);
+    if (!opened.ok) throw opened.failure.reason;
+    const store = opened.value;
+    const charge = { repository: input.repository, route: input.route, limits: input.limits, worstMicros: input.worst };
+    await withLedgerPath(input.ledger, async () => { ${body} });
+  `;
+  const input = JSON.stringify({
+    store: host.store,
+    ledger: host.ledger,
+    key: key(),
+    manifest: MANIFEST,
+    repository: REPOSITORY,
+    route: authority.route,
+    limits: authority.limits,
+    worst: WORST,
+    ...args,
+  });
+  return Bun.spawn([process.execPath, "-e", script, "--", input], {
+    env: { ...process.env, JIG_HOME: host.dir },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+}
+
+describe("processes racing for one place", () => {
+  /** Start `keys.length` children that all wait for one file, let them go at once, and read what each was answered. */
+  async function race(cases: string[]): Promise<string[]> {
+    const gate = join(host.dir, "go");
+    const ready = cases.map((_, i) => join(host.dir, `ready-${i}`));
+    const children = cases.map((name, i) =>
+      child(
+        `
+        await Bun.write(input.ready, "");
+        const until = performance.now() + 20_000;
+        while (!(await Bun.file(input.gate).exists()) && performance.now() < until) await Bun.sleep(1);
+        const got = spend.reserveJudge(store, input.key, input.manifest, charge);
+        console.log(got.ok ? "admitted" : got.failure.code);
+        // Alive until the others have asked: a dead owner would be another case.
+        while (!(await Bun.file(input.done).exists()) && performance.now() < until) await Bun.sleep(1);
+        `,
+        { key: key(name), gate, ready: ready[i], done: join(host.dir, "done") },
+      ),
+    );
+    const until = performance.now() + 20_000;
+    while (
+      !ready.every((path) => existsSync(path)) &&
+      performance.now() < until
+    )
+      await Bun.sleep(2);
+    writeFileSync(gate, "");
+    const answers = await Promise.all(
+      children.map(async ({ stdout }) => {
+        const { value } = await stdout.getReader().read();
+        return new TextDecoder().decode(value).trim();
+      }),
+    );
+    writeFileSync(join(host.dir, "done"), "");
+    for (const one of children) await expectSpawnExited(one, 0);
+    return answers.sort();
+  }
+
+  test("the same attempt is admitted once", async () => {
+    expect(await race(["T", "T", "T"])).toEqual([
+      "admitted",
+      "already-attempted",
+      "already-attempted",
+    ]);
+    expect(shared().runningMicros).toBe(WORST);
+  }, 60_000);
+
+  test("two cases never run at once", async () => {
+    expect(await race(["T", "U"])).toEqual(["admitted", "busy"]);
+    expect(shared().runningMicros).toBe(WORST);
+  }, 60_000);
+});
+
+describe("a run that ends without settling", () => {
+  /** Run `body` in a child that is killed where it ends. */
+  async function killedAfter(body: string): Promise<void> {
+    const proc = child(`${body}; process.kill(process.pid, "SIGKILL");`);
+    const stderr = await new Response(proc.stderr).text();
+    await proc.exited;
+    expectSpawnKilled({
+      exitCode: proc.signalCode === null ? proc.exitCode : null,
+      stdout: null,
+      stderr,
+    });
+  }
+
+  const RESERVE =
+    "const launch = spend.reserveJudge(store, input.key, input.manifest, charge).value";
+  const again = () => here(() => recover(store));
+
+  test("before its reservation was recorded: both budgets get it back", async () => {
+    await killedAfter(RESERVE);
+    // The state a process leaves that dies between the shared reservation and its own record of it.
+    store.db.run("UPDATE attempt SET state = 'prepared'");
+    expect(shared().runningMicros).toBe(WORST);
+    expect(again()).toBe(1);
+    expect(judged()).toBeNull();
+    expect(shared()).toMatchObject({ runningMicros: 0, retainedMicros: 0 });
+    expect(again()).toBe(0);
+  }, 30_000);
+
+  test("with a reservation and nothing sent: both budgets get it back, and the place is free", async () => {
+    await killedAfter(RESERVE);
+    expect(code(reserve("U"))).toBe("busy");
+    expect(again()).toBe(1);
+    expect(judged()).toBeNull();
+    expect(shared()).toMatchObject({ runningMicros: 0, retainedMicros: 0 });
+    expect(again()).toBe(0);
+    expect(code(reserve())).toBe("admitted");
+  }, 30_000);
+
+  test("while sending: the whole reservation stays unresolved and nothing is sent again", async () => {
+    await killedAfter(`${RESERVE}; spend.markSending(store, launch)`);
+    expect(again()).toBe(1);
+    expect(judged()).toMatchObject({
+      state: "unknown",
+      reason: "interrupted",
+      reservedMicros: WORST,
+      chargedMicros: null,
+    });
+    expect(procedureMicros(store, key())).toBe(WORST);
+    expect(shared()).toMatchObject({ runningMicros: 0, retainedMicros: WORST });
+    expect(ledgerRows()).toMatchObject([{ requests: 1, unknownCost: 1 }]);
+    expect(again()).toBe(0);
+    expect(ledgerRows()).toMatchObject([{ requests: 1, unknownCost: 1 }]);
+    expect(code(reserve())).toBe("already-attempted");
+    expect(code(reserve("U"))).toBe("admitted");
+  }, 30_000);
+
+  test("during a check: that was the first attempt", async () => {
+    await killedAfter(
+      "spend.beginCheck(store, input.key, input.manifest, input.limits)",
+    );
+    expect(again()).toBe(1);
+    expect(findAttempt(store, key(), "check")).toMatchObject({
+      state: "unknown",
+      reason: "interrupted",
+      response: null,
+    });
+    expect(beginCheck(store, key(), MANIFEST, authority.limits)).toMatchObject({
+      failure: { code: "already-attempted" },
+    });
+  }, 30_000);
+
+  test("after settling its own record alone: the shared budget is closed at that charge", async () => {
+    await killedAfter(`${RESERVE}; spend.markSending(store, launch)`);
+    store.db.run(
+      "UPDATE attempt SET state = 'settled', charged = 24, input_tokens = 1, output_tokens = 1, ended_at = started_at",
+    );
+    expect(shared().runningMicros).toBe(WORST);
+    expect(again()).toBe(0);
+    expect(shared()).toMatchObject({ runningMicros: 0, spentMicros: 24 });
+    expect(judged()).toMatchObject({ state: "settled", chargedMicros: 24 });
+  }, 30_000);
+
+  test("a live owner's attempt is left alone", () => {
+    const launch = reserved();
+    expect(again()).toBe(0);
+    expect(judged()).toMatchObject({ launch, state: "reserved" });
+    expect(shared().runningMicros).toBe(WORST);
+  });
+});
+
+describe("usage the provider reports later", () => {
+  test("replaces an unresolved charge, and nothing else", () => {
+    const launch = reserved();
+    expect(reconcile(store, launch, { inputTokens: 1, outputTokens: 1 })).toBe(
+      false,
+    );
+    markSending(store, launch);
+    here(() => settleJudge(store, launch, null));
+    expect(
+      reconcile(store, launch, { inputTokens: 1_000, outputTokens: -1 }),
+    ).toBe(false);
+    expect(
+      reconcile(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+    ).toBe(true);
+    expect(judged()).toMatchObject({ state: "settled", chargedMicros: 10_000 });
+    expect(procedureMicros(store, key())).toBe(10_000);
+    expect(reconcile(store, launch, { inputTokens: 1, outputTokens: 1 })).toBe(
+      false,
+    );
+    expect(launchPass(launch, host.ledger)?.source).toBe("unknown");
+  });
+});

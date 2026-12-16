@@ -10,10 +10,10 @@ The [Procedures](../design/procedures.md#review) and
 [Exchange](../design/exchange.md#review) records agree. On 2026-12-15 the
 independent Codex reviewer `fresh_critique` reviewed both designs and their
 build order at `eba985beb69b3a04bbbad188ae3ca3d2f60df064`. That review covers
-the designs at that commit. Both were edited before they merged, including
-the build rows for isolation and Exchange evaluation contributions. Those
-edits need an independent review, or a recorded disposition, before the
-work they touch is cleared. After this protocol,
+the designs at that commit. Both were edited before they merged. The edits that
+concern isolation have an independent review of their own. The build row for
+Exchange evaluation contributions needs one, or a recorded disposition,
+before the work it touches is cleared. After this protocol,
 resolution with offline preview, isolation and local storage can proceed
 independently. The checks need resolution and isolation. The study needs
 all of them. Directory experiments remain separate.

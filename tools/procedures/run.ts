@@ -1,0 +1,628 @@
+/**
+ * One replay of a procedure over frozen cases, in two steps
+ * ([pilot protocol](../../docs/procedure-pilot.md)).
+ *
+ * `prepareRun` starts nothing and sends nothing. It holds every input to its
+ * recorded digest, says which cases cannot be judged and why, and says what
+ * the run can cost at most. The run it returns carries a digest of everything
+ * that decides it, the route and its price included.
+ *
+ * `runPrepared` takes the cases in the given order, one at a time, the check
+ * before the judge:
+ *
+ * - **The host decides at every step.** Its grants are read again before each
+ *   check and twice before each request. A withdrawn grant, a route that
+ *   changed, a check that cannot be confined and a worst case that does not
+ *   fit each end the run. So do its deadline and its caller's signal, which
+ *   also stop what is in flight. A case not begun by then is reported with
+ *   that reason.
+ * - **The check's report stands.** It is stored before the judge is asked,
+ *   and nothing that becomes of the judge changes it.
+ * - **Only a first attempt counts.** A resumed run reads what an earlier one
+ *   stored. It repeats no check and asks no judge twice.
+ * - **An incomplete case is neither checked nor sent.**
+ *
+ * A reason in a report was cleared of what the run's policy names.
+ */
+import {
+  type Failure,
+  failed,
+  ok,
+  type Outcome,
+} from "../../plugin/shared/outcome.ts";
+import { canonicalJson, digestOf, sha256 } from "./canonical.ts";
+import type {
+  CaseManifest,
+  CaseSnapshot,
+  CheckRunner,
+  IncompleteReason,
+  RunnerCode,
+  StagedFile,
+} from "./contract.ts";
+import {
+  ACCESS,
+  type Access,
+  type Authority,
+  type AuthorityRequest,
+  currentAuthority,
+  type GrantSources,
+  type Limits,
+  preparedAuthority,
+} from "./grants.ts";
+import { beginReason, runJudge } from "./judge.ts";
+import {
+  bodyRefusal,
+  judgeBody,
+  type JudgeRequest,
+  type Refusal,
+} from "./prompt.ts";
+import {
+  type FrozenCheck,
+  type FrozenJudge,
+  parseCheckResponse,
+  parseJudgeResponse,
+  sanitizeDiagnostic,
+} from "./responses.ts";
+import { INPUTS } from "./sandbox.ts";
+import { policyDigest, type SanitizePolicy } from "./sanitize.ts";
+import {
+  type Attempt,
+  type Attempts,
+  beginCheck,
+  type Charge,
+  chargeFor,
+  findAttempt,
+  type FrozenResponse,
+  INTERRUPTED,
+  recordOutcome,
+  recover,
+  worstCharge,
+} from "./spend.ts";
+
+/** The procedure as it was resolved for one repository. */
+export interface ProcedureInstance {
+  id: string;
+  /** The canonical repository identity (`owner/name`). */
+  repository: string;
+  /** Everything it asks the host for. */
+  access: readonly Access[];
+  /** The check's program first, then every file it imports. */
+  program: readonly [StagedFile, ...StagedFile[]];
+  /** What the judge is told, beside the response format. */
+  instructions: StagedFile;
+  /** The check's typed settings, handed to it as data. */
+  parameters: Readonly<Record<string, unknown>>;
+  /** Limits of its own, which may only lower the host's. */
+  limits: Partial<Limits>;
+}
+
+export interface RunInput {
+  study: string;
+  instance: ProcedureInstance;
+  /** In the order they are to run. */
+  cases: readonly CaseSnapshot[];
+  /** Where the host's grants are read, now and again at every launch and send. */
+  grants: GrantSources;
+  /** The identity of the runner whose confinement was verified. */
+  runner: string;
+  /** The policy the cases' evidence was cleared under. */
+  policy: SanitizePolicy;
+  /** The most time the whole run may take. */
+  runMs: number;
+}
+
+export interface PreparedCase {
+  snapshot: CaseSnapshot;
+  /** The most its judge can cost, in micro-dollars; 0 when none is asked. */
+  worstMicros: number;
+  /** Why it is neither checked nor sent; `null` when it is both. */
+  incomplete: Failure<IncompleteReason> | null;
+}
+
+export interface PreparedRun {
+  /** SHA-256 over everything that decides the run. */
+  digest: string;
+  /** For the run alone: its policy names the sensitive values, so no report may hold it. */
+  input: RunInput;
+  /** The digest of the route, its price and the limits this run may use. */
+  binding: string;
+  limits: Limits;
+  cases: readonly PreparedCase[];
+  /** The most the whole run can cost, in micro-dollars. */
+  maximumMicros: number;
+}
+
+/** What a run works with beside what was prepared. */
+export interface RunDeps {
+  attempts: Attempts;
+  runner: CheckRunner;
+  /** Ends the run early. */
+  signal?: AbortSignal;
+}
+
+export interface CaseResult {
+  case: string;
+  /** The digest of the case's manifest. */
+  manifest: string;
+  check: Outcome<FrozenCheck, IncompleteReason>;
+  judge: Outcome<FrozenJudge, IncompleteReason>;
+  /** Why the case lacks one of the two reports; `null` when it has both. */
+  reason: IncompleteReason | null;
+  /** What its judge has cost, in this run or an earlier one. */
+  charge: Charge;
+  /** How long this run worked on it. */
+  elapsedMs: number;
+}
+
+export interface RunReport {
+  /** The digest of the prepared run. */
+  digest: string;
+  cases: CaseResult[];
+}
+
+/** The longest delay a timer keeps; it fires at once for a longer one. */
+const LONGEST_MS = 2 ** 31 - 1;
+
+/** Why the run's time or its files are not what a run can be held to; `null` when they are. */
+function inputProblem({ instance, runMs }: RunInput): string | null {
+  if (!Number.isSafeInteger(runMs) || runMs < 1 || runMs > LONGEST_MS)
+    return `the run's time must be a whole number of milliseconds up to ${LONGEST_MS}`;
+  const changed = [...instance.program, instance.instructions].find(
+    (file) => sha256(file.bytes) !== file.sha256,
+  );
+  return changed === undefined
+    ? null
+    : `${changed.path} does not match its recorded digest`;
+}
+
+/** Why the cases are not this run's, each once and as it was frozen; `null` when they are. */
+function casesProblem(
+  { study, instance, cases }: RunInput,
+  sanitizer: string,
+): string | null {
+  const own = { study, instance: instance.id, sanitizer };
+  const expected = { ...own, repository: instance.repository };
+  const seen = new Set<string>();
+  for (const { manifest, digest } of cases) {
+    const name = manifest.case;
+    if (seen.has(name)) return `the case ${name} is given twice`;
+    seen.add(name);
+    if (digestOf(manifest) !== digest)
+      return `the manifest of ${name} does not match its digest`;
+    for (const [field, value] of Object.entries(expected))
+      if (manifest[field as keyof typeof expected] !== value)
+        return `the case ${name} was frozen for another ${field}`;
+  }
+  return seen.size === 0 ? "there is no case to run" : null;
+}
+
+/** Why the case lacks evidence the procedure requires; `null` when all of it is whole. */
+function gapIn({ status, evidence, missing }: CaseManifest): Refusal | null {
+  const gaps = evidence.filter(({ coverage }) => coverage !== "complete");
+  if (status === "complete" && gaps.length === 0) return null;
+  const partial =
+    gaps.length > 0 && gaps.every(({ coverage }) => coverage === "partial");
+  const names = new Set([...missing, ...gaps.map(({ id }) => id)]);
+  return failed(
+    partial ? "partial-evidence" : "missing-evidence",
+    `the case has no whole evidence from ${[...names].join(", ")}`,
+  );
+}
+
+/** The least a check can report: no judge request about the case is smaller. */
+function leastReport(name: string): JudgeRequest["check"] {
+  const text = canonicalJson({
+    version: 1,
+    case: name,
+    status: "complete",
+    findings: [],
+  });
+  return { text, digest: sha256(text) };
+}
+
+/** Why no judge could be asked about the case, whatever its check reports; `null` when one could. */
+function requestRefusal(
+  snapshot: CaseSnapshot,
+  { instance, policy }: RunInput,
+  { route, limits }: Authority,
+): Refusal | null {
+  const request: JudgeRequest = {
+    route,
+    outputTokens: limits.outputTokens,
+    instructions: instance.instructions,
+    snapshot,
+    check: leastReport(snapshot.manifest.case),
+  };
+  const body = judgeBody(request);
+  if (!body.ok) return body;
+  const refusal = bodyRefusal(body.value, request, policy);
+  if (refusal !== null) return refusal;
+  const worst = worstCharge(Buffer.byteLength(body.value), route, limits);
+  return worst.ok ? null : worst;
+}
+
+/** The most one request of the run can cost: at the input limit, and under the account's cap for a launch. */
+function mostMicros({
+  route: { price, cap },
+  limits,
+}: Authority): Outcome<number, IncompleteReason> {
+  const uncapped = { price, cap: { ...cap, perRun: null } };
+  const most = worstCharge(limits.inputTokens, uncapped, limits);
+  return most.ok ? ok(Math.min(most.value, cap.perRun ?? most.value)) : most;
+}
+
+/** What the run's procedure asks the host for. */
+const requestOf = ({ instance }: RunInput): AuthorityRequest => ({
+  repository: instance.repository,
+  instance: instance.id,
+  access: instance.access,
+  limits: instance.limits,
+});
+
+/** A digest of everything that decides what the run does: a change to any of it is another run. */
+function runDigest(
+  input: RunInput,
+  sanitizer: string,
+  { binding }: Authority,
+): string {
+  const { study, instance, cases, runner, runMs } = input;
+  const recorded = ({ path, sha256: digest }: StagedFile) => ({ path, digest });
+  return digestOf({
+    version: 1,
+    study,
+    instance: instance.id,
+    repository: instance.repository,
+    program: instance.program.map(recorded),
+    instructions: recorded(instance.instructions),
+    parameters: instance.parameters,
+    cases: cases.map(({ manifest, digest }) => ({
+      case: manifest.case,
+      digest,
+    })),
+    runner,
+    runMs,
+    sanitizer,
+    binding,
+  });
+}
+
+/** Everything that can be settled about a run before it starts, or why it may not start. */
+export function prepareRun(
+  input: RunInput,
+): Outcome<PreparedRun, "denied" | "invalid"> {
+  const sanitizer = policyDigest(input.policy);
+  const problem = inputProblem(input) ?? casesProblem(input, sanitizer);
+  if (problem !== null) return failed("invalid", problem);
+  const unasked = ACCESS.filter((one) => !input.instance.access.includes(one));
+  if (unasked.length > 0)
+    return failed(
+      "denied",
+      `a run needs ${ACCESS.join(" and ")}, and the procedure does not ask for ${unasked.join(" or ")}`,
+    );
+  const authority = currentAuthority(requestOf(input), input.grants);
+  if (!authority.ok) return authority;
+  const most = mostMicros(authority.value);
+  if (!most.ok) return failed("denied", most.failure.reason);
+  const cases = input.cases.map((snapshot): PreparedCase => {
+    const refusal =
+      gapIn(snapshot.manifest) ??
+      requestRefusal(snapshot, input, authority.value);
+    return Object.freeze({
+      snapshot,
+      worstMicros: refusal === null ? most.value : 0,
+      incomplete: refusal?.failure ?? null,
+    });
+  });
+  const { binding, limits } = authority.value;
+  const total = cases.reduce((sum, one) => sum + one.worstMicros, 0);
+  return ok(
+    Object.freeze({
+      digest: runDigest(input, sanitizer, authority.value),
+      input: Object.freeze({ ...input }),
+      binding,
+      limits,
+      cases: Object.freeze(cases),
+      maximumMicros: Math.min(total, limits.procedureMicros),
+    }),
+  );
+}
+
+/** A run under way. Its signal aborts at its deadline and at its caller's word. */
+interface Run extends RunDeps {
+  prepared: PreparedRun;
+  signal: AbortSignal;
+}
+
+/** What one arm of a case came to, and whether this run made the attempt. */
+interface ArmResult<T> {
+  outcome: Outcome<T, IncompleteReason>;
+  fresh: boolean;
+}
+
+const fresh = <T>(outcome: Outcome<T, IncompleteReason>): ArmResult<T> => ({
+  outcome,
+  fresh: true,
+});
+
+/** The authority the run was prepared with, read from disk again. */
+const authorityNow = ({ prepared }: Run) =>
+  preparedAuthority(
+    requestOf(prepared.input),
+    prepared.input.grants,
+    prepared.binding,
+  );
+
+/** What a stored attempt came to: its frozen response, read under the same rules again, or why there is none. */
+function storedOutcome<T extends FrozenResponse>(
+  { manifest, reason, response }: Attempt,
+  snapshot: CaseSnapshot,
+  parse: (text: string) => Outcome<T, IncompleteReason>,
+): Outcome<T, IncompleteReason> {
+  if (manifest !== snapshot.digest)
+    return failed(
+      "already-attempted",
+      "the case was already attempted on other evidence",
+    );
+  if (response === null)
+    return reason === null || reason === INTERRUPTED
+      ? failed("already-attempted", "an earlier attempt did not end")
+      : failed(reason, `an earlier attempt ended with ${reason}`);
+  const again = parse(response.text);
+  if (!again.ok) return again;
+  return again.value.digest === response.digest
+    ? ok({ ...again.value, redactions: response.redactions })
+    : failed("unsafe-output", "the stored response is not the frozen one");
+}
+
+/** Why a runner's failure leaves the case incomplete. A staged file that changed is another procedure, or other evidence, than was approved. */
+const RUNNER_REASONS: Readonly<Record<RunnerCode, IncompleteReason>> = {
+  "not-confined": "not-confined",
+  "digest-mismatch": "route-drift",
+  timeout: "timeout",
+  cancelled: "cancelled",
+  "too-large": "too-large",
+  "check-failed": "check-failed",
+};
+
+const MANIFEST_FILE = "manifest.json";
+const evidenceFile = (id: string): string => `evidence/${id}.json`;
+
+/** The files a check reads: the case's manifest and each piece of its evidence, under their recorded digests. */
+function caseFiles({ manifest, digest, contents }: CaseSnapshot): StagedFile[] {
+  const file = (path: string, text: string, recorded: string): StagedFile => ({
+    path,
+    bytes: new TextEncoder().encode(text),
+    sha256: recorded,
+  });
+  return [
+    file(MANIFEST_FILE, canonicalJson(manifest), digest),
+    ...manifest.evidence.map((record) =>
+      file(
+        evidenceFile(record.id),
+        contents.get(record.id) ?? "",
+        record.digest ?? "",
+      ),
+    ),
+  ];
+}
+
+/** What a check is asked, as it reads it on standard input: the case, its settings, and where its files are. */
+function checkRequest(
+  { manifest }: CaseSnapshot,
+  parameters: ProcedureInstance["parameters"],
+): string {
+  const at = (path: string) => `${INPUTS}/${path}`;
+  return canonicalJson({
+    version: 1,
+    case: manifest.case,
+    scope: manifest.scope,
+    parameters,
+    manifest: at(MANIFEST_FILE),
+    evidence: Object.fromEntries(
+      manifest.evidence.map(({ id }) => [id, at(evidenceFile(id))]),
+    ),
+  });
+}
+
+/** Run the case's check and freeze its report. */
+async function checked(
+  { prepared, runner, signal }: Run,
+  snapshot: CaseSnapshot,
+): Promise<Outcome<FrozenCheck, IncompleteReason>> {
+  const { instance, policy } = prepared.input;
+  const ran = await runner.run({
+    program: instance.program,
+    inputs: caseFiles(snapshot),
+    request: checkRequest(snapshot, instance.parameters),
+    timeoutMs: prepared.limits.checkMs,
+    signal,
+  });
+  if (!ran.ok)
+    return failed(RUNNER_REASONS[ran.failure.code], ran.failure.reason);
+  const { stdout, stderr } = ran.value;
+  const report = parseCheckResponse(stdout, snapshot.manifest, policy);
+  return report.ok || stderr.trim() === ""
+    ? report
+    : failed(
+        report.failure.code,
+        `${report.failure.reason}; the check wrote: ${sanitizeDiagnostic(stderr, policy)}`,
+      );
+}
+
+/** The case's check report: the stored one, or the one a first attempt gives now. */
+async function checkArm(
+  run: Run,
+  snapshot: CaseSnapshot,
+): Promise<ArmResult<FrozenCheck>> {
+  const { prepared, attempts, runner } = run;
+  const { manifest, digest } = snapshot;
+  const authority = authorityNow(run);
+  if (!authority.ok) return fresh(authority);
+  const stored = findAttempt(attempts, manifest, "check");
+  if (stored !== null)
+    return {
+      fresh: false,
+      outcome: storedOutcome(stored, snapshot, (text) =>
+        parseCheckResponse(text, manifest, prepared.input.policy),
+      ),
+    };
+  if (runner.identity !== prepared.input.runner)
+    return fresh(
+      failed("not-confined", "the runner is not the one that was verified"),
+    );
+  const begun = beginCheck(attempts, manifest, digest, prepared.limits);
+  if (!begun.ok)
+    return fresh(failed(beginReason(begun.failure.code), begun.failure.reason));
+  const outcome = await checked(run, snapshot);
+  return fresh(recordOutcome(attempts, begun.value, outcome));
+}
+
+/** The judge's report on a check that has one: the stored one, or the one a first attempt gives now. */
+async function judgeArm(
+  run: Run,
+  snapshot: CaseSnapshot,
+  check: FrozenCheck,
+): Promise<ArmResult<FrozenJudge>> {
+  const { prepared, attempts, signal } = run;
+  const { instance, policy } = prepared.input;
+  const { manifest } = snapshot;
+  const stored = findAttempt(attempts, manifest, "judge");
+  if (stored !== null)
+    return {
+      fresh: false,
+      outcome: storedOutcome(stored, snapshot, (text) =>
+        parseJudgeResponse(text, manifest, check, policy),
+      ),
+    };
+  return fresh(
+    await runJudge(
+      { instructions: instance.instructions, snapshot, check },
+      { authority: () => authorityNow(run), attempts, policy, signal },
+    ),
+  );
+}
+
+/** What both arms of a case came to. */
+interface Pair {
+  check: Outcome<FrozenCheck, IncompleteReason>;
+  judge: Outcome<FrozenJudge, IncompleteReason>;
+  /** Why no later case is begun; `null` when the run goes on. */
+  stop: Failure<IncompleteReason> | null;
+}
+
+/** The reasons that hold for every later case too. */
+const ENDING: ReadonlySet<IncompleteReason> = new Set([
+  "denied",
+  "route-drift",
+  "not-confined",
+  "unaffordable",
+  "cancelled",
+]);
+
+/** Why this attempt ends the run; `null` when it does not. One an earlier run made says nothing about now. */
+function stopOf(arm: ArmResult<unknown>): Failure<IncompleteReason> | null {
+  const { outcome } = arm;
+  return arm.fresh && !outcome.ok && ENDING.has(outcome.failure.code)
+    ? outcome.failure
+    : null;
+}
+
+/** Both arms of one case, the check first. */
+async function pairOf(run: Run, snapshot: CaseSnapshot): Promise<Pair> {
+  const first = await checkArm(run, snapshot);
+  const check = first.outcome;
+  if (!check.ok)
+    return {
+      check,
+      judge: failed(check.failure.code, "there is no check report to judge"),
+      stop: stopOf(first),
+    };
+  const second = await judgeArm(run, snapshot, check.value);
+  return { check, judge: second.outcome, stop: stopOf(second) };
+}
+
+/** The pair of a case that is not begun. */
+function unmade(failure: Failure<IncompleteReason>): Pair {
+  const refusal: Refusal = { ok: false, failure };
+  return { check: refusal, judge: refusal, stop: null };
+}
+
+/** An outcome as a report holds it: a reason cleared and cut, and nothing of what the platform threw. */
+function reported<T>(
+  outcome: Outcome<T, IncompleteReason>,
+  policy: SanitizePolicy,
+): Outcome<T, IncompleteReason> {
+  return outcome.ok
+    ? outcome
+    : failed(
+        outcome.failure.code,
+        sanitizeDiagnostic(outcome.failure.reason, policy),
+      );
+}
+
+const reasonOf = (
+  outcome: Outcome<unknown, IncompleteReason>,
+): IncompleteReason | null => (outcome.ok ? null : outcome.failure.code);
+
+function resultOf(
+  { prepared, attempts }: Run,
+  { manifest, digest }: CaseSnapshot,
+  pair: Pair,
+  elapsedMs: number,
+): CaseResult {
+  const { policy } = prepared.input;
+  const check = reported(pair.check, policy);
+  const judge = reported(pair.judge, policy);
+  return {
+    case: manifest.case,
+    manifest: digest,
+    check,
+    judge,
+    reason: reasonOf(check) ?? reasonOf(judge),
+    charge: chargeFor(attempts, manifest),
+    elapsedMs,
+  };
+}
+
+/** Why a run ends that its deadline or its caller stopped. */
+const STOPPED: Failure<IncompleteReason> = {
+  code: "cancelled",
+  reason: "its time passed, or its caller stopped it",
+};
+
+/** Why a case is not begun once the run has ended for `end`. */
+const notBegun = ({ code, reason }: Failure<IncompleteReason>) => ({
+  code,
+  reason: `the run ended before this case: ${reason}`,
+});
+
+/**
+ * Make the prepared run and report every case of it. It ends what earlier
+ * processes left open first, and returns once nothing of its own is left
+ * running.
+ */
+export async function runPrepared(
+  prepared: PreparedRun,
+  deps: RunDeps,
+): Promise<RunReport> {
+  recover(deps.attempts);
+  const deadline = AbortSignal.timeout(prepared.input.runMs);
+  const signal =
+    deps.signal === undefined
+      ? deadline
+      : AbortSignal.any([deadline, deps.signal]);
+  const run: Run = { ...deps, prepared, signal };
+  const cases: CaseResult[] = [];
+  let end: Failure<IncompleteReason> | null = null;
+  for (const { snapshot, incomplete } of prepared.cases) {
+    const began = performance.now();
+    if (signal.aborted) end ??= STOPPED;
+    const without: Failure<IncompleteReason> | null =
+      incomplete ?? (end === null ? null : notBegun(end));
+    const pair: Pair =
+      without === null ? await pairOf(run, snapshot) : unmade(without);
+    end ??= pair.stop;
+    cases.push(resultOf(run, snapshot, pair, performance.now() - began));
+  }
+  return { digest: prepared.digest, cases };
+}

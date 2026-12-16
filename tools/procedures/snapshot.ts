@@ -1,0 +1,352 @@
+/**
+ * Freezes one historical comparison for replay: the case as a check and a
+ * judge may know it, what each required reader found in its two commits, and
+ * one digest over both. The same case, readers and policy give the same
+ * manifest and digest in every process, whatever the source repository became
+ * since, so a result can be traced to exactly what it was given.
+ *
+ * - A case has the fields of `CaseInput` and no other. Any more, such as why
+ *   it was chosen or what fixed it later, refuses it: an arm that could read
+ *   that would be graded on a hint.
+ * - Evidence is sanitized before a digest binds it. A value the policy names
+ *   refuses the case. A credential shape or an address is masked, and what
+ *   was masked is no longer complete.
+ * - What is lacking is recorded as a gap and leaves the case incomplete. It
+ *   is never taken for "nothing was found".
+ */
+import { isMapping } from "../../plugin/shared/config-layers.ts";
+import {
+  attempt,
+  Defect,
+  failed,
+  ok,
+  type Outcome,
+} from "../../plugin/shared/outcome.ts";
+import { isoOf } from "../../plugin/shared/time.ts";
+import { canonicalJson, digestOf, sha256 } from "./canonical.ts";
+import type {
+  CaseInput,
+  CaseManifest,
+  CaseSnapshot,
+  Coverage,
+  EvidenceRecord,
+} from "./contract.ts";
+import { COMMIT_ID, type History, openHistory } from "./history.ts";
+import type { EvidenceReader } from "./readers.ts";
+import { NAME, SCOPE, type TextRule } from "./responses.ts";
+import {
+  policyDigest,
+  type SanitizePolicy,
+  sanitizeText,
+  sanitizeValue,
+} from "./sanitize.ts";
+
+/** The most bytes of one reader's evidence. Over it the content is dropped whole: half a list reads like a list. */
+const MOST_EVIDENCE = 256 * 1024;
+const MOST_READERS = 32;
+const MOST_GAP = 200;
+/** Longer than any way to write an instant, its offset included. */
+const MOST_INSTANT = 64;
+
+const COMMIT: TextRule = {
+  fits: COMMIT_ID,
+  rule: "is not a full lower-case commit identifier",
+};
+const REPOSITORY: TextRule = {
+  fits: /^[A-Za-z0-9_-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/,
+  rule: "is not a repository's owner/name",
+};
+
+/** The rule of every field that is one text. */
+const TEXTS = {
+  study: NAME,
+  instance: NAME,
+  case: NAME,
+  repository: REPOSITORY,
+  base: COMMIT,
+  head: COMMIT,
+  scope: SCOPE,
+} satisfies Partial<Record<keyof CaseInput, TextRule>>;
+
+const FIELDS: readonly unknown[] = [
+  ...Object.keys(TEXTS),
+  "observedAt",
+  "required",
+];
+
+/** What is wrong with one text of a case; null when nothing is. Every arm reads it, so it is refused where evidence would be masked. */
+function textFault(
+  value: unknown,
+  { fits, rule }: TextRule,
+  policy: SanitizePolicy,
+): string | null {
+  if (typeof value !== "string" || !fits.test(value)) return rule;
+  return sanitizeText(value, policy).text === value
+    ? null
+    : "holds a value, a credential shape or a character that may not leave";
+}
+
+/** The entries of a list; none for anything else. */
+const entriesOf = (value: unknown): unknown[] =>
+  Array.isArray(value) ? Array.from(value) : [];
+
+/** What is wrong with the readers a case requires; null when they are distinct names. */
+function requiredFault(value: unknown, policy: SanitizePolicy): string | null {
+  const place = "$.required";
+  const names = entriesOf(value);
+  // With none, a case would be complete without any evidence.
+  if (names.length === 0 || names.length > MOST_READERS)
+    return `${place} is not a list of 1 to ${MOST_READERS} reader names`;
+  for (const [i, name] of names.entries()) {
+    const fault = textFault(name, NAME, policy);
+    if (fault !== null) return `${place}[${i}] ${fault}`;
+  }
+  return new Set(names).size < names.length
+    ? `${place} names one reader twice`
+    : null;
+}
+
+/** The first field no case has, safe to name; null when there is none. A key that JSON would not write counts too. */
+function unknownField(
+  raw: Record<string, unknown>,
+  policy: SanitizePolicy,
+): string | null {
+  const key = Reflect.ownKeys(raw).find((own) => !FIELDS.includes(own));
+  return key === undefined
+    ? null
+    : JSON.stringify(sanitizeText(String(key), policy).text.slice(0, 64));
+}
+
+/** The first rule `raw` breaks, its observation time aside; null when it keeps them all. */
+function caseFault(
+  raw: Record<string, unknown>,
+  policy: SanitizePolicy,
+): string | null {
+  const unknown = unknownField(raw, policy);
+  if (unknown !== null) return `$ has a field no case has: ${unknown}`;
+  for (const [field, rule] of Object.entries(TEXTS)) {
+    const fault = textFault(raw[field], rule, policy);
+    if (fault !== null) return `$.${field} ${fault}`;
+  }
+  return requiredFault(raw.required, policy);
+}
+
+/** The instant a text with a `Z` or an offset states, written as every manifest writes one; null when it states none. */
+function instantOf(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > MOST_INSTANT) return null;
+  const read = attempt("no-instant", "", () =>
+    isoOf(Temporal.Instant.from(value)),
+  );
+  return read.ok ? read.value : null;
+}
+
+/** The case `raw` states, as a copy nobody can change. */
+function readCase(
+  raw: unknown,
+  policy: SanitizePolicy,
+): Outcome<CaseInput, "invalid"> {
+  if (!isMapping(raw)) return failed("invalid", "$ is not an object");
+  const fault = caseFault(raw, policy);
+  if (fault !== null) return failed("invalid", fault);
+  const observedAt = instantOf(raw.observedAt);
+  if (observedAt === null)
+    return failed(
+      "invalid",
+      "$.observedAt is not an instant, such as 2026-01-02T03:04:05Z",
+    );
+  // Every one of these was found to be text.
+  const text = (field: keyof typeof TEXTS) => String(raw[field]);
+  return ok(
+    Object.freeze({
+      study: text("study"),
+      instance: text("instance"),
+      case: text("case"),
+      repository: text("repository"),
+      base: text("base"),
+      head: text("head"),
+      scope: text("scope"),
+      observedAt,
+      required: Object.freeze(entriesOf(raw.required).map(String).sort()),
+    }),
+  );
+}
+
+/** What every reader of one case is asked with. */
+interface Work {
+  input: CaseInput;
+  history: History;
+  policy: SanitizePolicy;
+}
+
+/** What a reader answered: its facts as canonical JSON, null when there are none, and what it says is lacking. */
+interface Answer {
+  facts: string | null;
+  gap: string | null;
+}
+
+const NOT_INSTALLED: Answer = { facts: null, gap: "reader not installed" };
+const READER_FAILED: Answer = { facts: null, gap: "reader failed" };
+
+/** A reader's own words on what is lacking: on one line, sanitized and short. */
+function gapText(gap: string, policy: SanitizePolicy): string {
+  const clean = (text: string) => sanitizeText(text, policy).text.trim();
+  const line = clean(gap.replace(/\s+/g, " "));
+  // Cleaned again, since a cut can leave what reads as another value.
+  return clean(line.slice(0, MOST_GAP)) || "no reason given";
+}
+
+/** Ask one reader. It throws what the reader throws, and for an answer of no known form. */
+async function ask(
+  reader: EvidenceReader,
+  { input, history, policy }: Work,
+): Promise<Answer> {
+  const result = await reader.read(history, input);
+  if (result.coverage === "unavailable")
+    return { facts: null, gap: gapText(result.gap, policy) };
+  const facts = canonicalJson(result.facts);
+  if (result.coverage === "complete") return { facts, gap: null };
+  if (result.coverage === "partial")
+    return { facts, gap: gapText(result.gap, policy) };
+  throw new Defect("a reader's coverage is complete, partial or unavailable");
+}
+
+/** The answer of `reader`, whatever becomes of it. */
+async function answerOf(
+  reader: EvidenceReader | undefined,
+  work: Work,
+): Promise<Answer> {
+  if (reader === undefined) return NOT_INSTALLED;
+  // What a reader throws can quote what it read, so only that it failed is kept.
+  const [asked] = await Promise.allSettled([ask(reader, work)]);
+  return asked.status === "fulfilled" ? asked.value : READER_FAILED;
+}
+
+/** What is kept of an answer. */
+interface Kept {
+  coverage: Coverage;
+  content: string | null;
+  gaps: string[];
+}
+
+/** An answer sanitized and within its bound, or the place of a value the policy names. */
+function keep(
+  { facts, gap }: Answer,
+  policy: SanitizePolicy,
+): Outcome<Kept, "exact-value"> {
+  const gaps = gap === null ? [] : [gap];
+  if (facts === null)
+    return ok({ coverage: "unavailable", content: null, gaps });
+  const truncated = ok<Kept>({
+    coverage: "partial",
+    content: null,
+    gaps: [...gaps, "truncated"],
+  });
+  if (Buffer.byteLength(facts) > MOST_EVIDENCE) return truncated;
+  const clean = sanitizeValue(JSON.parse(facts), policy);
+  if (!clean.ok) return clean;
+  const { value, masked, control } = clean.value;
+  const content = canonicalJson(value);
+  // A mark can be longer than what it stands for.
+  if (Buffer.byteLength(content) > MOST_EVIDENCE) return truncated;
+  if (masked > 0) gaps.push("redacted");
+  if (control) gaps.push("control characters removed");
+  const coverage = gaps.length === 0 ? "complete" : "partial";
+  return ok({ coverage, content, gaps });
+}
+
+/** One piece of evidence: its record, and the content the record's digest names. */
+interface Evidence {
+  record: EvidenceRecord;
+  content: string | null;
+}
+
+/** The evidence of the reader named `id`, or the place of a value the policy names. */
+async function gather(
+  id: string,
+  readers: readonly EvidenceReader[],
+  work: Work,
+): Promise<Outcome<Evidence, "unsafe-evidence">> {
+  const reader = readers.find((one) => one.name === id);
+  const kept = keep(await answerOf(reader, work), work.policy);
+  if (!kept.ok)
+    return failed(
+      "unsafe-evidence",
+      `${id}: ${kept.failure.reason} holds a value the policy names`,
+    );
+  const { coverage, content, gaps } = kept.value;
+  const { repository, head: revision, scope, observedAt } = work.input;
+  const record: EvidenceRecord = {
+    id,
+    readerVersion: reader?.version ?? "none",
+    repository,
+    revision,
+    scope,
+    observedAt,
+    digest: content === null ? null : sha256(content),
+    bytes: Buffer.byteLength(content ?? ""),
+    coverage,
+    gap: gaps.length === 0 ? null : gaps.join("; "),
+  };
+  return ok({ record, content });
+}
+
+/** The evidence of every required reader, in name order, and the manifest over it. */
+async function freeze(
+  work: Work,
+  readers: readonly EvidenceReader[],
+): Promise<Outcome<CaseSnapshot, "unsafe-evidence">> {
+  const { required, ...about } = work.input;
+  const evidence: EvidenceRecord[] = [];
+  const contents = new Map<string, string>();
+  for (const id of required) {
+    const got = await gather(id, readers, work);
+    if (!got.ok) return got;
+    const { record, content } = got.value;
+    evidence.push(record);
+    if (content !== null) contents.set(id, content);
+  }
+  const missing = evidence
+    .filter((record) => record.coverage !== "complete")
+    .map((record) => record.id);
+  const manifest: CaseManifest = {
+    version: 1,
+    ...about,
+    sanitizer: policyDigest(work.policy),
+    evidence,
+    status: missing.length === 0 ? "complete" : "incomplete",
+    missing,
+  };
+  return ok({ manifest, digest: digestOf(manifest), contents });
+}
+
+/**
+ * Freeze the case `raw` states from the repository whose git directory is
+ * `source.gitDir`. Only the readers the case requires run, one after another
+ * in name order. A reader that is not installed, that fails or that lacks
+ * something makes the snapshot incomplete; it is no failure.
+ */
+export async function buildSnapshot(
+  raw: unknown,
+  source: { gitDir: string },
+  readers: readonly EvidenceReader[],
+  policy: SanitizePolicy,
+): Promise<
+  Outcome<CaseSnapshot, "invalid" | "unreadable" | "unsafe-evidence">
+> {
+  const input = readCase(raw, policy);
+  if (!input.ok) return input;
+  const names = readers.map((reader) => reader.name);
+  const twice = names.find((name, i) => names.indexOf(name) < i);
+  if (twice !== undefined)
+    return failed("invalid", `two readers are named ${twice}`);
+  const { repository, base, head } = input.value;
+  const { gitDir } = source;
+  const history = await openHistory({ gitDir, repository, base, head });
+  if (!history.ok) return history;
+  const work: Work = { input: input.value, history: history.value, policy };
+  try {
+    return await freeze(work, readers);
+  } finally {
+    history.value.close();
+  }
+}
