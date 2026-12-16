@@ -13,6 +13,7 @@
  * least urgent.
  */
 
+import { withScreenCoverage } from "../../../do-item/scripts/lib/tracker/facets/screens.ts";
 import type {
   PoolIssue,
   Tracker,
@@ -58,6 +59,7 @@ function lacksSize(issue: PoolIssue, policy: BatchPolicy): boolean {
 
 /** The facets an issue lacks, and only when setting them could batch it. */
 function missingOf(issue: PoolIssue, policy: BatchPolicy): GapFacet[] {
+  if (policy.facets && issue.unavailableFacets?.includes("size")) return [];
   const missing: GapFacet[] = [];
   if (issue.priority === 0) missing.push("priority");
   if (lacksSize(issue, policy)) missing.push("size");
@@ -160,7 +162,7 @@ export async function readPool(
           }
         : { withSomeOf: [poolLabels], withNoneOf: policy.sizes ?? [] },
     );
-    return { issues, sizeGaps };
+    return { issues, sizeGaps: await batchScreens(tracker, policy, sizeGaps) };
   } catch (err) {
     warnings.push(
       `the labelling-gap read failed (${err instanceof Error ? err.message : String(err)}); gaps are not reported, so an area that looks drained may still hold issues with no ${policy.facets ? "priority or no " : ""}size`,
@@ -213,4 +215,29 @@ export function gapLines(
       return `  ${sanitizeForDisplay(g.identifier)}  ${sanitizeForDisplay(g.title)}  (no ${g.missing.join(", no ")})${suffix}`;
     }),
   ];
+}
+
+/** Check only the fields whose absence can lead to advice about batching. */
+export async function batchScreens(
+  tracker: Tracker,
+  policy: BatchPolicy,
+  issues: PoolIssue[],
+) {
+  if (!policy.facets || !tracker.unavailableFacets) return issues;
+  const checked: PoolIssue[] = [];
+  for (const issue of issues)
+    checked.push(await withScreenCoverage(tracker, issue, undefined, ["size"]));
+  return checked;
+}
+
+/** A seed or fixed member may be outside the sized pool. */
+export async function batchIssue(
+  tracker: Tracker,
+  policy: BatchPolicy,
+  key: string,
+) {
+  const issue = await tracker.poolIssue(key);
+  return issue && policy.facets
+    ? withScreenCoverage(tracker, issue, undefined, ["size"])
+    : issue;
 }

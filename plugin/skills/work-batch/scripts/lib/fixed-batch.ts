@@ -12,6 +12,7 @@
  * branch (`--missing-priority`): the workspace's own configuration, which
  * nobody reviewed, never decides it.
  */
+import { batchIssue } from "./gaps.ts";
 import type {
   PoolIssue,
   Tracker,
@@ -86,22 +87,23 @@ export function leavesFixedBatch(reason: ExclusionReason): boolean {
 }
 
 /** The named members other than `seed`, each read from the tracker. */
-export async function readFixedMembers(
+export async function readFixedPool(
   tracker: Tracker,
   fixed: ReadonlySet<string>,
   seed: string,
   warnings: string[],
-): Promise<PoolIssue[]> {
+  policy: BatchPolicy,
+): Promise<{ issues: PoolIssue[]; sizeGaps: PoolIssue[] }> {
   const members: PoolIssue[] = [];
   for (const key of fixed) {
     if (key === seed) continue;
-    const member = await tracker.poolIssue(key);
+    const member = await batchIssue(tracker, policy, key);
     if (member === null) warnings.push(`fixed member ${key} was not found`);
     else if (member.identifier !== key)
       warnings.push(`fixed member ${key} came back as ${member.identifier}`);
     else members.push(member);
   }
-  return members;
+  return { issues: members, sizeGaps: [] };
 }
 
 /**

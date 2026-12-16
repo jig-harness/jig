@@ -207,7 +207,9 @@ Read each list the script prints:
   re-run decides whether they are batchable. `[also: …]` names a blocker
   their labels already show; a bare row means no known blocker, not
   batchable. An epic anchor reads no gaps with no size: a child with no size
-  is held back instead.
+  is held back instead. If both Jira screens omit the size field, the
+  proposal skips the gap. Keep the issue out of the batch while it lacks a
+  size.
 
 A `WARNING` line means part of the picture is missing (a gap read that
 failed, labels that came back truncated, a seed over budget); say so in your

@@ -295,6 +295,8 @@ export interface PoolIssue {
   readWarnings?: string[];
   /** Nonempty native/field stores whose values have no canonical mapping. Never overwrite them through a canonical move. */
   unmappedFacets?: Facet[];
+  /** Empty facets absent from both screens when checked for diagnostics. */
+  unavailableFacets?: Facet[];
   identifier: string;
   title: string;
   url: string | null;

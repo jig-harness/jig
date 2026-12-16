@@ -1,4 +1,5 @@
 /** A steward fills only a missing facet of an assignment it observed. */
+import { withScreenCoverage } from "../../skills/do-item/scripts/lib/tracker/facets/screens.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type {
   Facet,
@@ -20,7 +21,10 @@ interface FacetRecord {
   value: string | number;
   reason: string;
 }
-type FacetTracker = Pick<Tracker, "poolIssue" | "postComment" | "updateIssue">;
+type FacetTracker = Pick<
+  Tracker,
+  "poolIssue" | "unavailableFacets" | "postComment" | "updateIssue"
+>;
 
 /** The durable outcome an interrupted facet write can prove from the tracker. */
 export async function reconcileStewardFacet(
@@ -67,10 +71,17 @@ export async function applyStewardFacet(
     return failed("invalid", "the steward facet or assigned target is invalid");
   if (!writable(observed, observed, record.facet, policy)) return ok("skipped");
   const signal = AbortSignal.timeout(60_000);
+  const stillWritable = async () => {
+    const issue = await tracker.poolIssue(record.target, signal);
+    if (!issue || !writable(issue, observed, record.facet, policy))
+      return false;
+    const checked = await withScreenCoverage(tracker, issue, signal, [
+      record.facet,
+    ]);
+    return !checked.unavailableFacets?.includes(record.facet);
+  };
   try {
-    const current = await tracker.poolIssue(record.target, signal);
-    if (!writable(current, observed, record.facet, policy))
-      return ok("skipped");
+    if (!(await stillWritable())) return ok("skipped");
     if (permit !== undefined && !(await permit("steward")))
       return failed("owner-unavailable", OWNER_WAIT);
     await tracker.postComment(
@@ -78,8 +89,7 @@ export async function applyStewardFacet(
       `Steward proposes filling the missing ${record.facet} with ${String(record.value)}. ${record.reason}\n\nThe value is written only if it is still empty when read immediately before the update.`,
       permit === undefined ? signal : ownerEffectSignal(signal),
     );
-    const latest = await tracker.poolIssue(record.target, signal);
-    if (!writable(latest, observed, record.facet, policy)) return ok("skipped");
+    if (!(await stillWritable())) return ok("skipped");
     if (permit !== undefined && !(await permit("steward")))
       return failed("owner-unavailable", OWNER_WAIT);
     await tracker.updateIssue(
@@ -107,6 +117,14 @@ export function missingFacets(
   );
 }
 
+function emptyFacet(issue: PoolIssue, facet: Facet) {
+  return (
+    !issue.unmappedFacets?.includes(facet) &&
+    !issue.unavailableFacets?.includes(facet) &&
+    (facet === "priority" ? issue.priority === 0 : issue[facet] === null)
+  );
+}
+
 function writable(
   issue: PoolIssue | null,
   observed: PoolIssue,
@@ -119,9 +137,8 @@ function writable(
     observed.assignee !== null &&
     issue.assignee?.id === observed.assignee.id &&
     ["triage", "backlog", "unstarted"].includes(issue.state.type) &&
-    !issue.unmappedFacets?.includes(facet) &&
-    queueHold({ issue, blockers: [], unblocks: 0 }, policy) === null &&
-    (facet === "priority" ? issue.priority === 0 : issue[facet] === null)
+    emptyFacet(issue, facet) &&
+    queueHold({ issue, blockers: [], unblocks: 0 }, policy) === null
   );
 }
 

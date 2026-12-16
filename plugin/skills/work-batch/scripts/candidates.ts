@@ -71,6 +71,8 @@ import {
   stateStanding,
 } from "./lib/eligibility.ts";
 import {
+  batchScreens,
+  batchIssue,
   gapLines,
   type LabellingGap,
   readPool,
@@ -85,7 +87,7 @@ import {
   type LeftOut,
   leftOutLines,
   missingPriorityFlag,
-  readFixedMembers,
+  readFixedPool,
   leavesFixedBatch,
   splitFixed,
 } from "./lib/fixed-batch.ts";
@@ -556,10 +558,9 @@ async function runIssueAnchor(
   opts: BuildOptions,
 ): Promise<Proposal> {
   const warnings: string[] = [];
-  const seed = await tracker.poolIssue(requested);
+  const seed = await batchIssue(tracker, policy, requested);
   if (seed === null) refuse(`issue ${requested} not found`);
-  // The tracker's own spelling of the key, so a key typed in lower case
-  // still pins the seed and names it in the proposal.
+  // Pin the seed by the tracker’s spelling of the key.
   const key = seed.identifier;
   if (opts.fixed?.has(key) === false)
     refuse(`${key} is not among the --fixed keys`);
@@ -575,10 +576,9 @@ async function runIssueAnchor(
         .filter((l) => isKnownAreaLabel(l, policy))
         .sort(),
     };
-    // No gap read: the children are read whatever their size, so one with
-    // no size is held back in `excluded`, naming the size to set.
     const children = await tracker.openChildren(key);
-    return buildProposal(anchor, children, policy, opts, warnings, []);
+    const checked = await batchScreens(tracker, policy, children);
+    return buildProposal(anchor, checked, policy, opts, warnings, []);
   }
 
   const poolLabels = seedPoolLabels(key, seed, policy, opts);
@@ -595,10 +595,7 @@ async function runIssueAnchor(
   const { issues, sizeGaps } =
     opts.fixed === undefined
       ? await readPool(tracker, poolLabels, policy, warnings)
-      : {
-          issues: await readFixedMembers(tracker, opts.fixed, key, warnings),
-          sizeGaps: [],
-        };
+      : await readFixedPool(tracker, opts.fixed, key, warnings, policy);
   // The seed is kept whether or not the pool read returned it.
   const pool = unique([seed, ...issues.filter((i) => i.identifier !== key)]);
   return buildProposal(anchor, pool, policy, opts, warnings, sizeGaps);

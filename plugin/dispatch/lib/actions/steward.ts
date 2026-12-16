@@ -1,4 +1,5 @@
 /** The owner host schedules an admitted, bounded pass; the pass has no launch authority. */
+import { withScreenCoverage } from "../../../skills/do-item/scripts/lib/tracker/facets/screens.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
 import { factsOf } from "./drive-hold.ts";
 import { readFailures } from "../failures.ts";
@@ -855,6 +856,13 @@ export function stewardHistory(repo: string, root?: string): unknown[] {
   ).map((r) => JSON.parse(r.row));
 }
 
+function needsScreenRead(tracker: Tracked["tracker"], issue: PoolIssue) {
+  return (
+    tracker?.unavailableFacets !== undefined &&
+    issue.unavailableFacets === undefined
+  );
+}
+
 /**
  * The steward's queue: a queued item the observe phase already read is not
  * read again, and the rest are read one at a time within `room`, what the
@@ -867,7 +875,10 @@ export async function stewardQueue(
 ): Promise<Outcome<PoolIssue[], QueueFailure>> {
   const queue: PoolIssue[] = [];
   for (const item of tracked.pickups) {
-    if (item.queueIssue !== undefined) {
+    if (
+      item.queueIssue !== undefined &&
+      !needsScreenRead(tracked.tracker, item.queueIssue)
+    ) {
       queue.push(item.queueIssue);
       continue;
     }
@@ -878,21 +889,21 @@ export async function stewardQueue(
         "out-of-time",
         "the tick deadline has no room for the steward's queue reads",
       );
-    const issue = await tracked.tracker
-      .poolIssue(
-        item.key,
-        AbortSignal.timeout(Math.min(QUEUE_READ_MS, left ?? QUEUE_READ_MS)),
-      )
-      .then(
-        (read) => ({ read }),
-        () => null,
-      );
-    if (issue === null)
+    const signal = AbortSignal.timeout(
+      Math.min(QUEUE_READ_MS, left ?? QUEUE_READ_MS),
+    );
+    const tracker = tracked.tracker;
+    try {
+      const row =
+        item.queueIssue ?? (await tracker.poolIssue(item.key, signal));
+      if (row !== null)
+        queue.push(await withScreenCoverage(tracker, row, signal));
+    } catch {
       return failed(
         "unread",
         `the queued item ${item.key} did not read for the steward's digest`,
       );
-    if (issue.read !== null) queue.push(issue.read);
+    }
   }
   return ok(queue);
 }
