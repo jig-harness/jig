@@ -68,6 +68,7 @@ import {
   trackerStateMaps,
 } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import {
+  Defect,
   type Failure,
   failed,
   ok,
@@ -579,6 +580,7 @@ async function directPickupHold(
   try {
     return await freshParentHold(tracker, issue, policy);
   } catch (error) {
+    if (error instanceof Defect) throw error;
     return `its parent plan cannot be read again: ${failureText(error)}`;
   }
 }

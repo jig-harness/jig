@@ -106,6 +106,7 @@ function indexReviewComments(
 ): {
   byId: Map<number, ReviewComment>;
   groups: Map<number, ReviewComment[]>;
+  missingParents: Set<number>;
 } | null {
   const byId = new Map<number, ReviewComment>();
   for (const [idText, raw] of rows) {
@@ -114,14 +115,17 @@ function indexReviewComments(
     byId.set(parsed.id, parsed);
   }
   const groups = new Map<number, ReviewComment[]>();
+  const missingParents = new Set<number>();
   for (const comment of byId.values()) {
+    if (comment.inReplyToId !== null && !byId.has(comment.inReplyToId))
+      missingParents.add(comment.inReplyToId);
     const key = groupKey(comment, byId);
     const list = groups.get(key) ?? [];
     list.push(comment);
     groups.set(key, list);
   }
   for (const list of groups.values()) list.sort((a, b) => a.id - b.id);
-  return { byId, groups };
+  return { byId, groups, missingParents };
 }
 
 type BuiltThread =
@@ -134,6 +138,7 @@ function buildThread(
   indexed: {
     byId: ReadonlyMap<number, ReviewComment>;
     groups: ReadonlyMap<number, ReviewComment[]>;
+    missingParents: ReadonlySet<number>;
   },
 ): BuiltThread {
   const rootId = thread.rootCommentId;
@@ -151,6 +156,14 @@ function buildThread(
   const comments = indexed.groups.get(groupKey(root, indexed.byId));
   if (comments === undefined || comments.length === 0)
     return { kind: "malformed", reason: "thread comment group is empty" };
+  const deletedRoot = groupKey(root, indexed.byId);
+  if (
+    Array.from(indexed.missingParents).some((parent) => parent !== deletedRoot)
+  )
+    return {
+      kind: "malformed",
+      reason: "a review comment cannot be associated reliably with a thread",
+    };
   if (!comments.every(hubAssociationTrusted)) return { kind: "skip" };
   return {
     kind: "ok",

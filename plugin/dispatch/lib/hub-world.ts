@@ -347,7 +347,10 @@ export function hubWorldView(
     string,
     Promise<Held<Map<number, HubHeld>> | null>
   >();
-  const singlePulls = new Map<string, Promise<HubHeld | null>>();
+  const singlePulls = new Map<
+    string,
+    Promise<{ pull: HubHeld | null; notServed: HubNotServed | null }>
+  >();
   const mergePages = pool(MERGE_READ_CONCURRENCY);
   const trackerSessions = new Map<string, () => HubNotServed[]>();
   const lookup = (name: string) => {
@@ -452,12 +455,13 @@ export function hubWorldView(
     onNotServed: (entry: HubNotServed) => void,
   ): HubPullLookup {
     const name = slug.toLowerCase();
-    return (pr, part) =>
-      once(singlePulls, `${name}#${pr}`, async () => {
+    return async (pr, part) => {
+      const result = await once(singlePulls, `${name}#${pr}`, async () => {
         const boundMs = currentMs() - FRESHNESS_BOUND_MS.background;
         const cached = await prefetchedPull(name, pr, boundMs);
-        if (cached !== null) return cached;
-        if ((await repository(name)) === null) return null;
+        if (cached !== null) return { pull: cached, notServed: null };
+        if ((await repository(name)) === null)
+          return { pull: null, notServed: null };
         const answer = await hub.read(
           [{ kind: "pull", repository: name, pull: pr }],
           boundMs,
@@ -465,16 +469,21 @@ export function hubWorldView(
           part,
           own?.bound,
         );
-        if (answer === null) return null;
-        return takePullSlot(
+        if (answer === null) return { pull: null, notServed: null };
+        let notServed: HubNotServed | null = null;
+        const pull = takePullSlot(
           slug,
           pr,
           part,
           answer[0],
           hub.unheld?.(name, `pull:${pr}`, part),
-          onNotServed,
+          (entry) => (notServed = entry),
         );
+        return { pull, notServed };
       });
+      if (result.notServed !== null) onNotServed(result.notServed);
+      return result.pull;
+    };
   }
   return {
     async target(path) {

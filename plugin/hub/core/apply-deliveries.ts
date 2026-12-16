@@ -44,6 +44,7 @@ import {
   type UnappliedDelivery,
   writeWorld,
 } from "./world-operations.ts";
+import { MOST } from "../storage/world-write.ts";
 
 const BODY_BATCH = 16;
 const PARTITION_BATCH = 50;
@@ -383,10 +384,10 @@ async function reviewCommentWrites(
     targets: pulls,
   });
   if (!held.ok) return held;
-  const kept = new Set(
+  const kept = new Map(
     held.value
       .filter((target) => target.facts.reviewCommentsHeld?.value === true)
-      .map((target) => target.target),
+      .map((target) => [target.target, target]),
   );
   const action = payload?.action;
   const isReplyOrEdit =
@@ -395,7 +396,13 @@ async function reviewCommentWrites(
       (action === "created" && record(fact.value)?.inReplyToId !== null));
   return ok(
     pulls.map((target): TargetWrite => {
-      if (!kept.has(target) || fact === null)
+      const existing = kept.get(target);
+      if (
+        existing === undefined ||
+        fact === null ||
+        (!Object.hasOwn(existing.facts, fact.fact) &&
+          Object.keys(existing.facts).length >= MOST)
+      )
         return markPull(target, "pull_request_review_comment");
       return {
         target,
