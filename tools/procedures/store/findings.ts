@@ -1,0 +1,369 @@
+/**
+ * Findings, derived. An observation is a finding a settled attempt
+ * reported; every other fact about a finding is a decision, an intervention
+ * or a recheck. Status folds those events sorted by (evidence time, rank,
+ * id) and ignores events after the as-of instant, so the order they were
+ * delivered in never matters. Novelty is separate from status.
+ *
+ * Presence (an observation, a recheck that finds the cause) ranks after
+ * absence (a recheck that passes) so at equal times presence wins.
+ */
+import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
+import type { Facts, InterventionFact, StoredFinding } from "./facts.ts";
+import { findingId, normalizeCause, normalizeScope } from "./identity.ts";
+import { recheckEffect } from "./outcomes.ts";
+import type { DispositionRecord } from "./records.ts";
+
+export type Status =
+  | "outstanding"
+  | "rejected"
+  | "awaiting-recheck"
+  | "resolved"
+  | "reopened";
+export type Novelty = "new" | "changed" | "recurring" | "carried";
+
+export interface Observation {
+  finding: string;
+  study: string;
+  instance: string;
+  case: string;
+  arm: "check" | "judge";
+  number: number;
+  local: string;
+  timeMs: number;
+  scope: string;
+  cause: string;
+  signature: string;
+  raw: StoredFinding;
+}
+
+export interface FindingRow {
+  id: string;
+  instance: string | null;
+  scope: string | null;
+  cause: string | null;
+  kind: string | null;
+  status: Status;
+  novelty: Novelty | null;
+  claimDigest: string | null;
+  recommendationDigest: string | null;
+  claim: string | null;
+  recommendation: string | null;
+  observations: number;
+  /** Where each observation was made and the manifest inputs it cites. */
+  evidence: {
+    study: string;
+    case: string;
+    arm: "check" | "judge";
+    number: number;
+    inputs: string[];
+  }[];
+  firstSeen: string | null;
+  lastSeen: string | null;
+  decision: {
+    decision: DispositionRecord["decision"];
+    reason: string;
+    date: string;
+    revisit: string;
+  } | null;
+  recurrencesSinceDecision: number;
+  interventions: string[];
+}
+
+interface Event {
+  timeMs: number;
+  rank: number;
+  id: string;
+  apply: (state: State) => void;
+}
+
+interface State {
+  status: Status;
+  decision: DispositionRecord | null;
+  /** The latest intervention, the only one whose recheck can resolve; none once the cause came back. */
+  intervention: string | null;
+  recurrences: number;
+}
+
+/** The status of a finding that is neither rejected nor resolved. */
+const unsettled = (state: State): Status =>
+  state.intervention === null ? "outstanding" : "awaiting-recheck";
+
+function reopen(state: State): void {
+  state.status = "reopened";
+  state.decision = null;
+  state.intervention = null;
+}
+
+export function observationsOf(facts: Facts): Observation[] {
+  const headTime = new Map<string, number>();
+  for (const study of facts.studies)
+    for (const item of study.record.cases)
+      headTime.set(
+        `${study.id}|${item.instance}|${item.case}`,
+        parseMs(item.headCommitTime),
+      );
+  const out: Observation[] = [];
+  for (const settlement of facts.settlements) {
+    const timeMs = headTime.get(
+      `${settlement.study}|${settlement.instance}|${settlement.case}`,
+    );
+    if (timeMs === undefined || timeMs > facts.asOfMs) continue;
+    for (const raw of settlement.findings) {
+      out.push({
+        finding: findingId(
+          facts.repository,
+          settlement.instance,
+          raw.scope,
+          raw.cause,
+        ),
+        study: settlement.study,
+        instance: settlement.instance,
+        case: settlement.case,
+        arm: settlement.arm,
+        number: settlement.number,
+        local: raw.id,
+        timeMs,
+        scope: normalizeScope(raw.scope),
+        cause: normalizeCause(raw.cause),
+        signature: [raw.kind, raw.claimDigest, raw.recommendationDigest].join(
+          "|",
+        ),
+        raw,
+      });
+    }
+  }
+  return out;
+}
+
+function eventsFor(
+  id: string,
+  facts: Facts,
+  observations: readonly Observation[],
+  scope: string | null,
+): Event[] {
+  const events: Event[] = [];
+  for (const item of observations.filter((obs) => obs.finding === id))
+    events.push({
+      timeMs: item.timeMs,
+      rank: 2,
+      id: `obs:${item.study}|${item.instance}|${item.case}|${item.arm}|${item.number}|${item.local}`,
+      apply: (state) => {
+        if (state.status === "resolved") reopen(state);
+        else if (state.status === "rejected") state.recurrences += 1;
+      },
+    });
+  for (const item of facts.dispositions.filter((disp) => disp.finding === id))
+    events.push({
+      timeMs: parseMs(item.date),
+      rank: 0,
+      id: `disp:${item.id}`,
+      apply: (state) => {
+        if (state.status === "resolved") return;
+        state.decision = item;
+        state.recurrences = 0;
+        if (item.decision === "rejected") state.status = "rejected";
+        else if (state.status === "rejected") state.status = unsettled(state);
+      },
+    });
+  for (const item of facts.revisits.filter((rev) => rev.finding === id))
+    events.push({
+      timeMs: parseMs(item.metAt),
+      rank: 0,
+      id: `revisit:${item.id}`,
+      apply: (state) => {
+        if (state.status !== "rejected") return;
+        state.status = unsettled(state);
+        state.decision = null;
+      },
+    });
+  for (const fact of facts.interventions.filter(
+    (entry) => entry.record.finding === id,
+  )) {
+    events.push({
+      timeMs: fact.intervention.atMs,
+      rank: 0,
+      id: `intervention:${fact.key}`,
+      apply: (state) => {
+        state.intervention = fact.key;
+        if (state.status !== "resolved") state.status = "awaiting-recheck";
+      },
+    });
+    events.push(...recheckEvents(fact, facts, scope));
+  }
+  return events;
+}
+
+function recheckEvents(
+  fact: InterventionFact,
+  facts: Facts,
+  scope: string | null,
+): Event[] {
+  const events: Event[] = [];
+  for (const item of facts.rechecks.filter(
+    (entry) => entry.intervention === fact.key,
+  )) {
+    const effect = recheckEffect(fact, item, scope);
+    if (effect === "none") continue;
+    const timeMs = parseMs(item.at);
+    events.push({
+      timeMs,
+      rank: effect === "resolves" ? 1 : 2,
+      id: `recheck:${item.id}`,
+      apply: (state) => {
+        if (effect === "finds-cause") {
+          if (state.status === "resolved") reopen(state);
+        } else if (state.intervention === fact.key) state.status = "resolved";
+      },
+    });
+  }
+  return events;
+}
+
+function fold(events: Event[]): State {
+  const state: State = {
+    status: "outstanding",
+    decision: null,
+    intervention: null,
+    recurrences: 0,
+  };
+  events.sort((a, b) =>
+    a.timeMs !== b.timeMs
+      ? a.timeMs - b.timeMs
+      : a.rank !== b.rank
+        ? a.rank - b.rank
+        : a.id < b.id
+          ? -1
+          : a.id > b.id
+            ? 1
+            : 0,
+  );
+  for (const event of events) event.apply(state);
+  return state;
+}
+
+/** Studies that ran for an instance, oldest first by seal time then id. */
+function ranStudies(facts: Facts, instance: string): string[] {
+  const ran = new Set(
+    facts.settlements
+      .filter((item) => item.instance === instance)
+      .map((item) => item.study),
+  );
+  return facts.studies
+    .filter((study) => ran.has(study.id))
+    .sort((a, b) => a.sealedAtMs - b.sealedAtMs || (a.id < b.id ? -1 : 1))
+    .map((study) => study.id);
+}
+
+function noveltyOf(
+  facts: Facts,
+  instance: string,
+  seen: readonly Observation[],
+): Novelty | null {
+  const order = ranStudies(facts, instance);
+  const latest = order.at(-1);
+  if (latest === undefined) return null;
+  const signatures = (study: string) =>
+    [
+      ...new Set(
+        seen.filter((obs) => obs.study === study).map((obs) => obs.signature),
+      ),
+    ]
+      .sort()
+      .join(";");
+  const sawLatest = seen.some((obs) => obs.study === latest);
+  if (!sawLatest) return "carried";
+  const previous = order
+    .slice(0, -1)
+    .reverse()
+    .find((study) => seen.some((obs) => obs.study === study));
+  if (previous === undefined) return "new";
+  return signatures(previous) === signatures(latest) ? "recurring" : "changed";
+}
+
+function latestOf(seen: readonly Observation[]): Observation | undefined {
+  return [...seen]
+    .sort((a, b) => a.timeMs - b.timeMs || (a.local < b.local ? -1 : 1))
+    .at(-1);
+}
+
+/** Every finding any fact mentions, with its status and novelty. */
+export function deriveFindings(
+  facts: Facts,
+  observations: readonly Observation[],
+): FindingRow[] {
+  const ids = new Set<string>([
+    ...observations.map((obs) => obs.finding),
+    ...facts.dispositions.map((item) => item.finding),
+    ...facts.revisits.map((item) => item.finding),
+    ...facts.interventions.map((item) => item.record.finding),
+  ]);
+  const rows = [...ids].map((id): FindingRow => {
+    const seen = observations.filter((obs) => obs.finding === id);
+    const latest = latestOf(seen);
+    const state = fold(
+      eventsFor(id, facts, observations, latest?.scope ?? null),
+    );
+    const times = seen.map((obs) => obs.timeMs);
+    const text = (digest: string | undefined) =>
+      latest === undefined || digest === undefined
+        ? null
+        : facts.text(latest.study, digest);
+    return {
+      id,
+      instance: latest?.instance ?? null,
+      scope: latest?.scope ?? null,
+      cause: latest?.cause ?? null,
+      kind: latest?.raw.kind ?? null,
+      status: state.status,
+      novelty:
+        latest === undefined ? null : noveltyOf(facts, latest.instance, seen),
+      claimDigest: latest?.raw.claimDigest ?? null,
+      recommendationDigest: latest?.raw.recommendationDigest ?? null,
+      claim: text(latest?.raw.claimDigest),
+      recommendation: text(latest?.raw.recommendationDigest),
+      observations: seen.length,
+      evidence: seen.map((obs) => ({
+        study: obs.study,
+        case: obs.case,
+        arm: obs.arm,
+        number: obs.number,
+        inputs: obs.raw.evidence,
+      })),
+      firstSeen: times.length === 0 ? null : isoFromMs(Math.min(...times)),
+      lastSeen: times.length === 0 ? null : isoFromMs(Math.max(...times)),
+      decision:
+        state.decision === null
+          ? null
+          : {
+              decision: state.decision.decision,
+              reason: state.decision.reason,
+              date: state.decision.date,
+              revisit: state.decision.revisit,
+            },
+      recurrencesSinceDecision: state.recurrences,
+      interventions: facts.interventions
+        .filter((item) => item.record.finding === id)
+        .map((item) => item.key)
+        .sort(),
+    };
+  });
+  return rows.sort((a, b) =>
+    `${a.instance}|${a.scope}|${a.cause}|${a.id}` <
+    `${b.instance}|${b.scope}|${b.cause}|${b.id}`
+      ? -1
+      : 1,
+  );
+}
+
+/** The normalized scope each observed finding was last seen with. */
+export function findingScopes(
+  observations: readonly Observation[],
+): Map<string, string> {
+  const scopes = new Map<string, string>();
+  for (const id of new Set(observations.map((obs) => obs.finding))) {
+    const latest = latestOf(observations.filter((obs) => obs.finding === id));
+    if (latest !== undefined) scopes.set(id, latest.scope);
+  }
+  return scopes;
+}

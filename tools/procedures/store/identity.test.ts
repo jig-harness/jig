@@ -1,0 +1,60 @@
+/**
+ * Finding identity, version 1: repository, instance, normalized scope and
+ * normalized cause, so spelling differences never split one cause in two.
+ */
+import { describe, expect, it } from "bun:test";
+import {
+  canonicalJson,
+  digestOf,
+  findingId,
+  normalizeCause,
+  normalizeRepository,
+  normalizeScope,
+} from "./identity.ts";
+
+describe("normalization", () => {
+  it("reads one repository however it is spelled", () => {
+    const spellings = [
+      "Example/App",
+      "example/app.git",
+      "https://github.com/example/app/",
+      "  example/app  ",
+    ];
+    for (const spelling of spellings)
+      expect(normalizeRepository(spelling)).toBe("example/app");
+  });
+
+  it("reads one scope however its path is spelled", () => {
+    expect(normalizeScope("./services//example/")).toBe("services/example");
+    expect(normalizeScope("services\\example")).toBe("services/example");
+    expect(normalizeScope("  progress_review.enabled ")).toBe(
+      "progress_review.enabled",
+    );
+    expect(normalizeScope("A")).not.toBe(normalizeScope("a"));
+  });
+
+  it("reads one cause however it is spelled", () => {
+    expect(normalizeCause(" Missing_Test  Owner ")).toBe("missing-test-owner");
+  });
+});
+
+describe("finding identity", () => {
+  it("is the same for equivalent spellings and different for another cause", () => {
+    const a = findingId("example/app", "m", "./x/", "Stale_Default");
+    const b = findingId("Example/App", "m", "x", "stale-default");
+    expect(a).toBe(b);
+    expect(a.startsWith("f1:")).toBe(true);
+    expect(findingId("example/app", "m", "x", "other")).not.toBe(a);
+    expect(findingId("example/app", "n", "x", "stale-default")).not.toBe(a);
+  });
+});
+
+describe("canonical JSON", () => {
+  it("sorts keys so equal values digest alike", () => {
+    expect(canonicalJson({ b: 1, a: [2, { d: 1, c: 2 }] })).toBe(
+      '{"a":[2,{"c":2,"d":1}],"b":1}',
+    );
+    expect(digestOf({ a: 1, b: 2 })).toBe(digestOf({ b: 2, a: 1 }));
+    expect(digestOf({ a: 1 })).toMatch(/^[0-9a-f]{64}$/);
+  });
+});

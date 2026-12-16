@@ -1,0 +1,476 @@
+/**
+ * The store on disk: report parity, expiry, recovery from a killed writer,
+ * concurrent reservation, and the command's exit codes. Environment changes
+ * happen only in spawned subprocesses.
+ */
+import { Database } from "bun:sqlite";
+import { describe, expect, it } from "bun:test";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { parseMs } from "../../../plugin/shared/time.ts";
+import { openDatabase } from "../../../plugin/shared/records/db.ts";
+import { findingId } from "./identity.ts";
+import { renderMarkdown } from "./markdown.ts";
+import { storeSlug } from "./location.ts";
+import { MIGRATIONS } from "./schema.ts";
+import {
+  bundle,
+  checkReport,
+  disp,
+  finding,
+  intervention,
+  judgeReport,
+  judgeSettlement,
+  REPOSITORY,
+  openExample,
+  put,
+  reservation,
+  settle,
+  scratch,
+  settlement,
+  disposition,
+  study,
+} from "./test-data.ts";
+
+const CLI = join(import.meta.dir, "cli.ts");
+const AS_OF = parseMs("2026-12-31T00:00:00.000Z");
+const FID = findingId(
+  REPOSITORY,
+  "machine-defaults",
+  "progress_review.enabled",
+  "stale-default",
+);
+
+function filesText(dir: string): Buffer {
+  return Buffer.concat(
+    readdirSync(dir).map((name) => readFileSync(join(dir, name))),
+  );
+}
+
+async function run(
+  args: string[],
+  home: string,
+  extra: Record<string, string> = {},
+) {
+  const proc = Bun.spawn(["bun", CLI, ...args], {
+    env: { ...process.env, JIG_HOME: home, ...extra },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  const exitCode = await proc.exited;
+  return { exitCode, stdout, stderr };
+}
+
+describe("report files", () => {
+  it("writes JSON and Markdown from one model, the Markdown a pure function of the JSON", () => {
+    const home = scratch();
+    const store = openExample(home);
+    const { id } = put(store, study());
+    const check = checkReport("D", [
+      finding("A", {
+        claim: "Pipes | and *stars* and <b>tags</b> and [links](x)",
+      }),
+    ]);
+    settle(store, settlement(id, "check", check));
+    settle(
+      store,
+      judgeSettlement(
+        id,
+        check,
+        judgeReport("D", [disposition("A", "uncertain")]),
+      ),
+    );
+    put(store, disp(id, FID, "rejected", { reason: "Not now | really" }));
+    put(store, intervention(FID));
+    const files = store.report(AS_OF);
+    expect(files.ok).toBe(true);
+    if (!files.ok) return;
+    const json = JSON.parse(readFileSync(files.value.paths.json, "utf8"));
+    const markdown = readFileSync(files.value.paths.markdown, "utf8");
+    expect(markdown).toBe(renderMarkdown(json));
+    expect(json.storeRevision).toBe(store.model(AS_OF).storeRevision);
+    expect(json.asOf).toBe("2026-12-31T00:00:00.000Z");
+    expect(markdown).toContain("Store revision");
+    // Stored text cannot add markup or a table cell.
+    expect(markdown).not.toContain("<b>");
+    expect(markdown).not.toContain("[links](x)");
+    expect(markdown).toContain("Pipes \\| and \\*stars\\*");
+    for (const row of json.findings)
+      expect(markdown).toContain(row.id.slice(0, 11));
+    expect(statSync(files.value.paths.json).mode & 0o777).toBe(0o600);
+    expect(statSync(store.directory).mode & 0o777).toBe(0o700);
+    expect(statSync(join(store.directory, "state.sqlite")).mode & 0o777).toBe(
+      0o600,
+    );
+    store.close();
+  });
+});
+
+describe("expiry", () => {
+  it("removes every excerpt byte from every store file and keeps digests, decisions and costs", () => {
+    const home = scratch();
+    const store = openExample(home);
+    const { id } = put(store, study());
+    const secret = "EXCERPT-SENTINEL-TEXT-9f3a";
+    const check = checkReport("D", [
+      finding("A", {
+        claim: `claim ${secret}`,
+        recommendation: `advice ${secret}`,
+      }),
+    ]);
+    put(store, reservation(id, "check"));
+    settle(store, settlement(id, "check", check));
+    settle(
+      store,
+      judgeSettlement(
+        id,
+        check,
+        judgeReport("D", [disposition("A", "uncertain")]),
+      ),
+    );
+    put(
+      store,
+      bundle(id, `snapshot ${secret}`, { at: "2026-12-16T00:30:00.000Z" }),
+    );
+    put(store, disp(id, FID, "rejected", { reason: "Kept reason." }));
+    expect(store.report(AS_OF).ok).toBe(true);
+    expect(filesText(store.directory).includes(secret)).toBe(true);
+    const before = store.model(AS_OF);
+    const expired = store.expire(AS_OF, 7);
+    expect(expired.ok).toBe(true);
+    if (!expired.ok) return;
+    expect(expired.value.expiredBundles).toBeGreaterThan(0);
+    expect(expired.value.walTruncated).toBe(true);
+    expect(filesText(store.directory).includes(secret)).toBe(false);
+    const after = store.model(AS_OF);
+    expect(after.storeRevision).toBe(before.storeRevision + 1);
+    expect(after.costs).toEqual(before.costs);
+    expect(after.pairs).toEqual(before.pairs);
+    const row = after.findings[0];
+    expect(row?.claimDigest).toBe(before.findings[0]?.claimDigest ?? "");
+    expect(row?.claim).toBeNull();
+    expect(row?.decision?.reason).toBe("Kept reason.");
+    expect(after.missingEvidence.some((item) => item.state === "expired")).toBe(
+      true,
+    );
+    expect(
+      after.missingEvidence.find((item) => item.state === "expired")
+        ?.irreproducible,
+    ).toContain("machine-defaults/D");
+    // The report files were regenerated without the bytes.
+    expect(
+      readFileSync(join(store.directory, "report.md"), "utf8"),
+    ).not.toContain(secret);
+    // A replay never restores expired bytes.
+    settle(store, settlement(id, "check", check));
+    put(
+      store,
+      bundle(id, `snapshot ${secret}`, { at: "2026-12-16T00:30:00.000Z" }),
+    );
+    put(store, bundle(id, `claim ${secret}`));
+    expect(filesText(store.directory).includes(secret)).toBe(false);
+    store.close();
+  });
+
+  it("overwrites the pages a large snapshot leaves free", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    const secret = "LARGE-SENTINEL-7c1e";
+    put(store, bundle(id, `${secret} `.repeat(5_000)));
+    expect(filesText(store.directory).includes(secret)).toBe(true);
+    expect(store.expire(AS_OF, 7).ok).toBe(true);
+    expect(filesText(store.directory).includes(secret)).toBe(false);
+    store.close();
+  });
+
+  it("keeps bundles inside the retention", () => {
+    const store = openExample(scratch());
+    const { id } = put(store, study());
+    put(store, bundle(id, "fresh", { at: "2026-12-30T00:00:00.000Z" }));
+    const expired = store.expire(AS_OF, 7);
+    expect(expired.ok && expired.value.expiredBundles).toBe(0);
+    store.close();
+  });
+});
+
+describe("report files and expiry together", () => {
+  it("writes under the write lock, so no report is made from bytes being expired", () => {
+    const store = openExample();
+    put(store, study());
+    expect(store.report(AS_OF).ok).toBe(true);
+    const path = join(store.directory, "state.sqlite");
+    const report = join(store.directory, "report.json");
+    const holder = new Database(path);
+    holder.run("BEGIN IMMEDIATE");
+    // The store's own connection, told not to wait for the holder.
+    openDatabase({ path, migrations: MIGRATIONS, busyMs: 0 });
+    const blocked = [store.report(AS_OF), store.expire(AS_OF, 0)];
+    for (const result of blocked)
+      expect(result.ok ? null : result.failure.code).toBe("storage-failed");
+    expect(readFileSync(report, "utf8")).toContain("storeRevision");
+    holder.run("COMMIT");
+    holder.close();
+    expect(store.report(AS_OF).ok).toBe(true);
+    store.close();
+  });
+
+  it("sweeps a report's leftover temporary files when it expires", () => {
+    const store = openExample();
+    put(store, study());
+    writeFileSync(join(store.directory, ".report.json.abc123.tmp"), "partial");
+    expect(store.expire(AS_OF, 7).ok).toBe(true);
+    expect(readdirSync(store.directory)).not.toContain(
+      ".report.json.abc123.tmp",
+    );
+    store.close();
+  });
+
+  it("flags a bundle whose bytes no longer match their digest", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    const snapshot = bundle(id, "input P");
+    put(store, snapshot);
+    const missing = () =>
+      store
+        .model(AS_OF)
+        .missingEvidence.find((item) => item.digest === snapshot.digest);
+    expect(missing()).toBeUndefined();
+    const db = new Database(join(store.directory, "state.sqlite"));
+    db.run("UPDATE bundles SET content = 'altered'");
+    db.close();
+    expect(missing()?.state).toBe("damaged");
+    store.close();
+  });
+
+  it("lists every finding in the Markdown, whatever its status", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    settle(store, settlement(id, "check", checkReport("D", [finding("A")])));
+    put(store, disp(id, FID, "accepted"));
+    const markdown = renderMarkdown(store.model(AS_OF));
+    const table = markdown.slice(markdown.indexOf("## All findings"));
+    expect(markdown).toContain("## All findings");
+    expect(table).toContain(FID.slice(0, 11));
+    expect(table).toContain("accepted");
+    expect(table).toContain("D check 1: R, S");
+    store.close();
+  });
+});
+
+describe("interruption", () => {
+  it("leaves nothing of a transaction its writer was killed in", async () => {
+    const home = scratch();
+    const store = openExample(home);
+    const { id } = put(store, study());
+    const revision = store.model(AS_OF).storeRevision;
+    const path = join(store.directory, "state.sqlite");
+    store.close();
+    const script = `
+      import { Database } from "bun:sqlite";
+      const db = new Database(${JSON.stringify(path)});
+      db.run("PRAGMA busy_timeout = 10000");
+      db.run("BEGIN IMMEDIATE");
+      db.run("INSERT INTO events (id, kind, input_digest, body) VALUES ('x', 'revisit', 'x', '{}')");
+      db.run("UPDATE store_meta SET revision = revision + 5");
+      console.log("ready");
+      await new Promise(() => {});
+    `;
+    const child = Bun.spawn(["bun", "-e", script], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const reader = child.stdout.getReader();
+    const line = new TextDecoder().decode((await reader.read()).value);
+    expect(line).toContain("ready");
+    child.kill("SIGKILL");
+    await child.exited;
+    const again = openExample(home);
+    expect(again.model(AS_OF).storeRevision).toBe(revision);
+    expect(put(again, bundle(id, "after the crash")).created).toBe(true);
+    expect(again.model(AS_OF).studies[0]?.id).toBe(id);
+    again.close();
+  });
+
+  it("recovers an attempt killed between reserve and settle", async () => {
+    const home = scratch();
+    const store = openExample(home);
+    const { id } = put(store, study());
+    store.close();
+    const script = `
+      import { openStore } from ${JSON.stringify(join(import.meta.dir, "store.ts"))};
+      const opened = openStore(${JSON.stringify(REPOSITORY)}, { JIG_HOME: ${JSON.stringify(home)} });
+      if (!opened.ok) throw new Error(opened.failure.reason);
+      const made = opened.value.record(${JSON.stringify(reservation(id, "check"))});
+      console.log(JSON.stringify(made));
+      await new Promise(() => {});
+    `;
+    const child = Bun.spawn(["bun", "-e", script], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const line = new TextDecoder().decode(
+      (await child.stdout.getReader().read()).value,
+    );
+    expect(JSON.parse(line).value.created).toBe(true);
+    child.kill("SIGKILL");
+    await child.exited;
+    const again = openExample(home);
+    const view = again.model(AS_OF);
+    expect(view.attempts[0]).toMatchObject({
+      status: "unsettled",
+      chargeState: "unresolved",
+    });
+    expect(view.costs).toMatchObject({
+      unresolvedAttempts: 1,
+      heldMicroUsd: 500_000,
+    });
+    // The caller learns not to resend, and can still settle it.
+    expect(put(again, reservation(id, "check")).created).toBe(false);
+    expect(
+      settle(again, settlement(id, "check", checkReport("D", []))).created,
+    ).toBe(true);
+    again.close();
+  });
+});
+
+describe("command", () => {
+  it("creates one attempt when many processes reserve it at once", async () => {
+    const home = scratch();
+    const store = openExample(home);
+    const { id } = put(store, study());
+    store.close();
+    const file = join(scratch(), "reservation.json");
+    writeFileSync(file, JSON.stringify(reservation(id, "check")));
+    const runs = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        run(["record", "--repository", REPOSITORY, "--file", file], home),
+      ),
+    );
+    for (const result of runs) expectSpawnExit(result, 0);
+    const createdCount = runs.filter(
+      (result) => JSON.parse(result.stdout).created === true,
+    ).length;
+    expect(createdCount).toBe(1);
+    const again = openExample(home);
+    expect(again.model(AS_OF).attempts).toHaveLength(1);
+    expect(again.model(AS_OF).storeRevision).toBe(2);
+    again.close();
+  });
+
+  it("exits 0 when done, 1 when refused and 2 on misuse", async () => {
+    const home = scratch();
+    const file = join(scratch(), "study.json");
+    writeFileSync(file, JSON.stringify(study()));
+    const done = await run(
+      ["record", "--repository", REPOSITORY, "--file", file],
+      home,
+    );
+    expectSpawnExit(done, 0);
+    const bad = join(scratch(), "bad.json");
+    writeFileSync(bad, JSON.stringify({ version: 1, type: "study" }));
+    const refused = await run(
+      ["record", "--repository", REPOSITORY, "--file", bad],
+      home,
+    );
+    expectSpawnExit(refused, 1);
+    expect(JSON.parse(refused.stderr).code).toBe("invalid-record");
+    const other = await run(
+      ["record", "--repository", "other/repo", "--file", file],
+      home,
+    );
+    expectSpawnExit(other, 1);
+    expect(JSON.parse(other.stderr).code).toBe("wrong-repository");
+    const mismatch = scratch();
+    expectSpawnExit(
+      await run(
+        [
+          "report",
+          "--repository",
+          REPOSITORY,
+          "--as-of",
+          "2026-12-31T00:00:00Z",
+        ],
+        home,
+      ),
+      0,
+    );
+    expect(
+      readFileSync(
+        join(home, "procedures", storeSlug(REPOSITORY), "report.md"),
+        "utf8",
+      ),
+    ).toContain("Procedure findings");
+    expectSpawnExit(await run(["nonsense"], mismatch), 2);
+    expectSpawnExit(await run(["report"], mismatch), 2);
+    expectSpawnExit(
+      await run(["expire", "--repository", REPOSITORY], mismatch),
+      2,
+    );
+    expectSpawnExit(
+      await run(
+        ["report", "--repository", REPOSITORY, "--as-of", "soon"],
+        mismatch,
+      ),
+      2,
+    );
+    expectSpawnExit(
+      await run(
+        ["record", "--repository", REPOSITORY, "--file", "/nonexistent.json"],
+        mismatch,
+      ),
+      2,
+    );
+  });
+
+  it("refuses a home inside a working tree with its code", async () => {
+    const tree = scratch();
+    Bun.spawnSync(["mkdir", join(tree, ".git")]);
+    const result = await run(
+      ["report", "--repository", REPOSITORY],
+      join(tree, "home"),
+    );
+    expectSpawnExit(result, 1);
+    expect(JSON.parse(result.stderr).code).toBe("inside-working-tree");
+  });
+
+  it("expires through the command", async () => {
+    const home = scratch();
+    const file = join(scratch(), "bundle.json");
+    const store = openExample(home);
+    const { id } = put(store, study());
+    store.close();
+    writeFileSync(
+      file,
+      JSON.stringify(
+        bundle(id, "old text", { at: "2026-12-01T00:00:00.000Z" }),
+      ),
+    );
+    expectSpawnExit(
+      await run(["record", "--repository", REPOSITORY, "--file", file], home),
+      0,
+    );
+    const expired = await run(
+      [
+        "expire",
+        "--repository",
+        REPOSITORY,
+        "--retention-days",
+        "7",
+        "--as-of",
+        "2026-12-31T00:00:00Z",
+      ],
+      home,
+    );
+    expectSpawnExit(expired, 0);
+    expect(JSON.parse(expired.stdout)).toMatchObject({
+      ok: true,
+      expiredBundles: 1,
+      walTruncated: true,
+    });
+  });
+});

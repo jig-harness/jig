@@ -1,0 +1,203 @@
+/**
+ * The private, transactional store: one SQLite database per repository,
+ * outside every working tree (`location.ts`). Records go in as immutable
+ * facts (`ingest.ts`); every report, status and count is derived on read
+ * (`report.ts`), so the order facts arrive in never matters. Failures are
+ * `Outcome` values with stable codes.
+ *
+ * These are not plugin records. If they ever ship in the plugin they must be
+ * registered in `plugin/RECORDS.md` first.
+ */
+import type { Database } from "bun:sqlite";
+import { join } from "node:path";
+import {
+  failed,
+  JigError,
+  ok,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
+import {
+  closeDatabase,
+  inTransaction,
+  openDatabase,
+} from "../../../plugin/shared/records/db.ts";
+import { loadFacts } from "./facts.ts";
+import { clearExpired, type ExpiryResult, truncateLog } from "./expiry.ts";
+import { normalizeRepository } from "./identity.ts";
+import { type IngestCode, ingest, type RecordResult } from "./ingest.ts";
+import {
+  DATABASE_FILE,
+  type LocationCode,
+  prepareStoreDirectory,
+  removeFile,
+  restrictFiles,
+  sweepTemporaries,
+  writeAtomically,
+} from "./location.ts";
+import { renderMarkdown as markdownOf } from "./markdown.ts";
+import { parseRecord, type RecordCode } from "./records.ts";
+import { buildModel, type ReportModel } from "./report.ts";
+import { MIGRATIONS } from "./schema.ts";
+
+export type StoreCode =
+  | LocationCode
+  | RecordCode
+  | IngestCode
+  | "unopenable"
+  | "storage-failed"
+  | "write-failed";
+
+type Env = Record<string, string | undefined>;
+
+export interface ReportFiles {
+  model: ReportModel;
+  markdown: string;
+  paths: { json: string; markdown: string };
+}
+
+export interface Store {
+  readonly directory: string;
+  readonly repository: string;
+  record(raw: unknown): Outcome<RecordResult, StoreCode>;
+  /** Derive the model as of an instant from one read transaction. */
+  model(asOfMs: number): ReportModel;
+  /** Write `report.json` and `report.md` from one model. */
+  report(asOfMs: number): Outcome<ReportFiles, StoreCode>;
+  expire(
+    asOfMs: number,
+    retentionDays: number,
+  ): Outcome<ExpiryResult, StoreCode>;
+  close(): void;
+}
+
+/** Thrown inside a transaction to roll it back with a refusal. */
+class Refused extends JigError<StoreCode> {}
+
+/**
+ * Run `work` holding the write lock: what it writes lands whole, or, when it
+ * refuses or SQLite fails, not at all.
+ */
+function locked<T>(
+  db: Database,
+  work: () => Outcome<T, StoreCode>,
+): Outcome<T, StoreCode> {
+  try {
+    return inTransaction(db, () => {
+      const result = work();
+      if (!result.ok)
+        throw new Refused(result.failure.code, result.failure.reason);
+      return result;
+    });
+  } catch (error) {
+    if (error instanceof Refused) return failed(error.code, error.message);
+    return failed(
+      "storage-failed",
+      `the store could not be written: ${error instanceof Error ? error.message : String(error)}`,
+      error,
+    );
+  }
+}
+
+function claimRepository(
+  db: Database,
+  repository: string,
+): Outcome<void, StoreCode> {
+  return locked(db, () => {
+    const row = db.query("SELECT repository FROM store_meta").get() as {
+      repository: string;
+    } | null;
+    if (row === null) {
+      db.query(
+        "INSERT INTO store_meta (id, repository, revision) VALUES (1, ?, 0)",
+      ).run(repository);
+      return ok(undefined);
+    }
+    return row.repository === repository
+      ? ok(undefined)
+      : failed(
+          "wrong-repository",
+          `this store holds ${row.repository}, not ${repository}`,
+        );
+  });
+}
+
+/** Write both report files from the state the write lock holds still. */
+function reportFiles(
+  directory: string,
+  db: Database,
+  asOfMs: number,
+): Outcome<ReportFiles, StoreCode> {
+  sweepTemporaries(directory);
+  const model = buildModel(loadFacts(db, asOfMs));
+  const markdown = markdownOf(model);
+  const json = join(directory, "report.json");
+  const md = join(directory, "report.md");
+  const first = writeAtomically(
+    directory,
+    "report.json",
+    `${JSON.stringify(model, null, 2)}\n`,
+  );
+  if (!first.ok) return first;
+  const second = writeAtomically(directory, "report.md", markdown);
+  if (!second.ok) return second;
+  return ok({ model, markdown, paths: { json, markdown: md } });
+}
+
+/** Open (creating if needed) the store of one repository. */
+export function openStore(
+  repository: string,
+  env: Env = process.env,
+): Outcome<Store, StoreCode> {
+  const normalized = normalizeRepository(repository);
+  const prepared = prepareStoreDirectory(env, normalized);
+  if (!prepared.ok) return prepared;
+  const directory = prepared.value;
+  const path = join(directory, DATABASE_FILE);
+  const opened = openDatabase({ path, migrations: MIGRATIONS });
+  if (!opened.ok)
+    return failed("unopenable", opened.failure.reason, opened.failure.cause);
+  const db = opened.value;
+  const claimed = claimRepository(db, normalized);
+  restrictFiles(directory);
+  if (!claimed.ok) return claimed;
+  const report = (asOfMs: number) =>
+    locked(db, () => reportFiles(directory, db, asOfMs));
+
+  return ok({
+    directory,
+    repository: normalized,
+    record(raw) {
+      const parsed = parseRecord(raw);
+      if (!parsed.ok) return parsed;
+      const written = locked(db, () => {
+        const result = ingest(db, parsed.value, normalized);
+        if (result.ok && result.value.created)
+          db.run("UPDATE store_meta SET revision = revision + 1");
+        return result;
+      });
+      restrictFiles(directory);
+      return written;
+    },
+    model: (asOfMs) =>
+      db.transaction(() => buildModel(loadFacts(db, asOfMs))).deferred(),
+    report,
+    expire(asOfMs, retentionDays) {
+      db.run("PRAGMA secure_delete = ON");
+      const cleared = locked(db, () => {
+        sweepTemporaries(directory);
+        removeFile(join(directory, "report.json"));
+        removeFile(join(directory, "report.md"));
+        return ok(clearExpired(db, asOfMs, retentionDays));
+      });
+      if (!cleared.ok) return cleared;
+      const walTruncated = truncateLog(db, directory);
+      restrictFiles(directory);
+      const regenerated = report(asOfMs);
+      if (!regenerated.ok) return regenerated;
+      return ok({ expiredBundles: cleared.value, walTruncated });
+    },
+    close() {
+      closeDatabase(path);
+    },
+  });
+}

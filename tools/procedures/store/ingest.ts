@@ -1,0 +1,451 @@
+/**
+ * Writing one parsed record as an immutable fact. Every write is
+ * idempotent: the same content again creates nothing, and different content
+ * under the same key is a `conflict`, the first stands. No state is kept
+ * here; later records never edit earlier ones, so the order they arrive in
+ * cannot matter. A record that refers to something the store does not hold
+ * (a mistyped key, or a fact that arrived early) is refused with nothing
+ * written, so it is never kept where no report would show it; delivering it
+ * again later gives the same store. The caller runs this inside one write
+ * transaction.
+ */
+import type { Database } from "bun:sqlite";
+import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import { outcomeRecordKey } from "../../outcome-check/handoff.ts";
+import { parseHandoff } from "../../outcome-check/record.ts";
+import {
+  stored,
+  type StoredDisposition,
+  type StoredFinding,
+  type StoredSettlement,
+} from "./facts.ts";
+import {
+  digestOf,
+  findingId,
+  normalizeRepository,
+  sha256Hex,
+} from "./identity.ts";
+import type {
+  BundleRecord,
+  DispositionRecord,
+  InterventionRecord,
+  ParsedRecord,
+  RecheckRecord,
+  ReconciliationRecord,
+  ReservationRecord,
+  RevisitRecord,
+  SettlementRecord,
+  StudyRecord,
+} from "./records.ts";
+
+export type IngestCode =
+  | "conflict"
+  | "unknown-study"
+  | "unknown-case"
+  | "unknown-evidence"
+  | "unreserved-attempt"
+  | "unknown-observation"
+  | "unknown-finding"
+  | "unknown-intervention"
+  | "wrong-repository";
+
+export interface RecordResult {
+  type: ParsedRecord["type"];
+  /** The study id, the intervention key or the content digest of the record. */
+  id: string;
+  /** Whether this call stored something new. */
+  created: boolean;
+  /** A settlement's report digest: what the judge's `checkReportDigest` names. */
+  reportDigest?: string | null;
+}
+
+type Result = Outcome<RecordResult, IngestCode>;
+
+function created(
+  type: ParsedRecord["type"],
+  id: string,
+  isNew: boolean,
+): Result {
+  return ok({ type, id, created: isNew });
+}
+
+/** Whether the last statement inserted a row. */
+function inserted(db: Database): boolean {
+  return (db.query("SELECT changes() AS n").get() as { n: number }).n > 0;
+}
+
+/** The study id: the digest of its content without the seal time. */
+export function studyId(record: StudyRecord): string {
+  const { sealedAt: _sealedAt, ...content } = record;
+  return digestOf(content);
+}
+
+function putStudy(
+  db: Database,
+  record: StudyRecord,
+  repository: string,
+): Result {
+  if (normalizeRepository(record.repository) !== repository)
+    return failed(
+      "wrong-repository",
+      `this store holds ${repository}, not ${record.repository}`,
+    );
+  const id = studyId(record);
+  db.query(
+    "INSERT OR IGNORE INTO studies (id, sealed_at, body) VALUES (?, ?, ?)",
+  ).run(id, record.sealedAt, JSON.stringify(record));
+  return created("study", id, inserted(db));
+}
+
+function putBundle(db: Database, record: BundleRecord): Result {
+  if (studyOf(db, record.study) === null)
+    return failed("unknown-study", `no study ${record.study}`);
+  db.query(
+    "INSERT OR IGNORE INTO bundles (study, digest, at, size, content) VALUES (?, ?, ?, ?, ?)",
+  ).run(
+    record.study,
+    record.digest,
+    record.at,
+    Buffer.byteLength(record.content),
+    record.content,
+  );
+  return created("bundle", record.digest, inserted(db));
+}
+
+function studyOf(db: Database, id: string): StudyRecord | null {
+  const row = db.query("SELECT body FROM studies WHERE id = ?").get(id) as {
+    body: string;
+  } | null;
+  return row === null ? null : stored<StudyRecord>(row.body);
+}
+
+type AttemptRecord =
+  | ReservationRecord
+  | SettlementRecord
+  | ReconciliationRecord;
+
+/** The manifest input ids of the attempt's case, or the refusal. */
+function caseInputs(
+  db: Database,
+  record: AttemptRecord,
+): Outcome<Set<string>, IngestCode> {
+  const study = studyOf(db, record.study);
+  if (study === null)
+    return failed("unknown-study", `no study ${record.study}`);
+  const found = study.cases.find(
+    (item) => item.instance === record.instance && item.case === record.case,
+  );
+  if (found === undefined)
+    return failed(
+      "unknown-case",
+      `the study has no case ${record.instance}/${record.case}`,
+    );
+  return ok(new Set(found.inputs.map((input) => input.id)));
+}
+
+type AttemptTable = "reservations" | "settlements" | "reconciliations";
+
+const ATTEMPT_COLUMNS =
+  "study, instance, case_id, arm, number, input_digest, body";
+
+/** Insert an attempt-keyed row once; the same content again is a no-op, other content a conflict. */
+function putAttemptRow(
+  db: Database,
+  table: AttemptTable,
+  record: AttemptRecord,
+  body: unknown,
+  inputDigest: string,
+): Result {
+  const key = [
+    record.study,
+    record.instance,
+    record.case,
+    record.arm,
+    record.number,
+  ];
+  const existing = attemptRow(db, table, record);
+  const id = key.join("|");
+  if (existing !== null)
+    return existing.input_digest === inputDigest
+      ? created(record.type, id, false)
+      : failed(
+          "conflict",
+          `${record.type} for ${id} already holds a different result; the first stands`,
+        );
+  db.query(
+    `INSERT INTO ${table} (${ATTEMPT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(...key, inputDigest, JSON.stringify(body));
+  return created(record.type, id, true);
+}
+
+type AttemptKey = Pick<
+  AttemptRecord,
+  "study" | "instance" | "case" | "arm" | "number"
+>;
+
+/** One attempt's row in `table`, or null. */
+function attemptRow(
+  db: Database,
+  table: AttemptTable,
+  key: AttemptKey,
+): { input_digest: string; body: string } | null {
+  return db
+    .query(
+      `SELECT input_digest, body FROM ${table} WHERE study = ? AND instance = ? AND case_id = ? AND arm = ? AND number = ?`,
+    )
+    .get(key.study, key.instance, key.case, key.arm, key.number) as {
+    input_digest: string;
+    body: string;
+  } | null;
+}
+
+/** An attempt is reserved before it is sent, so a result without one is refused. */
+function reservedInputs(
+  db: Database,
+  record: SettlementRecord | ReconciliationRecord,
+): Outcome<Set<string>, IngestCode> {
+  const inputs = caseInputs(db, record);
+  if (!inputs.ok || attemptRow(db, "reservations", record) !== null)
+    return inputs;
+  return failed(
+    "unreserved-attempt",
+    `${record.arm} attempt ${record.number} of ${record.instance}/${record.case} was never reserved`,
+  );
+}
+
+function putReservation(db: Database, record: ReservationRecord): Result {
+  const inputs = caseInputs(db, record);
+  if (!inputs.ok) return inputs;
+  return putAttemptRow(db, "reservations", record, record, digestOf(record));
+}
+
+function putReconciliation(db: Database, record: ReconciliationRecord): Result {
+  const inputs = reservedInputs(db, record);
+  if (!inputs.ok) return inputs;
+  return putAttemptRow(db, "reconciliations", record, record, digestOf(record));
+}
+
+/** Keep the long text of a report as bundles and the structure with digests. */
+function structured(
+  db: Database,
+  record: SettlementRecord,
+  inputs: Set<string>,
+): Outcome<
+  { findings: StoredFinding[]; dispositions: StoredDisposition[] },
+  IngestCode
+> {
+  const report = record.report ?? undefined;
+  const findings: StoredFinding[] = [];
+  const dispositions: StoredDisposition[] = [];
+  if (report === undefined) return ok({ findings, dispositions });
+  const keep = (text: string): string => {
+    const digest = sha256Hex(text);
+    putBundle(db, {
+      version: 1,
+      type: "bundle",
+      study: record.study,
+      digest,
+      at: record.finishedAt,
+      content: text,
+    });
+    return digest;
+  };
+  const references = (ids: string[]) => ids.every((id) => inputs.has(id));
+  const reported = "findings" in report ? report.findings : report.additions;
+  for (const item of reported) {
+    if (!references(item.evidence))
+      return failed(
+        "unknown-evidence",
+        `finding ${item.id} cites evidence outside the case's manifest`,
+      );
+    findings.push({
+      id: item.id,
+      kind: item.kind,
+      scope: item.scope,
+      cause: item.cause,
+      evidence: item.evidence,
+      claimDigest: keep(item.claim),
+      recommendationDigest: keep(item.recommendation),
+    });
+  }
+  if ("dispositions" in report)
+    for (const item of report.dispositions) {
+      if (!references(item.evidence))
+        return failed(
+          "unknown-evidence",
+          `disposition ${item.id} cites evidence outside the case's manifest`,
+        );
+      dispositions.push({
+        id: item.id,
+        decision: item.decision,
+        evidence: item.evidence,
+        reasonDigest: keep(item.reason),
+      });
+    }
+  return ok({ findings, dispositions });
+}
+
+function putSettlement(db: Database, record: SettlementRecord): Result {
+  const inputs = reservedInputs(db, record);
+  if (!inputs.ok) return inputs;
+  const inputDigest = digestOf(record);
+  const report = record.report ?? null;
+  const reportDigest = report === null ? null : digestOf(report);
+  const store = (body: unknown): Result => {
+    const row = putAttemptRow(db, "settlements", record, body, inputDigest);
+    return row.ok ? ok({ ...row.value, reportDigest }) : row;
+  };
+  // A replay stores nothing, so it never restores bytes an expiry removed.
+  if (attemptRow(db, "settlements", record) !== null) return store({});
+  const kept = structured(db, record, inputs.value);
+  if (!kept.ok) return kept;
+  const body: StoredSettlement = {
+    study: record.study,
+    instance: record.instance,
+    case: record.case,
+    arm: record.arm,
+    number: record.number,
+    outcome: record.outcome,
+    reason: record.reason,
+    finishedAt: record.finishedAt,
+    elapsedMs: record.elapsedMs,
+    chargeMicroUsd: record.chargeMicroUsd,
+    reportStatus: report === null ? null : report.status,
+    reportDigest,
+    checkReportDigest: record.checkReportDigest ?? null,
+    findings: kept.value.findings,
+    dispositions: kept.value.dispositions,
+  };
+  return store(body);
+}
+
+/** The intervention key: the finding and the outcome record's key. */
+export function interventionKey(record: InterventionRecord): string {
+  const handoff = parseHandoff({
+    version: 1,
+    intervention: record.intervention,
+    goal: record.goal,
+  });
+  return `${record.finding}|${outcomeRecordKey(handoff.intervention)}`;
+}
+
+function putEvent(
+  db: Database,
+  type: ParsedRecord["type"],
+  id: string,
+  record: ParsedRecord,
+): Result {
+  const inputDigest = digestOf(record);
+  const existing = db
+    .query("SELECT input_digest FROM events WHERE id = ?")
+    .get(id) as {
+    input_digest: string;
+  } | null;
+  if (existing !== null)
+    return existing.input_digest === inputDigest
+      ? created(type, id, false)
+      : failed(
+          "conflict",
+          `${type} ${id} already holds different content; the first stands`,
+        );
+  db.query(
+    "INSERT INTO events (id, kind, input_digest, body) VALUES (?, ?, ?, ?)",
+  ).run(id, type, inputDigest, JSON.stringify(record));
+  return created(type, id, true);
+}
+
+/** The identity of each finding a settlement reported, by its local id. */
+function identities(
+  repository: string,
+  settlement: StoredSettlement,
+): Map<string, string> {
+  return new Map(
+    settlement.findings.map((item) => [
+      item.id,
+      findingId(repository, settlement.instance, item.scope, item.cause),
+    ]),
+  );
+}
+
+/** Whether any settled attempt reported the finding. */
+function observed(db: Database, repository: string, finding: string): boolean {
+  const rows = db.query("SELECT body FROM settlements").all() as {
+    body: string;
+  }[];
+  return rows.some((row) =>
+    [
+      ...identities(repository, stored<StoredSettlement>(row.body)).values(),
+    ].includes(finding),
+  );
+}
+
+function putDisposition(
+  db: Database,
+  record: DispositionRecord,
+  repository: string,
+): Result {
+  const row = attemptRow(db, "settlements", record.observation);
+  const reported =
+    row === null
+      ? undefined
+      : identities(repository, stored<StoredSettlement>(row.body)).get(
+          record.observation.finding,
+        );
+  return reported === record.finding
+    ? putEvent(db, record.type, digestOf(record), record)
+    : failed(
+        "unknown-observation",
+        `no settled attempt reported ${record.finding} as ${record.observation.finding}`,
+      );
+}
+
+function aboutFinding(
+  db: Database,
+  record: InterventionRecord | RevisitRecord,
+  repository: string,
+  id: string,
+): Result {
+  return observed(db, repository, record.finding)
+    ? putEvent(db, record.type, id, record)
+    : failed(
+        "unknown-finding",
+        `no settled attempt reported ${record.finding}`,
+      );
+}
+
+function putRecheck(db: Database, record: RecheckRecord): Result {
+  const known = db
+    .query("SELECT 1 FROM events WHERE kind = 'intervention' AND id = ?")
+    .get(record.intervention);
+  return known === null
+    ? failed("unknown-intervention", `no intervention ${record.intervention}`)
+    : putEvent(db, record.type, digestOf(record), record);
+}
+
+/** Store one parsed record in the open write transaction. */
+export function ingest(
+  db: Database,
+  record: ParsedRecord,
+  repository: string,
+): Result {
+  switch (record.type) {
+    case "study":
+      return putStudy(db, record, repository);
+    case "bundle":
+      return putBundle(db, record);
+    case "reservation":
+      return putReservation(db, record);
+    case "settlement":
+      return putSettlement(db, record);
+    case "reconciliation":
+      return putReconciliation(db, record);
+    case "disposition":
+      return putDisposition(db, record, repository);
+    case "revisit":
+      return aboutFinding(db, record, repository, digestOf(record));
+    case "intervention":
+      return aboutFinding(db, record, repository, interventionKey(record));
+    case "recheck":
+      return putRecheck(db, record);
+  }
+}

@@ -85,6 +85,44 @@ function waiting(
   };
 }
 
+export interface Comparison {
+  status: "improved" | "regressed" | "inconclusive";
+  reason: string;
+}
+
+/**
+ * One outcome value against the goal's baseline: movement in the expected
+ * direction is improved, movement the wrong way beyond the regression
+ * tolerance is regressed, and anything else is inconclusive. The same rule
+ * serves every reader of a recheck's measurement.
+ */
+export function compareOutcome(
+  goal: Pick<Goal, "baseline" | "direction" | "regressionTolerance">,
+  outcomeValue: number,
+): Comparison {
+  const baseline = goal.baseline.value;
+  const unit = goal.baseline.unit;
+  const movement =
+    goal.direction === "increase"
+      ? outcomeValue - baseline
+      : baseline - outcomeValue;
+  const tolerance = Math.abs(baseline) * goal.regressionTolerance;
+  if (movement > 0)
+    return {
+      status: "improved",
+      reason: `outcome ${shown(outcomeValue)} ${unit} improved on baseline ${shown(baseline)} ${unit}`,
+    };
+  if (-movement > tolerance)
+    return {
+      status: "regressed",
+      reason: `outcome ${shown(outcomeValue)} ${unit} regressed beyond tolerance ${shown(tolerance)} ${unit} from baseline ${shown(baseline)} ${unit}`,
+    };
+  return {
+    status: "inconclusive",
+    reason: `outcome ${shown(outcomeValue)} ${unit} stayed within tolerance of baseline ${shown(baseline)} ${unit}`,
+  };
+}
+
 type VerdictBase = Omit<Verdict, "status" | "reason" | "outcomeValue">;
 
 function comparedVerdict(
@@ -100,33 +138,12 @@ function comparedVerdict(
       outcomeValue: null,
       reason: `verdict prevented: ${live.length} live values inside the comparison window; record one value aggregated over the window`,
     };
-  const outcomeValue = only.value;
-  const baseline = goal.baseline.value;
-  const unit = goal.baseline.unit;
-  const movement =
-    goal.direction === "increase"
-      ? outcomeValue - baseline
-      : baseline - outcomeValue;
-  const tolerance = Math.abs(baseline) * goal.regressionTolerance;
-  if (movement > 0)
-    return {
-      ...base,
-      status: "improved",
-      outcomeValue,
-      reason: `outcome ${shown(outcomeValue)} ${unit} improved on baseline ${shown(baseline)} ${unit}`,
-    };
-  if (-movement > tolerance)
-    return {
-      ...base,
-      status: "regressed",
-      outcomeValue,
-      reason: `outcome ${shown(outcomeValue)} ${unit} regressed beyond tolerance ${shown(tolerance)} ${unit} from baseline ${shown(baseline)} ${unit}`,
-    };
+  const compared = compareOutcome(goal, only.value);
   return {
     ...base,
-    status: "inconclusive",
-    outcomeValue,
-    reason: `outcome ${shown(outcomeValue)} ${unit} stayed within tolerance of baseline ${shown(baseline)} ${unit}`,
+    status: compared.status,
+    outcomeValue: only.value,
+    reason: compared.reason,
   };
 }
 

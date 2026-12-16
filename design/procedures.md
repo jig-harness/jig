@@ -317,7 +317,8 @@ The pilot keeps a private per-repository store outside every checkout under
 the host resolves the destination, including symlinks, and refuses or relocates
 one that is inside a working tree. The host writes versioned records
 transactionally. A reader can regenerate `report.json` and `report.md` from
-the last committed state. If these become plugin records, register their
+the last committed state. The [pilot's store](../tools/procedures/store/README.md)
+implements this. If these become plugin records, register their
 schemas, ownership and retention in the
 [record inventory](../plugin/RECORDS.md) and its registry before shipping.
 
