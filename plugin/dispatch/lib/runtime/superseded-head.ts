@@ -76,12 +76,20 @@ export function recoverCheckout(
   );
 }
 
-const UNRECORDED_BRANCH =
-  "the local branch is not at a recorded pull request head";
-/** Why a replacement was not prepared. `structural` is the stable fact a caller branches on; `reason` is for a person. */
+/** Why a replacement was not prepared. `structural` is the stable fact a caller branches on, set where the refusal is decided; `reason` is for a person. */
 export interface ReplacementRefusal {
   reason: string;
   structural: boolean;
+}
+const UNRECORDED_BRANCH: ReplacementRefusal = {
+  reason: "the local branch is not at a recorded pull request head",
+  structural: true,
+};
+function retryable(reason: string): ReplacementRefusal {
+  return { reason, structural: false };
+}
+function retryableUnless(reason: string | null): ReplacementRefusal | null {
+  return reason === null ? null : retryable(reason);
 }
 export interface RemovedTree {
   actor: string;
@@ -99,20 +107,24 @@ function branchAt(
   ref: string,
   head: string,
   authorized: (at: string) => boolean,
-): { at: string | null } | { reason: string } {
+): { at: string | null } | { refusal: ReplacementRefusal } {
   const read = git("rev-parse", "--verify", "--quiet", ref);
   if (read.status === 1) return { at: null };
   if (read.status !== 0)
     return {
-      reason: `cannot read the local branch (exit ${read.status}): ${output(read)}`,
+      refusal: retryable(
+        `cannot read the local branch (exit ${read.status}): ${output(read)}`,
+      ),
     };
   const at = read.stdout.trim();
-  if (!authorized(at)) return { reason: UNRECORDED_BRANCH };
+  if (!authorized(at)) return { refusal: UNRECORDED_BRANCH };
   if (at === head) return { at };
   const fetch = git("fetch", "--quiet", "--no-tags", "origin", ref);
   if (fetch.status !== 0)
     return {
-      reason: `cannot fetch the replacement branch (exit ${fetch.status}): ${output(fetch)}`,
+      refusal: retryable(
+        `cannot fetch the replacement branch (exit ${fetch.status}): ${output(fetch)}`,
+      ),
     };
   return { at };
 }
@@ -163,11 +175,7 @@ export function prepareReplacement(
   const result = attempt("unreadable", "the replacement checkout", () =>
     prepareBoundTree(ctx, path, branch, head, removed, drivers, scan),
   );
-  if (!result.ok) return { reason: result.failure.reason, structural: false };
-  const reason = result.value;
-  return reason === null
-    ? null
-    : { reason, structural: reason === UNRECORDED_BRANCH };
+  return result.ok ? result.value : retryable(result.failure.reason);
 }
 
 function prepareBoundTree(
@@ -178,30 +186,34 @@ function prepareBoundTree(
   removed: RemovedTree,
   drivers: typeof treeDrivers,
   scan: typeof cwdHolders,
-): string | null {
+): ReplacementRefusal | null {
   const git = (...args: string[]) => ctx.run(["git", "-C", path, ...args]);
   const common = git("rev-parse", "--path-format=absolute", "--git-common-dir");
   if (common.status !== 0 || !common.stdout.trim())
-    return `cannot read the git common directory (exit ${common.status}): ${output(common)}`;
+    return retryable(
+      `cannot read the git common directory (exit ${common.status}): ${output(common)}`,
+    );
   if (peekCloneKey(common.stdout.trim()) !== removed.clone)
-    return "the replacement would open in another clone";
+    return retryable("the replacement would open in another clone");
   const ref = `refs/heads/${branch}`;
   const tree = checkout(git, branch, removed);
-  if ("reason" in tree) return tree.reason;
+  if ("reason" in tree) return retryable(tree.reason);
   const held = tree.path;
   const proof = branchAt(git, ref, head, (at) =>
     held === null
       ? at === head || removed.previous.includes(at)
       : sameReplacement(ctx, held, branch, at, removed),
   );
-  if ("reason" in proof) return proof.reason;
+  if ("refusal" in proof) return proof.refusal;
   if (held !== null) {
     if (proof.at === null) return UNRECORDED_BRANCH;
     if (proof.at === head)
-      return idleAtRecordedHead(ctx, held, branch, head, drivers, scan);
+      return retryableUnless(
+        idleAtRecordedHead(ctx, held, branch, head, drivers, scan),
+      );
     // Keep the old binding until Git has moved. Either side of an interrupted
     // checkout remains provable on the next attempt.
-    return recoverCheckout(
+    const recovered = recoverCheckout(
       ctx,
       held,
       branch,
@@ -218,10 +230,13 @@ function prepareBoundTree(
         return write.ok ? null : write.failure.reason;
       },
     );
+    return retryableUnless(recovered);
   }
   if (proof.at === null || proof.at === head) return null;
   const advanced = git("update-ref", "--no-deref", ref, head, proof.at);
   return advanced.status === 0
     ? null
-    : `cannot advance the recorded branch (exit ${advanced.status}): ${output(advanced)}`;
+    : retryable(
+        `cannot advance the recorded branch (exit ${advanced.status}): ${output(advanced)}`,
+      );
 }

@@ -1,5 +1,6 @@
 /** A re-arm a person asked for grants a spent round budget; a mechanical re-drive does not. */
 import { afterEach, expect, it } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cloneId } from "../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import { cloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
@@ -13,6 +14,7 @@ import type { Ledger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { REARM_REQUEST } from "../lib/rearm-binding.ts";
 import { readRecord } from "../lib/launches.ts";
+import { stateDb } from "../lib/state.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   checkoutOn,
@@ -125,3 +127,57 @@ it("replaces a removed worktree on explicit rearm of a stale converged drive", a
   expect(record?.workspace?.path).not.toBe(old);
   expect(driveRuns(w)).toHaveLength(1);
 });
+
+for (const runtime of ["orca", "process"] as const)
+  it.skipIf(runtime === "process" && process.platform !== "linux")(
+    `ages the request when the ${runtime} runtime refuses a replacement as structural`,
+    async () => {
+      const w = fixture(DRIVE_EXIT.MAX_ROUNDS, true);
+      machineFile(w, [account(w, "a", "a@example.com")], { runtime });
+      const git = (...args: string[]) => {
+        const r = Bun.spawnSync(
+          [
+            "git",
+            "-C",
+            w.repo,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            ...args,
+          ],
+          { env: w.env },
+        );
+        expectSpawnExit(r, 0);
+        return r.stdout.toString().trim();
+      };
+      git("worktree", "remove", join(w.root, "original-tree"));
+      w.setWorkspaces([]);
+      // The published branch stays where it is; only the local one moves.
+      const origin = join(w.root, "origin.git");
+      git("clone", "-q", "--bare", w.repo, origin);
+      git("remote", "set-url", "origin", origin);
+      git("fetch", "-q", "origin");
+      writeFileSync(join(w.dir, "pr-head-from-origin"), "");
+      const unrecorded = git(
+        "commit-tree",
+        "feature/budget^{tree}",
+        "-m",
+        "unrecorded",
+      );
+      git("update-ref", "refs/heads/feature/budget", unrecorded);
+      const r = await w.dispatch(["--apply", "--json"]);
+      expectSpawnExit(r, 0);
+      const receipt = JSON.parse(r.stdout) as TickReceipt;
+      const refusal = "the local branch is not at a recorded pull request head";
+      expect(receipt.repos[0]?.launches[0]?.detail).toContain(refusal);
+      expect(
+        stateDb(dispatchState(w))
+          .query("SELECT pr, kind, reason FROM rearm_waits")
+          .all(),
+      ).toEqual([
+        { pr: 7, kind: "tree", reason: expect.stringContaining(refusal) },
+      ]);
+      expect(git("rev-parse", "feature/budget")).toBe(unrecorded);
+    },
+  );

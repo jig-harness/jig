@@ -77,7 +77,14 @@ export function attachWorkspace<T extends WorkspaceCheckout>(
       published.ok
         ? attached.failure.reason
         : `${attached.failure.reason}; ${published.failure.reason}`,
-      { cause: attached.failure },
+      {
+        cause: published.ok
+          ? attached.failure
+          : new AggregateError(
+              [attached.failure, published.failure],
+              "binding and ownership publication both failed",
+            ),
+      },
     );
   }
   backend.prepare?.(worktree);

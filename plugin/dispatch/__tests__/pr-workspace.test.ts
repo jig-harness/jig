@@ -446,9 +446,10 @@ describe("a workspace's proof against its pull request's head", () => {
     );
     expect(same).toThrow("EISDIR");
   });
-  it("keeps a binding failure when ownership publication also fails", () => {
+  it("keeps both causes when a binding failure and ownership publication both fail", () => {
     const r = repos();
-    expect(() =>
+    const ownership = new OrcaError("ownership failed");
+    const open = () =>
       openWorkspace(
         { host: context(r.origin), runHook: () => undefined },
         r.clone,
@@ -462,11 +463,25 @@ describe("a workspace's proof against its pull request's head", () => {
             throw new Error("unexpected create");
           },
           prepare: () => {
-            throw new OrcaError("ownership failed");
+            throw ownership;
           },
         },
-      ),
-    ).toThrow("binding failed; ownership publication: ownership failed");
+      );
+    expect(open).toThrow(
+      "binding failed; ownership publication: ownership failed",
+    );
+    let thrown: unknown;
+    try {
+      open();
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as Error).cause).toMatchObject({
+      errors: [
+        { code: "unwritable", reason: "binding failed" },
+        { code: "unpublished", cause: ownership },
+      ],
+    });
   });
   it("advances only an unheld branch in the original clone at its recorded head", () => {
     const r = repos();

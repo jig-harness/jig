@@ -407,7 +407,14 @@ describe("a checkout's clone key", () => {
     expectSpawnExit(Bun.spawnSync(["git", "-C", root, "init", "-q"]), 0);
     expect(probeCloneKey(root)).toEqual({ ok: true, value: null });
     writeFileSync(join(root, ".git", "drive-pr-clone-id"), "not an id\n");
-    expect(probeCloneKey(root).ok).toBe(false);
+    expect(probeCloneKey(root)).toMatchObject({
+      ok: false,
+      failure: {
+        reason: expect.stringMatching(
+          /clone identity at .*drive-pr-clone-id is corrupted/,
+        ),
+      },
+    });
     expect(probeCloneKey(join(root, "absent")).ok).toBe(false);
   });
 
