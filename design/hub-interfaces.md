@@ -5,8 +5,8 @@ know which work to reconsider, and a build service may need to start a
 workflow. Each gets only the information and authority its job requires.
 This companion to [the hosted hub](hosted-hub.md) describes the shared
 contract for the [dashboard](hub-data.md) and dispatchers attached to
-the hub or running remotely. Local harness commands
-work without it. Private tools and external integrations are optional
+the hub or running remotely. Local harness commands work without it
+outside managed scope. Private tools and external integrations are optional
 extensions with independent permissions.
 
 ## One definition for each message
@@ -107,8 +107,8 @@ webhook tunnel.
 | Caller and proof | Allowed scope |
 | --- | --- |
 | Viewer via a trusted private front or a verified human session on its own listener | Granted repositories and permitted host details. Protect browser requests that change state against [cross-site request forgery](../GLOSSARY.md#csrf). |
-| Enrolled host via its own bearer credential | Approved repositories, queues, roles and pool memberships. The [client](../plugin/hub/host/client.ts) checks the pinned hub signature over its nonce, response status and exact body. |
-| Worker via the assigning host | Read its assigned snapshot and request a newer revision. Keep host and pool credentials local. Existing drives retain their narrow [watch credential](../GLOSSARY.md#watch-credential). |
+| Enrolled host via its credential and [proof of key possession](#registering-a-dispatcher) | Approved repositories, queues, roles and pool memberships. The [client](../plugin/hub/host/client.ts) checks the pinned hub signature over its nonce, response status and exact body. |
+| Worker via the assigning host | Read its assigned snapshot and request a newer revision. Keep host and pool credentials local. Scope any [watch credential](../GLOSSARY.md#watch-credential) to that assignment and its lifetime. |
 | Private tool client via a short-lived credential issued for that service | Only the intersection of explicitly delegated operations, current caller rights and assignment scope where applicable. |
 | Source or callback via a distinct signing key | Its registered subjects and message kinds only. A callback can report on its own delivery. |
 
@@ -117,6 +117,72 @@ Bind cursors to audience, identity and scope. On a
 reads, clear withdrawn rows, reject late replies and reacquire a scoped
 snapshot. Refuse expired, revoked or unverifiable access, including on
 replay and request lookup.
+
+### Registering a dispatcher
+
+Extend [the existing join](../plugin/hub/README.md#enrolling-a-dispatcher)
+and the [enterprise enrollment proposal](hub-enterprise-auth.md#idp-verified-host-self-enrollment).
+At cutover every dispatcher needs a fresh grant. Keep join and host
+traffic on the private listener. The attached installer asks the operator
+to confirm both identities and the requested access as part of setup.
+It reads the hub fingerprint from trusted local installation state and
+connects over loopback. Keep administrator credentials off the dispatcher.
+Remote operators obtain it through a separate trusted channel and use
+private HTTPS. Require the pin before join and verify every reply.
+Being on the same machine confers no authority.
+
+1. Generate a persistent [host signing key](../GLOSSARY.md#host-signing-key)
+   and a separate temporary key to decrypt the grant's credentials.
+   Keep both private keys outside workspaces, agent access, backups and
+   images. Rate-limit join attempts. Keep the eight-character code's
+   ten-minute expiry and five-failure lockout. Use a separate secret to
+   poll for approval.
+2. In a separate authenticated session the approver types the code and
+   matches **both** key fingerprints to the joining machine's display.
+   Names are for display only. Confirm the machine, user, state
+   incarnation, repositories, tracker queues and roles. Grant only the
+   approved subset. Owner duties and pool membership require separate
+   grants. Registration alone grants no merge authority. Self-enrollment,
+   if enabled, gives contributors only their verified scope.
+   Sign the grant over those bindings, the hub identity, join ID,
+   immutable host and owner IDs, enrollment generation, expiration and
+   a single-use challenge. Require the host's signature over the grant
+   and challenge to redeem. Check access, uniqueness and host limits
+   at approval and again atomically with consuming the grant. Seal
+   credentials to the approved temporary key.
+3. Require the credential and a fresh [signed request](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2)
+   on each enrolled request, including reconnects. Cover destination,
+   method, path, query, verified
+   body digest, credential identifier, incarnation, creation time, short
+   expiry and a one-use nonce. Check the signature against the enrolled
+   key. Reject stale or reused proofs before admitting work. Keep consumed
+   nonces through expiry across restarts. A retry uses a fresh proof and
+   the original message ID.
+4. Keep the [90-day lifetime and final 14-day rotation window](../plugin/hub/core/host-wire.ts).
+   Refresh only with current proof and verified scope. Stage a single
+   replacement, invalidate its predecessor on first use and never extend
+   the old expiry. Expired credentials, lost or changed signing keys and
+   new host incarnations require fresh approval. Revoke the old enrollment
+   before replacing a cloned or restored host. A copied token alone fails.
+   A copied private key and token can impersonate the machine until
+   revocation. Treat suspected copies as compromise.
+
+Record grants, rotation, scope changes, leave and revocation without
+secrets in the [durable history](hub-data.md#storage-and-retention).
+Revocation immediately invalidates current and staged credentials,
+pending grants, leases and delegated access, including watches. On any
+scope loss close affected requests and recheck authority before
+releasing a response or admitting an effect.
+Reconcile possibly started tasks and sends before transferring work.
+
+Persist leave requests and retry to confirmation. The sole exception to
+live credentials after revocation is a signed retry for that exact
+enrollment generation. Check the key in its durable revocation record.
+Return only an acknowledgement. Leave any newer enrollment untouched.
+
+Test a key substitution at redemption, replay after restart and revocation
+during a held poll. Expect no grant, duplicate action or protected reply,
+including after restoring an older backup.
 
 ### Private tools and work requests
 
@@ -160,6 +226,9 @@ ingesting its own namespace. It cannot claim work, launch sessions or
 request actions. Bound page counts, read rate, time and spend. Persist
 progress after acknowledgement, resume after interruptions and periodically
 check the complete inventory. Display sync age, gaps and incomplete scans.
+To infer removal from absence, [check the row revision](hub-data.md#the-live-inventory)
+from before the scan against a complete, consistent snapshot of the
+same scope. Confirm missing items individually if pages can shift.
 
 Otherwise the signed [webhook](../GLOSSARY.md) route must be reachable by
 its sender. When both paths operate, assign one reader per source and
@@ -205,8 +274,10 @@ or to a person's accounts.
    repository scope, event filter, permitted fields, costs and callback
    key. Recheck policy before each send. Reject redirects and destinations
    supplied in event data. Commit the pending delivery with the triggering
-   change, unique per subscription and event. Keep it until acknowledged
-   or the retry budget expires.
+   change. Derive its identity from the subscription and the transition
+   at the source. For a merge use the source instance, repository and
+   pull request identifiers and merge commit. A poll and a webhook
+   reporting that merge create one delivery even with different message IDs.
 2. Sign the destination, timestamp, stable delivery ID and exact payload
    with the hub's integration key. Use [governed transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md)
    for sends and status checks. Reserve budget, enforce deadlines and
@@ -217,8 +288,12 @@ or to a person's accounts.
    delivery and external run. Record progress in order and settle once.
    On a lost response, reconcile by ID or retry the same delivery within
    the receiver's deduplication window. After acceptance, check status
-   without starting a new run. Surface an unknown outcome when proof runs out.
-   Recheck tracker facts before any dependent action.
+   without starting a new run. Preserve delivery identities, first send
+   times and receipts outside the restore set through the replay horizon.
+   Reconcile before resuming after restore. A missing send history,
+   exhausted retry budget or expired deduplication window blocks another
+   send. Surface the uncertain outcome for reconciliation. Recheck
+   tracker facts before any dependent action.
 4. Carry origin and cause through updates, suppress returns to a preceding
    subscription and bound the chain. For systems that lose this information,
    restrict triggers to transitions the workflow cannot regenerate.

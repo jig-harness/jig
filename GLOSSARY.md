@@ -84,7 +84,8 @@ make, use the entry's term instead.
   hub-sealed credentials. The host keeps the private key locally and the
   *hub* records the public key on the enrollment and its revocation
   tombstone, so the host can sign `POST /v1/leave` and the hub can verify
-  it after revocation.
+  it after revocation. [Managed mode](design/hub-interfaces.md#registering-a-dispatcher)
+  also requires the host to prove possession on each enrolled request.
 
 <a id="scope-invalidation"></a>
 
@@ -449,6 +450,13 @@ make, use the entry's term instead.
   outcome can go either way: a success arm holding the value, or an error arm
   whose error carries a tag the caller branches on. One type per repository;
   a second shape for the same idea is a second channel.
+- <a id="effect"></a>**Effect** — a description of work that declares the
+  value it can produce, the failures a caller can handle and the services it
+  needs. The TypeScript library of the same name is a candidate for running
+  such work in the [hosted hub](design/hub-reliability.md).
+- <a id="circuit-breaker"></a>**Circuit breaker** — a rule that temporarily
+  refuses calls to a dependency after repeated failures, then admits a
+  bounded probe before resuming traffic.
 - **Domain error** — a typed error carrying a registered code and the
   metadata the code declares (severity, message key, recovery hint). It is
   what crosses a module boundary, and the only error the *error boundary*

@@ -32,8 +32,13 @@ Keep source revision, source update time, hub observation time and latest
 successful confirmation per fact family. A check delivery cannot refresh
 reviews. Reject older revisions. When order is uncertain, request one
 [governed read](outbound-calls.md) and mark the disputed fact unknown.
-Show the age and extent of incomplete inventories. Delete only on explicit
-removal or complete reconciliation of the same scope.
+Show the age and extent of incomplete inventories. Apply a confirmed
+removal only to its source and scope. Absence can remove a row only
+after a complete, consistent snapshot of that same scope. Record the
+row revision before the scan. Remove only if the row has not changed
+since and the snapshot covers that revision. If pages can shift during
+enumeration, confirm each absence individually at the source. A failed
+read or lost permission proves no deletion.
 
 Work shows the source state beside the execution state. For an offline
 host, show when it last reported, exclude its slots from current capacity
@@ -46,6 +51,13 @@ as **Checking** until the [shared readiness rule](../docs/adr/ADR-0029-merge-rea
 places them. Bind comparisons to both commits. A change to either
 invalidates dependent evidence and clears the command, including while
 the forge recomputes mergeability. Recheck affected comparisons centrally.
+Apply the [ten-minute active bound](control-plane.md#how-fresh-each-fact-is)
+to **every** readiness candidate, including facts-route candidates with
+no drive. Read the complete thread inventory within that bound even if
+no delivery arrived and other resources stayed unchanged. Budget the
+reads centrally. Expire the rank and command on the page at the earliest
+required evidence expiry, even offline. Show **Checking** until all
+required evidence is current.
 A confirmed conflict leaves Merge and updates Work in the same
 [viewer feed](../GLOSSARY.md#viewer-feed) batch. A phone resuming after
 a missed base change must clear stale actions before showing fresh data.
@@ -62,6 +74,14 @@ numeric forecasts only against observations in the same units. Show
 actual scope changes, touched areas, files and review rounds alongside
 the original classification.
 
+Count one forecast per estimated item even when several pull requests
+deliver it. Measure from pickup until the tracker confirms delivery and
+every required pull request has merged, using the later time. Require
+an explicit set of deliverables. Missing or ambiguous links leave the
+item open for this comparison. Show cancellations separately. A pull
+request with its own forecast belongs to a separate comparison ending
+at its merge. Never copy the item's estimate onto its pull requests.
+
 Join the [work order](../GLOSSARY.md#work-order), attempt and
 [authority generation](../GLOSSARY.md#authority-generation) to the
 host's launch and any child runs. Preserve each attempt's actual model,
@@ -75,7 +95,7 @@ parts are measured independently.
 
 | Question | Measurement |
 | --- | --- |
-| Where did time go? | Measure pickup to confirmed merge. Plot active intervals and waits for checks, capacity and people on separate tracks. Count concurrent slot hours separately from elapsed time. Clip waits to the window and flag open ends. Report outstanding age, arrivals, completions and observation gaps. |
+| Where did time go? | Plot active intervals and waits for checks, capacity and people on separate tracks. Count concurrent slot hours separately from elapsed time. Clip waits to the window and flag open ends. Report outstanding age, arrivals, completions and observation gaps. |
 | What did it cost? | Report [pass usage](../plugin/dispatch/lib/pass-usage.ts) to the hub before local pruning. Separate metered charges, rate-based estimates with price version, subscription tokens, reservations and missing bills. Keep outbound request quotas separate. Exclude child tokens already in parent totals and [overlapping worker records](../plugin/dispatch/lib/capacity-workers.ts) from additional charges. |
 | What did verification buy? | Show runs, retries, independently confirmed findings by severity, false alarms, unresolved claims, reverts and defects confirmed after merge with their observation window. A resolved thread establishes disposition alone. |
 
@@ -93,14 +113,17 @@ coverage. Keep simulations and controls separate.
 
 In **Health**, align daily charts of merges, oldest wait, metered spend
 by stage and confirmed defects. Shade gaps and show counts under each
-point. For cost per merge, divide the complete spend on a set of merged
-changes by their distinct count. Show costs of open and abandoned work
-beside it. Withhold the ratio if costs are missing or no changes merged.
+point. Plot spend by charge date. Separately, group changes by merge
+date and divide the complete spend on those changes, including earlier
+charges, by their distinct count. Show open and abandoned costs beside
+it. Withhold the ratio if costs are missing or no changes merged.
 Compare equal windows side by side. Filter by repository, area, work type, size,
 complexity, procedure, version or model where permitted. Show raw changes
 beside rates weighted to the baseline's [workload mix](../GLOSSARY.md#workload-mix).
 Keep open and unknown cases visible. Withhold comparisons when groups
-cannot be matched. Never average daily medians.
+cannot be matched. For defects, require the same observation time after
+each merge. Report newer merges awaiting that window separately. Never
+average daily medians.
 
 Select an interval to plot estimates against actuals with a diagonal
 for equal values, or distributions per size for categories. Select a
@@ -109,7 +132,7 @@ cost of each attempt. Offer a table with units and text labels that
 supports the same selections by keyboard or touch. A phone loads the
 selected detail on demand.
 
-**Worked example.** Of 12 small changes estimated at two hours each,
+**Worked example.** Of 12 small pull requests estimated at two hours each,
 eight merged within two hours, two took six hours and two remain open.
 The chart shows 8 of 10 completed on time with two outstanding. Both
 late changes spent four hours waiting for the same check. Their
@@ -132,8 +155,9 @@ comment bodies. A downloaded copy is under the recipient's control.
 
 ## Storage and retention
 
-Keep repository facts and workflow records in their repository partition,
-host reports in their host partition and grants in the directory.
+Keep repository facts and pull request workflows in their repository
+partition, shared assignments in their tracker partition, host reports
+in their host partition and access grants in the directory.
 Commit a change and the local record of what to refresh together.
 Background jobs consume these records in bounded batches, checkpoint
 progress and merge authorized results across partitions. Bound concurrent
@@ -150,6 +174,15 @@ limits for **new numeric observations** run from the end of each period.
 | 400 days | Daily totals, denominators, missing counts and histograms, which count samples in fixed ranges |
 | 24 months | Monthly summaries with the same units, definitions and range boundaries |
 
+Before pruning individual charges, keep cumulative amounts, coverage
+and charge identities for open work, separated by permission boundary.
+At merge, transfer each contribution once to that merge period. Keep
+enough identity and revision information to reconcile late bills and
+correct both the charge and merge periods. A change that runs for 40
+days and costs five dollars on day one and two on day 40 contributes
+seven dollars to its merge period. The daily spend chart retains the
+two charges on their original days.
+
 Use whole days and months in Coordinated Universal Time. Record late
 events against the period in which they occurred. Publish each summary
 before pruning its inputs or mark a gap if the job missed expiry.
@@ -163,13 +196,30 @@ Propagate withdrawal through monthly totals, caches and exports in progress.
 Replay must respect expiry and purge markers. Keep deletion records
 outside the restore set for as long as a backup could revive the data.
 
-Protect pending and uncertain writes, stops, retry limits, requests and
-receipts independently of chart and feed expiry. Back up authoritative
-managed records separately from derived views. On restore invalidate
+Protect pending and uncertain writes, stops, retry limits, requests,
+grants, receipts and delivery identities independently of chart and feed
+expiry. For each authority partition, use the [authorization ledger's
+write order](hub-enterprise-auth.md#sessions-cookies-csrf-logout-and-revocation).
+Serialize changes. Append each next sequence number and enough data to
+replay its decision to durable storage independent of the hub and its
+backups. Only after confirmation apply it locally, record the sequence
+and acknowledge or release the action. An uncertain append or failed
+local commit blocks further effects until reconciled.
+
+Back up authoritative records separately from derived views. Retain the
+log needed by the oldest supported backup. On restart or restore, verify
+each partition against the independent sequence and replay every missing
+entry in order, applying each once. Remain paused on gaps, an unknown
+latest sequence or evidence of rollback. Advancing the generation alone
+cannot recover a lost stop or possibly sent write. On restore invalidate
 cursors, apply subsequent deletions and revocations, rebuild from retained
 evidence and mark missing intervals. Follow the [recovery rules](hosted-hub.md#changing-mode-and-recovering-authority).
 Quarantine grants for at least six minutes, reconcile external effects
 and advance the durable authority generation.
+For one host, an independently retained append-only log can hold the
+sequence and replay entries. If that host loses its only copy, there
+is no automatic recovery. Keep execution paused pending independent
+proof of outstanding obligations and previous authority.
 
 ## Deployment and acceptance
 

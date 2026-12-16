@@ -482,12 +482,31 @@ actions and uses its own credentials for any tracker update. This grants
 no right to impersonate a person, write to the forge or tracker from
 the hub, or run a [local procedure](ADR-0032-procedure-permissions.md).
 
+**Bound concurrent work.** The [hosted runtime](../../design/hub-reliability.md)
+supervises subscriptions, deliveries, jobs and renewals concurrently.
+This reopens the choice declined in [Concurrency and failures](#concurrency-and-failures)
+for the hosted hub and its dispatchers. Require an
+[effect](../../GLOSSARY.md#effect) contract with validated inputs, typed
+dependencies and failures, deadlines, cancellation and cleanup. Evaluate
+the Effect library behind that contract subject to portability, packaging
+and cancellation tests. Keep [ADR-0012](ADR-0012-failures-as-values.md)'s
+`Outcome` at service boundaries and [governed transport](ADR-0021-outbound-calls-are-governed.md)
+for outbound calls. This decision adds no package dependency.
+
+At cutover replace the dispatcher's tick, repository turn and stage
+defect boundaries with the supervised subscription, each target
+evaluation and each task attempt respectively. Isolate lease renewals
+and acknowledgements from task failures. Record defects and recover
+from durable records before restarting the affected work.
+
 **Managed work has one publication path.** A local command targeting
 managed work must use the same checks as a dispatched task.
 
 - The hub owns [requests](ADR-0014-addresses-are-derived-and-requests-are-records.md),
-  task eligibility, attempts, leases, retry limits, stops and outcomes in
-  the repository partition. It preserves host reports as received. Lease
+  task eligibility, attempts, leases, retry limits, stops and outcomes.
+  Keep pull request work in its repository partition. Give each tracker
+  assignment one authority in a tracker partition even if several
+  repositories match. Preserve host reports as received. Lease
   expiry alone proves nothing about a process or an external write.
   A [resident dispatcher](ADR-0013-records-not-a-daemon.md) calls out
   for work. The host chooses accounts, keeps execution credentials and
@@ -498,6 +517,7 @@ managed work must use the same checks as a dispatched task.
 - Require current authority for every managed launch and write, including
   a live [owner lease](../../GLOSSARY.md#owner-lease) for owner duties.
   Pause these actions on loss of contact or incompatible versions.
+  This takes precedence over any pool allowance for offline starts.
   Block reassignment while an earlier write could still take effect.
 - Use a trusted publisher that rejects superseded attempts. Disable
   bypasses before switching. A check followed by an unrestricted push
@@ -515,10 +535,19 @@ offline owner releases while peers can acknowledge revocation. Stop
 previous timers and launchers. Reconcile external claims, ledger
 checkpoints and outstanding effects, then snapshot the settled state. Exclude old
 writers and advance the [authority generation](../../GLOSSARY.md#authority-generation)
-outside the backup cycle. Upgrade hub, dispatchers and dashboard together.
+outside the backup cycle. Keep independently anchored
+[replay evidence](../../design/hub-data.md#storage-and-retention) before
+acknowledging consequential changes. Block recovery on a gap.
+Upgrade hub, dispatchers and dashboard together.
 Require a fresh handshake and snapshot before resuming. Rollback requires
 the same coordinated drain, reconciliation and a higher generation.
 Refuse it if earlier software cannot safely represent the work.
+
+Require [fresh registration](../../design/hub-interfaces.md#registering-a-dispatcher)
+at cutover, even for an attached dispatcher. Bind approval to verified
+keys and scope. Require proof of the [host signing key](../../GLOSSARY.md#host-signing-key)
+on every enrolled request. Retire bearer-only access. Keep the signed
+leave acknowledgement after revocation specific to the old enrollment.
 
 Waive the [60-day compatibility window](../../design/hub-interfaces.md#one-definition-for-each-message)
 only for this cutover. Subsequent releases negotiate capabilities and

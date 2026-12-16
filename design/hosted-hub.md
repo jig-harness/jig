@@ -14,15 +14,16 @@ evidence calls for it. A drive becomes the recorded history of those
 tasks. No agent has to stay alive waiting for review.
 
 This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
-[interfaces and integrations](hub-interfaces.md) and [data and deployment](hub-data.md).
+[interfaces and integrations](hub-interfaces.md), [data and deployment](hub-data.md)
+and [reliability](hub-reliability.md).
 The [hub guide](../plugin/hub/README.md) describes the released service.
 The proposal changes no installed behavior.
 
 ## What a team chooses
 
 - **Run the local harness.** A person invokes `do-item`, `drive-pr` and
-  the other skills directly. They need no service. The skills keep their
-  own claims, local state and handoff records.
+  the other skills directly. Outside managed scope the skills need no
+  hub. They keep their own claims, local state and handoff records.
 - **Run the hub for automation.** The simplest installation starts the
   application with one [attached dispatcher](../GLOSSARY.md#attached-dispatcher)
   on the same machine. Both install and upgrade together.
@@ -55,9 +56,15 @@ flowchart TD
 ```
 
 The [portable core](control-plane.md#the-portable-core-and-its-adapters)
-owns the rules behind every interface. The hosted page reads its own
-private hub endpoint. Only the webhook path needs to be reachable by
-event senders. A fully private installation can use a separate poller
+owns the rules behind every interface. Validate inputs at runtime and
+declare each operation's dependencies and possible failures in its types.
+The [runtime contract](hub-reliability.md) bounds concurrency, cancels
+work on timeout, pauses calls to failing dependencies with
+[circuit breakers](../GLOSSARY.md#circuit-breaker) and permits retries
+only where repetition is safe.
+
+The page reads a private hub endpoint. Event senders need access only
+to the webhook path. A fully private installation can use a separate poller
 with read-only source access and permission to submit observations for
 its assigned scope. It cannot run work or approve writes. That costs
 periodic reads and up to a polling interval of added delay when healthy.
@@ -88,7 +95,9 @@ and [division of authority](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-
    can place it in a ready lane, including through the facts route without
    a drive. `converged` describes a drive. `ready` can still mean approval
    or a branch update is due. Neither label grants execution or merge
-   permission.
+   permission. Recheck every candidate's threads and other evidence
+   within ten minutes, even without a drive. Remove the command and rank
+   when evidence expires.
 3. **Base moves.** Another merge advances B to C. Invalidate every
    affected comparison as soon as the move is known. Remove the old rank
    and merge command even if H is unchanged. Check visible candidates
@@ -131,7 +140,7 @@ requests, results and due deadlines. Index dependent work by issue, pull
 request, branch, decision and run. Mark affected targets pending with
 their newest revision. Combine repeated hints, preserve distinct requests
 and decisions, and clear pending only if no newer revision arrived.
-Persist eligibility, blockers and next check time in the repository
+Persist eligibility, blockers and next check time in the responsible
 partition. Recover pending evaluations on restart.
 
 Use the repository's approved default-branch policy, supplied as
@@ -143,13 +152,20 @@ Apply dependencies, holds, stops, retry budgets and
 tasks by declared priority and age. Share turns across repositories.
 A newly free slot triggers selection from this inventory.
 
-| One task | Stable identity within its repository |
+| One task | Stable identity within its source |
 | --- | --- |
-| Pick up assigned work | Tracker namespace, item and assignment occurrence |
+| Pick up assigned work | Tracker instance, namespace, item and assignment occurrence |
 | Resolve a conflict | Pull request, head and base commits |
 | Answer review | Pull request, head and round with a frozen set of thread revisions |
 | Repair continuous integration ([CI](../GLOSSARY.md)) | Pull request, head, provider, run and run attempt |
 | Follow up | Pull request and actual merge commit |
+
+Qualify pull requests by forge and repository. For a pickup use a
+single tracker partition for that assignment across repositories.
+[Several repository labels](../plugin/dispatch/lib/sources/served-repo.ts)
+can match one item. Hold ambiguous routing for a person. Explicitly
+requested work in several repositories creates distinct tasks under
+that same authority, which serializes effects on the shared item.
 
 Keep the work identifier on retry and grant a new numbered attempt.
 Carry round limits, failures, spend and stop decisions across attempts,
@@ -173,11 +189,14 @@ and effort under [routing policy](agent-routing.md) and available
 reason. It reserves local capacity, acquires any required
 [proposed slot lease](hub-slot-pools.md) and claims the current task.
 Refusal releases unused reservations. A pool update can prompt another
-try. Capacity grants no authority over work.
+try. Capacity grants no authority over work. At cutover the managed
+rule supersedes [offline starts](hub-slot-pools.md#outages-recovery-and-policy-changes)
+under any pool policy, including for workers.
 
 The hub grants one compatible host an attempt against the expected
 revision. The host checks current source facts, external claims and
-permissions, records launch intent durably and gives the worker a
+permissions, records launch intent durably and checks authority
+[at launch](#who-may-publish). It gives the worker a
 [work order](../GLOSSARY.md#work-order) with the goal, attempt, target,
 inputs, allowed outputs and a revisioned snapshot. The worker can ask
 the host for fresher evidence. A changed prerequisite sends the task
@@ -186,13 +205,22 @@ ledger. Only the host holds execution, hub and pool credentials.
 
 Report exits promptly and retain results locally until acknowledged.
 Reconcile launch intent against the runtime after a crash before
-restarting. Release a slot on verified exit. Count uncertain starts
-until resolved. Waiting on checks, capacity or a person requires no
+restarting. Release a local slot on verified exit. Count uncertain starts
+locally until resolved, even when a pool lease expires.
+Waiting on checks, capacity or a person requires no
 worker. The hub can identify cleanup candidates. Only the host can
 verify process exit, workspace identity, locks, unsent records and
 local changes before [garbage collection](resource-gc.md).
 
 ### Who may publish
+
+Every entry point, including a fresh clone, reads the operator's protected
+default-branch policy by stable forge and repository identifiers. For
+managed work it binds the repository to one pinned hub identity and
+[authority generation](../GLOSSARY.md#authority-generation). A successful
+source read confirming no binding permits local work. A missing enrollment,
+restored host, unreadable policy or conflicting generation cannot remove
+a binding. Refuse automated actions until the discrepancy is resolved.
 
 The hub serializes attempts by work identifier and grants at most one
 writer per source repository and branch, including across pull requests.
@@ -202,33 +230,42 @@ automated publication. Require a live [owner lease](../GLOSSARY.md#owner-lease)
 as well for repository owner duties.
 
 The host isolates write credentials from workers. Only its trusted
-publisher may apply their proposed changes. Close bypasses including
-old timers, directly invoked skills, inherited credentials and direct
-pushes by agents. A local harness working on a managed target must
-submit through this same path. Where a host cannot enforce isolation,
-refuse managed writes. Independent human edits remain possible and
-invalidate the evidence they change.
+publisher may apply their proposed changes. Restrict automation at
+the forge and tracker to dedicated publisher identities. Exclude old
+credentials and prevent agents inheriting a person's login. A local
+harness targeting managed work must use the same path. If any automation
+can bypass it, refuse activation. Independent human edits remain possible
+and invalidate the evidence they change.
 
-The same rules apply to pushes, comments, labels and tracker updates.
+Apply one rule to process launches and publication, including pushes,
+comments, labels and tracker updates.
 
 1. Recheck authority, permissions, policy, source claims, target revision
    and all facts that gate the write at their sources. Check a decision's
    current occurrence and digest or the reviewed commit for an approval.
    Missing or disputed evidence blocks the effect.
-2. Immediately before publication, atomically reserve the effect in the
-   hub against the current generation, live lease, host, attempt, expected
+2. Atomically reserve the intended effect in the hub against the
+   current generation, live lease, host, attempt, expected
    revision and [idempotency key](../GLOSSARY.md#idempotency-key). Tie the
    key to one intended change across retries. Reject different content.
-   The publisher records the send before issuing it. Use source conditions
-   such as an expected branch head where available.
-3. Keep the reservation exclusive until the source outcome is known.
-   A timeout or lost reply requires reconciliation by source identifier
-   and intended result. While an old sender or in-flight request could
-   still succeed, block conflicting writes and reassignment, even after
-   lease expiry. Require proof the sender cannot resume and the request
-   cannot land before treating absence as failure. Escalate unresolved
-   cases to a person. A delayed result can inform reconciliation but
-   cannot settle a later attempt.
+   Reservation alone authorizes no start or send.
+3. At the final handoff to the process runtime or outbound transport,
+   the trusted adapter revalidates the inputs and atomically consumes
+   one bounded, single-use permission at the hub. Record **possibly
+   started** or **possibly sent** durably before releasing the operation.
+   Bind permission to this exact operation and expire it no later than
+   the lease or evidence deadline. Suspension before handoff invalidates
+   unused permission. Resumption requires fresh admission. Require the
+   adapter to reject late handoffs even after a pause or restart. If
+   the adapter cannot enforce this, refuse the operation. Use
+   source conditions such as an expected branch head where available.
+4. Hold exclusivity until the outcome is known. Reconcile against the
+   runtime or source by identifier and intended result. While an earlier
+   operation could still take effect, block conflicting work and
+   reassignment, even after lease expiry. Require proof that the sender
+   cannot resume and the request cannot land before treating absence as
+   failure. Escalate uncertainty to a person. A late result can inform
+   reconciliation but cannot settle a later attempt.
 
 GitHub does not compare Jig attempts. A preflight check alone leaves a
 race. The reservation prevents another Jig writer taking over mid-send.
@@ -252,8 +289,8 @@ The repository operator and hub must agree on scope and one coordinator.
 Disable starts, undo [offline owner releases](../plugin/hub/README.md#return-ownership-to-the-hub)
 while the previous peers can acknowledge revocation, then stop previous
 timers, launchers and agents. Revoke obsolete credentials and drain
-outstanding effects. Reconcile claims, running processes,
-unacknowledged results, retry budgets and stops before transfer. Block
+outstanding effects. Reconcile claims, running processes, unacknowledged
+results, retry budgets and stops before transfer. Block
 on missing evidence. Advance a durable [authority generation](../GLOSSARY.md#authority-generation)
 outside the database backup cycle. Install compatible peers together,
 enroll against the pinned identity and rebuild snapshots. Refuse mixed
@@ -268,6 +305,8 @@ independent deadlines. Timers also serve retries, host silence, local
 resource changes, reconciliation and retention. Use [governed calls](../docs/adr/ADR-0021-outbound-calls-are-governed.md)
 with explicit costs and deadlines throughout.
 
+Before acknowledging a stop, grant, send, result or other consequential
+change, [record it outside the restore set](hub-data.md#storage-and-retention).
 After a new or restored database, quarantine grants for at least six
 minutes (the five-minute lease plus drain margin). Fence the old
 coordinator, advance the generation and reconcile outstanding work and
@@ -284,10 +323,13 @@ paused.
   cursor advancement. Expect one effect, zero discovery ticks and no
   scan of unaffected repositories. Measure source delay, hub processing,
   page update and time to eligible launch separately.
-- Disconnect a writer before reservation and again after a successful
-  send whose reply is lost. Reassign only the first case immediately
-  after safe lease handoff. Require reconciliation in the second. Restore
-  an older backup and verify that neither old writer can publish again.
+- Pause a writer after reservation. Revoke its permission and resume.
+  Expect no send. Lose a reply after an actual send and restore an older
+  backup. Require reconciliation before reassignment. A gap in the
+  restored history must prevent any grant.
+- Open a fresh clone of a managed repository without enrollment. Refuse
+  a direct write. Route an issue to two repositories. Require either an
+  explicit split with one shared claim or a visible hold.
 
 ## Left out
 
