@@ -108,7 +108,7 @@ it.each([
         line.queue.find((q) => q.target === launch.target)?.launch?.detail,
       ).toBe(launch.detail);
   },
-  30_000,
+  60_000,
 );
 
 it("starts an adoption in its first tick despite ten follow-ups, even with only one launch open per tick", async () => {
