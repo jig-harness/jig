@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type EvidenceDataset, SCHEMA_VERSION } from "./evidence.ts";
+import { evidenceItem, finding } from "./test-fixtures.ts";
 import { traceDataset } from "./trace.ts";
 
 function lifecycleDataset(): EvidenceDataset {
@@ -37,57 +38,54 @@ function lifecycleDataset(): EvidenceDataset {
           },
         ],
         findings: [
-          {
-            id: "f-1a",
-            reviewer: "rev-a",
-            revision: "r1",
-            round: 1,
-            at: "2026-12-01T10:06:00Z",
-            cause: "missing-retry-guard",
-            anchor: { path: "src/worker.ts", line: 42 },
-            severity: "high",
-            presentation: "actionable-patch",
-            proposedPatch: true,
-            proofGap: false,
-            claim: "Duplicate side effect after worker restart",
-            evidence: [
-              {
-                id: "ev-1",
-                kind: "code-trace",
-                summary: "write occurs before ack without idempotency key",
-                hasProofGap: false,
-              },
+          finding(
+            "f-1a",
+            "r1",
+            1,
+            "2026-12-01T10:06:00Z",
+            "missing-retry-guard",
+            { path: "src/worker.ts", line: 42 },
+            "high",
+            "actionable-patch",
+            true,
+            false,
+            "Duplicate side effect after worker restart",
+            [
+              evidenceItem(
+                "ev-1",
+                "code-trace",
+                "write occurs before ack without idempotency key",
+                false,
+              ),
             ],
-          },
-          {
-            id: "f-1b",
-            reviewer: "rev-a",
-            revision: "r2",
-            round: 2,
-            at: "2026-12-01T12:06:00Z",
-            cause: "  Missing-Retry-Guard  ",
-            anchor: { path: "src/queue/worker.ts", line: 88 },
-            severity: "high",
-            presentation: "comment",
-            proposedPatch: false,
-            proofGap: false,
-            claim:
-              "Reraised after refactor: guard still absent on timeout path",
-            evidence: [
-              {
-                id: "ev-1",
-                kind: "code-trace",
-                summary: "write occurs before ack without idempotency key",
-                hasProofGap: false,
-              },
-              {
-                id: "ev-2",
-                kind: "failing-test",
-                summary: "restart test executes side effect twice",
-                hasProofGap: false,
-              },
+          ),
+          finding(
+            "f-1b",
+            "r2",
+            2,
+            "2026-12-01T12:06:00Z",
+            "  Missing-Retry-Guard  ",
+            { path: "src/queue/worker.ts", line: 88 },
+            "high",
+            "comment",
+            false,
+            false,
+            "Reraised after refactor: guard still absent on timeout path",
+            [
+              evidenceItem(
+                "ev-1",
+                "code-trace",
+                "write occurs before ack without idempotency key",
+                false,
+              ),
+              evidenceItem(
+                "ev-2",
+                "failing-test",
+                "restart test executes side effect twice",
+                false,
+              ),
             ],
-          },
+          ),
           {
             id: "f-2",
             reviewer: "rev-a",

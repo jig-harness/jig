@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { accountCosts } from "./costs.ts";
 import { type EvidenceDataset, SCHEMA_VERSION } from "./evidence.ts";
+import { evidenceItem, finding, verdict } from "./test-fixtures.ts";
 import { traceDataset } from "./trace.ts";
 
 function costDataset(wallTimeMs: number): EvidenceDataset {
@@ -39,72 +40,69 @@ function costDataset(wallTimeMs: number): EvidenceDataset {
           },
         ],
         findings: [
-          {
-            id: "f-rej",
-            reviewer: "rev-a",
-            revision: "r1",
-            round: 1,
-            at: "2026-12-01T10:06:00Z",
-            cause: "false-null-claim",
-            anchor: { path: "src/a.ts", line: 10 },
-            severity: "medium",
-            presentation: "actionable-patch",
-            proposedPatch: true,
-            proofGap: true,
-            claim: "Value may be null",
-            evidence: [
-              {
-                id: "ev-a",
-                kind: "assertion-only",
-                summary: "unverified null check",
-                hasProofGap: true,
-              },
+          finding(
+            "f-rej",
+            "r1",
+            1,
+            "2026-12-01T10:06:00Z",
+            "false-null-claim",
+            { path: "src/a.ts", line: 10 },
+            "medium",
+            "actionable-patch",
+            true,
+            true,
+            "Value may be null",
+            [
+              evidenceItem(
+                "ev-a",
+                "assertion-only",
+                "unverified null check",
+                true,
+              ),
             ],
-          },
-          {
-            id: "f-unnec",
-            reviewer: "rev-a",
-            revision: "r1",
-            round: 1,
-            at: "2026-12-01T10:07:00Z",
-            cause: "unnecessary-lock-rewrite",
-            anchor: { path: "src/b.ts", line: 20 },
-            severity: "high",
-            presentation: "actionable-patch",
-            proposedPatch: true,
-            proofGap: true,
-            claim: "Needs mutex rewrite",
-            evidence: [
-              {
-                id: "ev-b",
-                kind: "assertion-only",
-                summary: "no concurrency trace",
-                hasProofGap: true,
-              },
+          ),
+          finding(
+            "f-unnec",
+            "r1",
+            1,
+            "2026-12-01T10:07:00Z",
+            "unnecessary-lock-rewrite",
+            { path: "src/b.ts", line: 20 },
+            "high",
+            "actionable-patch",
+            true,
+            true,
+            "Needs mutex rewrite",
+            [
+              evidenceItem(
+                "ev-b",
+                "assertion-only",
+                "no concurrency trace",
+                true,
+              ),
             ],
-          },
-          {
-            id: "f-real",
-            reviewer: "rev-a",
-            revision: "r1",
-            round: 1,
-            at: "2026-12-01T10:08:00Z",
-            cause: "real-overflow",
-            anchor: { path: "src/b.ts", line: 40 },
-            severity: "high",
-            presentation: "actionable-patch",
-            proposedPatch: true,
-            proofGap: false,
-            claim: "Counter wraps at 32 bits",
-            evidence: [
-              {
-                id: "ev-c",
-                kind: "failing-test",
-                summary: "reproduces wrap at 2^31",
-                hasProofGap: false,
-              },
+          ),
+          finding(
+            "f-real",
+            "r1",
+            1,
+            "2026-12-01T10:08:00Z",
+            "real-overflow",
+            { path: "src/b.ts", line: 40 },
+            "high",
+            "actionable-patch",
+            true,
+            false,
+            "Counter wraps at 32 bits",
+            [
+              evidenceItem(
+                "ev-c",
+                "failing-test",
+                "reproduces wrap at 2^31",
+                false,
+              ),
             ],
-          },
+          ),
         ],
         events: [
           {
@@ -179,30 +177,30 @@ function costDataset(wallTimeMs: number): EvidenceDataset {
       },
     ],
     verdicts: [
-      {
-        changeId: "PR-501",
-        cause: "false-null-claim",
-        diagnosisVerdict: "refuted",
-        patchVerdict: "unnecessary",
-        evidence: "Caller enforces non-null invariant",
-        grader: "grader-1",
-      },
-      {
-        changeId: "PR-501",
-        cause: "unnecessary-lock-rewrite",
-        diagnosisVerdict: "refuted",
-        patchVerdict: "harmful",
-        evidence: "Single-threaded actor; lock rewrite reverted",
-        grader: "grader-1",
-      },
-      {
-        changeId: "PR-501",
-        cause: "real-overflow",
-        diagnosisVerdict: "confirmed",
-        patchVerdict: "valid",
-        evidence: "Failing test confirmed wrap",
-        grader: "grader-1",
-      },
+      verdict(
+        "PR-501",
+        "false-null-claim",
+        "refuted",
+        "unnecessary",
+        "Caller enforces non-null invariant",
+        "grader-1",
+      ),
+      verdict(
+        "PR-501",
+        "unnecessary-lock-rewrite",
+        "refuted",
+        "harmful",
+        "Single-threaded actor; lock rewrite reverted",
+        "grader-1",
+      ),
+      verdict(
+        "PR-501",
+        "real-overflow",
+        "confirmed",
+        "valid",
+        "Failing test confirmed wrap",
+        "grader-1",
+      ),
     ],
     missingEvents: [],
   };

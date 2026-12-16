@@ -143,6 +143,7 @@ digest of the canonical protocol so post-hoc threshold edits are visible.
 | `report.ts`    | Structured JSON and plain-text Markdown report renderer                                                   |
 | `scenarios.ts` | Synthetic demonstrations covering controls, zero confirmations, incomplete data, and lifecycle edge cases |
 | `study.ts`     | Read-only command-line entry point                                                                        |
+| `test-fixtures.ts` | Compact builders for synthetic evidence fixtures shared by tests                                      |
 | `examples/`    | Bounded local example dataset and protocol for direct reproduction                                        |
 
 Run the tests from the repository root with `bun test tools/review-finding-cost`.
