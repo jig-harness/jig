@@ -61,11 +61,13 @@ make, use the entry's term instead.
 
 <a id="grant-revision"></a>
 
-- **Grant revision** — the monotonically increasing version of a viewer's
-  access grant. A protected response names the revision and expiry that
-  authorized it, allowing the browser to reject a late response from an older
-  or broader grant. Its policy authority assigns revisions in policy-update
-  order and persists that sequence across restart; a changed authority instance
+- **Grant revision** — the increasing version of one access grant.
+  A viewer and a host each have their own sequence. A protected response
+  names the revision and expiry that authorized it so the browser can
+  reject a late response from an older or broader grant. The hub checks
+  the host's revision when [granting work](design/hub-interfaces.md#changing-access-across-partitions).
+  The policy authority assigns revisions in policy-update order and
+  preserves that sequence across restarts. A changed authority instance
   requires a fresh authorization handshake.
 
 <a id="authorization-ledger"></a>

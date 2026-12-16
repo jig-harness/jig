@@ -40,11 +40,14 @@ comparison fixtures outside shipped products.
 In the [example exchange](hub-protocol-examples.md#what-changed), the
 hub retries `pr.changed` message `m2` unchanged. The receiver records the
 sender, message ID, content digest and outcome together with acceptance.
-The same message gets its previous receipt within the caller's current
-scope. Reusing the ID with different content fails. Revision 81 orders
-changes to this pull request within the source's current incarnation. A
-[cursor](../GLOSSARY.md) records how far one subscriber read. A change
-prompts reevaluation. It grants no permission to run anything.
+A duplicate of this notification gets its original acknowledgement
+within the caller's current scope. Never reissue [permission to launch
+or publish](hosted-hub.md#who-may-publish) on replay. Reusing the ID
+with different content fails.
+
+Revision 81 orders changes to this pull request within the source's
+current incarnation. A [cursor](../GLOSSARY.md) records how far one
+subscriber read. The change prompts reevaluation only.
 
 Retire the illustrative exchange once generated examples cover it.
 The [protocol design session](#reviewing-the-complete-protocol) will
@@ -449,3 +452,6 @@ An independent Codex architecture reviewer examined the revised
 design, including enrollment, at `e985e886e365e469a349481667fbf0324c2591e2`.
 An independent Codex reviewer examined the CLI, shared contracts and
 restore checks at `ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.
+An independent Codex reviewer examined the naming rules, example
+exchange and protocol review criteria at
+`78b5389f98599251c5cc3dcbd5486edd6d833ec4`.

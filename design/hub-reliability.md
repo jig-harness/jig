@@ -112,6 +112,7 @@ retries within a call, under its [failure policy](outbound-calls.md#failure-clas
 | `rate-limited` or `local-contention` | Wait for quota reset or defer on a busy local lock. Record a refusal before sending as zero requests. |
 | `too-costly` | Halve a paged read within the same budget. Stop if the smallest page fails. For [spent model credit](outbound-calls.md#model-providers), park that account without retry until a person clears it. |
 | `unauthorized`, `invalid` or `not-found` | Stop. Report access or contract errors without credentials. Treat absence as conclusive only where the source proves it. |
+| Reply to a permission request was lost | Disable retries of `effect.consume`. Request status only. A replay or status response cannot authorize a launch or send. |
 | Launch or write may have started, whatever the failure | Keep [exclusive ownership](hosted-hub.md#who-may-publish) even after a timeout, cancellation or lease expiry. Reconcile by identity at the runtime or source. Block replay and reassignment while uncertain. |
 
 Honor `Retry-After` where the source transport trusts it. A

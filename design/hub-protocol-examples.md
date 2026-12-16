@@ -105,7 +105,10 @@ earlier samples from this host incarnation. Renewals run independently.
 
 **Dispatcher → hub.** The hub offers `w7` after evaluating generation 76.
 The [evidence](hosted-hub.md#what-makes-work-eligible) remains at revision 42.
-The host checks the selected tools and reserves capacity before claiming.
+The hub binds offer `o4` to host `h3`, incarnation `boot6` and that
+host's [grant revision](../GLOSSARY.md#grant-revision) 9. The viewer's
+revision 5 belongs to a different grant. The host checks the selected
+tools and reserves capacity before claiming.
 
 ```json
 {
@@ -114,9 +117,11 @@ The host checks the selected tools and reserves capacity before claiming.
 }
 ```
 
-**Hub → dispatcher.** The hub checks the offer is still current and
-grants attempt 2. The [authority generation](../GLOSSARY.md#authority-generation)
-identifies the coordinator. The grant revision binds the host's access.
+**Hub → dispatcher.** The hub checks the authenticated host against
+`o4`. In one transaction it verifies that the offer is current and
+revision 9 is still enabled, then grants attempt 2. The
+[authority generation](../GLOSSARY.md#authority-generation) identifies
+the coordinator.
 
 ```json
 {
@@ -193,8 +198,19 @@ The publisher receives a refusal and sends nothing to the forge.
 }
 ```
 
-If the same operator repeats the request after losing the reply, the hub
-checks access and returns the original receipt `r9`. Changing the arguments
+If the hub instead admitted the push but the reply to `effect.consume`
+was lost, the publisher could only [check status and reconcile](hosted-hub.md#who-may-publish).
+A duplicate never returns usable permission. The operation retains
+exclusive ownership until the outcome is known.
+
+If the operator loses the reply for the retry request, repeating it
+after an access check returns receipt `r9`. Changing the arguments
 under that [idempotency key](../GLOSSARY.md#idempotency-key) fails with
 `key-reused`. A new key expecting revision 42 fails with `stale-revision`.
 None of these calls starts an attempt or permits a push.
+
+## Review
+
+On 2026-12-16 an independent Codex reviewer examined the exchange
+and its agreement with the interface design at
+`78b5389f98599251c5cc3dcbd5486edd6d833ec4`.

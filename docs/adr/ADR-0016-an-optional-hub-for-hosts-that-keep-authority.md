@@ -551,8 +551,9 @@ generation before allowing local publication. Uncertainty blocks action.
   The hub's durable consumption of one permission irrevocably admits
   one operation. Record a possible start or send at that commit. The
   host hands off separately, once, only on the signed receipt in the
-  original invocation. Keep exclusive ownership through pauses,
-  lost replies and revocation until the outcome is reconciled. Refuse
+  original invocation. On a lost reply allow status checks only.
+  Never reissue permission on replay. Keep exclusive ownership through
+  pauses, lost replies and revocation until reconciliation. Refuse
   an operation if its destination cannot enforce a required condition
   atomically.
 - Use a trusted publisher that rejects superseded attempts. Disable
