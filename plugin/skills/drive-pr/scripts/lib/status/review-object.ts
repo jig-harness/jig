@@ -220,10 +220,21 @@ function runAfterReview(
 const GAVE_UP =
   /\bwill not (?:be )?retr(?:y|ied)\b|\bwon['\u2019]t (?:be )?retr(?:y|ied)\b|\bpermanent[ _-]failure\b|\bretr(?:y|ies)(?: budget)? (?:is |are )?(?:exhausted|spent)\b/i;
 
-/** Whether `run`'s title or summary says the reviewer gave up on its head. */
+/** A title saying the run ended without its review, under which the summary says why. */
+const FAILURE_TITLE =
+  /\bdid not complete\b|\bincomplete\b|\bfail(?:ed|ure)?\b|\berror\b/i;
+
+/**
+ * Whether `run`'s title says the reviewer gave up on its head, or its title
+ * says the review failed and its summary says it gave up. A summary under
+ * any other title is a review's own text, which may quote the words.
+ */
 export function reviewerGaveUp(run: CheckRun | null): boolean {
   if (run?.status !== "completed") return false;
-  return GAVE_UP.test(run.title) || GAVE_UP.test(run.summary ?? "");
+  return (
+    GAVE_UP.test(run.title) ||
+    (FAILURE_TITLE.test(run.title) && GAVE_UP.test(run.summary ?? ""))
+  );
 }
 
 /**

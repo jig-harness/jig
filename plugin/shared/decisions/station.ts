@@ -543,12 +543,16 @@ function driveReviewerStop(
   stopped: string,
 ): StationDecision {
   const started = f.started === null ? "" : ` (a driver started ${f.started})`;
+  const rearm =
+    f.failedRearm === null
+      ? ""
+      : ` Its re-arm under launch record ${f.failedRearm} ended without moving its ledger.`;
   const framed = decision(
     "drive",
     `How should PR #${f.pr} get the review its drive stopped for?`,
     "inspect",
     "A re-arm on the same head reads the same reviewer check and stops the same way, so the reviewer has to review the head again, or the head has to change, before the drive can go on.",
-    `The drive stopped with exit ${f.exit}${started}: ${stopped}. The dispatcher offers no re-arm on that head.`,
+    `The drive stopped with exit ${f.exit}${started}: ${stopped}. The dispatcher offers no re-arm on that head.${rearm}`,
     ["inspect", "hold"],
   );
   framed.decision.steps = [

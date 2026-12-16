@@ -88,7 +88,7 @@ async function previewConflictingRound(
  * and the probe could confirm there was no review. Other exit-7 stops keep
  * their existing recovery rules.
  */
-function reviewerFailureOf(
+export function reviewerFailureOf(
   code: number,
   status: Record<string, unknown>,
 ): (typeof driverRuntime)["reviewerFailure"] {

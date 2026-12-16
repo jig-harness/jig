@@ -459,8 +459,8 @@ it raises one need naming the reviewer and waits for a review of that head
 or a new head; when the reviewer's check says it will not retry, the need
 comes at the first stop. The need for a stop on the reviewer's skip or failed
 check offers no re-arm on the same head: it names the re-run of the
-reviewer's check or the new commit a re-arm needs first. A drive that could not read its head's check-runs listing whole (exit
-`25`) is re-driven once per head commit, and a second such stop on that head
+reviewer's check or the new commit a re-arm needs first. A drive that could
+not read its head's check-runs listing whole (exit `25`) is re-driven once per head commit, and a second such stop on that head
 goes to a person as a systematic read failure, with the pages read. A pass
 deadline that recurred past the drive's restarts (exit `15`)
 is re-driven once per head commit too, one that left work in its tree only in
