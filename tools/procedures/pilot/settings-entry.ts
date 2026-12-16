@@ -191,7 +191,8 @@ const anyOf = (...words: string[]) => new RegExp(words.join("|"), "i");
 /** Words of something that has no effect. They are many, since a missed one would turn an accurate entry into a contradiction. */
 const WITHOUT_EFFECT = anyOf(
   String.raw`\bignor(?:e|es|ed|ing)\b`,
-  String.raw`\b(?:no|any|without) (?:effect|meaning|use|difference|influence|purpose)\b`,
+  String.raw`\b(?:no|any|without) (?:effect|meaning|use|difference|influence|purpose|impact|function)\b`,
+  String.raw`\b(?:no code|nobody|nothing) (?:reads|uses)\b|\bnot (?:yet )?wired\b`,
   String.raw`\b(?:makes|changes|sets|controls|affects) nothing\b`,
   String.raw`\b(?:never|not|\w+n't) takes? (?:any )?effect\b`,
   String.raw`\b(?:and|then|is) (?:dropped|discarded|disregarded)\b`,
@@ -204,7 +205,8 @@ const WITHOUT_EFFECT = anyOf(
 /** Words of something that had an effect once. Whatever the subject beside them, they can be there because the setting is retired. */
 const RETIRED = anyOf(
   String.raw`\bno longer (?:has|does|read|used|needed|supported|applies|ignored|in use)\b`,
-  String.raw`\b(?:deprecated|retired|obsolete|superseded|legacy)\b`,
+  String.raw`\b(?:deprecated|retired|obsolete|superseded|legacy|removed)\b|~~`,
+  String.raw`\b(?:reserved|planned|future use)\b`,
   String.raw`\b(?:still|only) (?:read|accepted|parsed)\b`,
   String.raw`\baccepted (?:for|but|so)\b|\bkept (?:only|so)\b|\bcompatib`,
   String.raw`\bold (?:files|configurations)\b`,
@@ -266,13 +268,17 @@ const ONLY_RETIRED = new RegExp(
   "i",
 );
 
-/** The clauses of one statement, without a default it opens with. */
-function clausesOf(statement: string): string[] {
-  const clauses = statement
+/** Every clause of one statement. */
+const allClausesOf = (statement: string): string[] =>
+  statement
     .replace(/[.!?]+$/, "")
     .split(/[,:]\s+/)
     .map((clause) => clause.trim())
     .filter((clause) => clause !== "");
+
+/** The clauses of one statement, without a default it opens with. */
+function clausesOf(statement: string): string[] {
+  const clauses = allClausesOf(statement);
   return ONLY_DEFAULT.test(clauses[0] ?? "") ? clauses.slice(1) : clauses;
 }
 
@@ -295,7 +301,7 @@ function keepsSubject(statement: string): boolean {
 const PLAIN_EFFECT = /^(?:how (?:often|long|many|much|old)|whether) [a-z ]+$/i;
 /** Words that can limit, deny or date such a clause, or give a value in it. */
 const QUALIFIES =
-  /\b(?:but|which|that|without|unless|if|when|while|until|except|otherwise|instead|or|no|not|none|never|nothing|used|once|will|would|later|planned|reserved|yet|default|left|omitted|unset|absent|only|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|half|hourly|daily|weekly|nightly|\w*(?:second|minute|hour|day|week|month)s?)\b/i;
+  /\b(?:but|which|that|without|unless|if|when|while|until|except|otherwise|instead|or|no|not|none|never|nothing|used|once|will|would|later|planned|reserved|yet|default|left|omitted|unset|absent|only|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|half|hourly|daily|weekly|nightly|\w*(?:second|minute|hour|day|week|month)s?|\w+ed|was|were|should|would|meant|formerly|previously|old|older|new|newer|future|upcoming|releases?|versions?|usual|built|place|overrides?)\b/i;
 /** A clause that says the setting is ignored, with nothing that limits it. */
 const PLAIN_IGNORED = new RegExp(
   `^(?:and )?(?:${IT} )?(?:is |has )?(?:(?:still |now )?(?:read|accepted|parsed)(?: with any value| as an? [a-z]+)? (?:and|but) )?(?:ignored|no effect|unused|not used)$`,
@@ -303,12 +309,14 @@ const PLAIN_IGNORED = new RegExp(
 );
 
 /**
- * Whether a statement is read in full: a default, or one clause of two plain
- * forms. Any other wording counts as unread, also where its sense seems clear,
- * since what is taken as read can turn an entry into a contradiction.
+ * Whether a statement is read in full: the default that opens the entry, or
+ * one clause of two plain forms. Any other wording counts as unread, also
+ * where its sense seems clear, since what is taken as read can turn an entry
+ * into a contradiction.
  */
-function isRead(statement: string): boolean {
-  const [clause, ...more] = clausesOf(statement);
+function isRead(statement: string, at: number): boolean {
+  const read = at === 0 ? clausesOf(statement) : allClausesOf(statement);
+  const [clause, ...more] = read;
   if (clause === undefined) return true;
   const isPlain = PLAIN_EFFECT.test(clause) && !QUALIFIES.test(clause);
   return more.length === 0 && (isPlain || PLAIN_IGNORED.test(clause));
@@ -342,6 +350,23 @@ function statementsOf({ cells }: Row, name: string): string[] {
   return text.split(/(?<=[.!?])\s+|;\s*/).filter((said) => said !== "");
 }
 
+/** The titles of columns that add no condition or remark of their own. */
+const PLAIN_TITLES = [
+  /^(?:setting|key|field|option|name)s?$/i,
+  /^(?:default(?: ?(?:\/|and) ?meaning)?|when absent)$/i,
+  /^(?:meaning|description|purpose|what it does)$/i,
+];
+
+/** What stands around the names in a row's first cell, and that column's title: the place for a remark such as "(retired)". */
+const asideOf = ({ header, cells }: Row): string =>
+  [header[0] ?? "", (cells[0] ?? "").replace(CODE, " ")].join(" ");
+
+/** Whether a row has words on the setting only in its default and its meaning. */
+const isPlainRow = ({ header, cells }: Row): boolean =>
+  cells.length <= header.length &&
+  header.every((title, at) => PLAIN_TITLES[at]?.test(title)) &&
+  /^[\s,/]*$/.test((cells[0] ?? "").replace(CODE, ""));
+
 /**
  * Whether the row says that the setting it names is ignored. A pronoun, or no
  * subject at all, means the setting only right after a default or a word for
@@ -355,7 +380,7 @@ function ignoredIn(row: Row, name: string): ReferenceEntry["ignored"] {
     statesIgnored(said) &&
     (namesIt(said) || statements.slice(0, at).every(keepsSubject));
   if (statements.some(states)) return "stated";
-  const hints = statements.some(
+  const hints = [asideOf(row), ...statements].some(
     (said) =>
       RETIRED.test(said) || (WITHOUT_EFFECT.test(said) && !ofAnother(said)),
   );
@@ -396,6 +421,6 @@ export function readEntry(reference: string, name: string): ReferenceEntry {
         default: defaultIn(row, name),
         ignored: ignoredIn(row, name),
         effect: effectIn(row, name),
-        more: !statementsOf(row, name).every(isRead),
+        more: !isPlainRow(row) || !statementsOf(row, name).every(isRead),
       };
 }

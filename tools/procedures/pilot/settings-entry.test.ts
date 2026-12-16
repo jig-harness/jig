@@ -152,9 +152,16 @@ describe("whether the text says the setting is ignored", () => {
     ["`1h`; still read, a failed look is logged, and ignored", "unclear"],
     ["`1h`; read failures are logged and ignored", "not-stated"],
     ["`1h`; blank lines are ignored", "not-stated"],
+    ["`1h`; about four list requests and no children reads", "not-stated"],
     ["`1h`; all durations are ignored", "unclear"],
     ["`1h`; such settings are ignored", "unclear"],
     ["`1h`; overrides are ignored", "unclear"],
+    ["`1h`; reserved for future use", "unclear"],
+    ["`1h`; not wired up yet", "unclear"],
+    ["`1h`; has no impact", "unclear"],
+    ["`1h`; has no function", "unclear"],
+    ["`1h`; nobody reads it", "unclear"],
+    ["`1h`; how often a review looks for work. No code reads it", "unclear"],
     ["`1h`; any cadence set here is ignored", "unclear"],
     ["`6h`; how long a review waits. Unknown units, ignored.", "not-stated"],
     ["`1h`; how often. A failed look is logged, and ignored.", "not-stated"],
@@ -268,6 +275,12 @@ describe("whether the entry says more than the rules read", () => {
     ["`1h`; how often a review used to look for work", true],
     ["`1h`; how often a review will look for work", true],
     ["`1h`; lets a file that sets it keep loading", true],
+    ["`1h`; how often a review looked for work", true],
+    ["`1h`; how often a review is meant to look for work", true],
+    ["`1h`; how often a review looks for work in future releases", true],
+    ["`1h`; how often the old scheduler looks for work", true],
+    ["none; `6h`", true],
+    ["none; how long a review waits in place of the usual interval", true],
     ["none; how long a review waits, or 6 hours", true],
     ["none; how long a review waits (`6h` without it)", true],
     ["`1h`; how often a review looks for work. No code reads it", true],
@@ -276,6 +289,58 @@ describe("whether the entry says more than the rules read", () => {
   test.each(said)("%p", (cell, expected) => {
     const entry = readEntry(table(`| \`review.x\` | ${cell} |`), "review.x");
     expect(entry.more).toBe(expected);
+  });
+});
+
+describe("a row with words beside its default and meaning", () => {
+  const rowOf = (header: string, row: string) =>
+    readEntry(
+      `| ${header} |\n|${"---|".repeat(header.split("|").length)}\n| ${row} |\n`,
+      "review.x",
+    );
+  const plain = "`1h`; how often a review looks for work";
+
+  test.each([
+    ["Setting | Default / meaning", `\`review.x\` | ${plain}`],
+    ["Key | Default and meaning", `\`review.x\` | ${plain}`],
+    [
+      "Field | Default | Meaning",
+      "`review.x` | `1h` | How often a pass starts",
+    ],
+  ])("%p is read in full for %p", (header, row) => {
+    expect(rowOf(header, row)).toMatchObject({
+      ignored: "not-stated",
+      more: false,
+    });
+  });
+
+  test.each([
+    ["Setting | Default", `\`review.x\` (ignored) | ${plain}`, "unclear"],
+    ["Setting | Default", `\`review.x\` *(retired)* | ${plain}`, "unclear"],
+    ["Setting | Default", `~~\`review.x\`~~ | ${plain}`, "unclear"],
+    ["Setting | Default", `\`review.x\` (host only) | ${plain}`, "not-stated"],
+    ["Ignored setting | Default", `\`review.x\` | ${plain}`, "unclear"],
+    ["Setting | Default | Fallback", "`review.x` | none | `6h`", "not-stated"],
+    [
+      "Setting | Default | Removed in",
+      "`review.x` | `1h` | `3.0`",
+      "not-stated",
+    ],
+    [
+      "Setting | Default with reviews on",
+      `\`review.x\` | ${plain}`,
+      "not-stated",
+    ],
+  ])("%p says more for %p", (header, row, ignored) => {
+    expect(rowOf(header, row)).toMatchObject({ ignored, more: true });
+  });
+
+  test("a column for a case makes no statement of every case", () => {
+    const entry = rowOf(
+      "Setting | Default | With reviews off",
+      "`review.x` | `6h` | ignored",
+    );
+    expect(entry.more).toBe(true);
   });
 });
 
