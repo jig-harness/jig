@@ -96,6 +96,7 @@ describe("an answer choosing an option, after a trip through Jira's document for
     "Use `strict` mode",
     "Use **strict** mode",
     "Keep my_flag",
+    "Use _*x*_ mode",
   ])("still chooses %j", async (name) => {
     const decision = decisionOffering(name);
     const digest = decisionDigest(decision);

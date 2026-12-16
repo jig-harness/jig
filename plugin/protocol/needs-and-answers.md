@@ -171,10 +171,10 @@ they are compared, in this order, so a phone's typography still matches:
 | 2 | `case` | Folds every letter to lower case. |
 | 3 | `quotes` | Turns typographic single quotes (U+2018 to U+201B) into `'` and double quotes (U+201C to U+201F) into `"`. |
 | 4 | `dashes` | Turns hyphens and dashes (U+2010 to U+2015) and the minus sign (U+2212) into `-`. |
-| 5 | `marks` | Removes backticks and the bold marks `**` and `__`, which a pasted or formatted answer may carry. |
-| 6 | `white-space` | Reads every run of white space as one space, and drops white space at either end. |
-| 7 | `final-stop` | Drops one full stop or exclamation mark at the end, which a phone's keyboard may add, and the space before it. |
-| 8 | `emphasis` | Reads the emphasis mark `*` as `_`, since a tracker's rich text may write either for the other (Jira's turns `_strict_` into `*strict*`). |
+| 5 | `emphasis` | Reads the emphasis mark `*` as `_`, since a tracker's rich text may write either for the other (Jira's turns `_strict_` into `*strict*`). |
+| 6 | `marks` | Removes backticks and the bold marks `**` and `__` (each `**` reads as `__` by now), which a pasted or formatted answer may carry, until none is left: removing one can join two `_` into another. |
+| 7 | `white-space` | Reads every run of white space as one space, and drops white space at either end. |
+| 8 | `final-stop` | Drops one full stop or exclamation mark at the end, which a phone's keyboard may add, and the space before it. |
 
 <!-- /protocol:generated -->
 
