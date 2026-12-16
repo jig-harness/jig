@@ -15,6 +15,8 @@ import { armCommand, passBotsOnly, readDriveState } from "./rearm.ts";
 
 import { runConvergencePhase } from "./convergence.ts";
 
+import { readyReviewWaitSpent } from "./ready-reviewers.ts";
+
 import { loopEconomy } from "./reports.ts";
 
 import { runConflictPhase } from "./conflict.ts";
@@ -220,6 +222,8 @@ async function waitForRoundBoundary(
   if (reversed !== null) return reversed;
   // Reuse only a keep-waiting decision. Terminal claims still pass through
   // live status, release, final-ready and final status below.
+  // A deferred re-read must not carry the ready-reviewer wait past its bound.
+  if (readyReviewWaitSpent(context)) context.finalCiWait.clear();
   const skippedFinalCi = await context.finalCiWait.skip(
     0,
     context.witnessWaitLimit,

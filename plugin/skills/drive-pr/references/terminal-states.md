@@ -2182,9 +2182,11 @@ end of round 1 is the only point that is neither — with one deliberate
 exception: a PR that is already `CONVERGED` at the very first gate has no round
 to end. There, `drive.ts` marks it Ready and re-gates once anyway (SKILL.md
 § Terminal states), on the judgment that one pass by those reviewers on a
-genuinely converged head is worth more than never summoning it at all — accepting that
-this specific path exits without driving whatever that pass then finds, unlike
-every other round.
+genuinely converged head is worth more than never summoning it at all. The drive
+then waits for the reviewers `review.draft_skipping_reviewers` names, works the
+findings they post like any other round's, and reports convergence only after
+they have reported on the head; when the bounded wait
+(`DRIVE_PR_READY_REVIEW_WAIT`) is spent it exits `4` instead.
 
 `isDraft` is still read in the opening snapshot, still validated as a boolean,
 and still `INDETERMINATE` when it is neither — it stopped being a gate and

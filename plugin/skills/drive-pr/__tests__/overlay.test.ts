@@ -322,6 +322,8 @@ describe("reviewer protocol", () => {
   function skippers(
     commits: { base?: string; bound?: string },
     extra: Record<string, string> = {},
+    read = "draftSkippingReviewers()",
+    checkout = "review:\n  draft_skipping_reviewers: []\n",
   ): string {
     const git = (cwd: string, ...args: string[]) =>
       Bun.spawnSync(["git", ...args], {
@@ -359,13 +361,13 @@ describe("reviewer protocol", () => {
       env.DRIVE_PR_POLICY_BOUND = commit(commits.bound);
     if (commits.base !== undefined)
       env.DRIVE_PR_POLICY_BASE = commit(commits.base);
-    commit("review:\n  draft_skipping_reviewers: []\n");
+    commit(checkout);
     const r = Bun.spawnSync(
       [
         process.execPath,
         "-e",
-        `import { draftSkippingReviewers } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
-try { console.log(JSON.stringify(draftSkippingReviewers())); } catch (e) { console.log(String(e)); }`,
+        `import { draftSkippingReviewers, draftSkippingReviewersFrom } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
+try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e)); }`,
       ],
       { cwd: repo, env },
     );
@@ -403,6 +405,22 @@ try { console.log(JSON.stringify(draftSkippingReviewers())); } catch (e) { conso
       "must be a mapping",
     );
     expect(skippers({ base: "review: []\n" })).toContain("must be a mapping");
+  });
+
+  it("gives a drive its own configuration's list only when the base cannot be read", () => {
+    const checkout = "review:\n  draft_skipping_reviewers: [coderabbitai]\n";
+    const from = (commits: { base?: string }, own = checkout) =>
+      skippers(commits, {}, "draftSkippingReviewersFrom(true)", own);
+    expect(from({})).toBe('{"apps":["coderabbitai"],"fromConfiguration":true}');
+    expect(from({ base: "review: {}\n" })).toBe(
+      '{"apps":[],"fromConfiguration":false}',
+    );
+    expect(
+      from({ base: "review:\n  draft_skipping_reviewers: [a, a]\n" }),
+    ).toContain("must be a list of distinct");
+    expect(from({}, "review:\n  draft_skipping_reviewers: [a, a]\n")).toContain(
+      "must be a list of distinct",
+    );
   });
 
   it("adds a stacked layer's list to the integration branch's, never removing from it", () => {

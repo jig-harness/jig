@@ -93,10 +93,9 @@ export async function runDriverRounds({
 }: DriverRoundOptions): Promise<number> {
   const passes = 0;
   // Whether THIS run fired the draft→Ready transition. Not the durable claim —
-  // that answers "has it ever been marked", which is the wrong question for a
-  // convergence report. What the operator needs to know is that the reviewers
-  // which skip drafts were summoned moments ago and have not answered yet, and
-  // that is true only of the run that did the summoning.
+  // that answers "has it ever been marked", which is the wrong question here.
+  // The wait for the reviewers that skip drafts must tolerate a forge that
+  // has not yet shown the mark, and that holds only for the run that made it.
   const markedReadyThisRun = false;
   // Whether the transition was left in ANOTHER driver's hands. Reported
   // separately from `markedReadyThisRun` because it is a different fact with a
@@ -210,6 +209,7 @@ export async function runDriverRounds({
     readyLeftToOtherDriver,
     readyFlippedToDraftBeforeRecord,
     finalCiWait,
+    readyReviewWait: null,
     witnessWaits,
     releaseProofWaits,
     releaseProofKey,

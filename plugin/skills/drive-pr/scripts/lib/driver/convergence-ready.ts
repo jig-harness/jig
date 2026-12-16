@@ -147,8 +147,8 @@ export async function settleConvergedReady(
   //
   // So: mark it Ready, then re-gate rather than returning. Bounded to ONE
   // extra iteration — `readyMarkedRound` is non-zero afterwards, so the
-  // next CONVERGED falls straight through — and it is not a wait for
-  // CodeRabbit, which this skill does not gate on either way.
+  // next CONVERGED falls straight through. Waiting for the reviewers that
+  // skip drafts is `ready-reviewers.ts`'s, later in the converged gate.
   //
   // DELIBERATELY BEHIND the whole clean-worktree gate above, and the order
   // is the decision rather than an accident of the merge that put these

@@ -106,8 +106,17 @@ export function draftSkipperPending(
 export async function draftSkippersRan(
   pr: string,
   head: string,
+  options: {
+    /** The reviewers to check, when the caller has already read the list. */
+    apps?: readonly string[];
+    /**
+     * A Ready mark is known to have happened: a timeline without its event
+     * is the forge lagging, so the reviewers have not yet run since it.
+     */
+    readyExpected?: boolean;
+  } = {},
 ): Promise<Outcome<true, "not-yet" | "unreadable">> {
-  const apps = draftSkippingReviewers();
+  const apps = options.apps ?? draftSkippingReviewers();
   if (apps.length === 0) return ok(true);
   const timeline = await readTimeline(pr);
   if (!timeline.ok) return failed("unreadable", timeline.failure.reason);
@@ -121,6 +130,11 @@ export async function draftSkippersRan(
       "a ready_for_review event on the timeline carries no readable time",
     );
   const { readyAt } = marked;
+  if (options.readyExpected === true && readyAt === null)
+    return failed(
+      "not-yet",
+      `the pull request's timeline does not show it marked Ready yet, so ${apps.join(", ")} cannot have run since`,
+    );
   for (const app of apps) {
     const pending = draftSkipperPending(runs, app, head, readyAt);
     if (pending !== null) return failed("not-yet", pending);

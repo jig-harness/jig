@@ -8,6 +8,8 @@ import {
 
 import { settleConvergedReady } from "./convergence-ready.ts";
 
+import { awaitReadyReviewers } from "./ready-reviewers.ts";
+
 import {
   releaseAndReadFinalCi,
   checkFinalCiStatus,
@@ -111,6 +113,12 @@ export async function runConvergencePhase(
     }
     if (stage === DRIVE_EXIT.INDETERMINATE)
       await settleHoldAfterReadyError(context, status, reviewedHead);
+    if (stage !== null) return stage;
+  }
+  {
+    // Before the CI hold is released: what the summoned reviewers post is
+    // worked while the hold still stands.
+    const stage = await awaitReadyReviewers(context, status, reviewedHead);
     if (stage !== null) return stage;
   }
   const releaseAndReadFinalCiResult = await releaseAndReadFinalCi(
