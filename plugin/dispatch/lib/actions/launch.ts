@@ -335,10 +335,8 @@ function releasable(record: LaunchRecord): boolean {
   return record.attempts.slice(0, -1).every((a) => a.outcome === "failed");
 }
 
-/** Release the slot of a record the runtime answered it started nothing for. */
-function release(state: ApplyState, record: LaunchRecord): void {
-  removeRecord(record.id, state.root);
-  giveBackLaunch(record);
+/** Forget a removed record and give its slot back unless a successor shares it. */
+function forgetRecord(state: ApplyState, record: LaunchRecord): void {
   state.records = state.records.filter((r) => r.record.id !== record.id);
   releaseRecordHeld(
     state.table.map((s) => s.account),
@@ -347,6 +345,13 @@ function release(state: ApplyState, record: LaunchRecord): void {
     record,
     sharesSlot(state, record),
   );
+}
+
+/** Release the slot of a record the runtime answered it started nothing for. */
+function release(state: ApplyState, record: LaunchRecord): void {
+  removeRecord(record.id, state.root);
+  giveBackLaunch(record);
+  forgetRecord(state, record);
 }
 
 /** What a record acts on, as a launch's outcome names it. */
@@ -899,14 +904,7 @@ export function dropPendingRecord(
   if (!removeRecordIf(record.id, { claim: null, exit: null }, state.root, true))
     return false;
   giveBackLaunch(record);
-  state.records = state.records.filter((r) => r.record.id !== record.id);
-  releaseRecordHeld(
-    state.table.map((s) => s.account),
-    slotsOf(state.table, record),
-    state.records,
-    record,
-    sharesSlot(state, record),
-  );
+  forgetRecord(state, record);
   return true;
 }
 

@@ -47,9 +47,16 @@ export function hasNonEscalatingSeat(
       !escalatesRepairs(slots.account) &&
       serves(slots.account, "rearm") &&
       accountRefusal(slots.account, rearm) === null &&
-      (slots.weight.configured ?? 0) > 0 &&
-      slots.account.maxPerAccount > 0 &&
-      slots.account.stageCaps?.rearm !== 0,
+      hasRearmCapacity(slots),
+  );
+}
+
+/** Whether the account's weight, ceiling and stage cap leave room for a `rearm` launch. */
+function hasRearmCapacity(slots: Slots): boolean {
+  return (
+    (slots.weight.configured ?? 0) > 0 &&
+    slots.account.maxPerAccount > 0 &&
+    slots.account.stageCaps?.rearm !== 0
   );
 }
 

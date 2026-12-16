@@ -262,6 +262,20 @@ function capsWithinCeiling(entry: Mapping): Mapping {
   };
 }
 
+/** Apply one account edit to the working account list; a message when it names no base account. */
+function applyAccountEdit(
+  result: Mapping,
+  accounts: Mapping[],
+  edit: Edit,
+  base: MachineConfig,
+): string | null {
+  const index = base.accounts.findIndex((entry) => entry.name === edit.account);
+  if (index < 0) return `accounts.${edit.account} does not name a base account`;
+  accounts[index] = { ...accounts[index], [edit.key]: edit.value };
+  result.accounts = accounts;
+  return null;
+}
+
 function applyEdits(
   values: unknown,
   edits: Edit[],
@@ -277,13 +291,8 @@ function applyEdits(
       applyHostEdit(result, edit);
       continue;
     }
-    const index = base.accounts.findIndex(
-      (entry) => entry.name === edit.account,
-    );
-    if (index < 0)
-      return invalid(`accounts.${edit.account} does not name a base account`);
-    accounts[index] = { ...accounts[index], [edit.key]: edit.value };
-    result.accounts = accounts;
+    const failure = applyAccountEdit(result, accounts, edit, base);
+    if (failure !== null) return invalid(failure);
   }
   for (const index of loweredCeilings(edits, base))
     accounts[index] = capsWithinCeiling(accounts[index] ?? {});
@@ -528,6 +537,51 @@ function fallback(
   };
 }
 
+/** Saved edits grouped so one account's edits stand or fall together, since a cap and a ceiling depend on each other; host edits go one by one. */
+function editBatches(edits: Edit[]): Edit[][] {
+  const groups = new Map<string, Edit[]>();
+  const host: Edit[][] = [];
+  for (const edit of edits) {
+    if (edit.account === undefined) {
+      host.push([edit]);
+      continue;
+    }
+    groups.set(edit.account, [...(groups.get(edit.account) ?? []), edit]);
+  }
+  return [...groups.values(), ...host];
+}
+
+/** Retain every saved edit the current machine file still permits. */
+function retainEdits(
+  values: unknown,
+  edits: Edit[],
+  base: MachineConfig,
+  parse: Parse,
+): { config: MachineConfig; accepted: Edit[]; problems: string[] } {
+  const accepted: Edit[] = [];
+  const problems: string[] = [];
+  let config = base;
+  for (const batch of editBatches(edits)) {
+    const next = applyEdits(values, [...accepted, ...batch], base, parse);
+    if (next.ok) {
+      accepted.push(...batch);
+      config = next.value;
+      continue;
+    }
+    // A batch that fails together may still hold edits that stand alone.
+    for (const edit of batch) {
+      const single = applyEdits(values, [...accepted, edit], base, parse);
+      if (single.ok) {
+        accepted.push(edit);
+        config = single.value;
+      } else {
+        problems.push(`saved setting ${edit.path}: ${single.failure.reason}`);
+      }
+    }
+  }
+  return { config, accepted, problems };
+}
+
 function fallbackUnlocked(
   values: unknown,
   base: MachineConfig,
@@ -568,41 +622,11 @@ function fallbackUnlocked(
   if (all.ok)
     return { config: record(all.value, edits.value, source), problems: [] };
 
-  // Retain every saved edit the current machine file still permits; the edits
-  // of one account stand or fall together, since a cap and a ceiling depend on each other.
-  const accepted: Edit[] = [];
-  const problems: string[] = [];
-  let config = base;
-  const groups = new Map<string, Edit[]>();
-  for (const edit of edits.value) {
-    const key = edit.account === undefined ? "" : `account:${edit.account}`;
-    const group = groups.get(key) ?? [];
-    group.push(edit);
-    groups.set(key, group);
-  }
-  const batches = [
-    ...[...groups].filter(([key]) => key !== "").map(([, group]) => group),
-    ...(groups.get("") ?? []).map((edit) => [edit]),
-  ];
-  for (const batch of batches) {
-    const next = applyEdits(values, [...accepted, ...batch], base, parse);
-    if (next.ok) {
-      accepted.push(...batch);
-      config = next.value;
-      continue;
-    }
-    // A batch that fails together may still hold edits that stand alone.
-    for (const edit of batch) {
-      const single = applyEdits(values, [...accepted, edit], base, parse);
-      if (single.ok) {
-        accepted.push(edit);
-        config = single.value;
-      } else {
-        problems.push(`saved setting ${edit.path}: ${single.failure.reason}`);
-      }
-    }
-  }
-  return { config: record(config, accepted, source), problems };
+  const kept = retainEdits(values, edits.value, base, parse);
+  return {
+    config: record(kept.config, kept.accepted, source),
+    problems: kept.problems,
+  };
 }
 
 function validateOverlay(
