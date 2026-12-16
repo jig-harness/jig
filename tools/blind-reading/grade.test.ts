@@ -688,10 +688,65 @@ describe("grade.ts", () => {
         "Known unknown two.": "unknown",
       }),
       asAttempts(claimsFor([1, 2])),
-      { ...LIMITS, minConfirmedAdditions: 1 },
+      { ...LIMITS, minCompleteSample: 1, minConfirmedAdditions: 1 },
     );
     expect(graded.grading.known.entriesUnknown).toBe(2);
     expect(graded.outcome.outcome).toBe("act");
+  });
+
+  it("counts only ordinary cases toward the minimum sample", () => {
+    const frozen = freeze(
+      [rawCase({ number: 1 }), rawCase({ number: 2, known: true })],
+      { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
+      [],
+    );
+    const graded = gradeStudy(
+      frozen.sample,
+      frozen.accounts,
+      frozen.claims,
+      frozen.packet,
+      [],
+      asAttempts(claimsFor([1, 2])),
+      LIMITS,
+    );
+    expect(graded.checks.sampleMet).toBe(false);
+    expect(graded.outcome.outcome).toBe("withhold");
+  });
+
+  it("adds no yield for a confirmed control and keeps each verdict's evidence", () => {
+    const frozen = freeze(
+      [rawCase({ number: 1 })],
+      { [idOf(1)]: "Account one." },
+      [
+        {
+          case: idOf(1),
+          arm: "account",
+          class: "accurate-summary",
+          claim: "Adds a guard.",
+          evidence: [],
+          comparedAt: "2026-11-02T12:00:00Z",
+        },
+      ],
+    );
+    const graded = gradeStudy(
+      frozen.sample,
+      frozen.accounts,
+      frozen.claims,
+      frozen.packet,
+      verdictsFor(frozen.packet, { "Adds a guard.": "confirmed" }),
+      asAttempts(claimsFor([1])),
+      { ...LIMITS, minCompleteSample: 1 },
+    );
+    expect(graded.grading.ordinary.confirmedAdditions).toBe(1);
+    expect(graded.grading.ordinary.material.confirmedAdditions).toBe(0);
+    expect(graded.outcome.outcome).toBe("leave-alone");
+    expect(graded.grading.verdicts.records).toEqual([
+      {
+        id: frozen.packet.entries[0]?.id ?? "",
+        verdict: "confirmed",
+        evidence: ["case:grader"],
+      },
+    ]);
   });
 
   it("counts complete paired cases that raised no claims", () => {

@@ -42,7 +42,10 @@ export interface Claim {
   class: ClaimClass;
   /** The claim as reported, quoted from the description or the account. */
   claim: string;
-  /** Evidence references, `path:line` in the diff or bounded context. */
+  /**
+   * Evidence references: `path:line` in the diff or bounded context, or
+   * `path:-line` for an old-side line of the diff, such as a removed one.
+   */
   evidence: string[];
   /** Whether the claim belongs to a known example rather than an ordinary case. */
   known: boolean;
@@ -85,6 +88,10 @@ function hunkLineNumbers(file: ChangedFile): Set<number> {
     const count = file.deleted ? hunk.oldLines : hunk.newLines;
     const end = start + Math.max(count, 1) - 1;
     for (let number = start; number <= end; number++) numbers.add(number);
+    // Old-side lines are held negated, apart from the new side's numbers.
+    for (let offset = 0; offset < hunk.oldLines; offset++) {
+      numbers.add(-(hunk.oldStart + offset));
+    }
   }
   return numbers;
 }
@@ -115,7 +122,7 @@ function checkEvidence(
   if (reference.trim() === "") {
     throw new ClaimError(`${where}: an evidence reference is empty`);
   }
-  const match = /^(.+):(\d+)$/.exec(reference);
+  const match = /^(.+):(-?\d+)$/.exec(reference);
   const path = match?.[1] ?? reference;
   const lineText = match?.[2];
   const known = index.get(path);

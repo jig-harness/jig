@@ -26,6 +26,7 @@ import {
   type PacketOptions,
   blindPacket,
   type BlindPacket,
+  reviewView,
 } from "./packet.ts";
 import { type ReportInput, reportJson, reportText } from "./report.ts";
 import {
@@ -50,6 +51,8 @@ const USAGE = `usage: bun tools/blind-reading/study.ts (--cases <file> --account
   --limits <file>         predeclared limits, as JSON:
                           {"minCompleteSample","maxCost","maxLatencyMs","tolerableFalseAlarms","tolerableValidLost","minConfirmedAdditions"}
   --packets               print the frozen sample's blind packets and exit
+  --review-views          print each case's ordinary and account review inputs and exit
+                          (needs --cases and --accounts)
   --grading-packet        print the unlabeled shuffled grading packet and exit
   --scenario <name>       a demonstration on synthetic cases instead of files
   --context-lines <n>     context lines added on each side of a hunk (default 10)
@@ -68,6 +71,7 @@ const CONFIG = {
     limits: { type: "string" },
     packets: { type: "boolean" },
     "grading-packet": { type: "boolean" },
+    "review-views": { type: "boolean" },
     scenario: { type: "string" },
     "context-lines": { type: "string" },
     "context-bytes": { type: "string" },
@@ -259,6 +263,7 @@ function rejectScenarioOptions(values: Values): void {
     ["limits", values.limits],
     ["packets", values.packets === true ? true : undefined],
     ["grading-packet", values["grading-packet"] === true ? true : undefined],
+    ["review-views", values["review-views"] === true ? true : undefined],
   ];
   for (const [flag, value] of conflicts) {
     if (value !== undefined) {
@@ -294,7 +299,35 @@ function printGradingPacket(
     accounts.accounts,
   );
   const packet = gradingPacket(claims, seed);
-  process.stdout.write(`${JSON.stringify(graderPacket(packet), null, 2)}\n`);
+  process.stdout.write(
+    `${JSON.stringify(graderPacket(packet, cases), null, 2)}\n`,
+  );
+  return 0;
+}
+
+function printReviewViews(values: Values, options: PacketOptions): number {
+  const casesFile = fileValue("cases", values.cases);
+  const accountsFile = fileValue("accounts", values.accounts);
+  const sample = selectSample(jsonLines(casesFile, "cases"));
+  const packets = new Map<string, BlindPacket>();
+  for (const c of sample.cases) packets.set(c.id, blindPacket(c, options));
+  const { accounts, problems } = readAccounts(
+    jsonLines(accountsFile, "accounts"),
+    inventory(sample.cases),
+    packets,
+  );
+  for (const problem of problems) process.stderr.write(`${problem}\n`);
+  const views = sample.cases.map((c) => {
+    const packet = packets.get(c.id) ?? blindPacket(c, options);
+    const account = accounts.get(c.id);
+    return {
+      case: c.id,
+      ordinary: reviewView(c, packet, null),
+      account:
+        account === undefined ? null : reviewView(c, packet, account.text),
+    };
+  });
+  process.stdout.write(`${JSON.stringify(views, null, 2)}\n`);
   return 0;
 }
 
@@ -315,6 +348,7 @@ function runCli(): number {
   }
   const { options, seed } = optionValues(values);
   if (values.scenario !== undefined) return runScenario(values);
+  if (values["review-views"] === true) return printReviewViews(values, options);
   if (values["grading-packet"] === true) {
     return printGradingPacket(values, options, seed);
   }

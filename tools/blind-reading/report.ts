@@ -48,6 +48,7 @@ function listLimited(lines: readonly string[], label: string): string[] {
 function tallyLines(name: string, tally: Tally): string[] {
   return [
     `${name} (${plural(tally.pairedCases, "paired case", "paired cases")}, ${plural(tally.claims, "claim", "claims")})`,
+    `  material (decides the outcome): confirmed additions ${count(tally.material.confirmedAdditions)}; misses ${count(tally.material.misses)}; false alarms introduced ${count(tally.material.falseAlarmsIntroduced)}`,
     `  confirmed additions ${count(tally.confirmedAdditions)}; misses (valid findings lost) ${count(tally.misses)}; false alarms introduced ${count(tally.falseAlarmsIntroduced)} avoided ${count(tally.falseAlarmsAvoided)}; retained ${count(tally.retained)}`,
     `  unknowns ${count(tally.unknown)} (ordinary ${count(tally.unknownOrdinary)}, account ${count(tally.unknownAccount)})`,
     `  confirmed ${count(tally.confirmedOrdinary)} ordinary / ${count(tally.confirmedAccount)} account; refuted ${count(tally.refutedOrdinary)} ordinary / ${count(tally.refutedAccount)} account`,
@@ -139,7 +140,7 @@ export function reportText(input: ReportInput): string {
   }
   const limits = input.graded.checks.limits;
   lines.push(
-    `Limits    minimum complete sample ${limits.minCompleteSample} (${input.graded.checks.sampleMet ? "met" : "not met"}); ${plural(input.accounts.size, "frozen account", "frozen accounts")}`,
+    `Limits    minimum complete ordinary cases ${limits.minCompleteSample} (${input.graded.checks.sampleMet ? "met" : "not met"}); ${plural(input.accounts.size, "frozen account", "frozen accounts")}`,
     `Criteria  maximum cost ${costText(limits.maxCost)}; maximum latency ${limits.maxLatencyMs} ms; tolerable false alarms ${limits.tolerableFalseAlarms} introduced; tolerable valid findings lost ${limits.tolerableValidLost}; minimum confirmed additions ${limits.minConfirmedAdditions}`,
     ...tallyLines("Ordinary cases", input.graded.grading.ordinary),
     ...tallyLines(

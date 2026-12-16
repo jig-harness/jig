@@ -288,4 +288,23 @@ describe("cases.ts", () => {
     ]);
     expect(sample.counts.excluded).toBe(1);
   });
+
+  it("leaves out every record of a repeated pull request", () => {
+    const sample = selectSample([rawCase(), rawCase()]);
+    expect(sample.cases).toHaveLength(0);
+    expect(sample.missing.map((entry) => entry.code)).toEqual([
+      "duplicate",
+      "duplicate",
+    ]);
+  });
+
+  it("treats a review without a text body as malformed", () => {
+    const sample = selectSample([
+      rawCase({
+        reviews: [{ head: headOf(1), at: REVIEW_AT, body: 7 }],
+      }),
+    ]);
+    expect(sample.cases).toHaveLength(0);
+    expect(sample.missing[0]?.detail).toContain("malformed");
+  });
 });

@@ -136,8 +136,8 @@ function parseReviews(value: unknown): Parsed<Review> {
   return parseRecords(value, (item) => {
     const head = nonEmpty(item.head);
     const at = instant(item.at);
-    const body = typeof item.body === "string" ? item.body : "";
-    if (head === null || at === null) return null;
+    const body = typeof item.body === "string" ? item.body : null;
+    if (head === null || at === null || body === null) return null;
     return { head, at, body };
   });
 }
@@ -477,6 +477,17 @@ function readCandidate(raw: unknown, index: number): CandidateRead {
   };
 }
 
+/** The identities that more than one record names, so none of them is scored. */
+function repeatedIds(reads: readonly CandidateRead[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const read of reads) {
+    if (seen.has(read.id)) repeated.add(read.id);
+    seen.add(read.id);
+  }
+  return repeated;
+}
+
 /**
  * Select and freeze the sample from parsed records. `raws` are the JSON
  * values of a cases file, one per line. An entry that cannot be read is left
@@ -489,9 +500,16 @@ export function selectSample(raws: readonly unknown[]): Sample {
   let unknownEligibility = 0;
   let eligible = 0;
   let ineligible = 0;
-  for (const [index, raw] of raws.entries()) {
-    const read = readCandidate(raw, index);
-    if (read.candidate === null) {
+  const reads = raws.map(readCandidate);
+  const duplicated = repeatedIds(reads);
+  for (const read of reads) {
+    if (duplicated.has(read.id)) {
+      missing.push(...read.reasons, {
+        case: read.id,
+        code: "duplicate",
+        detail: "more than one record names this pull request",
+      });
+    } else if (read.candidate === null) {
       missing.push(...read.reasons);
     } else {
       cases.push(read.candidate);

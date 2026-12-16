@@ -5,6 +5,7 @@
  * mapping verdicts back to both arms happens only after grading.
  */
 import { createHash } from "node:crypto";
+import type { Case } from "./cases.ts";
 import type { Arm, Claim, ClaimClass } from "./claims.ts";
 
 /** One claim the grader assesses, with no arm label. */
@@ -27,19 +28,35 @@ export interface ClaimOwner {
   known: boolean;
 }
 
-export interface GraderPacket {
+export interface GradingPacket {
   seed: number;
   entries: GradingEntry[];
-}
-
-export interface GradingPacket extends GraderPacket {
   /** Which arms raised each entry, by the entry's id. */
   owners: Map<string, ClaimOwner[]>;
 }
 
-/** The packet an independent grader reads: entries and seed only, no arm map. */
-export function graderPacket(packet: GradingPacket): GraderPacket {
-  return { seed: packet.seed, entries: packet.entries };
+export interface GraderPacket {
+  seed: number;
+  entries: GradingEntry[];
+  /** The matched description of each case the entries name, by case. */
+  descriptions: Record<string, string>;
+}
+
+/**
+ * The packet an independent grader reads: the entries, the seed and the
+ * descriptions the claims are about, with no arm map.
+ */
+export function graderPacket(
+  packet: GradingPacket,
+  cases: ReadonlyMap<string, Case>,
+): GraderPacket {
+  const named = new Set(packet.entries.map((entry) => entry.case));
+  const descriptions = Object.fromEntries(
+    [...cases.values()]
+      .filter((c) => named.has(c.id))
+      .map((c) => [c.id, c.description.text]),
+  );
+  return { seed: packet.seed, entries: packet.entries, descriptions };
 }
 
 /** A deterministic generator, so the same seed shuffles the same way. */

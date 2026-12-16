@@ -12,6 +12,7 @@ import {
   DESCRIPTION_AT,
   EVIDENCE,
   FROZEN_AT,
+  freeze,
   idOf,
   rawCase,
   rawClaim,
@@ -254,5 +255,22 @@ describe("claims.ts", () => {
     expect(normalizeClaim("  Adds   an\tempty\ncart guard.  ")).toBe(
       "Adds an empty cart guard.",
     );
+  });
+
+  it("grounds a claim on a removed line by its old-side number", () => {
+    const diff = [
+      "diff --git a/src/orders.ts b/src/orders.ts",
+      "--- a/src/orders.ts",
+      "+++ b/src/orders.ts",
+      "@@ -40,2 +1,1 @@",
+      " const kept = 1;",
+      "-const gone = 2;",
+    ].join("\n");
+    const claim = (evidence: string) =>
+      freeze([rawCase({ diff, context: [] })], { [idOf(1)]: "Account." }, [
+        rawClaim(1, "account", "omitted-side-effect", "Drops it.", [evidence]),
+      ]).claims;
+    expect(claim("src/orders.ts:-41")).toHaveLength(1);
+    expect(() => claim("src/orders.ts:41")).toThrow("outside the diff");
   });
 });

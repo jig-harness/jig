@@ -11,7 +11,7 @@ describe("diff.ts", () => {
       " export function total(items: number[]) {",
       "+  if (items.length === 0) return 1;",
       "   return items.reduce((sum, n) => sum + n, 0);",
-      "@@ -10,2 +11,1 @@",
+      "@@ -10,3 +11,1 @@",
       "-const old = 1;",
       "-const gone = 2;",
       " const kept = 3;",
@@ -28,6 +28,15 @@ describe("diff.ts", () => {
     expect(file?.hunks[0]?.newStart).toBe(1);
     expect(file?.hunks[0]?.newLines).toBe(3);
     expect(diffSize(files)).toBe(3);
+  });
+
+  it("rejects a hunk holding more lines than its header declares", () => {
+    const head = ["diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts"];
+    const overdrawn = [...head, "@@ -1,0 +1,1 @@", " kept"];
+    const surplus = [...head, "@@ -1 +1 @@", "-a", "+b", "+c"];
+    for (const lines of [overdrawn, surplus]) {
+      expect(() => parseDiff(lines.join("\n"))).toThrow("exceed its header");
+    }
   });
 
   it("keeps a deleted file's old path and counts its removals", () => {

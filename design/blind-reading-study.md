@@ -53,12 +53,13 @@ A study states these before it reads a figure, and its report keeps them:
   10 or fewer, `small` 11 to 50, `medium` 51 to 200, and `large` above 200.
   Sample size is reported by band, ordinary cases and known examples apart.
 - **Criteria for acting.** A study supports a larger trial when its complete
-  sample clears the minimum, grading finishes within the cost and latency
-  limits, confirmed additions reach the predeclared minimum, misses and
-  false alarms introduced stay within their tolerances, and unknown
+  sample of ordinary cases clears the minimum, grading finishes within the
+  cost and latency limits, material confirmed additions reach the predeclared
+  minimum, material misses and false alarms introduced stay within their
+  tolerances, and unknown
   verdicts do not outnumber a decisive verdict.
 - **Criteria for withholding judgement.** Withhold when the complete sample
-  falls below its minimum, the shared grading did not finish (no first
+  of ordinary cases falls below its minimum, the shared grading did not finish (no first
   grading attempt or a failed one), total cost or latency exceeds its
   predeclared limit, or unknown verdicts outnumber the decisive verdicts
   (confirmed and refuted together). A negative result is a result: when the
@@ -110,6 +111,9 @@ the forge.
   wrong. The diff parser reads each changed file's hunks, added and removed
   lines, and the case's size is their sum.
 
+- **One record per pull request.** Records that name the same repository
+  and number are all left out and reported.
+
 ### The blind reader's input
 
 A fresh blind reader accounts for the observable behaviour of one diff,
@@ -152,17 +156,18 @@ reader who has not seen the description can see it.
 The comparison puts each claim into one closed class, and the study tests
 all five:
 
-| Class | What it says | Material? |
-| --- | --- | --- |
-| `accurate-summary` | The description states what the diff's observable behaviour does | No, a control |
-| `harmless-wording` | Wording differs but observes the same behaviour | No, a control |
-| `omitted-side-effect` | The diff changes behaviour the description does not mention | Yes |
-| `scope-creep` | The diff changes more than the description says | Yes |
-| `claimed-unfinished` | The description claims work complete that the diff does not complete | Yes |
+| Class                 | What it says                                                         | Material?     |
+| --------------------- | -------------------------------------------------------------------- | ------------- |
+| `accurate-summary`    | The description states what the diff's observable behaviour does     | No, a control |
+| `harmless-wording`    | Wording differs but observes the same behaviour                      | No, a control |
+| `omitted-side-effect` | The diff changes behaviour the description does not mention          | Yes           |
+| `scope-creep`         | The diff changes more than the description says                      | Yes           |
+| `claimed-unfinished`  | The description claims work complete that the diff does not complete | Yes           |
 
 A material discrepancy carries evidence in the diff or its bounded code
 context, as a path and line (`src/orders.ts:2`) within the changed hunks or
-the bounded context. A material claim without evidence, or with evidence
+the bounded context; an old-side line of a hunk, such as a removed one, is
+`path:-line`. A material claim without evidence, or with evidence
 outside both, is refused rather than counted. A control claim may cite
 evidence but needs none, since it asserts agreement rather than a
 discrepancy. Membership among the known examples is kept out of the grader's
@@ -199,6 +204,9 @@ The independent grader assesses each claim once, without arm labels:
 - The entries are shuffled with a recorded seed, so the order carries no
   clue to the arm. The packet carries no arm and no known-example
   membership; a claim id is a digest of its content, not its position.
+- The grader reads each case's matched description beside its claims, since
+  a claim of omission or of unfinished work cannot be judged without it. The
+  description is the same for both arms.
 - Each entry carries a verdict of `confirmed`, `refuted` or `unknown`, with
   the grader's supporting evidence for a decisive verdict. A missing
   verdict or a repeated verdict is unknown and reported; it is never a
@@ -225,7 +233,9 @@ class and normalized claim text:
 
 The report also counts claims, confirmed and refuted per arm for each of the
 five classes. Sample size is reported by change size, ordinary cases and
-known examples apart. Every attempt, failed ones and retries included,
+known examples apart. The outcome reads confirmed additions, misses and
+introduced false alarms over the material classes only, so a confirmed
+control adds no yield. Every attempt, failed ones and retries included,
 counts toward latency and cost; the first attempt per case and stage
 settles completeness and retries are counted separately. The shared grader
 packet has one grading time. Cost and latency are compared against the

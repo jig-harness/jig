@@ -90,8 +90,15 @@ describe("shuffle.ts", () => {
         },
       ],
     );
-    const grader = graderPacket(frozen.packet);
-    expect(Object.keys(grader).sort()).toEqual(["entries", "seed"]);
+    const grader = graderPacket(frozen.packet, frozen.cases);
+    expect(Object.keys(grader).sort()).toEqual([
+      "descriptions",
+      "entries",
+      "seed",
+    ]);
+    expect(grader.descriptions).toEqual({
+      "example/orders#1": "Adds an empty-cart guard.",
+    });
     expect("owners" in grader).toBe(false);
     expect(grader.entries).toEqual(frozen.packet.entries);
   });

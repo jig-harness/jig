@@ -147,6 +147,14 @@ function applyHunkLine(
   throw new DiffError(`unexpected line in a hunk: ${line}`);
 }
 
+/** Whether a hunk line follows a hunk whose declared counts are spent. */
+function surplusLine(cursor: Cursor): boolean {
+  let at = cursor.at;
+  while (cursor.lines[at]?.startsWith("\\")) at += 1;
+  // `--- ` opens the next file's paths when a diff omits `diff --git`.
+  return /^(?:[+ ]|-(?!-- ))/.test(cursor.lines[at] ?? "");
+}
+
 function readHunk(cursor: Cursor, header: string, file: ChangedFile): Hunk {
   const hunk = hunkHeader(header);
   const counts: Counts = { oldLeft: hunk.oldLines, newLeft: hunk.newLines };
@@ -154,6 +162,12 @@ function readHunk(cursor: Cursor, header: string, file: ChangedFile): Hunk {
     const line = cursor.lines[cursor.at++];
     if (line === undefined) throw new DiffError("a hunk ends early");
     applyHunkLine(line, hunk, file, counts);
+    if (counts.oldLeft < 0 || counts.newLeft < 0) {
+      throw new DiffError(`a hunk's lines exceed its header: ${header}`);
+    }
+  }
+  if (surplusLine(cursor)) {
+    throw new DiffError(`a hunk's lines exceed its header: ${header}`);
   }
   file.size = file.added + file.removed;
   return hunk;

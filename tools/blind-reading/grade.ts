@@ -14,6 +14,7 @@ import {
   CLAIM_CLASSES,
   type Claim,
   type ClaimClass,
+  MATERIAL_CLASSES,
 } from "./claims.ts";
 import type { ClaimOwner, GradingPacket } from "./shuffle.ts";
 
@@ -190,8 +191,17 @@ export function readAttempts(
   return attempts;
 }
 
+/** One entry's settled verdict with the evidence the grader supplied for it. */
+export interface VerdictRecord {
+  id: string;
+  verdict: Verdict;
+  evidence: string[];
+}
+
 export interface Verdicts {
   verdicts: Map<string, Verdict>;
+  /** Supporting evidence by entry, from every verdict line that named it. */
+  evidence: Map<string, string[]>;
   missing: string[];
   duplicates: string[];
 }
@@ -208,6 +218,7 @@ export function readVerdicts(
   const known = new Set(packet.entries.map((entry) => entry.id));
   const seen = new Map<string, Verdict>();
   const duplicates = new Set<string>();
+  const supplied = new Map<string, string[]>();
   raws.forEach((raw, index) => {
     const item = record(raw);
     const id = typeof item.id === "string" ? item.id : "";
@@ -233,6 +244,7 @@ export function readVerdicts(
         `${where}: a ${item.verdict} verdict records supporting evidence`,
       );
     }
+    supplied.set(id, [...(supplied.get(id) ?? []), ...evidence]);
     if (seen.has(id)) duplicates.add(id);
     else seen.set(id, item.verdict);
   });
@@ -251,7 +263,12 @@ export function readVerdicts(
       verdicts.set(entry.id, verdict);
     }
   }
-  return { verdicts, missing, duplicates: [...duplicates] };
+  return {
+    verdicts,
+    evidence: supplied,
+    missing,
+    duplicates: [...duplicates],
+  };
 }
 
 interface ArmCounts {
@@ -265,6 +282,13 @@ interface ClassCounts {
   ordinary: ArmCounts;
   account: ArmCounts;
   confirmedAdditions: number;
+}
+
+/** The paired counts over the material classes alone, which the outcome reads. */
+export interface MaterialCounts {
+  confirmedAdditions: number;
+  misses: number;
+  falseAlarmsIntroduced: number;
 }
 
 export interface Tally {
@@ -285,6 +309,7 @@ export interface Tally {
   entriesConfirmed: number;
   entriesRefuted: number;
   entriesUnknown: number;
+  material: MaterialCounts;
   byClass: Record<ClaimClass, ClassCounts>;
 }
 
@@ -311,6 +336,7 @@ function emptyTally(): Tally {
     entriesConfirmed: 0,
     entriesRefuted: 0,
     entriesUnknown: 0,
+    material: { confirmedAdditions: 0, misses: 0, falseAlarmsIntroduced: 0 },
     byClass: Object.fromEntries(
       CLAIM_CLASSES.map((claimClass) => [
         claimClass,
@@ -370,20 +396,29 @@ function countAdditions(
   ordinary: Verdict | undefined,
   account: Verdict | undefined,
 ): void {
+  const material = MATERIAL_CLASSES.has(claimClass);
   if (account === "confirmed" && ordinary !== "confirmed") {
     tally.confirmedAdditions += 1;
     tally.byClass[claimClass].confirmedAdditions += 1;
+    if (material) tally.material.confirmedAdditions += 1;
   }
-  if (ordinary === "confirmed" && account !== "confirmed") tally.misses += 1;
+  if (ordinary === "confirmed" && account !== "confirmed") {
+    tally.misses += 1;
+    if (material) tally.material.misses += 1;
+  }
 }
 
 function countOtherPairs(
   tally: Tally,
+  claimClass: ClaimClass,
   ordinary: Verdict | undefined,
   account: Verdict | undefined,
 ): void {
   if (account === "refuted" && ordinary !== "refuted") {
     tally.falseAlarmsIntroduced += 1;
+    if (MATERIAL_CLASSES.has(claimClass)) {
+      tally.material.falseAlarmsIntroduced += 1;
+    }
   }
   if (ordinary === "refuted" && account !== "refuted") {
     tally.falseAlarmsAvoided += 1;
@@ -408,7 +443,7 @@ function tallyArms(tally: Tally, arms: ReadonlyMap<Arm, ArmState>): void {
   countArmVerdict(tally, ordinaryVerdict, true);
   countArmVerdict(tally, accountVerdict, false);
   countAdditions(tally, claimClass, ordinaryVerdict, accountVerdict);
-  countOtherPairs(tally, ordinaryVerdict, accountVerdict);
+  countOtherPairs(tally, claimClass, ordinaryVerdict, accountVerdict);
 }
 
 function tallyFor(
@@ -447,6 +482,7 @@ export interface Grading {
     confirmed: number;
     refuted: number;
     unknown: number;
+    records: VerdictRecord[];
   };
 }
 
@@ -620,6 +656,11 @@ function verdictCountsOf(
     confirmed: 0,
     refuted: 0,
     unknown: 0,
+    records: packet.entries.map((entry) => ({
+      id: entry.id,
+      verdict: verdict.verdicts.get(entry.id) ?? "unknown",
+      evidence: verdict.evidence.get(entry.id) ?? [],
+    })),
   };
   for (const decision of verdict.verdicts.values()) {
     if (decision === "confirmed") counts.confirmed += 1;
@@ -709,26 +750,27 @@ function costOf(attempts: readonly Attempt[]): CostTotals {
 
 function checksOf(
   cost: CostTotals,
-  completeCount: number,
+  ordinaryComplete: number,
   limits: Limits,
 ): LimitsCheck {
   return {
     costWithin: cost.cost <= limits.maxCost,
     latencyWithin: cost.latencyMs <= limits.maxLatencyMs,
-    sampleMet: completeCount >= limits.minCompleteSample,
+    sampleMet: ordinaryComplete >= limits.minCompleteSample,
     limits,
   };
 }
 
 function baseReasons(
   checks: LimitsCheck,
+  ordinaryComplete: number,
   completion: Completion,
   cost: CostTotals,
 ): string[] {
   const reasons: string[] = [];
   if (!checks.sampleMet) {
     reasons.push(
-      `the complete sample is below the minimum (${completion.complete.length} < ${checks.limits.minCompleteSample})`,
+      `the complete sample of ordinary cases is below the minimum (${ordinaryComplete} < ${checks.limits.minCompleteSample})`,
     );
   }
   if (!completion.gradingComplete) {
@@ -760,22 +802,24 @@ function unknownReason(ordinary: Tally): string | null {
 }
 
 function actOrLeave(ordinary: Tally, limits: Limits): Outcome {
+  const { confirmedAdditions, misses, falseAlarmsIntroduced } =
+    ordinary.material;
   const meets =
-    ordinary.confirmedAdditions >= limits.minConfirmedAdditions &&
-    ordinary.misses <= limits.tolerableValidLost &&
-    ordinary.falseAlarmsIntroduced <= limits.tolerableFalseAlarms;
+    confirmedAdditions >= limits.minConfirmedAdditions &&
+    misses <= limits.tolerableValidLost &&
+    falseAlarmsIntroduced <= limits.tolerableFalseAlarms;
   if (meets) {
     return {
       outcome: "act",
       reasons: [
-        `confirmed additions meet the minimum (${ordinary.confirmedAdditions} ≥ ${limits.minConfirmedAdditions}), with misses ${ordinary.misses} ≤ ${limits.tolerableValidLost} and false alarms introduced ${ordinary.falseAlarmsIntroduced} ≤ ${limits.tolerableFalseAlarms}`,
+        `material confirmed additions meet the minimum (${confirmedAdditions} ≥ ${limits.minConfirmedAdditions}), with misses ${misses} ≤ ${limits.tolerableValidLost} and false alarms introduced ${falseAlarmsIntroduced} ≤ ${limits.tolerableFalseAlarms}`,
       ],
     };
   }
   return {
     outcome: "leave-alone",
     reasons: [
-      `a negative result: confirmed additions ${ordinary.confirmedAdditions} (minimum ${limits.minConfirmedAdditions}), misses ${ordinary.misses} (tolerable ${limits.tolerableValidLost}), false alarms introduced ${ordinary.falseAlarmsIntroduced} (tolerable ${limits.tolerableFalseAlarms})`,
+      `a negative result: material confirmed additions ${confirmedAdditions} (minimum ${limits.minConfirmedAdditions}), misses ${misses} (tolerable ${limits.tolerableValidLost}), false alarms introduced ${falseAlarmsIntroduced} (tolerable ${limits.tolerableFalseAlarms})`,
     ],
   };
 }
@@ -787,7 +831,7 @@ function outcomeOf(
   cost: CostTotals,
   checks: LimitsCheck,
 ): Outcome {
-  const reasons = baseReasons(checks, completion, cost);
+  const reasons = baseReasons(checks, ordinary.pairedCases, completion, cost);
   const unknown = unknownReason(ordinary);
   if (unknown !== null) reasons.push(unknown);
   if (reasons.length > 0) return { outcome: "withhold", reasons };
@@ -827,7 +871,7 @@ export function gradeStudy(
   const verdicts = verdictCountsOf(verdict, packet);
   const size = sizeOf(completion, sample, attempts);
   const cost = costOf(attempts);
-  const checks = checksOf(cost, completion.complete.length, limits);
+  const checks = checksOf(cost, size.ordinaryComplete, limits);
   const outcome = outcomeOf(ordinary, limits, completion, cost, checks);
   return {
     grading: { ordinary, known, claimsIgnored, verdicts },

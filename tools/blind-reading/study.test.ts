@@ -202,7 +202,11 @@ describe("study.ts", () => {
       seed: number;
       entries: Record<string, unknown>[];
     };
-    expect(Object.keys(parsed).sort()).toEqual(["entries", "seed"]);
+    expect(Object.keys(parsed).sort()).toEqual([
+      "descriptions",
+      "entries",
+      "seed",
+    ]);
     expect(parsed.seed).toBe(1);
     expect(parsed.entries).toHaveLength(1);
     expect(Object.keys(parsed.entries[0] ?? {}).sort()).toEqual([
@@ -213,6 +217,21 @@ describe("study.ts", () => {
       "id",
     ]);
     expect(result.out).not.toContain("owners");
+
+    const views = run(
+      "--cases",
+      files.cases,
+      "--accounts",
+      files.accounts,
+      "--review-views",
+    );
+    expectSpawnExit(views, 0, "review views");
+    const [view] = JSON.parse(views.out) as {
+      ordinary: { account: string | null };
+      account: { account: string | null } | null;
+    }[];
+    expect(view?.ordinary.account).toBeNull();
+    expect(typeof view?.account?.account).toBe("string");
     expect(result.out).not.toContain('"arm"');
   });
 
