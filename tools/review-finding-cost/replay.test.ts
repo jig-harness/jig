@@ -258,4 +258,89 @@ describe("replayAdvisoryAlternative and evaluateDecision (AC-4)", () => {
     );
     expect(decision.outcome).toBe("leave-unchanged");
   });
+
+  test("withholds when joint grading-and-spend coverage falls below minCoverage even if each margin passes", () => {
+    const base = buildReplayDataset(false);
+    // Add a 5th change that is ungraded, and drop reviewer spend on Change 2:
+    // graded = 4/5 (80%), completeSpend = 4/5 (80%), but intersection = 3/5 (60% < 80%)!
+    const extraChange = structuredClone(base.changes[0]);
+    const changeTwo = base.changes[1];
+    if (extraChange === undefined || changeTwo === undefined) {
+      throw new Error("missing base change");
+    }
+    const [r0] = extraChange.reviewerRuns;
+    const [f0, f1] = extraChange.findings;
+    const [e0, e1, e2, e3] = extraChange.events;
+    const [c2r0] = changeTwo.reviewerRuns;
+    if (
+      r0 === undefined ||
+      f0 === undefined ||
+      f1 === undefined ||
+      e0 === undefined ||
+      e1 === undefined ||
+      e2 === undefined ||
+      e3 === undefined ||
+      c2r0 === undefined
+    ) {
+      throw new Error("missing cloned change entries");
+    }
+    extraChange.id = "PR-705";
+    r0.id = "rr-5-1";
+    f0.id = "f-5-confirmed";
+    f0.cause = "real-defect-5";
+    f1.id = "f-5-false";
+    f1.cause = "proof-gap-false-alarm-5";
+    e0.id = "e-5-fix-real";
+    e0.findingIds = ["f-5-confirmed"];
+    e1.id = "e-5-disp-real";
+    e1.findingIds = ["f-5-confirmed"];
+    e2.id = "e-5-fix-false";
+    e2.findingIds = ["f-5-false"];
+    e2.humanEffortMinutes = null;
+    e3.id = "e-5-disp-false";
+    e3.findingIds = ["f-5-false"];
+    base.changes.push(extraChange);
+    // Drop reviewer spend on Change 2 while leaving its verdicts intact.
+    c2r0.spendUsd = null;
+
+    const traced = traceDataset(base);
+    const metrics = computeSampleMetrics(
+      traced.changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+    expect(metrics.gradedChangeCount).toBe(4);
+    expect(metrics.completeSpendChangeCount).toBe(4);
+    expect(metrics.completeCoverageChangeCount).toBe(3);
+
+    const replay = replayAdvisoryAlternative(
+      traced.changes,
+      metrics,
+      DEFAULT_PROTOCOL,
+    );
+    const emptyControlMetrics = computeSampleMetrics(
+      [],
+      DEFAULT_PROTOCOL,
+      "controls",
+    );
+    const emptyControlReplay = replayAdvisoryAlternative(
+      [],
+      emptyControlMetrics,
+      DEFAULT_PROTOCOL,
+    );
+    const decision = evaluateDecision(
+      metrics,
+      replay,
+      [],
+      emptyControlReplay,
+      DEFAULT_PROTOCOL,
+    );
+    expect(decision.outcome).toBe("withhold");
+
+    // Verify per-finding directAvoidableHumanMinutes stays null when an exclusive prevented fix lacks observed effort.
+    const pr5False = replay.findings.find(
+      (f) => f.changeId === "PR-705" && f.cause === "proof-gap-false-alarm-5",
+    );
+    expect(pr5False?.directAvoidableHumanMinutes).toBeNull();
+  });
 });

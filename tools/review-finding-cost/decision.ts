@@ -137,10 +137,8 @@ function buildObservedCriteria(
   const coverageShare =
     ordinaryMetrics.changeCount === 0
       ? 0
-      : Math.min(
-          ordinaryMetrics.gradedChangeCount,
-          ordinaryMetrics.completeSpendChangeCount,
-        ) / ordinaryMetrics.changeCount;
+      : ordinaryMetrics.completeCoverageChangeCount /
+        ordinaryMetrics.changeCount;
   const unresolvedShare =
     ordinaryMetrics.findingCount === 0
       ? 0
@@ -159,7 +157,7 @@ function buildObservedCriteria(
     {
       name: "Spend and grading coverage",
       threshold: `>= ${pct(protocol.minCoverage)}`,
-      observedOrSimulated: `${pct(coverageShare)} (graded ${ordinaryMetrics.gradedChangeCount}/${ordinaryMetrics.changeCount}, complete spend ${ordinaryMetrics.completeSpendChangeCount}/${ordinaryMetrics.changeCount})`,
+      observedOrSimulated: `${pct(coverageShare)} (${ordinaryMetrics.completeCoverageChangeCount}/${ordinaryMetrics.changeCount} with both grading and complete spend; graded ${ordinaryMetrics.gradedChangeCount}/${ordinaryMetrics.changeCount}, complete spend ${ordinaryMetrics.completeSpendChangeCount}/${ordinaryMetrics.changeCount})`,
       status: coverageShare >= protocol.minCoverage ? "pass" : "withheld",
       basis: "observed",
     },

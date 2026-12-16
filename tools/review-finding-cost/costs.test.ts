@@ -262,4 +262,54 @@ describe("accountCosts (AC-2)", () => {
       costs.attributableExtraRounds.costs.reviewerSpendUsd.measuredTotal,
     ).toBeCloseTo(0.4, 6);
   });
+
+  test("tracks missing measurements on shared boundaries and keeps valid fixes of reverted-then-fixed confirmed defects out of unnecessaryChanges", () => {
+    const ds = costDataset(60_000);
+    const sharedFix = ds.changes[0]?.events.find(
+      (e) => e.id === "e-shared-fix",
+    );
+    if (sharedFix === undefined) throw new Error("missing shared fix");
+    sharedFix.humanEffortMinutes = null;
+
+    // Add a reverted early attempt on confirmed f-real, plus a separate valid fix for f-real.
+    ds.changes[0]?.events.push(
+      {
+        id: "e-real-revert",
+        kind: "revert-or-undo",
+        revision: "r2",
+        round: 2,
+        at: "2026-12-01T17:10:00Z",
+        findingIds: ["f-real"],
+        commit: "rev111",
+        unnecessaryChange: true,
+        respondingAgentSpendUsd: 0.25,
+        spendEstimated: false,
+        humanEffortMinutes: 2,
+        elapsedWaitMs: 10_000,
+      },
+      {
+        id: "e-real-valid-fix",
+        kind: "fix",
+        revision: "r2",
+        round: 2,
+        at: "2026-12-01T17:45:00Z",
+        findingIds: ["f-real"],
+        commit: "val222",
+        unnecessaryChange: false,
+        respondingAgentSpendUsd: 1.1,
+        spendEstimated: false,
+        humanEffortMinutes: 8,
+        elapsedWaitMs: 20_000,
+      },
+    );
+
+    const costs = accountCosts(traceDataset(ds).changes);
+    expect(
+      costs.unnecessaryChanges.sharedBoundary.missingHumanEffortCount,
+    ).toBe(1);
+    // Exclusive unnecessary spend = e-unnec-revert (0.7) + e-real-revert (0.25) = 0.95 (NOT e-real-valid-fix 1.1!)
+    expect(
+      costs.unnecessaryChanges.costs.respondingAgentSpendUsd.measuredTotal,
+    ).toBeCloseTo(0.95, 6);
+  });
 });

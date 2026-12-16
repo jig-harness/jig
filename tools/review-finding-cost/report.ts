@@ -213,9 +213,11 @@ function formatPerConfirmed(
   c: CostPerConfirmed,
   fmt: (n: number) => string,
 ): string {
+  const sharedMissingPart =
+    c.sharedMissingCount > 0 ? `, ${c.sharedMissingCount} missing` : "";
   const sharedNote =
-    c.sharedExcludedTotal > 0
-      ? ` (+ ${fmt(c.sharedExcludedTotal)} cross-severity shared excluded)`
+    c.sharedExcludedEventCount > 0
+      ? ` (+ ${c.sharedExcludedEventCount} cross-severity shared excluded: ${fmt(c.sharedExcludedTotal)}${sharedMissingPart})`
       : "";
   if (c.status === "defined" && c.costPerConfirmed !== null) {
     return `${fmt(c.costPerConfirmed)}/confirmed (${fmt(c.observedTotal)} / ${c.denominator} confirmed)${sharedNote}`;
@@ -245,6 +247,24 @@ function formatHeader(report: StudyReport): string[] {
   ];
 }
 
+function formatBoundaryDetails(boundary: {
+  eventCount: number;
+  respondingAgentSpendUsd: number;
+  missingAgentSpendCount: number;
+  observedHumanEffortMinutes: number;
+  missingHumanEffortCount: number;
+}): string {
+  const agentMiss =
+    boundary.missingAgentSpendCount > 0
+      ? ` [${boundary.missingAgentSpendCount} missing]`
+      : "";
+  const humanMiss =
+    boundary.missingHumanEffortCount > 0
+      ? ` [${boundary.missingHumanEffortCount} missing]`
+      : "";
+  return `${boundary.eventCount} (${usd(boundary.respondingAgentSpendUsd)}${agentMiss} agent, ${mins(boundary.observedHumanEffortMinutes)}${humanMiss} human)`;
+}
+
 function formatObservedCosts(ord: SampleMetrics): string[] {
   const rej = ord.costAccounting.rejectedInvestigations;
   const unnec = ord.costAccounting.unnecessaryChanges;
@@ -263,7 +283,7 @@ function formatObservedCosts(ord: SampleMetrics): string[] {
   ];
   if (rej.sharedBoundary.eventCount > 0) {
     lines.push(
-      `  boundary-shared events excluded from exclusive total: ${rej.sharedBoundary.eventCount} (${usd(rej.sharedBoundary.respondingAgentSpendUsd)} agent, ${mins(rej.sharedBoundary.observedHumanEffortMinutes)} human)`,
+      `  boundary-shared events excluded from exclusive total: ${formatBoundaryDetails(rej.sharedBoundary)}`,
     );
   }
   lines.push(
@@ -272,7 +292,7 @@ function formatObservedCosts(ord: SampleMetrics): string[] {
   );
   if (unnec.sharedBoundary.eventCount > 0) {
     lines.push(
-      `  shared fixes spanning both unnecessary and valid findings (unallocated): ${unnec.sharedBoundary.eventCount} (${usd(unnec.sharedBoundary.respondingAgentSpendUsd)} agent, ${mins(unnec.sharedBoundary.observedHumanEffortMinutes)} human)`,
+      `  shared fixes spanning both unnecessary and valid findings (unallocated): ${formatBoundaryDetails(unnec.sharedBoundary)}`,
     );
   }
   lines.push(

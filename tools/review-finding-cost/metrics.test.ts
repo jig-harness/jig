@@ -347,5 +347,34 @@ describe("computeSampleMetrics (AC-3)", () => {
     expect(medRow?.respondingAgentSpend.status).toBe("incomplete-measurements");
     expect(medRow?.observedHumanEffort.status).toBe("defined");
     expect(medRow?.observedHumanEffort.costPerConfirmed).toBeCloseTo(4, 6);
+
+    // Cross-severity shared event with null humanEffortMinutes must withhold humanEffort per-confirmed on both severities!
+    dataset.changes[0]?.events.push({
+      id: "ev-cross-sev",
+      kind: "fix",
+      revision: "r1",
+      round: 1,
+      at: "2026-12-01T10:20:00Z",
+      findingIds: ["f-high-1", "f-med-1"],
+      commit: "ccc",
+      unnecessaryChange: false,
+      respondingAgentSpendUsd: 0.5,
+      spendEstimated: false,
+      humanEffortMinutes: null,
+      elapsedWaitMs: 5_000,
+    });
+    const withSharedNull = computeSampleMetrics(
+      traceDataset(dataset).changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+    const highAfter = withSharedNull.bySeverity.find(
+      (r) => r.severity === "high",
+    );
+    expect(highAfter?.observedHumanEffort.status).toBe(
+      "incomplete-measurements",
+    );
+    expect(highAfter?.observedHumanEffort.sharedMissingCount).toBe(1);
+    expect(highAfter?.observedHumanEffort.sharedExcludedEventCount).toBe(1);
   });
 });

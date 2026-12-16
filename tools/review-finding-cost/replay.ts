@@ -223,10 +223,6 @@ function buildOutcomes(allFindings: TracedFinding[], severeSet: Set<Severity>) {
   };
 }
 
-function addNumber(map: Map<string, number>, key: string, delta: number): void {
-  map.set(key, (map.get(key) ?? 0) + delta);
-}
-
 function addSharedId(
   map: Map<string, string[]>,
   key: string,
@@ -269,15 +265,29 @@ function recordFindingAttribution(
   keys: Set<string>,
   preventedKeys: Set<string>,
   isExclusive: boolean,
-  perFindingAgent: Map<string, number>,
-  perFindingHuman: Map<string, number>,
+  perFindingAgent: Map<string, number | null>,
+  perFindingHuman: Map<string, number | null>,
   perFindingShared: Map<string, string[]>,
 ): void {
   if (isExclusive && keys.size === 1) {
     const [onlyKey] = keys;
     if (onlyKey === undefined) return;
-    addNumber(perFindingAgent, onlyKey, event.respondingAgentSpendUsd ?? 0);
-    addNumber(perFindingHuman, onlyKey, event.humanEffortMinutes ?? 0);
+    if (event.respondingAgentSpendUsd === null) {
+      perFindingAgent.set(onlyKey, null);
+    } else if (perFindingAgent.get(onlyKey) !== null) {
+      perFindingAgent.set(
+        onlyKey,
+        (perFindingAgent.get(onlyKey) ?? 0) + event.respondingAgentSpendUsd,
+      );
+    }
+    if (event.humanEffortMinutes === null) {
+      perFindingHuman.set(onlyKey, null);
+    } else if (perFindingHuman.get(onlyKey) !== null) {
+      perFindingHuman.set(
+        onlyKey,
+        (perFindingHuman.get(onlyKey) ?? 0) + event.humanEffortMinutes,
+      );
+    }
     return;
   }
   for (const key of keys) {
@@ -292,8 +302,8 @@ function accumulateAvoidable(
   const agent: BoundedRange = { low: 0, high: 0, missingEvents: 0 };
   const human: BoundedRange = { low: 0, high: 0, missingEvents: 0 };
   const extraRounds = { low: 0, high: 0 };
-  const perFindingAgent = new Map<string, number>();
-  const perFindingHuman = new Map<string, number>();
+  const perFindingAgent = new Map<string, number | null>();
+  const perFindingHuman = new Map<string, number | null>();
   const perFindingShared = new Map<string, string[]>();
 
   for (const { event, keys } of eventLinks) {
@@ -356,9 +366,12 @@ export function replayAdvisoryAlternative(
 
   for (const outcome of outcomes) {
     if (!preventedKeys.has(outcome.key)) continue;
+    const directAgent = perFindingAgent.get(outcome.key);
+    const directHuman = perFindingHuman.get(outcome.key);
     outcome.directAvoidableAgentSpendUsd =
-      perFindingAgent.get(outcome.key) ?? 0;
-    outcome.directAvoidableHumanMinutes = perFindingHuman.get(outcome.key) ?? 0;
+      directAgent === undefined ? 0 : directAgent;
+    outcome.directAvoidableHumanMinutes =
+      directHuman === undefined ? 0 : directHuman;
     outcome.sharedAvoidableEventIds = perFindingShared.get(outcome.key) ?? [];
   }
 

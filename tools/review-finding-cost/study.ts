@@ -32,8 +32,12 @@ const OPTIONS = {
   },
 } as const;
 
-function failUsage(detail: string): never {
-  throw new ExitError(USAGE_EXIT, `${detail}\n${USAGE}`);
+function failUsage(detail: string, cause?: unknown): never {
+  throw new ExitError(
+    USAGE_EXIT,
+    `${detail}\n${USAGE}`,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 function loadJsonFile(filePath: string): unknown {
@@ -43,6 +47,7 @@ function loadJsonFile(filePath: string): unknown {
   } catch (err) {
     failUsage(
       `unable to read ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+      err,
     );
   }
   try {
@@ -50,6 +55,7 @@ function loadJsonFile(filePath: string): unknown {
   } catch (err) {
     failUsage(
       `invalid JSON in ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+      err,
     );
   }
 }

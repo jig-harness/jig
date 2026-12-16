@@ -122,8 +122,20 @@ function evidenceHasSupport(items: EvidenceItem[]): boolean {
   return items.some((e) => e.kind !== "assertion-only" && !e.hasProofGap);
 }
 
-function appearanceHasProofGap(appearance: FindingAppearance): boolean {
-  return appearance.proofGap || !evidenceHasSupport(appearance.evidence);
+function anyActionablePatchHadProofGap(
+  appearances: FindingAppearance[],
+): boolean {
+  const cumulativeEvidence: EvidenceItem[] = [];
+  for (const app of appearances) {
+    cumulativeEvidence.push(...app.evidence);
+    if (app.presentation !== "actionable-patch" && !app.proposedPatch) {
+      continue;
+    }
+    if (app.proofGap || !evidenceHasSupport(cumulativeEvidence)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function deduplicateEvidence(appearances: FindingAppearance[]): {
@@ -325,11 +337,7 @@ function buildTracedFinding(
     proposedActionablePatch: appearances.some(
       (a) => a.presentation === "actionable-patch" || a.proposedPatch,
     ),
-    actionablePatchHadProofGap: appearances.some(
-      (a) =>
-        (a.presentation === "actionable-patch" || a.proposedPatch) &&
-        appearanceHasProofGap(a),
-    ),
+    actionablePatchHadProofGap: anyActionablePatchHadProofGap(appearances),
     events,
     sharedEventIds,
     sharedFixIds,
@@ -369,10 +377,22 @@ function traceChange(
     linkEvents(change, findingIdToKey);
 
   const changeNotes = missingNotes.filter((n) => n.changeId === change.id);
+  const tracedCauses = new Set(
+    [...grouped.values()].map((apps) =>
+      normalizeCause((apps[0] as FindingAppearance).cause),
+    ),
+  );
   const changeLevelMissing = [
     ...changeNotes
-      .filter((n) => n.cause === undefined)
-      .map((n) => `missing ${n.expectedKind}: ${n.reason}`),
+      .filter(
+        (n) =>
+          n.cause === undefined || !tracedCauses.has(normalizeCause(n.cause)),
+      )
+      .map((n) =>
+        n.cause === undefined
+          ? `missing ${n.expectedKind}: ${n.reason}`
+          : `missing ${n.expectedKind} (unmatched cause ${n.cause}): ${n.reason}`,
+      ),
     ...orphanEvents.map(
       (o) =>
         `orphan ${o.kind} event ${o.eventId} references unknown finding(s): ${o.unknownFindingIds.join(", ")}`,

@@ -25,6 +25,8 @@ export interface CostPerConfirmed {
   totalCount: number;
   missingCount: number;
   sharedExcludedTotal: number;
+  sharedExcludedEventCount: number;
+  sharedMissingCount: number;
 }
 
 export interface SeverityRow {
@@ -45,6 +47,7 @@ export interface SampleMetrics {
   changeCount: number;
   gradedChangeCount: number;
   completeSpendChangeCount: number;
+  completeCoverageChangeCount: number;
   findingCount: number;
   confirmedFindings: number;
   verifiedSevereFindings: number;
@@ -77,9 +80,11 @@ function buildCostPerConfirmed(
   measuredCount: number,
   totalCount: number,
   sharedExcludedTotal = 0,
+  sharedExcludedEventCount = 0,
+  sharedMissingCount = 0,
 ): CostPerConfirmed {
   const missingCount = totalCount - measuredCount;
-  if (missingCount > 0) {
+  if (missingCount > 0 || sharedMissingCount > 0) {
     return {
       observedTotal,
       denominator,
@@ -89,6 +94,8 @@ function buildCostPerConfirmed(
       totalCount,
       missingCount,
       sharedExcludedTotal,
+      sharedExcludedEventCount,
+      sharedMissingCount,
     };
   }
   if (denominator === 0) {
@@ -101,6 +108,8 @@ function buildCostPerConfirmed(
       totalCount,
       missingCount: 0,
       sharedExcludedTotal,
+      sharedExcludedEventCount,
+      sharedMissingCount: 0,
     };
   }
   return {
@@ -112,6 +121,8 @@ function buildCostPerConfirmed(
     totalCount,
     missingCount: 0,
     sharedExcludedTotal,
+    sharedExcludedEventCount,
+    sharedMissingCount: 0,
   };
 }
 
@@ -165,6 +176,31 @@ function indexEventSeverities(changes: TracedChange[]): EventSeverityEntry[] {
   return entries;
 }
 
+interface SeverityCostTotals {
+  total: number;
+  measured: number;
+  count: number;
+  sharedTotal: number;
+  sharedMissing: number;
+}
+
+function addSeverityValue(
+  acc: SeverityCostTotals,
+  value: number | null,
+  isShared: boolean,
+): void {
+  if (isShared) {
+    if (value === null) acc.sharedMissing++;
+    else acc.sharedTotal += value;
+    return;
+  }
+  acc.count++;
+  if (value !== null) {
+    acc.total += value;
+    acc.measured++;
+  }
+}
+
 function buildSeverityRow(
   severity: Severity,
   findings: TracedFinding[],
@@ -174,34 +210,28 @@ function buildSeverityRow(
   const confirmed = group.filter(
     (f) => f.independentStatus === "confirmed",
   ).length;
-  let agentTotal = 0;
-  let agentMeasured = 0;
-  let agentCount = 0;
-  let agentShared = 0;
-  let humanTotal = 0;
-  let humanMeasured = 0;
-  let humanCount = 0;
-  let humanShared = 0;
+  const agent: SeverityCostTotals = {
+    total: 0,
+    measured: 0,
+    count: 0,
+    sharedTotal: 0,
+    sharedMissing: 0,
+  };
+  const human: SeverityCostTotals = {
+    total: 0,
+    measured: 0,
+    count: 0,
+    sharedTotal: 0,
+    sharedMissing: 0,
+  };
   let sharedEventCount = 0;
 
   for (const { event, severities } of eventEntries) {
     if (!severities.has(severity)) continue;
-    if (severities.size > 1) {
-      sharedEventCount++;
-      agentShared += event.respondingAgentSpendUsd ?? 0;
-      humanShared += event.humanEffortMinutes ?? 0;
-      continue;
-    }
-    agentCount++;
-    humanCount++;
-    if (event.respondingAgentSpendUsd !== null) {
-      agentTotal += event.respondingAgentSpendUsd;
-      agentMeasured++;
-    }
-    if (event.humanEffortMinutes !== null) {
-      humanTotal += event.humanEffortMinutes;
-      humanMeasured++;
-    }
+    const isShared = severities.size > 1;
+    if (isShared) sharedEventCount++;
+    addSeverityValue(agent, event.respondingAgentSpendUsd, isShared);
+    addSeverityValue(human, event.humanEffortMinutes, isShared);
   }
 
   return {
@@ -218,18 +248,22 @@ function buildSeverityRow(
     ).length,
     unresolvedFindings: group.filter(isUnresolved).length,
     respondingAgentSpend: buildCostPerConfirmed(
-      agentTotal,
+      agent.total,
       confirmed,
-      agentMeasured,
-      agentCount,
-      agentShared,
+      agent.measured,
+      agent.count,
+      agent.sharedTotal,
+      sharedEventCount,
+      agent.sharedMissing,
     ),
     observedHumanEffort: buildCostPerConfirmed(
-      humanTotal,
+      human.total,
       confirmed,
-      humanMeasured,
-      humanCount,
-      humanShared,
+      human.measured,
+      human.count,
+      human.sharedTotal,
+      sharedEventCount,
+      human.sharedMissing,
     ),
     sharedEventCount,
   };
@@ -250,16 +284,19 @@ export function computeSampleMetrics(
   const eventEntries = indexEventSeverities(changes);
   const totals = costAccounting.total;
 
+  const isGraded = (c: TracedChange) =>
+    c.findings.every((f) => f.independentStatus !== "ungraded");
+  const hasCompleteSpend = (c: TracedChange) =>
+    c.reviewerRuns.every((r) => r.spendUsd !== null) &&
+    c.uniqueEvents.every((e) => e.respondingAgentSpendUsd !== null);
+
   return {
     sampleLabel,
     changeCount: changes.length,
-    gradedChangeCount: changes.filter((c) =>
-      c.findings.every((f) => f.independentStatus !== "ungraded"),
-    ).length,
-    completeSpendChangeCount: changes.filter(
-      (c) =>
-        c.reviewerRuns.every((r) => r.spendUsd !== null) &&
-        c.uniqueEvents.every((e) => e.respondingAgentSpendUsd !== null),
+    gradedChangeCount: changes.filter(isGraded).length,
+    completeSpendChangeCount: changes.filter(hasCompleteSpend).length,
+    completeCoverageChangeCount: changes.filter(
+      (c) => isGraded(c) && hasCompleteSpend(c),
     ).length,
     findingCount: findings.length,
     confirmedFindings,

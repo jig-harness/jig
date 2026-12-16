@@ -36,7 +36,9 @@ export interface CostVector {
 export interface SharedCostBoundary {
   eventCount: number;
   respondingAgentSpendUsd: number;
+  missingAgentSpendCount: number;
   observedHumanEffortMinutes: number;
+  missingHumanEffortCount: number;
 }
 
 export interface BreakdownBucket {
@@ -211,6 +213,81 @@ function classifyBucketEvent(
   return touchesOutside ? "boundary" : "exclusive";
 }
 
+function summarizeBoundary(boundary: IndexedEvent[]): SharedCostBoundary {
+  let respondingAgentSpendUsd = 0;
+  let missingAgentSpendCount = 0;
+  let observedHumanEffortMinutes = 0;
+  let missingHumanEffortCount = 0;
+  for (const { event } of boundary) {
+    if (event.respondingAgentSpendUsd === null) missingAgentSpendCount++;
+    else respondingAgentSpendUsd += event.respondingAgentSpendUsd;
+    if (event.humanEffortMinutes === null) missingHumanEffortCount++;
+    else observedHumanEffortMinutes += event.humanEffortMinutes;
+  }
+  return {
+    eventCount: boundary.length,
+    respondingAgentSpendUsd,
+    missingAgentSpendCount,
+    observedHumanEffortMinutes,
+    missingHumanEffortCount,
+  };
+}
+
+function isFindingUnnecessaryWhole(finding: TracedFinding): boolean {
+  return (
+    finding.isUnnecessaryChange &&
+    !(
+      finding.independentStatus === "confirmed" &&
+      finding.patchVerdict === "valid"
+    )
+  );
+}
+
+function finishBucket(
+  findingCount: number,
+  exclusive: IndexedEvent[],
+  boundary: IndexedEvent[],
+  runs: IndexedRun[] = [],
+): BreakdownBucket {
+  const sharedInternal = exclusive.filter(
+    (item) => item.linkedFindingKeys.size > 1,
+  ).length;
+  return {
+    findingCount,
+    eventCount: exclusive.length,
+    sharedEventCount: sharedInternal + boundary.length,
+    costs: summarizeRunsAndEvents(runs, exclusive),
+    sharedBoundary: summarizeBoundary(boundary),
+  };
+}
+
+function buildUnnecessaryChangesBucket(
+  allFindings: TracedFinding[],
+  allEvents: IndexedEvent[],
+): BreakdownBucket {
+  const wholeUnnecessaryKeys = new Set(
+    allFindings.filter(isFindingUnnecessaryWhole).map((f) => f.key),
+  );
+  const touchedFindingKeys = new Set(wholeUnnecessaryKeys);
+  const exclusive: IndexedEvent[] = [];
+  const boundary: IndexedEvent[] = [];
+
+  for (const item of allEvents) {
+    if (item.event.kind !== "fix" && item.event.kind !== "revert-or-undo") {
+      continue;
+    }
+    if (item.event.kind === "revert-or-undo" || item.event.unnecessaryChange) {
+      exclusive.push(item);
+      for (const key of item.linkedFindingKeys) touchedFindingKeys.add(key);
+      continue;
+    }
+    const role = classifyBucketEvent(item, wholeUnnecessaryKeys);
+    if (role === "exclusive") exclusive.push(item);
+    else if (role === "boundary") boundary.push(item);
+  }
+  return finishBucket(touchedFindingKeys.size, exclusive, boundary);
+}
+
 function buildBucket(
   targetKeys: Set<string>,
   allEvents: IndexedEvent[],
@@ -225,28 +302,7 @@ function buildBucket(
     if (role === "exclusive") exclusive.push(item);
     else if (role === "boundary") boundary.push(item);
   }
-  const sharedBoundary: SharedCostBoundary = {
-    eventCount: boundary.length,
-    respondingAgentSpendUsd: boundary.reduce(
-      (sum, item) => sum + (item.event.respondingAgentSpendUsd ?? 0),
-      0,
-    ),
-    observedHumanEffortMinutes: boundary.reduce(
-      (sum, item) => sum + (item.event.humanEffortMinutes ?? 0),
-      0,
-    ),
-  };
-  const sharedInternal = exclusive.filter(
-    (item) => item.linkedFindingKeys.size > 1,
-  ).length;
-
-  return {
-    findingCount: targetKeys.size,
-    eventCount: exclusive.length,
-    sharedEventCount: sharedInternal + boundary.length,
-    costs: summarizeRunsAndEvents(runs, exclusive),
-    sharedBoundary,
-  };
+  return finishBucket(targetKeys.size, exclusive, boundary, runs);
 }
 
 function collectRunGaps(
@@ -390,10 +446,9 @@ export function accountCosts(changes: TracedChange[]): CostAccounting {
     ).length,
   };
 
-  const unnecessaryChanges = buildBucket(
-    new Set(allFindings.filter((f) => f.isUnnecessaryChange).map((f) => f.key)),
+  const unnecessaryChanges = buildUnnecessaryChangesBucket(
+    allFindings,
     allEvents,
-    new Set(["fix", "revert-or-undo"]),
   );
 
   const extraEvents = allEvents.filter(
@@ -419,7 +474,9 @@ export function accountCosts(changes: TracedChange[]): CostAccounting {
     sharedBoundary: {
       eventCount: 0,
       respondingAgentSpendUsd: 0,
+      missingAgentSpendCount: 0,
       observedHumanEffortMinutes: 0,
+      missingHumanEffortCount: 0,
     },
   };
 

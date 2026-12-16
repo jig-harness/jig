@@ -285,4 +285,31 @@ describe("traceDataset (AC-1)", () => {
     expect(disputed?.independentStatus).toBe("disputed");
     expect(disputed?.missingEvents.length).toBeGreaterThanOrEqual(2);
   });
+
+  test("preserves cumulative evidence across reraises and surfaces unmatched missing-event notes", () => {
+    const ds = lifecycleDataset();
+    // Make reraise f-1b an actionable-patch with empty evidence (relying on f-1a's code-trace).
+    const reraise = ds.changes[0]?.findings.find((f) => f.id === "f-1b");
+    if (reraise === undefined) throw new Error("missing reraise");
+    reraise.presentation = "actionable-patch";
+    reraise.proposedPatch = true;
+    reraise.evidence = [];
+    ds.missingEvents.push({
+      changeId: "PR-401",
+      cause: "unlogged-cause",
+      expectedKind: "verification",
+      reason: "Finding was deleted before export",
+    });
+
+    const traced = traceDataset(ds);
+    const retry = traced.findings.find(
+      (f) => f.normalizedCause === "missing-retry-guard",
+    );
+    expect(retry?.actionablePatchHadProofGap).toBe(false);
+    expect(
+      traced.changes[0]?.missingEvents.some((m) =>
+        m.includes("unlogged-cause"),
+      ),
+    ).toBe(true);
+  });
 });
