@@ -72,6 +72,7 @@ describe("reconcileParentStatus with the consumer's vocabulary", () => {
   it("reads the configured manual-operations label and tails", () => {
     const done = reconcileParentStatus(
       {
+        acceptance: { verdict: "ACCEPT", waived: false },
         parentLabels: ["ops-step"],
         children: [{ state: { name: "Done", type: "completed" } }],
       },
@@ -174,6 +175,7 @@ describe("reconcileParentStatus with the consumer's vocabulary", () => {
     it("completes a parent whose children are done under the tracker's name", () => {
       const r = reconcileParentStatus(
         {
+          acceptance: { verdict: "ACCEPT", waived: false },
           parentLabels: [],
           children: [{ state: { name: "Shipped", type: "" } }],
         },
@@ -351,6 +353,7 @@ describe("reconcileParentStatus with pr_open", () => {
       expect(
         reconcileParentStatus(
           {
+            acceptance: { verdict: "ACCEPT", waived: false },
             parentLabels: [],
             children: [
               child("Done", { type: "completed" }),
@@ -448,7 +451,11 @@ describe("reconcileParentStatus with do_item.post_merge_state", () => {
   it("caps an epic whose children are all done at the post-merge state", () => {
     for (const postMergeState of ["in_review", "ops_pending"] as const) {
       const r = reconcileParentStatus(
-        { parentLabels: [], children: done },
+        {
+          acceptance: { verdict: "ACCEPT", waived: false },
+          parentLabels: [],
+          children: done,
+        },
         { ...DEFAULT_VOCABULARY, postMergeState },
       );
       expect(r).toMatchObject({
@@ -463,7 +470,11 @@ describe("reconcileParentStatus with do_item.post_merge_state", () => {
   it("still parks a manual-operations epic at ops_pending", () => {
     expect(
       reconcileParentStatus(
-        { parentLabels: ["manual-ops"], children: done },
+        {
+          acceptance: { verdict: "ACCEPT", waived: false },
+          parentLabels: ["manual-ops"],
+          children: done,
+        },
         { ...DEFAULT_VOCABULARY, postMergeState: "in_review" },
       ).parentState,
     ).toBe("ops_pending");
@@ -492,7 +503,11 @@ describe("reconcileParentStatus with do_item.post_merge_state", () => {
   it("moves it to done under the default", () => {
     expect(
       reconcileParentStatus(
-        { parentLabels: [], children: done },
+        {
+          acceptance: { verdict: "ACCEPT", waived: false },
+          parentLabels: [],
+          children: done,
+        },
         { ...DEFAULT_VOCABULARY, postMergeState: "done" },
       ).parentState,
     ).toBe("done");
@@ -510,6 +525,7 @@ describe("reconcileParentStatus with do_item.post_merge_state", () => {
       writeFileSync(
         input,
         JSON.stringify({
+          acceptance: { verdict: "ACCEPT", waived: false },
           parentLabels: [],
           children: [{ state: { name: "Done", type: "completed" } }],
         }),

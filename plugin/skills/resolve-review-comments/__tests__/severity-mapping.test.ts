@@ -2,7 +2,7 @@
  * severity-mapping.test.ts — the ONE severity mapping.
  *
  * Severity vocabularies coexist in this repo (reviewer
- * `low|medium|high|blocker`, /epic-acceptance-review's `Minor|Major|Blocker`,
+ * `low|medium|high|blocker`, an acceptance gap's `Minor|Major|Blocker`,
  * and the tracker's priority). `.config/review-triage.yaml`'s
  * `severity_mapping` block publishes the correspondence once; this file is
  * what makes "once" true rather than aspirational.
@@ -94,10 +94,10 @@ describe("the shipped severity_mapping", () => {
 
   it("derives the acceptance -> priority direction the acceptance skill uses", async () => {
     const mapping = await shippedMapping();
-    // These numbers are what /epic-acceptance-review Phase 5b files a
-    // gap at when it has an acceptance tier but no reviewer token. They are
-    // asserted here so the skill can cite the derivation instead of restating
-    // a table that would drift.
+    // These numbers are what a gap /jig:accept-epic proposes is filed at
+    // when it has an acceptance tier but no reviewer token. They are asserted
+    // here so a skill can cite the derivation instead of restating a table
+    // that would drift.
     expect(acceptancePriority(mapping, "Blocker")).toBe(1);
     expect(acceptancePriority(mapping, "Major")).toBe(2);
     expect(acceptancePriority(mapping, "Minor")).toBe(4);
@@ -247,8 +247,8 @@ describe("severity_mapping validation", () => {
     // severities can both map to the same acceptance tier (non-strict
     // monotonicity permits it) while leaving a STRONGER tier uncarried —
     // `acceptancePriority()` then returns null for it, and
-    // /epic-acceptance-review Phase 5b files that gap with no priority at
-    // all, the exact failure the mapping exists to prevent.
+    // a gap /jig:accept-epic proposes is filed with no priority at all,
+    // the exact failure the mapping exists to prevent.
     const run = await mutated((doc) => {
       const mapping = doc.severity_mapping as Record<
         string,

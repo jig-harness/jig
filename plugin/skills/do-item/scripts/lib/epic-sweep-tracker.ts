@@ -307,9 +307,11 @@ function epicRef(epic: Issue): string {
   return epic.url === null ? epic.identifier : `<${epic.url}>`;
 }
 
+/** `closing` is false only where the sweep settles and leaves the epic open. */
 async function assertAuthorized(
   tracker: SweepTracker,
   key: string,
+  closing: boolean,
   authorize?: (comments: CommentFact[]) => void,
 ) {
   const { comments } = await tracker.issueComments(key);
@@ -324,6 +326,18 @@ async function assertAuthorized(
       "invalid",
       `${key} has an invalid newest acceptance verdict`,
     );
+  // The waiver is for epics no review judged; a verdict closes through its
+  // own mode, which checks that it still describes the epic.
+  if (closing && verdict !== null) {
+    const next =
+      verdict === "ACCEPT"
+        ? "close it with --close-accepted"
+        : "settle it with --settle-followups";
+    throw new TrackerRequestError(
+      "invalid",
+      `${key} has an ${verdict} verdict; ${next}`,
+    );
+  }
   authorize?.(comments);
   return comments;
 }
@@ -557,7 +571,7 @@ async function closeEpic(plan: SweepPlan) {
     after.children.some((child) => !isClosed(child.state))
   )
     throw refuse(`${key} has changed or still has open children`);
-  const comments = await assertAuthorized(tracker, key);
+  const comments = await assertAuthorized(tracker, key, true);
   if (!hasEpicWaiver(comments, input.replyUrl)) {
     await tracker.postComment(
       key,
@@ -585,7 +599,7 @@ export async function prepareSweepTracker(
   const closing = input.close !== false;
   if (closing && tracker.stateName("done", input.epic.nativeType) === null)
     throw refuse(`${key} has no configured done state`);
-  await assertAuthorized(tracker, key, input.authorize);
+  await assertAuthorized(tracker, key, closing, input.authorize);
   const tails = approvedTails(input);
   const destination = await readDestination(tracker, input, tails);
   const moves = await planMoves(tracker, input, tails, destination);
@@ -596,7 +610,7 @@ export async function prepareSweepTracker(
       if (closing) return;
       throw refuse(`${key} closed before its follow-ups were settled`);
     }
-    await assertAuthorized(tracker, key, input.authorize);
+    await assertAuthorized(tracker, key, closing, input.authorize);
     await assertDestinationOpen(plan);
     await postOperatorSteps(plan);
     for (const move of moves) await applyMove(plan, move);

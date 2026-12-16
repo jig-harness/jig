@@ -24,6 +24,7 @@ import {
   type ReconcileVocabulary,
   reconcileParentStatus,
 } from "../scripts/reconcile_parent_status.ts";
+import { verdictComment } from "./acceptance-comments.ts";
 import { conn, gitHub, issueNode, oneIssue } from "./github-fixtures.ts";
 import { issue, jira, jqlOf, page, routes } from "./jira-fixtures.ts";
 
@@ -298,7 +299,13 @@ describe("listingFromAnswers", () => {
     const dir = mkdtempSync(join(tmpdir(), "jig-reconcile-answers-"));
     try {
       const input = join(dir, "reconcile-input.json");
-      writeFileSync(input, JSON.stringify(whole()));
+      writeFileSync(
+        input,
+        JSON.stringify({
+          ...whole(),
+          comments: [verdictComment("ACCEPT", 1, { key: "ENG-1" })],
+        }),
+      );
       const result = spawnSync(
         process.execPath,
         [
