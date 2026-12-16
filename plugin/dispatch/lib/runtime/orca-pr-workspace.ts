@@ -17,13 +17,15 @@
  *    inherits and pushes; or an ancestor of it, which the drive's attach
  *    fast-forwards and which holds no work of its own. A commit off that
  *    line (a stale checkout of an earlier branch of the same name, or one
- *    of another history) is refused, since the drive would run the
- *    repository's configuration from content the pull request does not hold.
+ *    of another history) is refused unless a clean, idle tree matches
+ *    a head the stopped driver had already recorded.
  *
- * The proof only fetches the head branch into origin's remote-tracking ref when its commit is
+ * Outside this recovery, the proof only fetches the head branch into origin's remote-tracking ref when its commit is
  * not yet in the clone, so local commits, edits and branches stay as they
  * were, and a refusal leaves the work where it is for a person.
  */
+import { recoverCheckout } from "./superseded-head.ts";
+import { cwdHolders } from "../../../shared/process-cwd.ts";
 import { realpathSync } from "node:fs";
 import {
   type Context,
@@ -111,6 +113,8 @@ function offHistory(
   path: string,
   head: string,
   branch: string,
+  previous: readonly string[] | undefined,
+  scan: typeof cwdHolders,
 ): string | null {
   const read = ctx.run(["git", "-C", path, "rev-parse", "--verify", "HEAD"]);
   const at = read.stdout.trim();
@@ -139,7 +143,13 @@ function offHistory(
     if ("why" in read) return read.why;
     if (read.yes) return null;
   }
-  return `${path} is at ${at}, which is neither the pull request head ${head} nor on its history; reconcile the checkout, or remove it, before driving it`;
+  const mismatch = `${path} is at ${at}, which is neither the pull request head ${head} nor on its history`;
+  if (!previous?.includes(at))
+    return `${mismatch}; preserve any local work and reconcile the checkout before re-arming`;
+  const refusal = recoverCheckout(ctx, path, branch, at, head, scan);
+  return refusal === null
+    ? null
+    : `${mismatch}; recovery stopped because ${refusal}`;
 }
 
 /** The proof, in a context the caller limits; why the workspace is refused, or `null` once proven. */
@@ -151,6 +161,8 @@ export async function proveWorkspace(
   branch: string,
   repository: string,
   readForge?: HeadReader,
+  previous?: readonly string[],
+  scan = cwdHolders,
 ): Promise<string | null> {
   const clones = otherClone(ctx, clone, workspace);
   if (clones !== null) return clones;
@@ -163,7 +175,7 @@ export async function proveWorkspace(
     readForge,
   );
   if (!head.ok) return head.failure.reason;
-  return offHistory(ctx, workspace, head.value, branch);
+  return offHistory(ctx, workspace, head.value, branch, previous, scan);
 }
 
 /**
@@ -178,6 +190,7 @@ export async function verifyPullRequestWorkspace(
   branch: string,
   timeoutMs: number,
   repository: string,
+  previous?: readonly string[],
 ): Promise<string | null> {
   const lines: string[] = [];
   const ctx = withLimit(
@@ -193,6 +206,7 @@ export async function verifyPullRequestWorkspace(
       branch,
       repository,
       workspaceHeadReader(ctx),
+      previous,
     );
   } catch (error) {
     return [failureText(error), ...lines.slice(-3)].join("; ");

@@ -26,10 +26,16 @@ import type {
 import type { NeedAct } from "../../shared/acts.ts";
 import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
 import type { DispatchCost } from "./capacity-state.ts";
-import type { LocalView } from "./dashboard-local-contract.ts";
+import type { HubHealth, LineLoad, LocalView } from "./host-contract.ts";
+import type {
+  HostCapacity,
+  LineEvidenceGap,
+  LineMergeEvidence,
+  LineWork,
+  QuestionRecord,
+} from "./line-evidence-contract.ts";
 import type {
   DashboardHealthSummary,
-  HostHealthCapacity,
   HostHealthResources,
   InboxDecisionMetadata,
   LineSummaryCounts,
@@ -37,12 +43,8 @@ import type {
   WorkEvidence,
 } from "./dashboard-relay-contract.ts";
 
-export type {
-  LocalRun,
-  LocalSessions,
-  LocalView,
-  LocalWake,
-} from "./dashboard-local-contract.ts";
+export type * from "./host-contract.ts";
+export type * from "./line-evidence-contract.ts";
 export type {
   ActivityInterval,
   ActivityIntervalKind,
@@ -130,9 +132,13 @@ export interface LineDecision {
     answer?: string;
     option: string;
     author: string;
+    /** The system that named `author`, when the dashboard's own send vouched for it. */
+    authenticatedBy?: "forge" | "tracker" | "tailnet";
     outcome: "done" | "refused" | "held" | null;
     detail: string | null;
   };
+  /** The question's durable record: its identity, its framing, who receives its answer, and what was sent and done (`question-record.ts`); absent from a line written before it was kept. */
+  questionRecord?: QuestionRecord;
   /** Durable Inbox question/option-version/receiver/actor/submission/receipt metadata; absent in older version-1 snapshots. */
   inbox?: InboxDecisionMetadata;
 }
@@ -525,6 +531,10 @@ export interface LineRepo {
   slug: string | null;
   /** The repository's visual icon as a bounded base64 SVG or PNG `data:` URI; absent when the repository has none. */
   icon?: string;
+  /** How many pieces of work its bound left out of `LineSnapshot.work`; absent when it left none out, and for a hub viewer granted listed repositories, who is not told. */
+  workOmitted?: number;
+  /** Some of its work records did not read and were left out; safe to show a listed-repository viewer, without how many or which. */
+  workUnread?: true;
   /** The slug this path last had, kept while reports find none, so a repeated failure still recovers it. On an entry that read nothing and kept an earlier part, the slug that part is under, whatever slug the newest attempt found. */
   lastSlug?: string;
   path: string;
@@ -630,6 +640,8 @@ export interface LineReady {
   conditions: Array<{ name: string; met: boolean | null; fact: string }>;
   /** The pull requests that wait behind it in a serialized area. */
   unblocks: number[];
+  /** What ranks it and what merging it does; absent from a line written before it was kept. */
+  evidence?: LineMergeEvidence;
   /** When it converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
   /** Governed Merge ranking evidence (priority, confirmed dependency holds, deduplicated high-risk lines, recheck hints); absent in older version-1 snapshots. */
@@ -676,62 +688,6 @@ export interface LineTick {
   refused?: string[];
 }
 
-/** The host's gauges the load factor reads (`load.ts`). */
-export type LoadGauge =
-  | "memory"
-  | "processors"
-  | "test-lock"
-  | "validation"
-  | "disk"
-  | "forge"
-  | "accounts";
-
-/** The kinds of launch, each with its own memory reservation. */
-export type LoadKind = "pickup" | "drive" | "followup" | "steward";
-
-/** One gauge as the tick read it, under the act lock. */
-export interface LineLoadGauge {
-  gauge: LoadGauge;
-  /** Its fill against its line: `1` at the line; `null` when the host cannot read it. */
-  fill: number | null;
-  /** What it read, for a person ("12.3 GiB available of 62.5 GiB"); why not, when it read nothing. */
-  reads: string;
-  /** Its line, for a person ("15% of memory kept free"). */
-  line: string;
-}
-
-/** A launch a gauge refused: held when enforcement is on, else started and reported as one it would hold. */
-export interface LineLoadHold {
-  repo: string;
-  target: string;
-  kind: LoadKind;
-  gauge: LoadGauge;
-  detail: string;
-  /** Whether it was held (`load.enforce: true`) rather than started. */
-  held: boolean;
-}
-
-/** What the load factor read and decided in a tick. */
-export interface LineLoad {
-  /** Whether it holds the launches a gauge refuses (`load.enforce`). */
-  enforce: boolean;
-  /** Where the load enforcement setting came from, when the local file supplied it. */
-  enforceReason?: string;
-  /** The fullest gauge's fill; `null` when no gauge read. */
-  factor: number | null;
-  /** The gauge whose fill is the factor. */
-  binds: LoadGauge | null;
-  gauges: LineLoadGauge[];
-  /** Each kind's reservation: its 90th percentile once it has five samples, else its default. */
-  reservations: Array<{
-    kind: LoadKind;
-    bytes: number;
-    samples: number;
-    measured: boolean;
-  }>;
-  holds: LineLoadHold[];
-}
-
 /** One enrolled host as the hub reports it on a multi-host dashboard. */
 export interface LineHost {
   host: string;
@@ -741,44 +697,12 @@ export interface LineHost {
   repositories: string[];
   lastReportAt: string | null;
   health: "green" | "stale";
-  /** Current slot capacity (fresh hosts and owner scope only); absent in older snapshots or for non-owner viewers. */
-  capacity?: HostHealthCapacity;
+  /** What this host's reports leave out of the snapshot, and why: `work` while its lines carry no work evidence. Absent when they leave nothing out. */
+  gaps?: LineEvidenceGap[];
+  /** What its last report said of its slots; absent for a host that does not report it, and for a viewer who may not see the whole fleet. */
+  capacity?: HostCapacity;
   /** Machine load resources (owner scope only); absent in older snapshots or for non-owner viewers. */
   resources?: HostHealthResources;
-}
-
-/** The hub's health summary, shown beside its enrolled hosts on a hub-sourced dashboard. */
-export interface HubHealth {
-  at: string;
-  class: "green" | "degraded" | "stale" | "red";
-  jobs: Array<{
-    job: string;
-    class: string;
-    lastRunAt: string | null;
-    consecutiveFailures: number;
-  }>;
-  feeds: Array<{
-    feed: string;
-    ageMs: number | null;
-    class: "green" | "stale";
-  }>;
-  thresholds: Array<{
-    signal: string;
-    class: "green" | "degraded" | "red";
-    value: number | null;
-    detail: string;
-  }>;
-  sinks: Array<{
-    sink: string;
-    set: boolean;
-    class: "green" | "degraded";
-    lastCode: string | null;
-  }>;
-  changes: {
-    held: Record<string, number>;
-    wakeups: number;
-    cursorsExpired: number;
-  };
 }
 
 /** The line as one tick found it. */
@@ -793,7 +717,8 @@ export interface LineSnapshot {
   runId: string;
   startedAt: string;
   finishedAt: string;
-  exitStatus: number;
+  /** How the tick ended; from a hub, the first failure among its hosts' ticks. `null` when no host says, and for a viewer whose grant lacks fleet visibility. */
+  exitStatus: number | null;
   /** Whether the tick launched what the machine file enables. */
   apply: boolean;
   /** Why `--apply` was asked for and nothing was started; `null` when not withheld. */
@@ -806,7 +731,7 @@ export interface LineSnapshot {
   recentTicksMs?: number[];
   /** How the recent ticks ran, the oldest first, this one last; a tick that does not replace the line still adds its entry. Absent from a line written before ticks were kept. */
   ticks?: LineTick[];
-  /** The plugin version the tick ran. */
+  /** The plugin version the tick ran; `null` for a viewer whose grant lacks fleet visibility. */
   plugin: string | null;
   /** The host's IANA time zone, which a server on a copy of the database may not share. */
   timeZone?: string;
@@ -828,6 +753,8 @@ export interface LineSnapshot {
   queue: LineQueued[];
   /** The converged pull requests the board read placed, Ready to merge first in its order; absent from a line written before the board read. */
   ready?: LineReady[];
+  /** The evidence of each piece of work on the line: its rounds, its time and its size (`line-work.ts`); absent from a line written before it was kept, and from a hub none of whose hosts reports it (`LineHost.gaps` says why). */
+  work?: LineWork[];
   /** The host's load as the tick read it, and what it held or would hold; absent from a line written before the load factor. */
   load?: LineLoad;
   repos: LineRepo[];
@@ -880,6 +807,8 @@ export interface LineSettled {
   answer: string | null;
   /** The answer's occurrence (its comment link and the time it was counted from, or the park's digest and time): what makes entries one answer. */
   occurrence?: string | null;
+  /** The durable records of the questions it settled, in the order of `targets`; absent from an entry written before they were kept, and for a need that asked no question. */
+  questions?: QuestionRecord[];
   host?: string;
   hostName?: string;
 }

@@ -2,7 +2,11 @@
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { rearmStopOf } from "../lib/sources/ledger-helpers.ts";
-import { readsBaseHead } from "../lib/sources/ledger-stop-evidence.ts";
+import {
+  readsBaseHead,
+  replaceable,
+  stopEvidence,
+} from "../lib/sources/ledger-stop-evidence.ts";
 import { type Classified, classifyLedger } from "../lib/sources/ledgers.ts";
 import { checkedCoordinationListing } from "../lib/tick-comments.ts";
 import { stoppedLedger } from "./fixtures.ts";
@@ -377,6 +381,65 @@ describe("classifyLedger", () => {
     expect(
       classifyLedger(ledger, NOW, WINDOW, undefined, forge).stale?.tree,
     ).toBeUndefined();
+  });
+
+  it.each([
+    ["a stall", DRIVE_EXIT.STALLED, undefined],
+    ["a check-runs stop", DRIVE_EXIT.CHECK_RUNS_UNREADABLE, undefined],
+    [
+      "a probe-read stop",
+      DRIVE_EXIT.INDETERMINATE,
+      {
+        state: "INDETERMINATE",
+        code: DRIVE_EXIT.INDETERMINATE,
+        failure: "read" as const,
+      },
+    ],
+  ])(
+    "offers no replacement tree for %s until it measured no work left",
+    (_, exit, probe) => {
+      const head = "c".repeat(40);
+      const ledger = stoppedLedger(7, exit, { lastCountedHead: head });
+      if (probe) Object.assign(ledger.driver, { probe });
+      const offered = (leftWork?: boolean, cause = String(exit)) => {
+        ledger.events = [
+          {
+            at: new Date(NOW).toISOString(),
+            round: 3,
+            kind: "stop",
+            cause,
+            ...(leftWork === undefined ? {} : { leftWork }),
+          },
+        ];
+        return stopEvidence(ledger, { head, mergeable: "MERGEABLE" }, true)
+          .replaceable;
+      };
+      expect(offered()).toBe(false);
+      expect(offered(true)).toBe(false);
+      expect(offered(false)).toBe(true);
+      const earlier = String(DRIVE_EXIT.PR_CONFLICTING);
+      expect(offered(undefined, earlier)).toBe(false);
+      expect(offered(false, earlier)).toBe(false);
+      ledger.events = [];
+      expect(replaceable(ledger)).toBe(false);
+    },
+  );
+
+  it("offers no replacement tree for a stop that recorded no head", () => {
+    const head = "c".repeat(40);
+    const exit = DRIVE_EXIT.PR_CONFLICTING;
+    expect(replaceable(stoppedLedger(7, exit, { lastCountedHead: head }))).toBe(
+      true,
+    );
+    expect(
+      replaceable(
+        stoppedLedger(7, exit, {
+          lastCountedHead: "",
+          attemptsHead: "",
+          verifiedSha: "",
+        }),
+      ),
+    ).toBe(false);
   });
 
   it("holds a globally recorded operator stop while its driver is still running", () => {

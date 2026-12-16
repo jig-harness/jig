@@ -41,6 +41,7 @@ import { dashboardSettings } from "../lib/dashboard-config.ts";
 import { hubDashboardSource } from "../lib/dashboard-hub-source.ts";
 import type {
   Answer,
+  LineHealth,
   RowsAnswer,
   StateAnswer,
 } from "../lib/dashboard-contract.ts";
@@ -81,6 +82,7 @@ function linePayload(repo: string, runId: string, pr: number, title: string) {
       notes: [],
     },
     sessions: [],
+    capacity: { busy: 70_707, slots: 80_808 },
     needs: [
       {
         cause: "parked",
@@ -429,6 +431,52 @@ describe("dashboard.hub config and hub-sourced dashboard server", () => {
       "worker-east",
     ]);
 
+    // Nothing of the other repository, its host or this host's machine is in
+    // any answer Bob reads, as it was sent.
+    const bobReads = await Promise.all(
+      ["/state", "/rows?window=7d", "/scoreboard", "/health"].map((path) =>
+        fetch(`http://dashboard${path}`, {
+          unix: dashSock,
+          headers: { "tailscale-user-login": "bob@example.com" },
+        } as RequestInit).then(async (res) => {
+          // The scoreboard is by the releases the hosts ran, which are theirs.
+          expect(res.status).toBe(path === "/scoreboard" ? 403 : 200);
+          return res.text();
+        }),
+      ),
+    );
+    for (const secret of [
+      "acme/two",
+      "worker-west",
+      host2,
+      "/repos/",
+      "acct",
+      "needs a decision",
+      "70707",
+      "80808",
+    ])
+      expect(bobReads.join("\n")).not.toContain(secret);
+    expect(bobReads[0]).toContain("acme/one");
+    const bobReceiptRes = await fetch(
+      `http://dashboard/receipt?run=${host1}:run-1`,
+      {
+        unix: dashSock,
+        headers: { "tailscale-user-login": "bob@example.com" },
+      } as RequestInit,
+    );
+    expect(bobReceiptRes.status).toBe(403);
+
+    const aliceHealth = (await (
+      await fetch(
+        `${dashUrl.origin}/health?token=${encodeURIComponent(token ?? "")}`,
+      )
+    ).json()) as Answer<LineHealth>;
+    expect(aliceHealth.ok && aliceHealth.value).toMatchObject({
+      busy: 2 * 70_707,
+      slots: 2 * 80_808,
+      staleHosts: [],
+    });
+
     const noViewerRes = await fetch("http://dashboard/state", {
       unix: dashSock,
     } as RequestInit);
@@ -539,6 +587,7 @@ describe("hub dashboard source requests", () => {
 
   test("reads the 14 days before the window and counts only the window", async () => {
     const stub = stubFeed({
+      viewer: { id: "a@x.com", repositories: "all" },
       rows: [endedRow("PR #1", 1), endedRow("PR #2", 10)],
       total: 2,
       truncated: false,
@@ -556,6 +605,29 @@ describe("hub dashboard source requests", () => {
     } finally {
       stub.stop();
     }
+  });
+
+  test("refuses the scoreboard to a viewer whose rows name no release, instead of showing one with no answers", async () => {
+    const read = async (repositories: "all" | string[]) => {
+      const stub = stubFeed({
+        viewer: { id: "a@x.com", repositories },
+        rows: [endedRow("PR #1", 1)],
+        total: 1,
+        truncated: false,
+      });
+      try {
+        return await hubDashboardSource({ url: stub.origin }).scoreboard(
+          new URLSearchParams(),
+          NOW,
+          "a@x.com",
+        );
+      } finally {
+        stub.stop();
+      }
+    };
+    expect((await read("all")).ok).toBe(true);
+    const refused = await read(["acme/one"]);
+    expect(refused.ok ? null : refused.failure.code).toBe("scoreboard-refused");
   });
 
   test.skipIf(process.platform === "win32")(

@@ -27,7 +27,7 @@ import {
 } from "../../skills/drive-pr/scripts/lib/driver/host-drivers.ts";
 import { peekCloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { gitIdentityEnv } from "../../shared/git-env.ts";
-import { attempt, type Outcome } from "../../shared/outcome.ts";
+import { attempt, failed, type Outcome } from "../../shared/outcome.ts";
 import { accountOf } from "./account-of.ts";
 import { parseMs } from "../../shared/time.ts";
 import { holds, isDrive, type ReadRecord } from "./launches.ts";
@@ -80,16 +80,27 @@ function canonical(path: string): string {
  * directory (`.git` is a file in a linked worktree); `null` when either read fails.
  */
 export function readCloneKey(repoPath: string): string | null {
+  const key = probeCloneKey(repoPath);
+  return key.ok ? key.value : null;
+}
+
+/** `readCloneKey` for a caller that reports a failed read apart from a clone with no identity (`null`). */
+export function probeCloneKey(
+  repoPath: string,
+): Outcome<string | null, "unreadable"> {
   const common = spawnSync(
     "git",
     ["-C", repoPath, "rev-parse", "--path-format=absolute", "--git-common-dir"],
     { encoding: "utf8", timeout: 10_000, env: gitIdentityEnv() },
   );
-  if (common.status !== 0 || typeof common.stdout !== "string") return null;
-  const key = attempt("unreadable", "the clone identity", () =>
+  if (common.status !== 0 || typeof common.stdout !== "string")
+    return failed(
+      "unreadable",
+      `the clone identity at ${repoPath}: git ${common.error ? common.error.message : `exit ${common.status}: ${String(common.stderr ?? "").trim()}`}`,
+    );
+  return attempt("unreadable", "the clone identity", () =>
     peekCloneKey(common.stdout.trim()),
   );
-  return key.ok ? key.value : null;
 }
 
 /** The listed account a driver's identity names, or why none. */

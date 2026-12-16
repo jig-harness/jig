@@ -135,6 +135,30 @@ describe("the board read", () => {
     ]);
   });
 
+  it("asks its forge read once per board read, in bounded pages of 20 pull requests, their sizes and files included", async () => {
+    for (const count of [1, 5, 40]) {
+      const numbers = Array.from({ length: count }, (_, i) => i + 1);
+      const diff = {
+        branch: "main",
+        additions: 3,
+        deletions: 1,
+        changedFiles: 1,
+        files: [{ path: "a.ts", lines: 4 }],
+      };
+      const forgeIo = io([
+        new Map(numbers.map((n) => [n, forge(n, { baseOid: "b", diff })])),
+      ]);
+      const read = await readBoard(
+        input(numbers.map((n) => converged(n))),
+        forgeIo,
+      );
+      expect(read.cards.map((c) => [c.base, c.pullDiff])).toEqual(
+        numbers.map(() => ["b", diff]),
+      );
+      expect(forgeIo.reads).toEqual([numbers]);
+    }
+  });
+
   it("places one blocked on a required review in approve first, naming who was asked", async () => {
     const read = await readBoard(
       input([converged(7)], {

@@ -3,7 +3,9 @@
  * `drive-status.ts --json` prints: its fields, and the empty report an
  * evaluation starts from, in which every measurement reads as not measured.
  */
+import type { RoundGap } from "../state/round-records.ts";
 import type { CiReport } from "./evidence.ts";
+import type { OpenComments } from "./round-observation.ts";
 import type { ProbeFailure } from "./probe-stop.ts";
 import { currentMs, isoFromMs } from "../../../../../shared/time.ts";
 
@@ -71,6 +73,8 @@ export interface StatusReport extends CiReport {
   openThreadKeys: string[] | null;
   /** Latest comment per open thread; null when a version could not be read. */
   openThreadVersions: [string, string][] | null;
+  /** The comments on the open threads, or why they are not known. */
+  openThreadComments: OpenComments | RoundGap;
   summaryUnaddressedKeys: string[] | null;
   /** Live backlog entries the reviewer re-detected at the current PR head. */
   summaryRedetectedKeys: string[] | null;
@@ -190,6 +194,7 @@ export function emptyReport(): StatusReport {
     summaryParked: null,
     openThreadKeys: null,
     openThreadVersions: null,
+    openThreadComments: "not-read",
     summaryUnaddressedKeys: null,
     summaryRedetectedKeys: null,
     summaryCarriedForwardUnverifiedKeys: null,

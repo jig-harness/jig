@@ -5,6 +5,7 @@
  * receipt and makes the tick's exit `1`; what the tick launched stands, and
  * the next tick writes both again.
  */
+import { lineEvidence } from "./line-evidence.ts";
 import { accountStartupNeeds } from "./account-startup.ts";
 import { narrowing } from "./account-tiers.ts";
 import { stageCapPart } from "./account-stage-caps.ts";
@@ -37,9 +38,11 @@ import {
   insertLeaves,
   leaveOf,
   leftNeeds,
+  leftQuestions,
   type LeaveEvidence,
   pruneLeaves,
   readSettled,
+  settleReceipts,
 } from "./need-leaves.ts";
 import { recordNeedRows } from "./need-rows.ts";
 import {
@@ -455,12 +458,14 @@ function writeWithParks(
     // Every need the line no longer holds leaves one row, whatever the notify stage did.
     if (before !== null) {
       const ev = { ...evidence, answers: answersFrom(db) };
+      settleReceipts(db, evidence.parks);
       insertLeaves(
         db,
         leftNeeds(before, line.needs).map((need) =>
           leaveOf(need, line.needs, ev, at),
         ),
       );
+      insertLeaves(db, leftQuestions(before, line.needs, ev, at));
     }
     pruneLeaves(db, nowMs);
     recordNeedRows(db, line.needs, at);
@@ -500,6 +505,17 @@ function leaveEvidence(
 ): Omit<LeaveEvidence, "answers"> {
   return {
     parks: parked.left,
+    answered: reports.flatMap(({ slug, path }) =>
+      slug === null
+        ? []
+        : (inputs.get(path)?.drives ?? []).flatMap((d) =>
+            (d.answeredParks ?? []).map((park) => ({
+              ...park,
+              repo: slug,
+              target: `PR #${d.number}`,
+            })),
+          ),
+    ),
     // Only what `--apply` did counts: a dry run plans actions it does not take, and a hold label withholds a target's.
     actions: reports.flatMap((r) =>
       r.slug === null || !apply
@@ -845,7 +861,7 @@ function writeKept(
     "line-unwritten",
     "the dashboard's line was not written, so it keeps showing the tick before",
     () => {
-      const fresh = readBy(
+      const built = readBy(
         buildLine({
           runId: receipt.runId,
           startedAt: receipt.startedAt,
@@ -877,7 +893,7 @@ function writeKept(
         receipt.runId,
         receipt.startedAt,
       );
-      fresh.needs.push(
+      built.needs.push(
         ...accountStartupNeeds(machine.accounts),
         ...creditNeeds(machine.accounts),
         ...sharedAccountQuotaNeeds(
@@ -888,16 +904,26 @@ function writeKept(
           sharedAccountNotified(reports, receipt.finishedAt),
         ),
       );
+      const fresh = lineEvidence(built, before, {
+        reports,
+        inputs: tick.inputs,
+        at: receipt.finishedAt,
+      });
+      if (fresh.defect !== undefined) {
+        receipt.defect ??= fresh.defect;
+        receipt.completed = false;
+        receipt.exitStatus = 1;
+      }
       // Even a whole tick merges: another tick may have written a newer part since this one read.
       // A first write leaves the part of a report that brought nothing out: there is no earlier part to keep.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.
       const trackerKept = keepTrackerPart(
         withLastSlugs(
           before === null
-            ? withoutUnreadParts(fresh)
+            ? withoutUnreadParts(fresh.line)
             : mergeLine(
                 before,
-                fresh,
+                fresh.line,
                 machine.repositories,
                 receiptText === null ? "fresh" : "kept",
               ),

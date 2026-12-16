@@ -102,6 +102,8 @@ export interface HealthReport {
   readonly thresholds: readonly ThresholdState[];
   readonly sinks: readonly SinkHealth[];
   readonly changes: ChangeFeedSummary;
+  /** Set for a viewer granted some repositories only: the hub's own jobs, sinks, thresholds and counts were left out, and their empty lists and zeros say nothing. */
+  readonly withheld?: true;
 }
 
 /** A job's class as the hub's counts it: a run in progress after failures is still degraded. */

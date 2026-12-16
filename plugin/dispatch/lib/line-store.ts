@@ -9,6 +9,7 @@
  * dashboard's `GET /state` and `jig dispatch line --json` both answer with it,
  * so the two never say different things about one database.
  */
+import { withReadableEvidence } from "./line-evidence-fields.ts";
 import { ACTS } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
@@ -432,7 +433,8 @@ export function readLine(
     (): unknown => JSON.parse(line),
   );
   if (!parsed.ok) return parsed;
-  const sanitized = withoutInvalidRepoIcons(parsed.value);
+  const icons = withoutInvalidRepoIcons(parsed.value);
+  const sanitized = isMapping(icons) ? withReadableEvidence(icons) : icons;
   return isLine(sanitized)
     ? ok(sanitized)
     : failed(

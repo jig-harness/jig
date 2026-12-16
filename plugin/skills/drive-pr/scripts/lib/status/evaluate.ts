@@ -45,11 +45,8 @@
  */
 
 import { summaryBacklogKeys } from "./work-report.ts";
-import {
-  isLeftOpenThread,
-  latestCommentUrl,
-  openThreadVersions,
-} from "./thread-evidence.ts";
+import { openThreadFacts } from "./round-observation.ts";
+import { isLeftOpenThread, latestCommentUrl } from "./thread-evidence.ts";
 export { isLeftOpenThread } from "./thread-evidence.ts";
 import { readPrState } from "../pr-state.ts";
 import { readPrSnapshot } from "./pr-snapshot.ts";
@@ -878,8 +875,7 @@ async function evaluateFresh(
     return readFailure(report, `cannot enumerate review threads on #${ctx.pr}`);
   }
   report.threadsOpen = threads.length;
-  report.openThreadKeys = threads.map((t) => String(t.threadId)).sort();
-  report.openThreadVersions = openThreadVersions(threads);
+  Object.assign(report, openThreadFacts(threads));
 
   const summary = await summaryReport(
     Number(ctx.pr),

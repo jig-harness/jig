@@ -300,6 +300,7 @@ import {
 import { takeInheritedHead } from "./lib/status/inherited-head.ts";
 import { churnRoundsSetting, runChurnBrake } from "./lib/status/churn-brake.ts";
 import { readRoundBlobs } from "./lib/status/round-blobs.ts";
+import { roundObservation } from "./lib/status/round-observation.ts";
 import { normalizeRoundPaths } from "./lib/state/round-paths.ts";
 import { readDriveStateSnapshot, runDriveState } from "./lib/state/client.ts";
 import { setProbeFailure } from "./lib/status/probe-stop.ts";
@@ -873,16 +874,15 @@ async function main(
           ctx.helperTimeoutSec,
         )
       : { blobs: {}, failed: false };
-    const blobs = read.blobs;
-    const args = ["record-paths", pr, "--stdin-json"];
-    const r = await runDriveState(args, {
+    const r = await runDriveState(["record-paths", pr, "--stdin-json"], {
       stderr: "inherit",
       timeoutSec: ctx.helperTimeoutSec,
       scriptPath: ctx.driveStateScript,
       stdin: JSON.stringify({
         paths,
-        blobs,
-        evidence: roundObservationOf(report),
+        blobs: read.blobs,
+        evidence: roundObservation(report),
+        roundEvidence: roundObservationOf(report),
         ...(!withFacts || read.failed || report.roundSevere === null
           ? {}
           : { severe: report.roundSevere }),

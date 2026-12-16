@@ -39,6 +39,7 @@ import { driveDb } from "./db.ts";
 import { renderHandoff } from "./handoff.ts";
 import { isFormerFile } from "./import.ts";
 import { createLock, type PathLock } from "./lock.ts";
+import { readableRoundFields } from "./round-records.ts";
 import { type DriveState, freshState, isUsableState } from "./schema.ts";
 import { currentIso } from "../../../../../shared/time.ts";
 
@@ -415,7 +416,12 @@ export async function openStore(pr: string): Promise<StateStore> {
       refuseUnusable(where, pr, null);
     }
     if (!isUsableState(parsed, prNum)) refuseUnusable(where, pr, null);
-    return { raw: row.text, state: parsed };
+    const { roundRecords, roundRecordsLost, ...state } = parsed;
+    const rounds = readableRoundFields(
+      { roundRecords, roundRecordsLost },
+      state.rounds,
+    );
+    return { raw: row.text, state: { ...state, ...rounds } };
   }
 
   function write(next: DriveState): void {

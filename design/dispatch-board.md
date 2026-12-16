@@ -431,8 +431,8 @@ budget with them:
   `mergeStateStatus`, `reviewDecision`, `isMergeQueueEnabled`,
   `authorAssociation`), its head commit's check rollup state, and its
   review threads' id and resolution (up to 100).
-- **The detail**, one query naming each pull request of the detail set by
-  number: the converged pull requests, the ones in Needs you, and any whose
+- **The detail**, one query per 20 pull requests of the detail set, each
+  naming those pull requests by number: the converged pull requests, the ones in Needs you, and any whose
   rollup is failing. Per pull request: its head commit's id, its head's
   check contexts (100 per page, each with whether it is required, its app and
   its link), its labels (for the `hold` and CI hold labels; 100 on the

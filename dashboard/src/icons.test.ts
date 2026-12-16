@@ -33,6 +33,7 @@ const ROOT = join(import.meta.dir, "../..");
 /** The files that declare the recorded sets declared only as types. */
 const DECLARED_IN = [
   "plugin/dispatch/lib/dashboard-contract.ts",
+  "plugin/dispatch/lib/host-contract.ts",
   "plugin/dispatch/lib/types.ts",
   "plugin/dispatch/lib/launches.ts",
   "plugin/shared/decision-card.ts",
