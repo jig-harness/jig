@@ -61,6 +61,21 @@ missed. Then:
    blocking (feeds [M7](../M7-pr-lifecycle-review/)'s precision bar), kept
    advisory, or killed.
 
+### When to revisit a check
+
+Repeat [M1’s comparison](../M1-gates-enforcement-ladder/check-review.md)
+when the reviewer model or instructions, tool version, check policy or mix
+of changes shifts. Replay the same required fixtures on each version and
+sample the new work separately. A replacement that covered yesterday’s
+cases can miss today’s. Keep earlier results separate and link the new
+decision to the old one.
+
+After an approved change, name who will check the next comparable live
+sample and when. Compare missed blockers, false alarms, time and cost with
+the original sample. Keep the outcome open if evidence is incomplete.
+Reopen on a recurring miss and take the recorded restoration condition to
+the owner. Keep the required fixtures even when a check retires.
+
 ## Count the work a review creates
 
 When comparing [review lenses](../../GLOSSARY.md#review-lens), include the
@@ -184,6 +199,35 @@ Where audits are deep reviews of a whole area along a fixed list of dimensions,
 an optional [deep-review tracker](templates/deep-review-tracker.md) keeps the
 list versioned and queues a re-review of every area last reviewed under an
 older version.
+
+## A cause that returns
+
+A repair can fail quietly: the same cause comes back in a later window. The
+learning loop treats a cause that returns as a finding it has not closed, and
+keeps the judgement away from the agents that produced the work:
+
+- **Independent check.** Someone other than the author of the changes the
+  finding is about, and other than the author of the repair, checks the
+  finding against the evidence. That reviewer picks the cause or rejects it:
+  the origin a comparison names is a lead, not a verdict.
+- **A person approves changes to rules.** A repair that edits instructions,
+  gates or reviewer configuration is a scaffolding change, so it waits for a
+  person's approval like every other one (see
+  [Session reflection](#the-two-companion-cycles)).
+- **The same comparison rechecks it.** After the repair merges, the
+  comparison that raised the finding runs again over windows that start after
+  the merge. It concludes only from windows that could be judged, and the
+  finding recovers only on the clear windows its rule asks for; an unavailable
+  signal is not recovery.
+- **A return reopens the finding.** If the same origin shows again, the
+  finding reopens under its own identity and its count of returns grows, so
+  the count stays attached to the cause. If the cause shows under a different
+  origin (another path, say), the comparison names a new finding, and the
+  reviewer links it to the earlier one instead of counting it as unrelated.
+
+[M11 § Rework across runs](../M11-process-observability/README.md#rework-across-runs-a-worked-example)
+works one such comparison through, and an experimental replay
+([tools/recurring-rework/](../../tools/recurring-rework/README.md)) runs it.
 
 ## Maturity levels
 

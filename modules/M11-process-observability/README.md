@@ -364,6 +364,115 @@ The [tracker mappings](mappings.md#scheduled-failure-issues) describe how a
 repository can implement this practice today. Jig's reusable [reconciler](../../GLOSSARY.md) is
 [future work](../../design/scheduled-failure-reconciliation.md).
 
+## Rework across runs: a worked example
+
+A drive stops itself when it reaches a limit: so many rounds, so many
+retries. Each limit looks at one run. A line can stay inside every limit and
+still redo the same work. The same changes conflict again and again, one
+change undoes another, a person steps in more often than last month. No run
+failed, so no run reports it. The cost shows only when many runs are read
+together, and it is easy to misread: more conflicts may mean worse work, or
+only more of the work that always conflicts.
+
+The practice compares windows of delivery evidence, and warns a person only
+when the change persists:
+
+1. **Declare the limits first.** Before counting, write down what makes a
+   change count (for example more than three review rounds, one or more
+   unplanned interventions, a first answer later than a day), the window
+   length and where windows start, the baseline, the minimum sample and every
+   threshold below. A
+   threshold edited after a result is no longer a measurement.
+2. **Count shares of changes, with denominators.** Each measure is the share
+   of changes that crossed a limit, such as conflict while the change was
+   being worked. Print the count over its denominator, never a bare
+   percentage. Unplanned human acts count; an ordinary approval or merge does
+   not.
+3. **Keep unfinished and unknown work in.** A change not yet finished is
+   *open*; a change whose field was never collected is *unknown*. Report the
+   share with two bounds: open and unknown work counted as not over, then as
+   over. Report coverage, the share of changes whose measure is known, beside
+   it. A field that is **missing** was not collected; `null`, an empty list or
+   0 was collected and did not happen. The two are never the same. Medians
+   hide what is missing, so print a count where you can: interventions in
+   total, and for first answers the number still waiting and the oldest wait.
+4. **Compare like with like.** A window may hold more of a kind of work that
+   always conflicts more (a different [workload
+   mix](../../GLOSSARY.md#workload-mix)). Weight each workload's share by the
+   baseline's mix and compare that. Print the change as measured beside the
+   like-for-like change: the difference is mix, and only the like-for-like
+   change may warn.
+5. **Warn only on a persistent change.** A window is *worse* when even its
+   low bound sits a set margin above the baseline's high bound, and *clear*
+   when its high bound is within a smaller margin. Two worse windows in a row
+   warn; two clear ones in a row recover. One bad window is a spike and warns
+   nobody.
+6. **A missing signal is not recovery.** A window with too few changes
+   (*sparse*), too little coverage or a gap in what the collector watched
+   (*unavailable*), or mostly work of a kind the baseline has too little of
+   (*incomparable*) neither warns nor recovers: a warning stands until clear
+   windows are seen, and the report says that the signal is missing. Say, with
+   each warning, what evidence would clear it.
+7. **One finding per origin, with one owner.** Tell rework from backlog:
+   conflicts, late rounds and interventions mean work is redone after a
+   pickup; a conflict while the change waits for a person's first answer, or a
+   slow first answer, mean work waits for a person, and more pickups would
+   add to it. An area that shows both gets two findings, each with its own
+   origin. Judge each area alone, then, measure by measure, the rest of the
+   line without the areas that warned on it, and report a line-wide problem only if that still
+   warns. Group repeated evidence by its origin: a path that changes keep
+   undoing (for rework, only while it was warning when the measures were
+   worse), then one recorded conflict cause behind at least half of the
+   conflicts, else the area itself. Areas with the same origin are one
+   finding, which goes to the area's owner, or to the decision owner when it
+   spans areas. The origin is a lead to check, not a proven cause. A finding
+   that recovers and warns again keeps its identity, and the report counts its
+   returns.
+8. **Do not count a repair as the problem.** A change that says it repairs a
+   finding the replay had already raised is left out of the measures, so the
+   fix never reads as fresh rework. It is listed on the finding and the same
+   comparison rechecks it, concluding only from windows after its merge that
+   could be judged. A claim that matches no finding is ordinary work.
+9. **[Opposing edits](../../GLOSSARY.md#opposing-edits) are lines, not files.** Two changes touching one file is
+   overlap. Change B undoes change A only when, at the same path and later,
+   it removes the lines A added and puts back the lines A removed, each by at
+   least a declared share. Replacing A's lines with other lines is no undo,
+   and a change counts at most one undo. Keep apart a revert someone states,
+   a person correcting their own change, and an undo between different
+   owners: only the last warns, at a declared number of undos.
+
+The report changes nothing. It may show what a scoped pause of new pickups
+would affect (drives, conflict repair, merges, follow-ups and the linked repair
+would continue), and it shows a person's stop and resume. A person decides; on
+recovery with a stop in force, the report says that a person may resume.
+
+The table replays synthetic lines built to a known shape. They are
+demonstrations; they observe no line. Each has a baseline of two windows of
+ten changes, and in the scenarios about conflicts, 2 of the 20 conflicted
+(10%).
+
+| Scenario | What was built | What the replay reports |
+| --- | --- | --- |
+| Opposing edits | One path is changed, then changed back by another owner, then changed again, over two windows | Two undos between owners: a warning at that path. The path is then untouched, so the signal is missing and the warning stands |
+| Stated revert | Two reverts that say so, by a different owner each time | Two undos, both stated reverts: no finding |
+| Overlap only | Four changes each add different lines to one file | Six pairs overlap, none undoes another: no finding |
+| Spike | 5 of 10 changes conflict in one window, then 1 of 10 | One worse window (+40 points), then clear: no finding |
+| Sparse | All 4 changes in each judged window conflict | 4 changes is under the minimum of 8: every window is sparse, nothing warns |
+| Sustained | 5 of 10 conflict in each of four windows | Worse in all four (+40 points); warns after the second, one finding with one owner |
+| Recovery | Two such windows, then two with 1 of 10, a person's stop in force | Warns, then recovers after the second clear window; the stop remains, so a person may resume |
+| Unavailable | Two such windows, then two whose conflicts were never collected | Coverage 0% in both: unavailable, not clear; the warning stands and the signal is missing |
+| Mix shift | Docs work falls from 14 of 20 changes to 3 of 10; feature work conflicts in 2 of 6, then 3 of 7 | Change +20 points as measured, +3 like for like: no finding |
+| Backlog | First answers take 40 hours and 5 of 10 changes conflict while waiting | 10 of 10 slow answers against 0 of 20, and 5 of 10 waiting conflicts: a backlog finding; rework measures stay clear |
+| Repair | A warning, a repair change that names it, a stop and pending work | The repair is left out and listed, its recheck pending (0 of 2 windows since its merge could be judged); a new pickup would wait, the linked repair, drives, conflict repair, merges and follow-ups continue |
+
+An experimental, read-only replay
+([tools/recurring-rework/](../../tools/recurring-rework/README.md)) runs the
+comparison over an evidence file or one of these scenarios. No collector writes
+such a file yet. [M12](../M12-parallel-agent-ergonomics/README.md)'s conflict
+analysis says where conflicts gather;
+[M8](../M8-learning-loop/README.md#a-cause-that-returns) says what happens
+when a cause returns.
+
 ## Maturity levels
 
 - **Lite** — the process events you care about are **named and documented**
@@ -504,3 +613,8 @@ A reusable scheduled-failure reconciler on the existing tracker interface is
 [designed](../../design/scheduled-failure-reconciliation.md), but not shipped.
 The doctrine and tracker mappings above are adoptable with a repository's own
 triage; no new runtime configuration or tracker-writing command is provided.
+
+An automatic pause of new pickups on a recurring-rework warning, and a
+maturity criterion for it, wait until a real line has been studied. Until
+then the [replay](../../tools/recurring-rework/README.md) stays advisory
+tooling, and no maturity level asks for it.

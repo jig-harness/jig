@@ -423,9 +423,14 @@ than `--abort` and `--quit`), merge commands, and non-object JSON hook
 payloads. It also refuses a shell script built by an expansion of the outer
 shell or read from a pipe or a file on standard input; a script-file operand
 (such as `bash <script file>`) is outside the hook's static check. A
-`gh api graphql` call is refused in the same way when its query is built by
-an expansion or read from a file; its variables may be expanded. A `gh api`
-write is refused when an expansion builds any part of its endpoint path,
+`gh api graphql` call is refused when its query is built by an expansion,
+read from a file, or carries a merge mutation or `resolveReviewThread`.
+For `--input -`, the hook can check a single literal here-document or
+here-string. The `PATH` shim inspects the JSON query on standard input
+and forwards the same request, so scripts can send multiline replies.
+The shim refuses requests larger than 1 MiB to bound memory use, and a
+request whose writer has not closed standard input within 10 seconds.
+A `gh api` write is refused when an expansion builds any part of its endpoint path,
 since the value can name another target; its query string and field values
 may be expanded.
 

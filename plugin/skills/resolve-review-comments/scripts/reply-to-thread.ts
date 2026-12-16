@@ -46,10 +46,9 @@ import { assertThreadPrOpen } from "./lib/thread-liveness.ts";
  * (`realGhForAuthorizedCall`, this skill's `lib/gh.ts` chokepoint), the
  * authorized route `guarded-push.ts` established for the push. This script's
  * own checks — the liveness read, the lease fence, the marker rules above —
- * are what authorize the post; the pass-guard PATH shims a driver installs
- * on a pass cannot read a request document on stdin, so they would refuse it
- * as though it were the forge merge they cannot prove it is not, and no round
- * could ever answer a thread. Outside a pass the shim directory is unset and
+ * are what authorize the post, so it does not also depend on the request
+ * inspection of the pass-guard PATH shims a driver installs on a pass (their
+ * size limit and read deadline). Outside a pass the shim directory is unset and
  * this resolves to plain `gh` again, so a standalone install behaves exactly
  * as before.
  */
