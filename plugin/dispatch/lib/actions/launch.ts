@@ -67,8 +67,8 @@ import type {
   RepoTarget,
   Stage,
 } from "../types.ts";
-import type { SessionsReport } from "../runtime/port.ts";
-import { detachedField } from "../runtime/port.ts";
+import { detachedField, type SessionsReport } from "../runtime/port.ts";
+import { shiftRecordHeld } from "../slot-holds.ts";
 import { leftBehind } from "./followup-lane.ts";
 import { openRoomWait, takeOpen } from "./open-budget.ts";
 import { type Admitting, type ActYield, slowly } from "../act-yield.ts";
@@ -353,8 +353,8 @@ function release(state: ApplyState, record: LaunchRecord): void {
   removeRecord(record.id, state.root);
   giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
-  const slots = slotsOf(state.table, record);
-  if (slots !== undefined && !sharesSlot(state, record)) slots.held -= 1;
+  if (!sharesSlot(state, record))
+    shiftRecordHeld(slotsOf(state.table, record), record, -1);
 }
 
 /** What a record acts on, as a launch's outcome names it. */
@@ -880,7 +880,7 @@ export function holdRecord(
   if (state.runtime.name === "process") record.runtime = "process";
   else delete record.runtime;
   writeRecord(record, state.root);
-  if (!sharesSlot(state, record)) slots.held += 1;
+  if (!sharesSlot(state, record)) shiftRecordHeld(slots, record, 1);
   state.records.push({ record, state: { kind: "pending" }, result: null });
   state.last = slots.account.name;
   return true;
@@ -908,8 +908,8 @@ export function dropPendingRecord(
     return false;
   giveBackLaunch(record);
   state.records = state.records.filter((r) => r.record.id !== record.id);
-  const slots = slotsOf(state.table, record);
-  if (slots !== undefined && !sharesSlot(state, record)) slots.held -= 1;
+  if (!sharesSlot(state, record))
+    shiftRecordHeld(slotsOf(state.table, record), record, -1);
   return true;
 }
 

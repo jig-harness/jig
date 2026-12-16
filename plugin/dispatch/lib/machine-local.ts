@@ -42,6 +42,7 @@ const SETTINGS: Record<string, readonly string[]> = {
     "model",
     "context_window",
     "stages",
+    "stage_caps",
     "tiers",
     "pass_timeout",
     "escalate_repairs",
@@ -283,9 +284,13 @@ function record(
     accounts: config.accounts.map((account) => {
       const maxPerAccountSource =
         localSources[`accounts.${account.name}.max_per_account`];
-      return maxPerAccountSource === undefined
-        ? account
-        : { ...account, maxPerAccountSource };
+      const stageCapsSource =
+        localSources[`accounts.${account.name}.stage_caps`];
+      return {
+        ...account,
+        ...(maxPerAccountSource === undefined ? {} : { maxPerAccountSource }),
+        ...(stageCapsSource === undefined ? {} : { stageCapsSource }),
+      };
     }),
   };
 }
