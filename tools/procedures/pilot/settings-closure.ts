@@ -5,10 +5,19 @@
  * such an import is a dependency nobody verified, and the run is not made.
  *
  * Only static imports are followed, and an import of a type alone is none. A
- * module that loads another by a computed name, or reads a file beside it,
- * finds nothing there and fails in the run.
+ * module that loads another by a computed name, or reads a file by its own
+ * place, finds nothing there in the run. It may catch that and go on with
+ * another value than it would have had, so a module that is asked itself is
+ * refused when its text does either. The modules it imports are not held to
+ * that, since many do so in functions the run never calls: what such a module
+ * finds missing can go unseen.
  */
-import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import {
+  attempt,
+  failed,
+  ok,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
 import type { History } from "../history.ts";
 import { scanStaticImports } from "../resolve/paths.ts";
 
@@ -38,6 +47,22 @@ function scanned(bytes: Uint8Array): Uint8Array {
   if (bytes[0] !== 0x23 || bytes[1] !== 0x21) return bytes;
   const end = bytes.indexOf(0x0a);
   return end < 0 ? new Uint8Array() : bytes.subarray(end);
+}
+
+/** A place of the module's own, or a load by anything but one fixed text. */
+const BY_PLACE =
+  /\bimport\.meta\.(?:dir|dirname|url|path|file|filename)\b|\b(?:import|require)\((?!\s*(?:"[^"]*"|'[^']*')\s*[,)])/;
+
+/** Why a module that is asked itself cannot be; `null` when it can. Its comments and types do not count. */
+function byPlace(path: string, bytes: Uint8Array): string | null {
+  const loader = path.endsWith("x") ? "tsx" : "ts";
+  const text = attempt("unreadable", "", () =>
+    new Bun.Transpiler({ loader, target: "bun" }).transformSync(scanned(bytes)),
+  );
+  if (!text.ok) return `${path} could not be parsed`;
+  return BY_PLACE.test(text.value)
+    ? `${path} finds a file by its own place or a computed name, which is not there in the run`
+    : null;
 }
 
 async function moduleAt(
@@ -83,13 +108,16 @@ export async function modulesFor(
 ): Promise<Outcome<Modules, "unavailable">> {
   const files = new Map<string, Uint8Array>();
   let total = 0;
-  let next = [...new Set(entries)].sort();
+  const asked = new Set(entries);
+  let next = [...asked].sort();
   while (next.length > 0) {
     if (files.size + next.length > MOST_FILES)
       return unavailable(`its code needs over ${MOST_FILES} modules`);
     const read = await modulesAt(history, next);
     if (!read.ok) return read;
     for (const { path, bytes } of read.value) {
+      const reason = asked.has(path) ? byPlace(path, bytes) : null;
+      if (reason !== null) return unavailable(reason);
       files.set(path, bytes);
       total += bytes.length;
     }

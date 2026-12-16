@@ -98,7 +98,8 @@ export interface Routing {
 
 type Reading<T> = Outcome<T, "unavailable">;
 
-const unavailable = (reason: string) => failed("unavailable", reason);
+const unavailable = (reason: string, cause?: unknown) =>
+  failed("unavailable", reason, cause);
 
 const decoder = new TextDecoder();
 
@@ -109,15 +110,28 @@ async function readCatalog(history: History): Promise<Reading<Document>> {
   if (!file.ok)
     return unavailable(
       `${what} is ${file.failure.code === "not-found" ? "missing" : "unreadable"}`,
+      file.failure,
     );
   if (file.value.truncated) return unavailable(`${what} is too large`);
-  const parsed = attempt("unavailable", what, () =>
+  const parsed = attempt("unavailable", `${what} is not YAML`, () =>
     load(decoder.decode(file.value.bytes)),
   );
-  if (!parsed.ok) return unavailable(`${what} is not YAML`);
-  return catalogProblems(parsed.value).length === 0
-    ? ok(parsed.value as Document)
-    : unavailable(`${what} is not valid under the installed rules`);
+  if (!parsed.ok) {
+    const [reason = ""] = parsed.failure.reason.split("\n");
+    return unavailable(reason, parsed.failure.cause);
+  }
+  const [problem, ...others] = catalogProblems(parsed.value);
+  if (problem !== undefined) {
+    const more = others.length === 0 ? "" : ` and ${others.length} more`;
+    return unavailable(
+      `${what} is not valid under the installed rules: ${problem}${more}`,
+    );
+  }
+  const catalog = parsed.value as Document;
+  // The rules hold an area's profile against the ones a catalog defines, and accept any name in one that defines none.
+  return catalog.profiles === undefined
+    ? unavailable(`${what} names validation profiles and defines none`)
+    : ok(catalog);
 }
 
 /** The router's own spelling of a path. */
@@ -170,7 +184,7 @@ function reachOf(names: string[], tracked: string[], code: Code) {
   };
 }
 
-/** Run the routing functions over what was read. It throws what they throw for a catalog that plans nothing. */
+/** Run the routing functions over what was read. For a catalog that `readCatalog` accepts, anything they throw is a fault of this code and not of the change, so nothing here catches it. */
 function route(
   names: string[],
   tracked: string[],
@@ -215,25 +229,26 @@ function route(
 
 async function reconstruct(history: History): Promise<Reading<Routing>> {
   const rules = await sameRules(history);
-  if (!rules.ok) return unavailable(rules.failure.reason);
+  if (!rules.ok) return unavailable(rules.failure.reason, rules.failure);
   const catalog = await readCatalog(history);
   if (!catalog.ok) return catalog;
   const changes = await history.changedPaths();
-  if (!changes.ok) return unavailable(changes.failure.reason);
+  if (!changes.ok) return unavailable(changes.failure.reason, changes.failure);
   const listed = await history.listFiles("head");
-  if (!listed.ok) return unavailable(listed.failure.reason);
+  if (!listed.ok) return unavailable(listed.failure.reason, listed.failure);
   const tracked = listed.value.map(({ path }) => path);
   const contents = await history.readFiles(
     "head",
     tracked.filter(isWalked),
     MOST_CODE_BYTES,
   );
-  if (!contents.ok) return unavailable(contents.failure.reason);
+  if (!contents.ok)
+    return unavailable(contents.failure.reason, contents.failure);
   const names = changes.value.flatMap(({ from, path }) =>
     from === undefined ? [path] : [from, path],
   );
   const code = new Code(contents.value, listed.value);
-  return attempt("unavailable", "the change could not be routed", () =>
+  return ok(
     route(
       [...new Set(names.map(slashes))],
       tracked.map(slashes),

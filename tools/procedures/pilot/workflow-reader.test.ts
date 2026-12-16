@@ -3,6 +3,7 @@
  * suite a change selects, that none does, or that it cannot tell.
  */
 import { describe, expect, it } from "bun:test";
+import { REPOSITORY } from "../test-host.ts";
 import type { Comparison } from "../test-repo.ts";
 import {
   factsOf,
@@ -17,6 +18,8 @@ const EDIT = "export const changed = 2;\n";
 /** A change that is owed every test, so the browser suite too. */
 const EVERYTHING = { "release/version.json": "{ }\n" };
 const BROWSER_JOB = /\n {2}browser-suite:\n[\s\S]*?(?=\n {2}gates:)/;
+/** The step that runs the browser suite, as the workflow writes it. */
+const BROWSER_STEP = `- run: bun run test --shard=\${{ matrix.shard }}/2 ./browser/`;
 const ORDINARY = ["not-held:ci:hold", "not-mirrored:ci:hold"];
 
 interface Facts {
@@ -223,6 +226,7 @@ describe("workflow_scope", () => {
     expect(elsewhere.suites[1]).toEqual({
       suite: "browser",
       state: "unknown",
+      job: "browser-suite",
       because: "a job or step this reader cannot follow",
     });
   });
@@ -257,6 +261,182 @@ describe("workflow_scope", () => {
     });
   });
 
+  it("counts a step with a leg's condition as run only where every leg it needs meets it", async () => {
+    const gates = (condition: string) => (text: string) =>
+      text.replace(
+        "- name: Run gate set\n",
+        `- name: Run gate set\n        if: ${condition}\n`,
+      );
+    const browser = (condition: string) => (text: string) =>
+      text.replace(
+        "- run: bun run test --shard",
+        `- if: ${condition}\n        run: bun run test --shard`,
+      );
+    const cases: [number, (text: string) => string, string][] = [
+      [0, gates("matrix.part == 'checks'"), "skipped"],
+      [0, gates("matrix.part == 'tests'"), "runs"],
+      [0, gates("matrix.part == 'tests' && matrix.shard == '1/4'"), "unknown"],
+      [0, gates("matrix.part == 'checks' && matrix.shard == '1/4'"), "skipped"],
+      [1, browser("matrix.shard == '1'"), "unknown"],
+      [1, browser("matrix.shard == '9'"), "skipped"],
+      [1, browser("matrix.other == '1'"), "skipped"],
+    ];
+    for (const [index, edit, state] of cases)
+      expect((await under(edit)).suites[index]).toMatchObject({ state });
+  });
+
+  /** The browser suite's state when its job runs the step `lines` describe in place of its own. */
+  const withStep = async (lines: string) =>
+    (await under((text) => text.replace(BROWSER_STEP, lines))).suites[1];
+
+  it("takes a test command for run only as a whole line of a script that has no other way to go", async () => {
+    const command = "bun run test ./browser/";
+    for (const plain of [
+      `- run: ${command}`,
+      `- run: |\n          set -euo pipefail\n          # All of it.\n          bun install --frozen-lockfile\n          ${command}`,
+      `- run: ${command}\n        working-directory: ./`,
+      `- run: |\n          bun run test \\\n            ./browser/`,
+    ])
+      expect(await withStep(plain)).toMatchObject({ state: "runs" });
+    for (const silent of [
+      `- run: |\n          # ${command}\n          echo off`,
+      `- run: echo ${command}`,
+    ])
+      expect(await withStep(silent)).toEqual({
+        suite: "browser",
+        state: "no-job",
+      });
+    for (const open of [
+      `- run: |\n          exit 0\n          ${command}`,
+      `- run: |\n          cd website\n          ${command}`,
+      `- run: ${command} || true`,
+      `- run: ${command}\n        working-directory: website`,
+      `- run: ${command}\n        shell: python`,
+      `- run: bun run test .`,
+    ])
+      expect(await withStep(open)).toMatchObject({
+        state: "unknown",
+        job: "browser-suite",
+        because: "which tests the step runs",
+      });
+    expect(await withStep("- run: bun run test ./browser/unit/")).toMatchObject(
+      { state: "unknown", because: "a part of the suite" },
+    );
+    const away = await under((text) =>
+      text.replace(
+        "\njobs:\n",
+        "\ndefaults: {run: {working-directory: website}}\njobs:\n",
+      ),
+    );
+    expect(away.suites[0]).toMatchObject({ state: "unknown" });
+  });
+
+  it("cannot tell that no job runs a suite beside a step it does not know", async () => {
+    for (const step of [
+      "- run: bash scripts/browser-suite.sh",
+      "- run: bun scripts/test.ts ./browser/",
+      "- run: bun --cwd . run test ./browser/",
+      "- run: npm test -- ./browser/",
+      "- run: just browser",
+      "- run: CI=1 bun run test ./browser/",
+      "- uses: example/browser-tests@v1",
+      "- uses: ./.github/actions/browser",
+    ])
+      expect(await withStep(step)).toMatchObject({
+        suite: "browser",
+        state: "unknown",
+        job: "browser-suite",
+      });
+    const beside = await under((text) =>
+      text
+        .replace(`'"browser"'`, `'"docs"'`)
+        .replace(
+          "\n  gates:\n",
+          "\n  other:\n    uses: ./.github/workflows/all.yml\n  gates:\n",
+        ),
+    );
+    expect(beside.suites[1]).toEqual({
+      suite: "browser",
+      state: "unknown",
+      job: "other",
+      because: "a job or step this reader cannot follow",
+      also: ["browser-suite"],
+    });
+    // One that does not run for the change leaves nothing open.
+    const idle = await withStep(
+      "- run: just browser\n        if: matrix.shard == '9'",
+    );
+    expect(idle).toEqual({ suite: "browser", state: "no-job" });
+  });
+
+  it("knows the set-up of a job for what runs no test", async () => {
+    const setUp = `- run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tool"
+          expected=$(tr -d '[:space:]' < tool.sha256)
+          if [ ! -d "$dir" ]; then
+            mkdir -p "$dir"
+            # Only over HTTPS.
+            curl -fsSL --proto '=https' \\
+              "https://example.org/tool-\${VERSION}.tar.zst" -o "$dir/tool.tar"
+            printf '%s  %s\\n' "$expected" "$dir/tool.tar" | sha256sum -c -
+          fi
+          sudo tee /etc/apparmor.d/tool > /dev/null <<'EOF'
+          profile tool /usr/bin/tool flags=(unconfined) {
+            userns,
+          }
+          EOF
+          sudo loginctl enable-linger "$(id -un)"
+          {
+            echo "RUNTIME=/run/user"
+          } >> "$GITHUB_ENV"`;
+    expect(await withStep(setUp)).toEqual({
+      suite: "browser",
+      state: "no-job",
+    });
+    expect(await withStep(`${setUp}\n          just browser`)).toMatchObject({
+      state: "unknown",
+    });
+  });
+
+  it("names every other job that runs a suite, or may", async () => {
+    const twice = await under((text) =>
+      text.replace(
+        "\n  gates:\n",
+        "\n  again:\n    steps:\n      - run: bun run test ./browser/\n  gates:\n",
+      ),
+    );
+    expect(twice.suites[1]).toEqual({
+      suite: "browser",
+      state: "runs",
+      job: "browser-suite",
+      also: ["again"],
+    });
+  });
+
+  it("trusts the areas of the router's job alone, and one hold label", async () => {
+    const said = async (from: string, to: string) =>
+      (await under((text) => text.replace(from, to))).suites[1];
+    expect(
+      await said("contains(needs.areas.outputs", "contains(needs.x.outputs"),
+    ).toMatchObject({
+      state: "unknown",
+      because: `unknown:contains(needs.x.outputs.areas, '"browser"')`,
+    });
+    const label =
+      "!contains(github.event.pull_request.labels.*.name, 'no-browser')";
+    expect(
+      await said(`'"browser"') &&`, `'"browser"') && ${label} &&`),
+    ).toMatchObject({ state: "unknown", because: `unknown:${label}` });
+    // GitHub compares texts without regard to case.
+    expect(
+      await said(
+        `'"browser"') &&`,
+        `'"browser"') && github.event_name == 'Pull_Request' &&`,
+      ),
+    ).toMatchObject({ state: "runs" });
+  });
+
   it("is unavailable without a workflow it can read", async () => {
     const reads = async (change: Comparison, workflow?: string) =>
       readChange(
@@ -267,7 +447,13 @@ describe("workflow_scope", () => {
       coverage: "unavailable",
       gap: "the workflow at the head is missing",
     });
-    for (const text of ["jobs: [\n", "name: gates\n", "on: push\njobs: 3\n"])
+    expect(await reads(routedChange({ [WORKFLOW]: "jobs: [\n" }))).toEqual({
+      coverage: "unavailable",
+      gap: expect.stringMatching(
+        /^the workflow at the head is not YAML: \S[^\n]+$/,
+      ),
+    });
+    for (const text of ["name: gates\n", "on: push\njobs: 3\n"])
       expect(await reads(routedChange({ [WORKFLOW]: text }))).toMatchObject({
         coverage: "unavailable",
         gap: expect.stringMatching(/^the workflow at the head is not /),
@@ -295,4 +481,135 @@ describe("workflow_scope", () => {
       gap: "1 code file of the head could not be followed: browser/page.ts",
     });
   });
+});
+
+/** The records of the run of `change`, one job for each of `names` as `<conclusion>` or success. */
+function archiveOf(
+  { repo, base, head }: Comparison,
+  names: [string, string?][],
+) {
+  const [merge, pull] = ["5".repeat(40), "4".repeat(40)];
+  const run = { id: 7, attempt: 1 };
+  return {
+    version: 1,
+    runs: [
+      {
+        run,
+        event: { name: "pull_request", label: null, labels: [] },
+        pull_request: {
+          repository: REPOSITORY,
+          base,
+          head: pull,
+          merged_as: head,
+        },
+        merge: {
+          commit: merge,
+          base,
+          head: pull,
+          tree: repo.git("rev-parse", `${head}^{tree}`),
+        },
+        workflow: { path: WORKFLOW, revision: merge },
+        jobs: names.map(([name, conclusion = "success"]) => ({
+          name,
+          conclusion,
+          seconds: 1,
+          run_id: run.id,
+          run_attempt: run.attempt,
+        })),
+      },
+    ],
+  };
+}
+
+describe("the execution", () => {
+  const CHECKS = "gates (linux, checks)";
+  const TESTS = "gates (linux, tests 1/1)";
+  const [ONE, TWO] = [
+    "browser suite (linux, 1/2)",
+    "browser suite (linux, 2/2)",
+  ];
+  const WHOLE: [string, string?][] = [
+    ["change areas"],
+    [CHECKS],
+    [TESTS],
+    [ONE],
+    [TWO],
+    ["gates"],
+  ];
+  const change = routedChange({
+    "services/orders/main.ts": EDIT,
+    "browser/page.ts": EDIT,
+  });
+  const executed = async (names: [string, string?][]) => {
+    const archive = archiveOf(change, names);
+    const result = await readChange(workflowScopeReader({ archive }), change);
+    return (factsOf(result) as Facts).execution;
+  };
+  const without = (name: string) => WHOLE.filter(([one]) => one !== name);
+
+  it("is recorded with every leg the selection has, and still not known to be full on purpose", async () => {
+    expect(await executed(WHOLE)).toEqual({
+      state: "recorded",
+      held: false,
+      mirrored: false,
+      jobs: [
+        { job: "areas", needs: [], results: { success: 1 }, seconds: 1 },
+        {
+          job: "gate-set",
+          needs: ["areas"],
+          results: { success: 2 },
+          seconds: 2,
+        },
+        {
+          job: "browser-suite",
+          needs: ["areas"],
+          results: { success: 2 },
+          seconds: 2,
+        },
+        {
+          job: "gates",
+          needs: ["areas", "gate-set", "browser-suite"],
+          results: { success: 1 },
+          seconds: 1,
+        },
+      ],
+      unknown: ["deliberately-full", "savings"],
+    });
+  });
+
+  it("is recorded where a job with a matrix was skipped as a whole", async () => {
+    const name = "browser suite (linux, $" + "{{ matrix.shard }}/2)";
+    const skipped = [
+      ...without(ONE).filter(([one]) => one !== TWO),
+      [name, "skipped"] as [string, string],
+    ];
+    expect(await executed(skipped)).toMatchObject({ state: "recorded" });
+  });
+
+  const wrong: [string, [string, string?][], string][] = [
+    ["without a tests leg", without(TESTS), "missing:jobs.gate-set.legs"],
+    ["without a shard", without(TWO), "missing:jobs.browser-suite.legs"],
+    [
+      "with a job twice",
+      [...WHOLE, ["gates", "failure"]],
+      "several:jobs.gates",
+    ],
+    ["with a shard twice", [...WHOLE, [ONE]], "several:jobs.browser-suite"],
+    [
+      "with a shard there cannot be",
+      [...WHOLE, ["browser suite (linux, 9/2)"]],
+      "mismatch:jobs.browser-suite.legs",
+    ],
+    [
+      "with the legs of another selection",
+      [...without(TESTS), ["gates (linux, tests 1/4)"]],
+      "mismatch:jobs.gate-set.legs",
+    ],
+  ];
+  for (const [what, names, because] of wrong)
+    it(`stays unknown for a record ${what}`, async () => {
+      const execution = await executed(names);
+      expect(execution).toMatchObject({ state: "unknown" });
+      expect((execution as { because: string[] }).because).toContain(because);
+    });
 });

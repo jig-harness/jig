@@ -4,11 +4,13 @@
  * standard input and the evidence from the files the request names, prints one
  * version 1 response, and reaches nothing else.
  *
- * Evidence of a form it does not know makes the answer incomplete. The reason
- * goes to standard error and quotes nothing of the case.
+ * Evidence of a form it does not know makes the answer incomplete. Standard
+ * error then names the file of it that did not fit. It also names each
+ * selected suite of which the evidence does not settle whether it runs, so a
+ * report without a finding is not read as saying that every suite does.
  */
 import { readEvidence } from "./evidence.ts";
-import { findingsOf } from "./findings.ts";
+import { findingsOf, openSuites } from "./findings.ts";
 
 interface Request {
   case: string;
@@ -23,9 +25,14 @@ const files = await Promise.all(
     async ([name, path]) => [name, await Bun.file(path).json()] as const,
   ),
 );
-const evidence = readEvidence(Object.fromEntries(files));
+const { evidence, unfit } = readEvidence(Object.fromEntries(files));
 if (evidence === null)
-  console.error("the evidence has a form this check does not know");
+  console.error(`the evidence ${unfit} has a form this check does not know`);
+const open = evidence === null ? [] : openSuites(evidence);
+if (open.length > 0)
+  console.error(
+    `the evidence does not settle whether these suites ran or would run: ${open.join(", ")}`,
+  );
 console.log(
   JSON.stringify({
     version: 1,

@@ -13,6 +13,7 @@ import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.
 import { isRecord } from "../../../lib/record.ts";
 import { attempt } from "../../../plugin/shared/outcome.ts";
 import { beyondJson, canonicalJson } from "../canonical.ts";
+import type { CheckOutput } from "../contract.ts";
 import type { DocumentedDefault } from "./settings-entry.ts";
 import type { MappedSetting } from "./settings-map.ts";
 import type { ProbeRun } from "./settings-probe.ts";
@@ -30,6 +31,14 @@ export interface Work {
   setting: MappedSetting;
   asked: readonly Asked[];
 }
+
+/** What to make of the work's runs, in their order: each one asked for, and the omission once more. The last shows whether the code gives the same twice. */
+export const sectionsOf = ({ asked }: Work): Asked["section"][] => [
+  ...asked.map(({ section }) => section),
+  ...asked
+    .filter(({ given }) => given === "omitted")
+    .map(({ section }) => section),
+];
 
 /** A setting's facts, or why it has none. */
 export type Observed = { facts: object } | { problem: string };
@@ -93,9 +102,11 @@ function runIn(value: unknown, probed: boolean): ProbeRun | null {
   return { accepted, refusal: null, effective, behavior: did };
 }
 
-/** The value of every field in `value`, by its path. A list is one value. */
+/** The value of every field in `value`, by its path. A list is one value, and so is a field with nothing in it. */
 function fieldsOf(value: unknown, path = ""): [string, unknown][] {
-  if (!isRecord(value)) return [[path === "" ? "value" : path, value]];
+  const empty = isRecord(value) && Object.keys(value).length === 0;
+  if (!isRecord(value) || (empty && path !== ""))
+    return [[path === "" ? "value" : path, value]];
   return Object.entries(value).flatMap(([key, item]) =>
     fieldsOf(item, path === "" ? key : `${path}.${key}`),
   );
@@ -175,36 +186,60 @@ function factsOf(work: Work, runs: readonly ProbeRun[]): Observed {
   };
 }
 
-const MALFORMED: Observed = {
-  problem: "the probe's answer is not of its form",
-};
+/** A line that names an error, else the first one with anything on it. */
+const TELLING = /^.*\berror\b.*$/im;
 
-/** What the probe's answer says of one setting. */
-function observedIn(result: unknown, work: Work): Observed {
-  const { setting, asked } = work;
-  if (!isRecord(result) || result.name !== setting.name) return MALFORMED;
+/**
+ * `reason`, with one line of what the run wrote to standard error. The line
+ * is raw and whole: the snapshot clears a gap of what may not leave and cuts
+ * it short, in that order.
+ */
+export function withWritten(reason: string, stderr: string): string {
+  const line = TELLING.exec(stderr)?.[0] ?? stderr.trim().split("\n")[0] ?? "";
+  return line.trim() === "" ? reason : `${reason}; it wrote: ${line.trim()}`;
+}
+
+const MALFORMED = "the probe's answer is not of its form";
+
+/** What the probe's answer says of one setting. `malformed` is the problem of one without its form. */
+function observedIn(
+  result: unknown,
+  work: Work,
+  malformed: { problem: string },
+): Observed {
+  const { setting } = work;
+  if (!isRecord(result) || result.name !== setting.name) return malformed;
   if (isWords(result.problem)) return { problem: result.problem };
   const listed = Array.isArray(result.runs) ? result.runs : [];
   const runs = listed
     .map((run: unknown) => runIn(run, setting.consumer !== null))
     .filter((run) => run !== null);
-  return runs.length === asked.length && listed.length === asked.length
-    ? factsOf(work, runs)
-    : MALFORMED;
+  const expected = sectionsOf(work).length;
+  if (runs.length !== expected || listed.length !== expected) return malformed;
+  const made = runs.slice(0, work.asked.length);
+  const omitted = made.filter((_, at) => work.asked[at]?.given === "omitted");
+  return same(omitted, runs.slice(work.asked.length))
+    ? factsOf(work, made)
+    : { problem: "two runs with the setting left out differ" };
 }
 
 /** What the probe printed of each setting it was asked about, in that order. */
 export function readAnswer(
-  printed: string,
+  { stdout, stderr }: Pick<CheckOutput, "stdout" | "stderr">,
   works: readonly Work[],
 ): Observed[] {
   const parsed = attempt("not-json", "the answer", (): unknown =>
-    JSON.parse(printed),
+    JSON.parse(stdout),
   );
-  const answer = parsed.ok && isRecord(parsed.value) ? parsed.value : {};
+  if (!parsed.ok) {
+    const problem = withWritten("the probe's answer is not JSON", stderr);
+    return works.map(() => ({ problem }));
+  }
+  const malformed = { problem: withWritten(MALFORMED, stderr) };
+  const answer = isRecord(parsed.value) ? parsed.value : {};
   const results: unknown[] =
     answer.version === 1 && Array.isArray(answer.settings)
       ? answer.settings
       : [];
-  return works.map((work, at) => observedIn(results[at], work));
+  return works.map((work, at) => observedIn(results[at], work, malformed));
 }

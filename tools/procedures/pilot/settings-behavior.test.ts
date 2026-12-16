@@ -1,7 +1,13 @@
 /** What the code of one revision does with a setting, observed in this host's own sandbox. */
 import { describe, expect, test } from "bun:test";
-import { Defect, failed, ok } from "../../../plugin/shared/outcome.ts";
+import {
+  Defect,
+  failed,
+  JigError,
+  ok,
+} from "../../../plugin/shared/outcome.ts";
 import type { CheckRunner, RunnerCode } from "../contract.ts";
+import type { History } from "../history.ts";
 import type { ReaderResult } from "../readers.ts";
 import { confinementSuite, TIMEOUT } from "../test-confinement.ts";
 import { settingBehaviorReader } from "./settings-behavior.ts";
@@ -183,6 +189,130 @@ describe("observations", () => {
   );
 });
 
+/** The fields the settings were seen to change, or the gap. */
+const seen = (result: ReaderResult): unknown =>
+  result.coverage === "complete"
+    ? (
+        result.facts as { settings: { setting: string; passes_on: string[] }[] }
+      ).settings.map((one) => [one.setting, ...one.passes_on])
+    : result.gap;
+
+const ALL_SEEN = [
+  ["review.enabled", "enabled"],
+  ["review.every", "everyMs"],
+  ["review.cadence"],
+];
+
+describe("each run has a process of its own", () => {
+  /** The reader, with `answer` as what its export gives for a section. */
+  const wrapped = (answer: string) =>
+    READER_SOURCE.replace(
+      "export function reviewSettings(",
+      `export const reviewSettings = (section) => ${answer};\nfunction read(`,
+    );
+  const alone: [what: string, source: string][] = [
+    [
+      "a reader that keeps its first answer",
+      `let kept;\n${wrapped("(kept ??= read(section))")}`,
+    ],
+    [
+      "a reader that keeps its first answer in a file",
+      `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const at = process.env.HOME + "/kept.json";
+const keep = (answer) => {
+  if (!existsSync(at)) writeFileSync(at, JSON.stringify(answer));
+  return JSON.parse(readFileSync(at, "utf8"));
+};
+${wrapped("keep(read(section))")}`,
+    ],
+    [
+      "a module that prints and leaves a timer running",
+      `console.log("loaded");\nsetInterval(() => {}, 1_000);\n${READER_SOURCE}`,
+    ],
+    [
+      "a module that replaces a global function",
+      `${READER_SOURCE}JSON.stringify = () => "{}";\n`,
+    ],
+  ];
+  for (const [what, source] of alone)
+    confinedTest(
+      `${what} changes nothing in another run`,
+      async () => {
+        expect(seen(await observe(runner(), reads(source)))).toEqual(ALL_SEEN);
+      },
+      TIMEOUT,
+    );
+
+  const FORGED = JSON.stringify({
+    version: 1,
+    settings: ["enabled", "every", "cadence"].map((name) => ({
+      name: `review.${name}`,
+      runs: [],
+    })),
+    run: { accepted: true, refusal: null, effective: {}, behavior: null },
+  });
+  confinedTest(
+    "one that ends before it was asked gives no observation, whatever it printed",
+    async () => {
+      const source = `import { writeSync } from "node:fs";
+writeSync(1, ${JSON.stringify(`${FORGED}\n`)});
+console.error("error: stopped on purpose");
+process.exit(0);
+${READER_SOURCE}`;
+      expect(seen(await observe(runner(), reads(source)))).toBe(
+        "review.enabled, review.every, review.cadence: a run ended without an answer (status 0): error: stopped on purpose",
+      );
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "a reader that passes on another value each time is not observed",
+    async () => {
+      const source = READER_SOURCE.replace(
+        'owner: "host"',
+        'owner: "host", readAt: performance.timeOrigin + performance.now()',
+      );
+      expect(seen(await observe(runner(), reads(source)))).toBe(
+        "review.enabled, review.every, review.cadence: two runs with the setting left out differ",
+      );
+    },
+    TIMEOUT,
+  );
+});
+
+describe("what JSON cannot hold as it is", () => {
+  const values = [
+    'new Set(["on"])',
+    'new Map([["ms", 1]])',
+    "() => 1",
+    "Number.POSITIVE_INFINITY",
+    "new Date(0)",
+    "10n",
+    "[undefined]",
+  ];
+  for (const value of values)
+    confinedTest(
+      `${value} leaves the settings unobserved`,
+      async () => {
+        const source = READER_SOURCE.replace('"host"', value);
+        expect(seen(await observe(runner(), reads(source)))).toBe(
+          `review.enabled, review.every, review.cadence: reviewSettings passes on a value at ${value === "[undefined]" ? "owner.0" : "owner"} that JSON cannot hold`,
+        );
+      },
+      TIMEOUT,
+    );
+
+  confinedTest(
+    "a field that is undefined counts as one that is not there",
+    async () => {
+      const source = READER_SOURCE.replace('"host"', "undefined");
+      expect(seen(await observe(runner(), reads(source)))).toEqual(ALL_SEEN);
+    },
+    TIMEOUT,
+  );
+});
+
 describe("gaps", () => {
   const broken: [what: string, head: Files, gap: string][] = [
     [
@@ -238,6 +368,33 @@ describe("gaps", () => {
     TIMEOUT,
   );
 
+  test("a reference that cannot be read again leaves no observation", async () => {
+    const comparison = change({}, entry("cadence", "`1h`; how often"));
+    const unused: CheckRunner = {
+      identity: "unused",
+      run: () => Promise.reject(new Defect("nothing is run")),
+    };
+    const result = await withHistory(comparison, (history) => {
+      let reads = 0;
+      const failing: History = {
+        ...history,
+        readFile: (revision, path, most) => {
+          if (path === REFERENCE) reads += 1;
+          // Once at each revision to see what is covered, then for the default.
+          return reads > 2
+            ? Promise.resolve(failed("unreadable", "the object is gone"))
+            : history.readFile(revision, path, most);
+        },
+      };
+      const reader = settingBehaviorReader(unused, MAP);
+      return reader.read(failing, caseInput(comparison));
+    });
+    expect(result).toEqual({
+      coverage: "unavailable",
+      gap: "the object is gone",
+    });
+  });
+
   test("a change that covers no setting is no case", async () => {
     const unused: CheckRunner = {
       identity: "unused",
@@ -260,7 +417,11 @@ describe("the runner", () => {
     "a host that answers %p makes no evidence at all",
     async (code) => {
       const by = answering(failed(code, "the host cannot"));
-      await expect(observe(by, head)).rejects.toThrow(Defect);
+      const thrown = await observe(by, head).catch((error: unknown) => error);
+      expect(thrown).toBeInstanceOf(Defect);
+      expect(thrown).toMatchObject({
+        cause: { code, reason: "the host cannot" },
+      });
     },
   );
 
@@ -275,6 +436,26 @@ describe("the runner", () => {
     },
   );
 
+  test("a run that fails says what it wrote, on one line", async () => {
+    const said = "1 | const x;\n\nerror: out of luck\n    at x.ts:1\n";
+    const cause = new JigError("check-diagnostics", said);
+    const by = answering(failed("check-failed", "it exited with 1", cause));
+    expect(await observe(by, head)).toEqual({
+      coverage: "unavailable",
+      gap: "review.cadence: it exited with 1; it wrote: error: out of luck",
+    });
+  });
+
+  test("an answer that cannot be read says what was written beside it", async () => {
+    const by = answering(
+      ok({ stdout: "oops", stderr: "a warning\n", durationMs: 1 }),
+    );
+    expect(await observe(by, head)).toEqual({
+      coverage: "unavailable",
+      gap: "review.cadence: the probe's answer is not JSON; it wrote: a warning",
+    });
+  });
+
   const run = {
     accepted: true,
     refusal: null,
@@ -285,17 +466,17 @@ describe("the runner", () => {
     version: 1,
     settings: [{ name: "review.cadence", runs }],
   });
-  const five = (one: unknown) => [run, run, run, run, one];
+  /** The five runs of the setting, the last one `one`, and the repeated omission. */
+  const five = (one: unknown) => [run, run, run, run, one, run];
   const refused = (refusal: unknown) => ({ ...run, accepted: false, refusal });
   const odd: [what: string, printed: unknown][] = [
-    ["no JSON", undefined],
     ["another version", { version: 2, settings: [] }],
     ["no answer for the setting", { version: 1, settings: [] }],
     [
       "an answer for another",
       { version: 1, settings: [{ name: "x", runs: five(run) }] },
     ],
-    ["a run too few", answer([run, run, run, run])],
+    ["a run too few", answer([run, run, run, run, run])],
     ["a run that is no object", answer(five(null))],
     ["acceptance that is no flag", answer(five({ ...run, accepted: "yes" }))],
     ["a refusal without words", answer(five(refused(null)))],
@@ -312,7 +493,7 @@ describe("the runner", () => {
     ],
   ];
   test.each(odd)("an answer with %s is a gap", async (_what, printed) => {
-    const stdout = JSON.stringify(printed) ?? "no JSON";
+    const stdout = JSON.stringify(printed);
     const by = answering(ok({ stdout, stderr: "", durationMs: 1 }));
     expect(await observe(by, head)).toEqual({
       coverage: "unavailable",
@@ -342,6 +523,15 @@ describe("the runner", () => {
         );
     },
   );
+
+  test("a repeated omission that differs is a gap", async () => {
+    const runs = [...five(run).slice(0, 5), { ...run, effective: { a: 2 } }];
+    const stdout = JSON.stringify(answer(runs));
+    const by = answering(ok({ stdout, stderr: "", durationMs: 1 }));
+    expect(seen(await observe(by, head))).toBe(
+      "review.cadence: two runs with the setting left out differ",
+    );
+  });
 
   test("an answer of its form is taken", async () => {
     const stdout = JSON.stringify(answer(five(run)));

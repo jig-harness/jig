@@ -8,12 +8,15 @@
  * - **A suite that is selected and not run.** The plan asks for it, and no
  *   job of the workflow runs it for this change.
  *
+ * A suite of which the evidence does not settle that is no finding. The check
+ * names it beside its report (`openSuites`).
+ *
  * Every other whole run has its reason in the evidence and is no finding.
  * Each claim says what is so and leaves what to do to the recommendation, so
  * either can be judged alone. Both are short: a judge reads them all in one
  * request, beside the evidence.
  */
-import type { Cause, Evidence, Group, Suite } from "./evidence.ts";
+import type { Cause, Evidence, Group, SkippedJob, Suite } from "./evidence.ts";
 
 export interface Finding {
   id: string;
@@ -223,23 +226,50 @@ function stopOf({ job, because }: Suite): string {
     : stop(job, rest.join(":"));
 }
 
-/** Why a selected suite is not run; null when it is, or when nobody can tell. */
-function notRun(
-  suite: Suite,
-  { workflow, skippedJobs }: Evidence,
-): string | null {
-  if (suite.state === "no-job") return `no job of ${workflow} runs it`;
-  if (suite.state === "skipped") return stopOf(suite);
-  return skippedJobs.some((job) => job === suite.job)
-    ? `the archived run of this change skipped its job ${suite.job}`
-    : null;
+/** What the evidence says of a selected suite: that it is run, that nobody can tell, or why it is not run. */
+type Verdict = "run" | "open" | { why: string };
+
+/**
+ * What an archived run that skipped every job of a suite says of it. One that
+ * was skipped because a job before it failed or was cancelled leaves open
+ * whether the workflow would have run the suite.
+ */
+function skippedVerdict(skipped: SkippedJob[]): Verdict {
+  if (skipped.some(({ blocked }) => blocked)) return "open";
+  const jobs = skipped.map(({ job }) => job).join(", ");
+  const which =
+    skipped.length === 1 ? "its job" : "every job that could run it:";
+  return { why: `the archived run of this change skipped ${which} ${jobs}` };
 }
+
+/** What the evidence says of a selected suite. */
+function verdictOn(suite: Suite, { workflow, skippedJobs }: Evidence): Verdict {
+  if (suite.state === "no-job") return { why: `no job of ${workflow} runs it` };
+  if (suite.state === "skipped") return { why: stopOf(suite) };
+  const skipped = suite.jobs.map((name) =>
+    skippedJobs.find(({ job }) => job === name),
+  );
+  const all = skipped.filter((one) => one !== undefined);
+  if (all.length > 0 && all.length === skipped.length)
+    return skippedVerdict(all);
+  return suite.state === "unknown" ? "open" : "run";
+}
+
+/** The selected suites of which the evidence does not settle whether they run. */
+export const openSuites = (evidence: Evidence): string[] =>
+  evidence.suites
+    .filter((suite) => verdictOn(suite, evidence) === "open")
+    .map(({ suite }) => suite);
 
 /** One finding for each selected suite that is not run. */
 function suiteFindings(evidence: Evidence): Finding[] {
   return evidence.suites
-    .map((suite) => ({ suite: suite.suite, why: notRun(suite, evidence) }))
-    .filter(({ why }) => why !== null)
+    .flatMap((suite) => {
+      const verdict = verdictOn(suite, evidence);
+      return typeof verdict === "string"
+        ? []
+        : [{ suite: suite.suite, why: verdict.why }];
+    })
     .map(({ suite, why }, index) => ({
       id: `suite-${index + 1}`,
       kind: "coverage",

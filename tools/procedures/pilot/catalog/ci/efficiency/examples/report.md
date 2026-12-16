@@ -4,10 +4,10 @@ An invented change edits two files, `bunfig.toml` and `services/example/main.ts`
 
 ## Findings
 
-### `owner-1`: no test owner for `services/example/main.ts`
+### `owner-1`: no test owner for `services/example/`
 
-- **What is so:** No area of `services/example/main.ts` (services) names its own tests. In the simulated plan that selects every test. So does another reason: every test run loads `bunfig.toml`.
-- **What to do:** Give `services/example/main.ts` an area that names its tests, or a prose area where nothing is to be tested. Keep every test for this change, which has another reason to run them all.
+- **What is so:** No area of `services/example/` (services) names its own tests. In the simulated plan that selects every test. So does another reason: every test run loads `bunfig.toml`.
+- **What to do:** Give `services/example/` an area that names its tests, or a prose area where nothing is to be tested. Keep every test for this change, which has another reason to run them all.
 - **Evidence:** `changed_paths`, `test_ownership`, `validation_plan`
 
 ### `suite-1`: the suite `browser` does not run

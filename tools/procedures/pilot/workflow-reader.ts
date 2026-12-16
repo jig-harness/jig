@@ -15,14 +15,25 @@ import {
   runsWholeSuite,
 } from "../../../scripts/area-validation.ts";
 import { matchesGlob } from "../../../plugin/shared/glob.ts";
-import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import { failed, type Outcome } from "../../../plugin/shared/outcome.ts";
 import type { CaseInput } from "../contract.ts";
 import type { ChangedPath, History } from "../history.ts";
 import type { EvidenceReader, ReaderResult } from "../readers.ts";
-import { type Execution, recordedRun } from "./ci-run-archive.ts";
+import {
+  type Execution,
+  type ExpectedJob,
+  recordedRun,
+} from "./ci-run-archive.ts";
 import { type Routing, routingOf } from "./routing.ts";
+import { neededLegs } from "./workflow-commands.ts";
 import { type Condition, conditionText } from "./workflow-conditions.ts";
-import { readWorkflow, type TestStep, type Workflow } from "./workflow-jobs.ts";
+import {
+  readWorkflow,
+  type TestStep,
+  type Workflow,
+  type WorkflowJob,
+} from "./workflow-jobs.ts";
+import { legNames, legsIn, legValue, nameParts } from "./workflow-legs.ts";
 
 const WORKFLOW = ".github/workflows/gates.yml";
 const MOST_WORKFLOW_BYTES = 1024 * 1024;
@@ -110,30 +121,42 @@ function filterOf(
 /** Whether something holds for the change; null when that is not known. */
 type Holds = boolean | null;
 
-/** Whether some leg of the step's job has `value` under `key`. */
-function hasLeg(
-  { legs }: TestStep,
+type LegCondition = Extract<Condition, { kind: "leg" }>;
+
+const isLeg = (condition: Condition): condition is LegCondition =>
+  condition.kind === "leg";
+
+/** Whether two texts are the same to a workflow's `==`, which does not look at case. */
+const alike = (a: string, b: string): boolean =>
+  a.toLowerCase() === b.toLowerCase();
+
+/** Whether the legs that meet `wanted`, all of it together, are enough for the step to run all it runs; null when only some of those it needs do. */
+function holdsForLegs(
+  wanted: LegCondition[],
+  { runs, legs: those }: TestStep,
   { matrix }: Routing,
-  key: string,
-  value: string,
 ): Holds {
+  const legs = legsIn(those, matrix);
   if (legs === null) return null;
-  return legs === "routed"
-    ? matrix.include.some((leg) =>
-        Object.entries(leg).some(([k, v]) => k === key && v === value),
-      )
-    : (legs[key] ?? []).some((one) => String(one) === value);
+  const met = neededLegs(runs, legs).map((group) =>
+    group.some((leg) =>
+      wanted.every(({ key, value }) => alike(legValue(leg, key), value)),
+    ),
+  );
+  if (met.every(Boolean)) return true;
+  return met.some(Boolean) ? null : false;
 }
 
 /** Whether `condition` holds in an ordinary pull-request run of the change. */
-function holds(condition: Condition, step: TestStep, routing: Routing): Holds {
+function holds(
+  condition: Exclude<Condition, LegCondition>,
+  routing: Routing,
+): Holds {
   switch (condition.kind) {
     case "area":
       return routing.areas.includes(condition.area);
     case "event":
-      return condition.event === "pull_request";
-    case "leg":
-      return hasLeg(step, routing, condition.key, condition.value);
+      return alike(condition.event, "pull_request");
     case "not-held":
     case "not-mirrored":
       return true;
@@ -142,6 +165,26 @@ function holds(condition: Condition, step: TestStep, routing: Routing): Holds {
     case "unknown":
       return null;
   }
+}
+
+/** Whether each part of what a step waits for holds, with the text of it. */
+function conditionsOf(step: TestStep, routing: Routing): [Holds, string][] {
+  const wanted = step.when.filter(isLeg);
+  const others = step.when.filter((one) => !isLeg(one));
+  return [
+    ...others.map((one): [Holds, string] => [
+      holds(one, routing),
+      conditionText(one),
+    ]),
+    ...(wanted.length === 0
+      ? []
+      : [
+          [
+            holdsForLegs(wanted, step, routing),
+            wanted.map(conditionText).join(" && "),
+          ] as [Holds, string],
+        ]),
+  ];
 }
 
 /** One suite the change selects, and the directories of a separate one. */
@@ -167,7 +210,20 @@ function selectedSuites({ matrix, areas, catalog }: Routing): Suite[] {
   ];
 }
 
-/** Whether `step` runs all of `suite`; null when it runs tests and which cannot be told. */
+/** Whether one of `paths` holds the directory `dir`; null when they only reach into it. */
+function covers(paths: string[], dir: string): Holds {
+  if (paths.some((path) => dir.startsWith(path))) return true;
+  return paths.some((path) => path.startsWith(dir)) ? null : false;
+}
+
+/** Whether `paths` hold every one of `dirs`; null when they hold a part of them. */
+function coversAll(paths: string[], dirs: string[]): Holds {
+  const covered = dirs.map((dir) => covers(paths, dir));
+  if (covered.every((one) => one === true)) return true;
+  return covered.every((one) => one === false) ? false : null;
+}
+
+/** Whether `step` runs all of `suite`; null when it runs a part, or when what it runs cannot be told. */
 function runsSuite(
   { runs }: TestStep,
   { dirs }: Suite,
@@ -175,10 +231,7 @@ function runsSuite(
 ): Holds {
   if (runs.of === "unknown") return null;
   if (runs.of === "paths")
-    return (
-      dirs?.every((dir) => runs.paths.some((path) => dir.startsWith(path))) ??
-      false
-    );
+    return dirs === null ? false : coversAll(runs.paths, dirs);
   // The gate set holds a separate suite only where it runs everything and leaves none out.
   return (
     dirs === null ||
@@ -193,6 +246,8 @@ interface SuiteState {
   state: "runs" | "skipped" | "no-job" | "unknown";
   job?: string;
   because?: string;
+  /** The other jobs that run it too, or may. */
+  also?: string[];
 }
 
 /** How near a state is to the suite having run: the nearest of several steps counts. */
@@ -203,37 +258,32 @@ const NEARNESS: SuiteState["state"][] = [
   "no-job",
 ];
 
-/** What comes of `suite` in `step`; null when the step does not run it. */
+/** What comes of `suite` in `step`; null when the step does not run it. A step that may run any test says nothing of one when it does not run for the change. */
 function inStep(
   suite: Suite,
   step: TestStep,
   routing: Routing,
 ): SuiteState | null {
   const whole = runsSuite(step, suite, routing);
-  // A step that cannot be told may run another suite, so it speaks for this one only by its own area.
-  if (whole === false || (whole === null && !mayBe(suite, step))) return null;
+  if (whole === false) return null;
   const said = { suite: suite.suite, job: step.job };
-  const held = step.when.map(
-    (one) => [holds(one, step, routing), one] as const,
-  );
-  const stops = held.find(([one]) => one === false);
+  const waits = conditionsOf(step, routing);
+  const stops = waits.find(([one]) => one === false);
   if (stops !== undefined)
-    return { ...said, state: "skipped", because: conditionText(stops[1]) };
-  const open = held.find(([one]) => one === null);
-  if (open !== undefined)
-    return { ...said, state: "unknown", because: conditionText(open[1]) };
-  return whole === null
-    ? { ...said, state: "unknown", because: "which tests the step runs" }
-    : { ...said, state: "runs" };
-}
-
-/** Whether a step that runs tests nobody can name may run `suite`: the gate set's when its job takes the gate set's legs, a separate one when it waits for its area. */
-function mayBe({ suite, dirs }: Suite, { when }: TestStep): boolean {
-  const areas = when.filter(({ kind }) => kind === "area");
-  return dirs === null
-    ? areas.length === 0
-    : areas.length === 0 ||
-        areas.some((one) => "area" in one && one.area === suite);
+    return whole === null
+      ? null
+      : { ...said, state: "skipped", because: stops[1] };
+  if (whole === null)
+    return {
+      ...said,
+      state: "unknown",
+      because:
+        step.runs.of === "unknown" ? step.runs.because : "a part of the suite",
+    };
+  const open = waits.find(([one]) => one === null);
+  return open === undefined
+    ? { ...said, state: "runs" }
+    : { ...said, state: "unknown", because: open[1] };
 }
 
 const FILTERED: Partial<Record<Filter, Pick<SuiteState, "state" | "because">>> =
@@ -256,14 +306,14 @@ function stateOf(
     .filter((state) => state !== null)
     .sort((a, b) => NEARNESS.indexOf(a.state) - NEARNESS.indexOf(b.state));
   const [nearest] = states;
-  if (nearest !== undefined) return nearest;
-  return workflow.elsewhere
-    ? {
-        suite: suite.suite,
-        state: "unknown",
-        because: "a job or step this reader cannot follow",
-      }
-    : { suite: suite.suite, state: "no-job" };
+  if (nearest === undefined) return { suite: suite.suite, state: "no-job" };
+  const jobs = new Set(
+    workflow.steps
+      .filter((step) => runsSuite(step, suite, routing) !== false)
+      .map(({ job }) => job)
+      .filter((job) => job !== nearest.job),
+  );
+  return jobs.size === 0 ? nearest : { ...nearest, also: [...jobs] };
 }
 
 /** What a step runs, as the evidence names it. */
@@ -280,21 +330,26 @@ function suiteNames({ runs }: TestStep): string[] {
   }
 }
 
-/** The execution as the evidence states it, with what stays unknown. */
-function executionFacts(execution: Execution) {
-  return execution.state === "recorded"
-    ? { ...execution, unknown: ["savings"] }
-    : {
-        ...execution,
-        unknown: ["held", "mirrored", "deliberately-full", "savings"],
-      };
-}
+/** The execution as the evidence states it, with what stays unknown. No record says whether somebody asked for a full run. */
+const executionFacts = (execution: Execution) => ({
+  ...execution,
+  unknown: [
+    ...(execution.state === "recorded" ? [] : ["held", "mirrored"]),
+    "deliberately-full",
+    "savings",
+  ],
+});
 
-/** The label whose presence holds the workflow's jobs back. */
-const holdOf = ({ steps }: Workflow): string | null =>
-  steps
-    .flatMap(({ when }) => when)
-    .flatMap((one) => (one.kind === "not-held" ? [one.label] : []))[0] ?? null;
+/** What the archived records of the job `id` have to match. */
+const expectedJob = (
+  id: string,
+  { name, matrix, legs, needs }: WorkflowJob,
+  routing: Routing,
+): ExpectedJob => ({
+  parts: nameParts(id, name, matrix),
+  needs,
+  legs: matrix ? legNames(id, name, legsIn(legs, routing.matrix)) : "one",
+});
 
 async function readText(
   history: History,
@@ -306,13 +361,18 @@ async function readText(
     return failed(
       "unavailable",
       `${what} is ${file.failure.code === "not-found" ? "missing" : "unreadable"}`,
+      file.failure.cause ?? file.failure,
     );
   if (file.value.truncated)
     return failed("unavailable", `${what} is not of a size that is read`);
-  const workflow = readWorkflow(new TextDecoder().decode(file.value.bytes));
-  return workflow === null
-    ? failed("unavailable", `${what} is not one this reader knows the form of`)
-    : ok(workflow);
+  const read = readWorkflow(new TextDecoder().decode(file.value.bytes));
+  return read.ok
+    ? read
+    : failed(
+        "unavailable",
+        `${what} is ${read.failure.reason}`,
+        read.failure.cause,
+      );
 }
 
 /** What a workflow reader is made for. */
@@ -349,8 +409,13 @@ export function workflowScopeReader({
         head: history.head,
         tree: history.trees.head,
         workflow: path,
-        jobs: workflow.jobs,
-        hold: holdOf(workflow),
+        jobs: new Map(
+          [...workflow.jobs].map(([id, job]) => [
+            id,
+            expectedJob(id, job, routing),
+          ]),
+        ),
+        hold: workflow.hold,
       });
       const facts = {
         workflow: path,

@@ -14,7 +14,7 @@ decision. [ADR-0032](../../docs/adr/ADR-0032-procedure-permissions.md) sets
 the rules, and the [pilot protocol](../../docs/procedure-pilot.md) the limits.
 It is the library a study runs on, and one command. The
 [pilot's two procedures](pilot/README.md) are the checks that run on it. No
-study and no report of one is here yet.
+study has been run yet, so there is no report of one.
 
 ## Can this machine run a check?
 

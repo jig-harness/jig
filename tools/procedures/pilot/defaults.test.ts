@@ -53,6 +53,7 @@ const entry = (over: object = {}) => ({
   text: "| `review.enabled` | `false`; whether a review runs |",
   default: literal(false),
   ignored: "not-stated",
+  effect: "stated",
   ...over,
 });
 
@@ -147,7 +148,7 @@ describe("the documented default", () => {
     });
     const [finding] = answer.findings;
     expect(finding?.claim).toBe(
-      "docs/SETTINGS.md gives true as the default of review.enabled. With that value src/config.ts reviewSettings passes on enabled = true. With the setting left out it passes on enabled = false, and src/review.ts reviewed does this: a tick does nothing.",
+      "docs/SETTINGS.md gives true as the default of review.enabled. With that value src/config.ts reviewSettings passes on enabled = true, and src/review.ts reviewed does this: a tick reviews. With the setting left out it passes on enabled = false, and src/review.ts reviewed does this: a tick does nothing.",
     );
     expect(finding?.recommendation).toStartWith("Start from the reference");
   });
@@ -166,9 +167,89 @@ describe("the documented default", () => {
 
   test("that the entry says there is none of, while omission gives one, is a finding", () => {
     const reference = entry({ default: { kind: "none" } });
-    const code = behavior({}, [off("supplied")]);
+    const code = behavior({
+      runs: [run("omitted", ...flag(true)), on("supplied"), off("supplied")],
+    });
     expect(causes(reference, code)).toEqual([["default", "stale-default"]]);
   });
+
+  test("that the code passes on alike and a consumer acts on otherwise is a finding", () => {
+    const same = { enabled: "set" };
+    const code = behavior({
+      runs: [
+        run("omitted", same, DOES_NOT),
+        run("supplied", { enabled: "other" }, DOES, { value: false }),
+        run("documented default", same, DOES, { value: true }),
+      ],
+    });
+    const { answer } = checked(
+      { settings: [entry({ default: literal(true) })] },
+      { settings: [code] },
+    );
+    expect(answer.findings).toMatchObject([{ cause: "stale-default" }]);
+    expect(answer.findings[0]?.claim).toContain(DOES);
+    expect(answer.findings[0]?.claim).toContain(DOES_NOT);
+  });
+
+  describe("that omission gives in another form", () => {
+    const formed = (omitted: string, consumer = "src/review.ts reviewed") => {
+      const did = (said: string) => (consumer === "not probed" ? null : said);
+      return behavior({
+        consumer,
+        passes_on: ["enabled", "value"],
+        runs: [
+          run("no section", { value: null }, did(omitted)),
+          run("omitted", { enabled: false }, did(DOES_NOT)),
+          run("supplied", { enabled: true }, did(DOES), { value: true }),
+          run("documented default", { enabled: false }, did(DOES_NOT), {
+            value: false,
+          }),
+        ],
+      });
+    };
+    test("is a question while the consumer does the same", () => {
+      const question = [["question", "default-of-another-form"]];
+      expect(causes(entry(), formed(DOES_NOT))).toEqual(question as never);
+      expect(causes(entry(), formed("", "not probed"))).toEqual(
+        question as never,
+      );
+    });
+
+    test("is a contradiction once the consumer does something else", () => {
+      expect(causes(entry(), formed(DOES))).toEqual([
+        ["default", "stale-default"],
+      ]);
+    });
+
+    test("is a question too for an entry that says there is none", () => {
+      const reference = entry({ default: { kind: "none" } });
+      expect(causes(reference, formed(DOES_NOT))).toEqual([
+        ["question", "none-or-off"],
+      ]);
+    });
+  });
+
+  test.each<{ value: unknown }>([
+    { value: false },
+    { value: 0 },
+    { value: "" },
+    { value: [] },
+    { value: {} },
+  ])(
+    "that the entry says there is none of, while omission gives %p, is a question",
+    ({ value }) => {
+      const code = behavior({
+        runs: [
+          run("omitted", { enabled: value }, DOES_NOT),
+          on("supplied"),
+          run("supplied", { enabled: 2 }, DOES, { value: 2 }),
+        ],
+      });
+      expect(causes(entry({ default: { kind: "none" } }), code)).toEqual([
+        ["question", "none-or-off"],
+      ]);
+    },
+  );
 
   test("that is ambiguous is a question, never a contradiction", () => {
     const why = "its first clause is not one plain value";
@@ -221,6 +302,31 @@ describe("an option that is accepted", () => {
     );
   });
 
+  test("and dropped, which the entry says in a cell that settles no default, is no finding", () => {
+    const why = "its first clause is not one plain value";
+    const reference = entry({
+      default: { kind: "ambiguous", why },
+      ignored: "stated",
+    });
+    expect(causes(reference, dropped())).toEqual([]);
+  });
+
+  test("and dropped, where the entry describes no effect, is a question", () => {
+    const silent = entry({ ...none, effect: "not-stated" });
+    expect(causes(silent, dropped())).toEqual([
+      ["question", "unsaid-ignored-option"],
+    ]);
+  });
+
+  test("and dropped, though a default is stated as if it worked, is one", () => {
+    const reference = entry({ default: literal("1h"), effect: "not-stated" });
+    const documented = run("documented default", {}, null, { value: "1h" });
+    const code = dropped({ runs: [...dropped().runs, documented] });
+    expect(causes(reference, code)).toEqual([
+      ["ignored-option", "undocumented-ignored-option"],
+    ]);
+  });
+
   test("and dropped, where the wording may say so, is a question", () => {
     const reference = entry({ ...none, ignored: "unclear" });
     expect(causes(reference, dropped())).toEqual([
@@ -265,6 +371,45 @@ describe("an option that is accepted", () => {
       "Nothing here shows whether it has an effect",
     );
   });
+});
+
+test("a claim stays within what a report may hold, with both sides in it", () => {
+  const wide = (letter: string) =>
+    Object.fromEntries(
+      Array.from({ length: 8 }, (_, at) => [`field${at}`, letter.repeat(190)]),
+    );
+  const code = behavior({
+    consumer: "not probed",
+    passes_on: Object.keys(wide("a")),
+    runs: [
+      run("omitted", wide("a"), null),
+      run("supplied", wide("b"), null, { value: 1 }),
+      run("documented default", wide("c"), null, { value: "v".repeat(400) }),
+    ],
+  });
+  const reference = entry({ default: literal("v".repeat(400)) });
+  const { answer } = checked({ settings: [reference] }, { settings: [code] });
+  const claim = answer.findings[0]?.claim ?? "";
+  expect(claim.length).toBeLessThan(2_000);
+  expect(claim).toContain("ccc");
+  expect(claim).toContain("With the setting left out");
+  expect(claim).toContain("aaa");
+});
+
+test("evidence that cannot be read ends the check as a fault, not as a case that lacks something", () => {
+  const directory = scratch("defaults-check");
+  const evidence = {
+    configuration_reference: join(directory, "nowhere.json"),
+    setting_behavior: join(directory, "nowhere.json"),
+  };
+  const ran = Bun.spawnSync([process.execPath, CHECK], {
+    cwd: directory,
+    stdin: Buffer.from(JSON.stringify({ version: 1, case: "D", evidence })),
+  });
+  const [stdout, stderr] = [ran.stdout.toString(), ran.stderr.toString()];
+  expectSpawnExit({ exitCode: ran.exitCode, stdout, stderr }, 1);
+  expect(stdout).toBe("");
+  expect(stderr).toContain("ENOENT");
 });
 
 test("each finding has its own identifier, in the order of the settings", () => {

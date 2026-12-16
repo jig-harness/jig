@@ -210,6 +210,24 @@ describe("the check through the contract", () => {
       ["ignored-option review.cadence undocumented-ignored-option"],
     ],
     [
+      "an option read and ignored, and described as without effect",
+      cadence("none; deprecated, no longer has any effect"),
+      ["question review.cadence unclear-ignored-option"],
+    ],
+    [
+      "an option read and ignored, with a default cell that says only that",
+      cadence("Accepted with any value and ignored."),
+      [],
+    ],
+    [
+      "an option with an effect, beside a sentence on something that is ignored",
+      entry({
+        every:
+          "`6h`; how long after a review the next is due. Unknown units, ignored.",
+      }),
+      [],
+    ],
+    [
       "an entry that settles no default",
       entry({ every: "hours, or fewer; how long after a review" }),
       ["question review.every ambiguous-default"],

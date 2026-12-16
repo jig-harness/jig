@@ -5,7 +5,7 @@ A change should run the tests it can break. A test selection that cannot tell wh
 This procedure looks at one past change and reports two things:
 
 - **A changed path without a test owner.** Every test is selected for it. The report says whether anything else in the change asks for every test too. When something does, giving the path an owner is still worthwhile, and the report does not advise fewer tests for this change.
-- **A selected test suite that no job runs.** The plan asks for the suite, and the workflow skips it or has no job for it.
+- **A selected test suite that no job runs.** The plan asks for the suite, and the workflow skips it or has no job for it. Where the record of the real run is stored, a suite also counts as not run when that run skipped every job that runs it.
 
 A full run with another reason, such as a file that every test loads, is explained in the evidence and is not reported.
 
@@ -29,12 +29,14 @@ The evidence has four parts:
 
 ## Settings
 
-`paths` is a list of path patterns. Only missing owners in those paths are reported. Use `["**"]` for the whole repository.
+`paths` is a list of path patterns. A missing owner is reported for a whole directory, when a changed file anywhere in it matches a pattern. Use `["**"]` for the whole repository.
 
 ## What it cannot say
 
 - **What ran.** The selection is worked out again from the rules as they were at that commit. It is a simulation. Only the stored record of the real run shows what ran, and without that record the report says nothing about it.
+- **Whether a full run was asked for on purpose.** No record says so.
+- **Whether a suite runs, when the workflow does not show it.** A step with a command the procedure does not know may run any test, and a step may run in only some of the parts a suite is split into. A job that was skipped because an earlier one failed or was cancelled proves nothing either. Such a suite is no finding. The check names it on standard error, and the evidence has it as `unknown` or shows the failed job.
 - **What a smaller selection saves.** It claims no saved time and no saved money.
 - **Whether a test is good.** It sees who owns the tests of a path, not what they assert.
 
-When part of the evidence is missing or has an unknown form, the report is marked incomplete. It is never an empty report that looks like a clean one.
+When part of the evidence is missing or has an unknown form, the report is marked incomplete, and standard error names the part with the unknown form. It is never an empty report that looks like a clean one.

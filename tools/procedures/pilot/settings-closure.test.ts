@@ -66,6 +66,40 @@ describe("the modules of a historical module", () => {
   });
 });
 
+describe("a module that is asked itself", () => {
+  const beside = [
+    'readFileSync(join(import.meta.dir, "default.txt"))',
+    'readFileSync(import.meta.dirname + "/default.txt")',
+    'Bun.file(new URL("default.txt", import.meta.url))',
+    "import.meta.path",
+    "import.meta.file",
+    "import.meta.filename",
+    "await import(name)",
+    'await import("./" + name)',
+    "require(name)",
+  ];
+  test.each(beside)("is refused for %p", async (source) => {
+    const sources = { "src/a.ts": `export const a = ${source};` };
+    expect(await found(sources, "src/a.ts")).toBe(
+      "src/a.ts finds a file by its own place or a computed name, which is not there in the run",
+    );
+  });
+
+  test("is given when only a comment or a module it imports does so", async () => {
+    const sources = {
+      "src/a.ts":
+        '// import.meta.dir, import(name)\nimport { b } from "./b.ts"; if (import.meta.main) b(await import("./c.ts"));',
+      "src/b.ts": "export const b = () => import.meta.dir;",
+      "src/c.ts": "export const c = 1;",
+    };
+    expect(await found(sources, "src/a.ts")).toEqual([
+      "src/a.ts",
+      "src/b.ts",
+      "src/c.ts",
+    ]);
+  });
+});
+
 describe("no module is given when", () => {
   test("one imports a package, which is named with its importer", async () => {
     const sources = {

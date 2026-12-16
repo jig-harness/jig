@@ -2,8 +2,8 @@
  * The evidence this check reads, held to the form it knows. All of it comes
  * from the case under review, so nothing is taken on trust: a value of any
  * other form makes the whole evidence unknown, and the check then says that
- * its answer is incomplete. An empty list of findings would read as "nothing
- * is wrong".
+ * its answer is incomplete and which file is to blame. An empty list of
+ * findings would read as "nothing is wrong".
  */
 
 /** The changed paths that share their areas and their test owner. */
@@ -27,6 +27,15 @@ export interface Suite {
   state: (typeof STATES)[number];
   job: string | null;
   because: string | null;
+  /** Every job that runs it, or may. */
+  jobs: string[];
+}
+
+/** One job that the archived run of this change skipped in all its legs. */
+export interface SkippedJob {
+  job: string;
+  /** Whether a job before it failed or was cancelled, so that it was skipped for that. */
+  blocked: boolean;
 }
 
 export interface Evidence {
@@ -37,9 +46,14 @@ export interface Evidence {
   causes: Cause[];
   workflow: string;
   suites: Suite[];
-  /** The jobs that the archived run of this change skipped in all their legs; none without such a run. */
-  skippedJobs: string[];
+  /** The jobs an archived run skipped; none without such a run. */
+  skippedJobs: SkippedJob[];
 }
+
+/** The evidence, or the name of the first file of it that has another form. */
+export type Read =
+  | { evidence: Evidence; unfit: null }
+  | { evidence: null; unfit: string };
 
 const OWNERS = [
   "own-tests",
@@ -62,13 +76,25 @@ const STATES = ["runs", "skipped", "no-job", "unknown"] as const;
 
 type Fields = Record<string, unknown>;
 
-/** Reads fields one by one and remembers whether all of them had the form they were asked for. */
+/** Reads fields one by one and remembers the first file in which one had not the form it was asked for. */
 class Reading {
-  known = true;
+  unfit: string | null = null;
+  private file = "";
+  private readonly files: Fields;
+
+  constructor(files: Fields) {
+    this.files = files;
+  }
 
   private is<T>(fits: boolean, value: unknown, other: T): T {
-    this.known &&= fits;
+    this.agrees(fits);
     return fits ? (value as T) : other;
+  }
+
+  /** The fields of the file `name`, which everything read until the next one is part of. */
+  open(name: string): Fields {
+    this.file = name;
+    return this.fields(this.files[name]);
   }
 
   fields(value: unknown): Fields {
@@ -102,15 +128,15 @@ class Reading {
 
   /** What has to be so for the pieces of evidence to speak of one change. */
   agrees(so: boolean): void {
-    this.known &&= so;
+    if (!so) this.unfit ??= this.file;
   }
 }
 
 /** A list that may be left out. */
 const optional = (value: unknown): unknown => value ?? [];
 
-function readChanged(read: Reading, value: unknown): string[] {
-  const names = read.list(read.fields(value).changes, (item) => {
+function readChanged(read: Reading): string[] {
+  const names = read.list(read.open("changed_paths").changes, (item) => {
     const { path, from } = read.fields(item);
     return from === undefined
       ? [read.text(path)]
@@ -138,26 +164,58 @@ const readCause = (read: Reading, value: unknown): Cause => {
 };
 
 const readSuite = (read: Reading, value: unknown): Suite => {
-  const { suite, state, job, because } = read.fields(value);
+  const { suite, state, job, because, also } = read.fields(value);
+  const named = job === undefined ? null : read.text(job);
   return {
     suite: read.text(suite),
     state: read.oneOf(state, STATES),
-    job: job === undefined ? null : read.text(job),
+    job: named,
     because: because === undefined ? null : read.text(because),
+    jobs: [...(named === null ? [] : [named]), ...read.texts(optional(also))],
   };
 };
 
+/** One job of an archived run. */
+interface RecordedJob {
+  job: string;
+  needs: string[];
+  /** Each conclusion that some leg of it came to. */
+  ended: string[];
+}
+
+/** The conclusions of a job that let the ones after it run, or skip them for a reason of their own. */
+const HARMLESS = ["success", "neutral", "skipped"];
+
+/** Whether a job before `job` ended in a way that keeps the ones after it from running. */
+function isBlocked(job: string, jobs: RecordedJob[]): boolean {
+  const before = new Set([job]);
+  for (const name of before)
+    for (const need of jobs.find((one) => one.job === name)?.needs ?? [])
+      before.add(need);
+  before.delete(job);
+  return jobs
+    .filter((one) => before.has(one.job))
+    .flatMap(({ ended }) => ended)
+    .some((conclusion) => !HARMLESS.includes(conclusion));
+}
+
 /** The jobs an archived run skipped. A run that was held, or only mirrored another, says nothing of them. */
-function readSkipped(read: Reading, value: unknown): string[] {
+function readSkipped(read: Reading, value: unknown): SkippedJob[] {
   const { state, held, mirrored, jobs } = read.fields(value);
   if (read.oneOf(state, ["unknown", "recorded"]) === "unknown") return [];
   const quiet = [read.flag(held), read.flag(mirrored)].includes(true);
-  const skipped = read.list(jobs, (item) => {
-    const { job, results } = read.fields(item);
-    const ended = Object.keys(read.fields(results));
-    return { job: read.text(job), all: ended.join() === "skipped" };
+  const recorded = read.list(jobs, (item): RecordedJob => {
+    const { job, needs, results } = read.fields(item);
+    return {
+      job: read.text(job),
+      needs: read.texts(needs),
+      ended: Object.keys(read.fields(results)),
+    };
   });
-  return quiet ? [] : skipped.filter(({ all }) => all).map(({ job }) => job);
+  if (quiet) return [];
+  return recorded
+    .filter(({ ended }) => ended.join() === "skipped")
+    .map(({ job }) => ({ job, blocked: isBlocked(job, recorded) }));
 }
 
 /** Whether the plan and the ownership tell of the same gaps. */
@@ -172,14 +230,14 @@ function agree(causes: Cause[], groups: Group[]): boolean {
   );
 }
 
-/** The evidence of a case from its parsed files, by name; null when any of it has a form this check does not know. */
-export function readEvidence(files: Fields): Evidence | null {
-  const read = new Reading();
-  const changed = readChanged(read, files.changed_paths);
-  const groups = read.list(read.fields(files.test_ownership).groups, (item) =>
+/** The evidence of a case from its parsed files, by name. */
+export function readEvidence(files: Fields): Read {
+  const read = new Reading(files);
+  const changed = readChanged(read);
+  const groups = read.list(read.open("test_ownership").groups, (item) =>
     readGroup(read, item),
   );
-  const plan = read.fields(files.validation_plan);
+  const plan = read.open("validation_plan");
   read.agrees(plan.kind === "simulated");
   const selects = read.oneOf(plan.selects, [
     "every-test",
@@ -191,7 +249,7 @@ export function readEvidence(files: Fields): Evidence | null {
   );
   read.agrees((selects === "every-test") === causes.length > 0);
   read.agrees(agree(causes, groups));
-  const scope = read.fields(files.workflow_scope);
+  const scope = read.open("workflow_scope");
   const evidence: Evidence = {
     changed,
     groups,
@@ -200,5 +258,7 @@ export function readEvidence(files: Fields): Evidence | null {
     suites: read.list(scope.suites, (item) => readSuite(read, item)),
     skippedJobs: readSkipped(read, scope.execution),
   };
-  return read.known ? evidence : null;
+  return read.unfit === null
+    ? { evidence, unfit: null }
+    : { evidence: null, unfit: read.unfit };
 }

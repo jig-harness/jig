@@ -1,18 +1,11 @@
 /** What a configuration reference's table says of one setting, read by rule. */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { readEntry } from "./settings-entry.ts";
 
 const table = (...rows: string[]): string =>
   ["# Settings", "", "| Setting | Default / meaning |", "|---|---|", ...rows]
     .join("\n")
     .concat("\n\nText after it.\n");
-
-const REFERENCE = readFileSync(
-  join(import.meta.dir, "../../../plugin/CONFIGURATION.md"),
-  "utf8",
-);
 
 describe("the default an entry states", () => {
   const defaults: [cell: string, expected: unknown][] = [
@@ -50,6 +43,7 @@ describe("the default an entry states", () => {
       text: null,
       default: { kind: "missing" },
       ignored: "not-stated",
+      effect: "not-stated",
     });
   });
 
@@ -93,6 +87,7 @@ describe("the table", () => {
       text: written,
       default: { kind: "literal", value: "a|b" },
       ignored: "not-stated",
+      effect: "not-stated",
     });
   });
 
@@ -129,7 +124,33 @@ describe("whether the text says the setting is ignored", () => {
     ["`1h`; how often a pass starts", "not-stated"],
     ["none; a mapping from a name to a path, case ignored", "unclear"],
     ["`1h`; with a hub, it is ignored", "unclear"],
-    ["`1h`; blank lines are ignored", "unclear"],
+    ["Accepted with any value and ignored.", "stated"],
+    ["ignored", "stated"],
+    ["read as a duration, and ignored", "stated"],
+    ["`1h`; the setting is ignored", "stated"],
+    ["`1h`; `review.x` is ignored", "stated"],
+    ["none; deprecated and ignored", "stated"],
+    ["none; deprecated, no longer has any effect", "unclear"],
+    ["`1h`; does nothing, kept so old files load", "unclear"],
+    ["none; retired, accepted for old files and not read", "unclear"],
+    ["`1h`; nothing reads it", "unclear"],
+    ["`1h`; it isn't used", "unclear"],
+    ["`1h`; does not do anything", "unclear"],
+    ["`1h`; kept for compatibility", "unclear"],
+    ["`1h`; old files are still accepted", "unclear"],
+    ["`1h`; is no longer ignored", "unclear"],
+    ["`1h`; values below 1m are accepted, and ignored", "unclear"],
+    ["`1h`; any duration is accepted, and ignored", "unclear"],
+    ["`1h`; a failed look is logged, and it is ignored", "unclear"],
+    ["`1h`; a failed look is logged. It is ignored", "unclear"],
+    ["`1h`; the wait between two looks, ignored", "unclear"],
+    ["`1h`; still read, a failed look is logged, and ignored", "unclear"],
+    ["`1h`; read failures are logged and ignored", "not-stated"],
+    ["`1h`; blank lines are ignored", "not-stated"],
+    ["`6h`; how long a review waits. Unknown units, ignored.", "not-stated"],
+    ["`1h`; how often. A failed look is logged, and ignored.", "not-stated"],
+    ["`1h`; how often; a failed look is logged, and ignored", "not-stated"],
+    ["`1h`; a review that fails is logged, and ignored", "not-stated"],
   ];
   test.each(said)("%p", (cell, expected) => {
     const entry = readEntry(table(`| \`review.x\` | ${cell} |`), "review.x");
@@ -137,9 +158,31 @@ describe("whether the text says the setting is ignored", () => {
   });
 });
 
-test("this repository's own rows are read", () => {
+describe("whether the text describes an effect", () => {
+  const said: [cell: string, expected: string][] = [
+    ["none; how often a review looks for work", "stated"],
+    ["`false`; turns reviews on", "stated"],
+    ["How often a review runs", "stated"],
+    ["`4`. The most reviews at once", "stated"],
+    ["none", "not-stated"],
+    ["none; a positive duration", "not-stated"],
+    ["none; values are durations", "not-stated"],
+  ];
+  test.each(said)("%p", (cell, expected) => {
+    const entry = readEntry(table(`| \`review.x\` | ${cell} |`), "review.x");
+    expect(entry.effect).toBe(expected as never);
+  });
+});
+
+test("rows in the form this repository writes them are read", () => {
+  const rows = table(
+    "| `progress_review.enabled` | `false`; runs the host's progress review on each owned repository. A repository whose epic label does not read leaves that source missing |",
+    "| `progress_review.every` | `6h`; how long after the last review the next scheduled one is due: a positive duration such as `90m` or `6h` |",
+    "| `steward.enabled` | `false`; enables the host's [steward](skills/steward/README.md). A record a person took is never read |",
+    "| `steward.every` | none; still read as a duration, so a file that sets it keeps loading, and ignored. A pass starts when the backlog holds a member no earlier pass saw |",
+  );
   const read = (name: string) => {
-    const { default: stated, ignored } = readEntry(REFERENCE, name);
+    const { default: stated, ignored } = readEntry(rows, name);
     return { stated, ignored };
   };
   expect(read("progress_review.enabled")).toEqual({

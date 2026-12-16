@@ -39,30 +39,34 @@ the two editions and listed both.
 
 **A selection is a simulation, and says nothing of what ran.** The evidence
 names every reason that would be enough alone for a whole run, so a file that
-every test loads is not hidden behind a missing owner. A condition of the
-workflow that the reader does not understand leaves its suite `unknown`.
+every test loads is not hidden behind a missing owner. A condition, a command
+or a step of the workflow that the reader does not understand leaves its suite
+`unknown`.
 
 A run counts as having happened only with its archived records: the event,
 the base and head of the pull request, the merge that was tested, the workflow
-with its revision and every job's result, all matching the change.
+with its revision, and one result for every expected job and matrix leg, all
+from one attempt of one run and all matching the change.
 `ci-run-archive.ts` gives their form and the rules for a match. The host
 collects them, and nothing here fetches one. Without them, or with one that does not
-match, the execution is unknown. What a smaller selection would have saved is
-unknown in either case.
+match, the execution is unknown. What a smaller selection would have saved, and
+whether somebody made the run full on purpose, is unknown in either case.
 
 ## What a setting does
 
 `settings-map.ts` is the host's list of the settings that are probed, each
 with its entry in the reference, the function that reads it, the values to
-supply and a consumer that shows its effect. A change that edits none of those
-entries or functions is no case.
+supply and a function that uses the value, which shows its effect. A change that
+edits none of those entries or of the files that read them is no case.
 
 The past code runs only in the sandbox. Each setting is left out, supplied
 with fixed values and supplied with the default its entry states, all at the
-commit under review. The evidence keeps two things apart: what the reader of
-the setting passes on, and what a consumer then did. A value that is accepted
-is not yet one that works, and without a consumer the check does not say that
-it does.
+commit under review. Each of these runs is a process of its own, and the run
+without the setting is made twice: an answer that changes between the two says
+nothing of the setting. The evidence keeps two things apart: what the reader of
+the setting passes on, and what the function that uses it then did. A value that
+is accepted is not yet one that works, and where no such function is mapped the
+check does not say that it does.
 
 | What the evidence shows | What becomes of it |
 | --- | --- |
@@ -73,12 +77,16 @@ it does.
 
 ## Limits worth knowing
 
-- **Few changes are cases for the settings.** With the four settings mapped
-  now, 6 of the 500 changes on `main` before this was written qualify. The
-  protocol asks for 20 complete pairs, so a study needs more settings in the
-  map or ends with a request for more evidence.
+- **Few changes are cases for the settings.** In the range the protocol fixes,
+  6 of 500 changes touch a mapped setting. The protocol asks for 20 complete
+  pairs, so a study needs more settings in the map or ends with a request for
+  more evidence.
 - **A large change does not fit in one request.** A change of more than about a
   hundred files can be over the protocol's limit. It is reported as too large.
+- **Past code is believed about itself.** The sandbox confines it, but code
+  written to lie about what it did cannot be told from code that did it.
+- **A file that code reads beside itself is not there.** A reader of a setting
+  that looks for one is a gap. A module it imports is not checked for that.
 - **The reference is read by a few fixed rules.** A default has to be the first
   clause of its table cell. Anything else is a question, not a contradiction.
 
@@ -88,7 +96,7 @@ it does.
 | --- | --- |
 | `routing.ts`, `routing-rules.ts`, `routing-ownership.ts` | Work out a past change's test selection again |
 | `routing-readers.ts` | The `test_ownership` and `validation_plan` evidence |
-| `workflow-jobs.ts`, `workflow-conditions.ts`, `workflow-reader.ts` | The `workflow_scope` evidence |
+| `workflow-jobs.ts`, `workflow-commands.ts`, `workflow-conditions.ts`, `workflow-legs.ts`, `workflow-reader.ts` | The `workflow_scope` evidence |
 | `ci-run-archive.ts` | Matches the archived records of a run to a change |
 | `settings-map.ts` | The settings that are probed |
 | `settings-entry.ts`, `settings-reference.ts` | The `configuration_reference` evidence |

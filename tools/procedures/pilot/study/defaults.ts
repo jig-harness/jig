@@ -23,6 +23,8 @@ interface Entry {
   file: string;
   default: Fields;
   ignored: "stated" | "not-stated" | "unclear";
+  /** Whether the entry says what the setting does. */
+  described: boolean;
 }
 
 /** One run of the code: what it was given, what it passed on and what came of that. */
@@ -58,12 +60,15 @@ const OMISSIONS = ["no section", "omitted"];
 const DOCUMENTED = "documented default";
 const GIVEN = new Set([...OMISSIONS, "supplied", DOCUMENTED]);
 const NOT_PROBED = "not probed";
+/** The most characters of one value, of what one run passed on, and of a whole claim: a report's claim is refused over 2,000. */
 const MOST_SHOWN = 200;
+const MOST_PASSED = 500;
+const MOST_CLAIM = 1_800;
 
 /** Thrown for evidence that cannot be compared. The answer is then incomplete. */
 class Incomplete extends Error {}
-const incomplete = (why: string): never => {
-  throw new Incomplete(why);
+const incomplete = (why: string, cause?: unknown): never => {
+  throw new Incomplete(why, { cause });
 };
 
 const isFields = (value: unknown): value is Fields =>
@@ -88,7 +93,9 @@ function list<T>(
 
 function entryOf(value: unknown, what: string): Entry {
   const entry = fields(value, what);
-  const { ignored } = entry;
+  const { ignored, effect } = entry;
+  if (effect !== "stated" && effect !== "not-stated")
+    return incomplete(`${what} does not say whether an effect is described`);
   if (ignored !== "stated" && ignored !== "not-stated" && ignored !== "unclear")
     return incomplete(`${what} does not say whether the setting is ignored`);
   return {
@@ -96,6 +103,7 @@ function entryOf(value: unknown, what: string): Entry {
     file: text(entry.file, `${what}.file`),
     default: fields(entry.default, `${what}.default`),
     ignored,
+    described: effect === "stated",
   };
 }
 
@@ -140,13 +148,13 @@ function observationOf(value: unknown, what: string): Observation {
   };
 }
 
+/** `said`, cut at `most` characters, which it then says. */
+const within = (said: string, most: number): string =>
+  said.length > most ? `${said.slice(0, most).toWellFormed()} (cut)` : said;
+
 /** A value as a sentence shows it, cut short. */
-function shown(value: unknown): string {
-  const written = JSON.stringify(value) ?? "nothing";
-  return written.length > MOST_SHOWN
-    ? `${written.slice(0, MOST_SHOWN)} (cut)`
-    : written;
-}
+const shown = (value: unknown): string =>
+  within(JSON.stringify(value) ?? "nothing", MOST_SHOWN);
 
 /** What the reader made of a run, in words that follow its name. */
 function outcome({ refusal, effective }: Run): string {
@@ -154,25 +162,43 @@ function outcome({ refusal, effective }: Run): string {
   const passed = Object.entries(effective).map(
     ([field, value]) => `${field} = ${shown(value)}`,
   );
-  return `passes on ${passed.join(" and ") || "nothing for it"}`;
+  return `passes on ${within(passed.join(" and "), MOST_PASSED) || "nothing for it"}`;
 }
 
-/** The same for a run with the setting left out, with what its consumer then did. */
-function omission(run: Run, { consumer }: Observation): string {
+/** The same, with what the consumer then did. */
+const whole = (run: Run, { consumer }: Observation): string =>
+  run.behavior === null
+    ? outcome(run)
+    : `${outcome(run)}, and ${consumer} does this: ${run.behavior}`;
+
+/** What a run with the setting left out came to, as a sentence. */
+function omission(run: Run, observed: Observation): string {
   const without =
     run.given === "no section" ? "its whole section" : "the setting";
-  const then =
-    run.behavior === null ? "" : `, and ${consumer} does this: ${run.behavior}`;
-  return `With ${without} left out it ${outcome(run)}${then}.`;
+  return `With ${without} left out it ${whole(run, observed)}.`;
 }
 
 /** Whether two values are the same. The host writes the fields of both in one order. */
 const same = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** Whether the code made the same of two runs. */
+/** Whether the code made the same of two runs, in what it passed on and in what came of that. */
 const sameOutcome = (a: Run, b: Run): boolean =>
-  a.refusal === b.refusal && same(a.effective, b.effective);
+  a.refusal === b.refusal &&
+  a.behavior === b.behavior &&
+  same(a.effective, b.effective);
+
+/**
+ * Whether two runs differ only in which fields were passed on, such as none
+ * for a missing section and a full set otherwise. A consumer can take both
+ * for the same, so without a difference in what it did they contradict
+ * nothing.
+ */
+const inAnotherForm = (a: Run, b: Run): boolean =>
+  wasAccepted(a) &&
+  wasAccepted(b) &&
+  a.behavior === b.behavior &&
+  !same(Object.keys(a.effective), Object.keys(b.effective));
 
 /** The runs with the setting left out. */
 function omissionsOf({ setting, runs }: Observation): Run[] {
@@ -216,32 +242,57 @@ function literalFinding(entry: Entry, observed: Observation): Finding | null {
   const { setting, file } = entry;
   const documented = documentedRun(entry, observed);
   if (!wasAccepted(documented)) return refusedFinding(entry, observed);
-  const other = omissionsOf(observed).find(
+  const others = omissionsOf(observed).filter(
     (run) => !sameOutcome(run, documented),
   );
-  return other === undefined
-    ? null
+  const contrary = others.find((run) => !inAnotherForm(run, documented));
+  const other = contrary ?? others[0];
+  if (other === undefined) return null;
+  const claim = `${file} gives ${shown(entry.default.value)} as the default of ${setting}. With that value ${observed.reader} ${whole(documented, observed)}. ${omission(other, observed)}`;
+  return contrary === undefined
+    ? {
+        kind: "question",
+        cause: "default-of-another-form",
+        claim: `${claim} The two have different fields, and no difference in what came of them was seen.`,
+        recommendation: `Does leaving ${setting} out amount to ${shown(entry.default.value)} for everything that uses it?`,
+      }
     : {
         kind: "default",
         cause: "stale-default",
-        claim: `${file} gives ${shown(entry.default.value)} as the default of ${setting}. With that value ${observed.reader} ${outcome(documented)}. ${omission(other, observed)}`,
+        claim,
         recommendation: START,
       };
 }
 
+/** Whether a value can be what "none" or "unset" means: off, zero or empty. */
+const isOff = (value: unknown): boolean =>
+  [false, 0, "", [], {}].some((off) => same(value, off));
+
 /** What is wrong with an entry that says the setting has no default. */
 function noneFinding(entry: Entry, observed: Observation): Finding | null {
   const { setting, file } = entry;
-  const other = omissionsOf(observed).find((run) =>
+  const omissions = omissionsOf(observed);
+  const valued = omissions.filter((run) =>
     Object.values(run.effective).some((value) => value !== null),
   );
-  return other === undefined
-    ? null
-    : {
+  const [first] = valued;
+  if (first === undefined) return null;
+  const settled = !omissions.some((run) => inAnotherForm(run, first));
+  const contrary = valued.find(({ effective }) =>
+    Object.values(effective).some((value) => value !== null && !isOff(value)),
+  );
+  return settled && contrary !== undefined
+    ? {
         kind: "default",
         cause: "stale-default",
-        claim: `${file} says that ${setting} has no default. ${omission(other, observed)}`,
+        claim: `${file} says that ${setting} has no default. ${omission(contrary, observed)}`,
         recommendation: START,
+      }
+    : {
+        kind: "question",
+        cause: "none-or-off",
+        claim: `${file} says that ${setting} has no default. ${omission(first, observed)} The words can mean that too.`,
+        recommendation: `Should the entry of ${setting} name the value that leaving it out gives?`,
       };
 }
 
@@ -320,22 +371,33 @@ function unseenFinding({ file }: Entry, observed: Observation): Finding {
   };
 }
 
-/** What the entry should say of a setting that the code reads and drops. */
+/**
+ * What the entry should say of a setting that the code reads and drops. It is
+ * contradicted only when it leads its reader to expect an effect, by naming
+ * one or by a default stated as if it worked, and has no word against that.
+ */
 function droppedFinding(entry: Entry, observed: Observation): Finding {
   const { setting, file } = entry;
   const dropped = `${observed.reader} accepts ${acceptedValues(observed)} for ${setting} and passes on the same settings as without it.`;
-  return entry.ignored === "unclear"
+  if (entry.ignored === "unclear")
+    return {
+      kind: "question",
+      cause: "unclear-ignored-option",
+      claim: `${dropped} The entry in ${file} has words of something ignored, retired or without effect, and they do not settle that this setting is.`,
+      recommendation: `Does the entry mean that ${setting} itself is ignored? If so, it could say that in one clause.`,
+    };
+  return entry.described || entry.default.kind === "literal"
     ? {
-        kind: "question",
-        cause: "unclear-ignored-option",
-        claim: `${dropped} The entry in ${file} speaks of ignoring something, and not clearly of this setting.`,
-        recommendation: `Does the entry mean that ${setting} itself is ignored? If so, it could say that in one clause.`,
-      }
-    : {
         kind: "ignored-option",
         cause: "undocumented-ignored-option",
         claim: `${dropped} ${file} does not say that it is ignored.`,
         recommendation: `Say in the entry that ${setting} is accepted and ignored, or give it the effect the entry describes.`,
+      }
+    : {
+        kind: "question",
+        cause: "unsaid-ignored-option",
+        claim: `${dropped} The entry in ${file} names no effect of it that the rules of this check know, and does not say that it is ignored.`,
+        recommendation: `Is ${setting} meant to do anything? If not, the entry should say that it is ignored.`,
       };
 }
 
@@ -345,7 +407,11 @@ function effectiveFinding(
   observed: Observation,
 ): Finding {
   const { reader, consumer, passesOn } = observed;
-  const passed = `${file} says that ${setting} is ignored. ${reader} passes it on as ${passesOn.join(", ")}`;
+  const taken =
+    passesOn.length === 0
+      ? "takes it"
+      : `passes it on as ${passesOn.join(", ")}`;
+  const passed = `${file} says that ${setting} is ignored. ${reader} ${taken}`;
   return consumer === null
     ? {
         kind: "question",
@@ -367,15 +433,22 @@ const unsaidFinding = (entry: Entry, observed: Observation): Finding =>
     ? droppedFinding(entry, observed)
     : unseenFinding(entry, observed);
 
-/** What the entry says of being ignored, against what the runs show. */
-function effectFinding(entry: Entry, observed: Observation): Finding | null {
+/** Every finding on one setting: on its default, then on its effect. */
+function findingsOn(entry: Entry, observed: Observation): Finding[] {
+  const byDefault = defaultFinding(entry, observed);
   const ignored = hadNoEffect(observed);
-  if (entry.ignored === "stated")
-    return ignored ? null : effectiveFinding(entry, observed);
-  return ignored ? unsaidFinding(entry, observed) : null;
+  const stated = entry.ignored === "stated";
+  // An entry that is right about this needs no default beside it.
+  if (ignored && stated) return [];
+  const byEffect = ignored
+    ? unsaidFinding(entry, observed)
+    : stated
+      ? effectiveFinding(entry, observed)
+      : null;
+  return [byDefault, byEffect].filter((finding) => finding !== null);
 }
 
-/** One piece of evidence, as its file holds it. */
+/** One piece of evidence, as its file holds it. A file that cannot be read is no fault of the case, so that ends the check. */
 function evidence<T>(
   request: Fields,
   name: string,
@@ -383,11 +456,12 @@ function evidence<T>(
 ): T[] {
   const paths = fields(request.evidence, "the request's evidence");
   const path = text(paths[name], `the path of ${name}`);
+  const written = readFileSync(path, "utf8");
   let facts: unknown;
   try {
-    facts = JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return incomplete(`${name} is no JSON file`);
+    facts = JSON.parse(written);
+  } catch (error) {
+    return incomplete(`${name} is no JSON file`, error);
   }
   return list(fields(facts, name).settings, `${name}.settings`, read);
 }
@@ -403,9 +477,12 @@ function examine(request: Fields): object[] {
     const observed = observations[at];
     if (observed?.setting !== entry.setting)
       return incomplete(`${entry.setting} was not observed`);
-    return [defaultFinding(entry, observed), effectFinding(entry, observed)]
-      .filter((finding) => finding !== null)
-      .map((finding) => ({ scope: entry.setting, ...finding }));
+    return findingsOn(entry, observed).map((finding) => ({
+      scope: entry.setting,
+      ...finding,
+      claim: within(finding.claim, MOST_CLAIM),
+      recommendation: within(finding.recommendation, MOST_CLAIM),
+    }));
   });
   return found.map((finding, at) => ({
     id: `D${at + 1}`,

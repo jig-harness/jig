@@ -7,10 +7,20 @@
  * holds in each run and, where the host has one, which adapter shows what a
  * consumer does with the result. It prints one answer and judges nothing. A
  * setting that cannot be observed has a problem in words instead of runs, so
- * one broken module takes nothing from the others. Whatever it prints went
- * through historical code, so the host reads the answer as untrusted data.
+ * one broken module takes nothing from the others.
+ *
+ * Every run is a process of its own with an empty directory of its own, so
+ * nothing the past code remembers, patches or writes reaches another run. The
+ * process that asks for them loads none of that code and writes the answer.
+ * It takes a run's result only from a line with the mark it gave that run, so
+ * a module that prints, or ends the process before it was asked, gives none.
+ *
+ * Past code still shares a process with the few lines that report on it. Code
+ * written to deceive can lie about its own result, and nothing here rules
+ * that out. This observes code that was written to work. The host also reads
+ * the whole answer as untrusted data.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 /** One setting, as the program is asked about it. */
@@ -48,6 +58,14 @@ export interface ProbeAnswer {
   settings: ProbeResult[];
 }
 
+/** What the process of one run is asked. */
+interface RunRequest extends Pick<ProbedSetting, "read" | "consumer"> {
+  mark: string;
+  section: Record<string, unknown> | null;
+}
+
+type RunResult = { run: ProbeRun } | { problem: string };
+
 type Callable = (...given: unknown[]) => unknown;
 /** Calls `consumer` with the settings a reader passed on, and says what it did. `directory` is empty and the run's own. */
 type Observe = (
@@ -59,6 +77,13 @@ type Observe = (
 const STAGED = join(import.meta.dir, "..");
 const SCRATCH = "/scratch";
 const MOST_WORDS = 160;
+/** How deep a value that is passed on may nest. */
+const MOST_LEVELS = 50;
+/** The argument of a process that makes one run. */
+const ONE_RUN = "--one-run";
+
+// Taken before any past code is loaded, which may replace them.
+const { parse, stringify } = JSON;
 
 const textOf = (said: unknown): string =>
   said instanceof Error ? said.message : String(said ?? "");
@@ -96,9 +121,55 @@ async function exported(path: string, name: string): Promise<Callable> {
   return found as Callable;
 }
 
-/** A value as JSON holds it. */
-const plain = (value: unknown): unknown =>
-  JSON.parse(JSON.stringify(value) ?? "null");
+/** Whether `value` is an object with nothing but fields, as JSON has them. */
+function isPlain(value: object): value is Record<string, unknown> {
+  const of: unknown = Object.getPrototypeOf(value);
+  return (
+    (of === Object.prototype || of === null) &&
+    Object.getOwnPropertySymbols(value).length === 0
+  );
+}
+
+/** The end for a value JSON would drop, or write as another one. */
+function unfaithful(reader: string, path: readonly string[]): never {
+  const place = path.length === 0 ? "" : `at ${path.join(".").slice(0, 60)} `;
+  throw new Problem(
+    `${reader} passes on a value ${place}that JSON cannot hold`,
+  );
+}
+
+const isScalar = (value: unknown): boolean =>
+  value === null ||
+  typeof value === "string" ||
+  typeof value === "boolean" ||
+  (typeof value === "number" && Number.isFinite(value));
+
+/**
+ * `value` as JSON holds it, or a problem for one it cannot: a set, a date, a
+ * function and the like would come out empty or as something else, and two of
+ * them would look alike. A field that is undefined counts as one that is not
+ * there, which is how a reader leaves one out.
+ */
+function plain(
+  value: unknown,
+  reader: string,
+  path: readonly string[] = [],
+): unknown {
+  if (isScalar(value)) return value;
+  const deep = path.length >= MOST_LEVELS;
+  if (typeof value !== "object" || value === null || deep)
+    return unfaithful(reader, path);
+  const at = (key: string, item: unknown) =>
+    plain(item, reader, [...path, key]);
+  if (Array.isArray(value))
+    return Array.from(value, (item, i) => at(String(i), item));
+  if (!isPlain(value)) return unfaithful(reader, path);
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .map(([key, item]) => [key, at(key, item)]),
+  );
+}
 
 /** The envelope a reader may put its settings or its refusal in. */
 interface Envelope {
@@ -115,65 +186,120 @@ function answered(answer: unknown): { refusal: string } | { passed: unknown } {
 }
 
 /** What the consumer does with settings, in a few words; `null` when there is none to ask. */
-type Behave = (settings: unknown) => Promise<string | null>;
-
-const notAsked: Behave = () => Promise.resolve(null);
-
-let directories = 0;
-function newDirectory(): string {
-  directories += 1;
-  const path = join(SCRATCH, `run-${directories}`);
-  mkdirSync(path);
-  return path;
-}
-
-async function askedOf({
-  file,
-  name,
-  adapter,
-}: NonNullable<ProbedSetting["consumer"]>): Promise<Behave> {
+async function behaviorOf(
+  consumer: ProbedSetting["consumer"],
+  settings: unknown,
+): Promise<string | null> {
+  if (consumer === null) return null;
+  const { file, name, adapter } = consumer;
   const used = await exported(join("repo", file), name);
   const observe = (await exported(adapter, "observe")) as Observe;
-  return async (settings) =>
-    words(
-      await during(`${name} threw`, () =>
-        observe(used, settings, newDirectory()),
-      ),
-    );
+  const directory = join(process.cwd(), "consumer");
+  mkdirSync(directory);
+  return words(
+    await during(`${name} threw`, () => observe(used, settings, directory)),
+  );
 }
 
 /** One run: the section as it is read, and what comes of it. */
-async function runOf(read: () => unknown, behave: Behave): Promise<ProbeRun> {
-  const answer = answered(await read());
+async function runOf({
+  read,
+  consumer,
+  section,
+}: RunRequest): Promise<ProbeRun> {
+  const { file, name } = read;
+  const reader = await exported(join("repo", file), name);
+  const answer = answered(
+    await during(`${name} threw`, () => reader(section ?? undefined)),
+  );
   if ("refusal" in answer)
     return { accepted: false, ...answer, effective: null, behavior: null };
   const { passed } = answer;
   return {
     accepted: true,
     refusal: null,
-    effective: plain(passed),
-    behavior: await behave(passed),
+    effective: plain(passed ?? null, name),
+    behavior: await behaviorOf(consumer, passed),
   };
 }
 
-async function runsOf(setting: ProbedSetting): Promise<ProbeRun[]> {
-  const { file, name } = setting.read;
-  const reader = await exported(join("repo", file), name);
-  const { consumer } = setting;
-  const behave = consumer === null ? notAsked : await askedOf(consumer);
-  const runs: ProbeRun[] = [];
-  for (const section of setting.sections) {
-    const read = () =>
-      during(`${name} threw`, () => reader(section ?? undefined));
-    runs.push(await runOf(read, behave));
+/** The process of one run. It is ended once its answer is read, whatever the past code left open. */
+async function oneRun(): Promise<void> {
+  const request: RunRequest = parse(await Bun.stdin.text());
+  let result: RunResult;
+  try {
+    result = { run: await runOf(request) };
+  } catch (error) {
+    result = { problem: words(error) };
   }
-  return runs;
+  await Bun.write(Bun.stdout, `\n${request.mark}${stringify(result)}\n`);
 }
 
+/** The text after `mark` on the first line that has it, as soon as that line is whole; `null` when the output ends without one. */
+async function marked(
+  output: ReadableStream<Uint8Array>,
+  mark: string,
+): Promise<string | null> {
+  const decoder = new TextDecoder();
+  let printed = "";
+  for await (const bytes of output) {
+    printed += decoder.decode(bytes, { stream: true });
+    const at = printed.indexOf(`\n${mark}`) + 1;
+    const end = at === 0 ? -1 : printed.indexOf("\n", at);
+    if (end >= 0) return printed.slice(at + mark.length, end);
+  }
+  return null;
+}
+
+let runs = 0;
+
+/** Make one run in a process and a directory of its own. */
+async function run(
+  { read, consumer }: ProbedSetting,
+  section: RunRequest["section"],
+): Promise<ProbeRun> {
+  runs += 1;
+  const directory = join(SCRATCH, `run-${runs}`);
+  mkdirSync(directory);
+  const mark = `${crypto.randomUUID()} `;
+  const request: RunRequest = { mark, read, consumer, section };
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "--no-install",
+      import.meta.path,
+      ONE_RUN,
+    ],
+    {
+      cwd: directory,
+      env: { ...process.env, HOME: directory, TMPDIR: directory },
+      stdin: Buffer.from(stringify(request)),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const said = new Response(child.stderr).text();
+  const answer = await marked(child.stdout, mark);
+  if (answer !== null) child.kill("SIGKILL");
+  const status = await child.exited;
+  rmSync(directory, { recursive: true, force: true });
+  if (answer === null)
+    throw new Problem(
+      `a run ended without an answer (status ${status}): ${words(await said)}`,
+    );
+  const result: RunResult = parse(answer);
+  if ("problem" in result) throw new Problem(result.problem);
+  return result.run;
+}
+
+/** Every run of a setting, one after another: they share one processor, so more at once gain nothing. */
 async function resultOf(setting: ProbedSetting): Promise<ProbeResult> {
-  const { name } = setting;
+  const { name, sections } = setting;
   try {
-    return { name, runs: await runsOf(setting) };
+    const made: ProbeRun[] = [];
+    for (const section of sections) made.push(await run(setting, section));
+    return { name, runs: made };
   } catch (error) {
     return { name, problem: words(error) };
   }
@@ -184,13 +310,14 @@ const isRequest = (value: unknown): value is ProbeRequest =>
   typeof value === "object" && value !== null && "settings" in value;
 
 async function main(): Promise<void> {
-  const request: unknown = JSON.parse(await Bun.stdin.text());
+  const request: unknown = parse(await Bun.stdin.text());
   if (!isRequest(request)) throw new Problem("the request names no setting");
   const settings: ProbeResult[] = [];
   for (const setting of request.settings)
     settings.push(await resultOf(setting));
   const answer: ProbeAnswer = { version: 1, settings };
-  await Bun.write(Bun.stdout, JSON.stringify(answer));
+  await Bun.write(Bun.stdout, stringify(answer));
 }
 
-if (import.meta.main) await main();
+if (import.meta.main)
+  await (process.argv.includes(ONE_RUN) ? oneRun() : main());

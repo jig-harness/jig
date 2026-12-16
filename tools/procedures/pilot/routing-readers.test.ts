@@ -3,6 +3,7 @@
  * paths, what its tests would be, and every reason the whole suite is owed.
  */
 import { describe, expect, it } from "bun:test";
+import { ok } from "../../../plugin/shared/outcome.ts";
 import { gitIn, type ScratchRepo, scratchRepo } from "../test-repo.ts";
 import {
   testOwnershipReader,
@@ -12,6 +13,7 @@ import { ALIKE, RULE_FILES, sameRules } from "./routing-rules.ts";
 import {
   CATALOG,
   CATALOG_TEXT,
+  caseInput,
   factsOf,
   readChange,
   routedChange,
@@ -287,10 +289,50 @@ describe("a selection that cannot be reconstructed", () => {
     const [first] = await gaps(wrong);
     expect(first).toEqual([
       "unavailable",
-      "the change-area catalog at the head is not valid under the installed rules",
+      expect.stringMatching(
+        /^the change-area catalog at the head is not valid under the installed rules: orders: \S.* and \d+ more$/,
+      ),
     ]);
     const broken = routedChange({ [CATALOG]: "areas: {a: 1, a: 2}\n" });
-    expect((await gaps(broken))[0]?.[0]).toBe("unavailable");
+    expect((await gaps(broken))[0]).toEqual([
+      "unavailable",
+      expect.stringMatching(
+        /^the change-area catalog at the head is not YAML: \S[^\n]+$/,
+      ),
+    ]);
+  });
+
+  it("is unavailable with a catalog whose areas name a profile it does not define", async () => {
+    const undefinedProfiles = routedChange({
+      [CATALOG]: CATALOG_TEXT.replace(/^profiles:[\s\S]*?(?=areas:)/, ""),
+    });
+    const gap =
+      "the change-area catalog at the head names validation profiles and defines none";
+    expect(await gaps(undefinedProfiles)).toEqual([
+      ["unavailable", gap],
+      ["unavailable", gap],
+    ]);
+  });
+
+  it("passes on what the routing code throws, which is no property of the change", async () => {
+    const change = routedChange({ "services/orders/main.ts": EDIT });
+    const broken = new TypeError("a bug in the routing code");
+    const path = {
+      toString: () => "x",
+      replaceAll: () => {
+        throw broken;
+      },
+    } as unknown as string;
+    const reading = withHistory(change, (history) =>
+      validationPlanReader.read(
+        {
+          ...history,
+          listFiles: async () => ok([{ path, kind: "file" as const }]),
+        } as typeof history,
+        caseInput(change),
+      ),
+    );
+    expect(await reading.catch((error: unknown) => error)).toBe(broken);
   });
 
   it("is unavailable where a rule file is missing or is another one", async () => {

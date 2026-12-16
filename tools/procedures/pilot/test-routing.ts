@@ -79,6 +79,7 @@ jobs:
       areas: \${{ steps.resolve.outputs.areas }}
       matrix: \${{ steps.resolve.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v7
       - id: resolve
         run: |
           if [ "$EVENT" = pull_request ]; then
@@ -93,6 +94,7 @@ jobs:
     strategy:
       matrix: \${{ fromJSON(needs.areas.outputs.matrix) }}
     steps:
+      - uses: actions/checkout@v7
       - name: Run gate set
         env:
           JIG_GATES_PART: \${{ matrix.part }}
@@ -108,6 +110,7 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
+      - uses: actions/checkout@v7
       - run: bun run test --shard=\${{ matrix.shard }}/2 ./browser/
   gates:
     needs: [areas, gate-set, browser-suite]

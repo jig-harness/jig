@@ -17,7 +17,7 @@ import {
   textAt,
 } from "./settings-map.ts";
 
-/** The most characters of one entry. The longest one here has about 2,400. */
+/** The most characters of one entry: room for a long one to grow, while the entries of every mapped setting still fit in one request. */
 const MOST_TEXT = 4_000;
 
 const unavailable = (gap: string): ReaderResult => ({

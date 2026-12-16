@@ -9,10 +9,19 @@
  * (settings-probe.ts). Settings that need the same modules share one run, and
  * one whose code cannot run takes nothing from the rest: the facts then hold
  * the others, and the gap names it and says why.
+ *
+ * What was observed is what that code reported of itself. Code written to
+ * deceive can report anything, and no confinement shows that it did.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { attempt, Defect } from "../../../plugin/shared/outcome.ts";
+import {
+  attempt,
+  Defect,
+  JigError,
+  ok,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
 import { canonicalJson, sha256 } from "../canonical.ts";
 import type { CheckRunner, RunnerCode, StagedFile } from "../contract.ts";
 import type { History } from "../history.ts";
@@ -30,13 +39,15 @@ import {
   type Observed,
   readAnswer,
   runsFor,
+  sectionsOf,
+  withWritten,
   type Work,
 } from "./settings-observed.ts";
 import type { ProbedSetting, ProbeRequest } from "./settings-probe.ts";
 
 const PROBE = join(import.meta.dir, "settings-probe.ts");
-/** How long one run may take; the largest takes about a second. */
-const RUN_MS = 60_000;
+/** How long the probe may take for one group of settings. It loads the past code anew for every value, on one processor, beside whatever else the host does. */
+const PROBE_MS = 60_000;
 
 /**
  * The failures that say nothing of the case: this host could not confine the
@@ -74,20 +85,26 @@ function adaptersOf(works: readonly Work[]): Map<string, string> {
 
 /** What the probe is asked about one setting. */
 function asProbed(
-  { setting, asked }: Work,
+  work: Work,
   adapters: ReadonlyMap<string, string>,
 ): ProbedSetting {
-  const { name, read, consumer } = setting;
+  const { name, read, consumer } = work.setting;
   return {
     name,
     read,
-    sections: asked.map(({ section }) => section),
+    sections: sectionsOf(work),
     consumer:
       consumer === null
         ? null
         : { ...consumer, adapter: adapters.get(consumer.adapter) ?? "" },
   };
 }
+
+/** The raw standard error the runner hands over as the cause of a failed run; empty when there is none. */
+const diagnosticsIn = (cause: unknown): string =>
+  cause instanceof JigError && cause.code === "check-diagnostics"
+    ? cause.message
+    : "";
 
 /** Run the code of `works`, which all need `modules`. */
 async function observe(
@@ -107,13 +124,16 @@ async function observe(
     ],
     inputs: [],
     request: canonicalJson(request),
-    timeoutMs: RUN_MS,
+    timeoutMs: PROBE_MS,
   });
-  if (ran.ok) return readAnswer(ran.value.stdout, works);
-  const { code, reason } = ran.failure;
+  if (ran.ok) return readAnswer(ran.value, works);
+  const { code, reason, cause } = ran.failure;
   if (HOST_FAILURES.has(code))
-    throw new Defect(`no setting could be observed: ${reason}`);
-  return works.map(() => ({ problem: reason }));
+    throw new Defect(`no setting could be observed: ${reason}`, {
+      cause: ran.failure,
+    });
+  const problem = withWritten(reason, diagnosticsIn(cause));
+  return works.map(() => ({ problem }));
 }
 
 /** The modules a setting's functions are in. */
@@ -144,15 +164,16 @@ async function observeAll(
 async function workFor(
   history: History,
   settings: readonly MappedSetting[],
-): Promise<Work[]> {
+): Promise<Outcome<Work[], "unreadable">> {
   const works: Work[] = [];
   for (const setting of settings) {
     const { file, entry } = setting.reference;
     const text = await textAt(history, "head", file);
-    const stated = readEntry((text.ok ? text.value : null) ?? "", entry);
+    if (!text.ok) return text;
+    const stated = readEntry(text.value ?? "", entry);
     works.push(runsFor(setting, stated.default));
   }
-  return works;
+  return ok(works);
 }
 
 /** Each problem once, after the settings that have it. */
@@ -194,7 +215,9 @@ export function settingBehaviorReader(
       if (covered.value.length === 0)
         return { coverage: "unavailable", gap: NOT_COVERED };
       const works = await workFor(history, covered.value);
-      return resultOf(await observeAll(runner, history, works));
+      return works.ok
+        ? resultOf(await observeAll(runner, history, works.value))
+        : { coverage: "unavailable", gap: works.failure.reason };
     },
   };
 }

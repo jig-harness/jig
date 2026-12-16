@@ -50,11 +50,13 @@ interface Answer {
   findings: Finding[];
 }
 
-/** Run the program on a case that holds `facts`. */
-async function answerTo(
+const EVERYWHERE = { source: "changes", paths: ["**"] };
+
+/** Run the program on a case that holds `facts`: its answer, and what it says beside it. */
+async function runOn(
   facts: Facts,
-  selection: unknown = { source: "changes", paths: ["**"] },
-): Promise<Answer> {
+  selection: unknown = EVERYWHERE,
+): Promise<{ answer: Answer; said: string }> {
   const dir = scratch("ci-check");
   const evidence: Record<string, string> = {};
   for (const [name, value] of Object.entries(facts)) {
@@ -83,8 +85,11 @@ async function answerTo(
   expectSpawnExit({ stdout, stderr, exitCode: await child.exited }, 0);
   const { version, case: name, ...answer } = JSON.parse(stdout);
   expect({ version, name }).toEqual({ version: 1, name: "T" });
-  return answer;
+  return { answer, said: stderr.trim() };
 }
+
+const answerTo = async (...of: Parameters<typeof runOn>): Promise<Answer> =>
+  (await runOn(...of)).answer;
 
 /** The findings about a change. */
 async function findings(
@@ -329,35 +334,87 @@ describe("a selected suite", () => {
     expect(filtered[0]?.claim).toContain("path filter");
   });
 
-  it("is no finding where the workflow cannot be understood", async () => {
-    expect(
-      await under((text) =>
-        text.replace(
-          `contains(needs.areas.outputs.areas, '"browser"')`,
-          "vars.ON",
-        ),
+  it("is no finding where the workflow cannot be understood, and is named as not known", async () => {
+    const facts = await evidenceOf(
+      routedChange(
+        { "release/version.json": "{ }\n" },
+        {
+          [WORKFLOW]: WORKFLOW_TEXT.replace(
+            `contains(needs.areas.outputs.areas, '"browser"')`,
+            "vars.ON",
+          ),
+        },
       ),
-    ).toEqual([]);
+    );
+    expect(await runOn(facts)).toEqual({
+      answer: { status: "complete", findings: [] },
+      said: "the evidence does not settle whether these suites ran or would run: browser",
+    });
   });
 
-  it("is found in an archived run that skipped it, unless the run was held or a mirror", async () => {
+  /** The evidence of a change owed everything, with an archived run whose jobs ended as `results` says. */
+  async function recordedCase() {
     const facts = await evidenceOf(
       routedChange({ "release/version.json": "{ }\n" }),
     );
-    const recorded = (over: Facts, results: Facts) => ({
+    const scope = facts.workflow_scope as Facts & { suites: Facts[] };
+    return (
+      over: Facts,
+      browser: Facts,
+      { areas = { success: 1 }, again }: { areas?: Facts; again?: Facts } = {},
+    ) => ({
       ...facts,
       workflow_scope: {
-        ...(facts.workflow_scope as Facts),
+        ...scope,
+        suites: scope.suites.map((suite) =>
+          suite.suite === "browser" && again !== undefined
+            ? { ...suite, also: ["again"] }
+            : suite,
+        ),
         execution: {
           state: "recorded",
           held: false,
           mirrored: false,
-          unknown: ["savings"],
-          jobs: [{ job: "browser-suite", results, seconds: 0 }],
+          unknown: ["deliberately-full", "savings"],
+          jobs: [
+            { job: "areas", needs: [], results: areas, seconds: 0 },
+            { job: "between", needs: ["areas"], results: { skipped: 1 } },
+            { job: "browser-suite", needs: ["between"], results: browser },
+            ...(again === undefined
+              ? []
+              : [{ job: "again", needs: ["areas"], results: again }]),
+          ],
           ...over,
         },
       },
     });
+  }
+
+  it("is no finding where a job before it failed or was cancelled, which is why it was skipped", async () => {
+    const recorded = await recordedCase();
+    for (const areas of [{ failure: 1 }, { cancelled: 1 }, { timed_out: 1 }])
+      expect(await runOn(recorded({}, { skipped: 1 }, { areas }))).toEqual({
+        answer: { status: "complete", findings: [] },
+        said: "the evidence does not settle whether these suites ran or would run: browser",
+      });
+  });
+
+  it("is found only where every job that runs it was skipped", async () => {
+    const recorded = await recordedCase();
+    const ran = { again: { success: 1 } };
+    expect(await runOn(recorded({}, { skipped: 1 }, ran))).toEqual({
+      answer: { status: "complete", findings: [] },
+      said: "",
+    });
+    const { findings: both } = await answerTo(
+      recorded({}, { skipped: 1 }, { again: { skipped: 1 } }),
+    );
+    expect(both).toHaveLength(1);
+    expect(both[0]?.claim).toContain("browser-suite, again");
+  });
+
+  it("is found in an archived run that skipped it, unless the run was held or a mirror", async () => {
+    const recorded = await recordedCase();
     const skipped = await answerTo(recorded({}, { skipped: 1 }));
     expect(skipped.findings).toHaveLength(1);
     expect(skipped.findings[0]).toMatchObject({ scope: "browser" });
@@ -381,7 +438,7 @@ describe("evidence of another form", () => {
     const scope = facts.workflow_scope as Facts;
     const { test_ownership: _, ...without } = facts;
     const odd: Facts[] = [
-      without,
+      { ...facts, workflow_scope: {} },
       { ...facts, changed_paths: [] },
       { ...facts, changed_paths: { changes: [{ path: 3 }] } },
       { ...facts, test_ownership: { paths: 1, groups: [{ owner: "who" }] } },
@@ -404,6 +461,17 @@ describe("evidence of another form", () => {
         status: "incomplete",
         findings: [],
       });
+    const named: [string, Facts][] = [
+      ["changed_paths", { changed_paths: [], workflow_scope: 3 }],
+      ["test_ownership", { test_ownership: { groups: 1 } }],
+      ["validation_plan", { validation_plan: { ...plan, causes: [] } }],
+      ["workflow_scope", { workflow_scope: { ...scope, suites: null } }],
+    ];
+    for (const [file, wrong] of named)
+      expect((await runOn({ ...facts, ...wrong })).said).toBe(
+        `the evidence ${file} has a form this check does not know`,
+      );
+    expect((await runOn(without)).said).toContain("test_ownership");
   });
 
   it("is not what an unusual name makes of it", async () => {

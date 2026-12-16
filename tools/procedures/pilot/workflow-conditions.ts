@@ -8,8 +8,8 @@
 
 /** One thing that has to hold. A condition is all of its parts together. */
 export type Condition =
-  /** The change affects this area. */
-  | { kind: "area"; area: string }
+  /** The change affects this area, by the word of the job `from`. */
+  | { kind: "area"; area: string; from: string }
   /** The run was started by this event. */
   | { kind: "event"; event: string }
   /** The job's matrix leg has this value under this key. */
@@ -91,8 +91,8 @@ const LABEL = String.raw`github\.event\.label\.name`;
 /** The understood forms, each with what it says. */
 const FORMS: [RegExp, (value: string, more: string) => Condition][] = [
   [
-    /^contains\(\s*needs\.[\w-]+\.outputs\.areas\s*,\s*'"([^'"]+)"'\s*\)$/,
-    (area) => ({ kind: "area", area }),
+    /^contains\(\s*needs\.([\w-]+)\.outputs\.areas\s*,\s*'"([^'"]+)"'\s*\)$/,
+    (from, area) => ({ kind: "area", area, from }),
   ],
   [
     /^github\.event_name\s*==\s*'([^']+)'$/,
@@ -116,33 +116,43 @@ const FORMS: [RegExp, (value: string, more: string) => Condition][] = [
 ];
 
 /** The parts that hold in every ordinary run, and whether each asks about the run's state. */
-const ALWAYS: Record<string, boolean | undefined> = {
-  "": false,
-  true: false,
-  "success()": false,
-  "always()": true,
-  "!cancelled()": true,
-};
+const ALWAYS = new Map([
+  ["", false],
+  ["true", false],
+  ["success()", false],
+  ["always()", true],
+  ["!cancelled()", true],
+]);
 
-function readPart(text: string): Condition {
+/** Whether a condition of a known form means here what the form says. */
+export type Trust = (condition: Condition) => boolean;
+
+function readPart(text: string, isTrusted: Trust): Condition {
   for (const [form, read] of FORMS) {
     const found = form.exec(text);
-    if (found !== null) return read(found[1] ?? "", found[2] ?? "");
+    if (found === null) continue;
+    const condition = read(found[1] ?? "", found[2] ?? "");
+    if (isTrusted(condition)) return condition;
   }
   return { kind: "unknown", text };
 }
 
-/** What the `if` of a job or step says. GitHub takes it with or without the `${{ }}` around all of it. */
-export function readConditions(value: unknown): Conditions {
+/** What the `if` of a job or step says. GitHub takes it with or without the `${{ }}` around all of it. A condition that is not trusted is kept as text. */
+export function readConditions(
+  value: unknown,
+  isTrusted: Trust = () => true,
+): Conditions {
   const text = value === undefined ? "" : String(value).trim();
   const inner = /^\$\{\{([\s\S]*)\}\}$/.exec(text)?.[1]?.trim() ?? text;
   // Two expressions in one text are joined as text, which no form here is.
   const parts = inner.includes("${{") ? [text] : conjuncts(inner);
   return {
-    all: parts.filter((part) => ALWAYS[part] === undefined).map(readPart),
+    all: parts
+      .filter((part) => !ALWAYS.has(part))
+      .map((part) => readPart(part, isTrusted)),
     outlasts: parts.some(
       (part) =>
-        ALWAYS[part] === true ||
+        ALWAYS.get(part) === true ||
         /\b(?:failure|cancelled|always)\(\)/.test(part),
     ),
   };

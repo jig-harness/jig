@@ -19,15 +19,26 @@ const EXPECTED: ExpectedRun = {
   tree: TREE,
   workflow: WORKFLOW,
   jobs: new Map([
-    ["gate-set", ["gates (", ", ", ")"]],
-    ["browser-suite", ["browser suite"]],
-    ["gates", ["gates"]],
+    [
+      "gate-set",
+      {
+        parts: ["gates (linux, ", ")"],
+        needs: [],
+        legs: ["gates (linux, checks)", "gates (linux, tests 1/1)"],
+      },
+    ],
+    ["browser-suite", { parts: ["browser suite"], needs: [], legs: "one" }],
+    [
+      "gates",
+      { parts: ["gates"], needs: ["gate-set", "browser-suite"], legs: "one" },
+    ],
   ]),
   hold: "ci:hold",
 };
 
 /** A whole record of the change's run, each part as a test may replace it. */
 const run = () => ({
+  run: { id: 7, attempt: 2 },
   event: {
     name: "pull_request",
     label: null as string | null,
@@ -46,7 +57,13 @@ const run = () => ({
     { name: "gates (linux, tests 1/1)", conclusion: "success", seconds: 50 },
     { name: "browser suite", conclusion: "skipped", seconds: 0 },
     { name: "gates", conclusion: "success", seconds: 5 },
-  ] as Record<string, unknown>[],
+  ].map(
+    (job): Record<string, unknown> => ({
+      ...job,
+      run_id: 7,
+      run_attempt: 2,
+    }),
+  ),
 });
 type Run = ReturnType<typeof run>;
 
@@ -64,9 +81,24 @@ describe("recordedRun", () => {
       held: false,
       mirrored: false,
       jobs: [
-        { job: "gate-set", results: { success: 2 }, seconds: 150 },
-        { job: "browser-suite", results: { skipped: 1 }, seconds: 0 },
-        { job: "gates", results: { success: 1 }, seconds: 5 },
+        {
+          job: "gate-set",
+          needs: [],
+          results: { success: 2 },
+          seconds: 150,
+        },
+        {
+          job: "browser-suite",
+          needs: [],
+          results: { skipped: 1 },
+          seconds: 0,
+        },
+        {
+          job: "gates",
+          needs: ["gate-set", "browser-suite"],
+          results: { success: 1 },
+          seconds: 5,
+        },
       ],
     });
   });
@@ -90,6 +122,7 @@ describe("recordedRun", () => {
     ] as const;
   const other = sha("9");
   const wrong: (readonly [string, (record: Run) => unknown, string])[] = [
+    without("run"),
     without("event"),
     without("pull_request"),
     without("merge"),
@@ -165,6 +198,47 @@ describe("recordedRun", () => {
       ({ jobs }) => jobs.push({ name: "deploy", conclusion: "success" }),
       "mismatch:jobs",
     ],
+    [
+      "without the number of its attempt",
+      (record) => Reflect.deleteProperty(record.run, "attempt"),
+      "missing:run.attempt",
+    ],
+    [
+      "with a job of another attempt",
+      ({ jobs }) => Object.assign(jobs[3] ?? {}, { run_attempt: 1 }),
+      "mismatch:jobs.run_attempt",
+    ],
+    [
+      "with a job of another run",
+      ({ jobs }) => Object.assign(jobs[3] ?? {}, { run_id: 8 }),
+      "mismatch:jobs.run_id",
+    ],
+    [
+      "with jobs that do not say their attempt",
+      ({ jobs }) =>
+        jobs.map((job) => Reflect.deleteProperty(job, "run_attempt")),
+      "mismatch:jobs.run_attempt",
+    ],
+    [
+      "with both attempts at one job",
+      ({ jobs }) => jobs.push({ ...jobs[3], conclusion: "failure" }),
+      "several:jobs.gates",
+    ],
+    [
+      "with one leg twice",
+      ({ jobs }) => jobs.push({ ...jobs[0] }),
+      "several:jobs.gate-set",
+    ],
+    [
+      "without one leg",
+      ({ jobs }) => jobs.splice(1, 1),
+      "missing:jobs.gate-set.legs",
+    ],
+    [
+      "with a leg the job does not have",
+      ({ jobs }) => Object.assign(jobs[1] ?? {}, { name: "gates (linux, 9)" }),
+      "mismatch:jobs.gate-set.legs",
+    ],
     ["with no job", ({ jobs }) => jobs.splice(0), "missing:jobs"],
   ];
   for (const [what, change, because] of wrong)
@@ -173,6 +247,26 @@ describe("recordedRun", () => {
       expect(got).toMatchObject({ state: "unknown" });
       expect("because" in got ? got.because : []).toContain(because);
     });
+
+  it("leaves the execution unknown where the legs of a job are not known, unless it was skipped as a whole", () => {
+    const { jobs } = EXPECTED;
+    const gateSet = { parts: ["gates (linux, ", ")"], needs: [], legs: null };
+    const expected = {
+      ...EXPECTED,
+      jobs: new Map([...jobs, ["gate-set", gateSet] as const]),
+    };
+    const record = run();
+    const archive = { version: 1, runs: [record] };
+    expect(recordedRun(archive, expected)).toEqual({
+      state: "unknown",
+      because: ["unreadable:jobs.gate-set.legs"],
+    });
+    record.jobs.splice(0, 1);
+    Object.assign(record.jobs[0] ?? {}, { conclusion: "skipped" });
+    expect(recordedRun(archive, expected)).toMatchObject({
+      state: "recorded",
+    });
+  });
 
   it("claims none of two runs of one change, nor one of another change", () => {
     const twice = { version: 1, runs: [run(), run()] };
