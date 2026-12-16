@@ -475,6 +475,41 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.431.0] - 2026-12-16
+
+Implement the Relay dispatch dashboard shell, upper-right System/Light/Dark theme selector, phone bottom navigation, client-side host display filter, and real forge/tracker link resolution.
+
+Workers can run under a soft turn budget that asks a slower worker to wrap up and report its findings before a harness turn cap ends the session.
+
+### Added
+
+- Added the Relay top bar, navigation chrome (Work, Merge, Inbox, Health), Jig symbol-and-wordmark vector logo with theme-specific ink and accent, and responsive layout across desktop (1440px, 1920px) and phone (320px, 390px) viewports with a fixed touch-friendly bottom navigation bar on phone widths while keeping History, Help, local-view, and Send settings reachable. **Consumer action:** none.
+- Added the upper-right System/Light/Dark theme selector that reactively tracks `prefers-color-scheme` changes in System mode, persists explicit choices in browser storage with graceful in-memory fallback when storage is unavailable, and honors `?theme=light|dark|system` visit overrides without overwriting storage or breaking query/hash routing. **Consumer action:** none.
+- Added the client-side host display filter (`All dispatches` or individual enrolled hosts with stale markers) that narrows displayed view data across views without triggering extra server requests or breaking standalone single-host dashboards. **Consumer action:** none.
+- Wired the shared Relay work model and `WorkRecordLink` component to real forge and tracker link resolvers (`dashboard/src/links.ts`), harvesting nested linked-item and dependency-hold bases and rendering clean plain identifiers whenever a safe URL is unavailable. **Consumer action:** none.
+- `jig worker run --max-turns <n>` and `workers.default_max_turns` / `workers.roles.<role>.max_turns` in `dispatch.yaml` and `dispatch.local.yaml` set a per-brief soft turn budget, overriding in the order flag, role, default. Claude Code receives the budget as `--max-turns`; the worker prompt states it after the brief asking the worker to wrap up and send its structured findings. Brief manifests and telemetry records carry `max_turns` and `hit_turn_cap`; a brief stopped by its turn cap is recorded as `status: timeout` with any answer text that reached the worker runner kept in `outbox/<id>.md` and its cited paths extracted from that answer. **Consumer action:** none.
+
+### Changed
+
+- A Claude brief that exits without a terminal result is recorded as `failed`, not `ok`.
+
+### Fixed
+
+- Provider forwarder retries a pre-header socket reset (`ECONNRESET`) on a
+  `GET`, `HEAD` or `OPTIONS` request a bounded number of times on a fresh
+  connection. It never replays another method, since the provider may have
+  acted on it. It terminates a mid-stream reset cleanly downstream with a
+  structured host/code warning. A reset it does not retry, or has exhausted,
+  answers `502 jig_upstream_error` carrying `transport: ECONNRESET`, which is
+  the forwarder response `drive-pr` restarts on.
+  **Consumer action:** none.
+- `drive-pr` restarts a review or CI-repair pass that failed on a confirmed
+  transient provider transport reset within `drive.pass_transport_retries`
+  (default 2), without charging `drive.ci_repair_rounds` or parking the
+  provider account, and a dispatcher no longer marks an isolated
+  transport-reset re-arm as `needs-person` while that budget is unspent.
+  **Consumer action:** none.
+
 ## [0.430.1] - 2026-12-16
 
 ### Fixed
@@ -15540,7 +15575,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.430.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.431.0...HEAD
+[0.431.0]: https://github.com/jig-harness/jig/compare/v0.430.1...v0.431.0
 [0.430.1]: https://github.com/jig-harness/jig/compare/v0.430.0...v0.430.1
 [0.430.0]: https://github.com/jig-harness/jig/compare/v0.429.3...v0.430.0
 [0.429.3]: https://github.com/jig-harness/jig/compare/v0.429.2...v0.429.3
