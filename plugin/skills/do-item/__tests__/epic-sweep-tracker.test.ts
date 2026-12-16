@@ -387,6 +387,25 @@ describe("sweep tracker integration", () => {
     ...(close === undefined ? {} : { close }),
   });
 
+  const accepted = fact("Approved\n<!-- epic-acceptance-verdict: ACCEPT -->");
+
+  test("a waiver never closes an epic a review accepted", async () => {
+    const { tracker, epic, notes, actions } = fixture();
+    notes.set("#1", [accepted]);
+    await expect(prepareSweepTracker(tracker, sweep(epic))).rejects.toThrow(
+      "--close-accepted",
+    );
+    expect(actions).toEqual([]);
+  });
+
+  test("an ACCEPT posted after preparing stops the closing sweep before writes", async () => {
+    const { tracker, epic, notes, actions } = fixture();
+    const apply = await prepareSweepTracker(tracker, sweep(epic));
+    notes.set("#1", [accepted]);
+    await expect(apply()).rejects.toThrow("--close-accepted");
+    expect(actions).toEqual([]);
+  });
+
   test("a waiver never closes an epic whose newest verdict is ACCEPT-WITH-FOLLOWUPS", async () => {
     const { tracker, epic, notes, actions } = fixture();
     notes.set("#1", [followups]);

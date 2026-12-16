@@ -326,11 +326,18 @@ async function assertAuthorized(
       "invalid",
       `${key} has an invalid newest acceptance verdict`,
     );
-  if (closing && verdict === "ACCEPT-WITH-FOLLOWUPS")
+  // The waiver is for epics no review judged; a verdict closes through its
+  // own mode, which checks that it still describes the epic.
+  if (closing && verdict !== null) {
+    const next =
+      verdict === "ACCEPT"
+        ? "close it with --close-accepted"
+        : "settle it with --settle-followups";
     throw new TrackerRequestError(
       "invalid",
-      `${key} has an ACCEPT-WITH-FOLLOWUPS verdict; settle it with --settle-followups`,
+      `${key} has an ${verdict} verdict; ${next}`,
     );
+  }
   authorize?.(comments);
   return comments;
 }

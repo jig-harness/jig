@@ -195,9 +195,10 @@ assessments. Closure requires the newest verdict to be a clean `ACCEPT`, or a
 recorded person's waiver where no review judged the epic. The sweep's waiver
 is a trusted tracker comment that links the person's reply and ends with
 `<!-- jig:epic-waiver -->`. A waiver never overrides the newest rejecting
-verdict or an invalid one, and neither the reconciler nor the sweep's
-`--accept` applies it to an epic whose newest verdict is
-`ACCEPT-WITH-FOLLOWUPS`: settle the follow-ups first.
+verdict or an invalid one, and the reconciler never applies it to an
+`ACCEPT-WITH-FOLLOWUPS`: settle the follow-ups first. The sweep's `--accept`
+refuses every epic with a verdict, a clean `ACCEPT` among them, which only
+`--close-accepted` checks against the epic as it stands.
 
 An epic closes by one of two sweep modes, each on a person's confirmation
 ([Close on an acceptance verdict](epic-sweep.md#close-on-an-acceptance-verdict)):
