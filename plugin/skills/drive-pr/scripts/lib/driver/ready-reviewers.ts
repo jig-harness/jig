@@ -53,8 +53,12 @@ export function readyReviewWaitSpent(context: DriveRoundContext): boolean {
 function namedReviewers(context: DriveRoundContext): string[] | number {
   const known = context.readyReviewers;
   try {
-    const lastRead = known.lastRead ?? lastReadDraftSkippingReviewers();
-    const { apps, unreadable, trusted } = draftSkippingReviewersFor(lastRead);
+    const lastRead =
+      known.lastRead ?? lastReadDraftSkippingReviewers(context.pr);
+    const { apps, unreadable, trusted } = draftSkippingReviewersFor(
+      lastRead,
+      context.pr,
+    );
     if (unreadable === null) {
       known.lastRead = apps;
       known.unreadableSaid = false;

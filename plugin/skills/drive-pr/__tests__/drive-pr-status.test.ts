@@ -338,6 +338,39 @@ describe("drive-status.ts terminal states", () => {
     expect(r.stderr).toContain("fails closed");
   });
 
+  it("names a secondary reviewer whose review cannot be read, not the configured one", async () => {
+    const r = await probe(
+      {
+        threads: [],
+        reviewedSha: HEAD,
+        reviews: [
+          {
+            id: 1,
+            user: { login: "coderabbitai[bot]" },
+            state: "COMMENTED",
+            commit_id: "not-a-sha",
+            submitted_at: "2026-11-11T09:04:00Z",
+            body: "**Actionable comments posted: 0**",
+          },
+        ],
+      },
+      [],
+      { env: { JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[coderabbitai]" } },
+    );
+    expect(r.state).toBe("INDETERMINATE");
+    expectSpawnExit(
+      { exitCode: r.exitCode, stdout: null, stderr: r.stderr },
+      1,
+      "a secondary reviewer's unreadable reviews fail closed",
+    );
+    expect(r.stderr).toContain(
+      "cannot read coderabbitai[bot]'s reviews of #999",
+    );
+    expect(r.stderr).not.toContain(
+      "cannot read example-review[bot]'s reviews of #999",
+    );
+  });
+
   it("ROUND_READY — unresolved threads on a reviewed head", async () => {
     const r = await probe({
       threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
@@ -476,6 +509,39 @@ describe("drive-status.ts terminal states", () => {
       );
       expect(stderr).toContain("fails closed");
       expect(stderr).not.toContain("cannot read example-review[bot]'s reviews");
+    });
+
+    it("summary-findings.ts fails closed when review.reviewer_app is malformed", () => {
+      const { dir } = writeFixture({ threads: [], reviewedSha: null });
+      const overlayDir = mkdtempSync(join(tmpdir(), "drive-bad-app-"));
+      scratchDirs.push(overlayDir);
+      const overlay = join(overlayDir, "overlay.yaml");
+      writeFileSync(overlay, "review:\n  reviewer_app: 7\n");
+      const r = Bun.spawnSync(
+        scriptArgv(join(SCRIPTS, "summary-findings.ts"), "999", "--json"),
+        {
+          env: {
+            ...process.env,
+            PATH: `${binDir}${delimiter}${process.env.PATH}`,
+            DRIVE_PR_FIXTURES: dir,
+            JIG_OVERLAY: overlay,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(
+        {
+          exitCode: r.exitCode,
+          stdout: r.stdout.toString(),
+          stderr: r.stderr.toString(),
+        },
+        1,
+        "a malformed reviewer_app fails closed",
+      );
+      const stderr = r.stderr.toString();
+      expect(stderr).toContain("cannot read the summary-only findings of #999");
+      expect(stderr).not.toContain("cannot read [bot]'s reviews");
     });
 
     it("summary-findings.ts reads no PR comments for the drive when no reviewer is named", async () => {

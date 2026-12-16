@@ -460,7 +460,7 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
     ).toContain("must be a list of distinct");
   });
 
-  it("answers an unreadable base with the list last read whole for this repository and policy commits", () => {
+  it("answers an unreadable base with the drive's last whole read after a failed policy refresh", () => {
     const list = (apps: string[]) =>
       `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
     const result = JSON.parse(
@@ -469,18 +469,25 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
         {},
         `(() => {
           const cwd = process.cwd();
-          const before = draftSkippingReviewersFor(lastReadDraftSkippingReviewers());
-          renameSync(cwd + "/.git", cwd + "/.git-off");
-          const after = draftSkippingReviewersFor(lastReadDraftSkippingReviewers());
-          const last = lastReadDraftSkippingReviewers();
-          renameSync(cwd + "/.git-off", cwd + "/.git");
+          const before = draftSkippingReviewersFor(
+            lastReadDraftSkippingReviewers("3388"),
+            "3388",
+          );
+          process.env.DRIVE_PR_POLICY_BASE = "";
+          delete process.env.DRIVE_PR_POLICY_BOUND;
+          const last = lastReadDraftSkippingReviewers("3388");
+          const after = draftSkippingReviewersFor(last, "3388");
+          const otherPr = lastReadDraftSkippingReviewers("3389");
           const base = process.env.DRIVE_PR_POLICY_BASE;
           process.env.DRIVE_PR_POLICY_BASE = "f".repeat(40);
-          const otherCommit = lastReadDraftSkippingReviewers();
+          const otherCommit = draftSkippingReviewersFor(
+            lastReadDraftSkippingReviewers("3388"),
+            "3388",
+          );
           process.env.DRIVE_PR_POLICY_BASE = base;
           process.env.JIG_CONSUMER_ROOT = cwd + "-other";
-          const otherRoot = lastReadDraftSkippingReviewers();
-          return { before, after, last, otherCommit, otherRoot };
+          const otherRoot = lastReadDraftSkippingReviewers("3388");
+          return { before, after, last, otherPr, otherCommit, otherRoot };
         })()`,
         list([]),
       ),
@@ -491,8 +498,32 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
     expect(result.after.apps).toEqual(["coderabbitai"]);
     expect(result.after.trusted).toBe(true);
     expect(result.after.unreadable).toContain("cannot be read");
-    expect(result.otherCommit).toBeNull();
+    expect(result.otherPr).toBeNull();
+    expect(result.otherCommit.apps).toEqual(["coderabbitai"]);
+    expect(result.otherCommit.trusted).toBe(true);
     expect(result.otherRoot).toBeNull();
+  });
+
+  it("keeps the last whole reads bounded in one process", () => {
+    const list = (apps: string[]) =>
+      `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
+    const result = JSON.parse(
+      skippers(
+        { base: list(["coderabbitai"]) },
+        {},
+        `(() => {
+          for (let pr = 1; pr <= 17; pr += 1)
+            draftSkippingReviewersFor(null, String(pr));
+          return {
+            first: lastReadDraftSkippingReviewers("1"),
+            last: lastReadDraftSkippingReviewers("17"),
+          };
+        })()`,
+        list([]),
+      ),
+    );
+    expect(result.first).toBeNull();
+    expect(result.last).toEqual(["coderabbitai"]);
   });
 
   it("adds a stacked layer's list to the integration branch's, never removing from it", () => {

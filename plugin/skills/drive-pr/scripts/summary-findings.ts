@@ -764,15 +764,16 @@ type NamedReviewBodySources =
  * whose review bodies Jig supports reading: a reviewer Ready summons whose
  * summary-only findings the configured reviewer's gate would not read. An
  * unreadable base policy is answered by the list last read whole for this
- * repository and policy commits, or a trusted user or environment layer;
+ * repository and pull request, or a trusted user or environment layer;
  * when neither names the reviewers it fails closed, returning the refusal
  * rather than pass for a policy that names nobody, since a named
  * reviewer's review-body findings could then go unread.
  */
-function namedReviewBodySources(): NamedReviewBodySources {
+function namedReviewBodySources(prNumber: number): NamedReviewBodySources {
   const configured = reviewerApp();
   const { apps, unreadable, trusted } = draftSkippingReviewersFor(
-    lastReadDraftSkippingReviewers(),
+    lastReadDraftSkippingReviewers(prNumber),
+    prNumber,
   );
   if (!trusted) {
     return {
@@ -889,9 +890,11 @@ export async function readSummaryReport(
   comments?: IssueComment[],
   currentHead?: string,
 ): Promise<SummaryReportRead> {
-  const reviewsFailure = `cannot read ${reviewerApp()}[bot]'s reviews of #${prNumber}`;
+  const reviewsFailure = (app: string) =>
+    `cannot read ${app}[bot]'s reviews of #${prNumber}`;
   try {
-    const named = namedReviewBodySources();
+    const configured = reviewerApp();
+    const named = namedReviewBodySources(prNumber);
     if (named.refusal !== null) return { report: null, failure: named.refusal };
     if (
       readsNoComments(configuredReviewerOnly, undefined) &&
@@ -908,7 +911,7 @@ export async function readSummaryReport(
         prNumber,
         repo,
         issueComments,
-        reviewerApp(),
+        configured,
         bodyFormat,
       );
     else
@@ -919,7 +922,8 @@ export async function readSummaryReport(
         configuredReviewerOnly,
         currentHead,
       );
-    if (report === null) return { report: null, failure: reviewsFailure };
+    if (report === null)
+      return { report: null, failure: reviewsFailure(configured) };
     for (const source of named.sources) {
       const extra = await reviewBodyReportFor(
         prNumber,
@@ -928,15 +932,20 @@ export async function readSummaryReport(
         source.app,
         source.format,
       );
-      if (extra === null) return { report: null, failure: reviewsFailure };
+      if (extra === null)
+        return { report: null, failure: reviewsFailure(source.app) };
       report = mergeSummaryReports(report, extra);
     }
     return { report, failure: null };
   } catch (error) {
-    // This boundary is evidence only: an unreadable response or reviewer
-    // payload must reach evaluate() as INDETERMINATE, not reject its promise.
+    // This boundary is evidence only: an unreadable response, reviewer
+    // payload or configuration must reach evaluate() as INDETERMINATE, not
+    // reject its promise.
     swallow(error, "summary finding evidence is indeterminate");
-    return { report: null, failure: reviewsFailure };
+    return {
+      report: null,
+      failure: `cannot read the summary-only findings of #${prNumber}`,
+    };
   }
 }
 

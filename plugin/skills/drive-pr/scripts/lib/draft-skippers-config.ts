@@ -59,12 +59,15 @@ export function draftSkippingReviewers(): string[] {
  * drive runs under stand in — never the pull request's checkout, nor an
  * overlay that could point into it — and `trusted` says whether any trusted
  * source answered. A branch that did read still counts, and a malformed list
- * still throws.
+ * still throws. `pr` is the pull request the drive serves: the whole read is
+ * kept for that drive alone, so a failed policy refresh does not lose it and
+ * another pull request never answers with it.
  */
 export function draftSkippingReviewersFor(
   lastRead: readonly string[] | null,
+  pr?: string | number,
 ): DraftSkippers {
-  const read = branchLists();
+  const read = branchLists(pr);
   if (read.unreadable === null) return read;
   if (lastRead !== null)
     return {
@@ -156,38 +159,57 @@ function policyCommits(): { base: string; bound: string } {
 }
 
 /**
- * The cache key of a whole branch read: the repository root and the policy
- * commits it reads. A process that serves more than one repository or pull
- * request never answers one's unreadable base with another's list.
+ * The cache key of a drive's whole branch read: the repository root and the
+ * pull request it serves. Keyed by the drive rather than the policy commits
+ * so a failed policy refresh, which clears them, does not lose the list the
+ * drive read whole before it; another repository or pull request never
+ * answers with that list.
  */
-function cacheKey(commits: { base: string; bound: string }): string {
-  return JSON.stringify([
-    consumerRoot(process.cwd(), process.env),
-    commits.base,
-    commits.bound,
-  ]);
+function driveKey(pr: string | number | undefined): string | null {
+  const target = pr === undefined ? "" : String(pr).trim();
+  if (target === "") return null;
+  return JSON.stringify([consumerRoot(process.cwd(), process.env), target]);
 }
 
+/** A process drives one pull request; the bound admits a few beside it. */
+const LAST_WHOLE_READ_MAX = 16;
+
 /**
- * The list the last whole branch read for this repository and these policy
- * commits in this process named: what a reader with no driver context of its
- * own — the status gate's summary reader — answers an unreadable base with,
- * before the user and environment layers. `null` before one read, or when
- * another repository or policy commit wrote the last one.
+ * The lists last read whole for a drive in this process, keyed by
+ * repository root and pull request: what a reader with no driver context of
+ * its own — the status gate's summary reader — answers an unreadable base
+ * with, before the user and environment layers. Bounded, so a long-lived
+ * process serving many pull requests keeps a fixed amount.
  */
 const lastWholeRead = new Map<string, string[]>();
 
-/** The list the last whole branch read for this repository and policy commits named, or `null`. */
-export function lastReadDraftSkippingReviewers(): string[] | null {
-  return lastWholeRead.get(cacheKey(policyCommits())) ?? null;
+/** The list last read whole for drive `pr` in this repository, or `null`. */
+export function lastReadDraftSkippingReviewers(
+  pr?: string | number,
+): string[] | null {
+  const key = driveKey(pr);
+  return key === null ? null : (lastWholeRead.get(key) ?? null);
 }
 
-function branchLists(): DraftSkippers {
+function rememberWholeRead(
+  pr: string | number | undefined,
+  apps: string[],
+): void {
+  const key = driveKey(pr);
+  if (key === null) return;
+  lastWholeRead.delete(key);
+  if (lastWholeRead.size >= LAST_WHOLE_READ_MAX) {
+    const oldest = lastWholeRead.keys().next().value;
+    if (oldest !== undefined) lastWholeRead.delete(oldest);
+  }
+  lastWholeRead.set(key, apps);
+}
+
+function branchLists(pr?: string | number): DraftSkippers {
   const commits = policyCommits();
   const base = listAt(commits.base, POLICY_BASE_VARIABLE, "base");
   if (commits.bound === "") {
-    if (base.unreadable === null)
-      lastWholeRead.set(cacheKey(commits), base.apps);
+    if (base.unreadable === null) rememberWholeRead(pr, base.apps);
     return base;
   }
   const bound = listAt(commits.bound, POLICY_BOUND_VARIABLE, "integration");
@@ -196,7 +218,6 @@ function branchLists(): DraftSkippers {
     unreadable: base.unreadable ?? bound.unreadable,
     trusted: base.unreadable === null || bound.unreadable === null,
   };
-  if (merged.unreadable === null)
-    lastWholeRead.set(cacheKey(commits), merged.apps);
+  if (merged.unreadable === null) rememberWholeRead(pr, merged.apps);
   return merged;
 }
