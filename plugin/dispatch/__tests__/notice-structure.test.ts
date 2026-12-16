@@ -5,6 +5,7 @@
  * dispatch dashboard shows them. The text is the same as without them.
  */
 import { describe, expect, it } from "bun:test";
+import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { parkNotice, readyNotice, stopNotice } from "../lib/notices.ts";
 import type { DrivenPr, WaitingPark } from "../lib/types.ts";
 
@@ -147,5 +148,21 @@ describe("a stop's message", () => {
   it("names the re-arm skill alone where its labels were not read", () => {
     const notice = stopNotice(SLUG, drive(stopped));
     expect(notice.acts).toEqual(["/jig:drive-pr 7"]);
+  });
+
+  it("offers no re-arm for a reviewer skip or a failed check", () => {
+    for (const exit of [
+      DRIVE_EXIT.REVIEW_SKIPPED,
+      DRIVE_EXIT.REVIEWER_FAILED,
+    ]) {
+      const notice = stopNotice(
+        SLUG,
+        drive({ ...stopped, labels: [], evidence: { generation: 3, exit } }),
+      );
+      expect(notice.acts).toBeUndefined();
+      expect(notice.text).toContain("re-run its check");
+      expect(notice.text).not.toContain("/jig:drive-pr");
+      expect(notice.text).not.toContain("rearm");
+    }
   });
 });

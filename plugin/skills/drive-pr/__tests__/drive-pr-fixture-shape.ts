@@ -3,6 +3,17 @@ import type {
   StickyBacklogEntry,
 } from "./drive-pr-sticky-fixture.ts";
 
+/** A fixture check-run's output: its title (default `No findings`) and its summary when set. */
+export function checkRunOutput(c: { title?: string; summary?: string }): {
+  title: string;
+  summary?: string;
+} {
+  return {
+    title: c.title ?? "No findings",
+    ...(c.summary === undefined ? {} : { summary: c.summary }),
+  };
+}
+
 /**
  * The shape of one scripted probe's fixture: every field `writeFixture`
  * writes a stubbed forge answer for, as the drive-pr test harness's

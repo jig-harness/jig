@@ -442,14 +442,28 @@ export function stopNotice(slug: string, pr: DrivenPr): Notice {
     };
   return {
     ...stopText(slug, pr),
-    ...driveFields(slug, pr, [
-      `/jig:drive-pr ${pr.number}`,
-      // The text offers `jig send … rearm` where dispatch labels are enabled, which a drive whose labels were read shows.
-      ...(pr.labels === undefined
-        ? []
-        : [`jig send ${driveAddress(slug, pr)} rearm`]),
-    ]),
+    ...driveFields(slug, pr, reviewerStop(pr) ? [] : stopRearmActs(slug, pr)),
   };
+}
+
+/** Whether a stop is a reviewer stop whose re-arm on the same head stops the same way. */
+function reviewerStop(pr: DrivenPr): boolean {
+  return (
+    typeof pr.evidence.notSettledHead !== "string" &&
+    (pr.evidence.exit === DRIVE_EXIT.REVIEW_SKIPPED ||
+      pr.evidence.exit === DRIVE_EXIT.REVIEWER_FAILED)
+  );
+}
+
+/** The re-arm commands a stop notice names in its text and its acts. */
+function stopRearmActs(slug: string, pr: DrivenPr): string[] {
+  return [
+    `/jig:drive-pr ${pr.number}`,
+    // The text offers `jig send … rearm` where dispatch labels are enabled, which a drive whose labels were read shows.
+    ...(pr.labels === undefined
+      ? []
+      : [`jig send ${driveAddress(slug, pr)} rearm`]),
+  ];
 }
 
 /**
@@ -607,6 +621,15 @@ function driveReadStopNotice(
   };
 }
 
+/** How a reviewer stop's notice says to get the review, or the handoff for any other stop. */
+function stopNextText(slug: string, pr: DrivenPr, exit: unknown): string {
+  if (exit === DRIVE_EXIT.REVIEW_SKIPPED)
+    return "The reviewer skipped this head: re-run its check on this commit (GitHub's Re-run sends it the rerequest action) or push a new commit. The dispatcher re-arms when that review appears or the head changes.";
+  if (exit === DRIVE_EXIT.REVIEWER_FAILED)
+    return "The reviewer's check on this head failed or did not complete: re-run its check on this commit (GitHub's Re-run sends it the rerequest action) or push a new commit. The dispatcher re-arms when that review appears or the head changes.";
+  return `Read the drive's handoff, \`.context/pr-drive-${pr.number}.md\` in the workspace that drove it (named below while it is open), then run \`/jig:drive-pr ${pr.number}\` there to re-arm it, or stop it. Where dispatch labels are enabled, you can instead use \`jig send drive@${slug}#${pr.number} rearm\`.`;
+}
+
 /** A stopped drive's key and text. */
 function stopText(slug: string, pr: DrivenPr): Notice {
   const head = pr.evidence.notSettledHead;
@@ -614,6 +637,7 @@ function stopText(slug: string, pr: DrivenPr): Notice {
     typeof head === "string" ? DRIVE_EXIT.NOT_SETTLED : pr.evidence.exit;
   const stop =
     exit === null || exit === undefined ? "with no exit" : `${String(exit)}`;
+  const next = stopNextText(slug, pr, exit);
   return notice(
     typeof head === "string"
       ? `${slug} PR #${pr.number} stopped ${stop}, head ${head || "(unread)"}`
@@ -622,7 +646,7 @@ function stopText(slug: string, pr: DrivenPr): Notice {
       typeof pr.evidence.probeReason === "string"
         ? `PR #${pr.number} (${pr.title}): ${pr.why}.`
         : `PR #${pr.number} (${pr.title}): its drive stopped ${stop}, which only a person settles. ${pr.why}.`,
-      `Read the drive's handoff, \`.context/pr-drive-${pr.number}.md\` in the workspace that drove it (named below while it is open), then run \`/jig:drive-pr ${pr.number}\` there to re-arm it, or stop it. Where dispatch labels are enabled, you can instead use \`jig send drive@${slug}#${pr.number} rearm\`.`,
+      next,
       pr.url,
     ],
   );

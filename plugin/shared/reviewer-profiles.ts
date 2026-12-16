@@ -55,6 +55,19 @@ export function evidenceProblem(
   return null;
 }
 
+/**
+ * Words a reviewer's check uses to say it gave up on the head: it will not
+ * review it again unless someone asks it to (a re-run of the check) or a new
+ * head arrives.
+ */
+const GAVE_UP =
+  /\bwill not (?:be )?retr(?:y|ied)\b|\bwon['\u2019]t (?:be )?retr(?:y|ied)\b|\bpermanent[ _-]failure\b|\bretr(?:y|ies)(?: budget)? (?:is |are )?(?:exhausted|spent)\b/i;
+
+/** Whether text says the reviewer gave up on the head. */
+export function saysGaveUp(text: string): boolean {
+  return GAVE_UP.test(text);
+}
+
 export type RunTitleSays = "paused" | "draft-skip" | "skipped" | null;
 
 /** What a review-object check-run title says it did. */

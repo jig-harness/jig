@@ -26,7 +26,10 @@
  */
 import { isRecord } from "../../../../../shared/guards.ts";
 import { readArrayPages } from "../paged-read.ts";
-import { runTitleSays } from "../../../../../shared/reviewer-profiles.ts";
+import {
+  runTitleSays,
+  saysGaveUp,
+} from "../../../../../shared/reviewer-profiles.ts";
 import type { CheckRun } from "./evidence.ts";
 import { hubCopy } from "./hub-copy.ts";
 import { parseMs } from "../../../../../shared/time.ts";
@@ -212,17 +215,18 @@ function runAfterReview(
   return { state: "witnessed", source: "review-check-run" };
 }
 
-/**
- * Words a reviewer's check uses to say it gave up on the head: it will not
- * review it again unless someone asks it to (a re-run of the check) or a new
- * head arrives.
- */
-const GAVE_UP =
-  /\bwill not (?:be )?retr(?:y|ied)\b|\bwon['\u2019]t (?:be )?retr(?:y|ied)\b|\bpermanent[ _-]failure\b|\bretr(?:y|ies)(?: budget)? (?:is |are )?(?:exhausted|spent)\b/i;
-
 /** A title saying the run ended without its review, under which the summary says why. */
 const FAILURE_TITLE =
   /\bdid not complete\b|\bincomplete\b|\bfail(?:ed|ure)?\b|\berror\b/i;
+
+/** A title naming no failure, such as `No error found`, which is not a failure title. */
+const NO_FAILURE_TITLE =
+  /\b(?:no|zero|without|0)\s+(?:[a-z-]+\s+){0,2}(?:errors?|fail(?:ed|ure)?|incomplete)\b/i;
+
+/** Whether `title` says the run failed, not that it found no error. */
+function failureTitle(title: string): boolean {
+  return FAILURE_TITLE.test(title) && !NO_FAILURE_TITLE.test(title);
+}
 
 /**
  * Whether `run`'s title says the reviewer gave up on its head, or its title
@@ -232,9 +236,20 @@ const FAILURE_TITLE =
 export function reviewerGaveUp(run: CheckRun | null): boolean {
   if (run?.status !== "completed") return false;
   return (
-    GAVE_UP.test(run.title) ||
-    (FAILURE_TITLE.test(run.title) && GAVE_UP.test(run.summary ?? ""))
+    saysGaveUp(run.title) ||
+    (failureTitle(run.title) &&
+      (run.summaryGaveUp === true || saysGaveUp(run.summary ?? "")))
   );
+}
+
+/** What the evaluation's report carries of the reviewer's check run. */
+export function reviewerRunFields(run: CheckRun) {
+  return {
+    reviewerPresent: true as const,
+    reviewerStatus: run.status,
+    reviewerConclusion: run.conclusion ?? "",
+    reviewerGaveUp: reviewerGaveUp(run),
+  };
 }
 
 /**

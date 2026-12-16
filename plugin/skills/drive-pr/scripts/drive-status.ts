@@ -323,6 +323,7 @@ import {
 import { currentMs } from "../../../shared/time.ts";
 import {
   optionalListingFields,
+  reviewerPayload,
   roundObservationOf,
 } from "./lib/status/status-report.ts";
 import { systemClock } from "../../../shared/clock.ts";
@@ -1072,15 +1073,7 @@ async function main(
             mergeable: report.mergeable,
             stateStatus: report.mergeStateStatus,
           },
-          reviewer: {
-            app: reviewerApp() || null,
-            present: report.reviewerPresent,
-            status: report.reviewerStatus,
-            conclusion: report.reviewerConclusion,
-            gaveUp: report.reviewerGaveUp,
-            reviewedSha: report.reviewedSha,
-            reviewedShaSource: report.reviewedShaSource,
-          },
+          reviewer: reviewerPayload(report, reviewerApp() || null),
           work: workReport(report, backlogVerification),
           ci: report.ci,
           // The structured evidence behind `ci`, which `drive.ts`'s

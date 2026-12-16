@@ -132,6 +132,19 @@ export function optionalListingFields(report: StatusReport) {
     : { listingPagesRead: report.listingPagesRead };
 }
 
+/** The reviewer fields `drive-status.ts --json` prints for the report. */
+export function reviewerPayload(report: StatusReport, app: string | null) {
+  return {
+    app,
+    present: report.reviewerPresent,
+    status: report.reviewerStatus,
+    conclusion: report.reviewerConclusion,
+    gaveUp: report.reviewerGaveUp,
+    reviewedSha: report.reviewedSha,
+    reviewedShaSource: report.reviewedShaSource,
+  };
+}
+
 /** The round observation `record-paths` records for this round, stamped at write time. */
 export function roundObservationOf(report: StatusReport) {
   return {

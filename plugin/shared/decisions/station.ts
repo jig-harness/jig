@@ -508,7 +508,7 @@ function checkout(
 
 function drive(f: Extract<StationFacts, { kind: "drive" }>): StationDecision {
   if (f.readFailure !== undefined) return driveReadFailure(f.pr, f.readFailure);
-  const reviewerStop = REVIEWER_STOPS[f.exit ?? ""];
+  const reviewerStop = REVIEWER_STOPS.get(f.exit ?? "");
   if (reviewerStop !== undefined) return driveReviewerStop(f, reviewerStop);
   const exit = f.exit === null ? "with no exit" : `with exit ${f.exit}`;
   const started = f.started === null ? "" : ` (a driver started ${f.started})`;
@@ -532,10 +532,10 @@ function drive(f: Extract<StationFacts, { kind: "drive" }>): StationDecision {
  * the drive reads the same check again. Literal exits: `shared/` imports no
  * skill's registry.
  */
-const REVIEWER_STOPS: Readonly<Record<string, string>> = {
-  "22": "the reviewer skipped its head",
-  "7": "the reviewer's check on its head failed or did not complete",
-};
+const REVIEWER_STOPS: ReadonlyMap<string, string> = new Map([
+  ["22", "the reviewer skipped its head"],
+  ["7", "the reviewer's check on its head failed or did not complete"],
+]);
 
 /** A reviewer's stop: no re-arm on the same head, which would read the same check and stop again. */
 function driveReviewerStop(

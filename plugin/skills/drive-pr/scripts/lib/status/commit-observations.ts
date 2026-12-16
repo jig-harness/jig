@@ -1,4 +1,5 @@
 /** REST observations of a commit, without reading the caller's reviewer settings. */
+import { saysGaveUp } from "../../../../../shared/reviewer-profiles.ts";
 import { suiteIdOf } from "../ci-hold.ts";
 import { type PagedRead, slurpPages } from "../paged-read.ts";
 
@@ -10,6 +11,8 @@ export interface CheckRun {
   title: string;
   /** The check run's output summary, at most its first 2000 characters; absent when it has none. */
   summary?: string;
+  /** Whether the full output summary, before the cut, says the reviewer gave up. */
+  summaryGaveUp?: true;
   id: number;
   /** ISO timestamp, or `null` for a queued attempt that has not started —
    * the same nullability `latestPerName`'s ordering comment already documents.
@@ -63,12 +66,17 @@ function jobTiming(c: Record<string, unknown>) {
 
 const MAX_SUMMARY = 2000;
 
-/** A check run's output summary, bounded, when it carries one. */
-function summaryOf(output: unknown): { summary?: string } {
+/** A check run's output summary, bounded, when it carries one; `summaryGaveUp` reads all of it first. */
+function summaryOf(output: unknown): {
+  summary?: string;
+  summaryGaveUp?: true;
+} {
   const summary = (output as Record<string, unknown> | null)?.summary;
-  return typeof summary === "string" && summary.trim() !== ""
-    ? { summary: summary.slice(0, MAX_SUMMARY) }
-    : {};
+  if (typeof summary !== "string" || summary.trim() === "") return {};
+  return {
+    summary: summary.slice(0, MAX_SUMMARY),
+    ...(saysGaveUp(summary) ? { summaryGaveUp: true as const } : {}),
+  };
 }
 
 /** One check-run of a listing page, reduced to the fields the decision reads. */

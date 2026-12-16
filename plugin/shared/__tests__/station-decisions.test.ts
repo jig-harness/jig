@@ -172,6 +172,17 @@ describe("frameStationDecision", () => {
     expect(
       frameStationDecision(other).decision.call.options.map((o) => o.id),
     ).toEqual(["rearm", "hold"]);
+    // An inherited property name is not a reviewer stop either.
+    const inherited: StationFacts = {
+      kind: "drive",
+      pr: 7,
+      exit: "constructor",
+      started: null,
+      failedRearm: null,
+    };
+    expect(
+      frameStationDecision(inherited).decision.call.options.map((o) => o.id),
+    ).toEqual(["rearm", "hold"]);
   });
 });
 

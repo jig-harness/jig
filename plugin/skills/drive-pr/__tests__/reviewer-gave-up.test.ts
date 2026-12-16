@@ -5,7 +5,10 @@
  */
 import { describe, expect, it } from "bun:test";
 import { reviewerFailureOf } from "../scripts/lib/driver/round-status.ts";
-import type { CheckRun } from "../scripts/lib/status/commit-observations.ts";
+import {
+  type CheckRun,
+  checkRunOf,
+} from "../scripts/lib/status/commit-observations.ts";
 import {
   incompleteReviewReason,
   reviewerGaveUp,
@@ -64,6 +67,14 @@ describe("reviewerGaveUp", () => {
       },
     ],
     [
+      "a neutral title that names no error under a summary that quotes the words",
+      {
+        title: "No error found",
+        summary:
+          "This change makes the drive stop when a check will not retry.",
+      },
+    ],
+    [
       "a failure title over a summary that may retry",
       {
         title: "Review did not complete",
@@ -77,6 +88,21 @@ describe("reviewerGaveUp", () => {
     ["no summary", { title: "Review did not complete" }],
   ])("does not read %s as giving up", (_, fields) => {
     expect(reviewerGaveUp(run(fields))).toBe(false);
+  });
+
+  it("reads a gave-up sentence past the summary bound as giving up", () => {
+    const parsed = checkRunOf({
+      name: "AI review",
+      status: "completed",
+      conclusion: "neutral",
+      app: { slug: "example-review" },
+      output: {
+        title: "Review failed",
+        summary: `${"x".repeat(3000)} It will not retry automatically.`,
+      },
+    });
+    expect(parsed.summary?.length).toBeLessThanOrEqual(2000);
+    expect(reviewerGaveUp(parsed)).toBe(true);
   });
 });
 
