@@ -5,6 +5,8 @@
  */
 import { cli, strictOptions } from "../../../lib/cli.ts";
 import { ExitError, USAGE_EXIT } from "../../../plugin/shared/cli.ts";
+import { failureFields } from "../../../plugin/shared/errors.ts";
+import { log, logEnabled } from "../../../plugin/shared/log.ts";
 import { readRegularFileNoFollow } from "./paths.ts";
 import {
   previewCatalogProcedure,
@@ -39,6 +41,9 @@ function failRefusal(failure: ResolveFailure): number {
       ...(failure.location === undefined ? {} : { location: failure.location }),
     })}\n`,
   );
+  if (failure.cause !== undefined && logEnabled("debug")) {
+    log.debug("cause", failureFields(failure.cause));
+  }
   return 1;
 }
 
@@ -62,7 +67,14 @@ function readEvidenceFile(path: string | undefined): readonly unknown[] {
     path,
     MAX_YAML_BYTES,
   );
-  if (!bytes.ok) usageError(bytes.failure.reason, bytes.failure.cause);
+  if (!bytes.ok) {
+    const cause = bytes.failure.cause;
+    if (cause !== undefined && logEnabled("debug")) {
+      log.debug("cause", failureFields(cause));
+    }
+    const detail = cause instanceof Error ? `: ${cause.message}` : "";
+    usageError(`${bytes.failure.reason}${detail}`, cause);
+  }
   let raw: unknown;
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.value);

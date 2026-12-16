@@ -119,6 +119,11 @@ describe("parseStrictYaml", () => {
       "val: !!int 123\n",
       "val: !!bool true\n",
       "%TAG !e! tag:yaml.org,2002:\n---\nval: 1\n",
+      "a: # c\r  !!int |-\n    123\n",
+      "a:\n  # c\r  !!int |-\n    123\n",
+      "a: # c\r  !!bool |-\r    true\r",
+      "a: # c\r  !!float |-\r    1.5\r",
+      "a: # c\r  !!null |-\r    null\r",
     ]) {
       const parsed = parseStrictYaml(hostile, "hostile.yaml");
       expect(parsed.ok).toBe(false);

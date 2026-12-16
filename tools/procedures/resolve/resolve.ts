@@ -725,6 +725,20 @@ export function compareUpgrade(
     previous.provenance.origin === next.provenance.origin &&
     previous.provenance.source === next.provenance.source &&
     previous.provenance.qualifiedName === next.provenance.qualifiedName;
+  const changedAssets = diffAssets(
+    previous.provenance.assets,
+    next.provenance.assets,
+  );
+  const contractUnchanged =
+    canonicalJson(previous.contract) === canonicalJson(next.contract);
+  const discoveryChanged =
+    canonicalJson(previous.discovery) !== canonicalJson(next.discovery);
+  const assetsDiscoveryScoped = changedAssets.every(
+    (asset) =>
+      asset.role === "definition" ||
+      asset.role === "discovery-docs" ||
+      asset.role === "discovery-example",
+  );
 
   return ok({
     instanceId: previous.id,
@@ -738,11 +752,11 @@ export function compareUpgrade(
       sameSource &&
       provenanceChanged &&
       !executableSettingsChanged &&
-      !executableInputsChanged,
-    changedAssets: diffAssets(
-      previous.provenance.assets,
-      next.provenance.assets,
-    ),
+      !executableInputsChanged &&
+      contractUnchanged &&
+      discoveryChanged &&
+      assetsDiscoveryScoped,
+    changedAssets,
     capabilityChanges: {
       addedAccess,
       removedAccess: prevSet.access.filter((a) => !nextSet.access.includes(a)),

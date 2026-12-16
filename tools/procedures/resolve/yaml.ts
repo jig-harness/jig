@@ -75,9 +75,9 @@ function sliceStartsWithTag(slice: string): boolean {
       continue;
     }
     if (ch === "#") {
-      const nl = slice.indexOf("\n", i);
-      if (nl === -1) return false;
-      i = nl + 1;
+      while (i < slice.length && slice[i] !== "\n" && slice[i] !== "\r") {
+        i += 1;
+      }
       continue;
     }
     return ch === "!";

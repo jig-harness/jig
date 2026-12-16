@@ -838,16 +838,17 @@ export async function previewStudyInstance(input: {
 function escapeInlineMarkdown(text: string): string {
   return text
     .replace(/[\r\n]+/g, " ")
-    .replace(/([\\`*_{}[\]()#+\-.!<>|])/g, "\\$1");
+    .replace(/([\\`*_{}[\]()#+\-.!<>|=~])/g, "\\$1");
 }
 
 /** Wrap a string in a Markdown code span using a backtick fence longer than any run inside `text`. */
 function codeSpan(text: string): string {
-  const runs = text.match(/`+/g);
+  const singleLine = text.replace(/[\r\n]+/g, " ");
+  const runs = singleLine.match(/`+/g);
   const maxRun = runs ? Math.max(...runs.map((r) => r.length)) : 0;
   const fence = "`".repeat(maxRun + 1);
-  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
-  return `${fence}${pad}${text}${pad}${fence}`;
+  const pad = singleLine.startsWith("`") || singleLine.endsWith("`") ? " " : "";
+  return `${fence}${pad}${singleLine}${pad}${fence}`;
 }
 
 /** Render untrusted multi-line prose strictly inside a Markdown blockquote with inline syntax escaped. */

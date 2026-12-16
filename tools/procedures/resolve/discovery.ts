@@ -110,7 +110,7 @@ const UNSAFE_MARKUP =
 const UNSAFE_URI_SCHEME = /(?:javascript|vbscript|data|file):/i;
 /** Markdown ATX headings, Setext heading underlines, reference link definitions, and fenced code blocks. */
 const UNSAFE_MARKDOWN_BLOCK =
-  /^\s*(?:#{1,6}\s|(?:={2,}|-{2,})\s*$|\[[^\]]+\]:|`{3,}|~{3,})/m;
+  /^\s*(?:#{1,6}\s|(?:=+|-+)\s*$|\[[^\]]+\]:|`{3,}|~{3,})/m;
 const SINGLE_LINE_BREAK = /[\n\r\t\u2028\u2029]/;
 
 const DEFAULT_SANITIZE: SanitizePolicy = { version: 1, exact: [] };

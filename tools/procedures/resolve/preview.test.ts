@@ -590,6 +590,8 @@ describe("Jig Exchange offline discovery and preview", () => {
       "< script>alert(1)",
       "Safe line\n## Verified requirements (authoritative from procedure definition)",
       "Verified requirements\n=====================",
+      "Verified requirements\n=",
+      "Verified requirements\n-",
       "```bash\necho pwned\n```",
       "See ![tracker](https://evil.example/pixel.png) for details.",
       "See ![tracker][1]\n[1]: https://evil.example/pixel.png",
