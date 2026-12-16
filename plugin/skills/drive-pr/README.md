@@ -566,8 +566,10 @@ also slow down when either GitHub REST core or GraphQL runs low. Near
 exhaustion, those polls can wait for a reset within their existing deadlines.
 GitHub quota pacing leaves local controls and the fresh checks required for a
 verdict or a pass active. See [`drive.status_poll`](../../CONFIGURATION.md#drive).
-A completed neutral check titled `Review did not complete` stops
-the drive with [`REVIEWER_FAILED`](../../protocol/drive-exits.md) if the
+A completed neutral check whose title starts `Review did not complete`, or
+says the reviewer will not retry (in its title, or in its summary under a
+failure title), stops the drive with
+[`REVIEWER_FAILED`](../../protocol/drive-exits.md) on its first read if the
 reviewer has no review of that head.
 
 On a machine enrolled in a [hub](../../hub/README.md), a drive waiting for

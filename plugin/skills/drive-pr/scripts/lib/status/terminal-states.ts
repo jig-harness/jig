@@ -274,12 +274,12 @@ export const TERMINAL_STATES: Readonly<
     terminal: true,
     emittedBy: EVALUATE_EMITTER,
     meaning:
-      "The reviewer's check failed or says the review did not complete. The drive stops. The dispatcher can retry a neutral check that reports an incomplete review and escalate repeated stops on that head.",
+      "The reviewer's check failed or says the review did not complete, including a neutral check whose title or summary says it will not retry. The drive stops on the first read, without polling. The dispatcher can retry a neutral check that reports an incomplete review and escalate repeated stops on that head; it escalates a check that says it will not retry at once.",
     report: {
       stop: "stopped: the posting reviewer's check reported a failure",
       cause: "tool-failed",
       next: {
-        step: "Look at the reviewer's failed check, then re-arm the drive.",
+        step: "Look at the reviewer's failed check and have it review the head again (re-run the check) or push a new commit, then re-arm the drive.",
         owner: "person",
         act: "Investigate",
       },

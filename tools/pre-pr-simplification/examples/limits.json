@@ -1,0 +1,10 @@
+{
+  "minCompleteOrdinarySample": 3,
+  "maxCost": 2.5,
+  "maxLatencyMs": 60000,
+  "minValidAdditions": 2,
+  "tolerableValidLost": 0,
+  "tolerableLostGuarantees": 0,
+  "tolerableFalseAlarms": 0,
+  "tolerableExplanationErrorIncrease": 0
+}

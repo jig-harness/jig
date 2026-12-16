@@ -649,6 +649,35 @@ describe("drive-status.ts terminal states", () => {
     expect(r.stderr).not.toContain("; waiting ");
   }, 20_000);
 
+  it("stops on a neutral check that says it will not retry, whatever its title", async () => {
+    const r = await probe(
+      {
+        threads: [],
+        reviewedSha: null,
+        checkRuns: [
+          {
+            ...REVIEWER_RUN,
+            title: "Review failed",
+            summary:
+              "The reviewer failed 3 attempt(s) (retry budget 3) and will not retry automatically.",
+          },
+          DORMANT_ARM,
+        ],
+      },
+      ["--timeout", "12", "--interval", "5"],
+      { once: false },
+    );
+    expectSpawnExit(
+      { ...r, stdout: JSON.stringify(r.json) },
+      7,
+      "the reviewer gave up on this head",
+    );
+    expect(r.state).toBe("REVIEWER_FAILED");
+    expect(r.json.reason).toContain("will not retry");
+    expect(r.json.reviewer).toMatchObject({ gaveUp: true });
+    expect(r.stderr).not.toContain("; waiting ");
+  }, 20_000);
+
   it("keeps a current review when a later neutral attempt did not complete", async () => {
     const r = await probe({
       threads: [],

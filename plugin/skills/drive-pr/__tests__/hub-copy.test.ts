@@ -19,7 +19,10 @@ import {
   servedStop,
 } from "../scripts/lib/status/hub-copy.ts";
 import { HubWait } from "../scripts/lib/status/hub-wait.ts";
-import { reviewsBy } from "../scripts/lib/status/review-object.ts";
+import {
+  reviewerGaveUp,
+  reviewsBy,
+} from "../scripts/lib/status/review-object.ts";
 import { reviewerStickyIn } from "../scripts/lib/status/reviewer-sticky.ts";
 
 const HEAD = "a".repeat(40);
@@ -56,6 +59,8 @@ const run = (fields: Record<string, unknown>) => ({
   suite: "7",
   app: "example-review",
   title: "Review completed",
+  summary: null,
+  summaryGaveUp: false,
   startedAt: "2026-12-09T10:00:00Z",
   completedAt: "2026-12-09T10:05:00Z",
   ...fields,
@@ -217,6 +222,29 @@ describe("a copy the hub read whole", () => {
     ).toBe("MERGED");
     expect(copyOf(whole({ state: "closed" })).snapshot?.state).toBe("CLOSED");
   });
+
+  test("carries a check run's summary and its gave-up signal, which the reviewer gates read", () => {
+    const copy = copyOf(
+      whole({
+        "check:101": run({
+          status: "completed",
+          conclusion: "neutral",
+          title: "Review failed",
+          summary: "It will not retry automatically.",
+          summaryGaveUp: true,
+        }),
+      }),
+    );
+    const run101 = copy
+      .checkRuns("example-org", "example-repo", HEAD)
+      ?.find((check) => check.id === 101);
+    expect(run101).toMatchObject({
+      title: "Review failed",
+      summary: "It will not retry automatically.",
+      summaryGaveUp: true,
+    });
+    expect(reviewerGaveUp(run101 ?? null)).toBe(true);
+  });
 });
 
 describe("a family the copy does not hold whole", () => {
@@ -245,6 +273,12 @@ describe("a family the copy does not hold whole", () => {
       [
         "a check run written before the copy kept its app",
         without(whole(), "check:101", "app"),
+        (copy) => copy.checkRuns("example-org", "example-repo", HEAD),
+        "fields-missing",
+      ],
+      [
+        "a check run written before the copy kept its summary",
+        without(whole(), "check:101", "summaryGaveUp"),
         (copy) => copy.checkRuns("example-org", "example-repo", HEAD),
         "fields-missing",
       ],

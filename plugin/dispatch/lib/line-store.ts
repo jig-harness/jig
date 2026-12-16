@@ -23,6 +23,7 @@ import {
   type Fields,
   hasFields,
   isNumber,
+  isLineNeed,
   isOptionalHealthSummary,
   isOptionalMergeEvidence,
   isOptionalSummary,
@@ -213,14 +214,14 @@ const LINE_FIELDS: Fields = {
   plugin: nullOr(isString),
   timeZone: (value) => value === undefined || isZone(value),
   lastAccount: nullOr(isString),
-  needs: listOf(ENTRY_FIELDS.needs),
+  needs: (value) => Array.isArray(value) && value.every(isLineNeed),
   answeredHolds: (value) =>
     value === undefined ||
     listOf({
       repo: isString,
       target: isString,
       why: isString,
-      need: (v) => v === undefined || hasFields(v, ENTRY_FIELDS.needs),
+      need: (v) => v === undefined || isLineNeed(v),
       heldBy: (v) =>
         v === undefined ||
         hasFields(v, {

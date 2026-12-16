@@ -376,6 +376,7 @@ describe("a run", () => {
       case: "T",
       scope: "services/example",
       parameters: { paths: ["**"] },
+      selection: { source: "changes", paths: [] },
       manifest: "/case/manifest.json",
       evidence: {
         changed_paths: "/case/evidence/changed_paths.json",
@@ -759,6 +760,28 @@ describe("a resumed run", () => {
     expect(lasting(await run())).toEqual(lasting(first));
     expect(runner.launches).toHaveLength(2);
     expect(server.requests).toHaveLength(2);
+  });
+
+  test("reruns cases when literal selection paths change", async () => {
+    const { instance } = input();
+    await run(
+      prepared({
+        instance: {
+          ...instance,
+          selection: { source: "changes", paths: ["services/**"] },
+        },
+      }),
+    );
+    await run(
+      prepared({
+        instance: {
+          ...instance,
+          selection: { source: "changes", paths: ["docs/**"] },
+        },
+      }),
+    );
+    expect(runner.launches).toHaveLength(4);
+    expect(server.requests).toHaveLength(4);
   });
 
   test("judges the report a stopped run had stored, without another check", async () => {

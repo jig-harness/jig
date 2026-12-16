@@ -1,6 +1,7 @@
 import { attempt, ok } from "../../shared/outcome.ts";
 import {
   hasFields,
+  isLineNeed,
   isNumber,
   isString,
   listOf,
@@ -73,23 +74,29 @@ const strings = (value: unknown) =>
 
 // A reported line is another machine's, so the hub also requires the
 // contract's fields the host's own reader leaves unread.
-const isNeedList = listOf({
-  ...NEED_FIELDS,
-  stage: isString,
-  pr: nullOr(isNumber),
-  item: nullOr(isString),
-  url: nullOr(isString),
-  title: nullOr(isString),
-  notified: nullOr((value) =>
-    hasFields(value, {
-      at: nullOr(isString),
-      outcome: isString,
-      workspace: nullOr(isString),
-      detail: (v) => v === undefined || isString(v),
-    }),
-  ),
-  workspaces: strings,
-});
+const isNeedList = (value: unknown) =>
+  Array.isArray(value) &&
+  value.every(
+    (need) =>
+      isLineNeed(need) &&
+      hasFields(need, {
+        ...NEED_FIELDS,
+        stage: isString,
+        pr: nullOr(isNumber),
+        item: nullOr(isString),
+        url: nullOr(isString),
+        title: nullOr(isString),
+        notified: nullOr((value) =>
+          hasFields(value, {
+            at: nullOr(isString),
+            outcome: isString,
+            workspace: nullOr(isString),
+            detail: (v) => v === undefined || isString(v),
+          }),
+        ),
+        workspaces: strings,
+      }),
+  );
 
 const isFailedReadList = listOf({
   record: isString,

@@ -16,9 +16,11 @@ import {
   DORMANT_ARM,
   HEAD,
   PREV,
+  probeIn,
   REVIEWER_RUN,
   stickyBody,
   useDrivePrSuite,
+  writeFixture,
 } from "./drive-pr-harness.ts";
 import {
   fakeHub,
@@ -77,6 +79,8 @@ const RUNNING = {
     suite: "1",
     app: "example-review",
     title: null,
+    summary: null,
+    summaryGaveUp: false,
     startedAt: isoFromMs(Date.now() - 60_000),
     completedAt: null,
   },
@@ -158,6 +162,8 @@ describe("drive-status.ts reads its waits from the hub's copy", () => {
               suite: "2",
               app: "coderabbitai",
               title: "Review completed",
+              summary: null,
+              summaryGaveUp: false,
               startedAt: isoFromMs(completed - 60_000),
               completedAt: isoFromMs(completed),
             },
@@ -186,6 +192,91 @@ describe("drive-status.ts reads its waits from the hub's copy", () => {
     expect(forgeReads(drive.args)).toEqual([]);
     expect(
       ledger(homeDir).get("drive-status hub read served reviews"),
+    ).toBeGreaterThanOrEqual(1);
+  }, 60_000);
+
+  it("judges a failed reviewer check from the copy's summary: a gave-up summary ends the wait as the reviewer's failure, not a stale review", async () => {
+    const completed = Date.now() - 120_000;
+    const hub = fakeHub(() => ({
+      body: {
+        targets: [
+          copyOf({
+            ...HEADER,
+            "check:2": {
+              name: "AI review (shadow)",
+              status: "completed",
+              conclusion: "neutral",
+              head: HEAD,
+              url: null,
+              suite: "2",
+              app: "example-review",
+              title: "Review failed",
+              summary: "The reviewer failed and will not retry automatically.",
+              summaryGaveUp: true,
+              startedAt: isoFromMs(completed - 60_000),
+              completedAt: isoFromMs(completed),
+            },
+            // The reviewer's newest sticky is of the earlier head: without the
+            // check's gave-up summary, the wait would read as a stale review.
+            "comment:5165287731": {
+              author: "example-review[bot]",
+              association: "NONE",
+              body: stickyBody({ sha: PREV, backlog: false }),
+              createdAt: isoFromMs(completed + 30_000),
+              updatedAt: isoFromMs(completed + 30_000),
+              url: "https://github.com/example-org/example-repo/pull/999#issuecomment-5165287731",
+            },
+          }),
+        ],
+      },
+    }));
+    const homeDir = home(hub);
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      reviewedSha: PREV,
+      checkRuns: [
+        {
+          name: "AI review (shadow)",
+          status: "completed",
+          conclusion: "neutral",
+          app: "example-review",
+          title: "Review failed",
+          summary: "The reviewer failed and will not retry automatically.",
+        },
+        DORMANT_ARM,
+      ],
+    });
+    // A counting waiting pass: a verdict that ends the drive needs the
+    // replied-thread reconciliation sweep, which `--no-count` suppresses.
+    const r = await probeIn(
+      dir,
+      stateDir,
+      HEAD,
+      ["--timeout", "4", "--interval", "1"],
+      {
+        once: false,
+        env: {
+          HOME: homeDir,
+          USERPROFILE: homeDir,
+          JIG_HOME: join(homeDir, ".jig"),
+          JIG_GH_CACHE: "off",
+          DRIVE_PR_STUB_GH_TIMES: join(dir, "poll-times.log"),
+          DRIVE_PR_STUB_GH_LOG: join(dir, "gh-calls.log"),
+          DRIVE_PR_STUB_GH_ARGS: join(dir, "gh-args.log"),
+          DRIVE_PR_STATUS_MIN_INTERVAL: "1",
+          JIG__REVIEW__REVIEWER_POLL_MAX_SECONDS: "600",
+          DRIVE_PR_REVIEWER_APP: "example-review",
+        },
+      },
+    );
+    probeExit(r, 7);
+    expect(r.state).toBe("REVIEWER_FAILED");
+    // The verdict that ends the wait is gathered again from the forge.
+    expect(
+      ledger(homeDir).get("drive-status hub evaluation ends-wait"),
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      ledger(homeDir).get("drive-status hub read served checks"),
     ).toBeGreaterThanOrEqual(1);
   }, 60_000);
 
@@ -319,6 +410,8 @@ describe("drive-status.ts reads its waits from the hub's copy", () => {
               suite: "1",
               app: "example-review",
               title: "Review completed",
+              summary: null,
+              summaryGaveUp: false,
               startedAt: isoFromMs(Date.now() - STALLED_MIN_AGE_SEC * 3 * 1000),
               completedAt: stickyAt,
             },

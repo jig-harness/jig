@@ -195,6 +195,14 @@ CREATE UNIQUE INDEX attempt_once ON attempt (study, instance, case_id, arm)
   WHERE state <> 'released';
 CREATE INDEX attempt_open ON attempt (state, held);`,
   },
+  {
+    additive: false,
+    sql: `
+ALTER TABLE attempt ADD COLUMN selection TEXT;
+DROP INDEX attempt_once;
+CREATE UNIQUE INDEX attempt_once ON attempt (study, instance, case_id, arm, selection)
+  WHERE state <> 'released';`,
+  },
 ];
 
 interface Row {
@@ -204,6 +212,7 @@ interface Row {
   case_id: string;
   arm: Arm;
   manifest: string;
+  selection: string | null;
   owner: string;
   state: AttemptState;
   repository: string;
@@ -267,12 +276,19 @@ export function findAttempt(
   store: Attempts,
   key: CaseKey,
   arm: Arm,
+  selection?: string,
 ): Attempt | null {
   const row = store.db
     .query(
-      "SELECT * FROM attempt WHERE study = ? AND instance = ? AND case_id = ? AND arm = ? AND state <> 'released'",
+      `SELECT * FROM attempt WHERE study = ? AND instance = ? AND case_id = ? AND arm = ? AND state <> 'released'${selection === undefined ? "" : " AND (selection = ? OR selection IS NULL) ORDER BY selection IS NULL"}`,
     )
-    .get(key.study, key.instance, key.case, arm) as Row | null;
+    .get(
+      key.study,
+      key.instance,
+      key.case,
+      arm,
+      ...(selection === undefined ? [] : [selection]),
+    ) as Row | null;
   return row === null ? null : attemptOf(row);
 }
 
@@ -285,9 +301,13 @@ function readOrNull<T>(what: string, read: () => T): T | null {
 }
 
 /** What the case's judge has cost so far, or may have, whichever run asked it. */
-export function chargeFor(store: Attempts, key: CaseKey): Charge {
+export function chargeFor(
+  store: Attempts,
+  key: CaseKey,
+  manifest?: string,
+): Charge {
   const read = readOrNull("a judge's charge could not be read", () => ({
-    made: findAttempt(store, key, "judge"),
+    made: findAttempt(store, key, "judge", manifest),
   }));
   if (read === null) return { state: "unread" };
   const { made } = read;
@@ -377,6 +397,7 @@ function changed(
 interface Admission {
   key: CaseKey;
   manifest: string;
+  selection: string | undefined;
   limits: Limits;
   /** What a judge attempt is charged to; `null` for a check, which costs nothing. */
   charge: JudgeCharge | null;
@@ -385,10 +406,10 @@ interface Admission {
 /** Why the attempt may not begin, read inside the transaction that would write it; `null` when it may. */
 function refusal(
   store: Attempts,
-  { key, limits, charge }: Admission,
+  { key, selection, limits, charge }: Admission,
 ): Outcome<never, BeginCode> | null {
   const arm: Arm = charge === null ? "check" : "judge";
-  if (findAttempt(store, key, arm) !== null)
+  if (findAttempt(store, key, arm, selection) !== null)
     return failed(
       "already-attempted",
       `the ${arm} of ${key.case} was already attempted, and only the first attempt counts`,
@@ -432,9 +453,9 @@ function insert(store: Attempts, launch: string, ask: Admission): void {
   store.db
     .query(
       `INSERT INTO attempt
-       (launch, study, instance, case_id, arm, manifest, owner, state, repository, account, provider, model, zone,
+       (launch, study, instance, case_id, arm, manifest, selection, owner, state, repository, account, provider, model, zone,
         input_price, output_price, reserved, held, started_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       launch,
@@ -443,6 +464,7 @@ function insert(store: Attempts, launch: string, ask: Admission): void {
       key.case,
       charge === null ? "check" : "judge",
       ask.manifest,
+      ask.selection ?? null,
       encodeIdentity(ownIdentity()),
       // A check sends nothing: from its first moment it is the attempt in progress.
       charge === null ? "sending" : "prepared",
@@ -471,8 +493,9 @@ export function beginCheck(
   key: CaseKey,
   manifest: string,
   limits: Limits,
+  selection?: string,
 ): Outcome<string, BeginCode> {
-  return admit(store, { key, manifest, limits, charge: null });
+  return admit(store, { key, manifest, selection, limits, charge: null });
 }
 
 /** What the shared budget keeps of a judge attempt. */
@@ -519,10 +542,12 @@ export function reserveJudge(
   key: CaseKey,
   manifest: string,
   charge: JudgeCharge,
+  selection?: string,
 ): Outcome<string, BeginCode> {
   const admitted = admit(store, {
     key,
     manifest,
+    selection,
     limits: charge.limits,
     charge,
   });

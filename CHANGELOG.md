@@ -271,6 +271,7 @@ changes are marked **Breaking** and say what a consumer changes.
 - The glossary explains slot pools and slot leases in the proposed design
   for sharing one account's concurrency limit across hosts. These settings
   are still under design.
+- An experimental, advisory, read-only local study in [tools/pre-pr-simplification/](tools/pre-pr-simplification/README.md) ([design](design/pre-pr-simplification-study.md)) comparing ordinary semantic review against a pre-pull-request simplification challenge built on Jig's review-lens contract and an isolated fresh-reader comprehension check, linked from [M7](modules/M7-pr-lifecycle-review/README.md#help-the-next-person-take-responsibility-for-the-change). No review gate, maturity rule, audit criterion or merge policy changes.
 
 ### Changed
 
@@ -491,6 +492,52 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.438.0] - 2026-12-16
+
+### Added
+
+- The dispatcher's line tells infrastructure anomalies apart from a
+  person's decisions: every need in the snapshot (the dashboard's
+  `GET /state` and `jig dispatch line --json`) carries a `category`,
+  `anomaly` or `decision`, and an anomaly a `signature` naming its
+  mechanical root, such as a stage's launch that crashed within a minute
+  (`followup-rapid-exit`), a reviewer that failed (`reviewer-failed`) or a
+  drive's re-arm that ended without moving its ledger. A need that asks a
+  question or carries a decision a pass framed stays a decision.
+- Anomalies of one repository that share a cause, a stage and a signature
+  fold into one incident card listing the count, every target and when the
+  first and the last began, instead of one card per pull request.
+- Where reflection is on, the reflection route records each incident that
+  folds at least 2 needs, and each terminal signature on its first
+  occurrence, as one `dispatch-anomaly-<signature>` finding per repository,
+  stage and signature per week, so `review-reflections` can escalate a
+  recurring dispatcher or host fault into a tracked issue.
+
+## [0.437.3] - 2026-12-16
+
+### Fixed
+
+- A drive whose reviewer's check ends neutral and says it will not retry
+  (in its title or its summary) now stops on its first read (from the forge
+  or the hub's copy) as `REVIEWER_FAILED` (exit `7`), instead of polling.
+  The dispatcher raises the need at that first stop, rather than re-arming
+  the same head up to
+  `dispatch.reviewer_failures_before_escalation` times. Its notice says to
+  re-run the reviewer's check or push a new commit.
+- The need for a drive stopped by the reviewer's skip (`REVIEW_SKIPPED`,
+  exit `22`) or failed check (`REVIEWER_FAILED`, exit `7`) no longer offers
+  `Re-arm the drive`, which would stop the same way on the same head. It
+  offers `Investigate` and hold instead, and names what a re-arm needs
+  first: a re-run of the reviewer's check (GitHub's rerequest action) or a
+  new commit, then the manual re-arm (`/jig:drive-pr` in the driving
+  workspace) once that review appears or the head changes.
+
+## [0.437.2] - 2026-12-16
+
+### Fixed
+
+- The dispatcher's `change_probe` configuration documentation now describes Jira's change probe running on its own timer, as it does.
 
 ## [0.437.1] - 2026-12-16
 
@@ -15763,7 +15810,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.437.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.438.0...HEAD
+[0.438.0]: https://github.com/jig-harness/jig/compare/v0.437.3...v0.438.0
+[0.437.3]: https://github.com/jig-harness/jig/compare/v0.437.2...v0.437.3
+[0.437.2]: https://github.com/jig-harness/jig/compare/v0.437.1...v0.437.2
 [0.437.1]: https://github.com/jig-harness/jig/compare/v0.437.0...v0.437.1
 [0.437.0]: https://github.com/jig-harness/jig/compare/v0.436.0...v0.437.0
 [0.436.0]: https://github.com/jig-harness/jig/compare/v0.435.0...v0.436.0
