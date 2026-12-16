@@ -34,6 +34,10 @@ code's own tables and checks them
 [outcome-check/](outcome-check/README.md) is an experimental, read-only
 study of one delivery goal's handoff to a later outcome check.
 
+[review-capacity/](review-capacity/README.md) is an experimental, read-only
+study of a dispatcher's outcome log: whether holding new pickups while a
+person's review queue is deep would have helped.
+
 ## Runtime choice
 
 Use the exact Bun version in [mise.toml](../mise.toml), including when the target

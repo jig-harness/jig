@@ -1,6 +1,7 @@
 /** The ledger's JSON fields, shared by its reader and the stable marker schema. */
 import { OUTCOMES } from "../outcome.ts";
-import { type Infer, s } from "../../../../../shared/shapes.ts";
+import { type Infer, matches, s } from "../../../../../shared/shapes.ts";
+import { parseMs } from "../../../../../shared/time.ts";
 import { AUTONOMY_LEVELS } from "../../../../../shared/autonomy-values.ts";
 import type { ProbeStop } from "../status/probe-stop.ts";
 import { ANSWER_FORM_NAMES } from "../../../../../shared/decisions/decision-values.ts";
@@ -257,9 +258,10 @@ const payloadFields = <const V extends readonly number[]>(
     rulings: s.optional(s.array(ruling)),
     resolvedParks: s.optional(s.array(receipt)),
     // Published unrestricted on v1, as the stable ledger accepted unknown keys
-    // before these fields existed; the reader checks both (`ledger-churn.ts`).
+    // before these fields existed; the reader checks them (`ledger-churn.ts`, `ledger-round-evidence.ts`).
     roundPaths: s.optional(s.unknown()),
     churnAckRound: s.optional(s.unknown()),
+    roundEvidence: s.optional(s.unknown()),
     driver: LEDGER_DRIVER_SHAPE,
     narrative: texts,
     cut: texts,
@@ -303,4 +305,14 @@ export type LedgerHeld = Infer<typeof LEDGER_HELD_SHAPE>;
 export type LedgerDriver = Omit<Infer<typeof LEDGER_DRIVER_SHAPE>, "probe"> & {
   probe?: ProbeStop;
 };
+
+/** A driver's timestamps are instants as well as strings in its JSON shape. */
+export function isLedgerDriver(v: unknown): v is LedgerDriver {
+  return (
+    matches(LEDGER_DRIVER_SHAPE, v) &&
+    Number.isFinite(parseMs(v.heartbeat)) &&
+    (v.started === undefined || Number.isFinite(parseMs(v.started))) &&
+    (v.personStop === undefined || Number.isFinite(parseMs(v.personStop.at)))
+  );
+}
 export type LedgerClaimRef = Infer<typeof LEDGER_CLAIM_REF_SHAPE>;

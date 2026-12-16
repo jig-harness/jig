@@ -34,6 +34,7 @@ function dashboardCommand(
     machine?.dashboardSocket ?? null,
     actSettings(machine),
     machine?.dashboardHub ?? null,
+    machine?.dashboardViewerGrants ?? null,
   );
 }
 

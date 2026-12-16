@@ -158,6 +158,42 @@ describe("dashboard.hub config and hub-sourced dashboard server", () => {
     });
     expect(badActs.ok).toBe(false);
 
+    // Local dashboard.grants validate viewers, repository lists and fleet visibility.
+    const withGrants = dashboardSettings({
+      listen: "127.0.0.1:8765",
+      grants: {
+        "Alice@Example.com": "all",
+        "bob@example.com": ["Acme/Core"],
+        "carol@example.com": { repositories: "all", fleet: false },
+      },
+    });
+    expect(withGrants.ok).toBe(true);
+    if (!withGrants.ok) return;
+    expect(withGrants.value.dashboardViewerGrants).toEqual([
+      { viewer: "alice@example.com", repositories: "all" },
+      { viewer: "bob@example.com", repositories: ["acme/core"] },
+      {
+        viewer: "carol@example.com",
+        repositories: "all",
+        fleetResources: false,
+      },
+    ]);
+    expect(
+      dashboardSettings({
+        listen: "127.0.0.1:8765",
+        grants: {
+          "bob@example.com": { repositories: ["acme/core"], fleet: true },
+        },
+      }).ok,
+    ).toBe(false);
+    expect(
+      dashboardSettings({
+        listen: "127.0.0.1:8765",
+        grants: { "bob@example.com": "all" },
+        hub: { socket: "/tmp/hub-feed.sock" },
+      }).ok,
+    ).toBe(false);
+
     const listen = { host: "127.0.0.1", port: 8765 };
     const withoutHub = readerSettings(listen, true, [], null, null);
     expect(readerSettings(listen, true, [], null, null, null)).toBe(withoutHub);

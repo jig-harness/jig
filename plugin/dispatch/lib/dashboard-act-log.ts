@@ -20,6 +20,11 @@ import {
 import { dirname, join } from "node:path";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import type {
+  AnswerSubmissionState,
+  InboxReceiver,
+  StationReceiptState,
+} from "./dashboard-relay-contract.ts";
 
 /** How one act ended: `started` (written before `jig send` runs; a send with no later line did not finish or was not recorded), `jig send` ran and exited 0, ran and did not, or the route refused the request. */
 export type ActOutcome = "started" | "sent" | "failed" | "refused";
@@ -49,6 +54,12 @@ export interface ActLine {
   /** A refusal's or failure's code and reason. */
   code?: string;
   reason?: string;
+  /** Durable Inbox metadata attached to the act, when supplied. */
+  questionId?: string;
+  optionVersion?: string;
+  receiver?: InboxReceiver;
+  submissionState?: AnswerSubmissionState;
+  receiptState?: StationReceiptState;
 }
 
 /** The most lines `GET /acts` answers with. */
