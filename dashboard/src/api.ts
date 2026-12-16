@@ -302,6 +302,22 @@ export function readCapacity(
   );
 }
 
+/** `GET /changes` long-poll wake answer on hub-backed dashboards. */
+export interface ChangesAnswer {
+  changed: boolean;
+  reset: boolean;
+  cursor: string;
+}
+
+export function isChangesAnswer(value: unknown): value is ChangesAnswer {
+  return (
+    isRecord(value) &&
+    typeof value.changed === "boolean" &&
+    typeof value.reset === "boolean" &&
+    typeof value.cursor === "string"
+  );
+}
+
 /** `GET /state`. */
 export function readState(
   token: string,
@@ -311,6 +327,21 @@ export function readState(
     `/state?token=${encodeURIComponent(token)}`,
     isStateAnswer,
     signal,
+  );
+}
+
+/** `GET /changes`: long-poll until a hub world/report change arrives or `waitMs` elapses. */
+export function readChanges(
+  token: string,
+  since: string,
+  waitMs = 25_000,
+  signal?: AbortSignal,
+): Promise<ReadResult<ChangesAnswer>> {
+  return read(
+    `/changes?token=${encodeURIComponent(token)}&since=${encodeURIComponent(since)}&waitMs=${encodeURIComponent(String(waitMs))}`,
+    isChangesAnswer,
+    signal,
+    waitMs + READ_DEADLINE_MS,
   );
 }
 

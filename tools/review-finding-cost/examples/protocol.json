@@ -1,0 +1,11 @@
+{
+  "decisionOwner": "the repository's review maintainer",
+  "minGradedSample": 4,
+  "minCoverage": 0.8,
+  "maxUnresolvedShare": 0.25,
+  "severeLevels": ["critical", "high"],
+  "maxSevereFindingsLost": 0,
+  "maxValidFindingsLost": 0,
+  "minAvoidableSpendShare": 0.2,
+  "minProofGapPatches": 2
+}

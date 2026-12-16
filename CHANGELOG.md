@@ -493,6 +493,20 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.440.1] - 2026-12-16
+
+### Fixed
+
+- On Jira, `validate-labels.ts --check-tracker` checked a child drafted before its parent was filed as if the parent would be a standard issue, even where the parent would be filed as a higher-level issue type such as an Epic (`issue_tracker.jira.issue_type`). The check then read a different create screen from the one the filing used. A draft now names the parent's type, `"parentPending": {"type": "<the parent's type>"}` (with the parent's own `"parent"` when it has one), and is checked under the issue type that parent will get; `"parentPending": true` is still accepted where it is enough, and otherwise the check asks for its type and own parent. A child whose issue type would not be below its parent's, such as an Epic under an Epic, is refused before anything is written, whether the parent is filed or not; a configured `issue_tracker.jira.subtask_type` must name a sub-task type, and a parent type whose hierarchy level the create metadata does not give is reported as unresolved.
+- The dashboard reader now retries a failed read of its own process start time once on its next read. A transient process-table failure at startup no longer leaves an access record that `jig dispatch dashboard --access` refuses as unverified.
+
+## [0.440.0] - 2026-12-16
+
+### Added
+
+- The hub source feed (`/feed`) overlays newer webhook-updated and reconciled world facts (`world_targets` and `world_facts`) onto host projections before serving snapshots or incremental changes, so hub-backed dispatch dashboards immediately clear merged or closed pull requests from the Merge tab and reflect live head pushes, check runs, reviews, labels, draft or mergeability transitions, and Linear issue updates without waiting for a dispatcher tick, strictly obeying `feed.grants` with no live forge or tracker calls.
+- `/feed` `changes` and the hub-backed dashboard's `GET /changes` support change-driven long-polling (`waitMs`) that wakes on hub `change_log` and host report advances so open dashboard tabs refresh promptly after webhooks apply. **Consumer action:** none.
+
 ## [0.439.0] - 2026-12-16
 
 ### Added
@@ -15838,7 +15852,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.439.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.440.1...HEAD
+[0.440.1]: https://github.com/jig-harness/jig/compare/v0.440.0...v0.440.1
+[0.440.0]: https://github.com/jig-harness/jig/compare/v0.439.0...v0.440.0
 [0.439.0]: https://github.com/jig-harness/jig/compare/v0.438.0...v0.439.0
 [0.438.0]: https://github.com/jig-harness/jig/compare/v0.437.3...v0.438.0
 [0.437.3]: https://github.com/jig-harness/jig/compare/v0.437.2...v0.437.3

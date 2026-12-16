@@ -46,6 +46,7 @@ import {
 import {
   FACETS,
   type NewIssue,
+  type PendingParent,
   TrackerRequestError,
 } from "../../do-item/scripts/lib/tracker/port.ts";
 import { readConfig } from "../../../shared/consumer.ts";
@@ -173,7 +174,7 @@ interface IssueRead {
   nativeType?: string | null;
   filing?: NewIssue | undefined;
   /** The draft is a child whose parent is filed after this check. */
-  parentPending?: boolean;
+  parentPending?: PendingParent;
 }
 
 /** The labels, and with an issue its facets and type, that stdin names; or a usage message. */
@@ -202,8 +203,30 @@ function stdinIssue(text: string): IssueRead | string {
     facets,
     nativeType: (issue.nativeType as string | null | undefined) ?? null,
     filing: filingDraft(issue, labels, facets),
-    ...(issue.parentPending === true ? { parentPending: true } : {}),
+    ...pendingOf(issue),
   };
+}
+
+/** The `parentPending` entry of a stdin issue that names a pending parent. */
+function pendingOf(issue: Record<string, unknown>): {
+  parentPending?: PendingParent;
+} {
+  const pending = pendingParentOf(issue.parentPending);
+  return pending === null || pending === "invalid"
+    ? {}
+    : { parentPending: pending };
+}
+
+/** The pending parent a stdin issue names, `null` for none, or `invalid` for any other shape. */
+function pendingParentOf(value: unknown): PendingParent | null | "invalid" {
+  if (value === undefined || value === false) return null;
+  if (value === true) return true;
+  if (value === null || typeof value !== "object") return "invalid";
+  const { type, parent } = value as Record<string, unknown>;
+  const named = (v: unknown): v is string => typeof v === "string" && v !== "";
+  if (!named(type)) return "invalid";
+  if (parent === undefined || parent === null) return { type };
+  return named(parent) ? { type, parent } : "invalid";
 }
 
 /** Whether the facet fields of a stdin issue have their expected shapes. */
@@ -214,7 +237,8 @@ function validFacetShape(issue: Record<string, unknown>): boolean {
     optionalText(issue.type) &&
     optionalText(issue.size) &&
     optionalText(issue.nativeType) &&
-    (issue.priority === undefined || Number.isInteger(issue.priority))
+    (issue.priority === undefined || Number.isInteger(issue.priority)) &&
+    pendingParentOf(issue.parentPending) !== "invalid"
   );
 }
 
@@ -374,7 +398,9 @@ async function validateFiling(
     // so it is resolved even when no facet is missing.
     const placement = await tracker.filedAs(
       filing,
-      issue.parentPending ? { parentPending: true } : undefined,
+      issue.parentPending === undefined
+        ? undefined
+        : { parentPending: issue.parentPending },
     );
     const unavailable =
       missing.length === 0

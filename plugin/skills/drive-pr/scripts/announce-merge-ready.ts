@@ -58,7 +58,7 @@ import {
 } from "./lib/announce-ready.ts";
 import { parsePrSnapshot } from "./lib/ci-hold.ts";
 import { ciHoldLabelSetting } from "./lib/overlay.ts";
-import { announcePolicyBase } from "./lib/driver/policy-base.ts";
+import { announcePolicyBaseForCaller } from "./lib/driver/policy-base.ts";
 
 /** How messages name the repository's CI-hold label. */
 const holdName = (): string => ciHoldLabelSetting() ?? "CI hold";
@@ -148,7 +148,7 @@ async function skippersGate(
 ): Promise<{ rc: number; pending: boolean }> {
   const skippers = await draftSkippersRan(pr, head);
   if (skippers.ok) return { rc: 0, pending: false };
-  const notYet = skippers.failure.code === "not-yet";
+  const notYet = skippers.failure.code !== "unreadable";
   console.error(
     `announce-merge-ready: ${skippers.failure.reason} — refusing to announce${notYet ? "; re-run once it has run on the Ready pull request" : ""}`,
   );
@@ -185,8 +185,7 @@ async function main(): Promise<number> {
   // A driver pass inherits its base-branch policy commit, but only for the
   // pull request it drives; any other announcement resolves its own, so the
   // draft-skipping reviewers come from the announced PR's base either way.
-  if ((process.env.DRIVE_PR_TARGET ?? "").trim() !== pr)
-    await announcePolicyBase(pr);
+  await announcePolicyBaseForCaller(pr);
 
   // Read stdin BEFORE the status call: a terminal with no redirect would
   // otherwise block here after the network round-trip, looking like a hung

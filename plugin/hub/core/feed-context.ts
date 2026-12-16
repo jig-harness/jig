@@ -19,7 +19,8 @@ import type { HubPorts } from "./ports.ts";
 import type { UnitContext } from "./unit.ts";
 
 export interface FeedRouteOptions {
-  readonly ports: Pick<HubPorts, "storage" | "clock" | "observability">;
+  readonly ports: Pick<HubPorts, "storage" | "clock" | "observability"> &
+    Partial<Pick<HubPorts, "changes">>;
   readonly grants: readonly ViewerGrant[];
   readonly version: string;
   readonly health: () => HealthReport;

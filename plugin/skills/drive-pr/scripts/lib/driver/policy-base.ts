@@ -253,3 +253,16 @@ export async function announcePolicyBase(pr: string): Promise<void> {
   const notice = policyBaseNotice(await exportPolicyBase(pr));
   if (notice !== null) console.error(notice);
 }
+
+/**
+ * `announcePolicyBase` outside the driver pass for `pr`: a pass whose driver
+ * exported the commit already inherits it in `$DRIVE_PR_TARGET`, and every
+ * other caller — a person's status gate, a standalone announcement or a
+ * standalone summary enumeration — resolves `pr`'s base itself, so readers
+ * requiring the base-branch policy read it rather than failing closed on a
+ * missing `$DRIVE_PR_POLICY_BASE`.
+ */
+export async function announcePolicyBaseForCaller(pr: string): Promise<void> {
+  if ((process.env.DRIVE_PR_TARGET ?? "").trim() === pr) return;
+  await announcePolicyBase(pr);
+}

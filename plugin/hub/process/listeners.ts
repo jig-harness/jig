@@ -307,6 +307,7 @@ function guardingDirectory(directory: string): Outcome<void, "unavailable"> {
 function serveSocket(
   bind: Extract<Bind, { unix: string }>,
   fetch: (request: Request, server: Bun.Server<unknown>) => Promise<Response>,
+  idleTimeout: number,
 ): Outcome<ReturnType<typeof Bun.serve>, "unavailable"> {
   const where = `the feed socket ${bind.unix}`;
   const made = attempt(
@@ -324,7 +325,10 @@ function serveSocket(
   const started = attempt("unavailable", `cannot bind ${where}`, () =>
     Bun.serve({
       unix: bind.unix,
-      fetch,
+      fetch(request, server) {
+        server.timeout(request, idleTimeout);
+        return fetch(request, server);
+      },
       maxRequestBodySize: REQUEST_BODY_LIMIT,
     }),
   );
@@ -353,7 +357,7 @@ export function startListener(
   const where = "unix" in bind ? bind.unix : `${bind.hostname}:${bind.port}`;
   const started =
     "unix" in bind
-      ? serveSocket(bind, fetch)
+      ? serveSocket(bind, fetch, idleSeconds(spec))
       : attempt(
           "unavailable",
           `the ${spec.name} listener cannot bind ${where}`,

@@ -143,6 +143,13 @@ unobserved effort unknown.
 Elapsed time between comments measures delay. It cannot tell you how long
 someone spent investigating.
 
+An experimental, read-only study
+([tools/review-finding-cost/](../../tools/review-finding-cost/README.md))
+joins findings to their downstream lifecycle and independent verdicts, separates
+reviewer spend, responding agent spend, observed human effort and elapsed wait,
+and replays the advisory alternative in which a claim with a proof gap stays a
+question ([study design](../../design/review-finding-cost-study.md)).
+
 ## Merge conflicts: share and coverage
 
 Parallel work's conflict rate measures pull requests, rather than how many

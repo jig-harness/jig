@@ -88,7 +88,12 @@ Use [M11's measurement guidance](../M11-process-observability/#measure-the-work-
 to weigh that effort alongside unique catches, severity and missed blockers.
 If a class of false alarms is expensive, try requiring the reviewer to check
 the missing fact before suggesting a fix. Replay the same cases to see which
-valid warnings that would lose before changing the review.
+valid warnings that would lose before changing the review. An experimental,
+read-only study
+([tools/review-finding-cost/](../../tools/review-finding-cost/README.md))
+replays that advisory alternative over bounded local data and records the
+conditions for a wider trial
+([study design](../../design/review-finding-cost-study.md)).
 
 ## The two companion cycles
 

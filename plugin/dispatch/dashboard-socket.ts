@@ -180,6 +180,7 @@ function socketIsLive(path: string): boolean {
 export function bindSocket(
   path: string,
   fetch: (request: Request) => Response | Promise<Response>,
+  options?: { readonly idleTimeout?: number },
 ): Outcome<BoundSocket, "socket-unusable"> {
   const unusable = (reason: string, cause?: unknown) =>
     failed("socket-unusable", `dashboard.socket ${reason}`, cause);
@@ -223,8 +224,15 @@ export function bindSocket(
   // The socket is born under a umask that grants the group and others
   // nothing, so no other user can open it between bind and chmod.
   const before = process.umask(0o177);
+  const idleTimeout = options?.idleTimeout;
   const bound = attempt("socket-unusable", "", () =>
-    Bun.serve({ unix: path, fetch }),
+    Bun.serve({
+      unix: path,
+      fetch(request, server) {
+        if (idleTimeout !== undefined) server.timeout(request, idleTimeout);
+        return fetch(request);
+      },
+    }),
   );
   process.umask(before);
   if (!bound.ok) return unusable("cannot be bound", bound.failure.cause);
