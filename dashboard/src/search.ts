@@ -309,8 +309,9 @@ export function useView(
           "",
           `${location.pathname}${withParam(location.search, "view", fromHash)}${location.hash}`,
         );
-      } catch {
-        // Ignore history restrictions in sandboxed environments.
+      } catch (cause) {
+        if (!(cause instanceof DOMException)) throw cause;
+        // Restricted history in sandboxed contexts keeps view selection in memory.
       }
       window.scrollTo({ top: 0 });
     };
@@ -322,11 +323,16 @@ export function useView(
     setNamed(next);
     const nextHash =
       hashRouteOf(location.hash).view !== null ? "" : location.hash;
-    history.replaceState(
-      null,
-      "",
-      `${location.pathname}${withParam(location.search, "view", next)}${nextHash}`,
-    );
+    try {
+      history.replaceState(
+        null,
+        "",
+        `${location.pathname}${withParam(location.search, "view", next)}${nextHash}`,
+      );
+    } catch (cause) {
+      if (!(cause instanceof DOMException)) throw cause;
+      // Restricted history in sandboxed contexts keeps view selection in memory.
+    }
     window.scrollTo({ top: 0 });
   }, []);
   return [named ?? settled ?? "needs", change];

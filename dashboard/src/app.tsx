@@ -193,7 +193,8 @@ function useHostFilter(): [HostScope, (scope: HostScope) => void] {
     setScope(normalized);
     try {
       replaceParam("host", normalized === ALL_HOSTS ? null : normalized);
-    } catch {
+    } catch (cause) {
+      if (!(cause instanceof DOMException)) throw cause;
       // Restricted history keeps the host display filter in memory.
     }
   };
@@ -569,7 +570,7 @@ function WorkSummaryStrip({ view }: { view: PageView }) {
   return (
     <section className="relayWorkStrip" aria-label="Work summary">
       <span className="mut">
-        {workItems.length} {noun} in view:
+        {workItems.length} {noun} across the line:
       </span>
       <span className="relayWorkStripLinks">
         {workItems.slice(0, 6).map((item) => {

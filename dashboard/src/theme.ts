@@ -13,6 +13,7 @@ export type Theme = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
 const KEY = "theme";
+const STORAGE_KEY = `jig-dispatch-dashboard:${KEY}`;
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 const useIsomorphicLayoutEffect =
@@ -59,7 +60,7 @@ export function themeSearch(search: string, theme: Theme): string {
 }
 
 function isStorageError(cause: unknown): boolean {
-  return cause instanceof DOMException || cause instanceof Error;
+  return cause instanceof DOMException;
 }
 
 /** Reads the persisted theme preference, returning `null` if storage is unavailable or restricted. */
@@ -69,7 +70,7 @@ export function readStoredTheme(
   if (storage === undefined) return readKept(KEY);
   if (storage === null) return null;
   try {
-    return storage.getItem(KEY);
+    return storage.getItem(STORAGE_KEY);
   } catch (cause) {
     if (!isStorageError(cause)) throw cause;
     return null;
@@ -85,8 +86,8 @@ export function writeStoredTheme(
   if (storage === undefined) return writeKept(KEY, value);
   if (storage === null) return false;
   try {
-    if (value === null) storage.removeItem(KEY);
-    else storage.setItem(KEY, value);
+    if (value === null) storage.removeItem(STORAGE_KEY);
+    else storage.setItem(STORAGE_KEY, value);
     return true;
   } catch (cause) {
     if (!isStorageError(cause)) throw cause;
@@ -170,7 +171,8 @@ export function useTheme(): {
     ) {
       try {
         replaceParam("theme", null);
-      } catch {
+      } catch (cause) {
+        if (!(cause instanceof DOMException)) throw cause;
         // Restricted history in sandboxed/file contexts keeps the in-memory choice.
       }
     }

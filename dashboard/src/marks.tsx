@@ -37,6 +37,7 @@ export function Strip({
       <div className="relayStrip stripIn">
         <div className="relayLogo brand">
           <RelayLogo />
+          <span className="vh">Jig Dispatch</span>
         </div>
         {nav}
         <div className="tick" aria-live="polite">

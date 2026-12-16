@@ -50,7 +50,7 @@ describe("Relay shell layout at desktop and phone viewports", () => {
           expect(navBox.position).not.toBe("fixed");
           expect(navBox.bottom).toBeLessThan(120);
 
-          // Jig brand logo keeps theme-specific ink & accent vector paths.
+          // Jig brand logo keeps theme-specific ink & accent vector paths at full wordmark dimensions.
           expect(
             await page.locator('.relayLogoSvg path[fill="var(--ink)"]').count(),
           ).toBeGreaterThan(0);
@@ -59,6 +59,10 @@ describe("Relay shell layout at desktop and phone viewports", () => {
               .locator('.relayLogoSvg rect[fill="var(--accent)"]')
               .count(),
           ).toBe(1);
+          const logoWidth = await page
+            .locator(".relayLogoSvg")
+            .evaluate((el) => el.getBoundingClientRect().width);
+          expect(logoWidth).toBeGreaterThanOrEqual(85);
 
           // Administrative views remain accessible.
           expect(
@@ -137,6 +141,11 @@ describe("Relay shell layout at desktop and phone viewports", () => {
           for (const tab of tabBoxes) {
             expect(tab.height).toBeGreaterThanOrEqual(44);
           }
+
+          const phoneLogoWidth = await page
+            .locator(".relayLogoSvg")
+            .evaluate((el) => el.getBoundingClientRect().width);
+          expect(phoneLogoWidth).toBeGreaterThanOrEqual(70);
 
           // Clicking Work switches to Work with sub-nav and keeps bottom bar.
           await page.locator('.relayNav [data-relay-tab="work"]').click();

@@ -69,7 +69,10 @@ function resolvePrSide(
 ): { prNumber: number | null; prUrl: string | null } {
   const parsed = pr ?? (targetPr === null ? null : Number(targetPr));
   if (parsed !== null) {
-    const explicit = targetPr === null ? null : url;
+    const explicit =
+      targetPr !== null
+        ? url
+        : (links?.prs.find((p) => p.number === parsed)?.url ?? null);
     return {
       prNumber: parsed,
       prUrl: resolvePrLink(repo, parsed, explicit, forges),
@@ -94,7 +97,9 @@ function resolveItemSide(
 ): { issueKey: string | null; issueUrl: string | null } {
   const directKey = item ?? (isPrTarget ? null : target);
   if (directKey !== null) {
-    const explicit = isPrTarget ? null : url;
+    const explicit = !isPrTarget
+      ? url
+      : (links?.items.find((i) => i.key === directKey)?.url ?? null);
     return {
       issueKey: directKey,
       issueUrl: resolveItemLink(repo, directKey, explicit, forges),
@@ -221,7 +226,9 @@ export function relayWorkItems(
   const all = [
     ...(line.ready ?? []).map((r) => readyItem(r, forges)),
     ...line.sessions.map((s) => sessionItem(s, forges)),
-    ...line.needs.map((n) => needItem(n, forges)),
+    ...line.needs
+      .filter((n) => n.repo !== "host" && n.target.trim() !== "")
+      .map((n) => needItem(n, forges)),
     ...line.queue.map((q) => queueItem(q, forges)),
   ];
   const seen = new Set<string>();

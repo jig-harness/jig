@@ -120,7 +120,7 @@ html[data-theme="dark"] .dd {
   text-decoration: none;
 }
 
-.relayLogoSvg {
+.relayLogo .relayLogoSvg {
   display: block;
   width: 90px;
   height: 45px;
@@ -294,6 +294,11 @@ html[data-theme="dark"] .dd {
   background: var(--sunk);
 }
 
+.relayTheme:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .relayTheme select {
   position: absolute;
   inset: 0;
@@ -415,15 +420,35 @@ a.record-id {
   }
 }
 
-/* Intermediate narrow desktop */
-@media (max-width: 1080px) {
+/* Intermediate narrow desktop: wrap diagnostics utility row cleanly to prevent horizontal overflow */
+@media (max-width: 1120px) and (min-width: 801px) {
   .relayStrip {
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 0 12px;
     padding: 0 16px;
   }
 
+  .relayLogo {
+    order: 1;
+  }
+
   .relayNav {
-    gap: 12px;
+    order: 2;
+    gap: 14px;
+  }
+
+  .relayControls {
+    order: 3;
+    margin-left: auto;
+  }
+
+  .relayUtility {
+    order: 4;
+    flex: 1 0 100%;
+    margin-left: 0;
+    justify-content: space-between;
+    border-top: 1px solid var(--line);
+    padding: 2px 0;
   }
 }
 
@@ -441,7 +466,7 @@ a.record-id {
     margin-left: -2px;
   }
 
-  .relayLogoSvg {
+  .relayLogo .relayLogoSvg {
     width: 73px;
     height: 36px;
   }
@@ -562,7 +587,8 @@ a.record-id {
     padding: 8px 12px calc(88px + env(safe-area-inset-bottom));
   }
 
-  .keyBar {
+  .keyBar,
+  .keyToast {
     bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }

@@ -97,13 +97,13 @@ describe("browser storage persistence and graceful fallback", () => {
     expect(writeStoredTheme("dark", null)).toBe(false);
     const blocked: Pick<Storage, "getItem" | "setItem" | "removeItem"> = {
       getItem: () => {
-        throw new Error("SecurityError: storage disabled");
+        throw new DOMException("storage disabled", "SecurityError");
       },
       setItem: () => {
-        throw new Error("QuotaExceededError");
+        throw new DOMException("storage full", "QuotaExceededError");
       },
       removeItem: () => {
-        throw new Error("SecurityError");
+        throw new DOMException("storage disabled", "SecurityError");
       },
     };
     expect(readStoredTheme(blocked)).toBeNull();

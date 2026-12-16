@@ -189,6 +189,7 @@ export function resolvePrLink(
   forges: Forges | null,
 ): string | null {
   const digits = String(pr)
+    .trim()
     .replace(/^PR\s*/i, "")
     .replace(/^#/, "");
   if (!/^\d+$/.test(digits)) return null;

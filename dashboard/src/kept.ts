@@ -13,7 +13,7 @@ const PREFIX = "jig-dispatch-dashboard:";
 // failure is not an answer about storage.
 
 function isStorageError(cause: unknown): boolean {
-  return cause instanceof DOMException || cause instanceof Error;
+  return cause instanceof DOMException;
 }
 
 function store(): Storage | null {

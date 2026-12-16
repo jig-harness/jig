@@ -42,7 +42,7 @@ function mountHarness(url: string, initialDark: boolean, blockStorage = false) {
   if (blockStorage) {
     Object.defineProperty(dom, "localStorage", {
       get() {
-        throw new Error("SecurityError: storage blocked");
+        throw new DOMException("storage blocked", "SecurityError");
       },
       configurable: true,
     });
