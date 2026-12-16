@@ -71,7 +71,7 @@ export function anomalyFindingEvent(
   week: string,
 ): FindingEvent {
   const count = need.incident?.count ?? 1;
-  const targets = need.incident?.targets ?? [need.target];
+  const targets = need.incident?.members.map((m) => m.target) ?? [need.target];
   const first = need.incident?.firstSeen ?? need.since;
   const last = need.incident?.lastSeen ?? need.since;
   const terminal = TERMINAL_SIGNATURES.has(need.signature);

@@ -31,8 +31,8 @@ import type { Action } from "./types.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { parseMs } from "../../shared/time.ts";
 
-/** A launch that ended this soon after its record was written, with no result, crashed on start. */
-export const RAPID_EXIT_MS = 60_000;
+/** A launch that failed this soon after its record was written, with no result, crashed on start. */
+const RAPID_EXIT_MS = 60_000;
 
 /** How many anomalies sharing a signature fold into one incident. */
 export const INCIDENT_AT_LEAST = 2;
@@ -98,6 +98,24 @@ function launchOf(
   return id === null ? undefined : records.find((r) => r.record.id === id);
 }
 
+/** What an ended launch's exit and report say went wrong with the host or its tools; `null` when nothing mechanical. */
+function endedSignature(
+  found: ReadRecord,
+  exit: Extract<ReadRecord["state"], { kind: "ended" }>["exit"],
+  stage: string,
+): string | null {
+  if (exit.startup !== undefined) return `${stage}-startup`;
+  const cause = found.report?.report.cause;
+  if (cause !== undefined && INFRA_REPORT_CAUSES.has(cause))
+    return `${stage}-${cause}`;
+  // A pass that exited cleanly without a result did nothing wrong mechanically.
+  if (found.result !== null || exit.code === 0) return null;
+  const ran = parseMs(exit.at) - parseMs(found.record.createdAt);
+  return Number.isFinite(ran) && ran <= RAPID_EXIT_MS
+    ? `${stage}-rapid-exit`
+    : null;
+}
+
 /** What a launch's own record says went wrong with the host or its tools; `null` when it names nothing mechanical. */
 function launchSignature(found: ReadRecord): string | null {
   const stage = stageWord(found.record.action);
@@ -105,14 +123,8 @@ function launchSignature(found: ReadRecord): string | null {
     return `${stage}-result-unwritten`;
   const { state } = found;
   if (state.kind === "died") return `${stage}-died`;
-  if (state.kind !== "ended") return null;
-  if (state.exit.startup !== undefined) return `${stage}-startup`;
-  const cause = found.report?.report.cause;
-  if (cause !== undefined && INFRA_REPORT_CAUSES.has(cause))
-    return `${stage}-${cause}`;
-  const ran = parseMs(state.exit.at) - parseMs(found.record.createdAt);
-  return found.result === null && Number.isFinite(ran) && ran <= RAPID_EXIT_MS
-    ? `${stage}-rapid-exit`
+  return state.kind === "ended"
+    ? endedSignature(found, state.exit, stage)
     : null;
 }
 
@@ -188,7 +200,7 @@ function incidentOf(members: readonly LineNeed[]): LineNeed {
   const incident: LineIncident = {
     signature: first.signature as string,
     count: sorted.length,
-    targets,
+    members: sorted.map((n) => ({ target: n.target, since: n.since })),
     firstSeen: first.since,
     lastSeen: last.since,
   };

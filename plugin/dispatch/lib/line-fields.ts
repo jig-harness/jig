@@ -293,7 +293,7 @@ export const NEED_FIELDS: Fields = {
     hasFields(value, {
       signature: isString,
       count: isNumber,
-      targets: (v) => Array.isArray(v) && v.every(isString),
+      members: listOf({ target: isString, since: isTime }),
       firstSeen: isTime,
       lastSeen: isTime,
     }),

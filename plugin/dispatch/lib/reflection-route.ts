@@ -120,6 +120,7 @@ export interface ReflectionReport {
 
 export type RouteFailure =
   | "reflection-unreadable"
+  | "line-unreadable"
   | "repository-unread"
   | "store-unavailable"
   | "store-failed"
@@ -135,11 +136,24 @@ export interface RouteOptions {
   /** What the tick has left of its deadline, which an append's deadline is cut to; `null` for no limit. */
   timeLeftMs?: number | null;
   /** The newest line's needs, whose repeated or terminal infrastructure anomalies are recorded (`reflection-anomalies.ts`); read once, only when a repository's route is on. */
-  needs?: () => readonly LineNeed[];
+  needs?: () => Outcome<readonly LineNeed[], "line-unreadable">;
 }
 
-/** The options with the newest line's needs read once. */
-type RunOptions = Omit<RouteOptions, "needs"> & { needs: readonly LineNeed[] };
+/** The options with the newest line's needs read once, and why they did not read. */
+type RunOptions = Omit<RouteOptions, "needs"> & {
+  needs: readonly LineNeed[];
+  needsUnread: string | null;
+};
+
+/** The newest line's needs as the route reads them: none, with the reason, when the line does not read. */
+function readNeeds(
+  options: RouteOptions,
+): Pick<RunOptions, "needs" | "needsUnread"> {
+  const read = options.needs?.() ?? ok([]);
+  return read.ok
+    ? { needs: read.value, needsUnread: null }
+    : { needs: [], needsUnread: read.failure.reason };
+}
 
 /**
  * The repository's reflection settings: its default branch's configuration
@@ -572,6 +586,19 @@ async function appendEvents(
   }
 }
 
+/** Say on the receipt that the newest line did not read, so its anomalies wait for one that does. */
+function noteUnreadLine(run: RepoRun): void {
+  const unread = run.options.needsUnread;
+  if (unread === null) return;
+  run.report.failures.push(
+    failure(
+      run,
+      "line-unreadable",
+      `${unread}; its infrastructure anomalies are recorded once a line reads`,
+    ),
+  );
+}
+
 async function routeBody(run: RepoRun): Promise<void> {
   if (
     run.options.apply &&
@@ -579,6 +606,7 @@ async function routeBody(run: RepoRun): Promise<void> {
     !(await run.repo.ownerPermit("reflection"))
   )
     return;
+  noteUnreadLine(run);
   if (findRecurrences(run) === "no-time") return noTime(run);
   await appendPending(run);
 }
@@ -645,7 +673,7 @@ export async function routeRecurrences(
   // gets what the ones before it left, not the tick's whole allowance again.
   const deadline =
     options.timeLeftMs == null ? null : currentMs() + options.timeLeftMs;
-  const run: RunOptions = { ...options, needs: options.needs?.() ?? [] };
+  const run: RunOptions = { ...options, ...readNeeds(options) };
   for (const repo of repos) await routeRepo(db, repo, run, report, deadline);
   const empty = Object.values(report).every((list) => list.length === 0);
   return empty ? null : report;

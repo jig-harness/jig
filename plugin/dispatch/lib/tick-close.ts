@@ -1,4 +1,5 @@
 /** The tick's closing notes on its receipt: the reflection route's work, and the optional reads a low forge budget skipped. */
+import { ok } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { timeLeftMs } from "./actions/launch.ts";
@@ -31,7 +32,7 @@ export async function routeReflection(
     // The line this tick writes comes after the route: the tick before's line holds the anomalies it records.
     needs: () => {
       const line = readLine();
-      return line.ok ? (line.value?.needs ?? []) : [];
+      return line.ok ? ok(line.value?.needs ?? []) : line;
     },
   });
   if (reflection !== null) receipt.reflection = reflection;

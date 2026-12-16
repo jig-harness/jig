@@ -16,6 +16,7 @@ import {
   routeRecurrences,
 } from "../lib/reflection-route.ts";
 import { closeStateDb } from "../lib/state.ts";
+import { failed, ok } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
 import { type FakeStore, fakeStore } from "./reflection-fixtures.ts";
 
@@ -81,7 +82,11 @@ const INCIDENT = need({
   incident: {
     signature: "followup-rapid-exit",
     count: 3,
-    targets: ["PR #101", "PR #102", "PR #103"],
+    members: [
+      { target: "PR #101", since: "2026-11-04T10:00:00.000Z" },
+      { target: "PR #102", since: "2026-11-04T10:30:00.000Z" },
+      { target: "PR #103", since: "2026-11-04T11:00:00.000Z" },
+    ],
     firstSeen: "2026-11-04T10:00:00.000Z",
     lastSeen: "2026-11-04T11:00:00.000Z",
   },
@@ -98,7 +103,7 @@ function route(
     nowMs,
     timeZone: "UTC",
     root: f.root,
-    needs: () => needs,
+    needs: () => ok(needs),
   });
 }
 
@@ -157,6 +162,27 @@ describe("anomalies recorded in the reflection store", () => {
     ]);
     expect(report?.recorded.map((r) => r.class)).toEqual(["reviewer-failed"]);
     expect(f.store.events()[0]?.severity).toBe("high");
+  });
+
+  it("says on the receipt when the newest line does not read, and still records the recurring classes", async () => {
+    const f = fixture();
+    const report = await routeRecurrences([f.repo], {
+      apply: true,
+      nowMs: WEDNESDAY,
+      timeZone: "UTC",
+      root: f.root,
+      needs: () =>
+        failed("line-unreadable", "the newest tick's line is not JSON"),
+    });
+    expect(report?.failures).toEqual([
+      {
+        repo: REPO,
+        code: "line-unreadable",
+        reason:
+          "the newest tick's line is not JSON; its infrastructure anomalies are recorded once a line reads",
+      },
+    ]);
+    expect(f.store.events()).toEqual([]);
   });
 
   it("lists what it would record in a tick that only reports, and appends nothing", async () => {

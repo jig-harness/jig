@@ -24,7 +24,7 @@ const CLAIM = {
 };
 
 /** A follow-up's launch for `pr` that ended `afterMs` after its record was written, with no result. */
-function followupEnded(pr: number, afterMs: number): ReadRecord {
+function followupEnded(pr: number, afterMs: number, code = 1): ReadRecord {
   const createdAt = `2026-11-03T15:3${pr % 10}:00.000Z`;
   return record(
     {
@@ -37,7 +37,7 @@ function followupEnded(pr: number, afterMs: number): ReadRecord {
       kind: "ended",
       exit: {
         at: isoFromMs(parseMs(createdAt) + afterMs),
-        code: 1,
+        code,
         signal: null,
       },
       process: CLAIM,
@@ -92,7 +92,11 @@ describe("the line's anomaly classification", () => {
       incident: {
         signature: "followup-rapid-exit",
         count: 3,
-        targets: ["PR #101", "PR #102", "PR #103"],
+        members: [
+          { target: "PR #101", since: "2026-11-03T15:31:05.000Z" },
+          { target: "PR #102", since: "2026-11-03T15:32:05.000Z" },
+          { target: "PR #103", since: "2026-11-03T15:33:05.000Z" },
+        ],
         firstSeen: "2026-11-03T15:31:05.000Z",
         lastSeen: "2026-11-03T15:33:05.000Z",
       },
@@ -106,6 +110,7 @@ describe("the line's anomaly classification", () => {
     const crashes = [101, 102].map((pr) => followupEnded(pr, 2_000));
     const asked = followupEnded(104, 2_000);
     const long = followupEnded(105, 30 * 60_000);
+    const clean = followupEnded(106, 2_000, 0);
     const line = lineOf(
       [
         ...crashes.map((r) => followupFailed(r)),
@@ -113,8 +118,9 @@ describe("the line's anomaly classification", () => {
           evidence: { record: asked.record.id, question: "Ship it in 2.0?" },
         }),
         followupFailed(long),
+        followupFailed(clean),
       ],
-      [...crashes, asked, long],
+      [...crashes, asked, long, clean],
     );
     expect(
       line.needs.map((n) => [
@@ -127,7 +133,49 @@ describe("the line's anomaly classification", () => {
       ["PR #101", "anomaly", "followup-rapid-exit", 2],
       ["PR #104", "decision", null, null],
       ["PR #105", "decision", null, null],
+      ["PR #106", "decision", null, null],
     ]);
+  });
+
+  it("keeps each member's own start across ticks, so the incident's first and last stay apart", () => {
+    const crashes = [101, 102].map((pr) => followupEnded(pr, 2_000));
+    const actions = crashes.map((r) => followupFailed(r));
+    const first = buildLine(
+      input({
+        reports: [report({ actions: [actions[0] as Action] })],
+        records: crashes,
+        finishedAt: "2026-11-03T16:00:00.000Z",
+      }),
+    );
+    const second = buildLine(
+      input({
+        reports: [report({ actions })],
+        records: crashes,
+        previousNeeds: first.needs,
+        finishedAt: "2026-11-03T16:05:00.000Z",
+      }),
+    );
+    const third = buildLine(
+      input({
+        reports: [report({ actions })],
+        records: crashes,
+        previousNeeds: second.needs,
+        finishedAt: "2026-11-03T16:10:00.000Z",
+      }),
+    );
+    for (const line of [second, third])
+      expect(line.needs.map((n) => n.incident)).toEqual([
+        {
+          signature: "followup-rapid-exit",
+          count: 2,
+          members: [
+            { target: "PR #101", since: "2026-11-03T16:00:00.000Z" },
+            { target: "PR #102", since: "2026-11-03T16:05:00.000Z" },
+          ],
+          firstSeen: "2026-11-03T16:00:00.000Z",
+          lastSeen: "2026-11-03T16:05:00.000Z",
+        },
+      ]);
   });
 
   it("names a drive's mechanical stops, and keeps one anomaly alone as its own card", () => {

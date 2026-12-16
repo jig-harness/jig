@@ -195,8 +195,8 @@ export interface LineIncident {
   signature: string;
   /** How many needs it folds. */
   count: number;
-  /** Every target it folds, the earliest first. */
-  targets: string[];
+  /** Every target it folds, the earliest first, each with when it began, which a member keeps across ticks. */
+  members: Array<{ target: string; since: string }>;
   /** When the earliest and the latest of them began. */
   firstSeen: string;
   lastSeen: string;

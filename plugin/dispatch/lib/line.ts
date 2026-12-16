@@ -407,7 +407,7 @@ function firstSeen(
   )?.since;
 }
 
-/** A need that carries on keeps its age, a group of releases through any item it held: the item it is answered on moves as versions are tagged. */
+/** A need that carries on keeps its age, a group of releases through any item it held (the item it is answered on moves as versions are tagged), an incident's member its own. */
 function sightedSince(
   previous: LineNeed[],
   repo: string,
@@ -422,7 +422,11 @@ function sightedSince(
         n.cause === action.cause &&
         [n.target, ...(n.covers ?? [])].some((target) => held.has(target)),
     )
-    .map((n) => n.since)
+    .map(
+      (n) =>
+        n.incident?.members.find((m) => m.target === action.target)?.since ??
+        n.since,
+    )
     .sort((a, b) => a.localeCompare(b));
   return seen[0] ?? nowIso;
 }
