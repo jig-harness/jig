@@ -257,6 +257,25 @@ describe("the documented default", () => {
     ]);
   });
 
+  test.each([DOES, DOES_NOT])(
+    "that omission passes on as null, where the consumer does: %s",
+    (behaves) => {
+      const code = behavior({
+        runs: [
+          run("omitted", { every: null }, behaves),
+          run("supplied", { every: 1 }, DOES, { value: 1 }),
+          run("supplied", { every: 2 }, DOES_NOT, { value: 2 }),
+          run("documented default", { every: 6 }, DOES, { value: 6 }),
+        ],
+      });
+      expect(causes(entry({ default: literal(6) }), code)).toEqual([
+        behaves === DOES
+          ? ["question", "default-of-another-form"]
+          : ["default", "stale-default"],
+      ]);
+    },
+  );
+
   test("that is ambiguous is a question, never a contradiction", () => {
     const why = "its first clause is not one plain value";
     const reference = entry({ default: { kind: "ambiguous", why } });

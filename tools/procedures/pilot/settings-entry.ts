@@ -120,8 +120,16 @@ const ambiguous = (why: string): DocumentedDefault => ({
   why,
 });
 
+/** Text that stands for a value given elsewhere: the dotted name of another setting, or a template to fill in. */
+const STANDS_FOR_ANOTHER = /^[a-z]\w*(?:\.[\w-]+)+$|<[^>]*>|\$/i;
+
 /** The value that `written` is in a machine file, which is YAML. */
 function literalOf(written: string): DocumentedDefault {
+  if (STANDS_FOR_ANOTHER.test(written))
+    return ambiguous("its default may stand for a value given elsewhere");
+  // YAML reads text that ends in a colon as a mapping.
+  if (/:$/.test(written))
+    return ambiguous("its default is no plain value of a machine file");
   const read = attempt("not-yaml", "the default", () => load(written));
   if (!read.ok || read.value === undefined)
     return ambiguous("its default is no value a machine file can hold");
@@ -168,7 +176,7 @@ const DEFAULT_AGAIN =
 
 /** A title of the default's column that limits it to no case. */
 const DEFAULT_TITLE =
-  /^(?:default(?: value)?(?: ?(?:\/|and) ?\w+)?|when absent)$/i;
+  /^default(?: value)?(?: ?(?:\/|and) ?(?:meaning|behaviou?r|description))?$/i;
 
 /** Whether a row's first cell holds names and nothing else. */
 const isBareKey = (cells: string[]): boolean =>
@@ -189,14 +197,16 @@ function defaultIn({ header, cells }: Row, name: string): DocumentedDefault {
   if (stated.kind !== "literal") return stated;
   if (DEFAULT_AGAIN.test(rest))
     return ambiguous("it speaks of a default again after its first clause");
-  return DEFAULT_TITLE.test(header[column] ?? "") && isBareKey(cells)
+  const title = header[column] ?? "";
+  const isPlain = DEFAULT_TITLE.test(title) || /^when absent$/i.test(title);
+  return isPlain && isBareKey(cells)
     ? stated
     : ambiguous("its column or its name has words that can limit the default");
 }
 
 const anyOf = (...words: string[]) => new RegExp(words.join("|"), "i");
 
-/** Words of something that has no effect. They are many, since a missed one would turn an accurate entry into a contradiction. */
+/** Words of something that has no effect. They are many, since a missed one leaves open wording without a question. */
 const WITHOUT_EFFECT = anyOf(
   String.raw`\bignor(?:e|es|ed|ing)\b`,
   String.raw`\b(?:no|any|without) (?:effect|meaning|use|difference|influence|purpose|impact|function)\b`,
@@ -331,7 +341,7 @@ function statementsOf({ cells }: Row, name: string): string[] {
   return text.split(/(?<=[.!?])\s+|;\s*/).filter((said) => said !== "");
 }
 
-/** The titles of columns that add no condition or remark of their own. */
+/** The titles of columns that add no condition or remark of their own. "When absent" does: what stands there holds only for a setting left out. */
 const PLAIN_TITLES = [
   /^(?:setting|key|field|option|name)s?$/i,
   DEFAULT_TITLE,

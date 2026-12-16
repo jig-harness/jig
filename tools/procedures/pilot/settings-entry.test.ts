@@ -25,6 +25,10 @@ describe("the default an entry states", () => {
   });
 
   const unsettled: string[] = [
+    "`review.default`; who reviews",
+    "`<git-dir>/jig/journal.jsonl`; where it is kept",
+    "`$HOME/journal`; where it is kept",
+    "`pattern:`; what such labels begin with",
     "`90m`; a positive duration. Leaving it out gives `6h`",
     "`30m`; the shortest allowed; `6h` when left out",
     "`true`; turns the review on. Default `false`.",
@@ -270,6 +274,7 @@ describe("a row with words beside its default and meaning", () => {
     ["Hub setting | Default", `\`review.x\` | ${plain}`],
     ["Setting | Default | Until", "`review.x` | `1h`; ignored | `3.0`"],
     ["Setting | Default with reviews on", `\`review.x\` | ${plain}`],
+    ["Setting | When absent", "`review.x` | No effect"],
   ])("%p says more for %p", (header, row) => {
     expect(rowOf(header, row).more).toBe(true);
   });
@@ -292,6 +297,7 @@ describe("a row with words beside its default and meaning", () => {
   test.each([
     ["Setting | Default on hub hosts", "`review.x` | `4h`"],
     ["Setting | Default in 3.0", "`review.x` | `4h`"],
+    ["Setting | Default / maximum", "`review.x` | `4h`"],
     ["Setting | Default", "`review.x` (hub hosts) | `4h`"],
   ])("a default for a case, %p with %p, is ambiguous", (header, row) => {
     expect(rowOf(header, row).default).toMatchObject({ kind: "ambiguous" });

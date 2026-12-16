@@ -188,9 +188,13 @@ const sameOutcome = (a: Run, b: Run): boolean =>
   a.behavior === b.behavior &&
   same(a.effective, b.effective);
 
+/** The fields a run passed on with a value. */
+const valuedIn = ({ effective }: Run): string[] =>
+  Object.keys(effective).filter((name) => effective[name] !== null);
+
 /**
- * Whether two runs differ only in which fields were passed on, such as none
- * for a missing section and a full set otherwise. A consumer can take both
+ * Whether two runs differ only in which fields were passed on with a value,
+ * such as none for a missing section and a full set otherwise. A consumer can take both
  * for the same, so without a difference in what it did they contradict
  * nothing.
  */
@@ -198,7 +202,7 @@ const inAnotherForm = (a: Run, b: Run): boolean =>
   wasAccepted(a) &&
   wasAccepted(b) &&
   a.behavior === b.behavior &&
-  !same(Object.keys(a.effective), Object.keys(b.effective));
+  !same(valuedIn(a), valuedIn(b));
 
 /** The runs with the setting left out. */
 function omissionsOf({ setting, runs }: Observation): Run[] {
