@@ -1,8 +1,10 @@
 /**
  * One validated request hop upstream for the per-launch provider forwarder:
  * each attempt gets its own response-headers deadline, and a socket reset
- * before headers (`ECONNRESET`) retries on a fresh connection within its
- * bound.
+ * before headers (`ECONNRESET`) retries a safe method on a fresh connection
+ * within its bound. A reset cannot show whether the provider acted on the
+ * request, and no provider idempotency contract is verified, so any other
+ * method is sent once and answered as ambiguous.
  */
 import { errnoCode, failureFields } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
@@ -25,6 +27,8 @@ export interface HopState {
 const MAX_PRE_HEADER_RETRIES = 2;
 /** Backoff before retrying a pre-header transport reset, doubled per retry. */
 const PRE_HEADER_RETRY_DELAY_MS = 50;
+/** The methods HTTP defines as safe to send again (RFC 9110). */
+const REPLAYABLE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const TRANSIENT_RESET_MESSAGE =
   /ECONNRESET|connection reset|socket connection was closed unexpectedly/i;
 
@@ -158,14 +162,17 @@ function hopFailure(
       "provider forwarder upstream request reset before response headers",
       { host: state.url.hostname, code: outcome.code },
     );
+  const unreached = `Jig could not reach provider host ${state.url.hostname}`;
   return failed(
     outcome.kind === "reset" ? "upstream-reset" : "upstream-failed",
-    `Jig could not reach provider host ${state.url.hostname}`,
+    outcome.kind === "reset" && !REPLAYABLE_METHODS.has(state.method)
+      ? `Jig lost the connection to provider host ${state.url.hostname} before a response; the provider may have processed the request, so Jig did not replay it`
+      : unreached,
     outcome.cause,
   );
 }
 
-/** Send a hop upstream, retrying a pre-header socket reset within its bound. */
+/** Send a hop upstream, retrying a safe method's pre-header socket reset within its bound. */
 export async function sendHop(
   state: HopState,
   signal: AbortSignal,
@@ -174,7 +181,11 @@ export async function sendHop(
   for (let attempt = 0; ; attempt++) {
     const outcome = await sendHopAttempt(state, signal, upstream);
     if (outcome.kind === "response") return ok(outcome.response);
-    if (outcome.kind === "reset" && attempt < MAX_PRE_HEADER_RETRIES) {
+    if (
+      outcome.kind === "reset" &&
+      REPLAYABLE_METHODS.has(state.method) &&
+      attempt < MAX_PRE_HEADER_RETRIES
+    ) {
       log.debug(
         "provider forwarder retrying a transport reset before headers",
         {

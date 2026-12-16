@@ -138,18 +138,16 @@ describe("provider loopback forwarder and transient transport resets", () => {
     activeForwarders.push(started.value);
 
     const res = await fetch(`${started.value.url}/messages`, {
-      method: "POST",
       headers: { authorization: `Bearer ${SENTINEL}` },
-      body: "payload-bytes",
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
     expect(calls).toEqual(
       Array.from({ length: 3 }, () => ({
         href: "https://api.openscale.so/v1/messages",
-        method: "POST",
+        method: "GET",
         redirect: "manual",
-        body: "payload-bytes",
+        body: "",
         signal: true,
       })),
     );
@@ -172,10 +170,7 @@ describe("provider loopback forwarder and transient transport resets", () => {
     if (!started.ok) throw new Error(started.failure.reason);
     activeForwarders.push(started.value);
 
-    const res = await fetch(`${started.value.url}/messages`, {
-      method: "POST",
-      body: "payload",
-    });
+    const res = await fetch(`${started.value.url}/messages`);
     expect(res.status).toBe(502);
     expect(res.headers.get("location")).toBeNull();
     const body = (await res.json()) as { error?: { type?: string } };
@@ -184,6 +179,19 @@ describe("provider loopback forwarder and transient transport resets", () => {
   });
 
   it("returns 502 jig_upstream_error when pre-header retries are exhausted", async () => {
+    const forwarder = startResettingForwarder();
+    const res = await fetch(`${forwarder.url}/messages`);
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as {
+      transport?: string;
+      error?: { type?: string; message?: string };
+    };
+    expect(body.error?.type).toBe("jig_upstream_error");
+    expect(body.transport).toBe("ECONNRESET");
+    expect(forwarder.calls()).toBe(3);
+  });
+
+  it("does not replay a POST whose connection reset, and answers it as ambiguous", async () => {
     const forwarder = startResettingForwarder();
     const res = await fetch(`${forwarder.url}/messages`, {
       method: "POST",
@@ -196,7 +204,8 @@ describe("provider loopback forwarder and transient transport resets", () => {
     };
     expect(body.error?.type).toBe("jig_upstream_error");
     expect(body.transport).toBe("ECONNRESET");
-    expect(forwarder.calls()).toBe(3);
+    expect(body.error?.message).toContain("may have processed the request");
+    expect(forwarder.calls()).toBe(1);
   });
 
   it("does not retry a non-transport HTTP error response", async () => {
@@ -260,10 +269,7 @@ describe("provider loopback forwarder and transient transport resets", () => {
 
   it("honors shutdown during retry backoff and does not try again", async () => {
     const forwarder = startResettingForwarder();
-    const pending = fetch(`${forwarder.url}/messages`, {
-      method: "POST",
-      body: "payload",
-    });
+    const pending = fetch(`${forwarder.url}/messages`);
     await until(() => forwarder.calls() === 1);
     await forwarder.stop();
     await pending.catch(() => undefined);
@@ -274,8 +280,6 @@ describe("provider loopback forwarder and transient transport resets", () => {
   it("honors the caller's abort during retry backoff and does not try again", async () => {
     const forwarder = startResettingForwarder();
     await fetch(`${forwarder.url}/messages`, {
-      method: "POST",
-      body: "payload",
       signal: AbortSignal.timeout(15),
     }).catch(() => undefined);
     await Bun.sleep(150);
