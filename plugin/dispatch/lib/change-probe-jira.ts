@@ -273,6 +273,7 @@ async function probeScope(
       checkedAt: through - SEARCH_OVERLAP_MS,
       retryAt: null,
       cost: report.estimatedPoints,
+      paths: scope.paths,
     },
   };
 }
@@ -372,6 +373,19 @@ async function readScopes(
   );
   for (const { scope, previous } of ordered) {
     const result = await probeScope(scope, previous, now, deps);
+    // A repository can be temporarily unreadable while another repository
+    // shares its scope. Keep its older cursor and paths until it returns, so
+    // advancing the readable repository cannot skip its recovery window.
+    const droppedPaths = (previous.paths ?? []).filter(
+      (path) => !scope.paths.includes(path),
+    );
+    if (droppedPaths.length > 0) {
+      result.state.checkedAt = Math.min(
+        result.state.checkedAt,
+        previous.checkedAt,
+      );
+      result.state.paths = [...scope.paths, ...droppedPaths];
+    }
     next.scopes[scope.id] = result.state;
     reports.push(result.report);
     if (result.report.since !== undefined) next.startedAt = now;

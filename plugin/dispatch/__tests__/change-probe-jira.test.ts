@@ -168,6 +168,19 @@ describe("the Jira change probe", () => {
         ]),
       ),
     ).not.toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({ ...savedIssue, nativeRow: { identifier: "APP-7" } }),
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: { identifier: "APP-7", value: { id: "native" } },
+        }),
+      ),
+    ).not.toBeNull();
   });
 
   it("uses one existence search for each scope and wakes it for a comment, assignment or transition", async () => {

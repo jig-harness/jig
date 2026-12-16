@@ -1,6 +1,7 @@
 /** Jira Cloud's hourly points quota. Burst limits use a separate request window. */
 import {
   type BudgetGovernor,
+  type BudgetRecord,
   type BudgetWindow,
   credentialKey,
   sqliteBudgetStore,
@@ -45,21 +46,55 @@ function migrateLegacyAppQuota(keys: JiraBudgetKeys): void {
   const prior = budget.read(legacy);
   if (prior === null) return;
   const current = budget.read(keys.app);
-  if ((current?.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0)) return;
+  if (legacyQuotaAlreadyMigrated(current, prior)) return;
   budget.update(keys.app, (existing) => mergeLegacyQuota(existing, prior));
+}
+
+function legacyQuotaAlreadyMigrated(
+  current: BudgetRecord | null,
+  prior: BudgetRecord,
+): boolean {
+  return (
+    (current?.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0) &&
+    (current?.complexity.remaining ?? Infinity) <=
+      (prior.complexity.remaining ?? Infinity)
+  );
 }
 
 /** Keep a legacy hold while old and new plugin processes overlap during an upgrade. */
 function mergeLegacyQuota(
-  current: ReturnType<typeof budget.read>,
-  legacy: NonNullable<ReturnType<typeof budget.read>>,
-): NonNullable<ReturnType<typeof budget.read>> {
+  current: BudgetRecord | null,
+  legacy: BudgetRecord,
+): BudgetRecord {
   if (current === null) return legacy;
   return {
     ...current,
+    complexity: restrictiveWindow(current.complexity, legacy.complexity),
     limitedUntil:
       Math.max(current.limitedUntil ?? 0, legacy.limitedUntil ?? 0) || null,
   };
+}
+
+function restrictiveWindow(
+  current: BudgetWindow,
+  legacy: BudgetWindow,
+): BudgetWindow {
+  if (!hasLowerRemaining(current, legacy)) return current;
+  return {
+    ...legacy,
+    resetAt: Math.max(legacy.resetAt ?? 0, current.resetAt ?? 0) || null,
+    readAt: Math.max(legacy.readAt ?? 0, current.readAt ?? 0) || null,
+  };
+}
+
+function hasLowerRemaining(
+  current: BudgetWindow,
+  legacy: BudgetWindow,
+): boolean {
+  return (
+    legacy.remaining !== null &&
+    (current.remaining === null || legacy.remaining < current.remaining)
+  );
 }
 
 export function jiraBudgetKeys(

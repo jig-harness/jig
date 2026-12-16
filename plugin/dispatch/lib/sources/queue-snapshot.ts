@@ -1,6 +1,7 @@
 /** The queue reading a tick keeps between runs, validated before it serves again. */
 import { isRecord, isString, isStringArray } from "../../../shared/guards.ts";
 import { RELATION_TYPES } from "../../../skills/do-item/scripts/lib/tracker/relation-port.ts";
+import type { DispatchRawIssue } from "../../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
 import type {
   PoolIssue,
   QueueParent,
@@ -35,7 +36,12 @@ export interface Snapshot {
 }
 
 function poolIssue(value: unknown): value is PoolIssue {
-  return isRecord(value) && validIssueCore(value) && validIssueOptions(value);
+  return (
+    isRecord(value) &&
+    validIssueCore(value) &&
+    validIssueOptions(value) &&
+    (value.nativeRow === undefined || nativeRow(value.nativeRow))
+  );
 }
 
 function validIssueCore(value: Record<string, unknown>): boolean {
@@ -105,6 +111,38 @@ function validIssueOptions(value: Record<string, unknown>): boolean {
         typeof entry === "number" && Number.isInteger(entry) && entry >= 0,
     ) &&
     optional(value.hasChildren, (entry) => typeof entry === "boolean")
+  );
+}
+
+/** Native carriers must retain the raw row contract for later projection. */
+function nativeRow(value: unknown): value is DispatchRawIssue {
+  return (
+    nativeRowCore(value) && nativeRowRelations(value) && nativeRowParent(value)
+  );
+}
+
+function nativeRowCore(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && isString(value.identifier) && "value" in value;
+}
+
+function nativeRowRelations(value: Record<string, unknown>): boolean {
+  const { relations } = value;
+  return (
+    relations === undefined ||
+    relations === null ||
+    (Array.isArray(relations) && relations.every(queueRelation))
+  );
+}
+
+function nativeRowParent(value: Record<string, unknown>): boolean {
+  const { parent } = value;
+  return (
+    parent === undefined ||
+    parent === null ||
+    (isRecord(parent) &&
+      nativeRow(parent.issue) &&
+      isString(parent.description) &&
+      (parent.parent === null || isString(parent.parent)))
   );
 }
 
