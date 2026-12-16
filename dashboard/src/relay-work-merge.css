@@ -127,6 +127,14 @@
   padding: 10px 12px;
 }
 
+.relayMergeRecheck {
+  margin-top: 16px;
+}
+
+.relayMergeRecheck h2 {
+  margin-bottom: 8px;
+}
+
 .relayWorkFilters {
   display: grid;
   grid-template-columns: minmax(130px, 1.3fr) repeat(2, minmax(0, 1fr));
@@ -620,7 +628,8 @@
   .relayDetailOpen .relayViewHead,
   .relayDetailOpen .relayWorkList,
   .relayDetailOpen .relayMergeList,
-  .relayDetailOpen .relayOtherLanes {
+  .relayDetailOpen .relayOtherLanes,
+  .relayDetailOpen .relayMergeRecheck {
     display: none;
   }
 

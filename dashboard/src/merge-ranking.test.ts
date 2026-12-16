@@ -9,16 +9,60 @@ import {
   relayReady,
   relayWorkLine,
 } from "../fixture-relay-work.ts";
-import { mergeImpact, rankedMerge } from "./merge-view.ts";
+import { mergeImpact, mergeReadiness } from "./merge-view.ts";
 import { Defect } from "../../plugin/shared/errors.ts";
 
 const [lead, follower] = relayReady();
 const line = relayWorkLine();
+const rankedMerge = (...args: Parameters<typeof mergeReadiness>) =>
+  mergeReadiness(...args).order;
 
 function evidence(ready: LineReady) {
   if (!ready.mergeEvidence) throw new Defect("Missing ranking evidence");
   return ready.mergeEvidence;
 }
+
+test("recheck distinguishes a missing observation time from an invalid one", () => {
+  const missing = {
+    ...lead,
+    mergeEvidence: { ...evidence(lead), observedAt: null },
+  };
+  const invalid = {
+    ...follower,
+    mergeEvidence: { ...evidence(follower), observedAt: "invalid" },
+  };
+  const state = mergeReadiness({ ...line, ready: [missing, invalid] });
+  expect(state.line?.ready).toEqual([]);
+  expect(state.rechecks.map(({ reason }) => reason)).toEqual([
+    "The observation time is missing.",
+    "The observation time is invalid.",
+  ]);
+});
+
+test("a newer base check and a command pinned to an earlier head both require rechecking", () => {
+  const newPinEvidence = {
+    ...lead,
+    head: "d".repeat(40),
+    mergeEvidence: { ...evidence(lead), head: "d".repeat(40) },
+  };
+  const newer = {
+    ...follower,
+    mergeEvidence: {
+      ...evidence(follower),
+      baseHead: RELAY_NEXT_BASE,
+      observedAt: "2026-11-03T16:46:00.000Z",
+    },
+  };
+  const state = mergeReadiness({ ...line, ready: [lead] }, [], {
+    ...line,
+    ready: [lead, newer],
+  });
+  expect(state.line?.ready).toEqual([]);
+  expect(state.rechecks[0]?.reason).toContain("base has changed");
+  expect(
+    mergeReadiness({ ...line, ready: [newPinEvidence] }).line?.ready,
+  ).toEqual([]);
+});
 
 function ranked(
   a: Partial<MergeRankingEvidence>,

@@ -31,7 +31,7 @@ import {
   WORK_KIND_ICONS,
 } from "./icons.ts";
 import { type LinkedWork, linkedWork } from "./linked.ts";
-import { type Forges, forgesOf, resolveWorkLink } from "./links.ts";
+import { forgesFor, resolveWorkLink } from "./links.ts";
 import { prNumber } from "./pr-state.ts";
 import {
   forgeStanding,
@@ -92,18 +92,6 @@ function forgeOf(url: string | null): { name: string | null; host: string } {
       host === "github.com" || host.endsWith(".github.com") ? "GitHub" : null,
     host,
   };
-}
-
-const forgesByLine = new WeakMap<LineSnapshot, Forges>();
-
-/** What the line's links tell, worked out once per line. */
-function forgesFor(line: LineSnapshot | null): Forges | null {
-  if (line === null) return null;
-  const known = forgesByLine.get(line);
-  if (known !== undefined) return known;
-  const forges = forgesOf(line);
-  forgesByLine.set(line, forges);
-  return forges;
 }
 
 /** The title the line holds for a target, where no prop gave one. */

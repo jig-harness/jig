@@ -11,11 +11,13 @@ import { type MergeCandidate, mergeKey, staleSource } from "./merge-ranking.ts";
 import { Observation, Revision } from "./pr.tsx";
 import { RelayDetailLink, WorkRecordLink } from "./relay-links.tsx";
 import { observationMs, type RelayWorkItem } from "./relay-model.ts";
+import { relaySelection } from "./search.ts";
 import type { Clock } from "./view.ts";
 import { EvidenceGaps, RoundSpark, WorkReview } from "./work-rounds.tsx";
 import { WorkIntervals } from "./work-runs.tsx";
 import {
   intervalDuration,
+  isWorkSort,
   roundCount,
   visibleWork,
   WORK_SORTS,
@@ -277,11 +279,11 @@ function WorkTimeSummary({
 
 function WorkHeading({
   line,
-  rankedCount,
+  readyCount,
   decisions,
 }: {
   line: LineSnapshot | null;
-  rankedCount: number;
+  readyCount: number;
   decisions: number;
 }) {
   const staleHosts = line?.hosts?.filter((h) => h.health === "stale") ?? [];
@@ -301,7 +303,7 @@ function WorkHeading({
       <div className="relayQuickLinks">
         <RelayDetailLink view="merge">
           <GitMerge size={18} aria-hidden="true" />
-          <b>{rankedCount}</b> Ready to merge{" "}
+          <b>{readyCount}</b> Ready to merge{" "}
           <ArrowRight size={15} aria-hidden="true" />
         </RelayDetailLink>
         <RelayDetailLink view="inbox">
@@ -326,16 +328,20 @@ export function RelayWorkPanel({
   items,
   clock,
   mergeOrder,
+  readyCount,
   decisions,
   selected,
+  invalidDetail,
   stale,
 }: {
   line: LineSnapshot | null;
   items: RelayWorkItem[];
   clock: Clock;
   mergeOrder: readonly MergeCandidate[];
+  readyCount: number;
   decisions: number;
   selected: string | null;
+  invalidDetail: boolean;
   stale: boolean;
 }) {
   const [query, setQuery] = useState("");
@@ -344,18 +350,18 @@ export function RelayWorkPanel({
   const repos = [...new Set(items.map((item) => item.repo))].sort();
   const repo = repos.includes(repository) ? repository : "";
   const rows = visibleWork(items, { query, repo, sort }, clock.nowMs);
-  const open = rows.find((item) => item.id === selected);
-  const item = open ?? rows[0];
+  const { item, opened } = relaySelection(
+    rows,
+    selected,
+    (row) => row.id,
+    invalidDetail,
+  );
   return (
     <section
-      className={`relayWork${open ? " relayDetailOpen" : ""}`}
+      className={`relayWork${opened ? " relayDetailOpen" : ""}`}
       aria-labelledby="relay-work-heading"
     >
-      <WorkHeading
-        line={line}
-        rankedCount={mergeOrder.length}
-        decisions={decisions}
-      />
+      <WorkHeading line={line} readyCount={readyCount} decisions={decisions} />
       <div className="relayDetailLayout">
         <div className="relayWorkList">
           <div className="relayWorkFilters">
@@ -386,9 +392,10 @@ export function RelayWorkPanel({
             <select
               aria-label="Sort order"
               value={sort}
-              onChange={(event) =>
-                setSort(event.currentTarget.value as WorkSort)
-              }
+              onChange={(event) => {
+                const next = event.currentTarget.value;
+                if (isWorkSort(next)) setSort(next);
+              }}
             >
               {Object.entries(WORK_SORTS).map(([id, label]) => (
                 <option key={id} value={id}>
@@ -430,7 +437,7 @@ export function RelayWorkPanel({
             clock={clock}
             stale={stale || staleSource(line, item.repo, item.host)}
             merge={mergePosition(item, mergeOrder)}
-            opened={open !== undefined}
+            opened={opened}
           />
         )}
       </div>

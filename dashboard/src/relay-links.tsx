@@ -3,10 +3,10 @@
  * resolvers (`links.ts`). Renders an external link when a safe `http:`/`https:`
  * URL resolves, and a clean plain identifier whenever no link is available.
  */
-import { type ComponentProps, useContext, useMemo } from "react";
+import { type ComponentProps, useContext } from "react";
 import {
   type Forges,
-  forgesOf,
+  forgesFor,
   resolveItemLink,
   resolvePrLink,
 } from "./links.ts";
@@ -83,10 +83,7 @@ export function WorkRecordLink({
   className = "",
 }: WorkRecordLinkProps) {
   const { line } = useContext(StandingSource);
-  const resolvedForges = useMemo(
-    () => (forges !== undefined ? forges : forgesOf(line)),
-    [forges, line],
-  );
+  const resolvedForges = forges !== undefined ? forges : forgesFor(line);
   if (identifier === null || identifier === undefined) return null;
   const raw = String(identifier).trim();
   if (raw === "") return null;

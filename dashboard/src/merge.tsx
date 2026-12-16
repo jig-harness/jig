@@ -19,10 +19,15 @@ import { CopyButton } from "./copy.tsx";
 import { BoardCardLead, BoardStatus } from "./board-status.tsx";
 import { PanelHelp } from "./fold.tsx";
 import { GutterCard } from "./gutter.tsx";
+import { HostStamp } from "./host-stamp.tsx";
 import { Glyph } from "./icon-word.tsx";
 import { iconOf, LANE_ICONS } from "./icons.ts";
 import { readKept, writeKept } from "./kept.ts";
-import { type MergeCandidate, mergeKey, staleSource } from "./merge-ranking.ts";
+import {
+  type MergeCandidate,
+  mergeKey,
+  type MergeRecheck,
+} from "./merge-ranking.ts";
 import {
   boardNotes,
   type FlashView,
@@ -35,6 +40,7 @@ import {
 } from "./merge-view.ts";
 import { Observation, Revision } from "./pr.tsx";
 import { RelayDetailLink, WorkRecordLink } from "./relay-links.tsx";
+import { relaySelection } from "./search.ts";
 import { LinkedDetail } from "./work.tsx";
 import { EvidenceGaps } from "./work-rounds.tsx";
 import type { Clock } from "./view.ts";
@@ -98,11 +104,6 @@ function MergeItem({ card, clock }: { card: MergeCardView; clock: Clock }) {
             </p>
           )}
           <BoardStatus failing={card.failing} unblocks={card.unblocks} />
-          {card.evidence === undefined || card.merges === false ? null : (
-            <p className="relayWarn">
-              Recheck the current head and base before using this command.
-            </p>
-          )}
           <div className="goto">
             <span className="m sm mCommand">{card.command}</span>
             <CopyButton
@@ -547,7 +548,7 @@ function MergeHeading({
 
 function previewOutcome(
   candidate: MergeCandidate,
-  pick: MergeCandidate,
+  pick: MergeCandidate | undefined,
   recheck: ReadonlySet<string>,
   preview: boolean,
 ) {
@@ -565,13 +566,13 @@ function MergeOrder({
   clock,
 }: {
   order: readonly MergeCandidate[];
-  pick: MergeCandidate;
-  impact: ReturnType<typeof mergeImpact>;
+  pick: MergeCandidate | undefined;
+  impact: ReturnType<typeof mergeImpact> | null;
   preview: boolean;
   moved: boolean;
   clock: Clock;
 }) {
-  const recheck = new Set(impact.recheck.map((r) => mergeKey(r.repo, r.pr)));
+  const recheck = new Set(impact?.recheck.map((r) => mergeKey(r.repo, r.pr)));
   const largest = Math.max(
     1,
     ...order.map((row) => row.evidence.totalChangedLines ?? 0),
@@ -663,6 +664,75 @@ function OtherMergeLanes({
   );
 }
 
+function MergeRecheckSection({
+  rows,
+  clock,
+}: {
+  rows: readonly MergeRecheck[];
+  clock: Clock;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <section
+      className="panel relayMergeRecheck"
+      aria-labelledby="relay-merge-recheck-heading"
+    >
+      <h2 id="relay-merge-recheck-heading">Recheck before merging</h2>
+      {rows.map(({ ready, reason }) => (
+        <RecheckCard
+          key={mergeCardView(ready, clock.nowMs).rowKey}
+          row={ready}
+          reason={reason}
+          clock={clock}
+        />
+      ))}
+    </section>
+  );
+}
+
+function RecheckCard({
+  row,
+  reason,
+  clock,
+}: {
+  row: MergeRecheck["ready"];
+  reason: string;
+  clock: Clock;
+}) {
+  const { rowKey, target, repo, url, title, host, head, evidence } =
+    mergeCardView(row, clock.nowMs);
+  return (
+    <GutterCard
+      className="need relayRecheckCard"
+      attrs={cardAttrs({
+        key: `recheck ${rowKey}`,
+        target,
+        repo,
+        url,
+        command: null,
+      })}
+      label={`Reported head and base for ${target}`}
+      face={
+        <>
+          <div className="relayRowMeta">
+            <WorkRecordLink
+              repo={repo}
+              identifier={target}
+              kind="pr"
+              url={url}
+            />
+            <span>{repo}</span>
+            <HostStamp host={host} />
+          </div>
+          <p>{title}</p>
+          <p className="relayWarn">{reason}</p>
+        </>
+      }
+      detail={<ReviewProof head={head} evidence={evidence} clock={clock} />}
+    />
+  );
+}
+
 function unrankedMergeLanes(
   line: LineSnapshot | null,
   order: readonly MergeCandidate[],
@@ -684,7 +754,6 @@ function useMergePreview(pick: MergeCandidate | undefined) {
       pick.ready.head,
       pick.evidence.baseBranch,
       pick.evidence.baseHead,
-      pick.evidence.observedAt,
     ]);
   const [preview, setPreview] = useState(false);
   const [previousProof, setPreviousProof] = useState(proofKey);
@@ -695,49 +764,68 @@ function useMergePreview(pick: MergeCandidate | undefined) {
   return { preview, setPreview };
 }
 
+function MergeEmpty({ read, shown }: { read: boolean; shown: boolean }) {
+  if (shown) return null;
+  return (
+    <p className="emptyLine">
+      {read
+        ? "Nothing is ready to merge. A converged pull request appears here once the board read places it."
+        : "Nothing to merge: no tick has read the forge."}
+    </p>
+  );
+}
+
 export function MergePanel({
   line,
+  mergeLine,
   clock,
   order,
+  rechecks,
   source,
   selected,
+  invalidDetail,
   moved,
   moveFirst,
   resetOrder,
 }: {
   line: LineSnapshot | null;
+  mergeLine: LineSnapshot | null;
   clock: Clock;
   order: readonly MergeCandidate[];
+  rechecks: readonly MergeRecheck[];
   source: LineSnapshot | null;
   selected: string | null;
+  invalidDetail: boolean;
   moved: boolean;
   moveFirst: (key: string) => void;
   resetOrder: () => void;
 }) {
-  const lanes = unrankedMergeLanes(line, order, clock);
+  const lanes = unrankedMergeLanes(mergeLine, order, clock);
   const notes = boardNotes(line);
-  const open = order.find((row) => row.key === selected);
-  const pick = open ?? order[0];
+  const { item: pick, opened } = relaySelection(
+    order,
+    selected,
+    (row) => row.key,
+    invalidDetail,
+  );
   const { preview, setPreview } = useMergePreview(pick);
   const impact = pick ? mergeImpact(line, pick, source) : null;
+  const hasRanked = order.length > 0;
+  const hasRows = hasRanked || lanes.length > 0 || rechecks.length > 0;
   const reset = () => {
     resetOrder();
     setPreview(false);
   };
-  const empty =
-    line === null
-      ? "Nothing to merge: no tick has read the forge."
-      : "Nothing is ready to merge. A converged pull request appears here once the board read places it.";
   return (
     <section
-      className={`panel pMerge relayMerge${open ? " relayDetailOpen" : ""}`}
+      className={`panel pMerge relayMerge${opened ? " relayDetailOpen" : ""}`}
       aria-labelledby="h-merge"
     >
       <MergeHeading
-        hasRanked={pick !== undefined}
+        hasRanked={hasRanked}
         reset={moved || preview ? reset : null}
       />
-      {pick && impact && (
+      {hasRanked && (
         <div className="relayDetailLayout">
           <MergeOrder
             order={order}
@@ -747,27 +835,28 @@ export function MergePanel({
             preview={preview}
             moved={moved}
           />
-          <MergeDetail
-            key={pick.key}
-            pick={pick}
-            impact={impact}
-            clock={clock}
-            preview={preview}
-            setPreview={setPreview}
-            first={pick === order[0]}
-            moved={moved}
-            moveFirst={() => {
-              moveFirst(pick.key);
-              setPreview(false);
-            }}
-            opened={open !== undefined}
-          />
+          {pick && impact && (
+            <MergeDetail
+              key={pick.key}
+              pick={pick}
+              impact={impact}
+              clock={clock}
+              preview={preview}
+              setPreview={setPreview}
+              first={pick === order[0]}
+              moved={moved}
+              moveFirst={() => {
+                moveFirst(pick.key);
+                setPreview(false);
+              }}
+              opened={opened}
+            />
+          )}
         </div>
       )}
-      {lanes.length === 0 && pick === undefined && (
-        <p className="emptyLine">{empty}</p>
-      )}
+      <MergeEmpty read={line !== null} shown={hasRows} />
       <OtherMergeLanes lanes={lanes} notes={notes} clock={clock} />
+      <MergeRecheckSection rows={rechecks} clock={clock} />
     </section>
   );
 }
@@ -794,21 +883,9 @@ function readDismissed(): Set<string> {
 /** The flash's state: what it says now, and how to dismiss it until merge now holds a new head. */
 export function useFlash(
   line: LineSnapshot | null,
-  order: readonly MergeCandidate[],
 ): [FlashView | null, () => void] {
   const [dismissed, setDismissed] = useState(readDismissed);
-  const proven = new Set(order.map((candidate) => candidate.ready));
-  const current = line && {
-    ...line,
-    ready: (line.ready ?? []).filter(
-      (row) =>
-        row.command !== null &&
-        (proven.has(row) ||
-          (row.mergeEvidence === undefined &&
-            !staleSource(line, row.repo, row.host ?? null))),
-    ),
-  };
-  const flash = flashOf(current, dismissed);
+  const flash = flashOf(line, dismissed);
   const dismiss = () => {
     if (flash === null) return;
     // Heads that left merge now stay dismissed while they come back unchanged, up to a bound;

@@ -46,8 +46,8 @@ import { LogPanel } from "./log-panel.tsx";
 import { type Forges, forgesOf } from "./links.ts";
 import type { RowClock } from "./log-view.ts";
 import { MergeFlash, MergePanel, useFlash } from "./merge.tsx";
-import type { MergeCandidate } from "./merge-ranking.ts";
-import { type FlashView, mergeNowCount, rankedMerge } from "./merge-view.ts";
+import type { MergeCandidate, MergeRecheck } from "./merge-ranking.ts";
+import { type FlashView, mergeNowCount, mergeReadiness } from "./merge-view.ts";
 import { NeedsPanel } from "./needs.tsx";
 import { answerBand, hasNeedRows, unreadText } from "./needs-view.ts";
 import { Palette } from "./palette.tsx";
@@ -276,29 +276,39 @@ function useScopedView(
 interface RelayViewState {
   items: RelayWorkItem[];
   order: MergeCandidate[];
+  mergeLine: LineSnapshot | null;
+  rechecks: MergeRecheck[];
   source: LineSnapshot | null;
   selected: string | null;
+  invalidDetail: boolean;
   moved: boolean;
   moveFirst: (key: string) => void;
   resetOrder: () => void;
   decisions: number;
 }
 
-function useRelayViews(
-  view: PageView,
-  source: LineSnapshot | null,
-  selected: string | null,
-) {
-  const { line } = view;
-  const items = useMemo(() => relayWorkItems(line), [line]);
+function useRelayViews(view: PageView, source: LineSnapshot | null) {
+  const { line, pastTense } = view;
   const [mergeMoves, setMergeMoves] = useState<string[]>([]);
-  const current = view.pastTense ? null : line;
-  const order = rankedMerge(current, mergeMoves, source);
-  const relay: RelayViewState = {
+  const merge = useMemo(
+    () => mergeReadiness(line, mergeMoves, source, pastTense),
+    [line, mergeMoves, source, pastTense],
+  );
+  const items = useMemo(
+    () =>
+      relayWorkItems(
+        line,
+        undefined,
+        new Map(merge.rechecks.map(({ ready, reason }) => [ready, reason])),
+      ),
+    [line, merge.rechecks],
+  );
+  const relay: Omit<RelayViewState, "selected" | "invalidDetail"> = {
     items,
-    order,
+    order: merge.order,
+    mergeLine: merge.line,
+    rechecks: merge.rechecks,
     source,
-    selected,
     moved: mergeMoves.length > 0,
     moveFirst: (key) =>
       setMergeMoves((previous) => [
@@ -310,8 +320,16 @@ function useRelayViews(
       line?.needs.reduce((count, need) => count + need.decisions.length, 0) ??
       0,
   };
-  const [flash, dismissFlash] = useFlash(current, order);
+  const [flash, dismissFlash] = useFlash(merge.line);
   return { relay, flash, dismissFlash };
+}
+
+function InvalidDetailNotice({ invalid }: { invalid: boolean }) {
+  return invalid ? (
+    <p className="relayWarn" role="status">
+      This detail link is invalid.
+    </p>
+  ) : null;
 }
 
 function Page({
@@ -344,14 +362,14 @@ function Page({
     onHostScope,
   );
   const { line, clock } = view;
-  const [tab, setTabNow, selected] = usePageTab(
+  const { relay, flash, dismissFlash } = useRelayViews(view, source);
+  const [tab, setTabNow, selected, invalidDetail] = usePageTab(
     view.answer !== null,
-    line,
+    relay.mergeLine,
     onHistoryTab,
   );
-  const { relay, flash, dismissFlash } = useRelayViews(view, source, selected);
   const counts = tabCounts(
-    line,
+    relay.mergeLine,
     clock,
     rows.data?.total ?? null,
     relay.items.length,
@@ -359,7 +377,7 @@ function Page({
   const [grouping, setGrouping] = useQueueGrouping();
   const main = useRef<HTMLElement | null>(null);
   const steer = useSteering(main, {
-    line,
+    line: relay.mergeLine,
     clock,
     counts,
     setView: setTabNow,
@@ -406,6 +424,7 @@ function Page({
           />
           <main className="main" ref={main}>
             <Banners view={view} />
+            <InvalidDetailNotice invalid={invalidDetail} />
             <WorkSubNav
               view={tab}
               setView={steer.go}
@@ -435,7 +454,7 @@ function Page({
               filterKey={JSON.stringify(steer.cardFilter)}
               grouping={grouping}
               capacity={capacity}
-              relay={relay}
+              relay={{ ...relay, selected, invalidDetail }}
             />
           </main>
           <footer className="foot">
@@ -663,7 +682,9 @@ function CardView({
           items={relay.items}
           clock={clock}
           mergeOrder={relay.order}
+          readyCount={mergeNowCount(relay.mergeLine)}
           selected={relay.selected}
+          invalidDetail={relay.invalidDetail}
           decisions={relay.decisions}
           stale={view.pastTense}
         />

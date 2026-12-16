@@ -176,7 +176,18 @@ function targetIdentity(
   };
 }
 
-function readyItem(r: LineReady, forges: Forges): RelayWorkItem {
+function readyState(row: LineReady, recheck: string | undefined): string {
+  if (recheck !== undefined) return "Recheck needed";
+  return row.lane === "merge-now"
+    ? "Ready"
+    : (row.lane ?? row.place).replaceAll("-", " ");
+}
+
+function readyItem(
+  r: LineReady,
+  forges: Forges,
+  recheck: string | undefined,
+): RelayWorkItem {
   const target = `PR #${r.pr}`;
   const linked = firstLinkedItem(r.repo, r.links, forges);
   return {
@@ -190,12 +201,9 @@ function readyItem(r: LineReady, forges: Forges): RelayWorkItem {
     prNumber: r.pr,
     prUrl: resolvePrLink(r.repo, r.pr, r.url, forges),
     title: r.title,
-    state:
-      r.lane === "merge-now"
-        ? "Ready"
-        : (r.lane ?? r.place).replaceAll("-", " "),
+    state: readyState(r, recheck),
     stage: "rearm",
-    reason: r.says,
+    reason: recheck ?? r.says,
     since: r.since,
     head: r.head,
     priority: currentPriority(r.head, r.mergeEvidence),
@@ -302,14 +310,19 @@ function queueItem(q: LineQueued, forges: Forges): RelayWorkItem {
 export function relayWorkItems(
   line: LineSnapshot | null,
   forges: Forges = forgesOf(line),
+  rechecks: ReadonlyMap<LineReady, string> = new Map(),
 ): RelayWorkItem[] {
   if (line === null) return [];
   const ready = line.ready ?? [];
   const all = [
-    ...ready.filter((r) => r.lane !== null).map((r) => readyItem(r, forges)),
+    ...ready
+      .filter((r) => r.lane !== null)
+      .map((r) => readyItem(r, forges, rechecks.get(r))),
     ...line.sessions.map((s) => sessionItem(s, forges)),
     ...line.queue.map((q) => queueItem(q, forges)),
-    ...ready.filter((r) => r.lane === null).map((r) => readyItem(r, forges)),
+    ...ready
+      .filter((r) => r.lane === null)
+      .map((r) => readyItem(r, forges, rechecks.get(r))),
   ];
   const unique = new Map<string, RelayWorkItem>();
   for (const item of all) {

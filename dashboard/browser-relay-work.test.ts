@@ -16,13 +16,17 @@ import {
 
 const { browserIt, requireBrowser, served } = await browserSuite();
 
-async function openRelay(path: "work" | "merge", viewport = LAPTOP) {
+async function openRelay(
+  path: "work" | "merge",
+  viewport = LAPTOP,
+  initial = relayWorkLine(),
+) {
   const server = await served("merge");
   const context = await requireBrowser().newContext({ viewport });
   const page = await context.newPage();
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
-  let line = relayWorkLine();
+  let line = initial;
   await page.route("**/state?*", async (route) => {
     const response = await route.fetch();
     const body: { value: StateAnswer } = await response.json();
@@ -74,6 +78,17 @@ browserIt(
       await page
         .getByRole("combobox", { name: "Sort order" })
         .selectOption("stall");
+      expect((await titles())[0]).toBe("Add the audit export");
+      await page
+        .getByRole("combobox", { name: "Sort order" })
+        .evaluate((el) => {
+          if (!(el instanceof HTMLSelectElement))
+            throw new Error("Missing sort control");
+          const unsupported = new Option("Unsupported order", "constructor");
+          el.add(unsupported);
+          el.value = unsupported.value;
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        });
       expect((await titles())[0]).toBe("Add the audit export");
       expect((await titles()).indexOf(price)).toBeLessThan(
         (await titles()).indexOf(lease),
@@ -222,6 +237,23 @@ browserIt(
         "Pickup still depends on other eligibility checks",
       );
       await page.getByRole("button", { name: "Preview first" }).click();
+      const observedAt = "2026-11-03T16:46:00.000Z";
+      await refresh({
+        ...original,
+        ready: (original.ready ?? []).map((row) =>
+          row.mergeEvidence
+            ? {
+                ...row,
+                mergeEvidence: { ...row.mergeEvidence, observedAt },
+              }
+            : row,
+        ),
+      });
+      await shows(
+        page,
+        `[aria-label="Merge details"] time[datetime="${observedAt}"]`,
+      );
+      expect(await detail.textContent()).toContain("Simulated outcome");
       const newHead = "d".repeat(40);
       await refresh({
         ...original,
@@ -236,7 +268,7 @@ browserIt(
               ...row.mergeEvidence,
               head,
               baseHead: RELAY_NEXT_BASE,
-              observedAt: "2026-11-03T16:46:00.000Z",
+              observedAt: "2026-11-03T16:47:00.000Z",
             },
           };
         }),
@@ -251,6 +283,130 @@ browserIt(
         `--match-head-commit ${newHead}`,
       );
       expect(await detail.textContent()).not.toContain("Simulated outcome");
+    } finally {
+      await context.close();
+    }
+  },
+  TIMEOUT,
+);
+
+browserIt(
+  "stale head proof withdraws merge commands from the board, keys and an open palette",
+  async () => {
+    const { page, context, refresh } = await openRelay("merge");
+    try {
+      await shows(page, ".relayMergeOrder");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.evaluate(() => navigator.clipboard.writeText("previous text"));
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("dialog", { name: "Command palette" });
+      await palette.getByRole("combobox").fill("merge command #461");
+      expect(await palette.getByRole("option").textContent()).toContain(
+        "Copy the merge command",
+      );
+      const line = relayWorkLine();
+      await refresh({
+        ...line,
+        ready: (line.ready ?? []).map((row) =>
+          row.pr === 461 ? { ...row, head: "d".repeat(40) } : row,
+        ),
+      });
+      const recheck = page.getByRole("region", {
+        name: "Recheck before merging",
+      });
+      await shows(page, ".relayMergeRecheck");
+      await page.keyboard.press("Enter");
+      await palette.waitFor({ state: "hidden" });
+      const item = recheck.getByRole("group", { name: "PR #461", exact: true });
+      expect(await item.textContent()).toContain("The head has changed");
+      expect(await item.getAttribute("data-command")).toBeNull();
+      expect(
+        await item.getByRole("button", { name: /Copy.*merge command/ }).count(),
+      ).toBe(0);
+      await item.focus();
+      await page.keyboard.press("c");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+        "previous text",
+      );
+      await openView(page, "Work");
+      await page
+        .getByRole("list", { name: "Work queue" })
+        .getByRole("link", { name: "Cache the price list for an hour" })
+        .click();
+      await page
+        .getByRole("complementary", { name: "Work details" })
+        .getByText("Recheck needed", { exact: true })
+        .waitFor();
+      expect(await page.locator(".flash").textContent()).not.toContain("#461");
+    } finally {
+      await context.close();
+    }
+  },
+  TIMEOUT,
+);
+
+browserIt(
+  "a fresh legacy command remains available until the report goes stale",
+  async () => {
+    const line = relayWorkLine();
+    const legacy = {
+      ...line,
+      ready: (line.ready ?? []).map(
+        ({ mergeEvidence: _evidence, ...row }) => row,
+      ),
+    };
+    const { page, context, refresh } = await openRelay("merge", LAPTOP, legacy);
+    try {
+      await shows(page, ".mCard");
+      const pin = page.locator("[data-command*='--match-head-commit']");
+      expect(await pin.count()).toBe(2);
+      await refresh({ ...legacy, startedAt: "2026-11-03T08:45:00.000Z" });
+      await shows(page, ".relayMergeRecheck");
+      expect(await pin.count()).toBe(0);
+      expect(
+        await page
+          .getByRole("region", { name: "Recheck before merging" })
+          .textContent(),
+      ).toContain("The dispatcher report is stale");
+      await openView(page, "Work");
+      expect(await page.locator(".flash").count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  },
+  TIMEOUT,
+);
+
+browserIt(
+  "a malformed hash explains the detail link and leaves the list available",
+  async () => {
+    const { page, context } = await openRelay("merge");
+    try {
+      await shows(page, ".relayMergeOrder");
+      await page.evaluate(() => {
+        location.hash = "#merge/%E0%A4%A";
+      });
+      await page
+        .getByText("This detail link is invalid.", { exact: true })
+        .waitFor({ timeout: 5000 });
+      expect(
+        await page
+          .getByRole("complementary", { name: "Merge details" })
+          .count(),
+      ).toBe(0);
+      await page
+        .getByRole("list", { name: "Merge order" })
+        .getByRole("link", { name: "Keep the lease on restart" })
+        .click();
+      await page
+        .getByRole("complementary", { name: "Merge details" })
+        .getByRole("heading", { name: "Keep the lease on restart" })
+        .waitFor();
+      expect(
+        await page
+          .getByText("This detail link is invalid.", { exact: true })
+          .count(),
+      ).toBe(0);
     } finally {
       await context.close();
     }

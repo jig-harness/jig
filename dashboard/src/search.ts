@@ -239,10 +239,13 @@ function resolveViewName(name: string | null): ViewId | null {
 export function hashRouteOf(hash: string): {
   view: ViewId | null;
   selected: string | null;
+  invalidDetail?: true;
 } {
   const cleaned = hash.replace(/^#/, "").trim();
   if (cleaned === "") return { view: null, selected: null };
-  const [segment = "", selected] = cleaned.split("/");
+  const slash = cleaned.indexOf("/");
+  const segment = slash < 0 ? cleaned : cleaned.slice(0, slash);
+  const selected = slash < 0 ? "" : cleaned.slice(slash + 1);
   const view = resolveViewName(segment);
   if (view === null) return { view: null, selected: null };
   if (!selected) return { view, selected: null };
@@ -250,8 +253,21 @@ export function hashRouteOf(hash: string): {
     return { view, selected: decodeURIComponent(selected) };
   } catch (cause) {
     if (!(cause instanceof URIError)) throw cause;
-    return { view, selected: null };
+    return { view, selected: null, invalidDetail: true };
   }
+}
+
+/** An explicit detail address stays on its own record as filters and evidence change. */
+export function relaySelection<T>(
+  rows: readonly T[],
+  selected: string | null,
+  keyOf: (row: T) => string,
+  invalid: boolean,
+) {
+  if (invalid) return { item: undefined, opened: false };
+  if (selected === null) return { item: rows[0], opened: false };
+  const item = rows.find((row) => keyOf(row) === selected);
+  return { item, opened: item !== undefined };
 }
 
 /** The view the address names (`?view=` first, then `#hash`); `null` when it names none, and the page picks one from the line. */
@@ -300,11 +316,11 @@ export function replaceParam(name: string, value: string | null): void {
  */
 export function useView(
   opening: ViewId | null,
-): [ViewId, (view: ViewId) => void, string | null] {
+): [ViewId, (view: ViewId) => void, string | null, boolean] {
   const [route, setRoute] = useState(() => {
     const view = viewOf(location.search, location.hash);
     const hash = hashRouteOf(location.hash);
-    return { view, selected: view === hash.view ? hash.selected : null };
+    return view === hash.view ? hash : { view, selected: null };
   });
   const [settled, setSettled] = useState<ViewId | null>(null);
   if (route.view === null && settled === null && opening !== null)
@@ -351,7 +367,12 @@ export function useView(
     }
     window.scrollTo({ top: 0 });
   }, []);
-  return [route.view ?? settled ?? "needs", change, route.selected];
+  return [
+    route.view ?? settled ?? "needs",
+    change,
+    route.selected,
+    route.invalidDetail === true,
+  ];
 }
 
 /** The filter in the address, and how to change it. */

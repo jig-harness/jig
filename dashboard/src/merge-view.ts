@@ -16,7 +16,7 @@ import {
 } from "../../plugin/skills/drive-pr/scripts/lib/merge-ready.ts";
 import { ago } from "./format.ts";
 import { observationMs } from "./relay-model.ts";
-export { mergeImpact, rankedMerge } from "./merge-ranking.ts";
+export { mergeImpact, mergeReadiness } from "./merge-ranking.ts";
 
 const LANE_TITLE: Record<Lane, string> = {
   "merge-now": "Merge now",
@@ -77,6 +77,7 @@ function askLine(repo: string, pr: number): string {
 export function mergeCardView(r: LineReady, nowMs: number): MergeCardView {
   const host = r.hostName ?? r.host;
   const since = observationMs(r.since);
+  const pinned = r.lane === "merge-now" ? r.command : null;
   return {
     rowKey: host
       ? `${host} ${r.repo} ${r.pr} ${r.head}`
@@ -87,8 +88,8 @@ export function mergeCardView(r: LineReady, nowMs: number): MergeCardView {
     title: r.title,
     says: r.says,
     act: r.act === null ? null : ACT_WORDS[r.act],
-    command: r.command ?? askLine(r.repo, r.pr),
-    merges: r.command !== null,
+    command: pinned ?? askLine(r.repo, r.pr),
+    merges: pinned !== null,
     withheld: r.withheld,
     failing: r.failing,
     conditions: r.conditions,

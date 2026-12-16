@@ -17,6 +17,10 @@ export const WORK_SORTS: Record<WorkSort, string> = {
   dispatch: "Dispatch order",
 };
 
+export function isWorkSort(value: string): value is WorkSort {
+  return Object.hasOwn(WORK_SORTS, value);
+}
+
 interface WorkFilters {
   query: string;
   repo: string;
