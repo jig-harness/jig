@@ -679,11 +679,26 @@ describe("a row that stays", () => {
       "https://github.com/acme/secret/milestone/3",
       "https://github.com/acme/alpha/../secret/pull/9",
       "https://linear.app/other/issue/ENG-4",
+      "https://linear.app/other/issue/ENG-4/title",
     ])
       expect(
         (await guestLine({ needs: [{ ...need, url }] })).needs[0]?.url,
       ).toBeUndefined();
   });
+
+  test.each([
+    "https://linear.app/other/issue/ENG-4/title",
+    "https://linear.app/other/settings/private",
+  ])(
+    "drops a row whose URL names another tracker workspace through %p",
+    async (url) => {
+      const read = await guestLine({
+        needs: [{ ...need, title: "priv-row-title", url }],
+      });
+      expect(read.needs).toEqual([]);
+      expect(JSON.stringify(read)).not.toContain("priv-row-title");
+    },
+  );
 
   test("shows no link to another repository in any part of a question or its answer", async () => {
     const foreign = `${FOREIGN}#issuecomment-1`;

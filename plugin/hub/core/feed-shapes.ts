@@ -123,10 +123,10 @@ const ADDRESS = new RegExp(
 );
 /** The forge a repository page is served from. */
 const FORGE_HOST = "github.com";
-/** Where a tracker that keeps its own site shows an item, under its repository owner's workspace. The item page is the whole route: nothing follows its key but an optional closing slash. */
+/** Where a tracker that keeps its own site shows an item, under its repository owner's workspace. Only the item page is a publishable link: its workspace, route and key, with nothing after the key but an optional closing slash. */
 const TRACKER_HOST = "linear.app";
 const TRACKER_PAGE =
-  /^\/([^/]+)\/(?:browse|issue)\/[A-Za-z][A-Za-z0-9_]*-\d+\/?$/;
+  /^\/[^/]+\/(?:browse|issue)\/[A-Za-z][A-Za-z0-9_]*-\d+\/?$/;
 /** A comment's anchor on a forge page; any other query or fragment is not allowed. */
 const COMMENT_FRAGMENT =
   /^#(?:issuecomment-|discussion_r|comment-)[A-Za-z0-9_-]+$/;
@@ -156,6 +156,23 @@ function grantAllowsOwner(grant: ViewerGrant, owner: string): boolean {
   return grant.repositories.some((repo) => repo.split("/")[0] === owner);
 }
 
+/** The repository a forge page path names, lower-cased; `null` when it names none. */
+function repoFromPath(pathname: string): string | null {
+  const [owner, name] = pathname.split("/").slice(1);
+  return owner !== undefined &&
+    owner !== "" &&
+    name !== undefined &&
+    name !== ""
+    ? `${owner}/${name}`.toLowerCase()
+    : null;
+}
+
+/** The workspace owner a tracker page path is under, lower-cased: its first segment, whatever its route; `null` when it names none. */
+function trackerOwnerFromPath(pathname: string): string | null {
+  const [owner] = pathname.split("/").slice(1);
+  return owner !== undefined && owner !== "" ? owner.toLowerCase() : null;
+}
+
 /** A URL with only the components a forge or tracker page uses: no credentials, query or foreign port. */
 function pageUrl(url: unknown): URL | null {
   if (typeof url !== "string" || !URL.canParse(url)) return null;
@@ -173,19 +190,16 @@ export function readsLink(grant: ViewerGrant, url: unknown): boolean {
   const parsed = pageUrl(url);
   if (parsed === null) return false;
   if (parsed.hostname === FORGE_HOST) {
-    const segments = parsed.pathname.split("/").slice(1);
-    const [owner, name] = segments;
-    return (
-      owner !== undefined &&
-      owner !== "" &&
-      name !== undefined &&
-      name !== "" &&
-      grantAllows(grant, `${owner}/${name}`)
-    );
+    const repo = repoFromPath(parsed.pathname);
+    return repo !== null && grantAllows(grant, repo);
   }
   if (parsed.hostname === TRACKER_HOST) {
-    const page = TRACKER_PAGE.exec(parsed.pathname);
-    return page !== null && grantAllowsOwner(grant, page[1] ?? "");
+    const owner = trackerOwnerFromPath(parsed.pathname);
+    return (
+      TRACKER_PAGE.test(parsed.pathname) &&
+      owner !== null &&
+      grantAllowsOwner(grant, owner)
+    );
   }
   return false;
 }
@@ -200,13 +214,7 @@ function repoOfItem(key: unknown): string | null {
 function repoOfUrl(url: unknown): string | null {
   const parsed = pageUrl(url);
   if (parsed === null || parsed.hostname !== FORGE_HOST) return null;
-  const [owner, name] = parsed.pathname.split("/").slice(1);
-  return owner !== undefined &&
-    name !== undefined &&
-    owner !== "" &&
-    name !== ""
-    ? `${owner}/${name}`.toLowerCase()
-    : null;
+  return repoFromPath(parsed.pathname);
 }
 
 /** Whether `url` is a comment page of pull request `pr` in `repository`: its own forge page, not another repository's. */
@@ -229,7 +237,7 @@ export function readsCommentLink(
   );
 }
 
-/** The repository or tracker owner a URL names even when its other components are not allowed. */
+/** The repository or tracker owner a URL names even when its other components are not allowed. The owner comes from the path alone, so a longer or invalid route still names it. */
 function destinationOf(url: unknown): {
   repo: string | null;
   owner: string | null;
@@ -237,20 +245,10 @@ function destinationOf(url: unknown): {
   if (typeof url !== "string" || !URL.canParse(url))
     return { repo: null, owner: null };
   const parsed = new URL(url);
-  if (parsed.hostname === FORGE_HOST) {
-    const [owner, name] = parsed.pathname.split("/").slice(1);
-    return {
-      repo:
-        owner !== undefined && name !== undefined && owner !== "" && name !== ""
-          ? `${owner}/${name}`.toLowerCase()
-          : null,
-      owner: null,
-    };
-  }
-  if (parsed.hostname === TRACKER_HOST) {
-    const page = TRACKER_PAGE.exec(parsed.pathname);
-    return { repo: null, owner: page?.[1]?.toLowerCase() ?? null };
-  }
+  if (parsed.hostname === FORGE_HOST)
+    return { repo: repoFromPath(parsed.pathname), owner: null };
+  if (parsed.hostname === TRACKER_HOST)
+    return { repo: null, owner: trackerOwnerFromPath(parsed.pathname) };
   return { repo: null, owner: null };
 }
 
