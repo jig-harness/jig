@@ -213,13 +213,16 @@ function captureProcessOutput(
           options.keepStdoutLine,
           options.maxBufferBytes ?? MAX_BUFFER_BYTES,
         );
+  const cancelled = (): boolean => bufferExceeded || cancellation.timedOut();
   const redact = (
     stream: "stdout" | "stderr",
     text: string,
     final: boolean,
   ) => {
-    if (stream === "stdout") return filterStdout?.(text, final) ?? text;
-    return options.redactStderr?.(text, final) ?? text;
+    if (stream === "stderr") return options.redactStderr?.(text, final) ?? text;
+    // Output rejected after cancellation never joins a line held from before it.
+    if (cancelled() && !final) return text;
+    return filterStdout?.(text, final) ?? text;
   };
   const overflow = (): void => {
     if (bufferExceeded || cancellation.timedOut()) return;
@@ -273,7 +276,9 @@ function captureProcessOutput(
       return;
     }
     if (stream === "stderr") tail = lastBytes(tail + text);
-    const captured = !(bufferExceeded || cancellation.timedOut());
+    // A held stdout line arrived before any cancellation, so its flush is kept.
+    const heldLine = final && stream === "stdout" && filterStdout !== undefined;
+    const captured = heldLine || !cancelled();
     // A redactor may hold output back; the bound limits what the child sends.
     received += incoming;
     if (captured && received > (options.maxBufferBytes ?? MAX_BUFFER_BYTES))
