@@ -76,8 +76,13 @@ export function recoverCheckout(
   );
 }
 
-export const UNRECORDED_BRANCH =
+const UNRECORDED_BRANCH =
   "the local branch is not at a recorded pull request head";
+/** Why a replacement was not prepared. `structural` is the stable fact a caller branches on; `reason` is for a person. */
+export interface ReplacementRefusal {
+  reason: string;
+  structural: boolean;
+}
 export interface RemovedTree {
   actor: string;
   clone: string;
@@ -154,11 +159,15 @@ export function prepareReplacement(
   removed: RemovedTree,
   drivers = treeDrivers,
   scan = cwdHolders,
-): string | null {
+): ReplacementRefusal | null {
   const result = attempt("unreadable", "the replacement checkout", () =>
     prepareBoundTree(ctx, path, branch, head, removed, drivers, scan),
   );
-  return result.ok ? result.value : result.failure.reason;
+  if (!result.ok) return { reason: result.failure.reason, structural: false };
+  const reason = result.value;
+  return reason === null
+    ? null
+    : { reason, structural: reason === UNRECORDED_BRANCH };
 }
 
 function prepareBoundTree(

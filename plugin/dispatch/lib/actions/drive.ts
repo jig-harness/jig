@@ -83,7 +83,6 @@ import { rearmTrack } from "./rearm-track.ts";
 import { clearRearmRequest } from "../rearm-waits.ts";
 import { currentIso } from "../../../shared/time.ts";
 import { worktreePathKey } from "../../../skills/drive-pr/scripts/lib/state/actor.ts";
-import { UNRECORDED_BRANCH } from "../runtime/superseded-head.ts";
 import { originalTree, replacementFor } from "./rearm-worktree.ts";
 import { initialArmRequest } from "../unarmed-facts.ts";
 import { OWNER_WAIT, OWNER_EFFECT_MS } from "../owner-effects.ts";
@@ -740,10 +739,7 @@ async function openAdmitted(
   original: Opened | undefined,
 ): Promise<{ outcome: LaunchOutcome } | Admitted> {
   if (track && "refused" in candidate) {
-    track.treeRefused(
-      candidate.refused,
-      candidate.structural || candidate.refused.endsWith(UNRECORDED_BRANCH),
-    );
+    track.treeRefused(candidate.refused, candidate.structural);
     return { outcome: waits(action, candidate.refused, slots.account.name) };
   }
   if ("workspace" in candidate) track?.passed("tree");

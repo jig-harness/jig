@@ -1,7 +1,7 @@
 /** A failed open can leave its checkout behind before a launch record exists.
  * Keep the request binding beside Git's per-worktree metadata. Removing the
  * worktree removes the binding too, even if a later checkout reuses its path. */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { attempt, failed, ok } from "../../../shared/outcome.ts";
 import { gitDirOf } from "../../../shared/orca-workspace/hooks.ts";
@@ -36,7 +36,12 @@ export function sameReplacement(
   removed: RemovedTree,
 ): boolean {
   const { file, value } = binding(ctx, path, branch, head, removed);
-  return existsSync(file) && readFileSync(file, "utf8") === value;
+  try {
+    return readFileSync(file, "utf8") === value;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 /** Record only a newly created checkout. A concurrent attachment cannot

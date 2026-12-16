@@ -1,5 +1,5 @@
 /** Branch choice, upstream repair and create-hook ordering shared by workspace runtimes. */
-import type { Outcome } from "./outcome.ts";
+import { attempt, type Outcome } from "./outcome.ts";
 import { OrcaError } from "./orca-workspace/envelope.ts";
 import {
   assertBranchName,
@@ -69,9 +69,18 @@ export function attachWorkspace<T extends WorkspaceCheckout>(
   // Bind the checkout before ownership publication can fail. The backend
   // must still publish ownership even if the caller could not bind it.
   const attached = onAttached?.(worktree.path, found !== null);
+  if (attached && !attached.ok) {
+    const published = attempt("unpublished", "ownership publication", () =>
+      backend.prepare?.(worktree),
+    );
+    throw new OrcaError(
+      published.ok
+        ? attached.failure.reason
+        : `${attached.failure.reason}; ${published.failure.reason}`,
+      { cause: attached.failure },
+    );
+  }
   backend.prepare?.(worktree);
-  if (attached && !attached.ok)
-    throw new OrcaError(attached.failure.reason, { cause: attached.failure });
   ensureUpstreamTracking(port.host, repository, branch);
   return { worktree, reattached: found !== null };
 }

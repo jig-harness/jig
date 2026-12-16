@@ -219,6 +219,7 @@ export async function openWithinBudget(
     };
   return {
     refused: `the workspace could not be opened${opened.lost ? " in time" : ""}: ${opened.detail}`,
+    ...(opened.structural ? { structural: true } : {}),
     ...(opened.busyHolder === undefined ? {} : { holder: opened.busyHolder }),
     ...detachedField(opened.detached),
   };

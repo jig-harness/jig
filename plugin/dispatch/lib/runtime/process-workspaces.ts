@@ -197,14 +197,18 @@ async function checkoutPlan(
     target.head,
   );
   if (expected.ok && target.removed) {
-    const reason = prepareReplacement(
+    const refusal = prepareReplacement(
       host,
       path,
       target.head,
       expected.value,
       target.removed,
     );
-    if (reason !== null) return failed("refused", reason);
+    if (refusal !== null)
+      return failed(
+        refusal.structural ? "structural" : "refused",
+        refusal.reason,
+      );
     return ok({
       branch: target.head,
       expectedHead: expected.value,
@@ -232,7 +236,12 @@ export async function processOpen(
   const identity = await captureIdentity();
   if (!identity.ok) return { ok: false, detail: identity.failure.reason };
   const checkout = await checkoutPlan(host, repo.path, target, timeoutMs);
-  if (!checkout.ok) return { ok: false, detail: checkout.failure.reason };
+  if (!checkout.ok)
+    return {
+      ok: false,
+      detail: checkout.failure.reason,
+      ...(checkout.failure.code === "structural" ? { structural: true } : {}),
+    };
   let left: DetachedCheckout | undefined;
   const opened = await openProcessWorktree(
     {

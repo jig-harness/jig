@@ -121,6 +121,8 @@ export interface RuntimeReceipt {
   lost?: boolean;
   /** For `retire`: a safety check found work or identity it cannot authorize removing. */
   refused?: boolean;
+  /** For `openWorkspace`: a completed proof established that the checkout is the wrong one, so waiting will not admit it. */
+  structural?: boolean;
   /** For `openWorkspace`: the open was refused by a busy branch holder or an unsafe path collision. */
   busyHolder?: BusyHolder;
   /** For `openWorkspace`: an idle checkout the runtime does not list held the branch, and the open detached it at its commit. */

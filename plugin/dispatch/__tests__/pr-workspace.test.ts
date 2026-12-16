@@ -20,7 +20,11 @@ import {
   type Context,
   localRunner,
 } from "../../shared/orca-workspace/runner.ts";
-import { replacementSetup } from "../lib/runtime/replacement-setup.ts";
+import {
+  replacementSetup,
+  sameReplacement,
+} from "../lib/runtime/replacement-setup.ts";
+import { failed } from "../../shared/outcome.ts";
 import { OrcaError } from "../../shared/orca-workspace/envelope.ts";
 import { openWorkspace } from "../../shared/workspace-open.ts";
 import { prepareReplacement } from "../lib/runtime/superseded-head.ts";
@@ -414,7 +418,7 @@ describe("a workspace's proof against its pull request's head", () => {
         argv.includes("checkout")
           ? { status: 1, stdout: "", stderr: "checkout interrupted" }
           : run(argv, options);
-      expect(retry()).toContain("checkout interrupted");
+      expect(retry()?.reason).toContain("checkout interrupted");
       expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(r.head);
       ctx.run = run;
       expect(retry()).toBeNull();
@@ -422,6 +426,48 @@ describe("a workspace's proof against its pull request's head", () => {
       expect(retry()).toBeNull();
     });
   }
+  it("reads only an absent binding as another request's, and reports any other read failure", () => {
+    const r = repos();
+    const ctx = context(r.origin);
+    const removed = {
+      actor: "wt-0123456789abcdef",
+      previous: [r.head],
+      clone: cloneKey(join(r.clone, ".git")),
+      request: 12,
+      pr: 7,
+    };
+    const same = () => sameReplacement(ctx, r.ws, BRANCH, r.head, removed);
+    expect(same()).toBe(false);
+    mkdirSync(
+      join(
+        git("-C", r.ws, "rev-parse", "--absolute-git-dir"),
+        `jig-rearm-request-${r.head}`,
+      ),
+    );
+    expect(same).toThrow("EISDIR");
+  });
+  it("keeps a binding failure when ownership publication also fails", () => {
+    const r = repos();
+    expect(() =>
+      openWorkspace(
+        { host: context(r.origin), runHook: () => undefined },
+        r.clone,
+        {
+          branch: BRANCH,
+          onAttached: () => failed("unwritable", "binding failed"),
+        },
+        {
+          existing: () => ({ path: r.ws, id: "replacement", branch: BRANCH }),
+          create: () => {
+            throw new Error("unexpected create");
+          },
+          prepare: () => {
+            throw new OrcaError("ownership failed");
+          },
+        },
+      ),
+    ).toThrow("binding failed; ownership publication: ownership failed");
+  });
   it("advances only an unheld branch in the original clone at its recorded head", () => {
     const r = repos();
     const ctx = context(r.origin);
@@ -440,9 +486,9 @@ describe("a workspace's proof against its pull request's head", () => {
     expect(prepare(clone, [old])).not.toBeNull();
     expect(branch()).toBe(old);
     git("-C", r.clone, "worktree", "remove", r.ws);
-    expect(prepare(clone, [r.head])).not.toBeNull();
+    expect(prepare(clone, [r.head])?.structural).toBe(true);
     expect(branch()).toBe(old);
-    expect(prepare("another-clone", [old])).not.toBeNull();
+    expect(prepare("another-clone", [old])?.structural).toBe(false);
     expect(branch()).toBe(old);
     expect(prepare(clone, [old])).toBeNull();
     expect(branch()).toBe(r.head);

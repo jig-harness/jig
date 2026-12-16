@@ -12,7 +12,7 @@ import { worktreePathKey } from "../../../skills/drive-pr/scripts/lib/state/acto
 import { cloneId } from "../../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import { peekCloneKey } from "../../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { git, gitIdentityEnv } from "../../../shared/proc.ts";
-import { readCloneKey } from "../host-drivers.ts";
+import { probeCloneKey } from "../host-drivers.ts";
 import type { Action, DrivenPr, RepoTarget } from "../types.ts";
 import type { SessionsReport, Workspace } from "../runtime/port.ts";
 import type { RemovedTree } from "../runtime/superseded-head.ts";
@@ -108,7 +108,10 @@ function eligibleReplacement(
         candidate.unverifiableTerminals))
   )
     return undefined;
-  const key = readCloneKey(repo.path);
+  const probe = probeCloneKey(repo.path);
+  if (!probe.ok)
+    return `cannot tell whether the stopped driver's tree can be replaced: ${probe.failure.reason}`;
+  const key = probe.value;
   if (key === null || cloneId(key) !== pr.evidence.driverClone)
     return undefined;
   const removed = {

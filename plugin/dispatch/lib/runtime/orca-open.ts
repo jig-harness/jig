@@ -191,6 +191,30 @@ export function openItemWorkspace(
   );
 }
 
+/** A replacement's checkout prepared for the resolved head, with the binding its open records; nothing for any other open. */
+function replacementPlan(
+  ctx: Context,
+  path: string,
+  options: { branch: string; removed?: RemovedTree },
+  head: string | null,
+):
+  | { ok: true; setup: Partial<ReturnType<typeof replacementSetup>> }
+  | { ok: false; receipt: RuntimeReceipt } {
+  const { branch, removed } = options;
+  if (head === null || !removed) return { ok: true, setup: {} };
+  const refusal = prepareReplacement(ctx, path, branch, head, removed);
+  if (refusal === null)
+    return { ok: true, setup: replacementSetup(ctx, branch, head, removed) };
+  return {
+    ok: false,
+    receipt: {
+      ok: false,
+      detail: refusal.reason,
+      ...(refusal.structural ? { structural: true } : {}),
+    },
+  };
+}
+
 async function open(
   repo: { id: string; path: string },
   options: {
@@ -225,16 +249,9 @@ async function open(
           );
     if (resolved !== null && !resolved.ok)
       return { ok: false, detail: resolved.failure.reason };
-    if (resolved?.ok && options.removed) {
-      const reason = prepareReplacement(
-        ctx,
-        repo.path,
-        options.branch,
-        resolved.value,
-        options.removed,
-      );
-      if (reason !== null) return { ok: false, detail: reason };
-    }
+    const head = resolved?.ok ? resolved.value : null;
+    const prepared = replacementPlan(ctx, repo.path, options, head);
+    if (!prepared.ok) return prepared.receipt;
     const opened = openBranch(portOn(ctx, holders), {
       repo,
       ...options,
@@ -243,10 +260,8 @@ async function open(
       onDetached: (holder) => {
         left = holder;
       },
-      ...(resolved?.ok ? { expectedHead: resolved.value } : {}),
-      ...(resolved?.ok && options.removed
-        ? replacementSetup(ctx, options.branch, resolved.value, options.removed)
-        : {}),
+      ...(head === null ? {} : { expectedHead: head }),
+      ...prepared.setup,
     });
     return {
       ok: true,
