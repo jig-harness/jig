@@ -1,0 +1,31 @@
+{
+  "kind": "viewer.hello",
+  "v": 1,
+  "id": "vh-fleet-admin-rep",
+  "replyTo": "vh-fleet-admin-req",
+  "meta": {
+    "serverTimeMs": 1765900810000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "33f067aa0ba902ba",
+    "requestId": "vh-fleet-admin-req",
+    "retryMs": null
+  },
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "principalId": "usr-admin-alice",
+    "principalKind": "human",
+    "fleetScope": "all",
+    "grantRevision": 15,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+    "capabilities": [
+      "work.read",
+      "health.read",
+      "fleet.read",
+      "work.operate",
+      "fleet.admin"
+    ],
+    "serverTimeMs": 1765900810000,
+    "csrfToken": "Y3NyZl90b2tlbl9hZG1pbl8wMQ"
+  }
+}

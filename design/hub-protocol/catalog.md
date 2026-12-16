@@ -187,6 +187,8 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-EXT-15` | `teams.hierarchy` | `new` | `later` | `state-idempotent` | Admin / IdP Sync / Viewer → Hub | Post-cutover teams graph & `"scoped"` visibility |
 | `OP-EXT-16` | `scaffolding.bundles` | `new` | `later` | `read-idempotent` | Policy / Hub / Dispatcher → Harness | Pinned org scaffolding bundles & host-brokered connectors |
 | `OP-EXT-17` | `learnings.loop` | `new` | `later` | `keyed-replay` | Hub Aggregator → Tracker / Forge Draft PR | Advisory `learningSignals[]` aggregated into human-reviewed proposals |
+| `OP-EXT-18` | `host.config.manage` | `new` | `later` | `keyed-replay` | Fleet Admin → Hub → Dispatcher | `POST /feed/fleet/hosts/:hostId/config` (`feed`/`auth`) + `host.config.updated` |
+| `OP-EXT-19` | `host.ownership.reassign` | `new` | `later` | `keyed-replay` | Fleet Admin → Hub Directory | `POST /feed/fleet/hosts/:hostId/ownership` (`feed`/`auth`) + `OP-EFF-07` |
 
 ## Complete surviving dispatcher-action parity mapping
 

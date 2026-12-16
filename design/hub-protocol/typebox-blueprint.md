@@ -320,6 +320,7 @@ export const ViewerCapability = Type.Union([
   Type.Literal("health.read"),
   Type.Literal("fleet.read"),
   Type.Literal("work.operate"),
+  Type.Literal("fleet.admin"),
 ]);
 
 export const ActorAttribution = Type.Object(
@@ -2232,6 +2233,22 @@ export const HostStatusRequest = RequestEnvelope(
       activeAttempts: Type.Integer({ minimum: 0, maximum: 200 }),
       degraded: Type.Boolean(),
       accountWalls: Type.Optional(Type.Array(AccountWallSample, { maxItems: 32 })),
+      appliedConfigRevision: Type.Optional(NonNegSeq),
+      rejectedConfigRevision: Type.Optional(PosSeq),
+      configStatus: Type.Optional(
+        Type.Union([
+          Type.Literal("none"),
+          Type.Literal("applied"),
+          Type.Literal("rejected"),
+        ]),
+      ),
+      configErrorCode: Type.Optional(
+        Type.String({
+          minLength: 2,
+          maxLength: 64,
+          pattern: "^[a-z][a-z0-9-]{1,63}$",
+        }),
+      ),
     },
     { additionalProperties: false },
   ),

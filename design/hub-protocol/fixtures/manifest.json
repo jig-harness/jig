@@ -895,6 +895,38 @@
         "maximum"
       ],
       "expectedInstancePath": "/payload/items/0/metrics24h/slotUtilizationPct"
+    },
+    {
+      "path": "accepted/host-status-config-applied.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "host.status reporting appliedConfigRevision and configStatus: applied"
+    },
+    {
+      "path": "accepted/viewer-hello-fleet-admin.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerHelloReply",
+      "expect": "accept",
+      "description": "viewer.hello reply granting fleet.admin capability alongside fleetScope: all"
+    },
+    {
+      "path": "rejected/host-status-invalid-config-status.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects invalid configStatus value outside closed enum on host.status",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/payload/configStatus"
+    },
+    {
+      "path": "rejected/host-status-negative-config-revision.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects negative appliedConfigRevision on host.status",
+      "expectedKeywords": [
+        "minimum"
+      ],
+      "expectedInstancePath": "/payload/appliedConfigRevision"
     }
   ]
 }

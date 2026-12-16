@@ -364,6 +364,8 @@ forges, trackers and third-party readers already depend on:
 | Hierarchical teams (teams containing teams, read-only `"scoped"` manager visibility, point-in-time attribution, IdP/SCIM/GitHub Teams sync) | `later` | `OP-EXT-15` | Cutover keeps three minimal future-proofing hooks below; zero teams tables or routes ship at cutover |
 | Shared organizational agent scaffolding bundles and host-brokered connectors | `later` | `OP-EXT-16` | Cutover carries optional pinned `contextBundles[]`, logical `requiredConnectors[]`, read-only `contextMounts[]`, `approvedConnectors[]`, and `work.decline` reasons (`bundle-unavailable`, `connector-unapproved`) |
 | Learnings and self-improvement feedback loop | `later` | `OP-EXT-17` | Cutover carries optional strictly advisory `learningSignals[]` on `work.result` and worker replies; aggregates into human-reviewed proposals post-cutover |
+| Hub-managed dispatcher operational overlay config (`host-managed-config.yaml`) | `later` | `OP-EXT-18` | Whole-YAML operational overlay per host under `fleet.admin` with strict dual-side validation and two-file host-sovereign separation; cutover reserves optional config feedback fields on `host.status` |
+| Hub-managed host ownership and team reassignment | `later` | `OP-EXT-19` | Directory mutation under `fleet.admin` updating `hostKind`, `ownerPrincipalId`, `teamIds[]` and `poolId` with audit logging and zero host re-enrollment |
 | Production PostgreSQL adapter | `later` | — | First infrastructure priority after cutover; logical schema designed in Stage 3a |
 
 ### Cutover hooks for future hierarchical teams
@@ -374,12 +376,15 @@ can be added post-cutover without breaking clients:
 
 1. **Closed read-versus-mutate viewer `capabilities[]`.** `viewer.hello`
    (`OP-VIEW-01`) returns a closed list of granted capability tokens
-   (`work.read`, `health.read`, `fleet.read`, `work.operate`). Operator mutation
-   endpoints (`OP-VIEW-09`–`OP-VIEW-12`) enforce `work.operate`, cleanly
-   separating read-only observers and future read-only team managers from
-   operators, while keeping future `"scoped"` team visibility (team status,
-   activity and metrics) strictly separate from personal `machine` workstation
-   paths and takeover authority.
+   (`work.read`, `health.read`, `fleet.read`, `work.operate`, `fleet.admin`).
+   Operator mutation endpoints (`OP-VIEW-09`–`OP-VIEW-12`) enforce
+   `work.operate`, while central host configuration (`OP-EXT-18`) and host
+   ownership/team reassignment (`OP-EXT-19`) enforce `fleet.admin` (plus
+   `Origin` + `X-Jig-Csrf` on browser writes, `idempotencyKey`, and immutable
+   audit logging)—cleanly separating read-only observers, future read-only team
+   managers, work operators and fleet administrators, while keeping future
+   `"scoped"` team visibility strictly separate from personal `machine`
+   workstation paths and takeover authority.
 2. **`scopeDigest`-bound viewer cursors and coarse `reset: true`.** Viewer HMAC
    cursors bind `(instanceId, viewer, grantRevision, scopeDigest, filters,
    streamHeads)` using a canonical server hash (`scopeDigest`) of the viewer's

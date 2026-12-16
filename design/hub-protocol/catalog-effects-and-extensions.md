@@ -545,3 +545,71 @@ are explicitly deferred past cutover.
 - **Transport / Route & Proof:** Day-one optional `learningSignals[]` on `work.result` and worker replies; post-cutover aggregation queries and governed outbound proposal drafts
 - **Limits, Timeouts & Retries:** Max 20 `learningSignals[]` per attempt; bounded aggregation windows on non-critical analytics lane
 - **Coded failure modes:** `invalid-request`, `outside-scope`, `rate-limited`, `hub-busy`
+
+### `OP-EXT-18` — `host.config.manage` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub` / `dispatcher`
+- **Sender → Recipient / Audience:** Fleet Administrator → Hub → Enrolled Dispatcher · `feed`, `auth`, `host`
+- **Hub instance / Subject:** Per-host hub-managed operational overlay configuration (`host-managed-config.yaml`) identified by `(instanceId, hostId, configRevision)`
+- **Permission:** Caller holds `"fleet.admin"` capability (strictly separate from `"work.operate"` and read-only team managers), passes exact `Origin` + `X-Jig-Csrf` on browser writes, and supplies `idempotencyKey` and optimistic-concurrency `expectedConfigRevision`
+- **Design contract (post-cutover extension with cutover feedback hook on `OP-HOST-03` `host.status`):**
+  - **Whole-YAML operational overlay model:** The hub stores each host's
+    hub-managed operational configuration YAML verbatim (`configYaml`,
+    `configSchemaVersion`, `configDigest = sha256(canonicalYaml)`, monotonic
+    `configRevision`, `expectedConfigRevision`, `idempotencyKey`, 64 KiB cap).
+  - **Strict two-file host separation:** Every host maintains two physically
+    separate configuration files: the hub-managed operational overlay file
+    (`host-managed-config.yaml`, written strictly after local validation) and
+    the host-sovereign local configuration file (never stored in, served by, or
+    writable through the hub).
+  - **Strict dual-side validation:**
+    1. **At hub write (`OP-EXT-18`):** The hub parses `configYaml` strictly
+       (forbidding duplicate keys, YAML anchors/aliases, and unsafe tags; max
+       64 KiB), validates it against the closed operational schema for
+       `configSchemaVersion`, rejects any unknown key, and explicitly **forbids**
+       every host-sovereign key (signing keys, provider/forge/tracker
+       credentials, `base_url` / `provider_hosts` endpoint pins, `ADR-0032`
+       connector/MCP approvals, and physical hard safety ceilings). On success,
+       the hub commits the new `configRevision` alongside an immutable audit
+       record (`actorPrincipalId`, `beforeDigest`, `afterDigest`,
+       `configRevision`, `appliedAtMs`), exposes the active `configRevision` in
+       `host.hello`, and emits a `host.config.updated` notice on `host.feed`.
+    2. **On apply at host:** The host fetches the verified YAML, verifies
+       `configDigest`, and **re-validates locally** against its tested-set
+       operational schema and local physical safety ceilings (refusing any
+       sovereign key or ceiling exceedance). If local validation fails, the host
+       keeps its last known-good operational overlay active and reports
+       `rejectedConfigRevision` + `configStatus: "rejected"` + `configErrorCode`
+       in `OP-HOST-03` (`host.status`); on success it atomically replaces
+       `host-managed-config.yaml` and echoes `appliedConfigRevision` +
+       `configStatus: "applied"` in `host.status`.
+- **State transition / Durable decision point:** Serialized directory/host-partition commit writes verified `configYaml`, advances `configRevision`, appends immutable audit log, and emits `host.config.updated`; host independently validates before applying
+- **Allowed effects:** Updates bounded operational knobs (slot targets below local physical ceilings, schedules, routing preferences) without ever touching host-sovereign identity, credentials, endpoint pins or connector approvals
+- **Transport / Route & Proof:** Deferred `POST /feed/fleet/hosts/:hostId/config` (plus dry-run validate/diff) on `feed`/`auth`, `host.config.updated` on `host.feed`, and cutover-reserved config feedback fields on `OP-HOST-03` (`host.status`)
+- **Limits, Timeouts & Retries:** Max 64 KiB YAML payload; `idempotencyClass: "keyed-replay"`; 5s deadline; optimistic concurrency via `expectedConfigRevision`
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `stale-revision`, `key-reused`, `payload-too-large`, `recovery-paused`, `internal-defect`
+
+### `OP-EXT-19` — `host.ownership.reassign` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Fleet Administrator → Hub Directory · `feed`, `auth`
+- **Hub instance / Subject:** Enrolled host metadata (`hostId`, `hostKind`, `ownerPrincipalId`, `teamIds[]`, `poolId`) guarded by `expectedHostRevision`
+- **Permission:** Caller holds `"fleet.admin"` capability (never available to `"work.operate"` or read-only team managers), passes exact `Origin` + `X-Jig-Csrf` on browser writes, and supplies `idempotencyKey` and `expectedHostRevision`
+- **Design contract (post-cutover extension):**
+  - Updates `hostKind` (`"personal" | "shared"`), `ownerPrincipalId` (individual
+    principal ID for personal hosts or `null` for shared hosts), and
+    post-cutover `teamIds[]` / `poolId` directly in the hub directory with
+    **zero host re-enrollment** required.
+  - Atomically appends an immutable audit record (`actorPrincipalId`,
+    `hostId`, previous and new ownership/team assignments, `appliedAtMs`),
+    advances `grantRevision` and recomputes affected `scopeDigest`s, triggering
+    ordered `OP-EFF-07` (`grant.propagate`) and `scopeInvalidation` (`reset: true`)
+    for both the previous and new owners and teams so stale visibility clears
+    immediately.
+- **State transition / Durable decision point:** Directory partition commits ownership/team reassignment and write-ahead authorization ledger entry atomically, then executes `OP-EFF-07` propagation
+- **Allowed effects:** Reassigns host visibility and team/pool affiliation cleanly when contributors change teams or convert hardware to shared pools without rotating host signing keys
+- **Transport / Route & Proof:** Deferred `POST /feed/fleet/hosts/:hostId/ownership` on `feed`/`auth`
+- **Limits, Timeouts & Retries:** Body max 16 KiB; `idempotencyClass: "keyed-replay"`; 5s deadline; optimistic concurrency via `expectedHostRevision`
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `not-found`, `stale-revision`, `key-reused`, `recovery-paused`, `internal-defect`

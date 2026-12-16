@@ -333,7 +333,13 @@
     },
     "viewerCapability": {
       "type": "string",
-      "enum": ["work.read", "health.read", "fleet.read", "work.operate"]
+      "enum": [
+        "work.read",
+        "health.read",
+        "fleet.read",
+        "work.operate",
+        "fleet.admin"
+      ]
     },
     "actorAttribution": {
       "type": "object",

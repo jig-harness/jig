@@ -928,6 +928,22 @@
               "items": {
                 "$ref": "#/$defs/accountWallSample"
               }
+            },
+            "appliedConfigRevision": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "rejectedConfigRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "configStatus": {
+              "type": "string",
+              "enum": ["none", "applied", "rejected"]
+            },
+            "configErrorCode": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9-]{1,63}$"
             }
           }
         }

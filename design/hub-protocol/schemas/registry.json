@@ -1067,6 +1067,24 @@
       "version": 1,
       "scope": "later",
       "idempotencyClass": "keyed-replay"
+    },
+    {
+      "opId": "OP-EXT-18",
+      "kind": "host.config.manage",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "keyed-replay"
+    },
+    {
+      "opId": "OP-EXT-19",
+      "kind": "host.ownership.reassign",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "later",
+      "idempotencyClass": "keyed-replay"
     }
   ]
 }

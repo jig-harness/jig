@@ -1,7 +1,7 @@
 # Hosted Hub Protocol — Verification Matrix
 
-This matrix maps every cataloged operation (`OP-ID-01` through `OP-EXT-17`,
-93 operations total) to its risk class and verification obligations under
+This matrix maps every cataloged operation (`OP-ID-01` through `OP-EXT-19`,
+95 operations total) to its risk class and verification obligations under
 [hub-verification.md](../hub-verification.md). It distinguishes **design-time**
 checks (executed in this repository now via
 `tools/design/verify-hub-protocol.ts`, including single-source-of-truth
@@ -65,7 +65,7 @@ and model-check the following cross-operation invariants before cutover:
 
 ---
 
-## 3. Operation-by-operation verification matrix (93 operations)
+## 3. Operation-by-operation verification matrix (95 operations)
 
 ### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-14`)
 
@@ -173,7 +173,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-EFF-08` | A | Schema + fixtures | Conditional abandon fails with `409 already-consumed` if `effect.consume` committed first; cleanly frees reservation otherwise |
 | `OP-EFF-09` | A | Schema + fixtures + Trace 3 validated | Keeps `exclusivityHeld: true`, raises Inbox item, awaits Admin CLI `admin.effect.resolve` (`operator-resolved`) |
 
-### Boundary 7: Extensions (`OP-EXT-01`..`OP-EXT-17`)
+### Boundary 7: Extensions (`OP-EXT-01`..`OP-EXT-19`)
 
 | Operation ID | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
@@ -194,6 +194,8 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-EXT-15` | D | Catalog deferred-scope entry (teams hierarchy) | Deferred past cutover (acyclic teams graph/cycle rejection, read-only manager `teamSubtree ∩ readRepositories`, point-in-time attribution, `IdP`/`SCIM`/GitHub Teams sync) |
 | `OP-EXT-16` | D | Schema cutover hooks + accepted/rejected fixtures + catalog contract | Deferred past cutover (pinned scaffolding bundle fetch/digest verification outside target git worktree, local host-approval connector table, OpenCode 2.x/Claude Code/Codex adapter translation without shadowing Jig skills or `policies`, prompt-cache prefix validation) |
 | `OP-EXT-17` | D | Schema cutover hook (`learningSignals[]`) + accepted/rejected fixtures + catalog contract | Deferred past cutover (cross-repo aggregation of `learningSignals[]`, review dispositions and per-model token/cache metrics into human-reviewed tracker issues or draft pull requests; verify zero automatic policy/pin mutation) |
+| `OP-EXT-18` | D | Schema cutover hooks (`fleet.admin` capability + `host.status` config feedback fields) + accepted/rejected fixtures + catalog contract | Deferred past cutover (strict YAML parsing rejecting duplicate keys/anchors/unsafe tags/sovereign keys, dual-side host validation & last-known-good retention, immutable audit log, two-file separation) |
+| `OP-EXT-19` | D | Schema cutover hook (`fleet.admin` capability) + catalog contract | Deferred past cutover (atomic host kind/owner/team reassignment, audit entry, `OP-EFF-07` propagation & `scopeInvalidation` for both prior and new owners/teams with zero re-enrollment) |
 
 ---
 

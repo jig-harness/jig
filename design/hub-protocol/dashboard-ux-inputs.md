@@ -212,3 +212,20 @@ multi-contributor host model:
     `abortedAttempts`, `medianAttemptDurationMs`, `slotUtilizationPct`, and
     optional `tokenSummary` (`inputTokens`, `outputTokens`, `cacheReadTokens?`,
     `cacheWriteTokens?`).
+- **Fleet Admin: central host config and host reassignment (`fleet.admin`,
+  `OP-EXT-18`, `OP-EXT-19`):**
+  - Gate all fleet-administration controls strictly on
+    `capabilities.includes("fleet.admin")` (never visible or callable under
+    `work.operate` or read-only team manager grants).
+  - Reserve a host-config drawer for whole-YAML operational overlay edits
+    (`host-managed-config.yaml`) supporting side-by-side YAML diff preview,
+    pre-save dry-run validation highlighting forbidden host-sovereign keys,
+    one-click rollback to any previous `configRevision`, an immutable audit
+    trail (`actorPrincipalId`, `beforeDigest`, `afterDigest`, `appliedAtMs`),
+    and live host apply feedback (`appliedConfigRevision`,
+    `rejectedConfigRevision`, `configStatus`, `configErrorCode` from
+    `host.status`).
+  - Reserve an ownership and team reassignment action allowing fleet
+    administrators to move a host between `personal` and `shared` or reassign
+    `ownerPrincipalId`, `teamIds[]` and `poolId` when team members move—with
+    zero host re-enrollment and immediate audit trail recording.
