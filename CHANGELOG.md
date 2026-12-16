@@ -273,6 +273,11 @@ changes are marked **Breaking** and say what a consumer changes.
   are still under design.
 - An experimental, advisory, read-only local study in [tools/pre-pr-simplification/](tools/pre-pr-simplification/README.md) ([design](design/pre-pr-simplification-study.md)) comparing ordinary semantic review against a pre-pull-request simplification challenge built on Jig's review-lens contract and an isolated fresh-reader comprehension check, linked from [M7](modules/M7-pr-lifecycle-review/README.md#help-the-next-person-take-responsibility-for-the-change). No review gate, maturity rule, audit criterion or merge policy changes.
 - Added the experimental, read-only [review finding cost study](tools/review-finding-cost/README.md) with a reproducible local example, separating reviewer spend, responding agent spend, observed human effort, and elapsed wait, reporting totals and cost per independently confirmed finding by severity, and replaying an advisory evidence requirement for actionable patches, linked from [M11](modules/M11-process-observability/README.md#measure-the-work-behind-a-review-finding) and [M8](modules/M8-learning-loop/README.md#count-the-work-a-review-creates).
+- The [glossary](GLOSSARY.md#managed-mode) describes the
+  [proposed hosted hub](design/hosted-hub.md), which would schedule
+  automated work while people could still use the local skills directly.
+  The proposal separates agent extensions, local tools and hub releases.
+  Installed behavior is unchanged.
 
 ### Changed
 
