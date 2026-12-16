@@ -430,6 +430,15 @@ function decideOutcome(input: DecisionInput): {
   };
 }
 
+function invalidFindingReasons(
+  invalidFindingCases: ReadonlySet<string>,
+  caseId: string,
+): string[] {
+  return invalidFindingCases.has(caseId)
+    ? ["invalid simplification finding"]
+    : [];
+}
+
 function partitionCases(
   sample: Sample,
   firstStatus: ReadonlyMap<string, "complete" | "failed">,
@@ -455,9 +464,7 @@ function partitionCases(
         "no valid baseline fresh-reader explanation bound to packet digest",
       );
     }
-    if (invalidFindingCases.has(c.id)) {
-      reasons.push("invalid simplification finding");
-    }
+    reasons.push(...invalidFindingReasons(invalidFindingCases, c.id));
     if (reasons.length > 0) incomplete.push({ case: c.id, reasons });
     else completeCases.push(c);
   }

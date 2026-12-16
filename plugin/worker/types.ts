@@ -1,7 +1,7 @@
 /** Shared types, exit codes, and state-directory helpers for `jig worker`. */
-import { homedir } from "node:os";
-import { join } from "node:path";
 import type { UsageRead } from "../dispatch/lib/pass-usage.ts";
+
+export { defaultWorkerStateRoot as workerStateRoot } from "../shared/worker-leases.ts";
 
 const WORKER_MODES = ["ro", "patch", "inplace"] as const;
 export type WorkerMode = (typeof WORKER_MODES)[number];
@@ -39,11 +39,6 @@ export function defaultModeForRole(role: string): WorkerMode | null {
   return Object.hasOwn(DEFAULT_MODE_BY_ROLE, role)
     ? (DEFAULT_MODE_BY_ROLE[role] ?? null)
     : null;
-}
-
-/** Root directory for transient `jig worker` state outside any repository checkout. */
-export function workerStateRoot(): string {
-  return join(homedir(), ".local", "state", "jig", "workers");
 }
 
 /** Parent prompt-cache window (5 minutes): a run slower than this likely misses the parent's cache. */

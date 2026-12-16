@@ -2936,6 +2936,9 @@ make, use the entry's term instead.
   outside system is then bounded when the query is written, and a gate can
   check it.
   Planned ([ROADMAP.md](ROADMAP.md) item 55).
+- <a id="litellm"></a>**LiteLLM** — a [model gateway](https://www.litellm.ai/)
+  that can route requests to providers and limit parallel requests per
+  key. One agent session may send many requests.
 - **Provider account** — an account of the *dispatcher* that pays for model
   use with the host's own key with a model provider, where a subscription
   account pays the program's vendor a flat fee. It names a harness, a
@@ -3137,6 +3140,14 @@ make, use the entry's term instead.
 - **Slot** — one session the *dispatcher* may hold on a subscription
   account at once. Each account has a cap of slots (two by default); a
   *launch record* that is pending, running or unknown holds one.
+- <a id="slot-pool"></a>**Slot pool** — a proposed limit on how many
+  sessions participating hosts can run together on one account. The
+  *hub* knows the pool by a name independent of the account's credentials.
+  See [sharing slots across hosts](design/hub-slot-pools.md).
+- <a id="slot-lease"></a>**Slot lease** — a proposed renewable reservation
+  in a *slot pool* for one dispatch session or worker brief. When the
+  lease expires the host loses permission to start. A session that may
+  still be running keeps its place until its exit is established.
 - **Wall** — a subscription account's usage limit, as the *dispatcher*
   records it once a session it started stops on it: the account is left
   out of every launch until the wall's reset. A later write never moves the

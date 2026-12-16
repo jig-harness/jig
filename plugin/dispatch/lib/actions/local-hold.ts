@@ -1,11 +1,9 @@
 /** The checks a launch makes on this host alone, before any tracker read. */
-import { refreshWalls } from "../accounts.ts";
 import { holdsBefore } from "../load.ts";
 import type { Action, LaunchOutcome } from "../types.ts";
-import { currentMs } from "../../../shared/time.ts";
 import { admission } from "./admission.ts";
 import { accountPassDeadlineSec } from "./launch-deadline.ts";
-import { type ApplyState, waits } from "./launch.ts";
+import { type ApplyState, refreshAdmission, waits } from "./launch.ts";
 import { loadKindOf } from "./load-kind.ts";
 import { allowListOf } from "./provider-check.ts";
 import { isRepairAction } from "../repair-routing.ts";
@@ -23,13 +21,7 @@ export function localHold(
   action: Action,
   pickupDeadlineSec = 0,
 ): LaunchOutcome | null {
-  refreshWalls(
-    state.table,
-    state.records,
-    currentMs(),
-    state.root,
-    state.machine.wallBackoffMs,
-  );
+  refreshAdmission(state);
   const admitted = admission(
     state,
     action,

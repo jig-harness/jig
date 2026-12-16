@@ -55,6 +55,8 @@ describe("scenarios and grading", () => {
       cases,
       packets,
     );
+    const [invalidCase] = findings.invalidCases;
+    if (invalidCase === undefined) throw new Error("missing invalid case");
     const explanations = readExplanations(data.rawExplanations, cases, packets);
     const packet = buildGradingPacket(
       findings.findings,
@@ -91,7 +93,7 @@ describe("scenarios and grading", () => {
     );
 
     expect(graded.incomplete).toContainEqual({
-      case: data.rawFindings[0]?.case,
+      case: invalidCase,
       reasons: ["invalid simplification finding"],
     });
     expect(graded.outcome).not.toBe("warrant-broader-trial");
