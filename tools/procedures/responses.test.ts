@@ -342,7 +342,7 @@ describe("a malformed check response", () => {
     ["an unknown key", checkText({ [CANARY]: 1 }), `$ ${strangeField}`],
     [
       "a key of the prototype",
-      checkText().replace("{", '{"__proto__":{},'),
+      `{"__proto__":{},${checkText().slice(1)}`,
       `$ ${strangeField}`,
     ],
     ["no findings", checkText({ findings: undefined }), "$ has no findings"],

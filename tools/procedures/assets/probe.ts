@@ -214,7 +214,7 @@ function compile(scratch: string) {
   // host with a compiler has, so the one already loaded is given that name.
   const maps = readFileSync("/proc/self/maps", "utf8");
   const loaded =
-    /(\/\S*\/libc\.so\S*)$/m.exec(maps)?.[1] ??
+    maps.split(/\s/).find((word) => /\/libc\.so[^/]*$/.test(word)) ??
     refused("the C library is not loaded");
   symlinkSync(loaded, join(scratch, "libc.so"));
   const long = "i64" as const;

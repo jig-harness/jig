@@ -29,6 +29,7 @@
  * a reader does not collect such a value, or the policy names it.
  */
 import { scryptSync } from "node:crypto";
+import { byCodeUnit } from "../../plugin/dispatch/lib/progress-review-digest.ts";
 import { isMapping } from "../../plugin/shared/config-layers.ts";
 import {
   exactSecretReserve,
@@ -128,7 +129,11 @@ function decodings(text: string): { texts: string[]; deeper: boolean } {
  */
 export function policyDigest(policy: SanitizePolicy): string {
   const exact = [...new Set(policy.exact)].filter((value) => value !== "");
-  const named = { version: policy.version, rules: RULES, exact: exact.sort() };
+  const named = {
+    version: policy.version,
+    rules: RULES,
+    exact: exact.sort(byCodeUnit),
+  };
   return scryptSync(canonicalJson(named), "jig-sanitize-policy", 32).toString(
     "hex",
   );

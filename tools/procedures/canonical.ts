@@ -7,6 +7,7 @@
  * rather than a silent change.
  */
 import { createHash } from "node:crypto";
+import { byCodeUnit } from "../../plugin/dispatch/lib/progress-review-digest.ts";
 import { isMapping } from "../../plugin/shared/config-layers.ts";
 import { Defect } from "../../plugin/shared/outcome.ts";
 
@@ -17,7 +18,7 @@ function writeObject(value: Record<string, unknown>, levels: number): string {
   if (Object.getOwnPropertySymbols(value).length > 0)
     throw new Defect("canonical JSON has no text for a symbol key");
   const fields = Object.keys(value)
-    .sort()
+    .sort(byCodeUnit)
     .map((key) => `${JSON.stringify(key)}:${write(value[key], levels)}`);
   return `{${fields.join(",")}}`;
 }

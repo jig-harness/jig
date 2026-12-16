@@ -17,6 +17,7 @@
  *   deadline or for want of an object in this clone, there is no snapshot:
  *   another clone, or a second try, would give another one.
  */
+import { byCodeUnit } from "../../plugin/dispatch/lib/progress-review-digest.ts";
 import { isMapping } from "../../plugin/shared/config-layers.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import {
@@ -172,7 +173,9 @@ function readCase(
       head: text("head"),
       scope: text("scope"),
       observedAt,
-      required: Object.freeze(entriesOf(raw.required).map(String).sort()),
+      required: Object.freeze(
+        entriesOf(raw.required).map(String).sort(byCodeUnit),
+      ),
     }),
   );
 }

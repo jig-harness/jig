@@ -194,7 +194,10 @@ describe("sanitizeText", () => {
   });
 
   it("removes control characters, half a surrogate pair and text-reordering marks", () => {
-    const got = sanitizeText("a\u001b[31mb\r\n\u007f\u0085\ud800c‮d", none);
+    const got = sanitizeText(
+      "a\u001b[31mb\r\n\u007f\u0085\ud800c\u202ed",
+      none,
+    );
     expect(got).toMatchObject({ text: "a[31mb\ncd", control: true, masked: 0 });
   });
 
