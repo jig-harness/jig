@@ -164,7 +164,7 @@ type EntryFacets = Pick<NewIssue, "type" | "priority" | "size"> & {
  * Where the tracker can tell which fields a screen holds (`screened`), a
  * default size the repository lacks is not refused here but carried as
  * `sizeRefusal`: the batch writer omits the size where the screen has no size
- * field, and refuses the entry where the screen has one.
+ * field, and refuses it where the screen has one and no batch is sized yet.
  * Without the repository's facets (no tracker to file with) only the
  * recorded fields are checked.
  */
