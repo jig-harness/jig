@@ -58,6 +58,8 @@ describe("evidence", () => {
     c.started = "2026-04-01T00:00:00Z";
     c.ended = null;
     c.outcome = "open";
+    delete c.review_requested_at;
+    delete c.first_answer_at;
     c.conflicts = [{ at: "2026-04-02T00:00:00Z" }];
     c.edits = [
       { path: "a", at: "2026-04-03T00:00:00Z", removed: [], added: [] },
@@ -108,5 +110,41 @@ describe("protocol", () => {
     expect(
       parseProtocol({ ...DEFAULT_PROTOCOL, limits: { lateRounds: 3 } }).errors,
     ).toContain("limits.interventions: must be a number");
+  });
+});
+
+describe("what a change's lifetime and a protocol allow", () => {
+  it("refuses events outside the change, and an answer nobody asked for", () => {
+    const raw = valid();
+    const c = raw.changes[0] as Record<string, unknown>;
+    c.conflicts = [{ at: "2026-03-01T00:00:00Z" }];
+    c.review_requested_at = null;
+    expect(errorsOf(raw)).toEqual([
+      "changes[0].conflicts[0].at: is before started",
+      "changes[0].first_answer_at: answers a review that was not requested",
+    ]);
+    c.conflicts = [{ at: "2026-03-29T00:00:00Z" }];
+    c.first_answer_at = null;
+    expect(errorsOf(raw)).toEqual([
+      "changes[0].conflicts[0].at: is after ended",
+    ]);
+  });
+
+  it("refuses thresholds that contradict each other", () => {
+    const errors = (over: Partial<typeof DEFAULT_PROTOCOL>) =>
+      parseProtocol({ ...DEFAULT_PROTOCOL, ...over }).errors;
+    expect(errors({ worseMargin: 0, recoveryMargin: 0 })).toEqual([
+      "worseMargin: must be more than 0",
+      "recoveryMargin: must be under worseMargin",
+    ]);
+    expect(errors({ recoveryMargin: 0.2 })).toEqual([
+      "recoveryMargin: must be under worseMargin",
+    ]);
+    expect(errors({ minComparable: 0 })).toEqual([
+      "minComparable: must be more than 0",
+    ]);
+    expect(errors({ windowAnchor: "Monday" })).toEqual([
+      "windowAnchor: is not an ISO 8601 instant",
+    ]);
   });
 });

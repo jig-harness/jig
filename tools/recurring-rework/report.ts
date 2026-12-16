@@ -33,7 +33,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function protocolLine(p: Protocol): string[] {
   return [
     `Protocol ${digest(p)}, declared before scoring (the digest changes if any value does):`,
-    `  decision owner: ${p.decisionOwner}; windows of ${p.windowDays} days, baseline ${plural(p.baselineWindows, "window")} pooled`,
+    `  decision owner: ${p.decisionOwner}; windows of ${p.windowDays} days from ${p.windowAnchor}, baseline ${plural(p.baselineWindows, "window")} pooled`,
     `  minimum sample ${p.minSample}, per workload ${p.minPerStratum}; coverage floor ${pct(p.coverageFloor)}; at least ${pct(p.minComparable)} of the baseline's changes and of the window's in workloads both have enough of`,
     `  worse at ${points(p.worseMargin)} points, clear within ${points(p.recoveryMargin)} points; warn after ${p.warnWindows} worse windows in a row, recover after ${p.recoverWindows} clear`,
     `  limits: more than ${p.limits.lateRounds} review rounds, ${p.limits.interventions} or more unplanned interventions, first answer over ${p.limits.answerHours} h`,
@@ -50,7 +50,9 @@ function windowRow(w: WinResult, p: Protocol): string {
     : "";
   // A rise that vanishes against the baseline's mix is a shift in the work, not deterioration.
   const mix =
-    w.raw && w.raw.low >= p.worseMargin && w.state !== "worse"
+    w.raw &&
+    w.raw.low >= p.worseMargin &&
+    (w.state === "clear" || w.state === "steady")
       ? " (a shift in the mix of work, not deterioration)"
       : "";
   return `${head}${change}; ${summaryText(w.summary)}: ${w.state}${w.why ? ` (${w.why})` : ""}${mix}`;
@@ -127,7 +129,7 @@ function findingLines(f: Finding): string[] {
     `  first seen ${day(f.firstSeen)}, last seen ${day(f.lastSeen)}, raised ${day(f.raisedAt)}; origin ${f.origin} is a lead to check, not a proven cause`,
     ...(f.lineWide
       ? [
-          "  No narrower scope warned alone: each of these scopes was judged alone and none warned; only the line without the scopes that warned does.",
+          "  No narrower scope warned alone: each of these scopes was judged alone and none warned on it; only the line without the scopes that did warn on a measure does.",
         ]
       : []),
     ...(f.returns > 0
@@ -160,6 +162,11 @@ function headerLines(
           `${plural(ctx.leftOut, "change")} started before the first whole window and ${ctx.leftOut === 1 ? "is" : "are"} left out of the measures.`,
         ]
       : []),
+    ...(ctx.notYet > 0
+      ? [
+          `${plural(ctx.notYet, "change")} started in the window still open at the cut and ${ctx.notYet === 1 ? "is" : "are"} left out of the measures.`,
+        ]
+      : []),
     "",
     ...protocolLine(p),
     "",
@@ -179,7 +186,7 @@ function noteLines(r: Replay): string[] {
     ]),
     ...r.orphaned.flatMap((x) => [
       "",
-      `Repair claim ${x.change} named ${x.claims}, which the replay raised while every claimed repair was set aside. With this repair left out that finding no longer appears, and the change stays left out of the measures.`,
+      `Repair claim ${x.change} named ${x.claims}, which the replay had raised when the change started. With this repair left out that finding no longer appears, and the change stays left out of the measures.`,
     ]),
     ...r.unmatchedActs.flatMap((a) => [
       "",
@@ -199,7 +206,7 @@ function scopeLines(r: Replay, p: Protocol): string[] {
     ]),
     ...(line
       ? [
-          " the line without the scopes that warned",
+          " the line, each measure without the scopes that warned on it",
           ...line.flatMap((t) => trackLines(t, p)),
         ]
       : []),

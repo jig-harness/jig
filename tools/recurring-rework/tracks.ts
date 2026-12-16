@@ -44,6 +44,8 @@ export interface Ctx {
   judged: Win[];
   /** Changes that started before the first whole window, left out of the measures. */
   leftOut: number;
+  /** Changes that started in the window still open at the cut, left out too. */
+  notYet: number;
 }
 export interface WinResult {
   from: number;
@@ -61,6 +63,11 @@ export interface WinResult {
   comparable?: number;
   summary: Summary;
 }
+/** One stretch of warning: the first and the latest window that showed it. */
+export interface Episode {
+  from: number;
+  to: number;
+}
 export interface Track {
   measure: string;
   kind: Kind;
@@ -76,6 +83,8 @@ export interface Track {
   status: "none" | "warning" | "recovered";
   first?: number;
   lastWorse?: number;
+  /** Each stretch of warning, by window start; recoveries lie between them. */
+  episodes: Episode[];
   raisedAt?: number;
   /** How many times it warned again after recovering. */
   returns: number;
@@ -200,7 +209,14 @@ interface Run {
 }
 type Followed = Pick<
   Track,
-  "status" | "first" | "lastWorse" | "raisedAt" | "returns" | "worse" | "latest"
+  | "status"
+  | "first"
+  | "lastWorse"
+  | "episodes"
+  | "raisedAt"
+  | "returns"
+  | "worse"
+  | "latest"
 >;
 
 /** Streaks: worse and clear each end the other, steady ends both, the rest leave both. */
@@ -225,6 +241,7 @@ function raise(run: Run, out: Followed, w: WinResult): void {
   out.first ??= run.from;
   out.raisedAt ??= w.to;
   out.lastWorse = w.from;
+  out.episodes.push({ from: run.from, to: w.from });
 }
 
 /** One window: update the streaks, then warn or recover. */
@@ -232,8 +249,10 @@ function advance(run: Run, out: Followed, w: WinResult, p: Protocol): void {
   count(run, w);
   if (!run.warning) {
     if (run.worse >= p.warnWindows) raise(run, out, w);
-  } else if (w.state === "worse") out.lastWorse = w.from;
-  else if (run.clear >= p.recoverWindows)
+  } else if (w.state === "worse") {
+    out.lastWorse = w.from;
+    (out.episodes.at(-1) as Episode).to = w.from;
+  } else if (run.clear >= p.recoverWindows)
     Object.assign(run, { warning: false, worse: 0, clear: 0 });
 }
 
@@ -242,6 +261,7 @@ function follow(windows: WinResult[], p: Protocol): Followed {
   const out: Followed = {
     status: "none",
     returns: 0,
+    episodes: [],
     worse: windows.flatMap((w, i) => (w.state === "worse" ? [i] : [])),
     latest: windows.at(-1)?.state ?? "none",
   };

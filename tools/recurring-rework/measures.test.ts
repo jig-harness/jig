@@ -12,6 +12,7 @@ import {
   MEASURES,
   summarise,
   tally,
+  tile,
 } from "./measures.ts";
 import { DEFAULT_PROTOCOL as P } from "./protocol.ts";
 
@@ -155,5 +156,38 @@ describe("a missing field is unknown; null, [] and 0 happened not at all", () =>
       waiting: 1,
       oldestWaitHours: 100,
     });
+  });
+});
+
+describe("windows", () => {
+  const at = (iso: string) => Date.parse(iso);
+  const tiled = (cut: string, started: string[]) =>
+    tile(
+      {
+        observed: [{ from: at("2026-03-01T00:00:00Z"), to: at(cut) }],
+        cut: at(cut),
+        changes: started.map((s) => change({ started: at(s) })),
+        owners: {},
+        decisions: [],
+        pending: [],
+      },
+      P,
+    );
+
+  it("keep their boundaries when the cut moves, and leave the open one out", () => {
+    const starts = (cut: string) => {
+      const t = tiled(cut, []);
+      return [...t.baseline, ...t.judged].map((w) => w.from);
+    };
+    expect(starts("2026-03-30T00:00:00Z")).toHaveLength(4);
+    expect(starts("2026-03-31T00:00:00Z")).toEqual(
+      starts("2026-03-30T00:00:00Z"),
+    );
+    const t = tiled("2026-03-31T00:00:00Z", [
+      "2026-03-01T12:00:00Z",
+      "2026-03-10T00:00:00Z",
+      "2026-03-30T12:00:00Z",
+    ]);
+    expect([t.leftOut, t.notYet]).toEqual([1, 1]);
   });
 });

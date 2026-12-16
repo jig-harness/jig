@@ -312,7 +312,8 @@ when the change persists:
 1. **Declare the limits first.** Before counting, write down what makes a
    change count (for example more than three review rounds, one or more
    unplanned interventions, a first answer later than a day), the window
-   length, the baseline, the minimum sample and every threshold below. A
+   length and where windows start, the baseline, the minimum sample and every
+   threshold below. A
    threshold edited after a result is no longer a measurement.
 2. **Count shares of changes, with denominators.** Each measure is the share
    of changes that crossed a limit, such as conflict while the change was
@@ -349,8 +350,8 @@ when the change persists:
    pickup; a conflict while the change waits for a person's first answer, or a
    slow first answer, mean work waits for a person, and more pickups would
    add to it. An area that shows both gets two findings, each with its own
-   origin. Judge each area alone, then the rest of the line without the
-   areas that warned, and report a line-wide problem only if that still
+   origin. Judge each area alone, then, measure by measure, the rest of the
+   line without the areas that warned on it, and report a line-wide problem only if that still
    warns. Group repeated evidence by its origin: a path that changes keep
    undoing (for rework, only while it was warning when the measures were
    worse), then one recorded conflict cause behind at least half of the

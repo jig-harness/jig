@@ -1,6 +1,6 @@
 /**
- * From tracks to findings. Each scope is judged alone; then the line is
- * judged without the scopes that warned, and only a warning that survives
+ * From tracks to findings. Each scope is judged alone; then, measure by
+ * measure, the line is judged without the scopes that warned on it, and only a warning that survives
  * there is a line-wide finding. A scope that warns on both kinds of measure
  * gives a rework finding and a backlog finding, each with its own origin. One
  * finding stands for one origin, however many scopes share it, and has one
@@ -12,7 +12,7 @@ import type { Change, Decision, Evidence, Pending } from "./evidence.ts";
 import { analysePaths, type PathResult, statedReverts } from "./edits.ts";
 import { MEASURES, type Phase, phase, startedIn, tile } from "./measures.ts";
 import type { Protocol } from "./protocol.ts";
-import { type Ctx, judgeMeasure, type Track } from "./tracks.ts";
+import { type Ctx, type Episode, judgeMeasure, type Track } from "./tracks.ts";
 
 export const LINE = "(line)";
 
@@ -27,9 +27,11 @@ export interface Component {
   clears: string;
   /** How many times it warned again after recovering. */
   returns: number;
-  /** Each window, and whether it could be judged. */
-  windows: { from: number; judged: boolean }[];
+  /** Each window: whether it could be judged, and what it does to a clear streak. */
+  windows: { from: number; judged: boolean; streak: Streak }[];
 }
+/** A clear window adds to the streak, a reset ends it, any other leaves it. */
+export type Streak = "clear" | "reset" | "none";
 export interface RepairClaim {
   change: string;
   outcome: Change["outcome"];
@@ -76,6 +78,12 @@ export interface Analysis {
 const warned = (t: Track) => t.status !== "none";
 /** The states of a window that could be judged; the others say nothing yet. */
 const JUDGED = new Set(["worse", "clear", "steady", "undecided"]);
+const STREAK: Record<string, Streak> = {
+  clear: "clear",
+  worse: "reset",
+  steady: "reset",
+  undo: "reset",
+};
 const MISSING = new Set([
   "unavailable",
   "sparse",
@@ -125,6 +133,40 @@ function causeOf(cs: Change[], tracks: Track[], ctx: Ctx): string | null {
   return top && top[1] * 2 >= conflicts.length ? top[0] : null;
 }
 
+/** Whether two sets of warning stretches share a window. */
+function overlaps(a: Episode[], b: Episode[]): boolean {
+  return a.some((x) => b.some((y) => x.from <= y.to && y.from <= x.to));
+}
+
+/** A line-wide measure, over the scopes that did not warn on it. */
+interface LineTrack {
+  track: Track;
+  scopes: string[];
+}
+
+/** An opposed path is rework, so its scopes are left out of the rework measures only. */
+function judgeLine(
+  changes: Change[],
+  names: string[],
+  scopes: Record<string, Track[]>,
+  paths: PathResult[],
+  ctx: Ctx,
+): LineTrack[] {
+  const opposed = new Set(
+    paths.filter((x) => x.status !== "none").flatMap((x) => x.scopes),
+  );
+  return MEASURES.flatMap((m, i) => {
+    const rest = names.filter(
+      (n) =>
+        !warned((scopes[n] as Track[])[i] as Track) &&
+        !(m.kind === "rework" && opposed.has(n)),
+    );
+    if (rest.length === 0) return [];
+    const cs = changes.filter((c) => rest.includes(c.scope));
+    return [{ track: judgeMeasure(cs, m, ctx), scopes: rest }];
+  });
+}
+
 interface Group {
   kind: Finding["kind"];
   origin: string;
@@ -169,6 +211,7 @@ function partOf(p: Protocol, name: string, t: Track): Group["parts"][number] {
       windows: t.windows.map((w) => ({
         from: w.from,
         judged: JUDGED.has(w.state),
+        streak: STREAK[w.state] ?? "none",
       })),
     },
   };
@@ -179,9 +222,8 @@ function groupsOf(
   ctx: Ctx,
   changes: Change[],
   scopes: Record<string, Track[]>,
-  line: Track[] | null,
+  line: LineTrack[],
   paths: PathResult[],
-  remaining: string[],
 ): Group[] {
   const groups = new Map<string, Group>();
   const add = (
@@ -213,11 +255,7 @@ function groupsOf(
         (x) =>
           x.status !== "none" &&
           x.scopes.some((s) => names.includes(s)) &&
-          live.some(
-            (t) =>
-              (x.first as number) <= (t.lastWorse as number) &&
-              (t.first as number) <= (x.lastSeen as number),
-          ),
+          live.some((t) => overlaps(x.episodes, t.episodes)),
       )
       .sort(
         (a, b) =>
@@ -248,14 +286,24 @@ function groupsOf(
       changes.filter((c) => c.scope === name),
       false,
     );
-  if (line)
+  for (const kind of ["rework", "backlog"] as const) {
+    const live = line.filter((x) => warned(x.track) && x.track.kind === kind);
+    if (live.length === 0) continue;
+    const names = [...new Set(live.flatMap((x) => x.scopes))].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    // A cause is read from the conflicts of the changes its own measure judged.
+    const conflictScopes =
+      live.find((x) => Object.hasOwn(CONFLICT_PHASE, x.track.measure))
+        ?.scopes ?? names;
     fromTracks(
       LINE,
-      line,
-      remaining,
-      changes.filter((c) => remaining.includes(c.scope)),
+      live.map((x) => x.track),
+      names,
+      changes.filter((c) => conflictScopes.includes(c.scope)),
       true,
     );
+  }
   for (const x of paths.filter((y) => y.status !== "none"))
     add("rework", `path:${x.path}`, x.scopes, false, {
       status: x.status === "warning" ? "warning" : "recovered",
@@ -272,6 +320,7 @@ function groupsOf(
         windows: x.signals.map((w) => ({
           from: w.from,
           judged: w.signal === "undo" || w.signal === "clear",
+          streak: STREAK[w.signal] ?? "none",
         })),
       },
     });
@@ -279,7 +328,7 @@ function groupsOf(
 }
 
 function finding(g: Group, ev: Evidence, p: Protocol): Finding {
-  const scopes = [...g.scopes].sort();
+  const scopes = [...g.scopes].sort((a, b) => a.localeCompare(b));
   const owner =
     scopes.length === 1 && !g.line ? ev.owners[scopes[0] as string] : undefined;
   const components = g.parts.map((x) => x.component);
@@ -314,9 +363,10 @@ export function analyse(
   excluded: ReadonlySet<string>,
 ): Analysis {
   const changes = ev.changes.filter((c) => !excluded.has(c.id));
-  const { baseline, judged, leftOut } = tile(ev, p);
-  const ctx: Ctx = { p, cut: ev.cut, baseline, judged, leftOut };
-  const names = [...new Set(changes.map((c) => c.scope))].sort();
+  const ctx: Ctx = { p, cut: ev.cut, ...tile(ev, p) };
+  const names = [...new Set(changes.map((c) => c.scope))].sort((a, b) =>
+    a.localeCompare(b),
+  );
   const scopes = Object.fromEntries(
     names.map((n) => [
       n,
@@ -326,23 +376,11 @@ export function analyse(
       ),
     ]),
   );
-  const paths = analysePaths(changes, [...baseline, ...judged], ev.cut, p);
-  const warnedScopes = new Set([
-    ...names.filter((n) => (scopes[n] as Track[]).some(warned)),
-    ...paths.filter((x) => x.status !== "none").flatMap((x) => x.scopes),
-  ]);
-  const remaining = names.filter((n) => !warnedScopes.has(n));
-  const rest = changes.filter((c) => remaining.includes(c.scope));
-  const line = rest.length > 0 ? judgeAll(rest, ctx) : null;
-  const groups = groupsOf(
-    p,
-    ctx,
-    changes,
-    scopes,
-    line?.some(warned) ? line : null,
-    paths,
-    remaining,
-  );
+  // The baseline windows are history for matching undos; they never warn.
+  const paths = analysePaths(changes, ctx.judged, ev.cut, p);
+  const judgedLine = judgeLine(changes, names, scopes, paths, ctx);
+  const line = judgedLine.length > 0 ? judgedLine.map((x) => x.track) : null;
+  const groups = groupsOf(p, ctx, changes, scopes, judgedLine, paths);
   const findings = groups
     .map((g) => finding(g, ev, p))
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -355,7 +393,7 @@ export interface Replay {
   matched: string[];
   /** Claims that matched no finding raised before the change started; counted as ordinary work. */
   unmatched: { change: string; claims: string; why: string }[];
-  /** Claims matched in the first pass whose finding is gone in the final one: still left out of the measures. */
+  /** Claims matched when checked whose finding is gone with every matched repair left out: still left out. */
   orphaned: { change: string; claims: string }[];
   statedReverts: ReturnType<typeof statedReverts>;
   unmatchedActs: Decision[];
@@ -375,6 +413,20 @@ function sinceMerge(
   };
 }
 
+/** Whether every component shows `need` clear windows in a row after the merge. */
+function clearedSince(f: Finding, ended: number, need: number): boolean {
+  return f.components.every((c) => {
+    let run = 0;
+    return c.windows
+      .filter((w) => w.from >= ended)
+      .some((w) => {
+        if (w.streak === "clear") run += 1;
+        else if (w.streak === "reset") run = 0;
+        return run >= need;
+      });
+  });
+}
+
 function recheck(c: Change, f: Finding, ctx: Ctx): string {
   if (c.outcome !== "merged" || c.ended === null)
     return `not merged (${c.outcome})`;
@@ -382,31 +434,41 @@ function recheck(c: Change, f: Finding, ctx: Ctx): string {
   const { started, judged } = sinceMerge(f, c.ended);
   if (judged < need)
     return `pending: ${judged} of ${need} windows since the merge could be judged (${started} started${started > judged ? "; the others were unavailable, sparse or had no edits collected" : ""})`;
-  return f.state === "recovered"
+  if (f.state !== "recovered") return "rechecked: the finding still warns";
+  return clearedSince(f, c.ended, need)
     ? "rechecked: the finding has recovered"
-    : "rechecked: the finding still warns";
+    : `rechecked: the finding is not warning, but the windows since the merge do not show ${need} clear in a row`;
 }
 
-/** Two passes: the findings with every claimed repair left out, then the final ones. */
+/**
+ * Which claims name a finding already raised when the change started. Claims are
+ * taken oldest first, each against a history in which every claim not yet
+ * matched, itself included, is ordinary work.
+ */
+function matchClaims(ev: Evidence, p: Protocol, claims: Change[]) {
+  const matched: Change[] = [];
+  const unmatched: Replay["unmatched"] = [];
+  for (const c of [...claims].sort((a, b) => a.started - b.started)) {
+    const history = analyse(ev, p, new Set(matched.map((x) => x.id)));
+    const raisedAt = history.findings.find((f) => f.id === c.repairs)?.raisedAt;
+    if (raisedAt !== undefined && raisedAt <= c.started) matched.push(c);
+    else
+      unmatched.push({
+        change: c.id,
+        claims: c.repairs as string,
+        why:
+          raisedAt === undefined
+            ? "no such finding was raised"
+            : "the finding was raised after the change started",
+      });
+  }
+  return { matched, unmatched };
+}
+
 export function replay(ev: Evidence, p: Protocol): Replay {
   const claims = ev.changes.filter((c) => c.repairs !== undefined);
-  const first = analyse(ev, p, new Set(claims.map((c) => c.id)));
-  const raised = new Map(first.findings.map((f) => [f.id, f.raisedAt]));
-  const matched = claims.filter(
-    (c) =>
-      (raised.get(c.repairs as string) ?? Number.POSITIVE_INFINITY) <=
-      c.started,
-  );
+  const { matched, unmatched } = matchClaims(ev, p, claims);
   const analysis = analyse(ev, p, new Set(matched.map((c) => c.id)));
-  const unmatched: Replay["unmatched"] = claims
-    .filter((c) => !matched.includes(c))
-    .map((c) => ({
-      change: c.id,
-      claims: c.repairs as string,
-      why: raised.has(c.repairs as string)
-        ? "the finding was raised after the change started"
-        : "no such finding was raised",
-    }));
   const known = new Set(analysis.findings.map((f) => f.id));
   const orphaned = matched
     .filter((c) => !known.has(c.repairs as string))

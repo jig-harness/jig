@@ -268,6 +268,27 @@ describe("origins follow the measure that warned", () => {
   });
 });
 
+describe("an opposed path and a measure between its warnings", () => {
+  it("does not join them when only the enclosing spans overlap", () => {
+    const line = new Line(12);
+    for (let w = 0; w < 12; w++) {
+      if (w === 2 || w === 3 || w === 10 || w === 11)
+        undoneWeek(line, w, [`x${w}`], [`a${w}`]);
+      else if (w === 4 || w === 5) touchWeek(line, w, [`t${w}`]);
+      else
+        line.fill(
+          w,
+          10,
+          w < 2 ? hot(1, "rebase") : w === 7 || w === 8 ? hot(5) : undefined,
+        );
+    }
+    expect(ids(run(line))).toEqual([
+      "rework:cause:shared-counter",
+      "rework:path:src/router.ts",
+    ]);
+  });
+});
+
 describe("rechecking a repair", () => {
   /** A warning in weeks 2 and 3, a repair merged in week 4, and `after` in the weeks after it. */
   function repaired(after: "missing" | "clear"): Line {
@@ -296,6 +317,23 @@ describe("rechecking a repair", () => {
     );
   });
 
+  it("does not credit a repair with a recovery that came before its merge", () => {
+    const line = new Line(9);
+    for (const [w, n] of [1, 1, 5, 5, 1, 1].entries())
+      line.fill(w, 10, hot(n, w < 2 ? "rebase" : "shared-counter"));
+    line.fill(6, 1, (c) => {
+      c.id = "api-repair";
+      c.repairs = STOP;
+    });
+    // After the merge: steady windows, neither worse nor clear.
+    for (const w of [6, 7, 8]) line.fill(w, 8, hot(2, "rebase"));
+    const f = run(line).analysis.findings[0];
+    expect(f?.state).toBe("recovered");
+    expect(f?.repairs[0]?.recheck).toBe(
+      "rechecked: the finding is not warning, but the windows since the merge do not show 2 clear in a row",
+    );
+  });
+
   it("concludes from windows that could be judged", () => {
     const f = run(repaired("clear")).analysis.findings[0];
     expect(f?.state).toBe("recovered");
@@ -303,14 +341,14 @@ describe("rechecking a repair", () => {
   });
 });
 
-describe("a repair whose finding disappears", () => {
-  it("stays left out of the measures and says so, never ordinary work", () => {
+describe("claims are checked against the history as it was", () => {
+  it("counts a bogus claim as ordinary work, so it cannot hide changes and manufacture a warning", () => {
     const line = new Line(5);
     line.fill(0, 10, hot(1, "rebase"));
     line.fill(1, 10, hot(1, "rebase"));
     for (const w of [2, 3]) {
       line.fill(w, 10, hot(5));
-      // Unmatched claims: clean changes that dilute the window once they count.
+      // Clean changes that dilute the window once they count.
       line.fill(w, 10, (c, _s, j) => {
         c.id = `bogus-${w}-${j}`;
         c.repairs = "rework:cause:none";
@@ -321,16 +359,44 @@ describe("a repair whose finding disappears", () => {
       c.repairs = STOP;
     });
     const r = run(line);
-    expect(r.matched).toEqual(["api-repair"]);
+    expect(r.matched).toEqual([]);
     expect(r.analysis.findings).toEqual([]);
-    expect(r.orphaned).toEqual([{ change: "api-repair", claims: STOP }]);
-    expect(r.unmatched.map((u) => u.change)).not.toContain("api-repair");
+    expect(r.unmatched).toHaveLength(21);
+  });
+});
+
+describe("a repair whose finding disappears", () => {
+  it("stays left out of the measures and says so, never ordinary work", () => {
+    const line = new Line(5);
+    line.fill(0, 10, hot(1, "rebase"));
+    line.fill(1, 10, hot(1, "rebase"));
+    // Two of each window's five conflicts share a cause: under half on their own.
+    for (const w of [2, 3, 4])
+      line.fill(w, 10, (c, s, j) => {
+        if (j < (w === 4 ? 3 : 5))
+          conflictAt(6, j < 2 && w < 4 ? "shared-counter" : `other-${w}-${j}`)(
+            c,
+            s,
+            j,
+          );
+      });
+    // The claimed repairs carry the cause; with them it holds half the conflicts.
+    line.fill(4, 6, (c, s) => {
+      c.id = `repair-${c.id as string}`;
+      c.repairs = STOP;
+      conflictAt(6, "shared-counter")(c, s, 0);
+    });
+    const r = run(line);
+    // Two claims leave before the cause drops under half and the rest name nothing.
+    expect(r.matched).toHaveLength(2);
+    expect(ids(r)).toEqual(["rework:scope:api"]);
+    expect(r.orphaned).toHaveLength(2);
+    expect(r.unmatched).toHaveLength(4);
     const text = report(parsed(line), DEFAULT_PROTOCOL, r, {
       kind: "demonstration",
       label: "x",
     });
     expect(text).toContain("the change stays left out of the measures");
-    expect(text).not.toContain("Repair claim api-repair names");
   });
 });
 
@@ -448,5 +514,38 @@ describe("kinds and origins", () => {
       "rework:path:src/router.ts",
     ]);
     expect(r.analysis.findings[1]?.state).toBe("recovered");
+  });
+});
+
+describe("the line, measure by measure", () => {
+  it("keeps a scope in the measures it did not warn on", () => {
+    const line = new Line(4);
+    for (let w = 0; w < 4; w++) {
+      line.fill(w, 10, w < 2 ? hot(0, "") : hot(6, ""), "api");
+      line.fill(w, 10, undefined, "web");
+    }
+    const den = (measure: string) =>
+      run(line)
+        .analysis.line?.find((t) => t.measure === measure)
+        ?.windows.map((w) => w.tally.den);
+    expect(den("conflict")).toEqual([10, 10]);
+    expect(den("late-rounds")).toEqual([20, 20]);
+    expect(den("slow-answer")).toEqual([20, 20]);
+  });
+});
+
+describe("a rise the comparison cannot decide", () => {
+  it("is not called a shift in the mix of work", () => {
+    const line = new Line(4);
+    for (const w of [0, 1]) line.fill(w, 10);
+    for (const w of [2, 3]) line.fill(w, 10, hot(6), "api", "unfamiliar");
+    const r = run(line);
+    expect(track(r, "api", "conflict").windows[0]?.state).toBe("incomparable");
+    expect(
+      report(parsed(line), DEFAULT_PROTOCOL, r, {
+        kind: "demonstration",
+        label: "x",
+      }),
+    ).not.toContain("a shift in the mix");
   });
 });

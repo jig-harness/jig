@@ -16,6 +16,7 @@
 import type { Change, Edit } from "./evidence.ts";
 import { startedIn, type Win } from "./measures.ts";
 import type { Protocol } from "./protocol.ts";
+import type { Episode } from "./tracks.ts";
 
 export type UndoKind = "opposed" | "self" | "revert";
 export interface Undo {
@@ -41,6 +42,8 @@ export interface PathResult {
   status: "none" | "warning" | "recovered";
   first?: number;
   lastSeen?: number;
+  /** Each stretch of warning, by window start. */
+  episodes: Episode[];
   raisedAt?: number;
   /** How many times it warned again after recovering. */
   returns: number;
@@ -49,13 +52,27 @@ export interface PathResult {
   signals: { from: number; signal: Signal }[];
 }
 
+/** How many of `lines` have their own occurrence in `by`: a repeated line counts once per copy. */
+function matching(lines: string[], by: string[]): number {
+  const left = new Map<string, number>();
+  for (const h of by) left.set(h, (left.get(h) ?? 0) + 1);
+  let n = 0;
+  for (const h of lines) {
+    const have = left.get(h) ?? 0;
+    if (have === 0) continue;
+    left.set(h, have - 1);
+    n += 1;
+  }
+  return n;
+}
+
 /** Whether B reverses the declared share of each side A's edit has. */
 function reverses(a: Edit, b: Edit, min: number): boolean {
   const sides = [
-    { lines: a.added, by: new Set(b.removed) },
-    { lines: a.removed, by: new Set(b.added) },
+    { lines: a.added, by: b.removed },
+    { lines: a.removed, by: b.added },
   ].filter((x) => x.lines.length > 0);
-  const hits = sides.map((x) => x.lines.filter((h) => x.by.has(h)).length);
+  const hits = sides.map((x) => matching(x.lines, x.by));
   return (
     hits.some((n) => n > 0) &&
     sides.every((x, i) => (hits[i] as number) / x.lines.length >= min)
@@ -127,8 +144,8 @@ function signalIn(
   collected: boolean,
   edited: boolean,
 ): Signal {
-  if (undos.length > 0) return "undo";
   if (!w.observed || !collected) return "unknown";
+  if (undos.length > 0) return "undo";
   return edited ? "clear" : "silent";
 }
 
@@ -151,13 +168,14 @@ function arm(
     s.count = 0;
     s.clear = 0;
   }
-  s.count += undos.length;
+  if (path.latest === "undo") s.count += undos.length;
   if (s.count < p.opposing.minUndos) return;
   s.warning = true;
   if (path.first !== undefined) path.returns += 1;
   path.first ??= w.from;
   path.raisedAt ??= w.to;
   path.lastSeen = w.from;
+  path.episodes.push({ from: w.from, to: w.from });
 }
 
 /** Warning: an undo keeps it, enough clear windows in a row recover it. */
@@ -170,6 +188,7 @@ function hold(
 ): void {
   if (signal === "undo") {
     path.lastSeen = w.from;
+    (path.episodes.at(-1) as Episode).to = w.from;
     s.clear = 0;
   } else if (signal === "clear" && ++s.clear >= p.recoverWindows) {
     s.warning = false;
@@ -229,12 +248,15 @@ export function analysePaths(
     const { undos, pairs } = undosAt(touches, p);
     const result: PathResult = {
       path,
-      scopes: [...new Set(touches.map((t) => t.change.scope))].sort(),
+      scopes: [...new Set(touches.map((t) => t.change.scope))].sort((a, b) =>
+        a.localeCompare(b),
+      ),
       changes: ids.size,
       overlap: pairs,
       undos,
       status: "none",
       returns: 0,
+      episodes: [],
       latest: "silent",
       signals: [],
     };

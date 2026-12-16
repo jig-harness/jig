@@ -4,10 +4,13 @@
  * digest of the values used, so a threshold edited after a result shows.
  */
 import { createHash } from "node:crypto";
+import { parseMs } from "../../plugin/shared/time.ts";
 
 export interface Protocol {
   decisionOwner: string;
   windowDays: number;
+  /** Window boundaries fall at whole `windowDays` from this instant, whatever the cut. */
+  windowAnchor: string;
   baselineWindows: number;
   minSample: number;
   minPerStratum: number;
@@ -39,6 +42,7 @@ export interface Protocol {
 export const DEFAULT_PROTOCOL: Protocol = {
   decisionOwner: "the line's decision owner",
   windowDays: 7,
+  windowAnchor: "2026-01-05T00:00:00Z",
   baselineWindows: 2,
   minSample: 8,
   minPerStratum: 3,
@@ -118,7 +122,22 @@ export function parseProtocol(raw: unknown): {
 } {
   const errors: string[] = [];
   check(DEFAULT_PROTOCOL, raw, "", errors);
+  if (errors.length === 0) errors.push(...checkRelations(raw as Protocol));
   return errors.length > 0 ? { errors } : { protocol: raw as Protocol, errors };
+}
+
+/** What the fields must be to each other, once each is valid on its own. */
+function checkRelations(p: Protocol): string[] {
+  return [
+    ...(Number.isNaN(parseMs(p.windowAnchor))
+      ? ["windowAnchor: is not an ISO 8601 instant"]
+      : []),
+    ...(p.worseMargin > 0 ? [] : ["worseMargin: must be more than 0"]),
+    ...(p.recoveryMargin < p.worseMargin
+      ? []
+      : ["recoveryMargin: must be under worseMargin"]),
+    ...(p.minComparable > 0 ? [] : ["minComparable: must be more than 0"]),
+  ];
 }
 
 function canonical(value: unknown): string {

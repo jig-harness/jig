@@ -49,22 +49,22 @@ SHA-256 digest of them, so a threshold edited after a result shows.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| window length, baseline windows | 7 days, 2 (pooled) | Whole windows end at the cut and start at the first whole window at or after the earliest observed instant; the first two are the baseline. A change that started before that is left out of the measures, and the report counts it |
+| window length, anchor, baseline windows | 7 days, `2026-01-05T00:00:00Z`, 2 (pooled) | Window boundaries fall at whole window lengths from the anchor, so a later cut adds windows and moves none. Windows start at the first whole one at or after the earliest observed instant and end at the last that closed by the cut; the first two are the baseline. A change that started before them, or in the window still open at the cut, is left out of the measures, and the report counts it |
 | minimum sample, per workload | 8, 3 | Fewer changes make a window `sparse`, or a workload too thin to compare |
 | coverage floor | 80% | Share of a window's changes whose measure was collected |
 | comparable share | 50% | The smaller of the baseline's share of changes, and the window's, that lie in workloads both have enough of. Less than this makes a window `incomparable`, so work the baseline never saw cannot let a warning read as clear |
-| worse margin, recovery margin | 20, 10 points | Where the change from the baseline counts as worse, or as clear |
+| worse margin, recovery margin | 20, 10 points | Where the change from the baseline counts as worse, or as clear. The worse margin is above 0 and the recovery margin under it; the comparable share is above 0 |
 | windows to warn, to recover | 2, 2 | Consecutive windows |
 | limits | over 3 rounds, 1 or more interventions, 24 h to a first answer | What makes a change count toward a measure |
 | opposing edits | 50% of lines, 2 undos | An undo reverses at least that share of each side the undone change has (of its added lines, those removed; of its removed lines, those put back); a path warns at that many undos between owners |
 
-Five measures, each the share of changes that crossed a limit: conflict
+Each measure is the share of changes that crossed a limit: conflict
 while being worked, late review rounds and unplanned interventions
 (rework), conflict while waiting for a person and a slow first answer
-(backlog). A scope that warns on both kinds gives two findings, a rework
+(backlog). The line is judged, measure by measure, without the scopes that warned on it (and, for the rework measures, without those of a warned path). A scope that warns on both kinds gives two findings, a rework
 finding and a backlog finding, each with its own origin. A path that changes
-keep undoing is the origin of a rework finding only when its warned span
-overlaps the span in which the rework measures were worse. Open and unknown
+keep undoing is the origin of a rework finding only when one of its stretches of
+warning shares a window with one of a rework measure's. Open and unknown
 work has a place in each: the share is a pair of
 bounds, counting it as not over, then as over. Each window is compared
 like for like, with each workload's share weighted by the baseline's mix, so
@@ -84,6 +84,10 @@ a path's recovery count; a window holding only a stated revert or a
 self-correction counts as an edited window, and is clear when its edits were
 collected and it was observed.
 
+A path warns only from undos in the judged windows; baseline edits are history
+to match them against. A window with a gap in what was collected shows
+nothing, whatever undos are visible in it. A repeated line counts once per copy.
+
 A **missing** field was not collected and is unknown; `null`, `[]` or `0`
 was collected and has not happened. Missing data never warns and never
 recovers: a window it makes unavailable leaves the streaks as they are.
@@ -97,12 +101,16 @@ waiting in the line). A change carries `id`, `workload`, `scope`, `owner`,
 `started`, `ended` (null while open), `outcome` (`merged`, `closed` or
 `open`) and the fields below. `scenarios.ts` builds small examples.
 
+Every collected instant of a change (review request, first answer, conflicts,
+edits) lies between its `started` and `ended`, and there is no first answer
+without a review request; anything else is refused.
+
 **No collector exists.** Jig does not write this file. The table says where
 each field can come from today, and what is missing.
 
 | Field | Where it can come from in Jig today |
 | --- | --- |
-| `id`, `started`, `ended`, `outcome` | The forge's pull request: opened, merged or closed time |
+| `id`, `started`, `ended`, `outcome` | The forge's pull request: merged or closed time; `started` is its opening or its first commit, whichever is earlier |
 | `workload` | The tracker item's type facet |
 | `scope` | The pull request's change areas ([`change-areas` skill](../../plugin/skills/change-areas/README.md)) |
 | `owner` | The change's author on the forge. A scope's owner (`owners`) is a person's declaration; Jig records none |
@@ -144,7 +152,7 @@ stop is in force, the report says a person may resume.
 | File | Role |
 | --- | --- |
 | `evidence.ts`, `protocol.ts` | The evidence file and its boundary check; the protocol and its digest |
-| `measures.ts` | The five measures, their bounds and medians, and the windows |
+| `measures.ts` | The measures, their bounds and medians, and the windows |
 | `tracks.ts` | One measure over the windows: like-for-like state, streaks, warning |
 | `edits.ts` | Opposing edits: undo against overlap, a path's warning and recovery |
 | `findings.ts` | Smallest scope, one finding per origin, one owner, repairs, stop and resume, pause preview |

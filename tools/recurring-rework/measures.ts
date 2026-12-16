@@ -8,6 +8,7 @@
  */
 import type { Change, Evidence } from "./evidence.ts";
 import type { Protocol } from "./protocol.ts";
+import { parseMs } from "../../plugin/shared/time.ts";
 
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
@@ -218,30 +219,38 @@ function covers(
 }
 
 /**
- * Whole windows of `windowDays` ending at the cut, starting at the first whole
- * window at or after the earliest observed instant: the first `baselineWindows`
- * are the baseline, the rest are judged. A change that started before the
- * first window is left out of the measures, and counted.
+ * Whole windows of `windowDays`, aligned on the protocol's `windowAnchor` so a
+ * later cut adds windows and never moves one. They start at the first whole
+ * window at or after the earliest observed instant and end at the last one
+ * that closed by the cut: the first `baselineWindows` are the baseline, the
+ * rest are judged. A change that started before the first window, or in the
+ * window still open at the cut, is left out of the measures, and counted.
  */
 export function tile(
   ev: Evidence,
   p: Protocol,
-): { baseline: Win[]; judged: Win[]; leftOut: number } {
+): { baseline: Win[]; judged: Win[]; leftOut: number; notYet: number } {
   const width = p.windowDays * DAY;
+  const anchor = parseMs(p.windowAnchor);
   const earliest = Math.min(...ev.observed.map((w) => w.from));
-  const n = Number.isFinite(earliest)
-    ? Math.max(0, Math.floor((ev.cut - earliest) / width))
+  const first = anchor + Math.ceil((earliest - anchor) / width) * width;
+  const n = Number.isFinite(first)
+    ? Math.max(0, Math.floor((ev.cut - first) / width))
     : 0;
   const all = Array.from({ length: n }, (_, i): Win => {
-    const from = ev.cut - (n - i) * width;
+    const from = first + i * width;
     const to = from + width;
     return { from, to, observed: covers(ev.observed, from, to) };
   });
-  const first = ev.cut - n * width;
+  const end = first + n * width;
   return {
     baseline: all.slice(0, p.baselineWindows),
     judged: all.slice(p.baselineWindows),
     leftOut: ev.changes.filter((c) => c.started < first).length,
+    notYet:
+      end < ev.cut
+        ? ev.changes.filter((c) => c.started >= Math.max(first, end)).length
+        : 0,
   };
 }
 

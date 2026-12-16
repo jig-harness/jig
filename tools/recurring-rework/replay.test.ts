@@ -163,11 +163,9 @@ describe("replay.ts", () => {
     const dir = mkdtempSync(join(tmpdir(), "recurring-rework-"));
     const protocol = join(dir, "protocol.json");
     writeFileSync(protocol, JSON.stringify({ minSample: 3 }));
-    expectSpawnExit(
-      spawn("--evidence", join(dir, "missing.json")),
-      2,
-      "unreadable",
-    );
+    const unreadable = spawn("--evidence", join(dir, "missing.json"));
+    expectSpawnExit(unreadable, 2, "unreadable");
+    expect(unreadable.out).toBe("");
     expectSpawnExit(
       spawn("--scenario", "sustained", "--protocol", protocol),
       2,

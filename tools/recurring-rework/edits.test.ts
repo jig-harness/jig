@@ -318,3 +318,30 @@ describe("a stated revert or a self-correction is an edit, not opposition", () =
     });
   }
 });
+
+describe("what may warn a path", () => {
+  it("counts a repeated line once per copy", () => {
+    const [path] = paths([
+      touch("a", "alice", 1, [], ["x", "x", "x", "y"]),
+      touch("b", "bob", 2, ["x"], []),
+    ]);
+    expect(path?.undos).toEqual([]);
+  });
+
+  it("never warns from undos in the baseline, or in a window with a gap", () => {
+    const baseline = new Line(6);
+    undoneWeek(baseline, 0, ["x1"], ["a1"]);
+    undoneWeek(baseline, 1, ["y1"], ["b1"]);
+    for (const w of [2, 3, 4, 5]) baseline.fill(w, 10);
+    expect(ids(run(baseline))).toEqual([]);
+
+    const gap = new Line(6);
+    for (const w of [0, 1, 4, 5]) gap.fill(w, 10);
+    undoneWeek(gap, 2, ["x1"], ["a1"]);
+    undoneWeek(gap, 3, ["y1"], ["b1"]);
+    expect(ids(run(gap))).toEqual(["rework:path:src/router.ts"]);
+    for (const c of gap.changes)
+      if ((c.id as string).match(/-w[23]-9$/)) delete c.edits;
+    expect(ids(run(gap))).toEqual([]);
+  });
+});

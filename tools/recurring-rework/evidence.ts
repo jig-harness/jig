@@ -203,9 +203,34 @@ function checkEnd(r: Reader, c: Change, where: string): void {
     r.bad(at, `must be an instant once the outcome is ${c.outcome}`);
 }
 
+/** Everything collected about a change happened while it was being made. */
+function checkLifetime(r: Reader, c: Change, where: string): void {
+  const events: [string, number | null | undefined][] = [
+    ["review_requested_at", c.reviewRequestedAt],
+    ["first_answer_at", c.firstAnswerAt],
+    ...(c.conflicts ?? []).map((k, i): [string, number] => [
+      `conflicts[${i}].at`,
+      k.at,
+    ]),
+    ...(c.edits ?? []).map((e, i): [string, number] => [
+      `edits[${i}].at`,
+      e.at,
+    ]),
+  ];
+  // An end before the start is reported once, by the end.
+  if (c.ended !== null && c.ended < c.started) return;
+  for (const [field, at] of events) {
+    if (typeof at !== "number") continue;
+    if (at < c.started) r.bad(`${where}.${field}`, "is before started");
+    if (c.ended !== null && at > c.ended)
+      r.bad(`${where}.${field}`, "is after ended");
+  }
+}
+
 /** The order of a change's own instants. */
 function checkOrder(r: Reader, c: Change, where: string): void {
   checkEnd(r, c, where);
+  checkLifetime(r, c, where);
   const { reviewRequestedAt: asked, firstAnswerAt: answered } = c;
   if (
     typeof asked === "number" &&
@@ -213,6 +238,11 @@ function checkOrder(r: Reader, c: Change, where: string): void {
     answered < asked
   )
     r.bad(`${where}.first_answer_at`, "is before review_requested_at");
+  if (asked === null && typeof answered === "number")
+    r.bad(
+      `${where}.first_answer_at`,
+      "answers a review that was not requested",
+    );
 }
 
 function readChange(r: Reader, v: unknown, where: string): Change | undefined {
