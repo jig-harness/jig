@@ -187,10 +187,13 @@ make, use the entry's term instead.
 - **Invariant** — the tool-independent statement of a practice ("every
   committed generated file has a drift check"), as opposed to any particular
   tool that implements it.
+<a id="disposition"></a>
+
 - **Disposition** — a written behavioral default ("systematic over
   improvised", "no backward compatibility yet") paired with the explicit
   condition under which it flips (its *flip condition*). A disposition
-  without a flip condition becomes dogma.
+  without a flip condition becomes dogma. In the Procedures pilot's records it
+  means something else: a person's decision about one *finding*.
 - **Tool delta** — a runtime-specific instruction file (`CLAUDE.md`,
   `.cursorrules`, …) carrying only what is specific to that runtime, with the
   universal instruction file brought in by the runtime's import or native
@@ -1344,6 +1347,9 @@ make, use the entry's term instead.
   on failure; if the watcher itself stops, the report goes missing and the
   monitor raises the incident. Reporting only on failure would make a dead
   watcher look like a healthy quiet one.
+
+<a id="digest"></a>
+
 - **Digest (content digest)** — a hash of an artifact's exact bytes, such as
   the `sha256:…` that names a container image (`image@sha256:…`). Unlike a
   tag, which can be moved to other bytes, a digest always names the same
@@ -1501,6 +1507,25 @@ make, use the entry's term instead.
   fixed revision of a shared *procedure catalog*.
 - **Procedure catalog** — a proposed collection of named procedures,
   checks and instructions that a team maintains in its own repository.
+
+<a id="finding"></a>
+
+- **Finding (Procedures pilot)** — one cause that a check reported in one
+  repository. Seeing the same cause again updates it rather than adding
+  another.
+
+<a id="intervention"></a>
+
+- **Intervention** — in the proposed Procedures pilot, a merged change meant
+  to remove the cause of a *finding*, recorded with the goal it should meet.
+
+<a id="recheck"></a>
+
+- **Recheck** — in the proposed Procedures pilot, a later look, after an
+  *intervention*, at whether its cause is still there.
+
+<a id="judge"></a>
+
 - **Judge** — in the proposed Procedures pilot, a model that examines
   the same evidence as a check and can propose adding or dismissing a
   finding. An independent grader assesses the result.
