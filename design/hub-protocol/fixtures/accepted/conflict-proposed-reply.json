@@ -1,16 +1,27 @@
 {
   "kind": "conflict.proposed",
   "v": 1,
-  "id": "m9",
-  "replyTo": "m8",
+  "id": "prop-1",
+  "replyTo": "ord-1",
   "payload": {
     "workId": "w7",
-    "attempt": 2,
-    "authorityGeneration": 4,
-    "evidenceRevision": 42,
-    "snapshotId": "s8",
-    "patchId": "patch3",
-    "patchDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
-    "evidenceId": "test5"
+    "attempt": 3,
+    "evidenceRevision": 81,
+    "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "artifacts": [
+      {
+        "artifactId": "patch-1",
+        "kind": "patch",
+        "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "sizeBytes": 1200
+      }
+    ],
+    "checksPassed": true,
+    "usage": {
+      "inputTokens": 10000,
+      "outputTokens": 900
+    },
+    "summary": "Resolved conflict cleanly."
   }
 }

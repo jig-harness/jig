@@ -1,0 +1,18 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "erc-4",
+  "payload": {
+    "idempotencyKey": "rec:res1:fence",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-absent",
+    "absenceEvidence": {
+      "kind": "runtime-fence",
+      "previousIncarnation": "inc-20261216-01",
+      "currentIncarnation": "inc-20261216-02",
+      "observedProcesses": 0,
+      "checkedAtMs": 1765900142000
+    }
+  }
+}

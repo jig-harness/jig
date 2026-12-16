@@ -1,0 +1,18 @@
+{
+  "kind": "host.resync",
+  "v": 1,
+  "id": "hr-1-rep",
+  "replyTo": "hr-1",
+  "payload": {
+    "grantRevision": 5,
+    "grantExpiresAtMs": 1765910000000,
+    "serverTimeMs": 1765900005000,
+    "complete": true,
+    "nextPageToken": null,
+    "completionCursor": "cur_host_resync_done",
+    "activeOffers": [],
+    "stoppedTargets": [
+      "w9"
+    ]
+  }
+}

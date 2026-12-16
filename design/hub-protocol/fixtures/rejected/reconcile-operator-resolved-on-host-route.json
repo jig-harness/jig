@@ -1,0 +1,15 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "bad-7",
+  "payload": {
+    "idempotencyKey": "rec:bad:op",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "operator-resolved",
+    "operatorId": "admin-1",
+    "decision": "absent",
+    "reason": "bypass",
+    "resolvedAtMs": 1765900000000
+  }
+}

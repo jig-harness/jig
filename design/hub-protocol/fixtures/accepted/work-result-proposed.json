@@ -1,17 +1,42 @@
 {
   "kind": "work.result",
   "v": 1,
-  "id": "msg-res-1",
+  "id": "res-1",
   "payload": {
-    "idempotencyKey": "result-w7-a2-proposed",
+    "idempotencyKey": "result:w7:3:proposal",
     "workId": "w7",
-    "attempt": 2,
-    "leaseId": "9999aaaabbbbccccddddeeeeffff0000",
-    "evidenceRevision": 42,
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "proposal",
     "outcome": "proposed",
-    "exitCode": 0,
-    "patchDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
-    "startedAtMs": 1797415220000,
-    "endedAtMs": 1797415290000
+    "evidenceRevision": 81,
+    "patchDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "artifactDigests": [
+      {
+        "artifactId": "patch-w7-a3",
+        "kind": "patch",
+        "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "sizeBytes": 4096
+      }
+    ],
+    "executionMeta": {
+      "procedure": "resolve-conflicts",
+      "model": "claude-sonnet-4-6",
+      "effort": "high",
+      "exitCode": 0,
+      "durationMs": 32000
+    },
+    "usage": {
+      "inputTokens": 12000,
+      "outputTokens": 1800,
+      "cachedInputTokens": 6000,
+      "estimatedCostMicroUsd": 55000
+    },
+    "actorAttribution": {
+      "sourceSystem": "hub",
+      "externalActorId": "host:h1",
+      "principalId": "usr-alice"
+    },
+    "completedAtMs": 1765900040000
   }
 }

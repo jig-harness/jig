@@ -1,0 +1,103 @@
+{
+  "kind": "host.batch",
+  "v": 1,
+  "id": "hb-all",
+  "replyTo": "hf-all",
+  "payload": {
+    "cursor": "cur_host_h1_g5_s906",
+    "grantRevision": 5,
+    "grantExpiresAtMs": 1765910000000,
+    "serverTimeMs": 1765900001000,
+    "events": [
+      {
+        "kind": "pr.changed",
+        "v": 1,
+        "id": "e1",
+        "payload": {
+          "streamSeq": 901,
+          "repo": "acme/app",
+          "prNumber": 7,
+          "workId": "w7",
+          "evidenceRevision": 81,
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mergeableState": "dirty"
+        }
+      },
+      {
+        "kind": "work.offered",
+        "v": 1,
+        "id": "e2",
+        "payload": {
+          "streamSeq": 902,
+          "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+          "workId": "w7",
+          "repo": "acme/app",
+          "actionKind": "conflict.resolve",
+          "evidenceRevision": 81,
+          "evaluationGeneration": 12,
+          "grantRevision": 5,
+          "offerExpiresAtMs": 1765900046000
+        }
+      },
+      {
+        "kind": "duty.offered",
+        "v": 1,
+        "id": "e3",
+        "payload": {
+          "streamSeq": 903,
+          "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+          "workId": "w8",
+          "repo": "acme/app",
+          "dutyKind": "red-base-check",
+          "ownerGeneration": 2,
+          "evidenceRevision": 10,
+          "evaluationGeneration": 3,
+          "grantRevision": 5,
+          "offerExpiresAtMs": 1765900046000
+        }
+      },
+      {
+        "kind": "work.stopped",
+        "v": 1,
+        "id": "e4",
+        "payload": {
+          "streamSeq": 904,
+          "scope": "work",
+          "targetId": "w9",
+          "requestRevision": 4,
+          "reason": "human hold",
+          "cancelActiveAttempt": true,
+          "stoppedAtMs": 1765900000900
+        }
+      },
+      {
+        "kind": "grant.changed",
+        "v": 1,
+        "id": "e5",
+        "payload": {
+          "streamSeq": 905,
+          "grantRevision": 5,
+          "grantExpiresAtMs": 1765910000000,
+          "changeKind": "narrowed",
+          "removedRepositories": [
+            "acme/old"
+          ]
+        }
+      },
+      {
+        "kind": "repo.default-branch-moved",
+        "v": 1,
+        "id": "e6",
+        "payload": {
+          "streamSeq": 906,
+          "repo": "acme/app",
+          "defaultBranch": "main",
+          "previousSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "newSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "observedAtMs": 1765900000950
+        }
+      }
+    ]
+  }
+}

@@ -1375,9 +1375,9 @@ acceptance bar.
    recorded host signing public key, and a durable `host_revocations`
    tombstone for idempotent `already-revoked` acknowledgement for
    `jig hub leave`, `/auth/hosts` self-revocation, and
-   `jig hub revoke --owner <viewer>`, keeping a compatible
-   bearer-authenticated leave path for enrollments created without a signing
-   key.
+   `jig hub revoke --owner <viewer>`, authenticating every `POST /v1/leave`
+   request with the host's Ed25519 `RFC 9421` signature under the current
+   `recoveryEpoch` (with no bearer-only fallback).
    - *Acceptance:* a contributor enrolls a workstation end-to-end without
      `jig hub approve`; pinned Ed25519 fingerprint verification against the
      independently obtained fingerprint holds, and a reply signed by another
@@ -1393,13 +1393,12 @@ acceptance bar.
      fence; concurrent joins cannot bypass `max_hosts_per_viewer`; a
      self-enrolled host's owner lease claim/renewal, `release-owner --to`,
      and undo acknowledgement are refused; an unreachable-hub `jig hub leave`
-     retains its pending intent and keeps retrying until revoked; a leave
-     signed with the persistent host signing key is verified, an existing
-     enrollment without a recorded signing key completes through the
-     compatible bearer path until its next rotation records one, and a leave
-     retried after a committed-but-lost response reaches `POST /v1/leave` and
-     receives `200 already-revoked`; `jig hub revoke --owner` frees slots
-     and audits cleanly.
+     retains its pending intent and keeps retrying until revoked; every leave
+     is verified with the persistent host Ed25519 signing key under the current
+     `recoveryEpoch` (unsigned or bearer-only leave requests fail closed), and
+     a signed leave retried after a committed-but-lost response reaches
+     `POST /v1/leave` and receives `200 already-revoked`;
+     `jig hub revoke --owner` frees slots and audits cleanly.
 4. **Wave 4 — Contributor-only dispatcher mode and simultaneous fallback
    throttling.**
    Prerequisites: Hub Wave 2's `owner-leases-v1` and `silent-host` scheduled

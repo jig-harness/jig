@@ -1,16 +1,25 @@
 {
   "kind": "tracker.observed",
   "v": 1,
-  "id": "m1",
+  "id": "to-2",
   "payload": {
-    "trackerInstanceId": "lin-1",
-    "trackerNamespace": "linear:eng",
-    "issueId": "i9",
-    "evidenceRevision": 12,
-    "state": "open",
-    "priority": 1,
-    "assignee": null,
-    "sourceUpdatedAtMs": 1797415190000,
-    "observedAtMs": 1797415200000
+    "idempotencyKey": "trk:acme:2",
+    "observations": [
+      {
+        "sourceInstanceId": "linear:acme",
+        "itemId": "ENG-42",
+        "sourceRevision": 16,
+        "observedAtMs": 1765900005000,
+        "state": "todo",
+        "assignee": null,
+        "priority": null,
+        "labels": [],
+        "actorAttribution": {
+          "sourceSystem": "linear",
+          "externalActorId": "lin-u-2",
+          "principalId": null
+        }
+      }
+    ]
   }
 }

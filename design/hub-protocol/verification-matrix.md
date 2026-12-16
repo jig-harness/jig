@@ -1,161 +1,199 @@
-# Protocol verification matrix
+# Hosted Hub Protocol — Verification Matrix
 
-This matrix maps every operation in the [operation catalog](catalog.md) to its
-verification obligations by risk class per
-[design/hub-verification.md](../hub-verification.md#what-a-change-must-show),
-distinguishing what is verified at **design time** (this Stage 2 commit) from
-what must be verified at **implementation time** before cutover or post-cutover
-activation.
+This matrix maps every cataloged operation (`OP-ID-01` through `OP-EXT-15`,
+90 operations total) to its risk class and verification obligations under
+[hub-verification.md](../hub-verification.md). It distinguishes **design-time**
+checks (executed in this repository now via
+`tools/design/verify-hub-protocol.ts`) from **implementation-time** checks
+(executed as `packages/protocol`, hub services and client adapters are built).
 
-## Risk classes
+---
 
-| Class | Behaviour covered (`hub-verification.md`) | Required evidence before implementation merge |
-| --- | --- | --- |
-| **A** | Local computation, display or argument parsing | Type checks, focused unit examples, and rendered or installed UI/CLI interaction tests |
-| **B** | Message, persisted record or package boundary | Schema regeneration checks (`ADR-0020`), valid + hostile input suites (including `work_id` / unknown keys / tri-state), real readers & writers from tested package set, out-of-checkout install test |
-| **C** | Event order across requests, restarts or hosts changes visible data, work or progress | All **B** checks + **Quint** model checked with Apalache over bounded steps + deliberate fault caught + deterministic implementation replay |
-| **D** | Multi-step rule grants or revokes authority, excludes a rival writer, settles a decision or admits an irreversible action | All **C** checks + **Lean 4** safety proof over arbitrary reachable histories (zero unapproved axioms, compiled type check) + generated vectors replayed against real TypeScript + storage adapters |
+## 1. Risk classes and obligations
 
-## Design-time vs implementation-time verification split
-
-| Verification layer | Stage 2 (Design time — verified now) | Stage 3+ (Implementation time — required before merge) |
-| --- | --- | --- |
-| Wire & local contracts | Draft 2020-12 JSON Schemas (`schemas/*.schema.json`) compiled in strict mode via `Ajv2020`; `lowerCamelCase` and `additionalProperties: false` linted; all accepted and rejected fixtures verified by [`tools/design/verify-hub-protocol.ts`](../../tools/design/verify-hub-protocol.ts) | Portable TypeBox definitions in `packages/protocol` generating TypeScript types, validators, JSON Schemas and `ADR-0020` chapters; Eden Treaty audience isolation compile-fail tests; bundle inspection |
-| Catalog & traceability | Automated check that every `OP-*` ID in `catalog.md` appears in `verification-matrix.md` and vice versa | Checked `formal/` index mapping every Class C/D operation, source path, model action, theorem name and replay test; CI fails on unclassified or unmapped transition |
-| Protocol safety & races | Annotated traces (`traces.md`) and explicit invariants (`ordering-and-recovery.md`) reviewed adversarially by independent producer and consumer reviewers | Quint + Apalache models and Lean 4 proofs (`formal/JigFormal/`) with deliberate-fault mutation tests and multi-process TypeScript + SQLite (and later PostgreSQL) replay |
-| Storage, restore & load | Recovery-log write-ahead ordering, quarantine and restore rules specified | Storage contract suite on SQLite (and PostgreSQL feasibility prototype in Stage 3a); backup-restore drill across revocation, pending retry and unresolved `possibly-sent`; Team-profile load test (50 hosts, 30 repos, 500 targets, 10k deliveries/day) |
-
-## Complete per-operation verification matrix
-
-### Boundary 1: Identity and management
-
-| Operation ID | Kind / Verb | Risk class | Conformance & hostile inputs (B) | Quint model & deliberate fault (C) | Lean 4 theorem & replay (D) |
+| Risk class | Reader / writer conformance | Hostile input suite | Quint model | Lean 4 theorem | Implementation replay / chaos |
 | --- | --- | --- | --- | --- | --- |
-| `OP-ID-01` | `epoch.fetch` | **C** | Challenge bounds, wrong `instanceId`, unsigned/tampered hub signature | `HubRestoreEpoch.qnt`: fault accepts pre-restore signed proof with unseen nonce | — (boundary safety coupled with `OP-ID-06`/`OP-EFF-02` in Lean) |
-| `OP-ID-02` | `join.start` | **B** | Malformed keys, rate limit, oversized scope, `snake_case` rejection | — | — |
-| `OP-ID-03` | `join.approve` | **D** | Dual-fingerprint mismatch, 5-failure lockout, expired code | `HostEnrollment.qnt`: fault approves with single fingerprint or past expiry | `Enrollment.dualFingerprintAndCapSafety` + replay |
-| `OP-ID-04` | `join.status` | **B** | Wrong `pollToken`, expired join, hub signature verification | — | — |
-| `OP-ID-05` | `join.redeem` | **D** | Key substitution at redemption, stale `recoveryEpoch`, `host-conflict`, double redeem | `HostEnrollment.qnt`: fault redeems after restore or swaps key | `Enrollment.singleRedemptionAndOwnerIsolation` + replay |
-| `OP-ID-06` | `host.hello` | **C** | Incompatible manifest digest/version, stale `recoveryEpoch`, revoked key, `nonce-reused` | `HubRestoreEpoch.qnt`: fault admits stale epoch or mismatched version | — |
-| `OP-ID-07` | `credential.refresh` | **D** | Refresh outside 14-day window, stale `recoveryEpoch`, two concurrent staged replacements, pre-restore withheld refresh | `CredentialLifecycle.qnt`: fault extends old expiry or keeps predecessor valid after new use | `Credential.singleStagedRotationAndPredecessorFence` + replay |
-| `OP-ID-08` | `host.leave` | **D** | Forged leave signature, retry after revocation hitting tombstone, newer enrollment isolation | `CredentialLifecycle.qnt`: fault revokes newer enrollment on retried old leave | `Credential.tombstoneScopedLeaveIdempotence` + replay |
-| `OP-ID-09` | `admin.revoke` | **D** | Restore of pre-revocation backup, missing recovery ledger anchor | `GrantPropagation.qnt`: fault confirms revocation before partition disable or lifts fence on restore | `GrantRevocation.monotoneLedgerAndPartitionClosure` + replay |
-| `OP-ID-10` | `policy.sync` | **C** | Non-owner host rejected, invalid/oversized YAML, stale commit | `EvaluatorGuard.qnt`: fault schedules with missing/stale policy | — |
-| `OP-ID-11` | `mode.verify` | **D** | Missing registry file, denied lookup, reverted checkout policy, renamed repo | `ModeAuthority.qnt`: fault falls back to local write on missing/uncertain registry | `AuthorityBinding.monotoneEnrollmentAndRemoval` + replay |
-| `OP-ID-12` | `health.check` | **B** | Fleet scrubbing by `fleetScope`, wrong audience, `grant-stale` | — | — |
+| **A — Authority & exclusivity** | Round-trip schema + TypeBox + canonical digest parity | Required (duplicate headers, skew boundaries, wrong instance/epoch/incarnation, forged proofs, replay attacks) | Required (fault-injected concurrency + crash + restore + delayed destination commit) | Required (exclusivity, single-use admission, incarnation/restore fencing, cross-operation preservation) | Required (real SQLite + crash-before/after recovery-log append + lost-reply harness) |
+| **B — State, ordering & scope** | Round-trip schema + cursor HMAC + split-batch / pagination parity | Required (stale revisions, expired cursors, scope narrowing, `snake_case`, unknown fields, CSRF/Origin mismatches) | Required (partition reorder, cross-partition crash, cursor/grant invalidation) | Cross-operation preservation obligations where coupled to Class A state | Required (webhook redelivery, restore replay, grant-change propagation) |
+| **C — Local boundary & telemetry** | Round-trip schema + stdio framing + exit-code table parity | Required (`leaseId` leak check, malformed stdio frames, non-JSON stdout, bad manifest digest) | Optional | None | Required (spawned subprocess exit/cancel/timeout tests) |
+| **D — Post-cutover extension** | Deferred until extension design enters build | Deferred until extension build | Deferred until extension build | Deferred unless Class A | Deferred until extension build |
 
-### Boundary 2: Source systems and hub
+---
 
-| Operation ID | Kind / Verb | Risk class | Conformance & hostile inputs (B) | Quint model & deliberate fault (C) | Lean 4 theorem & replay (D) |
-| --- | --- | --- | --- | --- | --- |
-| `OP-SRC-01` | `webhook.github` | **C** | Invalid `HMAC`, >25 MiB body, duplicate delivery ID, out-of-order base push | `SourceInventory.qnt`: fault restores old mergeability from late base-`B` event | — |
-| `OP-SRC-02` | `webhook.linear` | **C** | Invalid `Linear-Signature`, duplicate delivery, out-of-scope team | `SourceInventory.qnt`: fault applies older issue revision over newer | — |
-| `OP-SRC-03` | `source.github.read` | **C** | Conditional `ETag` handling, circuit breaker open/half-open probe race, 10-min thread bound | `CircuitBreaker.qnt` + `SourceInventory.qnt`: fault lets expired probe close breaker | — |
-| `OP-SRC-04` | `source.linear.read` | **C** | Paging halve on `too-costly`, circuit breaker probe race | `CircuitBreaker.qnt`: fault counts local abort as breaker failure | — |
-| `OP-SRC-05` | `tracker.observed` | **C** | Missing vs `null` `assignee`, non-integration role refused, future `observedAtMs`, stale `evidenceRevision` | `SourceInventory.qnt`: fault overwrites known assignee on omitted field | — |
-| `OP-SRC-06` | `forge.observed` | **C** | Invalid SHA, non-integration role refused, stale `evidenceRevision`, base-move invalidation | `SourceInventory.qnt`: fault keeps stale Merge command after base move | — |
-| `OP-SRC-07` | `ci.observed` | **B** | Oversized body, outside-scope repo, verifies report cannot certify merge readiness alone | — | — |
-| `OP-SRC-08` | `intake.inventory` | **C** | Partial scan (`complete: false`) must delete nothing; row-revision guard against shifting pages | `SourceInventory.qnt`: fault deletes row updated during scan | — |
+## 2. Explicit cross-operation Lean 4 & Quint obligations
 
-### Boundary 3: Dashboard, CLI and MCP
+Beyond single-operation safety checks, the formal verification suite must prove
+and model-check the following cross-operation invariants before cutover:
 
-| Operation ID | Kind / Verb | Risk class | Conformance & hostile inputs (B) | Quint model & deliberate fault (C) | Lean 4 theorem & replay (D) |
-| --- | --- | --- | --- | --- | --- |
-| `OP-VIEW-01` | `viewer.hello` | **B** | Version mismatch `426`, wrong listener header spoof on `auth` | — | — |
-| `OP-VIEW-02` | `viewer.snapshot` | **C** | Field-level `public`/`fleet`/`machine` scrubbing, zero upstream reads, offline expiry bounds | `ViewerFeed.qnt`: fault leaks peer host detail or serves stale grant | — |
-| `OP-VIEW-03` | `viewer.changes` | **D** | Tampered/wrong-instance cursor, grant narrowing `scopeInvalidation` + `reset`, late lower-`grantRevision` reply | `ViewerFeed.qnt`: fault marks scope-invalidated occurrence settled or renders late stale grant | `ParkSettlement/GrantRevocation.lean` (extended for hosted viewer batches) + replay |
-| `OP-VIEW-04` | `work.list` | **B** | Pagination bounds, `snake_case` query rejected, scope isolation | — | — |
-| `OP-VIEW-05` | `work.show` | **B** | Hidden out-of-scope returns `404`, scrubbed execution meta | — | — |
-| `OP-VIEW-06` | `feed.watch` | **B** | JSONL per-batch framing, atomic `--cursor-file` after flush, CLI exit codes `0/2/3/4/5/6`, revocation stops stream | — | — |
-| `OP-VIEW-07` | `feed.receipt.get` | **B** | Non-fleet viewer receives `404 not-found` (no existence leak), `machine` path scrubbing | — | — |
-| `OP-VIEW-08` | `feed.thread.get` | **B** | Clears `author` account metadata for non-fleet viewers; excludes local `operator-conversation` | — | — |
-| `OP-VIEW-09` | `work.retry` | **D** | Cross-client idempotent replay returns `r9` after revision advance; changed payload `409 key-reused`; revoked caller blocked on lookup; backup restore keeps budget debited once | `OperatorRequests.qnt`: fault double-debits budget or loses pending retry across restore | `Requests.idempotenceAndBudgetConservation` + replay |
-| `OP-VIEW-10` | `work.hold` | **D** | Idempotency, CSRF on `auth`, blocks new claims and `effect.consume` | `OperatorRequests.qnt`: fault admits `effect.consume` after committed hold | `EffectAdmission.stopAndHoldFence` + replay |
-| `OP-VIEW-11` | `work.release` | **D** | Service token refused when lifting human stop (`403 outside-scope`); CSRF check | `OperatorRequests.qnt`: fault allows service token to lift human stop | `EffectAdmission.humanStopReleaseRequiresHuman` + replay |
-| `OP-VIEW-12` | `work.stop` | **D** | Persists across `workId`/attempt/host changes; survives backup restore via recovery log | `OperatorRequests.qnt`: fault loses stop on restore or clears on replacement task | `EffectAdmission.durableStopInvariance` + replay |
-| `OP-VIEW-13` | `request.show` | **B** | Revoked caller refused lookup; unknown ID `404` | — | — |
-| `OP-VIEW-14` | `browser.personal.write` | **D** | Stale readiness disables Merge locally; duplicate answer deduplicated in Inbox | `ParkSettlement` / browser unlock replay | `ParkSettlement/ExpiryFence.lean` & `AuthorityEpoch.lean` + replay |
+### Lean 4 cross-operation preservation theorems
 
-### Boundary 4: Hub and dispatcher
+1. **Exclusivity preservation across `lease.renew` (`OP-HOST-05`), `lease.release` (`OP-HOST-06`) and `work.result` (`OP-HOST-07`):**
+   - `lease.renew` never extends a lease whose `incarnation` is fenced, whose work item carries an active stop, or while restore quarantine is active.
+   - `lease.release` never releases branch or tracker-item exclusivity while any admitted effect for that attempt remains in `possibly-started`, `running`, `possibly-sent`, or `escalated`.
+   - `work.result` (`resultKind: "terminal"`) fails closed or preserves exclusivity if an unresolved admitted effect exists; `work.result` (`resultKind: "proposal"`) binds `(attempt, patchDigest)` before `effect.consume` (`OP-EFF-02`) can admit `git.push`.
+2. **Authoritative source intake preservation (`OP-SRC-01`, `OP-SRC-02`, `OP-SRC-03`..`06`, `OP-SRC-08`):**
+   - Every accepted webhook or connector write persists its cross-partition invalidation obligation atomically before returning `2xx`; `work.claim` (`OP-HOST-04`) and `effect.consume` (`OP-EFF-02`) check for pending invalidation obligations so stale eligibility cannot pass after a crash between partitions.
+   - Hub-assigned `evidenceRevision` is strictly monotonic across restore and never regresses when connector `sourceRevision` resets.
+3. **Single-use admission, settlement & incarnation fencing (`OP-EFF-01`..`09`, `OP-ID-05`):**
+   - `effect.consume` (`OP-EFF-02`) admits at most one `invocationId` per reservation and never reissues usable admission on replay.
+   - `effect.reconcile` (`OP-EFF-04`) accepts `confirmed-absent` only with a pre-handoff `local-burn-attestation`, a `launch` `runtime-fence`, or a `destination-fenced-guarantee`—never a bare point-in-time read or self-asserted restart after external handoff.
+   - `operator-resolved` is unreachable from any `/v1/*` host route and only transitions state through the Server Admin CLI ledger (`admin.effect.resolve`).
+   - `host.hello` (`OP-ID-05`) advancing `incarnation` atomically fences the prior incarnation so all later requests bearing the fenced incarnation fail with `409 incarnation-fenced`.
+4. **Restore fence & monotonic client epoch (`OP-ID-01`, `OP-ID-05`, `OP-EFF-02`):**
+   - No new grant or effect admission occurs while the durable exclusive restore fence is active or before all six restore-open conditions hold.
+   - Clients persist `highestVerifiedRecoveryEpoch` and reject any signed reply claiming a lower `recoveryEpoch`.
 
-| Operation ID | Kind / Verb | Risk class | Conformance & hostile inputs (B) | Quint model & deliberate fault (C) | Lean 4 theorem & replay (D) |
-| --- | --- | --- | --- | --- | --- |
-| `OP-HOST-01` | `host.feed` | **C** | Invalid/expired cursor, batch bounds, `grant.changed` propagation, quarantine | `HostFeed.qnt`: fault advances cursor before local durable write | — |
-| `OP-HOST-02` | `host.ack` | **C** | Out-of-order older cursor no-op, never acks unvalidated message, non-blocking lane under burst | `HostFeed.qnt`: fault drops unacked offer on crash | — |
-| `OP-HOST-03` | `host.status` | **C** | Rejects `incarnation` duplicated in body (`D1`), rejects older `hostSampleSeq`, delayed report never overwrites source facts | `HostFeed.qnt`: fault reopens closed PR from delayed host report | — |
-| `OP-HOST-04` | `work.claim` | **D** | Offer expiry, stale `evaluationGeneration`, stale `grantRevision`, idempotent replay returns live `work.granted`, cross-instance isolation | `WorkClaim.qnt`: fault grants second rival attempt or creates new attempt on idempotent replay | `WorkPartition.uniqueAttemptAndIdempotentClaim` + replay |
-| `OP-HOST-05` | `lease.renew` | **C** | Partial batch failures isolated, `owner-ineligible` refused, non-blocking deadline under load, stale `grantRevision` refused | `WorkClaim.qnt`: fault resurrects lapsed lease past 6-minute drain | — |
-| `OP-HOST-06` | `lease.release` | **C** | Releasing lease while unresolved effect exists must keep `exclusivityHeld: true` | `EffectAdmission.qnt`: fault drops branch exclusivity on lease release with `possibly-sent` | — |
-| `OP-HOST-07` | `work.result` | **C** | Parallel with `effect.reserve`, duplicate usage receipt counted once, delayed result from superseded attempt never settles current work | `WorkClaim.qnt`: fault lets superseded attempt settle newer attempt | — |
-| `OP-HOST-08` | `world.read` | **B** | Out-of-scope target `403`, rate limit 30/min, 1 MiB cap, `grant-stale` | — | — |
-| `OP-HOST-09` | `owner.lease.acquire` | **D** | Contributor host (`ownerEligible: false`) refused `403 owner-ineligible`, quarantine refused, 6-minute failover exclusivity | `OwnerLease.qnt`: fault grants dual owners before drain expiry | `OwnerLease.singleActiveOwnerAndEligibility` + replay |
-| `OP-HOST-10` | `duty.notice` | **C** | Non-owner refused, occurrence deduplication | `OwnerLease.qnt`: fault emits duplicate notice across owner handoff | — |
-| `OP-HOST-11` | `duty.labels` | **C** | Non-owner refused, respects `jig:hold`, rechecks live forge labels | `OwnerLease.qnt`: fault overwrites human hold label | — |
-| `OP-HOST-12` | `duty.board` | **C** | Non-owner refused, serialized per shared tracker item | `OwnerLease.qnt`: fault races two board writes on shared item | — |
-| `OP-HOST-13` | `duty.steward` | **C** | Validates closed `steward-records.md` shapes, non-owner refused | `OwnerLease.qnt`: fault applies unchecked steward submission | — |
-| `OP-HOST-14` | `duty.reflection` | **B** | Schema validation against reflection-event/record schemas, non-owner refused | — | — |
-| `OP-HOST-15` | `duty.epic-accept` | **C** | Non-owner refused, single active acceptance per epic occurrence | `OwnerLease.qnt`: fault runs concurrent epic acceptance passes | — |
-| `OP-HOST-16` | `duty.maintenance` | **C** | Parity check for follow-up settlement, overlap/serial holds, progress review, conflict-rate refresh, red-base checks, release-tag observation | `EvaluatorGuard.qnt`: fault publishes stale eligibility clearing newer pending generation | — |
-| `OP-HOST-17` | `host.gc.candidates` | **B** | Advisory-only list; host refuses deletion when process live, lock held or unsent result exists | — | — |
-| `OP-HOST-18` | `legacy.retired` | **B** | Negative tests proving bearer-only `/v1/*`, `/v1/claim`, offline `OwnerReleaseProof` and plugin-cache launcher all fail closed at cutover | — | — |
+### Required Quint fault-injection scenarios
 
-### Boundary 5: Plugin, harness and worker
+1. **Delayed destination commit after point-in-time absence read:** A host crashes after starting `git push`; a point-in-time read shows the old head SHA, yet the in-flight push lands 20 seconds later. Model must prove `confirmed-absent` is blocked and exclusivity stays held until `effect.escalate` + Admin CLI `operator-resolved`.
+2. **Source update lost between repo and work partitions:** Webhook intake commits to the repo partition and crashes before notifying the work partition; model must prove pending invalidation obligation blocks stale `work.claim` and `effect.consume` until replayed.
+3. **Restore opening with incomplete fence:** Restore process crashes mid-replay or attempts to open before external epoch advance, 6-minute quarantine, or source-binding verification; model must prove all new admissions fail closed with `quarantine-active` or `recovery-paused`.
+4. **Concurrent `effect.consume` vs grant revocation (`OP-EFF-02` vs `OP-EFF-07`):** Model must prove work-partition serialization produces either a clean `grant-stale` refusal or a single admitted effect whose exclusivity remains held until settled.
+5. **Parallel `work.result` (`proposal`) vs `effect.reserve` / `effect.consume`:** Model must prove `effect.consume` never admits `git.push` without a matching durable proposal `(attempt, patchDigest)`.
 
-| Operation ID | Kind / Verb | Risk class | Conformance & hostile inputs (B) | Quint model & deliberate fault (C) | Lean 4 theorem & replay (D) |
-| --- | --- | --- | --- | --- | --- |
-| `OP-WORK-01` | `harness.handshake` | **B** | Untested/tampered plugin or harness digest refused (exit `4`), disjoint requirements block claim, zero `PATH`/checkout search | — | — |
-| `OP-WORK-02` | `pickup.execute` | **B** | Rejects `leaseId` in work order (`D3`), enforces 16 KiB/64 KiB caps, zero write credentials in worker env | — | — |
-| `OP-WORK-03` | `conflict.resolve` | **B** | Rejects `leaseId` in work order (`D3`), rejects mismatched `headSha`/`baseSha`/`snapshotId`, rejects `work_id` | — | — |
-| `OP-WORK-04` | `review.respond` | **B** | Rejects `leaseId`, frozen `threadRevisions[]` binding | — | — |
-| `OP-WORK-05` | `ci.repair` | **B** | Rejects `leaseId`, `(provider, runId, runAttempt)` binding | — | — |
-| `OP-WORK-06` | `followup.execute` | **B** | Rejects `leaseId`, requires actual `mergeCommitSha` (refuses non-merged close) | — | — |
-| `OP-WORK-07` | `owner.duty` | **B** | Rejects `leaseId`/`ownerLeaseId`, closed proposal outputs only | — | — |
-| `OP-WORK-08` | `worker.evidence.refresh` | **C** | Out-of-scope work refused; changed prerequisite aborts worker cleanly | `WorkClaim.qnt`: fault lets worker continue on superseded head | — |
-| `OP-WORK-09` | `local.unmanaged.run` | **D** | Refuses fresh clone of managed repo or reverted checkout policy without `OP-ID-11` unmanaged proof; succeeds offline on verified never-enrolled repo | `ModeAuthority.qnt`: fault writes locally on managed repo with reverted checkout config | `AuthorityBinding.unmanagedProofRequired` + replay |
+### Required raw HTTP & `RFC 9421` hostile-input vectors
 
-### Boundary 6: Consequential actions
+1. Duplicate `Signature`, `Signature-Input`, `Content-Digest`, `X-Jig-Instance-Id`, `X-Jig-Credential-Id`, `X-Jig-Incarnation`, `X-Jig-Authority-Generation`, or `X-Jig-Recovery-Epoch` headers → `400 invalid-request`.
+2. Nonce replay at `expiresSec + 29s` (within skew window) → `401 nonce-reused`; clock skew at `+31s` / `-31s` → `401 signature-expired`.
+3. Signed reply correlation mismatch (wrong `X-Jig-Request-Nonce`, `X-Jig-Challenge`, `X-Jig-Op`, `X-Jig-Version`, `X-Jig-Instance-Id`, or regressed `X-Jig-Recovery-Epoch`) → client rejects reply and ignores `retryMs`.
+4. Browser `POST` on `feed` or `auth` missing `Origin` or `X-Jig-Csrf` (including trusted-front deployments) → `403 csrf-failed`.
+5. `RFC 8941` Structured Fields syntax smuggling (unquoted inner-list tokens, oversized parameters, trailing garbage) → `400 invalid-request`.
 
-| Operation ID | Kind / Verb | Risk class | Conformance & hostile inputs (B) | Quint model & deliberate fault (C) | Lean 4 theorem & replay (D) |
-| --- | --- | --- | --- | --- | --- |
-| `OP-EFF-01` | `effect.reserve` | **D** | Invalid `effectKind`, missing `idempotencyKey`, `key-reused` on changed `patchDigest`, cross-repo shared-branch race, shared-item race | `EffectAdmission.qnt`: fault reserves rival push on same real source branch across two destination repos | `EffectAdmission.branchAndItemExclusivity` + replay |
-| `OP-EFF-02` | `effect.consume` | **D** | Replay returns `409 already-consumed` (never receipt), stop/revocation before consume refuses, expired receipt refused locally, clock-jump/suspend refused, lost reply launches/sends nothing | `EffectAdmission.qnt`: fault reissues receipt on replay, or lets paused writer resume after revocation/re-grant (`hubRevocation.qnt` race) | `EffectAdmission.atMostOneHandoffAndGrantRevisionMatch` + replay |
-| `OP-EFF-03` | `effect.status` | **B** | Never returns admission receipt; allowed during quarantine; unknown reservation `404` | — | — |
-| `OP-EFF-04` | `effect.reconcile` | **D** | Rejects `confirmed-absent` without valid Ed25519 `localBurnAttestation` or new `incarnation` + `checkedAtMs >= admittedAtMs` absence proof; holds exclusivity past lease expiry on escalation | `EffectAdmission.qnt`: fault clears `possibly-sent` on lease expiry alone or without burn attestation on same incarnation | `EffectAdmission.reconciliationSoundnessAndExclusivityHold` + replay |
-| `OP-EFF-05` | `merge.delegate` | **D** | 60s freshness bound, protected paths/labels excluded, dedicated non-bypass App, post-merge mismatch triggers `$JIG_HOME/merge.pause` | `formal/quint/delegatedMerge.qnt` (existing, extended with `effect.*` `pr.merge`) | `DelegatedMerge/Policy.lean` & `DelegatedMerge/Journal.lean` (existing, extended) + replay |
-| `OP-EFF-06` | `authority.transfer` | **D** | Partial transfer or unresolved `possibly-sent` blocks activation; old hub remains closed across restart | `ModeAuthority.qnt`: fault transfers authority while an admitted write is unresolved | `AuthorityBinding.drainedFencedTransfer` + replay |
-| `OP-EFF-07` | `grant.propagate` | **D** | Out-of-order revision update rejected; incomplete revocation stays closed across restart | `GrantPropagation.qnt`: fault checks enabled flag instead of exact `grantRevision` | `GrantRevocation.partitionRevisionEquivalence` + replay |
+---
 
-### Boundary 7: Extensions
+## 3. Operation-by-operation verification matrix (90 operations)
 
-| Operation ID | Kind / Verb | Risk class | Conformance & hostile inputs (B) | Quint model & deliberate fault (C) | Lean 4 theorem & replay (D) |
-| --- | --- | --- | --- | --- | --- |
-| `OP-EXT-01` | `chat.slack.notify` | **B** | Secret/prompt redaction, governed outbound budget & circuit breaker | — | — |
-| `OP-EXT-02` | `chat.slack.action` | **C** | Workspace/login/repo verification, duplicate click deduplication, `ADR-0022` identity boundary | `OperatorRequests.qnt`: fault turns duplicate Slack click into two requests | — |
-| `OP-EXT-03` | `outbound.webhook.deliver` | **D** | Redirect/DNS-rebinding/private-address refusal, deterministic `deliveryId` dedup across poll+webhook, restore preserves send history (`later`) | `OutboundDelivery.qnt`: fault resends past dedup window or after restore with missing send log | `OutboundDelivery.singleLogicalDeliveryAndLoopBound` + replay (`later`) |
-| `OP-EXT-04` | `outbound.webhook.callback` | **C** | Wrong subscription key, cross-delivery spoof, out-of-order callback (`later`) | `OutboundDelivery.qnt`: fault settles delivery twice | — |
-| `OP-EXT-05` | `slot.pool.acquire` | **D** | Pool bounds, capacity/share/worker-reserve denials, zero offline starts in managed mode (`later`) | `SlotPools.qnt`: fault overbooks ceiling `C` or dispatch `C - R` | `SlotPools.capacityAndReserveInvariant` + replay (`later`) |
-| `OP-EXT-06` | `slot.pool.start` | **D** | Lost reply read-back, quarantine refusal, uncertain occupancy retained (`later`) | `SlotPools.qnt`: fault frees uncertain start on lease expiry | `SlotPools.uncertainOccupancyConservation` + replay (`later`) |
-| `OP-EXT-07` | `slot.pool.renew-end-sync` | **C** | Partial renewal isolation, full inventory sync without dropping uncertain starts (`later`) | `SlotPools.qnt`: fault treats partial/empty state as zero occupancy | — |
-| `OP-EXT-08` | `auth.login.start` | **B** | Open-redirect `returnTo` rejection, `https://` requirement, front headers ignored (`later`) | — | — |
-| `OP-EXT-09` | `auth.login.callback` | **D** | Atomic flow consume before IdP call, PKCE/state/nonce mismatch, session fixation, viewer fence (`later`) | `HumanAuth.qnt`: fault replays callback concurrently or bypasses `hub_viewer_revocations` | `HumanAuth.atomicFlowConsumeAndViewerFence` + replay (`later`) |
-| `OP-EXT-10` | `auth.session.manage` | **C** | Missing/wrong `Origin` (`Origin: null`), missing `X-Jig-Csrf`, cross-owner host revoke (`later`) | `HumanAuth.qnt`: fault allows peer to revoke another contributor's host | — |
-| `OP-EXT-11` | `auth.self-enroll` | **D** | Pre-filled query code refused, dual-fingerprint confirmation, fresh live write-permission check at both approve and redeem, atomic caps (`later`) | `HostEnrollment.qnt`: fault bypasses cap or write check between approve and redeem | `Enrollment.selfEnrollWriteCheckAndCapSafety` + replay (`later`) |
-| `OP-EXT-12` | `inbox.post` | **B** | Context-only test: message containing valid `work.retry` JSON never triggers retry or answers decision (`later`) | — | — |
-| `OP-EXT-13` | `inbox.list` | **B** | Scope filtering, untrusted-data framing (`later`) | — | — |
-| `OP-EXT-14` | `analytics.export` | **C** | Grant narrowing mid-export cancels next page; pruned/corrected row cancels pinned revision set; secret/diff redaction (`later`) | `AnalyticsExport.qnt`: fault mixes revisions or leaks narrowed repo across pages | — |
+### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-13`)
 
-## Unverified assumptions and external boundaries
+| Operation ID | Risk | Design-time check | Implementation-time verification |
+| --- | --- | --- | --- |
+| `OP-ID-01` | A | Schema + accepted/rejected fixtures + Trace 5 validated | Quint restore/epoch model; Lean monotonic client epoch; raw HTTP bounded-lane rate-limit & signed challenge correlation |
+| `OP-ID-02` | B | Schema + accepted fixtures | Hostile key-format/rate-limit tests; approval expiry replay |
+| `OP-ID-03` | B | Schema + accepted fixtures | Poll backoff and denied/expired terminal-state tests |
+| `OP-ID-04` | A | Schema + accepted fixtures | Dual-fingerprint mismatch refusal; single-use `JoinGrant` replay rejection; `409 host-conflict` |
+| `OP-ID-05` | A | Schema + fixtures + Trace 2 validated | Lean/Quint atomic incarnation fencing (`previousIncarnation` → `409 incarnation-fenced`); manifest digest `426` test |
+| `OP-ID-06` | A | Schema + fixtures | Key-rotation grace window; revoked credential rejection; idempotent refresh replay |
+| `OP-ID-07` | A | Schema + fixtures + Trace 5 validated | Signed current-epoch retry within 24h returns `alreadyRevoked: true`; other `/v1/*` routes return `401 credential-revoked` |
+| `OP-ID-08` | B | Schema + fixtures | `defaultBranchSha` + `policyDigest` canonical `RFC 8785` parity; `repo.default-branch-moved` trigger test |
+| `OP-ID-09` | C | Schema + fixtures | Unauthenticated health reflects `ok`/`quarantine`/`degraded`/`paused` without leaking secrets |
+| `OP-ID-10` | B | Catalog contract + CLI auth tests | Trusted-front vs `__Host-jig_session` cookie + `Origin`/`X-Jig-Csrf` hostile tests |
+| `OP-ID-11` | A | Catalog contract + authority registry rules | Unmanaged `<org>/.jig-hub-authority` `404` proof-of-absence vs managed `403 authority-unverified` fail-closed tests |
+| `OP-ID-12` | A | Catalog contract + Admin CLI separation | Verify Admin CLI commands never bind to `/v1/*`, `/feed/*`, or `/webhooks/*` listeners |
+| `OP-ID-13` | A | Schema + fixtures | Token class enforcement (`service-read` barred from `work.operate` and human-only `work.release`); immediate revocation (`401 token-revoked`) |
 
-The formal models and design-time schema checks rely on the following explicit
-assumptions, each of which must be tested directly at its runtime adapter
-before cutover:
+### Boundary 2: Source Systems and Hub (`OP-SRC-01`..`OP-SRC-08`)
 
-| Assumption | Where assumed | Adapter test required before cutover |
-| --- | --- | --- |
-| **Monotonic local clock without unannounced suspend jumps** | `effect.admitted` receipt freshness check (`OP-EFF-02`) and `ADR-0030` 60s window (`OP-EFF-05`) | Inject wall-clock jumps and simulated host suspend/resume; verify local adapter detects skew and refuses handoff fail-closed |
-| **Independent external recovery log & authorization ledger durability** | `OP-ID-09`, `OP-EFF-02`, `OP-EFF-04`, restore quarantine | Crash-kill hub between external append and SQLite commit, restore stale SQLite backup, delete one payload file; verify replay or `503 recovery-paused` |
-| **Atomic single-partition storage transactions** | Work partition, directory partition, host partition (`StoragePort`) | Race concurrent connections on SQLite (and PostgreSQL feasibility prototype in Stage 3a) for `work.claim`, `effect.consume` vs `work.stop`, and `grant.propagate` |
-| **OS-level worker isolation & credential separation** | Boundary 5 (`OP-WORK-02`–`OP-WORK-07`) | Attempt from a running worker process to read host signing key, hub credential, forge/tracker write tokens, admission journal or parent `/proc` descriptors; require OS-enforced denial |
-| **Git & GitHub atomic precondition enforcement** | `git.push` (`--force-with-lease`), `pr.merge` (`sha: certifiedHeadSha`) | Verify publisher refuses any destination write whose atomic precondition is unsupported, and test concurrent human push race against real git remote / simulated GitHub API |
-| **Forge/tracker protected mode-history registry integrity** | `OP-ID-11` (`mode.verify`), `OP-EFF-06` (`authority.transfer`) | Test fresh clone of enrolled repo, checkout-reverted `.config/jig.yaml`, renamed repository and unreadable registry; require fail-closed refusal in all cases |
-| **SQLite single-writer contention under Team load** | Work partition serialization (50 hosts, 30 repos, 500 targets, 10k deliveries/day) | Run Team benchmark profile in Stage 3a/implementation; verify p95 snapshots <= 300 ms, host reads <= 500 ms, webhook acks p99 <= 1s, and non-blocking renewal deadlines |
+| Operation ID | Risk | Design-time check | Implementation-time verification |
+| --- | --- | --- | --- |
+| `OP-SRC-01` | A | Catalog contract + webhook signature rules | Raw-byte `X-Hub-Signature-256` verification; atomic repo+invalidation commit; crash-before-work-notify replay; redelivery resumes obligation |
+| `OP-SRC-02` | A | Catalog contract + webhook signature rules | Raw-byte `Linear-Signature` + `Linear-Timestamp` skew check; atomic repo+invalidation commit; redelivery idempotency |
+| `OP-SRC-03` | B | Schema + tri-state accepted/rejected fixtures | `sourceRevision` vs hub `evidenceRevision` monotonicity; canonical `(sourceInstanceId, scope, factFamilies)` grant recheck at commit; `actorAttribution` capture |
+| `OP-SRC-04` | B | Schema + accepted/rejected fixtures | Batch limit (50); unverified connector facts treated as hints until trusted reads confirm readiness/merge; `actorAttribution` capture |
+| `OP-SRC-05` | B | Schema + accepted fixtures | Batch limit (100); `sourceRevision` staleness ignore count; check-state projection |
+| `OP-SRC-06` | B | Catalog contract | Outbound budget & circuit-breaker tests (`ADR-0021`); trusted read confirmation for merge readiness and deletion |
+| `OP-SRC-07` | B | Catalog contract | Outbound budget & circuit-breaker tests (`ADR-0021`); authoritative tracker reconciliation |
+| `OP-SRC-08` | A | Schema + fixtures | Hub-issued `scanBoundaryId` expiry (`409 scan-boundary-expired`); deletion requires consistent snapshot + individual source confirmation |
+
+### Boundary 3: Dashboard, CLI and MCP (`OP-VIEW-01`..`OP-VIEW-14`)
+
+| Operation ID | Risk | Design-time check | Implementation-time verification |
+| --- | --- | --- | --- |
+| `OP-VIEW-01` | B | Schema + fixtures + Trace 4 validated | Closed `capabilities[]` enforcement; `scopeDigest` determinism; `csrfToken` issuance for browser clients |
+| `OP-VIEW-02` | B | Schema + fixtures | `repoId`/`hostId` on every row; `serverTimeMs` offline `Checking` expiry math; `Cache-Control: no-store` |
+| `OP-VIEW-03` | B | Schema + fixtures + Trace 4 validated | HMAC cursor bound to `(grantRevision, scopeDigest)`; split-batch `cursor: null` until final part; coarse `reset: true` on narrowing/expiry |
+| `OP-VIEW-04` | B | Schema + fixtures | Cursor pagination; scope filtering by effective viewer grant |
+| `OP-VIEW-05` | B | Schema + fixtures | Single-work view omits hidden repos (`404 not-found`); `serverTimeMs` agreement |
+| `OP-VIEW-06` | B | Schema + fixtures | Unauthorized receipt returns `404 not-found` (no existence oracle); redacted summary |
+| `OP-VIEW-07` | B | Schema + fixtures | Thread visibility matches repository access control; carries `threadRevision` |
+| `OP-VIEW-08` | B | Catalog contract | Direct browser personal writes (`ADR-0019` / `ADR-0023`) remain client-signed/client-attributed outside hub write authority |
+| `OP-VIEW-09` | A | Schema + accepted/rejected fixtures | Enforces `work.operate` + `Origin`/`X-Jig-Csrf` + `expectedEvidenceRevision` + `idempotencyKey` |
+| `OP-VIEW-10` | A | Schema + fixtures | Enforces `work.operate` + `Origin`/`X-Jig-Csrf` + `expectedEvidenceRevision` + durable hold persistence |
+| `OP-VIEW-11` | A | Schema + fixtures | Enforces `work.operate` + human principal (service tokens rejected `403 outside-scope`) + `Origin`/`X-Jig-Csrf` |
+| `OP-VIEW-12` | A | Schema + accepted/rejected fixtures | Enforces `work.operate` + `Origin`/`X-Jig-Csrf`; emits `work.stopped` on host feeds and `work-stopped` on `lease.renew` |
+| `OP-VIEW-13` | B | Schema + fixtures | Request status lifecycle (`recorded`/`applied`/`superseded`/`rejected`/`expired`) |
+| `OP-VIEW-14` | C | Schema (`watchRecord`) + CLI exit-code table | JSONL `--cursor-file` atomic update only on non-null cursor; `watch.reset` reload; `POST /mcp` tool schema parity |
+
+### Boundary 4: Hub and Dispatcher (`OP-HOST-01`..`OP-HOST-21`)
+
+| Operation ID | Risk | Design-time check | Implementation-time verification |
+| --- | --- | --- | --- |
+| `OP-HOST-01` | B | Schema + fixtures + Trace 1 validated | All 7 event kinds + `reset: true`; 30s long-poll release on stop/grant change; signed reply correlation |
+| `OP-HOST-02` | B | Schema + fixtures + Trace 1 validated | Persistence-before-ack; piggybacked `ackedStreamSeq` parity; redelivery on missed ack deadline |
+| `OP-HOST-03` | C | Schema + fixtures (with `accountWalls`) | Monotonic `hostSampleSeq` ordering; stale sample ignored safely |
+| `OP-HOST-04` | A | Schema + fixtures + Traces 1 & 5 validated | Replay-before-freshness returns live `work.granted` (`replayed: true`), or `lease-expired`/`attempt-closed`; blocks during quarantine |
+| `OP-HOST-05` | A | Schema + fixtures | Batch limit 200; Lean preservation across `work-stopped`, `incarnation-fenced`, `quarantine-active`, `lease-lost` |
+| `OP-HOST-06` | A | Schema + fixtures + Trace 1 validated | Lean preservation: `exclusivityStillHeld: true` whenever any admitted effect remains unsettled |
+| `OP-HOST-07` | A | Schema + fixtures + Trace 1 validated | `proposal` binds `(attempt, patchDigest)` without closing attempt; `terminal` closes attempt only if no unsettled effect; captures `usage` + `actorAttribution` |
+| `OP-HOST-08` | B | Schema + fixtures | Read-only snapshot consistency with `evidenceRevision` and `snapshotDigest` |
+| `OP-HOST-09` | A | Schema + fixtures | Enforces `ownerEligible: true` (`403 owner-ineligible`); monotonic `ownerGeneration` fencing |
+| `OP-HOST-10` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced notice duty; publication routed through `effect.*` with `ownerLeaseId`/`ownerGeneration` |
+| `OP-HOST-11` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced label projection; idempotent forge write via `effect.*` |
+| `OP-HOST-12` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced board sync; tracker write via `effect.*` |
+| `OP-HOST-13` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced steward checks & steward-record submit path |
+| `OP-HOST-14` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced reflection routing |
+| `OP-HOST-15` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced epic acceptance checks |
+| `OP-HOST-16` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced follow-up settlement & red-base/release-tag checks |
+| `OP-HOST-17` | C | Schema + fixtures | Safe prune timestamps never include branches with active leases or held effects |
+| `OP-HOST-18` | D | Catalog retirement entry | Verify retired routes/discovery ticks/offline `OwnerReleaseProof` are absent in cutover build |
+| `OP-HOST-19` | B | Schema + fixtures | Paged `host.resync` returns `completionCursor` only on `complete: true`; replaces expired feed cursor |
+| `OP-HOST-20` | A | Schema + fixtures + Trace 2 validated | Crash-recovery listing of active leases, pending reservations, and uncertain effects across prior incarnations |
+| `OP-HOST-21` | B | Schema + fixtures | Explicit offer decline releases offer immediately for re-offer without waiting for 45s expiry |
+
+### Boundary 5: Plugin, Harness and Worker (`OP-WORK-01`..`OP-WORK-10`)
+
+| Operation ID | Risk | Design-time check | Implementation-time verification |
+| --- | --- | --- | --- |
+| `OP-WORK-01` | C | Schema + fixtures | Pinned binary direct exec (no shell/`PATH`); manifest/package digest mismatch exits `4`; zero non-protocol stdout |
+| `OP-WORK-02` | C | Schema + fixtures | Proposal-only `pickup.execute` omits `leaseId`; artifact digests verified before `work.result` |
+| `OP-WORK-03` | C | Schema + fixtures + Trace 1 validated | Proposal-only `conflict.resolve` omits `leaseId` (rejected fixture verifies!); returns `usage` |
+| `OP-WORK-04` | C | Schema + accepted/rejected fixtures | Uses `threadRevision` (never bare `revision`); omits `leaseId`; validates thread dispositions |
+| `OP-WORK-05` | C | Schema + fixtures | Proposal-only `ci.repair` omits `leaseId`; verifies local check outcome and patch digest |
+| `OP-WORK-06` | C | Schema + fixtures | Proposal-only `followup.execute` omits `leaseId`; verifies settled arms evidence |
+| `OP-WORK-07` | C | Schema + fixtures | Proposal-only `owner.duty` (including `red-base-check`) omits `leaseId` |
+| `OP-WORK-08` | C | Schema + fixtures | Refreshes snapshot or returns `worker.evidence.superseded` cleanly without leaking credentials |
+| `OP-WORK-09` | B | Catalog contract + authority registry check | Unmanaged local mode verifies `<org>/.jig-hub-authority` `404` absence before permitting local writes |
+| `OP-WORK-10` | C | Schema + fixtures | Local `worker.cancel` stdio notice enforces `cleanupDeadlineAtMs` and clean subprocess termination on `work-stopped`/quarantine/outage |
+
+### Boundary 6: Consequential Actions (`OP-EFF-01`..`OP-EFF-09`)
+
+| Operation ID | Risk | Design-time check | Implementation-time verification |
+| --- | --- | --- | --- |
+| `OP-EFF-01` | A | Schema + accepted/rejected fixtures + Trace 1 validated | Typed `target` per `effectKind`; optional `ownerLeaseId`/`ownerGeneration`; reserve refusal omits `reservationId`; parallel-safe with `work.result` (`proposal`) |
+| `OP-EFF-02` | A | Schema + accepted/rejected fixtures + Trace 1 validated | Single-writer partition validates & decides before recovery-log append; checks durable proposal `(attempt, patchDigest)`, `ownerLeaseId`/`ownerGeneration`, and pending invalidation obligation; replay returns `409 already-consumed` |
+| `OP-EFF-03` | A | Schema + fixtures + Trace 2 validated | Lookup by `reservationId` or `idempotencyKey`; read-only; returns exact state and `exclusivityHeld` |
+| `OP-EFF-04` | A | Schema + accepted/rejected fixtures + Traces 1–3 validated | 3 host resolutions (`confirmed-applied` with typed `appliedProof`, `definite-refusal` with typed `refusalProof`, `confirmed-absent` with strict evidence); rejects `operator-resolved` on `/v1/*`; Lean/Quint single-use & exclusivity theorems |
+| `OP-EFF-05` | A | Schema (`prMergeTarget`, `pr-merge-applied`) + `ADR-0030` | Delegated merge verifies certified head/base SHA, policy, no exclusions, and `effect.escalate` (`post-merge-mismatch`) on post-merge discrepancy |
+| `OP-EFF-06` | A | Catalog contract + authority generation checks | Fenced authority transfer increments `authorityGeneration` and rejects prior-generation requests with `409 stale-generation` |
+| `OP-EFF-07` | A | Catalog contract + Quint concurrency model | Directory closure gates new requests; work-partition commit orders consume vs disable; already-admitted effect preserves exclusivity until settled |
+| `OP-EFF-08` | A | Schema + fixtures | Conditional abandon fails with `409 already-consumed` if `effect.consume` committed first; cleanly frees reservation otherwise |
+| `OP-EFF-09` | A | Schema + fixtures + Trace 3 validated | Keeps `exclusivityHeld: true`, raises Inbox item, awaits Admin CLI `admin.effect.resolve` (`operator-resolved`) |
+
+### Boundary 7: Extensions (`OP-EXT-01`..`OP-EXT-15`)
+
+| Operation ID | Risk | Design-time check | Implementation-time verification |
+| --- | --- | --- | --- |
+| `OP-EXT-01` | B | Catalog contract (cutover retained) | Slack notification formatting and outbound redaction/budget tests (`ADR-0021`) |
+| `OP-EXT-02` | B | Catalog contract (cutover retained) | `ADR-0022` Socket Mode bridge routes decisions through signed hub requests with `idempotencyKey` |
+| `OP-EXT-03` | D | Catalog deferred-scope entry | Deferred past cutover (outbound webhooks) |
+| `OP-EXT-04` | D | Catalog deferred-scope entry | Deferred past cutover (webhook callback verification) |
+| `OP-EXT-05` | D | Catalog deferred-scope entry | Deferred past cutover (slot pool registration) |
+| `OP-EXT-06` | D | Catalog deferred-scope entry | Deferred past cutover (slot pool borrow/return) |
+| `OP-EXT-07` | D | Catalog deferred-scope entry | Deferred past cutover (enterprise IdP self-enrollment) |
+| `OP-EXT-08` | D | Catalog deferred-scope entry | Deferred past cutover (upstream membership sync) |
+| `OP-EXT-09` | D | Catalog deferred-scope entry | Deferred past cutover (SCIM/directory provisioning) |
+| `OP-EXT-10` | D | Catalog deferred-scope entry | Deferred past cutover (agent inbox delivery) |
+| `OP-EXT-11` | D | Catalog deferred-scope entry | Deferred past cutover (agent outbox publication) |
+| `OP-EXT-12` | D | Catalog deferred-scope entry | Deferred past cutover (analytics warehouse export) |
+| `OP-EXT-13` | D | Catalog deferred-scope entry | Deferred past cutover (cost attribution report API) |
+| `OP-EXT-14` | D | Catalog deferred-scope entry | Deferred past cutover (custom policy webhook evaluator) |
+| `OP-EXT-15` | D | Catalog deferred-scope entry (teams hierarchy) | Deferred past cutover (acyclic teams graph/cycle rejection, read-only manager `teamSubtree ∩ readRepositories`, point-in-time attribution, `IdP`/`SCIM`/GitHub Teams sync) |
+
+---
+
+## 4. Unverified design-time assumptions (tracked for Stage 3 / implementation)
+
+1. **Clock-skew bound (±30 seconds):** Assumes network-time-synchronized hosts and hub nodes; implementation soak tests must measure observed skew before tightening.
+2. **Minimum 6-minute restore quarantine:** Assumes all in-flight host leases (120 seconds) plus drain margin expire before quarantine closes; if lease duration becomes configurable, quarantine minimum must remain strictly `>= 3 × maxLeaseDurationMs`.
+3. **Single-writer local journal durability:** `local-burn-attestation` relies on `fsync` + directory sync on the host's local filesystem and single-process lock enforcement; implementation tests must verify rollback/crash behavior on both Linux and macOS filesystems.
+4. **Bounded split-batch buffering in browser/CLI viewers:** Assumes a single atomic viewer state change fits within reasonable split-batch part counts (default cap 20 parts / 4,000 rows before falling back to coarse `reset: true`).
+5. **External source revision semantics:** Some third-party trackers expose opaque timestamps or update counters rather than dense integers; connector adapters must map them deterministically to monotonic `sourceRevision` integers while letting the hub own authoritative `evidenceRevision`.

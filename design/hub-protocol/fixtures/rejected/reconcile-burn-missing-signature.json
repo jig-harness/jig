@@ -1,22 +1,20 @@
 {
   "kind": "effect.reconcile",
   "v": 1,
-  "id": "bad-15",
+  "id": "bad-10",
   "payload": {
-    "idempotencyKey": "rec-bad-3",
-    "reservationId": "11112222333344445555666677778888",
-    "invocationId": "0123456789abcdef0123456789abcdef",
+    "idempotencyKey": "rec:bad:sig",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
     "resolution": "confirmed-absent",
-    "senderProof": {
+    "absenceEvidence": {
       "kind": "local-burn-attestation",
-      "incarnation": "boot6",
-      "invocationId": "0123456789abcdef0123456789abcdef",
-      "burnedAtMs": 1797415305000
-    },
-    "absenceProof": {
-      "kind": "runtime-absent",
-      "checkedAtMs": 1797415306000,
-      "observedProcesses": 0
+      "instanceId": "hub-1",
+      "hostId": "11111111111111111111111111111111",
+      "incarnation": "inc-1",
+      "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+      "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+      "burnedAtMs": 1765900000000
     }
   }
 }

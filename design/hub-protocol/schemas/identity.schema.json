@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://jig-harness.dev/design/hub-protocol/schemas/identity.schema.json",
-  "title": "Hosted Hub Protocol Boundary 1: Identity and Management",
+  "title": "Hosted Hub Protocol Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle",
   "$defs": {
     "epochFetchRequest": {
       "type": "object",
@@ -14,17 +14,9 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["expectedInstanceId", "challenge"],
+          "required": ["challenge"],
           "properties": {
-            "expectedInstanceId": {
-              "$ref": "common.schema.json#/$defs/idToken"
-            },
-            "challenge": {
-              "type": "string",
-              "minLength": 22,
-              "maxLength": 64,
-              "pattern": "^[A-Za-z0-9_-]+$"
-            }
+            "challenge": { "$ref": "common.schema.json#/$defs/base64UrlToken" }
           }
         }
       }
@@ -44,23 +36,192 @@
           "required": [
             "instanceId",
             "recoveryEpoch",
-            "authorityGeneration",
-            "quarantineUntilAtMs",
-            "serverAtMs"
+            "quarantineActive",
+            "issuedAtMs",
+            "challenge"
           ],
           "properties": {
             "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
             "recoveryEpoch": { "$ref": "common.schema.json#/$defs/nonNegSeq" },
-            "authorityGeneration": {
-              "$ref": "common.schema.json#/$defs/posSeq"
+            "quarantineActive": { "type": "boolean" },
+            "quarantineEndsAtMs": {
+              "$ref": "common.schema.json#/$defs/nullableEpochMs"
             },
-            "quarantineUntilAtMs": {
-              "oneOf": [
-                { "$ref": "common.schema.json#/$defs/epochMs" },
-                { "type": "null" }
-              ]
+            "issuedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "challenge": { "$ref": "common.schema.json#/$defs/base64UrlToken" },
+            "retryMs": { "$ref": "common.schema.json#/$defs/durationMs" }
+          }
+        }
+      }
+    },
+    "joinStartRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "join.start" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["publicKey", "keyFingerprint", "hostMode", "label"],
+          "properties": {
+            "publicKey": { "$ref": "common.schema.json#/$defs/base64UrlToken" },
+            "keyFingerprint": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
             },
-            "serverAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "hostMode": {
+              "type": "string",
+              "enum": ["dispatcher", "integration"]
+            },
+            "label": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        }
+      }
+    },
+    "joinStartedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "join.started" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "joinId",
+            "userCode",
+            "verificationUri",
+            "pollIntervalMs",
+            "expiresAtMs"
+          ],
+          "properties": {
+            "joinId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "userCode": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 32,
+              "pattern": "^[A-Z0-9-]+$"
+            },
+            "verificationUri": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 512
+            },
+            "pollIntervalMs": {
+              "$ref": "common.schema.json#/$defs/durationMs"
+            },
+            "expiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "joinStatusRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "join.status" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["joinId"],
+          "properties": {
+            "joinId": { "$ref": "common.schema.json#/$defs/hex128" }
+          }
+        }
+      }
+    },
+    "joinStatusReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "join.status" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["joinId", "status"],
+          "properties": {
+            "joinId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "status": {
+              "type": "string",
+              "enum": ["pending", "approved", "denied", "expired"]
+            },
+            "joinGrantToken": {
+              "$ref": "common.schema.json#/$defs/cursorToken"
+            },
+            "retryMs": { "$ref": "common.schema.json#/$defs/durationMs" }
+          }
+        }
+      }
+    },
+    "joinRedeemRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "join.redeem" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "joinGrantToken",
+            "hostKeyFingerprint",
+            "hubKeyFingerprint"
+          ],
+          "properties": {
+            "joinGrantToken": {
+              "$ref": "common.schema.json#/$defs/cursorToken"
+            },
+            "hostKeyFingerprint": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "hubKeyFingerprint": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            }
+          }
+        }
+      }
+    },
+    "joinRedeemedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "join.redeemed" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "instanceId",
+            "hostId",
+            "credentialId",
+            "grantRevision",
+            "grantExpiresAtMs",
+            "scope"
+          ],
+          "properties": {
+            "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "hostId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "credentialId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "scope": { "$ref": "common.schema.json#/$defs/hostScope" }
           }
         }
       }
@@ -77,43 +238,167 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "role",
-            "packageManifestDigest",
+            "hostMode",
+            "packageDigest",
             "protocolVersions",
             "capabilities",
-            "requestedScope"
+            "ownerEligible"
           ],
           "properties": {
-            "role": { "enum": ["dispatcher", "integration"] },
-            "packageManifestDigest": {
-              "$ref": "common.schema.json#/$defs/sha256Digest"
+            "hostMode": {
+              "type": "string",
+              "enum": ["dispatcher", "integration"]
             },
-            "harnessDigest": {
-              "$ref": "common.schema.json#/$defs/sha256Digest"
-            },
-            "pluginDigest": {
+            "packageDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
             "protocolVersions": {
-              "type": "object",
-              "propertyNames": { "pattern": "^[a-z][a-z0-9.-]{1,63}$" },
-              "additionalProperties": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 999
-              }
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": { "$ref": "common.schema.json#/$defs/posSeq" }
             },
             "capabilities": {
               "type": "array",
-              "maxItems": 100,
-              "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 64,
-                "pattern": "^[a-z0-9-]+$"
+              "maxItems": 64,
+              "items": { "$ref": "common.schema.json#/$defs/subjectId" }
+            },
+            "ownerEligible": { "type": "boolean" },
+            "previousIncarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "localHeldSummary": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["activeLeases", "uncertainEffects"],
+              "properties": {
+                "activeLeases": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "uncertainEffects": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "hostHelloReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "host.hello" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "instanceId",
+            "hostId",
+            "incarnation",
+            "grantRevision",
+            "grantExpiresAtMs",
+            "authorityGeneration",
+            "recoveryEpoch",
+            "quarantineActive",
+            "scope",
+            "manifestDigest",
+            "serverTimeMs"
+          ],
+          "properties": {
+            "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "hostId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "incarnation": { "$ref": "common.schema.json#/$defs/idToken" },
+            "fencedIncarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "authorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "bindingAuthorityGenerations": {
+              "type": "object",
+              "maxProperties": 64,
+              "propertyNames": {
+                "pattern": "^[a-z][A-Za-z0-9]{0,63}$"
+              },
+              "additionalProperties": {
+                "$ref": "common.schema.json#/$defs/posSeq"
               }
             },
-            "requestedScope": { "$ref": "common.schema.json#/$defs/hostScope" }
+            "recoveryEpoch": { "$ref": "common.schema.json#/$defs/nonNegSeq" },
+            "quarantineActive": { "type": "boolean" },
+            "quarantineEndsAtMs": {
+              "$ref": "common.schema.json#/$defs/nullableEpochMs"
+            },
+            "scope": { "$ref": "common.schema.json#/$defs/hostScope" },
+            "manifestDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "credentialRefreshRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "credential.refresh" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["idempotencyKey"],
+          "properties": {
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "newPublicKey": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "newKeyFingerprint": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            }
+          }
+        }
+      }
+    },
+    "credentialRefreshedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "credential.refreshed" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "credentialId",
+            "grantRevision",
+            "grantExpiresAtMs",
+            "rotatedKey"
+          ],
+          "properties": {
+            "credentialId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "rotatedKey": { "type": "boolean" },
+            "priorCredentialGraceEndsAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       }
@@ -129,12 +414,13 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["enrollmentGeneration"],
+          "required": ["idempotencyKey", "reason"],
           "properties": {
-            "enrollmentGeneration": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "reason": { "type": "string", "minLength": 1, "maxLength": 256 }
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "reason": {
+              "type": "string",
+              "enum": ["operator-leave", "decommission", "key-rotation-cleanup"]
+            }
           }
         }
       }
@@ -153,17 +439,250 @@
           "additionalProperties": false,
           "required": [
             "hostId",
-            "enrollmentGeneration",
-            "status",
-            "revokedAtMs"
+            "revokedAtMs",
+            "alreadyRevoked",
+            "releasedLeaseCount"
           ],
           "properties": {
             "hostId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "enrollmentGeneration": {
-              "$ref": "common.schema.json#/$defs/posSeq"
+            "revokedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "alreadyRevoked": { "type": "boolean" },
+            "releasedLeaseCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500
+            }
+          }
+        }
+      }
+    },
+    "policySyncRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "policy.sync" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "idempotencyKey",
+            "repo",
+            "defaultBranch",
+            "defaultBranchSha",
+            "policyDigest",
+            "policyVersion"
+          ],
+          "properties": {
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "defaultBranch": { "$ref": "common.schema.json#/$defs/branchName" },
+            "defaultBranchSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
             },
-            "status": { "enum": ["revoked", "already-revoked"] },
-            "revokedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "policyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "policyVersion": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "mergeDelegated": { "type": "boolean" },
+            "allowedProcedures": {
+              "type": "array",
+              "maxItems": 64,
+              "items": { "$ref": "common.schema.json#/$defs/subjectId" }
+            }
+          }
+        }
+      }
+    },
+    "policySyncedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "policy.synced" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repo", "policyDigest", "acceptedAtMs", "changed"],
+          "properties": {
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "policyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "acceptedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "changed": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "healthCheckReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "health.status" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "instanceId",
+            "recoveryEpoch",
+            "quarantineActive",
+            "serverTimeMs"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["ok", "quarantine", "degraded", "paused"]
+            },
+            "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "recoveryEpoch": { "$ref": "common.schema.json#/$defs/nonNegSeq" },
+            "quarantineActive": { "type": "boolean" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "viewerTokenIssueRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "viewer.token.issue" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "idempotencyKey",
+            "label",
+            "tokenClass",
+            "capabilities",
+            "ttlMs"
+          ],
+          "properties": {
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "tokenClass": {
+              "type": "string",
+              "enum": ["human-cli", "human-mcp", "service-read"]
+            },
+            "capabilities": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": { "$ref": "common.schema.json#/$defs/viewerCapability" }
+            },
+            "ttlMs": { "$ref": "common.schema.json#/$defs/durationMs" }
+          }
+        }
+      }
+    },
+    "viewerTokenIssuedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "viewer.token.issued" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tokenId",
+            "token",
+            "tokenClass",
+            "capabilities",
+            "grantRevision",
+            "expiresAtMs",
+            "serverTimeMs"
+          ],
+          "properties": {
+            "tokenId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "token": { "$ref": "common.schema.json#/$defs/cursorToken" },
+            "tokenClass": {
+              "type": "string",
+              "enum": ["human-cli", "human-mcp", "service-read"]
+            },
+            "capabilities": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": { "$ref": "common.schema.json#/$defs/viewerCapability" }
+            },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "expiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "viewerTokenRefreshRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "viewer.token.refresh" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["idempotencyKey", "tokenId"],
+          "properties": {
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "tokenId": { "$ref": "common.schema.json#/$defs/hex128" }
+          }
+        }
+      }
+    },
+    "viewerTokenRevokeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "viewer.token.revoke" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["idempotencyKey", "tokenId"],
+          "properties": {
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "tokenId": { "$ref": "common.schema.json#/$defs/hex128" }
+          }
+        }
+      }
+    },
+    "viewerTokenRevokedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "viewer.token.revoked" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tokenId", "revokedAtMs", "alreadyRevoked"],
+          "properties": {
+            "tokenId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "revokedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "alreadyRevoked": { "type": "boolean" }
           }
         }
       }

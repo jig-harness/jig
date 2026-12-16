@@ -1,9 +1,9 @@
 {
   "kind": "host.ack",
   "v": 1,
-  "id": "msg-ack-1",
+  "id": "ack-1",
   "payload": {
-    "ackCursor": "hCur2",
-    "ackStreamSeq": 902
+    "streamSeq": 906,
+    "cursor": "cur_host_h1_g5_s906"
   }
 }

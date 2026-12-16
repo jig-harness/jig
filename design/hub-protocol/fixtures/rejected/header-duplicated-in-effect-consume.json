@@ -1,15 +1,15 @@
 {
   "kind": "effect.consume",
   "v": 1,
-  "id": "bad-5",
+  "id": "bad-4",
   "payload": {
     "workId": "w7",
-    "attempt": 2,
-    "authorityGeneration": 4,
-    "leaseId": "9999aaaabbbbccccddddeeeeffff0000",
-    "grantRevision": 9,
-    "expectedEvidenceRevision": 42,
-    "reservationId": "11112222333344445555666677778888",
-    "invocationId": "0123456789abcdef0123456789abcdef"
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "recoveryEpoch": 3
   }
 }

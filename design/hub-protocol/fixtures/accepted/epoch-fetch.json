@@ -1,9 +1,8 @@
 {
   "kind": "epoch.fetch",
   "v": 1,
-  "id": "msg-epoch-1",
+  "id": "ep-1",
   "payload": {
-    "expectedInstanceId": "hub-prod-1",
-    "challenge": "ch_9f8e7d6c5b4a3210fedcba9876"
+    "challenge": "Y2hhbGxlbmdlX2Vwb2NoXzAx"
   }
 }

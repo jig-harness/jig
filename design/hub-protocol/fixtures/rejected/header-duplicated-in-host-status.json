@@ -1,12 +1,13 @@
 {
   "kind": "host.status",
   "v": 1,
-  "id": "bad-4",
+  "id": "bad-5",
   "payload": {
-    "incarnation": "boot6",
-    "hostSampleSeq": 18,
-    "freeSlots": 1,
-    "running": [],
-    "observedAtMs": 1797415215000
+    "hostSampleSeq": 1,
+    "sampledAtMs": 1765900000000,
+    "availableSlots": 2,
+    "activeAttempts": 0,
+    "degraded": false,
+    "incarnation": "inc-1"
   }
 }

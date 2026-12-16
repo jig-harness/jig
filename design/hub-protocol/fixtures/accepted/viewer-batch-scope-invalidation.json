@@ -1,22 +1,23 @@
 {
   "kind": "viewer.batch",
   "v": 1,
-  "id": "m3-narrow",
-  "replyTo": "req-v-poll-2",
+  "id": "vb-2",
+  "replyTo": "vc-2",
   "payload": {
-    "fromCursor": "vOld",
-    "cursor": "vReset6",
-    "streamSeq": 210,
-    "grantRevision": 6,
-    "grantExpiresAtMs": 1797419400000,
-    "reset": true,
-    "scopeInvalidation": {
-      "repositories": [
-        "sample/core"
-      ],
-      "hosts": []
-    },
+    "cursor": null,
+    "streamSeq": 1405,
+    "grantRevision": 12,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "serverTimeMs": 1765900520000,
     "updates": [],
-    "removals": []
+    "removals": [],
+    "scopeInvalidation": {
+      "reason": "grant-narrowed",
+      "reset": true,
+      "removedRepositories": [
+        "acme/secret"
+      ]
+    }
   }
 }

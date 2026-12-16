@@ -1,14 +1,21 @@
 {
-  "kind": "viewer.batch",
+  "kind": "host.hello",
   "v": 1,
-  "id": "bad-9",
-  "replyTo": "req-v-1",
+  "id": "bad-19",
+  "replyTo": "hh-1",
   "payload": {
-    "fromCursor": "vBk",
-    "cursor": "vQm",
-    "streamSeq": 205,
-    "grantRevision": 5,
-    "updates": [],
-    "removals": []
+    "instanceId": "hub-1",
+    "hostId": "11111111111111111111111111111111",
+    "incarnation": "inc-1",
+    "grantRevision": 1,
+    "authorityGeneration": 1,
+    "recoveryEpoch": 1,
+    "quarantineActive": false,
+    "scope": {
+      "repositories": [],
+      "queues": []
+    },
+    "manifestDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "serverTimeMs": 1765900000000
   }
 }

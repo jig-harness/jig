@@ -1,0 +1,20 @@
+{
+  "kind": "viewer.hello",
+  "v": 1,
+  "id": "vh-1-rep",
+  "replyTo": "vh-1",
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "principalId": "usr-bob",
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "capabilities": [
+      "work.read",
+      "health.read",
+      "work.operate"
+    ],
+    "serverTimeMs": 1765900500000,
+    "csrfToken": "Y3NyZl90b2tlbl9ib2JfMDE"
+  }
+}

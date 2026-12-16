@@ -13,7 +13,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "pattern": "^[A-Za-z0-9._:-]+$"
+      "pattern": "^[A-Za-z0-9._:/-]+$"
     },
     "hex128": {
       "type": "string",
@@ -51,6 +51,11 @@
       "maxLength": 200,
       "pattern": "^[a-z0-9._-]+/[a-z0-9._-]+$"
     },
+    "branchName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
     "epochMs": {
       "type": "integer",
       "minimum": 0,
@@ -71,6 +76,21 @@
       "minimum": 0,
       "maximum": 9007199254740991
     },
+    "nullableString": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 256 },
+        { "type": "null" }
+      ]
+    },
+    "nullableSubjectId": {
+      "oneOf": [{ "$ref": "#/$defs/subjectId" }, { "type": "null" }]
+    },
+    "nullableCursorToken": {
+      "oneOf": [{ "$ref": "#/$defs/cursorToken" }, { "type": "null" }]
+    },
+    "nullableEpochMs": {
+      "oneOf": [{ "$ref": "#/$defs/epochMs" }, { "type": "null" }]
+    },
     "errorCode": {
       "type": "string",
       "enum": [
@@ -82,6 +102,7 @@
         "signature-expired",
         "nonce-reused",
         "credential-revoked",
+        "token-revoked",
         "credential-suspended",
         "csrf-failed",
         "instance-mismatch",
@@ -91,16 +112,22 @@
         "authority-unverified",
         "effect-forbidden",
         "not-found",
+        "unknown-target",
         "method-not-allowed",
         "stale-revision",
         "stale-generation",
         "stale-recovery-epoch",
+        "incarnation-fenced",
         "key-reused",
         "offer-expired",
         "lease-lost",
+        "lease-expired",
+        "attempt-closed",
+        "proposal-mismatch",
         "exclusivity-held",
         "already-consumed",
         "reconciliation-proof-invalid",
+        "scan-boundary-expired",
         "host-conflict",
         "work-stopped",
         "budget-exhausted",
@@ -115,6 +142,27 @@
         "dependency-unavailable",
         "deadline-passed"
       ]
+    },
+    "viewerCapability": {
+      "type": "string",
+      "enum": ["work.read", "health.read", "fleet.read", "work.operate"]
+    },
+    "actorAttribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceSystem", "externalActorId", "principalId"],
+      "properties": {
+        "sourceSystem": {
+          "type": "string",
+          "enum": ["github", "linear", "hub", "local", "integration"]
+        },
+        "externalActorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "principalId": { "$ref": "#/$defs/nullableSubjectId" }
+      }
     },
     "hostScope": {
       "type": "object",
@@ -135,6 +183,28 @@
           "type": "array",
           "maxItems": 100,
           "items": { "$ref": "#/$defs/subjectId" }
+        },
+        "sourceBindings": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sourceInstanceId", "scope", "factFamilies"],
+            "properties": {
+              "sourceInstanceId": { "$ref": "#/$defs/subjectId" },
+              "scope": { "$ref": "#/$defs/subjectId" },
+              "factFamilies": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "enum": ["tracker", "forge", "ci", "inventory"]
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -169,6 +239,37 @@
         }
       }
     },
+    "signedReplyHeaderContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "instanceId",
+        "recoveryEpoch",
+        "opKind",
+        "opVersion",
+        "contentDigest"
+      ],
+      "properties": {
+        "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "instanceId": { "$ref": "#/$defs/idToken" },
+        "recoveryEpoch": { "$ref": "#/$defs/nonNegSeq" },
+        "opKind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "opVersion": { "$ref": "#/$defs/posSeq" },
+        "requestNonce": { "$ref": "#/$defs/base64UrlToken" },
+        "challenge": { "$ref": "#/$defs/base64UrlToken" },
+        "contentDigest": {
+          "type": "string",
+          "minLength": 53,
+          "maxLength": 64,
+          "pattern": "^sha-256=:[A-Za-z0-9+/=]{43,44}:$"
+        }
+      }
+    },
     "errorEnvelope": {
       "type": "object",
       "additionalProperties": false,
@@ -189,6 +290,7 @@
             "traceId": { "$ref": "#/$defs/idToken" },
             "details": {
               "type": "object",
+              "maxProperties": 16,
               "propertyNames": {
                 "pattern": "^[a-z][A-Za-z0-9]{0,63}$"
               },

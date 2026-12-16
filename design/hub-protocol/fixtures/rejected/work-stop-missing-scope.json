@@ -1,11 +1,10 @@
 {
   "kind": "work.stop",
   "v": 1,
-  "id": "bad-20",
+  "id": "bad-22",
   "payload": {
-    "workId": "w7",
-    "expectedEvidenceRevision": 42,
-    "idempotencyKey": "stop-w7-r42",
-    "reason": "missing scope"
+    "targetId": "w7",
+    "idempotencyKey": "stop-1",
+    "reason": "hold"
   }
 }

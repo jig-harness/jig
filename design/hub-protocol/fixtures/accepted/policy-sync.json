@@ -1,0 +1,18 @@
+{
+  "kind": "policy.sync",
+  "v": 1,
+  "id": "ps-1",
+  "payload": {
+    "idempotencyKey": "policy:acme/app:1",
+    "repo": "acme/app",
+    "defaultBranch": "main",
+    "defaultBranchSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "policyVersion": 2,
+    "mergeDelegated": true,
+    "allowedProcedures": [
+      "resolve-conflicts",
+      "fix-ci"
+    ]
+  }
+}

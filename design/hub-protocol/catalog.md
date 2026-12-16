@@ -5,8 +5,9 @@ participant boundaries of the [hosted hub](../hosted-hub.md). Each operation
 has a stable reference identifier (`OP-<GROUP>-<NN>`) cross-referenced by the
 [verification matrix](verification-matrix.md), the
 [ordering and recovery rules](ordering-and-recovery.md), the
-[transition traces](traces.md) and the
-[TypeBox blueprint](typebox-blueprint.md).
+[transition traces](traces.md), the
+[TypeBox blueprint](typebox-blueprint.md) and the strict JSON Schemas under
+`schemas/`.
 
 ## Catalog sub-chapters
 
@@ -38,11 +39,11 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
   [hub instance](../../GLOSSARY.md#hub-instance) is bound and which target or
   [occurrence identity](../../GLOSSARY.md#occurrence-identity) the operation
   acts upon.
-- **Permission & Preconditions:** Required grant, role, capability, sequence
+- **Permission & Preconditions:** Required grant, capability, role, sequence
   check or source binding that must hold before admission.
 - **State transition & Durable decision point:** Exact storage/state change and
-  the single atomic commit point at which the operation becomes authoritative
-  (including independent write-ahead recovery log ordering where required).
+  the single serialized atomic commit point at which the operation becomes
+  authoritative (including independent write-ahead recovery log ordering).
 - **Allowed effects:** What side effects the sender or recipient may perform
   after the reply (and what it may never infer).
 - **Transport / Route & Proof:** Listener, HTTP method and path (or local
@@ -58,7 +59,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 
 | ID | Kind / Verb | Disposition | Scope | Direction | Transport / Route |
 | --- | --- | --- | --- | --- | --- |
-| `OP-ID-01` | `epoch.fetch` | `new` | `cutover` | Host / Integration → Hub | `POST /v1/epoch` (`host`) |
+| `OP-ID-01` | `epoch.fetch` | `new` | `cutover` | Host / Integration → Hub | `POST /v1/epoch` (`host` bounded lane) |
 | `OP-ID-02` | `join.start` | `replaced` | `cutover` | Host / Integration → Hub | `POST /v1/join` (`host`) |
 | `OP-ID-03` | `join.approve` | `replaced` | `cutover` | Operator → Hub server CLI | Local server admin CLI |
 | `OP-ID-04` | `join.status` | `retained` | `cutover` | Host / Integration → Hub | `POST /v1/join-status` (`host`) |
@@ -70,6 +71,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-ID-10` | `policy.sync` | `new` | `cutover` | Owner Dispatcher → Hub | `POST /v1/policy/sync` (`host`) |
 | `OP-ID-11` | `mode.verify` | `new` | `cutover` | Dispatcher / Harness / Hub → Source Registry | Governed forge/tracker read |
 | `OP-ID-12` | `health.check` | `retained` | `cutover` | Viewer / CLI / Host → Hub | `GET /health` (`feed`/`auth`), `POST /v1/health` (`host`) |
+| `OP-ID-13` | `viewer.token.manage` | `new` | `cutover` | Viewer / Operator → Hub | `POST /feed/tokens/{issue,refresh,revoke}` (`feed`/`auth`) & admin CLI |
 
 ### Boundary 2: Source systems and hub
 
@@ -82,7 +84,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-SRC-05` | `tracker.observed` | `new` | `cutover` | Integration Runtime → Hub | `POST /v1/intake/tracker` (`host`) |
 | `OP-SRC-06` | `forge.observed` | `new` | `cutover` | Integration Runtime → Hub | `POST /v1/intake/forge` (`host`) |
 | `OP-SRC-07` | `ci.observed` | `new` | `cutover` | Integration Runtime / CI Adapter → Hub | `POST /v1/intake/ci` (`host`) |
-| `OP-SRC-08` | `intake.inventory` | `new` | `cutover` | Integration Runtime → Hub | `POST /v1/intake/inventory` (`host`) |
+| `OP-SRC-08` | `intake.inventory` | `new` | `cutover` | Integration Runtime ↔ Hub | `POST /v1/intake/inventory/{start,submit}` (`host`) |
 
 ### Boundary 3: Dashboard, CLI and MCP
 
@@ -91,16 +93,16 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-01` | `viewer.hello` | `replaced` | `cutover` | App / CLI / MCP → Hub | `POST /feed/hello` (`feed`/`auth`) |
 | `OP-VIEW-02` | `viewer.snapshot` | `replaced` | `cutover` | App / CLI / MCP → Hub | `POST /feed/snapshot` (`feed`/`auth`) |
 | `OP-VIEW-03` | `viewer.changes` | `replaced` | `cutover` | App / CLI / MCP ↔ Hub | `POST /feed/changes` 30s poll (`feed`/`auth`) |
-| `OP-VIEW-04` | `work.list` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/work/list` (`feed`/`auth`) |
-| `OP-VIEW-05` | `work.show` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/work/show` (`feed`/`auth`) |
-| `OP-VIEW-06` | `feed.watch` | `new` | `cutover` | CLI `jig hub watch` ↔ Hub | `POST /feed/changes` + JSONL stdout (`feed`) |
-| `OP-VIEW-07` | `feed.receipt.get` | `retained` | `cutover` | App / CLI / MCP → Hub | `POST /feed/receipt/get` (`feed`/`auth`) |
-| `OP-VIEW-08` | `feed.thread.get` | `retained` | `cutover` | App / CLI / MCP → Hub | `POST /feed/thread/get` (`feed`/`auth`) |
-| `OP-VIEW-09` | `work.retry` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/retry` (`feed`/`auth`) |
-| `OP-VIEW-10` | `work.hold` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/hold` (`feed`/`auth`) |
-| `OP-VIEW-11` | `work.release` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/release` (`feed`/`auth`) |
-| `OP-VIEW-12` | `work.stop` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/stop` (`feed`/`auth`) |
-| `OP-VIEW-13` | `request.show` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/show` (`feed`/`auth`) |
+| `OP-VIEW-04` | `work.list` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/work/list` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-05` | `work.show` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/work/show` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-06` | `feed.watch` | `new` | `cutover` | CLI `jig hub watch` ↔ Hub | `POST /feed/changes` + JSON Lines stdout (`feed`) |
+| `OP-VIEW-07` | `feed.receipt.get` | `retained` | `cutover` | App / CLI / MCP → Hub | `POST /feed/receipt/get` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-08` | `feed.thread.get` | `retained` | `cutover` | App / CLI / MCP → Hub | `POST /feed/thread/get` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-09` | `work.retry` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/retry` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-10` | `work.hold` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/hold` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-11` | `work.release` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/release` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-12` | `work.stop` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/stop` (`feed`/`auth`) & `POST /mcp` |
+| `OP-VIEW-13` | `request.show` | `new` | `cutover` | App / CLI / MCP → Hub | `POST /feed/requests/show` (`feed`/`auth`) & `POST /mcp` |
 | `OP-VIEW-14` | `browser.personal.write` | `retained` | `cutover` | Browser / Person → Forge / Tracker | Direct HTTPS (`ADR-0019` / `ADR-0023`) |
 
 ### Boundary 4: Hub and dispatcher
@@ -125,6 +127,9 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-HOST-16` | `duty.maintenance` | `replaced` | `cutover` | Hub Evaluator ↔ Owner Dispatcher | `duty.offered` (follow-up, progress, conflict-rate, red-base, release-tag) |
 | `OP-HOST-17` | `host.gc.candidates` | `new` | `cutover` | Hub → Dispatcher | `POST /v1/gc/candidates` (`host`) |
 | `OP-HOST-18` | `legacy.retired` | `retired` | `cutover` | Retired legacy paths | Explicitly removed at cutover |
+| `OP-HOST-19` | `host.resync` | `new` | `cutover` | Dispatcher ↔ Hub | `POST /v1/resync` paged scope snapshot (`host`) |
+| `OP-HOST-20` | `host.held-state` | `new` | `cutover` | Dispatcher → Hub | `POST /v1/held-state` crash recovery listing (`host`) |
+| `OP-HOST-21` | `work.decline` | `new` | `cutover` | Dispatcher → Hub | `POST /v1/work/decline` (`host`) |
 
 ### Boundary 5: Plugin, harness and worker
 
@@ -139,6 +144,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-WORK-07` | `owner.duty` | `new` | `cutover` | Dispatcher ↔ Local Worker | Local `stdin`/`stdout` (no `leaseId`) |
 | `OP-WORK-08` | `worker.evidence.refresh` | `new` | `cutover` | Local Worker ↔ Dispatcher | Local `stdin`/`stdout` |
 | `OP-WORK-09` | `local.unmanaged.run` | `retained` | `cutover` | Person / Plugin → Local Harness | Local CLI (after `OP-ID-11` unmanaged proof) |
+| `OP-WORK-10` | `worker.cancel` | `new` | `cutover` | Dispatcher → Local Worker | Local `stdin` cancel frame + cleanup deadline |
 
 ### Boundary 6: Consequential actions
 
@@ -147,10 +153,12 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-EFF-01` | `effect.reserve` | `new` | `cutover` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/reserve` (`host`) |
 | `OP-EFF-02` | `effect.consume` | `new` | `cutover` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/consume` (`host`) |
 | `OP-EFF-03` | `effect.status` | `new` | `cutover` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/status` (`host`) |
-| `OP-EFF-04` | `effect.reconcile` | `new` | `cutover` | Trusted Publisher / Operator → Hub | `POST /v1/effect/reconcile` (`host`) / admin CLI |
+| `OP-EFF-04` | `effect.reconcile` | `new` | `cutover` | Trusted Publisher → Hub (and Admin CLI for `operator-resolved`) | `POST /v1/effect/reconcile` (`host`) / server admin CLI |
 | `OP-EFF-05` | `merge.delegate` | `replaced` | `cutover` | Trusted Publisher → Hub + GitHub Merge App | `effect.*` (`pr.merge`) + governed GitHub App (`ADR-0030`) |
 | `OP-EFF-06` | `authority.transfer` | `new` | `cutover` | Operator + Old Hub → Registry → New Hub | Admin CLI + protected forge/tracker registry |
 | `OP-EFF-07` | `grant.propagate` | `new` | `cutover` | Hub Directory → Partitions & Feeds | Internal ordered transaction + `grant.changed` / `scopeInvalidation` |
+| `OP-EFF-08` | `effect.abandon` | `new` | `cutover` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/abandon` (`host`) |
+| `OP-EFF-09` | `effect.escalate` | `new` | `cutover` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/escalate` (`host`) |
 
 ### Boundary 7: Extensions
 
@@ -170,6 +178,30 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-EXT-12` | `inbox.post` | `new` | `later` | Viewer / CLI / Host → Hub | `POST /feed/inbox` / `POST /v1/inbox` |
 | `OP-EXT-13` | `inbox.list` | `new` | `later` | Viewer / CLI / Host → Hub | `POST /feed/inbox/list` / `POST /v1/inbox/list` |
 | `OP-EXT-14` | `analytics.export` | `new` | `later` | Viewer / CLI → Hub | `POST /feed/analytics/{query,export}` (`feed`/`auth`) |
+| `OP-EXT-15` | `teams.hierarchy` | `new` | `later` | Admin / IdP Sync / Viewer → Hub | Post-cutover teams graph & `"scoped"` visibility |
+
+## Complete surviving dispatcher-action parity mapping
+
+Every action previously performed by `jig dispatch tick` or `jig send` maps
+explicitly to a managed-mode operation, a retained local behaviour or a named
+retirement:
+
+| Legacy dispatcher / `jig send` action | Managed-mode mapping | Disposition |
+| --- | --- | --- |
+| `jig send drive@… hold` / `release` / `stop` / `rearm` / `redrive` | Durable hub operator requests `OP-VIEW-10` (`work.hold`), `OP-VIEW-11` (`work.release`), `OP-VIEW-12` (`work.stop`), `OP-VIEW-09` (`work.retry`) and direct forge comments/labels (`OP-VIEW-14`); hub observes forge records via `OP-SRC-01` and evaluates | `replaced` |
+| `jig send pickup@…` / `followup@…` / `steward@…` (`answer`, `steer`, `nudge`, `retry`) | Direct personal forge/tracker answer (`OP-VIEW-14`) or `OP-VIEW-09` (`work.retry`); hub observes answer/comment occurrence and schedules targeted task | `replaced` |
+| Parked-decision answer resume and drive re-arm | Hub observes structured answer (`OP-SRC-01` / `OP-SRC-06`), verifies occurrence match and increments `evaluationGeneration` → offers `work.offered` (`review` / `conflict` / `ci-repair`); dispatcher re-verifies actor, question occurrence and answer before `OP-EFF-02` | `replaced` |
+| Drive `rearm`, `redrive`, `arm`, `adopt` and `takeover` | Replaced by hub-scheduled task attempts (`OP-HOST-04` `work.claim`): each review round, CI repair or conflict repair is a bounded task attempt; dead-host takeover occurs automatically when lease + 60s drain lapses (once no unresolved effect holds exclusivity) | `replaced` |
+| Steer nudges (working-tree mailbox directives) | Unmanaged local runs retain `plugin/protocol/mailbox.md` (`OP-WORK-09`); managed workers run bounded short tasks so operator steers enter via `OP-VIEW-10`/`OP-VIEW-12` + `OP-WORK-10` (`worker.cancel`) and next task offer | `replaced` (managed) / `retained` (local) |
+| Stale follow-up claim release | Hub work partition tracks follow-up lease expiry (+ 60s drain) and re-offers after verifying no unresolved effect; trusted publisher updates external `followup-claim` marker via `OP-EFF-01`–`OP-EFF-04` (`forge.write`) | `replaced` |
+| Forge claims (`dispatch-launch-claim`, `drive-takeover-claim`, `drive-merge-ready`) & `drive-ledger` checkpoints | Retained at cutover: written by trusted host publisher via `OP-EFF-01`–`OP-EFF-04` (`forge.write`) so external readers and humans keep full visibility | `retained` |
+| `pr_open` tracker state moves & board synchronization | `OP-HOST-12` (`duty.board`) under live `ownerLeaseId` + `OP-EFF-01`–`OP-EFF-04` (`tracker.write`) | `replaced` |
+| Stalled pickup detection & retry | Hub evaluator monitors pickup lease/deadline and schedules `OP-HOST-01` (`work.offered` `pickup`) or `OP-HOST-10` (`duty.notice`) | `replaced` |
+| Batch pickups (`work-batch`) | Hub evaluator groups eligible same-area batchable items per policy and emits `OP-HOST-01` (`work.offered` `pickup`) with explicit multi-item `subject` serialized under shared tracker-item exclusivity | `replaced` |
+| Release gates & release-tag / final-park observation | Hub observes release tags and final-park comments centrally (`OP-SRC-01`, `OP-SRC-03`) and triggers `OP-HOST-16` (`duty.maintenance` `followup-settle` / `release-tag-observe`) | `replaced` |
+| Red-base detection & check (`red-base-check`) | Hub observes default-branch CI failure (`OP-SRC-01` / `OP-SRC-07`), holds affected pickups/rearms, and offers `OP-HOST-16` (`dutyKind: "red-base-check"`) → `OP-WORK-07` (`owner.duty`) | `replaced` |
+| Steward records submission (`steward-records.md`) | Record schemas unchanged; in managed mode the steward worker emits submissions inside `owner.duty.proposed` (`OP-WORK-07`) and the owner publisher validates and executes each via `OP-EFF-01`–`OP-EFF-04` (replacing local tick submission files) | `replaced` |
+| Notices (`duty.notice`), label projection (`duty.labels`), reflection routing (`duty.reflection`), `epic-accept` (`duty.epic-accept`), progress review & conflict-rate refresh | Hub-scheduled targeted `duty.offered` (`OP-HOST-10`–`OP-HOST-16`) under live `ownerLeaseId` | `replaced` |
 
 ## Explicit cutover retirements
 
@@ -178,9 +210,9 @@ The following legacy paths are explicitly retired at the managed-mode cutover
 
 | Retired mechanism | Replacement | Enforcement at cutover |
 | --- | --- | --- |
-| Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue) | Event-driven hub evaluator + 30s `host.feed` (`OP-HOST-01`) + targeted `duty.offered` (`OP-HOST-10`–`OP-HOST-16`) | Old timers stopped during cutover drain; `authorityGeneration` fences legacy publishers |
+| Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue) | Event-driven hub evaluator + 30s `host.feed` (`OP-HOST-01`) + paged `host.resync` (`OP-HOST-19`) + targeted `duty.offered` (`OP-HOST-10`–`OP-HOST-16`) | Old timers stopped during cutover drain; `authorityGeneration` fences legacy publishers |
 | Offline `OwnerReleaseProof` (`jig hub release-owner` / `owner_release_proof`) | Drained, fenced `authority.transfer` (`OP-EFF-06`) and live hub `owner.lease.acquire` (`OP-HOST-09`) | All active offline owner releases undone before cutover; route and config key removed |
 | Bearer-only `/v1/*` requests without `RFC 9421` key proof and `recoveryEpoch` | `RFC 9421` Ed25519 request signatures + `X-Jig-Recovery-Epoch` (`README.md § Layer 1`) | Fresh host enrollment required at cutover; `host` listener rejects unsigned `/v1/*` requests with `401 signature-invalid` |
 | Plugin-cache launcher (`plugin/runtime/launcher.ts` resolving into plugin cache) | Standalone pinned `jig` harness binary verified against signed release manifest (`OP-WORK-01`) | Plugin ships without server/dispatcher/full skill scripts; cache launcher deleted at cutover |
 | Enrolled offline fallback dispatch (reading/claiming directly during hub outage) | Pause new managed admissions on hub outage; local unmanaged work continues only outside managed scope (`OP-WORK-09`) | `OP-ID-11` blocks direct writes on enrolled repositories/trackers; supersedes slot-pool offline starts (`F[h]`/`G[h]`) |
-| Legacy `/v1/claim`, `/v1/check`, `/v1/end` target claims without effect admission | `work.claim` (`OP-HOST-04`) + unified `effect.reserve` / `effect.consume` / `effect.reconcile` (`OP-EFF-01`–`OP-EFF-04`) | Old routes removed on cutover `host` listener |
+| Legacy `/v1/claim`, `/v1/check`, `/v1/end` target claims without effect admission | `work.claim` (`OP-HOST-04`) + unified `effect.reserve` / `effect.consume` / `effect.abandon` / `effect.reconcile` / `effect.escalate` (`OP-EFF-01`–`OP-EFF-09`) | Old routes removed on cutover `host` listener |

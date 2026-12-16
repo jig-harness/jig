@@ -1,14 +1,10 @@
 {
-  "kind": "pr.changed",
+  "kind": "work.retry",
   "v": 1,
-  "id": "bad-17",
+  "id": "bad-23",
   "payload": {
-    "forgeId": "f1",
-    "repoId": "repo3",
-    "pullId": "p7",
-    "evidenceRevision": 0,
-    "fields": [
-      "base"
-    ]
+    "workId": "w7",
+    "expectedEvidenceRevision": 0,
+    "idempotencyKey": "k-zero"
   }
 }

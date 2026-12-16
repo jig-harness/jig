@@ -1,14 +1,25 @@
 {
   "kind": "tracker.observed",
   "v": 1,
-  "id": "m1-partial",
+  "id": "to-1",
   "payload": {
-    "trackerInstanceId": "lin-1",
-    "trackerNamespace": "linear:eng",
-    "issueId": "i9",
-    "evidenceRevision": 13,
-    "state": "open",
-    "sourceUpdatedAtMs": 1797415195000,
-    "observedAtMs": 1797415205000
+    "idempotencyKey": "trk:acme:1",
+    "observations": [
+      {
+        "sourceInstanceId": "linear:acme",
+        "itemId": "ENG-42",
+        "sourceRevision": 15,
+        "observedAtMs": 1765900000000,
+        "state": "in-progress",
+        "labels": [
+          "ready"
+        ],
+        "actorAttribution": {
+          "sourceSystem": "linear",
+          "externalActorId": "lin-u-1",
+          "principalId": "usr-alice"
+        }
+      }
+    ]
   }
 }

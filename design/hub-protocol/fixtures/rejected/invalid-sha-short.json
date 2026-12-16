@@ -1,16 +1,21 @@
 {
   "kind": "forge.observed",
   "v": 1,
-  "id": "bad-18",
+  "id": "bad-16",
   "payload": {
-    "forgeId": "f1",
-    "repoId": "repo3",
-    "pullId": "p7",
-    "evidenceRevision": 81,
-    "state": "open",
-    "headSha": "abcdef12",
-    "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
-    "sourceUpdatedAtMs": 1797415201000,
-    "observedAtMs": 1797415202000
+    "idempotencyKey": "f-bad",
+    "observations": [
+      {
+        "sourceInstanceId": "github:acme",
+        "repo": "acme/app",
+        "prNumber": 7,
+        "sourceRevision": 1,
+        "observedAtMs": 1765900000000,
+        "headSha": "abcdef12",
+        "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "mergeableState": "clean",
+        "unresolvedThreadCount": 0
+      }
+    ]
   }
 }

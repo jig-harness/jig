@@ -4,20 +4,25 @@
   "id": "bad-6",
   "payload": {
     "workId": "w7",
-    "attempt": 2,
-    "authorityGeneration": 4,
-    "evidenceRevision": 42,
-    "snapshotId": "s8",
-    "leaseId": "9999aaaabbbbccccddddeeeeffff0000",
-    "forgeId": "f1",
-    "repoId": "repo3",
-    "pullId": "p7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "repo": "acme/app",
+    "prNumber": 7,
+    "branch": "jig/feat-7",
     "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
-    "allowedOutputs": [
-      "patch",
-      "evidence"
-    ],
-    "deadlineAtMs": 1797415500000
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "evidenceRevision": 81,
+      "snapshotRef": "s"
+    },
+    "execution": {
+      "workspaceRef": "w",
+      "procedure": "p",
+      "model": "m",
+      "deadlineAtMs": 1765900600000
+    },
+    "publicationMode": "proposal-only"
   }
 }

@@ -1,13 +1,16 @@
 {
   "kind": "effect.reconcile",
   "v": 1,
-  "id": "msg-rec-3",
+  "id": "erc-1",
   "payload": {
-    "idempotencyKey": "reconcile-inv-P1-applied",
-    "reservationId": "11112222333344445555666677778888",
-    "invocationId": "0123456789abcdef0123456789abcdef",
+    "idempotencyKey": "rec:res1:applied",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
     "resolution": "confirmed-applied",
-    "checkedAtMs": 1797415350000,
-    "observedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    "appliedProof": {
+      "kind": "git-push-applied",
+      "observedCommitSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "observedAtMs": 1765900055000
+    }
   }
 }

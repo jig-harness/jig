@@ -1,9 +1,9 @@
 {
   "kind": "host.leave",
   "v": 1,
-  "id": "msg-leave-1",
+  "id": "lv-1",
   "payload": {
-    "enrollmentGeneration": 7,
-    "reason": "workstation decommissioned"
+    "idempotencyKey": "leave:h1:01",
+    "reason": "operator-leave"
   }
 }

@@ -1,18 +1,23 @@
 {
   "kind": "effect.reserve",
   "v": 1,
-  "id": "msg-eres-1",
+  "id": "er-1",
   "payload": {
-    "idempotencyKey": "push-w7-a2-patch3",
+    "idempotencyKey": "reserve:w7:3:push",
     "workId": "w7",
-    "attempt": 2,
-    "leaseId": "9999aaaabbbbccccddddeeeeffff0000",
-    "grantRevision": 9,
-    "expectedEvidenceRevision": 42,
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
     "effectKind": "git.push",
-    "effectDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
-    "patchDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
-    "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "branch": "fix/widgets"
+    "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "ownerLeaseId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0001",
+    "ownerGeneration": 2,
+    "target": {
+      "repo": "acme/app",
+      "branch": "jig/feat-7",
+      "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
   }
 }

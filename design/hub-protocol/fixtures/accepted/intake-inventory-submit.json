@@ -1,0 +1,23 @@
+{
+  "kind": "intake.inventory.submit",
+  "v": 1,
+  "id": "inv-1",
+  "payload": {
+    "idempotencyKey": "inv:scan1:p1",
+    "scanBoundaryId": "11111111111111111111111111111111",
+    "pageSeq": 1,
+    "finalPage": true,
+    "presentIds": [
+      "ENG-42",
+      "ENG-43"
+    ],
+    "snapshotToken": "snap-lin-01",
+    "confirmedDeletions": [
+      {
+        "subjectId": "ENG-11",
+        "sourceStatus": "deleted",
+        "checkedAtMs": 1765900010000
+      }
+    ]
+  }
+}

@@ -16,56 +16,57 @@ function copyProtocolTree(): string {
   return tempRoot;
 }
 
+function injectProtocolViolations(tempRoot: string): void {
+  const protoDir = join(tempRoot, "design", "hub-protocol");
+  writeFileSync(
+    join(protoDir, "fixtures", "rejected", "snake-case-work-id-alone.json"),
+    JSON.stringify({
+      kind: "work.retry",
+      v: 1,
+      id: "now-valid",
+      payload: {
+        workId: "w7",
+        expectedEvidenceRevision: 81,
+        idempotencyKey: "retry-w7-r81",
+      },
+    }),
+  );
+  writeFileSync(
+    join(protoDir, "traces.md"),
+    '# Broken trace\n\n```json\n{"kind":"epoch.fetch"}\n```\n',
+  );
+  writeFileSync(
+    join(protoDir, "README.md"),
+    "# Scar test\n\nUnder D2 we do this.\n",
+  );
+  writeFileSync(join(protoDir, "verification-matrix.md"), "# Empty matrix\n");
+}
+
 describe("verifyHubProtocolDesign", () => {
-  test("verifies all committed schemas, accepted/rejected fixtures and operation IDs", () => {
+  test("verifies all committed schemas, accepted/rejected fixtures, trace blocks and operation IDs", () => {
     const summary = verifyHubProtocolDesign(REPO_ROOT);
     expect(summary.failures).toEqual([]);
     expect(summary.schemaCount).toBe(7);
-    expect(summary.acceptedCount).toBe(30);
-    expect(summary.rejectedCount).toBe(20);
-    expect(summary.operationCount).toBe(82);
+    expect(summary.definitionCount).toBeGreaterThanOrEqual(90);
+    expect(summary.acceptedCount).toBe(51);
+    expect(summary.rejectedCount).toBe(25);
+    expect(summary.traceBlockCount).toBeGreaterThanOrEqual(20);
+    expect(summary.operationCount).toBe(90);
   });
 
-  test("fails when a rejected fixture is mutated to pass or an operation ID is dropped", () => {
+  test("fails when a rejected fixture passes, a trace block is invalid, a scar appears, or an operation is dropped", () => {
     const tempRoot = copyProtocolTree();
     try {
-      // Mutate a hostile fixture so it becomes valid — verifier MUST fail.
-      writeFileSync(
-        join(
-          tempRoot,
-          "design",
-          "hub-protocol",
-          "fixtures",
-          "rejected",
-          "snake-case-work-id-alone.json",
-        ),
-        JSON.stringify({
-          kind: "work.retry",
-          v: 1,
-          id: "now-valid",
-          payload: {
-            workId: "w7",
-            expectedEvidenceRevision: 42,
-            idempotencyKey: "retry-w7-r42",
-          },
-        }),
-      );
-      // Drop verification-matrix.md coverage — verifier MUST report missing OP IDs.
-      writeFileSync(
-        join(tempRoot, "design", "hub-protocol", "verification-matrix.md"),
-        "# Empty matrix\n",
-      );
+      injectProtocolViolations(tempRoot);
       const summary = verifyHubProtocolDesign(tempRoot);
+      const hasFailure = (needle: string) =>
+        summary.failures.some((line) => line.includes(needle));
       expect(
-        summary.failures.some((line) =>
-          line.includes("snake-case-work-id-alone.json unexpectedly PASSED"),
-        ),
+        hasFailure("snake-case-work-id-alone.json unexpectedly PASSED"),
       ).toBe(true);
-      expect(
-        summary.failures.some((line) =>
-          line.includes("missing from verification-matrix.md"),
-        ),
-      ).toBe(true);
+      expect(hasFailure("traces.md block #1: missing preceding")).toBe(true);
+      expect(hasFailure("shorthand decision-scar label")).toBe(true);
+      expect(hasFailure("missing from verification-matrix.md")).toBe(true);
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
     }

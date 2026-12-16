@@ -1,15 +1,15 @@
 {
   "kind": "request.recorded",
   "v": 1,
-  "id": "m4",
-  "replyTo": "req-retry-1",
+  "id": "rr-1",
+  "replyTo": "wr-1",
   "payload": {
-    "requestId": "r9",
-    "requestRevision": 1,
-    "workId": "w7",
-    "expectedEvidenceRevision": 42,
-    "recordedAtMs": 1797415210000,
-    "grantRevision": 5,
-    "grantExpiresAtMs": 1797418800000
+    "requestId": "req-w7-01",
+    "requestRevision": 9,
+    "state": "recorded",
+    "recordedAtMs": 1765900530000,
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "serverTimeMs": 1765900530050
   }
 }

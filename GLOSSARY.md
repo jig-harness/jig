@@ -3572,12 +3572,15 @@ make, use the entry's term instead.
   claim* or *owner lease* passes during which its target stays the host's, so a host
   that stopped renewing stops acting before another host starts: the
   target lapses 6 minutes after the last renewal.
-- <a id="claim-quarantine"></a>**Claim quarantine** — the 6 minutes (a lease
-  and its *drain margin*) after a *hub* starts on a new database or a
-  restored backup, whose record of the claims it granted is missing or may
-  predate grants made since, during which it grants no new *hub claim*;
-  hosts replay the claims they hold in that time, and every other call
-  keeps working.
+- <a id="claim-quarantine"></a>**Claim quarantine** — the minimum 6-minute
+  window (a lease and its *drain margin*) after a *hub* starts on a new
+  database or a restored backup during which the hub grants no new *hub claim*
+  and admits no new managed effects or replayed claims. Opening normal
+  admissions after a restore requires completing recovery-log replay, advancing
+  the *recovery epoch*, waiting out the 6-minute quarantine, reconciling held
+  uncertain effects, and verifying source bindings; during quarantine hosts may
+  still fetch the epoch, handshake, report status, list held state, reconcile
+  uncertain effects, or escalate them.
 - <a id="owner-lease"></a>**Owner lease** — a renewable 5-minute grant to
   one enrolled host for a repository's owner duties. The host checks it
   before each effect and leaves a *drain margin* for effects to finish

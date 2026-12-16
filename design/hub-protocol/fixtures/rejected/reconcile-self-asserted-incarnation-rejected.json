@@ -1,0 +1,16 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "bad-9",
+  "payload": {
+    "idempotencyKey": "rec:bad:inc",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-absent",
+    "absenceEvidence": {
+      "kind": "new-incarnation",
+      "previousIncarnation": "inc-1",
+      "currentIncarnation": "inc-2"
+    }
+  }
+}

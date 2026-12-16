@@ -1,14 +1,18 @@
 {
   "kind": "tracker.observed",
   "v": 1,
-  "id": "bad-10",
+  "id": "bad-21",
   "payload": {
-    "trackerInstanceId": "lin-1",
-    "trackerNamespace": "linear:eng",
-    "issueId": "i9",
-    "evidenceRevision": 12,
-    "state": null,
-    "sourceUpdatedAtMs": 1797415190000,
-    "observedAtMs": 1797415200000
+    "idempotencyKey": "t-bad",
+    "observations": [
+      {
+        "sourceInstanceId": "linear:acme",
+        "itemId": "ENG-1",
+        "sourceRevision": 1,
+        "observedAtMs": 1765900000000,
+        "state": null,
+        "labels": []
+      }
+    ]
   }
 }

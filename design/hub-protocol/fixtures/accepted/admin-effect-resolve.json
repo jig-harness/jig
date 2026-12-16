@@ -1,0 +1,16 @@
+{
+  "kind": "admin.effect.resolve",
+  "v": 1,
+  "id": "adm-1",
+  "payload": {
+    "idempotencyKey": "adm:res1",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "operator-resolved",
+    "operatorId": "admin-alice",
+    "decision": "absent",
+    "externalCheckSummary": "Checked origin reflog; no push recorded.",
+    "reason": "Confirmed absent externally.",
+    "resolvedAtMs": 1765900400000
+  }
+}

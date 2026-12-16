@@ -1,25 +1,44 @@
 {
   "kind": "host.hello",
   "v": 1,
-  "id": "msg-hello-int-1",
+  "id": "hh-2-rep",
+  "replyTo": "hh-2",
   "payload": {
-    "role": "integration",
-    "packageManifestDigest": "sha256:9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de",
-    "protocolVersions": {
-      "tracker.observed": 1,
-      "forge.observed": 1
+    "instanceId": "hub-prod-eu1",
+    "hostId": "11111111111111111111111111111111",
+    "incarnation": "inc-20261216-02",
+    "fencedIncarnation": "inc-20261216-01",
+    "grantRevision": 5,
+    "grantExpiresAtMs": 1765910000000,
+    "authorityGeneration": 7,
+    "bindingAuthorityGenerations": {
+      "acmeApp": 7
     },
-    "capabilities": [
-      "intake-v1"
-    ],
-    "requestedScope": {
+    "recoveryEpoch": 3,
+    "quarantineActive": false,
+    "quarantineEndsAtMs": null,
+    "scope": {
       "repositories": [
-        "sample/widgets"
+        "acme/app"
       ],
-      "queues": [],
+      "queues": [
+        "default"
+      ],
       "integrationNamespaces": [
-        "linear:eng"
+        "int:linear-acme"
+      ],
+      "sourceBindings": [
+        {
+          "sourceInstanceId": "linear:acme",
+          "scope": "team:eng",
+          "factFamilies": [
+            "tracker",
+            "inventory"
+          ]
+        }
       ]
-    }
+    },
+    "manifestDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "serverTimeMs": 1765900000000
   }
 }

@@ -1,21 +1,18 @@
 {
   "kind": "effect.reconcile",
   "v": 1,
-  "id": "bad-16",
+  "id": "bad-11",
   "payload": {
-    "idempotencyKey": "rec-bad-4",
-    "reservationId": "11112222333344445555666677778888",
-    "invocationId": "0123456789abcdef0123456789abcdef",
+    "idempotencyKey": "rec:bad:proc",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
     "resolution": "confirmed-absent",
-    "senderProof": {
-      "kind": "new-incarnation",
-      "previousIncarnation": "boot6",
-      "currentIncarnation": "boot7"
-    },
-    "absenceProof": {
-      "kind": "runtime-absent",
-      "checkedAtMs": 1797415306000,
-      "observedProcesses": 1
+    "absenceEvidence": {
+      "kind": "runtime-fence",
+      "previousIncarnation": "inc-1",
+      "currentIncarnation": "inc-2",
+      "observedProcesses": 1,
+      "checkedAtMs": 1765900000000
     }
   }
 }

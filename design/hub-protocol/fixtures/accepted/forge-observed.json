@@ -1,18 +1,27 @@
 {
   "kind": "forge.observed",
   "v": 1,
-  "id": "msg-forge-1",
+  "id": "fo-1",
   "payload": {
-    "forgeId": "f1",
-    "repoId": "repo3",
-    "pullId": "p7",
-    "evidenceRevision": 81,
-    "state": "open",
-    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
-    "mergeability": "conflicting",
-    "mergeCommitSha": null,
-    "sourceUpdatedAtMs": 1797415201000,
-    "observedAtMs": 1797415202000
+    "idempotencyKey": "frg:acme/app:7:81",
+    "observations": [
+      {
+        "sourceInstanceId": "github:acme",
+        "repo": "acme/app",
+        "prNumber": 7,
+        "sourceRevision": 81,
+        "observedAtMs": 1765900000500,
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "mergeableState": "dirty",
+        "unresolvedThreadCount": 1,
+        "requiredChecksPassed": false,
+        "actorAttribution": {
+          "sourceSystem": "github",
+          "externalActorId": "gh-u-9",
+          "principalId": "usr-bob"
+        }
+      }
+    ]
   }
 }

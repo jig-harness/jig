@@ -1,15 +1,12 @@
 {
-  "kind": "viewer.batch",
+  "kind": "host.status",
   "v": 1,
-  "id": "bad-8",
-  "replyTo": "req-v-1",
+  "id": "bad-18",
   "payload": {
-    "fromCursor": "vBk",
-    "cursor": "vQm",
-    "streamSeq": 205,
-    "grantRevision": 5,
-    "grantExpiresAt": 1797418800000,
-    "updates": [],
-    "removals": []
+    "hostSampleSeq": 1,
+    "sampledAt": 1765900000000,
+    "availableSlots": 1,
+    "activeAttempts": 0,
+    "degraded": false
   }
 }

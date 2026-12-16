@@ -4,7 +4,7 @@
   "id": "bad-1",
   "payload": {
     "work_id": "w7",
-    "expectedEvidenceRevision": 42,
-    "idempotencyKey": "retry-w7-r42"
+    "expectedEvidenceRevision": 81,
+    "idempotencyKey": "k1"
   }
 }

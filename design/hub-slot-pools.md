@@ -470,22 +470,18 @@ supported host platform before enabling it.
   requires online inventory agreement before starting again. Exclude
   systems where a snapshot can clone or roll back both records together.
   A restored copy of a pre-drain image must fail the offline start test.
-- **Offline starts.** Persist the verified policy with the hub pin,
-  incarnation, approved repositories, enrollment and credential expiry.
-  Check scope and expiry locally and require reliable elapsed time.
-  Only loss of reachability or a signed quarantine permits the local path
-  on a previously activated binding. Count every existing holding. Check
-  F and G, record a fresh local ID and dirty inventory atomically, then
-  follow all local and direct claim checks. No new grant is implied.
-  Never convert an uncertain
-  online command into an offline spawn. Keep that intent counted and
-  bar its start until settled. A lost renewal reply leaves unrelated
-  offline admissions available within both bounds. Mark any pending
-  reply from before the mode change ineligible to authorize a start.
-  Expired credentials, invalid signatures, scope errors, missing
-  capability, policy mismatch and explicit denials close the affected
-  path. Preserve signature failure as a typed detail even where the
-  client currently classifies it as `unreachable`.
+- **Outage and quarantine starts prohibited for managed work.** Under
+  [ADR-0016 v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
+  and the Stage 2 protocol ([hub-protocol/README.md](hub-protocol/README.md)),
+  loss of contact or hub restore quarantine permits **zero** new managed
+  starts—even when a pool has previously been activated (`F[h]`/`G[h]` offline
+  limits apply only to unmanaged/unbound local capacity outside managed hub
+  authority). Keep every pre-existing uncertain online command counted and bar
+  any new managed start until contact resumes, quarantine closes and uncertain
+  effects reconcile. Expired credentials, invalid signatures, scope errors,
+  missing capability, policy mismatch and explicit denials close the affected
+  path. Preserve signature failure as a typed detail even where the client
+  classifies the hub as unreachable.
 - **Reconnect.** Before bursting, freeze new local admissions, read back
   pending operations and submit the full inventory under a stable journal
   revision. Include offline, pending, uncertain and live IDs. Prove an
@@ -710,15 +706,16 @@ date then.
 > credential and consumes start permissions. Watch credentials remain
 > read-only. The hub gains no authority over a running session.
 >
-> Pooled starts are an additional exception to independent dispatch.
-> During loss of contact or claim quarantine, a previously activated host
-> may start only within its protected offline limits, which may be zero.
-> Slot leases use the claim lifetime, renewal cadence, drain margin and
-> startup quarantine. Expiry ends permission. A possible live execution
-> continues to consume capacity until the host establishes its end or an
-> administrator verifies retirement. Restore and membership changes
-> preserve outstanding obligations. Unbound accounts, repository fences
-> and owner duties keep their existing rules.
+> Pooled starts for managed work require online hub admission under
+> [ADR-0016 v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md).
+> During loss of contact or restore quarantine, a host admits zero new managed
+> pooled starts while preserving accounting for any pre-existing live or
+> uncertain execution. Slot leases use the claim lifetime, renewal cadence,
+> drain margin and startup quarantine. Expiry ends permission. A possible live
+> execution continues to consume capacity until the host establishes its end or
+> an administrator verifies retirement. Restore and membership changes
+> preserve outstanding obligations. Unbound local accounts outside managed
+> authority keep their existing rules.
 >
 > Extend the partition, portability, host authentication, records and
 > telemetry checks. Hold the capacity invariant through concurrent starts,

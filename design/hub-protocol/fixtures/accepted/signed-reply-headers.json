@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "instanceId": "hub-prod-eu1",
+  "recoveryEpoch": 3,
+  "opKind": "effect.admitted",
+  "opVersion": 1,
+  "requestNonce": "bm9uY2VfMjAyNjEyMTZfMDE",
+  "contentDigest": "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
+}

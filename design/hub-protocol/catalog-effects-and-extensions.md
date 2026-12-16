@@ -1,23 +1,25 @@
 # Operation catalog: Consequential actions and extensions
 
 Detailed specifications for Boundary 6 (unified consequential action admission,
-reconciliation, delegated merge, authority transfer and grant propagation) and
-Boundary 7 (cutover Slack preservation and post-cutover extensions). See
-[catalog.md](catalog.md) for the master index and field definitions.
+conditional abandonment, four-way settlement/reconciliation, escalation,
+delegated merge, authority transfer and grant propagation) and Boundary 7
+(cutover Slack preservation and post-cutover extensions including hierarchical
+teams). See [catalog.md](catalog.md) for the master index and field definitions.
 
 ## Boundary 6: Consequential actions
 
 Every process launch and every external publication in managed mode follows one
-unified four-step protocol (`effect.reserve`, `effect.consume`, `effect.status`,
-`effect.reconcile`) parameterized by a closed `effectKind` (`D3`):
+unified protocol (`effect.reserve`, `effect.consume`, `effect.abandon`,
+`effect.status`, `effect.reconcile`, `effect.escalate`) parameterized by a
+closed `effectKind` with effect-specific typed `target` and settlement proofs:
 
-| `effectKind` | What it admits | Required target & content binding | Source precondition enforced at destination |
-| --- | --- | --- | --- |
-| `launch` | One local worker process spawn by the dispatcher | `workId`, `attempt`, `snapshotId`, `workspaceDigest`, `workOrderKind` | Host-local one-use launch record + verified runtime confinement |
-| `git.push` | One git branch push by the trusted host publisher | `forgeId`, `repoId`, `branch`, `expectedHeadSha`, `patchDigest` | Git atomic compare-and-swap (`--force-with-lease` / expected old object ID) |
-| `forge.write` | One PR comment, label update, review reply, PR create or forge claim | `forgeId`, `repoId`, `pullId` (or branch for create), `action`, `contentDigest` | Fresh source recheck; idempotent marker/occurrence key |
-| `tracker.write` | One tracker issue transition, claim, comment or link write | `trackerInstanceId`, `trackerNamespace`, `issueId`, `action`, `contentDigest` | Shared tracker item exclusivity in work partition + fresh source recheck |
-| `pr.merge` | One delegated pull request merge (`ADR-0030`) | `forgeId`, `repoId`, `pullId`, `certifiedHeadSha`, `baseBranch`, `policyDigest`, `evidenceCheckedAtMs` (within 60s) | GitHub API atomic `sha: certifiedHeadSha` + dedicated non-bypass GitHub App + post-merge re-read |
+| `effectKind` | What it admits | Required typed `target` fields | Source precondition enforced at destination | Required `appliedProof` on `confirmed-applied` |
+| --- | --- | --- | --- | --- |
+| `launch` | One local worker process spawn by the dispatcher | `snapshotId`, `workspaceDigest`, `workOrderKind` | Host-local single-writer admission journal + verified OS/runtime confinement | `runtimeFenceToken`, `startedAtMs` (transitions to `running`, keeps exclusivity until terminal exit) |
+| `git.push` | One git branch push by the trusted host publisher | `forgeId`, `repoId`, `branch`, `expectedHeadSha`, `expectedNewHeadSha`, `patchDigest`, `bindingAuthorityGeneration` | Git atomic compare-and-swap (`--force-with-lease` / expected old object ID) | `observedNewHeadSha` (`=== expectedNewHeadSha`), `checkedAtMs` |
+| `forge.write` | One PR comment, label update, review reply, PR create or forge claim | `forgeId`, `repoId`, `pullId` (or `branch`), `action`, `contentDigest`, `bindingAuthorityGeneration` | Fresh source recheck; idempotent marker/occurrence key | `action`, `externalObjectId` (or observed label set), `checkedAtMs` |
+| `tracker.write` | One tracker issue transition, claim, comment or link write | `trackerInstanceId`, `trackerNamespace`, `issueId`, `action`, `contentDigest`, `bindingAuthorityGeneration` | Shared tracker item exclusivity in work partition + fresh source recheck | `observedTrackerRevision`, `externalObjectId`, `checkedAtMs` |
+| `pr.merge` | One delegated pull request merge (`ADR-0030`) | `forgeId`, `repoId`, `pullId`, `certifiedHeadSha`, `baseBranch`, `policyDigest`, `evidenceCheckedAtMs` (within 60s), `bindingAuthorityGeneration` | GitHub API atomic `sha: certifiedHeadSha` + dedicated non-bypass GitHub App + post-merge re-read | `mergeCommitSha`, `mergedHeadSha` (`=== certifiedHeadSha`), `checkedAtMs` |
 
 If an indispensable destination condition cannot be enforced atomically, the
 trusted publisher must refuse the operation before calling `effect.reserve`.
@@ -28,13 +30,13 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · intended effect on `(workId, attempt, effectKind, idempotencyKey)`
-- **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + current `recoveryEpoch` + live `leaseId` + current `grantRevision` (+ live `ownerLeaseId` when acting on an owner duty)
-- **Preconditions:** Host already rechecked authority binding (`OP-ID-11`), policy, source claims, target revision and all write-gating facts at their sources. Supplies `workId`, `attempt`, `leaseId`, `grantRevision`, `expectedEvidenceRevision`, `effectKind`, `idempotencyKey`, and closed `target` binding (including `patchDigest` for `git.push`). May run **in parallel** with `OP-HOST-07` (`work.result`) bound to `(attempt, patchDigest)` (`D4`).
-- **State transition / Durable decision point:** In one work-partition transaction: verify `authorityGeneration`, `grantRevision` enabled locally, live `leaseId`, no active stop/hold, `evidenceRevision === expectedEvidenceRevision`, and no interfering reservation or unresolved `possibly-started`/`possibly-sent` effect on the real source branch (`(forgeId, sourceRepoId, branch)`) or shared tracker item. Atomically creates `reservationId` (bounded expiry, default 60s) bound to the canonical `effectDigest`. Exact repeat under same `idempotencyKey` and digest returns the existing `reservationId`; changed content fails with `409 key-reused`.
+- **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch` + live `leaseId` + current `grantRevision` (+ live `ownerLeaseId` + `ownerGeneration` when acting on an owner duty)
+- **Preconditions:** Host already rechecked authority binding (`OP-ID-11`), policy, source claims, target revision and all write-gating facts at their sources. Supplies `idempotencyKey`, `workId`, `attempt`, `leaseId`, `grantRevision`, `expectedEvidenceRevision`, `effectKind`, typed closed `target` matching `effectKind`, canonical `effectDigest` ([ordering-and-recovery.md § Canonical encodings](ordering-and-recovery.md#canonical-encodings-and-digest-definitions)), and optional `ownerLeaseId` + `ownerGeneration`. May run in parallel with `OP-HOST-07` (`work.result` with `resultKind: "proposal"`).
+- **State transition / Durable decision point:** Under serialized work-partition writer lock: verify no unapplied source-to-work invalidation obligation, verify `authorityGeneration`, `bindingAuthorityGeneration`, `grantRevision` enabled locally, live `leaseId`, valid `ownerLeaseId` + `ownerGeneration` (for owner duties), no active stop/hold, `evidenceRevision === expectedEvidenceRevision`, and no interfering reservation or unresolved `possibly-started`/`running`/`possibly-sent`/`escalated` effect on the real source branch or shared tracker item. Append decided reservation to recovery log, commit `reservationId` (60s unconsumed expiry) bound to `effectDigest`, and return `effect.reserved`. Exact repeat under same `idempotencyKey` and digest returns the existing `reservationId`; changed content fails `409 key-reused`. Refusal returns `effect.refused` (with `reservationId` omitted, HTTP `409` or `403`).
 - **Allowed effects:** Reserves exclusivity against rival Jig writers. **Grants no permission to launch or send.**
 - **Transport / Route & Proof:** `POST /v1/effect/reserve` on `host` · Dedicated non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`effect.reserved` or `effect.refused`)
 - **Limits, Timeouts & Retries:** Body max 64 KiB; 5s deadline; safe idempotent retry with same `idempotencyKey` and fresh `RFC 9421` nonce
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `owner-ineligible`, `grant-stale`, `authority-unverified`, `effect-forbidden`, `stale-revision`, `stale-generation`, `stale-recovery-epoch`, `lease-lost`, `exclusivity-held`, `work-stopped`, `budget-exhausted`, `key-reused`, `quarantine-active`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `owner-ineligible`, `grant-stale`, `authority-unverified`, `effect-forbidden`, `stale-revision`, `stale-generation`, `stale-recovery-epoch`, `incarnation-fenced`, `lease-lost`, `lease-expired`, `attempt-closed`, `exclusivity-held`, `work-stopped`, `budget-exhausted`, `key-reused`, `quarantine-active`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 ### `OP-EFF-02` — `effect.consume` (`v: 1`)
 
@@ -42,67 +44,70 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · reserved `(reservationId, invocationId)`
-- **Permission:** Same enrolled `dispatcher` + `(hostId, incarnation)` that created `reservationId` + Layer 1 `RFC 9421` + current `recoveryEpoch` + live `leaseId` + matching `grantRevision`
-- **Preconditions:** `reservationId` is still in `reserved` state and unexpired; `invocationId` is a fresh random 128-bit lowercase-hex identifier bound to this single local handoff attempt; automatic transport retries must be disabled on this call
-- **State transition / Durable decision point:** **Irrevocable admission commit.**
-  1. Append versioned transition (`effect-consumed`, `possibly-started` for `launch` or `possibly-sent` for writes/merges, `reservationId`, `invocationId`, `incarnation`, branch/item exclusivity lock) to the **independent write-ahead recovery log** and wait for durable acknowledgement.
-  2. In one atomic work-partition transaction: recheck `reservationId` still `reserved`, `authorityGeneration`, live `leaseId`, `grantRevision` enabled in work partition, no stop/hold, `evidenceRevision` unchanged, and branch/item exclusivity intact; mark reservation consumed once as `possibly-started` or `possibly-sent`; commit local state and recovery sequence.
-  3. Only after step 2 commits, sign and return `effect.admitted` containing one-use admission receipt bound to `(instanceId, reservationId, invocationId, effectKind, effectDigest, hostId, incarnation, authorityGeneration, grantRevision, receiptExpiresAtMs)` where `receiptExpiresAtMs = min(leaseExpiresAtMs, evidenceDeadlineAtMs)`.
-  A stop or revocation winning before step 2 returns `effect.refused` and admits nothing. Replay of an already-consumed `reservationId` never returns usable admission—it fails with `409 already-consumed`.
-- **Allowed effects:** The trusted host adapter may execute the handoff **at most once**, strictly in the **original invocation** that received the authenticated `effect.admitted` reply, only after checking binding, `now < receiptExpiresAtMs`, monotonic clock sanity (no observed suspend/clock jump), current prerequisites and known cancellations, and **durably marking `invocationId` used locally** before invoking the process runtime or remote transport (with automatic retries disabled). On lost reply, host must not hand off and must call `OP-EFF-03` (`effect.status`) and `OP-EFF-04` (`effect.reconcile`).
+- **Permission:** Same enrolled `dispatcher` + active `(hostId, incarnation)` that created `reservationId` + Layer 1 `RFC 9421` + current `recoveryEpoch` + live `leaseId` + matching `grantRevision` (+ live `ownerLeaseId` + `ownerGeneration` for owner duties)
+- **Preconditions:** Before sending `effect.consume`, dispatcher durably journals `(reservationId, invocationId, effectKind, effectDigest, state: "consume-pending")` in its single-writer local admission journal. `reservationId` is still `reserved` and unexpired; `invocationId` is a fresh random 128-bit lowercase-hex identifier; automatic transport retries are disabled. For patch publications (`git.push`), a matching durable `work.result` proposal (`resultKind: "proposal"` with matching `(attempt, patchDigest)`) must already be committed.
+- **State transition / Durable decision point:** **Serialized irrevocable admission commit:**
+  1. Acquire exclusive work-partition writer lock.
+  2. Validate completely against current committed state: no unapplied source-to-work invalidation obligation, `reservationId` still `reserved` (neither consumed nor abandoned), `attempt` not closed, `authorityGeneration` and `bindingAuthorityGeneration` current, live `leaseId`, live `ownerLeaseId` + `ownerGeneration` (for owner duties), `grantRevision` enabled in work partition, no active stop/hold, `evidenceRevision === expectedEvidenceRevision`, matching durable proposal `(attempt, patchDigest)` for patch publications, and branch/item exclusivity intact. If any check fails, return `effect.refused` (HTTP `409` or `403`) without writing the recovery log.
+  3. Append the exact decided transition (`effect-consumed`, `possibly-started` for `launch` or `possibly-sent` for writes/merges, `reservationId`, `invocationId`, `incarnation`, branch/item exclusivity lock) to the **independent write-ahead recovery log** and wait for durable acknowledgement.
+  4. Commit the local work-partition transaction advancing state and recovery sequence, then release the writer lock.
+  5. Sign and return `effect.admitted` containing the one-use receipt bound to `(instanceId, reservationId, invocationId, effectKind, effectDigest, hostId, incarnation, authorityGeneration, grantRevision, admittedAtMs, evidenceDeadlineAtMs, receiptExpiresAtMs)` where `receiptExpiresAtMs = min(leaseExpiresAtMs, evidenceDeadlineAtMs)`.
+  A stop, revocation or `effect.abandon` winning before Step 2 blocks admission cleanly. Replay of an already-consumed `reservationId` never returns usable admission—it fails with `409 already-consumed`.
+- **Allowed effects:** Trusted host adapter executes handoff **at most once**, strictly in the **original invocation** that received the authenticated `effect.admitted` reply, only after checking header/body binding, `now < receiptExpiresAtMs`, monotonic elapsed time (rejecting observed suspend or clock jump), current prerequisites and known cancellations, and atomically transitioning its local admission journal from `consume-pending` to `handoff-started` (mutually exclusive with `burned-unused`) before invoking the runtime or remote transport with retries disabled. On lost reply, host must not hand off and must run `OP-EFF-03` + `OP-EFF-04` (or `OP-EFF-09`).
 - **Transport / Route & Proof:** `POST /v1/effect/consume` on `host` · Dedicated non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`effect.admitted` or `effect.refused`)
-- **Limits, Timeouts & Retries:** Body max 16 KiB; 5s deadline; **zero automatic retries** (on timeout or lost reply, query `OP-EFF-03` only)
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `owner-ineligible`, `grant-stale`, `authority-unverified`, `effect-forbidden`, `stale-revision`, `stale-generation`, `stale-recovery-epoch`, `lease-lost`, `exclusivity-held`, `already-consumed`, `work-stopped`, `quarantine-active`, `recovery-paused`, `hub-busy`, `deadline-passed`, `internal-defect`
+- **Limits, Timeouts & Retries:** Body max 16 KiB; 5s deadline; **zero automatic retries**
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `owner-ineligible`, `grant-stale`, `authority-unverified`, `effect-forbidden`, `stale-revision`, `stale-generation`, `stale-recovery-epoch`, `incarnation-fenced`, `lease-lost`, `lease-expired`, `attempt-closed`, `proposal-mismatch`, `exclusivity-held`, `already-consumed`, `work-stopped`, `quarantine-active`, `recovery-paused`, `hub-busy`, `deadline-passed`, `internal-defect`
 
 ### `OP-EFF-03` — `effect.status` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`
-- **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `reservationId` (or `idempotencyKey`)
-- **Permission:** Enrolled `dispatcher` credential owning the reservation (or hub admin) + Layer 1 `RFC 9421` + current `recoveryEpoch`
-- **Preconditions:** Valid `reservationId`
-- **State transition / Durable decision point:** Read-only lookup returning `reservationId`, `invocationId` (nullable), `effectKind`, `state` (`reserved | possibly-started | possibly-sent | confirmed-applied | confirmed-absent | refused | escalated`), `admittedIncarnation` (nullable), `admittedAtMs` (nullable), `exclusivityHeld` (`boolean`), and `reconciledAtMs` (nullable). Never returns a signed admission receipt.
-- **Allowed effects:** Strictly diagnostic / reconciliation input. **Never reconstructs permission to launch or send from status.**
-- **Transport / Route & Proof:** `POST /v1/effect/status` on `host` · Layer 1 `RFC 9421`; hub-signed reply
-- **Limits, Timeouts & Retries:** Body max 8 KiB; 2s deadline; safe idempotent retry; allowed even during `quarantine-active`
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `not-found`, `stale-recovery-epoch`, `recovery-paused`, `internal-defect`
+- **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · lookup by `reservationId` **or** `idempotencyKey`
+- **Permission:** Enrolled `dispatcher` credential owning the reservation + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
+- **Preconditions:** Exactly one of `reservationId` or `idempotencyKey` supplied
+- **State transition / Durable decision point:** Read-only lookup returning `effect.status.reply` (`reservationId`, `invocationId` nullable, `effectKind`, `state`: `reserved | abandoned | possibly-started | running | possibly-sent | confirmed-applied | definite-refusal | confirmed-absent | refused | escalated | operator-resolved`, `admittedIncarnation` nullable, `admittedAtMs` nullable, `exclusivityHeld`, `reconciledAtMs` nullable). Never returns a signed admission receipt.
+- **Allowed effects:** Diagnostic / reconciliation input only; **never reconstructs permission to launch or send from status**. Seeing `state: "reserved"` does not guarantee an in-flight consume will not arrive later—host must call `OP-EFF-08` (`effect.abandon`) to fence a timed-out reserve/consume.
+- **Transport / Route & Proof:** `POST /v1/effect/status` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`effect.status.reply`)
+- **Limits, Timeouts & Retries:** Body max 8 KiB; 2s deadline; safe idempotent retry; allowed during `quarantine-active`
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `not-found`, `stale-recovery-epoch`, `incarnation-fenced`, `recovery-paused`, `internal-defect`
 
 ### `OP-EFF-04` — `effect.reconcile` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`
-- **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher (or Hub Operator) → Hub · `host` (or server admin CLI for human escalation)
-- **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · unresolved `possibly-started` or `possibly-sent` `(reservationId, invocationId)`
-- **Permission:** Enrolled `dispatcher` owning `(workId, attempt)` (or authenticated human operator for escalated resolution) + Layer 1 `RFC 9421` + current `recoveryEpoch`
-- **Preconditions (`D2` binding proof rules):** Hub accepts reconciliation and releases branch/item exclusivity **only** under one of three closed `resolution` proofs:
-  1. `confirmed-applied`: verifiable source/runtime evidence proving the exact intended effect landed (e.g., `newHeadSha` matching `patchDigest` on forge, created comment/PR ID, confirmed merge commit, or confirmed worker process ID/exit record).
-  2. `confirmed-absent` (automatic clear): requires **both** sender-impossibility proof and absence confirmation:
-     - **Sender-impossibility proof (either (a) or (b)):**
-       - **(a) Signed local-burn attestation on same `incarnation`:** host-signed Ed25519 statement over `(instanceId, reservationId, invocationId, incarnation, burnedAtMs, "local-burn-unused")` proving `invocationId` was durably tombstoned unused in the host's local admission journal before any handoff could occur, or
-       - **(b) New host `incarnation`:** caller's authenticated Layer 1 `X-Jig-Incarnation` differs from `admittedIncarnation` (proving the prior process incarnation exited and cannot hold an in-flight handoff, paired with local crash reconciliation).
-     - **plus runtime/source absence confirmation:** fresh runtime process-table/workspace check (for `launch`) or fresh source read confirming the intended push/comment/tracker/merge did not land (with `checkedAtMs >= admittedAtMs` and observed source state such as unchanged `observedHeadSha`).
-  3. `operator-resolved`: explicit authenticated human operator decision (via server admin CLI or human-attested resolution) after investigating an `escalated` effect.
-  Any call lacking valid proof fails with `409 reconciliation-proof-invalid`, keeps branch/item exclusivity held **even past lease expiry**, and transitions the effect to `escalated` raising a human need.
-- **State transition / Durable decision point:** Write-ahead recovery log append, then atomic work-partition commit updating effect state (`confirmed-applied | confirmed-absent | escalated`), releasing branch/item exclusivity only on `confirmed-applied`, `confirmed-absent`, or `operator-resolved`, and incrementing `evaluationGeneration`
-- **Allowed effects:** Releases exclusivity safely so work can advance or be reassigned; a late result from an earlier superseded attempt can inform reconciliation but never settles a later attempt
-- **Transport / Route & Proof:** `POST /v1/effect/reconcile` on `host` (allowed during `quarantine-active`) · Layer 1 `RFC 9421` + inner Ed25519 `localBurnAttestation` when using path (a); hub-signed reply (`effect.reconciled`)
-- **Limits, Timeouts & Retries:** Body max 64 KiB; 5s deadline; idempotent by `(reservationId, invocationId, idempotencyKey)`
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `not-found`, `stale-recovery-epoch`, `reconciliation-proof-invalid`, `key-reused`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub (`POST /v1/effect/reconcile` on `host`) for host-provable settlements; Hub Administrator → Server Admin CLI (`jig hub resolve-effect`) exclusively for `operator-resolved`
+- **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · consumed `(reservationId, invocationId)`
+- **Permission:** Active incarnation of the enrolled `dispatcher` owning `(workId, attempt)` (for host route, including reconciling its own prior fenced incarnation's effects where provable); server OS admin exclusively for `operator-resolved` (the `/v1/effect/reconcile` HTTP route **never** accepts `operator-resolved`)
+- **Preconditions (mutually exclusive settlement paths):**
+  1. **`confirmed-applied` (host `/v1/effect/reconcile` — mandatory on every successful publication and launch handoff):** Must include a typed, non-empty `appliedProof` matching `effectKind` (see table above). For `launch`, transitions effect to `running` while **retaining** exclusivity until verified terminal process exit; for publications (`git.push`, `forge.write`, `tracker.write`, `pr.merge`), transitions to `confirmed-applied` and releases branch/item exclusivity.
+  2. **`definite-refusal` (host `/v1/effect/reconcile`):** For authoritative synchronous rejection after handoff on the same `invocationId` with retries disabled (`git --force-with-lease` rejection, HTTP `403`/`405`/`409`, OS spawn error before process start). Must include typed `refusalProof` (`refusalSource`, `httpStatus?`, `gitExitCode?`, `observedHeadSha?`, `rejectedAtMs`). Releases exclusivity cleanly. Ambiguous timeouts or dropped connections are refused with `409 reconciliation-proof-invalid`.
+  3. **`confirmed-absent` (host `/v1/effect/reconcile`):** Permitted **only** with:
+     - **(a) Pre-handoff durable local-burn attestation:** `localBurnAttestation` signed with host Ed25519 key (`jig-burn-v1` canonical bytes) proving `invocationId` transitioned atomically from `consume-pending` to `burned-unused` under the single-writer local journal before any handoff started, **plus** absence confirmation (`checkedAtMs` within ±30s skew of hub-observed `admittedAtMs` or Hub-verified source read), **or**
+     - **(b) For `launch`:** Verified OS/runtime fence (`runtimeFenceClosed: true`, zero surviving processes) plus terminal process confirmation, **or**
+     - **(c) For external writes:** A destination/transport guarantee (`destinationFencedProof`, such as revoked/expired short-lived push/merge credential at the destination) proving a potentially submitted mutation cannot still land, plus Hub-verified source absence.
+     A point-in-time forge read alone or a self-asserted new `incarnation` after a post-handoff crash is **never** sufficient to clear an uncertain push or merge; callers must invoke `OP-EFF-09` (`effect.escalate`).
+  4. **`operator-resolved` (Server Admin CLI only — `admin.effect.resolve`):** Hub administrator inspects real machine/source state and commits `operatorId`, `decision` (`applied | absent`), `externalCheckSummary`, `reason` and `resolvedAtMs` to the recovery log and audit log.
+- **State transition / Durable decision point:** Under serialized work-partition writer lock: validate proof completely, append decided transition to recovery log, update effect state (`running | confirmed-applied | definite-refusal | confirmed-absent | operator-resolved`), release exclusivity only on terminal settlement (never while `launch` is `running`), bump `evaluationGeneration`, and return `effect.reconciled`
+- **Allowed effects:** Releases branch/item exclusivity safely so work can advance or be reassigned; a late result from an earlier superseded attempt can inform reconciliation but never settles a later attempt
+- **Transport / Route & Proof:** `POST /v1/effect/reconcile` on `host` (allowed during `quarantine-active`, Layer 1 `RFC 9421` + hub-signed reply) and Server Admin CLI for `operator-resolved`
+- **Limits, Timeouts & Retries:** Body max 64 KiB; 5s deadline; idempotent by `(reservationId, invocationId, idempotencyKey)` (lost reply to `confirmed-applied` is safely retried with same `idempotencyKey`)
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `not-found`, `stale-recovery-epoch`, `incarnation-fenced`, `reconciliation-proof-invalid`, `key-reused`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 ### `OP-EFF-05` — `merge.delegate` (`v: 1`)
 
-- **Disposition / Scope:** `replaced` (admission via `OP-EFF-01`/`OP-EFF-02`, retaining `ADR-0030` rules) · `cutover`
+- **Disposition / Scope:** `replaced` (admission via `OP-EFF-01`–`OP-EFF-04`, retaining `ADR-0030` rules) · `cutover`
 - **Owner:** `dispatcher` / `hub`
 - **Sender → Recipient / Audience:** Trusted Host Publisher → Hub (`effect.*` `pr.merge`) → Dedicated GitHub Merge App · `host` + `outbound`
 - **Hub instance / Subject:** `(forgeId, repoId, pullId, certifiedHeadSha)` under `ADR-0030`
-- **Permission:** Only the dispatcher may issue delegated merge (`ownerEligible` or explicitly merge-enabled host); dedicated repository-scoped GitHub App (`Contents: write`, `Pull requests: write`, `Checks: read`, zero ruleset bypass); no active `$JIG_HOME/merge.pause`
-- **Preconditions:** Fresh default-branch merge policy (`mode: "merge"`), every required check and AI reviewer green on `certifiedHeadSha`, zero unresolved threads, no hold/HITL/excluded labels or protected paths, and **every admission fact read within the preceding 60 seconds** (`now - evidenceCheckedAtMs <= 60000`)
+- **Permission:** Only the dispatcher may issue delegated merge; dedicated repository-scoped GitHub App (`Contents: write`, `Pull requests: write`, `Checks: read`, zero ruleset bypass); no active `$JIG_HOME/merge.pause`
+- **Preconditions:** Fresh default-branch merge policy (`mode: "merge"`), every required check and AI reviewer green on `certifiedHeadSha`, zero unresolved threads, no hold/HITL/excluded labels or protected paths, and every admission fact read within the preceding 60 seconds (`now - evidenceCheckedAtMs <= 60000`)
 - **State transition / Durable decision point:**
   1. Reserve (`OP-EFF-01`) and consume (`OP-EFF-02`) with `effectKind: "pr.merge"`, recording `possibly-sent` in hub recovery log and local merge journal.
   2. Issue GitHub merge mutation pinning `sha: certifiedHeadSha` under the dedicated Merge App (`ADR-0021` governed transport, automatic retries disabled).
-  3. Execute mandatory post-merge PR re-read to verify merge destination and `certifiedHeadSha`; on mismatch or missing answer, write `$JIG_HOME/merge.pause`, keep unfinished journal fence active, raise human need and call `OP-EFF-04` (`escalated`). Never auto-revert.
-- **Allowed effects:** Merges eligible certified head once; triggers normal post-merge follow-up (`OP-WORK-06`)
+  3. On authoritative synchronous rejection (`405`/`409`/`403` without merge), settle via `OP-EFF-04` (`definite-refusal`).
+  4. On merge reply, execute mandatory post-merge PR re-read to verify merge destination and `certifiedHeadSha`: if verified, settle via `OP-EFF-04` (`confirmed-applied` with `mergeCommitSha` and `mergedHeadSha`); on mismatch, missing answer or lost reply, write `$JIG_HOME/merge.pause`, keep unfinished journal fence active, raise human need and call **`OP-EFF-09` (`effect.escalate`)**. Never auto-revert.
+- **Allowed effects:** Merges eligible certified head once and releases exclusivity on verified settlement; triggers normal post-merge follow-up (`OP-WORK-06`)
 - **Transport / Route & Proof:** `effect.*` (`host`) + governed GitHub App HTTPS (`ADR-0021`)
 - **Limits, Timeouts & Retries:** 60s evidence race boundary; max 3 attempts total per `DelegatedMerge/Journal.lean`; zero inline retry on uncertain send
 - **Coded failure modes:** `effect-forbidden`, `stale-revision`, `exclusivity-held`, `authority-unverified`, `dependency-unavailable`, `deadline-passed`
@@ -116,9 +121,9 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 - **Permission:** Repository/tracker owner + hub server administrators on old and new instances
 - **Preconditions:** Ordered drained transfer protocol:
   1. Close admissions in old hub's work partition (persisted across restarts).
-  2. Drain active attempts and reconcile **every** `possibly-started` / `possibly-sent` effect (`OP-EFF-04`).
+  2. Drain active attempts and settle **every** `possibly-started`, `running`, `possibly-sent` and `escalated` effect (`OP-EFF-04`).
   3. Fence previous publishers at the forge and tracker (revoke/disable old automation credentials).
-  4. Advance protected append-only mode registry to `(newInstanceId, authorityGeneration + 1)` (or explicit `unmanaged` removal at `authorityGeneration + 1`).
+  4. Advance protected append-only mode registry (`OP-ID-11`) to `(newInstanceId, authorityGeneration + 1)` (or explicit `mode: "unmanaged"` at `authorityGeneration + 1`).
   5. New hub verifies all required bindings and generations (`OP-ID-11`) before enabling work.
 - **State transition / Durable decision point:** Registry compare-and-swap advancing `authorityGeneration` after verified drain and fence; any unreachable writer whose exclusion cannot be proved keeps work paused
 - **Allowed effects:** Transfers exclusive coordination authority cleanly (or restores local unmanaged publication) without split-brain writers
@@ -134,19 +139,48 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 - **Hub instance / Subject:** Authenticated `instanceId` · viewer or host `grantRevision`
 - **Permission:** Hub directory policy authority (triggered by admin grant edit, revocation `OP-ID-09`, or live permission re-verification)
 - **Preconditions:** Strict directional ordering (`hub-interfaces.md § Changing access across partitions`):
-  - **Narrowing / Revocation:** (1) append write-ahead authorization ledger, (2) block new admissions in directory and reject affected credentials/watches, (3) close held polls and recheck scope before releasing any reply, (4) disable old `grantRevision` and affected leases in every affected partition, (5) confirm revocation in directory, (6) emit `grant.changed` on host feed and `scopeInvalidation` + `reset: true` on viewer feed.
-  - **Enabling / Widening:** (1) approve fresh `grantRevision` in directory, (2) enable `grantRevision` in affected partitions. Reject out-of-order updates.
-- **State transition / Durable decision point:** Every work-partition claim, lease renewal and `effect.consume` compares its checked `grantRevision` against the partition's local enabled `grantRevision` in the same transaction; incomplete changes stay closed and resume from durable progress
-- **Allowed effects:** Guarantees a stale grant revision can never launch or publish after revocation even if access is later re-granted at a higher revision
+  - **Narrowing / Revocation:** (1) under directory lock, append write-ahead authorization ledger, (2) block new admissions in directory and reject affected credentials/tokens, (3) close held polls and recheck scope before releasing any reply, (4) disable old `grantRevision` and affected leases in every affected partition under each partition's writer lock, (5) confirm revocation in directory only after every affected partition closes, (6) emit `grant.changed` on host feed and `scopeInvalidation` + `reset: true` on viewer feed.
+  - **Exact race semantics with `OP-EFF-02`:** Directory closure gates all new requests; the work partition's single-writer commit orders `effect.consume` against local `grantRevision` disable. If disable wins, `effect.consume` fails closed with `403 grant-stale`; if `effect.consume` committed before local disable, that single already-admitted operation and its exclusivity lock are preserved until settled via `OP-EFF-04` (while every subsequent admission is blocked).
+  - **Enabling / Widening:** Approve fresh `grantRevision` in directory first, then enable in affected partitions. Reject out-of-order updates; incomplete changes stay closed and resume from durable progress.
+- **State transition / Durable decision point:** Every work-partition claim, lease renewal and `effect.consume` compares its checked `grantRevision` against the partition's local enabled `grantRevision` in the same serialized transaction
+- **Allowed effects:** Prevents any post-revocation admission under a stale revision even if access is later re-granted at a higher revision
 - **Transport / Route & Proof:** Internal partition transactions + write-ahead authorization ledger + `host.feed` / `viewer.changes`
 - **Limits, Timeouts & Retries:** Resumable from durable progress across restarts; fails closed (`recovery-paused`) on ledger gap
 - **Coded failure modes:** `grant-stale`, `outside-scope`, `credential-revoked`, `recovery-paused`
 
+### `OP-EFF-08` — `effect.abandon` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`
+- **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · unconsumed `reservationId`
+- **Permission:** Active incarnation of enrolled `dispatcher` owning the reservation (including abandoning unconsumed reservations from its own prior fenced incarnation) + Layer 1 `RFC 9421` + current `recoveryEpoch`
+- **Preconditions:** Host decided not to consume `reservationId` (for example, local pre-handoff check failed, worker cancelled, or timed-out `effect.consume` read back `state: "reserved"` and wants to fence any delayed in-flight consume)
+- **State transition / Durable decision point:** Under serialized work-partition writer lock: conditionally transition `reservationId` from `reserved` → `abandoned` (appended to recovery log), releasing its provisional lock and guaranteeing that any later delayed `effect.consume` fails closed (`409 lease-lost` / `409 already-consumed`). If `effect.consume` already won before `effect.abandon` arrived, `effect.abandon` fails with `409 already-consumed` and leaves the consumed effect intact for `OP-EFF-04`.
+- **Allowed effects:** Safely closes an unused reservation and fences delayed consumes; returns `effect.abandoned`
+- **Transport / Route & Proof:** `POST /v1/effect/abandon` on `host` (allowed during `quarantine-active`) · Layer 1 `RFC 9421`; hub-signed reply (`effect.abandoned`)
+- **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; idempotent (abandoning an already-abandoned reservation returns `200` `already-abandoned`)
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `not-found`, `already-consumed`, `stale-recovery-epoch`, `incarnation-fenced`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+### `OP-EFF-09` — `effect.escalate` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `cutover`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`
+- **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · uncertain or mismatched `(reservationId, invocationId)`
+- **Permission:** Active incarnation of enrolled `dispatcher` owning `(workId, attempt)` + Layer 1 `RFC 9421` + current `recoveryEpoch`
+- **Preconditions:** Effect is in `possibly-started`, `running`, or `possibly-sent` and cannot be safely cleared automatically (post-handoff crash on external write, inconclusive forge/tracker check, or `ADR-0030` post-merge re-read mismatch); supplies `idempotencyKey`, `reservationId`, `invocationId`, `escalationCause` (`post-handoff-crash | source-ambiguous | merge-mismatch | journal-corrupt | absence-unprovable`), bounded `summary` and `observedAtMs`
+- **State transition / Durable decision point:** Under serialized work-partition writer lock: append escalation to recovery log, transition effect to `escalated` while **keeping `exclusivityHeld: true` indefinitely past lease expiry**, create an Inbox human decision/need item, and return `effect.escalated`
+- **Allowed effects:** Surfaces uncertainty cleanly to a person without releasing branch/item exclusivity; cleared only by Server Admin CLI `operator-resolved` (`OP-EFF-04`)
+- **Transport / Route & Proof:** `POST /v1/effect/escalate` on `host` (allowed during `quarantine-active`) · Layer 1 `RFC 9421`; hub-signed reply (`effect.escalated`)
+- **Limits, Timeouts & Retries:** Body max 32 KiB; 5s deadline; idempotent by `(reservationId, invocationId, idempotencyKey)`
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `not-found`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `recovery-paused`, `hub-busy`, `internal-defect`
+
 ## Boundary 7: Extensions
 
 Cutover preserves existing Slack notifications and the `ADR-0022` Socket Mode
-chat bridge (`OP-EXT-01`, `OP-EXT-02`). All other extensions (`OP-EXT-03`–`OP-EXT-14`)
-are explicitly deferred past cutover (`D6`).
+chat bridge (`OP-EXT-01`, `OP-EXT-02`). All other extensions (`OP-EXT-03`–`OP-EXT-15`)
+are explicitly deferred past cutover.
 
 ### `OP-EXT-01` — `chat.slack.notify` (`v: 1`)
 
@@ -181,13 +215,13 @@ are explicitly deferred past cutover (`D6`).
 - **Disposition / Scope:** `new` · `later`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Hub → Administrator-approved External HTTPS Receiver · `outbound`
-- **Hub instance / Subject:** Registered `subscriptionId` + deterministic source transition `deliveryId` (e.g., `(forgeId, repoId, pullId, mergeCommitSha)`)
+- **Hub instance / Subject:** Registered `subscriptionId` + deterministic source transition `deliveryId`
 - **Permission:** Admin-approved service identity, fixed HTTPS URL, repo scope, event filter, permitted fields, cost budget and egress policy
 - **Preconditions:** Policy rechecked before every send; DNS resolved immediately before connect and bound to connection; rejects loopback, link-local, metadata, unauthorized private addresses and all HTTP redirects; carry `origin`/`cause` chain to suppress loops
 - **State transition / Durable decision point:** Pending delivery committed atomically with triggering source change; first send time, `deliveryId` and receipt persisted outside restore set through replay horizon; receiver must deduplicate by `deliveryId` before starting work
 - **Allowed effects:** Notifies external service even when dispatchers are offline; grants no access to isolated Jig procedures (`ADR-0032`) or personal credentials
 - **Transport / Route & Proof:** Governed HTTPS (`ADR-0021`) signed with hub integration key over `(destination, timestamp, deliveryId, sha256(body))`
-- **Limits, Timeouts & Retries:** Body max 256 KiB; 10s deadline; retries only within receiver's deduplication window under same `deliveryId`; missing send history or expired dedup window surfaces uncertain delivery for reconciliation
+- **Limits, Timeouts & Retries:** Body max 256 KiB; 10s deadline; retries only within receiver's deduplication window under same `deliveryId`
 - **Coded failure modes:** `outside-scope`, `rate-limited`, `dependency-unavailable`, `deadline-passed`, `recovery-paused`
 
 ### `OP-EXT-04` — `outbound.webhook.callback` (`v: 1`)
@@ -211,7 +245,7 @@ are explicitly deferred past cutover (`D6`).
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub (`slot-pools-v1`) · `host`
 - **Hub instance / Subject:** `pool:<name>` partition · new 128-bit `slotLeaseId`
 - **Permission:** Admin-approved pool membership bound to current enrollment and `incarnation` + Layer 1 `RFC 9421` + current `recoveryEpoch` + repo `grantRevision`
-- **Preconditions:** Command sequence `poolCommandSeq` strictly next; capacity checks `T[h] <= S[h]`, total `<= C`, dispatch `<= C - R`. Under managed mode (`ADR-0016` v1.11), **offline starts (`F[h]`/`G[h]`) are superseded and prohibited**; pool capacity grants no work authority.
+- **Preconditions:** Command sequence `poolCommandSeq` strictly next; capacity checks `T[h] <= S[h]`, total `<= C`, dispatch `<= C - R`. Under managed mode (`ADR-0016` v1.11), **offline and quarantine starts (`F[h]`/`G[h]`) are superseded and prohibited**; pool capacity grants no work authority.
 - **State transition / Durable decision point:** Single-partition conditional write reserving one slot (5-minute lease)
 - **Allowed effects:** Reserves capacity before workspace open; cannot authorize process spawn until `OP-EXT-06` and `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/slot/acquire` on `host` · Layer 1 `RFC 9421`; hub-signed reply
@@ -240,8 +274,8 @@ are explicitly deferred past cutover (`D6`).
 - **Hub instance / Subject:** `pool:<name>` partition · up to 500 `slotLeaseId`s
 - **Permission:** Enrolled pool member + Layer 1 `RFC 9421` + current `recoveryEpoch`
 - **Preconditions:** Ordered per-pool `poolCommandSeq` for mutations (`sync` read-only form takes no sequence)
-- **State transition / Durable decision point:** Batch renews live holds, ends proven-exited holds, or replaces full host slot inventory on reconnect/restore recovery
-- **Allowed effects:** Maintains accurate shared-pool occupancy without dropping uncertain starts
+- **State transition / Durable decision point:** Batch renews live holds, ends proven-exited holds, or replaces full host slot inventory on reconnect/restore recovery (preserving pre-existing uncertain starts)
+- **Allowed effects:** Maintains accurate shared-pool occupancy without dropping uncertain starts or admitting offline/quarantine starts
 - **Transport / Route & Proof:** `POST /v1/slot/renew`, `POST /v1/slot/end`, `POST /v1/slot/sync` on `host` · Layer 1 `RFC 9421`; hub-signed reply
 - **Limits, Timeouts & Retries:** Max 500 IDs/call, 1 MiB body; 2s deadline
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `outside-scope`, `stale-recovery-epoch`, `quarantine-active`, `hub-busy`
@@ -269,7 +303,7 @@ are explicitly deferred past cutover (`D6`).
 - **Permission:** Valid `__Host-jig_flow` cookie + matching `state`, `PKCE` verifier (and OIDC `nonce`)
 - **Preconditions:** Viewer not fenced in `hub_viewer_revocations`
 - **State transition / Durable decision point:** Atomically deletes flow row before calling `completeFlow`; exchanges code via `OutboundPort.idpRequest` (`ADR-0021`), discards upstream user access token immediately, verifies immutable viewer key (`github:<id>` or `oidc:<sha256(iss\0sub)>`) and live repo permissions, revokes any prior session cookie (anti-fixation), mints fresh 256-bit `__Host-jig_session` cookie
-- **Allowed effects:** Establishes authenticated browser session with dynamic `grantRevision` and `grantExpiresAtMs`
+- **Allowed effects:** Establishes authenticated browser session with dynamic `grantRevision`, `scopeDigest` and `grantExpiresAtMs`
 - **Transport / Route & Proof:** `GET /auth/callback` on `auth` listener
 - **Limits, Timeouts & Retries:** Single-use callback (replays fail closed); 10s deadline including IdP exchange
 - **Coded failure modes:** `unauthorized`, `outside-scope`, `dependency-unavailable`, `rate-limited`, `recovery-paused`, `internal-defect`
@@ -308,7 +342,7 @@ are explicitly deferred past cutover (`D6`).
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Viewer, CLI or Enrolled Host → Hub · `feed`, `auth` or `host`
 - **Hub instance / Subject:** Context-only message addressed to an issue, pull request or attempt
-- **Permission:** Caller holds write-context permission within authorized scope
+- **Permission:** Caller holds write-context permission within authorized scope (with CSRF for browser callers)
 - **Preconditions:** Bounded plain text (max 8 KiB); `idempotencyKey`
 - **State transition / Durable decision point:** Stores context message scoped to authorized recipients; **never** triggers retry, authorizes a write, answers a parked decision or alters eligibility (`ADR-0014` v1.3)
 - **Allowed effects:** Advisory context visible only to authorized recipients
@@ -335,11 +369,48 @@ are explicitly deferred past cutover (`D6`).
 - **Disposition / Scope:** `new` · `later`
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Viewer or CLI → Hub · `feed` or `auth`
-- **Hub instance / Subject:** Authorized analytics comparison window or paged JSONL export
+- **Hub instance / Subject:** Authorized analytics comparison window or paged JSON Lines export
 - **Permission:** Active viewer grant applied **before** joins, totals, filter choices, charts and export; excludes credentials, local paths, prompts, diffs and comment bodies
 - **Preconditions:** Export pins an immutable `revisionSetId`, fixed `observationCutoffAtMs` and `grantRevision`
 - **State transition / Durable decision point:** Serves pages against the pinned revision set and rechecks `grantRevision` on every page; cancels immediately (`403 grant-stale` or `409 stale-revision`) if the grant narrows/revokes or any contributing row is pruned/corrected mid-export
-- **Allowed effects:** Returns versioned comparison tables or paged JSONL download with definitions, units, window, coverage and source revisions
+- **Allowed effects:** Returns versioned comparison tables or paged JSON Lines download with definitions, units, window, coverage and source revisions
 - **Transport / Route & Proof:** `POST /feed/analytics/query` and `POST /feed/analytics/export` on `feed`/`auth`
 - **Limits, Timeouts & Retries:** Bounded page size (max 1000 rows/page, 2 MiB); 10s deadline; dedicated non-critical lane behind live renewals and webhooks
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `grant-stale`, `stale-revision`, `rate-limited`, `hub-busy`, `internal-defect`
+
+### `OP-EXT-15` — `teams.hierarchy` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Hub Administrator / External Directory Sync / Manager Viewer → Hub · `local`, `feed`, `auth`
+- **Hub instance / Subject:** Hierarchical team graph (teams containing child teams) and read-only `"scoped"` manager visibility
+- **Permission:** Admin or verified directory sync mutates team graph; managers receive read-only `"scoped"` visibility without `work.operate` unless granted separately
+- **Design contract (post-cutover extension built on the three cutover hooks in [README.md](README.md#cutover-hooks-for-future-hierarchical-teams)):**
+  - **Acyclic hierarchy (directed acyclic graph and tree separation):** Teams may contain child teams
+    (organizations → departments → squads). Every parent-link update runs
+    cycle detection under the directory partition lock and rejects cycles fail
+    closed (`409 invalid-request`). Reporting trees (single-parent org chart)
+    stay structurally distinct from cross-cutting working groups when both are
+    modeled.
+  - **Read-only manager visibility intersecting repository access:** A manager's
+    effective `"scoped"` view is strictly `teamSubtree(viewer) ∩ readRepositories(viewer)`—
+    exposing team member work statuses, activity timelines and aggregated
+    metrics without exposing raw personal workstation `machine` paths, local
+    handles, or execution/takeover rights (preserving `ADR-0028` and the
+    `work.read` vs `work.operate` capability split).
+  - **Live membership vs point-in-time historical attribution:** Live dashboards
+    filter by current team subtree membership and trigger coarse `reset: true`
+    via `scopeDigest` + opaque monotonic `grantRevision` when membership or
+    ancestor edges change; historical analytics join the day-one
+    `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`)
+    against effective-dated team membership intervals so reorganizations never
+    rewrite past periods.
+  - **External directory sync:** Supports future read-only sync from GitHub
+    Teams, OIDC group hierarchies or System for Cross-domain Identity Management
+    (`SCIM`) through governed outbound adapters (`ADR-0021`), failing closed on
+    incomplete syncs without widening grants.
+- **State transition / Durable decision point:** Directory partition commits versioned team edges and membership intervals to write-ahead authorization ledger, advancing `grantRevision` and recomputing affected `scopeDigest`s
+- **Allowed effects:** Extends scoped read visibility and analytics slicing without changing cutover wire envelopes or widening execution authority
+- **Transport / Route & Proof:** Deferred post-cutover admin/sync routes and `feed`/`auth` filter extensions
+- **Limits, Timeouts & Retries:** Bounded tree depth (max 16) and fan-out; cycle-checked atomically
+- **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `grant-stale`, `recovery-paused`

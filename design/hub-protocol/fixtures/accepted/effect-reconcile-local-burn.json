@@ -1,23 +1,21 @@
 {
   "kind": "effect.reconcile",
   "v": 1,
-  "id": "msg-rec-1",
+  "id": "erc-3",
   "payload": {
-    "idempotencyKey": "reconcile-inv-L1-burn",
-    "reservationId": "11112222333344445555666677778888",
-    "invocationId": "0123456789abcdef0123456789abcdef",
+    "idempotencyKey": "rec:res1:burn",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
     "resolution": "confirmed-absent",
-    "senderProof": {
+    "absenceEvidence": {
       "kind": "local-burn-attestation",
-      "incarnation": "boot6",
-      "invocationId": "0123456789abcdef0123456789abcdef",
-      "burnedAtMs": 1797415305000,
-      "signature": "ed25519_sig_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-    },
-    "absenceProof": {
-      "kind": "runtime-absent",
-      "checkedAtMs": 1797415306000,
-      "observedProcesses": 0
+      "instanceId": "hub-prod-eu1",
+      "hostId": "11111111111111111111111111111111",
+      "incarnation": "inc-20261216-01",
+      "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+      "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+      "burnedAtMs": 1765900057000,
+      "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fMDE"
     }
   }
 }

@@ -1,13 +1,13 @@
 {
   "kind": "work.claim",
   "v": 1,
-  "id": "m6",
+  "id": "wc-1",
   "payload": {
-    "idempotencyKey": "claim-w7-o4",
+    "idempotencyKey": "claim:w7:offer1",
+    "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
     "workId": "w7",
-    "offerId": "11112222333344445555666677778888",
-    "evaluationGeneration": 76,
-    "expectedEvidenceRevision": 42,
-    "grantRevision": 9
+    "expectedEvidenceRevision": 81,
+    "evaluationGeneration": 12,
+    "grantRevision": 5
   }
 }

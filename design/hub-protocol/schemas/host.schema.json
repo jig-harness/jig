@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://jig-harness.dev/design/hub-protocol/schemas/host.schema.json",
-  "title": "Hosted Hub Protocol Boundary 4: Hub and Dispatcher",
+  "title": "Hosted Hub Protocol Boundary 4: Host Feed, Resync, Claims, Leases, Results and Owner Duties",
   "$defs": {
     "prChangedEvent": {
       "type": "object",
@@ -15,34 +15,63 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "forgeId",
-            "repoId",
-            "pullId",
+            "streamSeq",
+            "repo",
+            "prNumber",
+            "workId",
             "evidenceRevision",
-            "fields"
+            "headSha",
+            "baseSha",
+            "mergeableState"
           ],
           "properties": {
-            "forgeId": { "$ref": "common.schema.json#/$defs/idToken" },
-            "repoId": { "$ref": "common.schema.json#/$defs/idToken" },
-            "pullId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "prNumber": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99999999
+            },
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
             "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "fields": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 16,
-              "items": {
-                "enum": [
-                  "head",
-                  "base",
-                  "mergeability",
-                  "checks",
-                  "reviews",
-                  "threads",
-                  "labels",
-                  "state"
-                ]
-              }
+            "headSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "baseSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "mergeableState": {
+              "type": "string",
+              "enum": ["clean", "dirty", "blocked", "behind", "unknown"]
             }
+          }
+        }
+      }
+    },
+    "trackerChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "tracker.changed" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "streamSeq",
+            "sourceInstanceId",
+            "itemId",
+            "workId",
+            "evidenceRevision",
+            "state"
+          ],
+          "properties": {
+            "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "state": { "type": "string", "minLength": 1, "maxLength": 64 }
           }
         }
       }
@@ -59,39 +88,220 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "streamSeq",
             "offerId",
             "workId",
-            "workKind",
-            "evaluationGeneration",
+            "repo",
+            "actionKind",
             "evidenceRevision",
+            "evaluationGeneration",
             "grantRevision",
-            "offerExpiresAtMs",
-            "priorityRank"
+            "offerExpiresAtMs"
           ],
           "properties": {
+            "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
             "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
             "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "workKind": {
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "actionKind": {
+              "type": "string",
               "enum": [
                 "pickup",
-                "conflict",
-                "review",
-                "ci-repair",
-                "followup",
-                "owner-duty"
+                "conflict.resolve",
+                "review.respond",
+                "ci.repair",
+                "followup.execute"
               ]
             },
+            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
             "evaluationGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
-            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
             "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "offerExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
-            "priorityRank": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 1000000
+            "offerExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "dutyOfferedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "duty.offered" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "streamSeq",
+            "offerId",
+            "workId",
+            "repo",
+            "dutyKind",
+            "ownerGeneration",
+            "evidenceRevision",
+            "evaluationGeneration",
+            "grantRevision",
+            "offerExpiresAtMs"
+          ],
+          "properties": {
+            "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "dutyKind": {
+              "type": "string",
+              "enum": [
+                "notice",
+                "labels",
+                "board",
+                "steward",
+                "reflection",
+                "epic-accept",
+                "followup-settle",
+                "red-base-check",
+                "release-tag"
+              ]
+            },
+            "ownerGeneration": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "evaluationGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "offerExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "workStoppedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "work.stopped" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "streamSeq",
+            "scope",
+            "targetId",
+            "requestRevision",
+            "reason",
+            "cancelActiveAttempt",
+            "stoppedAtMs"
+          ],
+          "properties": {
+            "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "scope": { "type": "string", "enum": ["work", "repo", "hub"] },
+            "targetId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "requestRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "cancelActiveAttempt": { "type": "boolean" },
+            "stoppedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "grantChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "grant.changed" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "streamSeq",
+            "grantRevision",
+            "grantExpiresAtMs",
+            "changeKind"
+          ],
+          "properties": {
+            "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "changeKind": {
+              "type": "string",
+              "enum": ["expanded", "narrowed", "revoked", "owner-changed"]
+            },
+            "removedRepositories": {
+              "type": "array",
+              "maxItems": 500,
+              "items": { "$ref": "common.schema.json#/$defs/repoSlug" }
             }
+          }
+        }
+      }
+    },
+    "repoDefaultBranchMovedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "repo.default-branch-moved" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "streamSeq",
+            "repo",
+            "defaultBranch",
+            "previousSha",
+            "newSha",
+            "observedAtMs"
+          ],
+          "properties": {
+            "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "defaultBranch": { "$ref": "common.schema.json#/$defs/branchName" },
+            "previousSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "newSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "observedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "hostFeedEvent": {
+      "oneOf": [
+        { "$ref": "#/$defs/prChangedEvent" },
+        { "$ref": "#/$defs/trackerChangedEvent" },
+        { "$ref": "#/$defs/workOfferedEvent" },
+        { "$ref": "#/$defs/dutyOfferedEvent" },
+        { "$ref": "#/$defs/workStoppedEvent" },
+        { "$ref": "#/$defs/grantChangedEvent" },
+        { "$ref": "#/$defs/repoDefaultBranchMovedEvent" }
+      ]
+    },
+    "hostFeedRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "host.feed" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cursor", "waitMs"],
+          "properties": {
+            "cursor": {
+              "$ref": "common.schema.json#/$defs/nullableCursorToken"
+            },
+            "ackedStreamSeq": { "$ref": "common.schema.json#/$defs/nonNegSeq" },
+            "waitMs": { "type": "integer", "minimum": 0, "maximum": 30000 },
+            "maxEvents": { "type": "integer", "minimum": 1, "maximum": 200 }
           }
         }
       }
@@ -109,31 +319,98 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "fromCursor",
             "cursor",
-            "streamSeq",
             "grantRevision",
+            "grantExpiresAtMs",
+            "serverTimeMs",
             "events"
           ],
           "properties": {
-            "fromCursor": {
-              "oneOf": [
-                { "$ref": "common.schema.json#/$defs/cursorToken" },
-                { "type": "null" }
-              ]
+            "cursor": {
+              "$ref": "common.schema.json#/$defs/nullableCursorToken"
             },
-            "cursor": { "$ref": "common.schema.json#/$defs/cursorToken" },
-            "streamSeq": { "$ref": "common.schema.json#/$defs/nonNegSeq" },
             "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "reset": { "type": "boolean" },
+            "resetReason": {
+              "type": "string",
+              "enum": ["cursor-expired", "grant-narrowed", "restore-resync"]
+            },
             "events": {
+              "type": "array",
+              "maxItems": 200,
+              "items": { "$ref": "#/$defs/hostFeedEvent" }
+            }
+          }
+        }
+      }
+    },
+    "hostResyncRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "host.resync" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "pageToken": { "$ref": "common.schema.json#/$defs/cursorToken" },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+          }
+        }
+      }
+    },
+    "hostResyncReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "host.resync" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "grantRevision",
+            "grantExpiresAtMs",
+            "serverTimeMs",
+            "complete",
+            "nextPageToken",
+            "completionCursor",
+            "activeOffers",
+            "stoppedTargets"
+          ],
+          "properties": {
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "grantExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "complete": { "type": "boolean" },
+            "nextPageToken": {
+              "$ref": "common.schema.json#/$defs/nullableCursorToken"
+            },
+            "completionCursor": {
+              "$ref": "common.schema.json#/$defs/nullableCursorToken"
+            },
+            "activeOffers": {
               "type": "array",
               "maxItems": 200,
               "items": {
                 "oneOf": [
-                  { "$ref": "#/$defs/prChangedEvent" },
-                  { "$ref": "#/$defs/workOfferedEvent" }
+                  { "$ref": "#/$defs/workOfferedEvent" },
+                  { "$ref": "#/$defs/dutyOfferedEvent" }
                 ]
               }
+            },
+            "stoppedTargets": {
+              "type": "array",
+              "maxItems": 200,
+              "items": { "$ref": "common.schema.json#/$defs/subjectId" }
             }
           }
         }
@@ -150,12 +427,45 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["ackCursor", "ackStreamSeq"],
+          "required": ["streamSeq", "cursor"],
           "properties": {
-            "ackCursor": { "$ref": "common.schema.json#/$defs/cursorToken" },
-            "ackStreamSeq": { "$ref": "common.schema.json#/$defs/nonNegSeq" }
+            "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "cursor": { "$ref": "common.schema.json#/$defs/cursorToken" }
           }
         }
+      }
+    },
+    "hostAckReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "host.acked" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ackedStreamSeq", "serverTimeMs"],
+          "properties": {
+            "ackedStreamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "accountWallSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "state", "resetsAtMs"],
+      "properties": {
+        "provider": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "state": {
+          "type": "string",
+          "enum": ["ok", "approaching", "exhausted"]
+        },
+        "resetsAtMs": { "$ref": "common.schema.json#/$defs/nullableEpochMs" }
       }
     },
     "hostStatusRequest": {
@@ -169,25 +479,215 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["hostSampleSeq", "freeSlots", "running", "observedAtMs"],
+          "required": [
+            "hostSampleSeq",
+            "sampledAtMs",
+            "availableSlots",
+            "activeAttempts",
+            "degraded"
+          ],
           "properties": {
             "hostSampleSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "freeSlots": { "type": "integer", "minimum": 0, "maximum": 1000 },
-            "running": {
+            "sampledAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "availableSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "activeAttempts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            },
+            "degraded": { "type": "boolean" },
+            "accountWalls": {
               "type": "array",
-              "maxItems": 500,
+              "maxItems": 32,
+              "items": { "$ref": "#/$defs/accountWallSample" }
+            }
+          }
+        }
+      }
+    },
+    "hostStatusReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "host.status.recorded" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["acceptedSampleSeq", "serverTimeMs"],
+          "properties": {
+            "acceptedSampleSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "hostHeldStateRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "host.held-state" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "includePriorIncarnations": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "hostHeldStateReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "host.held-state" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "hostId",
+            "activeIncarnation",
+            "serverTimeMs",
+            "activeLeases",
+            "pendingReservations",
+            "uncertainEffects"
+          ],
+          "properties": {
+            "hostId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "activeIncarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "activeLeases": {
+              "type": "array",
+              "maxItems": 200,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["workId", "attempt", "stage"],
+                "required": [
+                  "leaseId",
+                  "workId",
+                  "attempt",
+                  "incarnation",
+                  "leaseExpiresAtMs"
+                ],
                 "properties": {
+                  "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
                   "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
                   "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-                  "stage": { "type": "string", "minLength": 1, "maxLength": 64 }
+                  "incarnation": {
+                    "$ref": "common.schema.json#/$defs/idToken"
+                  },
+                  "leaseExpiresAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  }
                 }
               }
             },
-            "observedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "pendingReservations": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "reservationId",
+                  "workId",
+                  "attempt",
+                  "effectKind",
+                  "incarnation",
+                  "expiresAtMs"
+                ],
+                "properties": {
+                  "reservationId": {
+                    "$ref": "common.schema.json#/$defs/hex128"
+                  },
+                  "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                  "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
+                  "effectKind": {
+                    "type": "string",
+                    "enum": [
+                      "launch",
+                      "git.push",
+                      "forge.write",
+                      "tracker.write",
+                      "pr.merge"
+                    ]
+                  },
+                  "incarnation": {
+                    "$ref": "common.schema.json#/$defs/idToken"
+                  },
+                  "expiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+                }
+              }
+            },
+            "uncertainEffects": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "reservationId",
+                  "invocationId",
+                  "workId",
+                  "attempt",
+                  "effectKind",
+                  "incarnation",
+                  "state",
+                  "admittedAtMs"
+                ],
+                "properties": {
+                  "reservationId": {
+                    "$ref": "common.schema.json#/$defs/hex128"
+                  },
+                  "invocationId": {
+                    "$ref": "common.schema.json#/$defs/hex128"
+                  },
+                  "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                  "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
+                  "effectKind": {
+                    "type": "string",
+                    "enum": [
+                      "launch",
+                      "git.push",
+                      "forge.write",
+                      "tracker.write",
+                      "pr.merge"
+                    ]
+                  },
+                  "incarnation": {
+                    "$ref": "common.schema.json#/$defs/idToken"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "possibly-started",
+                      "running",
+                      "possibly-sent",
+                      "escalated"
+                    ]
+                  },
+                  "admittedAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -205,20 +705,20 @@
           "additionalProperties": false,
           "required": [
             "idempotencyKey",
-            "workId",
             "offerId",
-            "evaluationGeneration",
+            "workId",
             "expectedEvidenceRevision",
+            "evaluationGeneration",
             "grantRevision"
           ],
           "properties": {
             "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
             "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "evaluationGeneration": {
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "expectedEvidenceRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
-            "expectedEvidenceRevision": {
+            "evaluationGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
             "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" }
@@ -239,30 +739,86 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "workId",
-            "attempt",
-            "evidenceRevision",
-            "snapshotId",
+            "instanceId",
             "hostId",
             "incarnation",
-            "grantRevision",
             "authorityGeneration",
+            "workId",
+            "attempt",
             "leaseId",
-            "expiresAtMs"
+            "leaseExpiresAtMs",
+            "evidenceRevision",
+            "evaluationGeneration",
+            "grantRevision",
+            "serverTimeMs"
           ],
           "properties": {
-            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "snapshotId": { "$ref": "common.schema.json#/$defs/idToken" },
+            "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
             "hostId": { "$ref": "common.schema.json#/$defs/hex128" },
             "incarnation": { "$ref": "common.schema.json#/$defs/idToken" },
-            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
             "authorityGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
             "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "expiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "leaseExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "evaluationGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "replayed": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "workDeclineRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "work.decline" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["idempotencyKey", "offerId", "workId", "reason"],
+          "properties": {
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "no-capacity",
+                "account-wall",
+                "workspace-unavailable",
+                "draining"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "workDeclineReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "work.declined" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["offerId", "recordedAtMs"],
+          "properties": {
+            "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "recordedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
           }
         }
       }
@@ -278,19 +834,133 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["grantRevision", "workLeases"],
+          "required": ["leases"],
           "properties": {
-            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "workLeases": {
+            "leases": {
               "type": "array",
+              "minItems": 1,
               "maxItems": 200,
-              "items": { "$ref": "common.schema.json#/$defs/hex128" }
-            },
-            "ownerLeases": {
-              "type": "array",
-              "maxItems": 200,
-              "items": { "$ref": "common.schema.json#/$defs/hex128" }
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["leaseId", "workId", "attempt"],
+                "properties": {
+                  "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+                  "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                  "attempt": { "$ref": "common.schema.json#/$defs/posSeq" }
+                }
+              }
             }
+          }
+        }
+      }
+    },
+    "leaseRenewReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "lease.renewed" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["serverTimeMs", "results"],
+          "properties": {
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "results": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["leaseId", "status"],
+                "properties": {
+                  "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "renewed",
+                      "lease-lost",
+                      "lease-expired",
+                      "work-stopped",
+                      "incarnation-fenced",
+                      "attempt-closed",
+                      "quarantine-active"
+                    ]
+                  },
+                  "leaseExpiresAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  },
+                  "stopReason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "leaseReleaseRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "lease.release" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "idempotencyKey",
+            "leaseId",
+            "workId",
+            "attempt",
+            "reason"
+          ],
+          "properties": {
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "completed",
+                "superseded",
+                "stopped",
+                "host-shutdown",
+                "refused-before-launch"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "leaseReleaseReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "lease.released" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["leaseId", "releasedAtMs", "exclusivityStillHeld"],
+          "properties": {
+            "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "releasedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "exclusivityStillHeld": { "type": "boolean" }
           }
         }
       }
@@ -311,32 +981,308 @@
             "workId",
             "attempt",
             "leaseId",
-            "evidenceRevision",
+            "resultKind",
             "outcome",
-            "exitCode",
-            "patchDigest",
-            "startedAtMs",
-            "endedAtMs"
+            "evidenceRevision",
+            "completedAtMs",
+            "executionMeta",
+            "usage"
           ],
           "properties": {
             "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
             "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
             "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
             "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "outcome": {
-              "enum": ["proposed", "completed", "refused", "failed", "aborted"]
+            "resultKind": {
+              "type": "string",
+              "enum": ["proposal", "terminal"]
             },
-            "exitCode": { "type": "integer", "minimum": 0, "maximum": 255 },
-            "patchDigest": {
-              "oneOf": [
-                { "$ref": "common.schema.json#/$defs/sha256Digest" },
-                { "type": "null" }
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "completed",
+                "superseded",
+                "failed",
+                "stopped",
+                "refused",
+                "escalated"
               ]
             },
-            "refusalCode": { "$ref": "common.schema.json#/$defs/errorCode" },
-            "startedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
-            "endedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "patchDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
+            "artifactDigests": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["artifactId", "kind", "digest", "sizeBytes"],
+                "properties": {
+                  "artifactId": { "$ref": "common.schema.json#/$defs/idToken" },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "patch",
+                      "evidence",
+                      "log-summary",
+                      "steward-record"
+                    ]
+                  },
+                  "digest": {
+                    "$ref": "common.schema.json#/$defs/sha256Digest"
+                  },
+                  "sizeBytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 67108864
+                  }
+                }
+              }
+            },
+            "executionMeta": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["procedure", "model", "exitCode", "durationMs"],
+              "properties": {
+                "procedure": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "effort": {
+                  "type": "string",
+                  "enum": ["low", "medium", "high", "max"]
+                },
+                "exitCode": { "type": "integer", "minimum": 0, "maximum": 255 },
+                "durationMs": { "$ref": "common.schema.json#/$defs/durationMs" }
+              }
+            },
+            "usage": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["inputTokens", "outputTokens"],
+              "properties": {
+                "inputTokens": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "outputTokens": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "cachedInputTokens": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "estimatedCostMicroUsd": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                }
+              }
+            },
+            "actorAttribution": {
+              "$ref": "common.schema.json#/$defs/actorAttribution"
+            },
+            "summary": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "completedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "workResultReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "work.result.recorded" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workId",
+            "attempt",
+            "resultKind",
+            "attemptClosed",
+            "recordedAtMs"
+          ],
+          "properties": {
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "resultKind": {
+              "type": "string",
+              "enum": ["proposal", "terminal"]
+            },
+            "attemptClosed": { "type": "boolean" },
+            "recordedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "worldReadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "world.read" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workId", "include"],
+          "properties": {
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "include": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "pr",
+                  "tracker",
+                  "ci",
+                  "threads",
+                  "policy",
+                  "waivers",
+                  "receipts"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "worldReadReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "world.snapshot" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workId",
+            "repo",
+            "evidenceRevision",
+            "snapshotDigest",
+            "serverTimeMs"
+          ],
+          "properties": {
+            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "evidenceRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "headSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "baseSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+            "snapshotDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "ownerLeaseAcquireRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "owner.lease.acquire" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["idempotencyKey", "repo", "grantRevision"],
+          "properties": {
+            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" }
+          }
+        }
+      }
+    },
+    "ownerLeaseAcquireReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "owner.lease.granted" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repo",
+            "ownerLeaseId",
+            "ownerGeneration",
+            "leaseExpiresAtMs",
+            "serverTimeMs"
+          ],
+          "properties": {
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "ownerLeaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "ownerGeneration": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "leaseExpiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+          }
+        }
+      }
+    },
+    "gcCandidatesRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "gc.candidates" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repo", "maxItems"],
+          "properties": {
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "maxItems": { "type": "integer", "minimum": 1, "maximum": 200 }
+          }
+        }
+      }
+    },
+    "gcCandidatesReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": { "const": "gc.candidates" },
+        "v": { "const": 1 },
+        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repo", "serverTimeMs", "candidates"],
+          "properties": {
+            "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "candidates": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["workId", "branch", "safeToPruneAfterAtMs"],
+                "properties": {
+                  "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                  "branch": { "$ref": "common.schema.json#/$defs/branchName" },
+                  "safeToPruneAfterAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  }
+                }
+              }
+            }
           }
         }
       }

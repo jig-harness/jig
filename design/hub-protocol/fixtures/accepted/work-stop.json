@@ -1,12 +1,11 @@
 {
   "kind": "work.stop",
   "v": 1,
-  "id": "req-stop-1",
+  "id": "ws-1",
   "payload": {
-    "workId": "w7",
-    "expectedEvidenceRevision": 42,
-    "idempotencyKey": "stop-w7-r42",
-    "scope": "drive",
-    "reason": "wait for schema decision before retrying"
+    "scope": "repo",
+    "targetId": "acme/app",
+    "idempotencyKey": "stop:acme/app:1",
+    "reason": "freeze during incident"
   }
 }

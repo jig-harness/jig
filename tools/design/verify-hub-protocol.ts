@@ -7,22 +7,26 @@
  *    declares `additionalProperties: false` on every closed object, and uses
  *    strict lowerCamelCase property names.
  * 2. Every accepted and rejected fixture under `design/hub-protocol/fixtures/`
- *    is listed in `manifest.json` and matches its expected verdict and failure
- *    keywords against its target schema definition.
- * 3. Every `OP-*` operation ID in `catalog.md` has a detailed specification
- *    heading in the catalog sub-chapters and an exact 1-to-1 entry in
- *    `verification-matrix.md`.
+ *    is listed in `manifest.json` and matches its expected verdict; rejected
+ *    fixtures must also match their expected failure keyword and instancePath.
+ * 3. Every JSON code block in `traces.md` carries a `<!-- schema: ... -->` tag
+ *    and validates against its referenced schema definition.
+ * 4. Every `OP-*` operation ID in `catalog.md` has a detailed heading in the
+ *    catalog sub-chapters and an exact 1-to-1 entry in `verification-matrix.md`.
+ * 5. No shorthand decision-scar labels (`D1`–`D7`) remain in protocol docs.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import Ajv2020 from "ajv/dist/2020";
+import Ajv2020, { type ErrorObject } from "ajv/dist/2020";
 import { cli } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 
 export interface VerificationSummary {
   readonly schemaCount: number;
+  readonly definitionCount: number;
   readonly acceptedCount: number;
   readonly rejectedCount: number;
+  readonly traceBlockCount: number;
   readonly operationCount: number;
   readonly failures: readonly string[];
 }
@@ -33,12 +37,16 @@ interface FixtureEntry {
   readonly expect: "accept" | "reject";
   readonly description: string;
   readonly expectedKeywords?: readonly string[];
+  readonly expectedInstancePath?: string;
 }
 
 const LOWER_CAMEL = /^[a-z][A-Za-z0-9]*$/;
 const OP_ID_RE = /\bOP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2}\b/g;
 const DETAIL_HEADING_RE =
   /^### `(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`/gm;
+const SCAR_LABEL_RE = /\bD[1-7]\b/;
+const TRACE_JSON_BLOCK_RE =
+  /(?:<!--\s*schema:\s*([^\s]+)\s*-->\r?\n)?```json\r?\n([\s\S]*?)```/g;
 const SUB_CATALOGS = [
   "catalog-identity-and-sources.md",
   "catalog-host-and-worker.md",
@@ -109,24 +117,35 @@ function checkSchemaNode(
       checkSchemaNode(defNode, `${location}.$defs.${defName}`, failures);
     }
   }
-  if ("items" in node)
+  if ("items" in node) {
     checkSchemaNode(node.items, `${location}.items`, failures);
+  }
   checkCombinators(node, location, failures);
 }
 
-function parseKeywords(
-  raw: unknown,
+function parseRejectExpectations(
+  item: Record<string, unknown>,
   index: number,
   failures: string[],
-): readonly string[] | undefined | null {
-  if (raw === undefined) return undefined;
-  if (Array.isArray(raw) && raw.every((k) => typeof k === "string")) {
-    return raw;
+): { keywords: readonly string[]; instancePath: string } | undefined {
+  const { expectedKeywords, expectedInstancePath } = item;
+  const validKeywords =
+    Array.isArray(expectedKeywords) &&
+    expectedKeywords.length > 0 &&
+    expectedKeywords.every((k) => typeof k === "string");
+  if (!validKeywords) {
+    failures.push(
+      `fixtures/manifest.json[${index}]: rejected fixture must specify non-empty expectedKeywords`,
+    );
+    return undefined;
   }
-  failures.push(
-    `fixtures/manifest.json[${index}].expectedKeywords must be string[]`,
-  );
-  return null;
+  if (typeof expectedInstancePath !== "string") {
+    failures.push(
+      `fixtures/manifest.json[${index}]: rejected fixture must specify string expectedInstancePath`,
+    );
+    return undefined;
+  }
+  return { keywords: expectedKeywords, instancePath: expectedInstancePath };
 }
 
 function parseFixtureEntry(
@@ -138,7 +157,7 @@ function parseFixtureEntry(
     failures.push(`fixtures/manifest.json[${index}] must be an object`);
     return undefined;
   }
-  const { path, schemaRef, expect, description, expectedKeywords } = item;
+  const { path, schemaRef, expect, description } = item;
   if (
     typeof path !== "string" ||
     typeof schemaRef !== "string" ||
@@ -150,16 +169,18 @@ function parseFixtureEntry(
     );
     return undefined;
   }
-  const keywords = parseKeywords(expectedKeywords, index, failures);
-  if (keywords === null) return undefined;
+  if (expect === "accept") {
+    return { path, schemaRef, expect, description };
+  }
+  const rejectSpec = parseRejectExpectations(item, index, failures);
+  if (rejectSpec === undefined) return undefined;
   return {
     path,
     schemaRef,
     expect,
     description,
-    ...(keywords !== undefined && keywords.length > 0
-      ? { expectedKeywords: keywords }
-      : {}),
+    expectedKeywords: rejectSpec.keywords,
+    expectedInstancePath: rejectSpec.instancePath,
   };
 }
 
@@ -187,8 +208,9 @@ function registerSchemas(
   schemasDir: string,
   ajv: Ajv2020,
   failures: string[],
-): Map<string, string> {
+): { schemaIdByFile: Map<string, string>; definitionCount: number } {
   const schemaIdByFile = new Map<string, string>();
+  let definitionCount = 0;
   const schemaFiles = readdirSync(schemasDir)
     .filter((name) => name.endsWith(".schema.json"))
     .sort();
@@ -196,6 +218,9 @@ function registerSchemas(
     const parsed = readJson(join(schemasDir, file), failures);
     if (!isRecord(parsed)) continue;
     checkSchemaNode(parsed, file, failures);
+    if (isRecord(parsed.$defs)) {
+      definitionCount += Object.keys(parsed.$defs).length;
+    }
     const id = parsed.$id;
     if (typeof id !== "string" || id.length === 0) {
       failures.push(`${file}: missing string $id`);
@@ -210,7 +235,7 @@ function registerSchemas(
       );
     }
   }
-  return schemaIdByFile;
+  return { schemaIdByFile, definitionCount };
 }
 
 function checkManifestCoverage(
@@ -235,16 +260,47 @@ function checkManifestCoverage(
   }
 }
 
-function checkRejectedKeywords(
+function resolveValidator(
+  schemaRef: string,
+  label: string,
+  ajv: Ajv2020,
+  schemaIdByFile: ReadonlyMap<string, string>,
+  failures: string[],
+) {
+  const [schemaFile, fragment] = schemaRef.split("#");
+  const baseId =
+    schemaFile !== undefined ? schemaIdByFile.get(schemaFile) : undefined;
+  if (baseId === undefined || fragment === undefined) {
+    failures.push(`${label}: unresolved schemaRef "${schemaRef}"`);
+    return undefined;
+  }
+  const ref = `${baseId}#${fragment}`;
+  const validate = ajv.getSchema(ref);
+  if (validate === undefined) {
+    failures.push(`${label}: schema definition not found for "${ref}"`);
+  }
+  return validate;
+}
+
+function checkRejectedErrors(
   entry: FixtureEntry,
-  actualKeywords: ReadonlySet<string>,
+  errors: readonly ErrorObject[],
   failures: string[],
 ): void {
-  if (!entry.expectedKeywords?.length) return;
-  const matched = entry.expectedKeywords.some((kw) => actualKeywords.has(kw));
-  if (!matched) {
+  const actualKeywords = new Set(errors.map((err) => err.keyword));
+  const expectedKeywords = entry.expectedKeywords ?? [];
+  if (!expectedKeywords.some((kw) => actualKeywords.has(kw))) {
     failures.push(
-      `rejected fixture ${entry.path} failed with keywords [${[...actualKeywords].join(", ")}], expected one of [${entry.expectedKeywords.join(", ")}]`,
+      `rejected fixture ${entry.path} failed with keywords [${[...actualKeywords].join(", ")}], expected one of [${expectedKeywords.join(", ")}]`,
+    );
+  }
+  const actualPaths = new Set(errors.map((err) => err.instancePath));
+  if (
+    entry.expectedInstancePath !== undefined &&
+    !actualPaths.has(entry.expectedInstancePath)
+  ) {
+    failures.push(
+      `rejected fixture ${entry.path} failed at paths [${[...actualPaths].join(", ")}], expected "${entry.expectedInstancePath}"`,
     );
   }
 }
@@ -256,19 +312,14 @@ function validateFixtureEntry(
   schemaIdByFile: ReadonlyMap<string, string>,
   failures: string[],
 ): void {
-  const [schemaFile, fragment] = entry.schemaRef.split("#");
-  const baseId =
-    schemaFile !== undefined ? schemaIdByFile.get(schemaFile) : undefined;
-  if (baseId === undefined || fragment === undefined) {
-    failures.push(`${entry.path}: unresolved schemaRef "${entry.schemaRef}"`);
-    return;
-  }
-  const ref = `${baseId}#${fragment}`;
-  const validate = ajv.getSchema(ref);
-  if (validate === undefined) {
-    failures.push(`${entry.path}: schema definition not found for "${ref}"`);
-    return;
-  }
+  const validate = resolveValidator(
+    entry.schemaRef,
+    entry.path,
+    ajv,
+    schemaIdByFile,
+    failures,
+  );
+  if (validate === undefined) return;
   const fixtureData = readJson(join(fixturesDir, entry.path), failures);
   if (fixtureData === undefined) return;
   const valid = validate(fixtureData);
@@ -286,11 +337,67 @@ function validateFixtureEntry(
     );
     return;
   }
-  checkRejectedKeywords(
-    entry,
-    new Set((validate.errors ?? []).map((err) => err.keyword)),
-    failures,
-  );
+  checkRejectedErrors(entry, validate.errors ?? [], failures);
+}
+
+function validateTraceJsonBlocks(
+  protocolDir: string,
+  ajv: Ajv2020,
+  schemaIdByFile: ReadonlyMap<string, string>,
+  failures: string[],
+): number {
+  const text = readFileSync(join(protocolDir, "traces.md"), "utf8");
+  let blockCount = 0;
+  for (const match of text.matchAll(TRACE_JSON_BLOCK_RE)) {
+    blockCount++;
+    const schemaRef = match[1];
+    const rawJson = match[2] ?? "";
+    const label = `traces.md block #${blockCount}`;
+    if (schemaRef === undefined) {
+      failures.push(`${label}: missing preceding <!-- schema: ... --> tag`);
+      continue;
+    }
+    const validate = resolveValidator(
+      schemaRef,
+      label,
+      ajv,
+      schemaIdByFile,
+      failures,
+    );
+    if (validate === undefined) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch (error: unknown) {
+      failures.push(
+        `${label}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      continue;
+    }
+    if (!validate(parsed)) {
+      failures.push(
+        `${label} failed ${schemaRef}: ${ajv.errorsText(validate.errors)}`,
+      );
+    }
+  }
+  if (blockCount === 0) {
+    failures.push("traces.md contains no JSON message blocks to validate");
+  }
+  return blockCount;
+}
+
+function checkNoDecisionScars(protocolDir: string, failures: string[]): void {
+  const docs = readdirSync(protocolDir)
+    .filter((name) => name.endsWith(".md"))
+    .sort();
+  for (const doc of docs) {
+    const content = readFileSync(join(protocolDir, doc), "utf8");
+    if (SCAR_LABEL_RE.test(content)) {
+      failures.push(
+        `${doc}: contains shorthand decision-scar label (D1-D7); state protocol rule directly`,
+      );
+    }
+  }
 }
 
 function diffSets(
@@ -363,7 +470,11 @@ export function verifyHubProtocolDesign(
   const failures: string[] = [];
 
   const ajv = new Ajv2020({ strict: true, allErrors: true });
-  const schemaIdByFile = registerSchemas(schemasDir, ajv, failures);
+  const { schemaIdByFile, definitionCount } = registerSchemas(
+    schemasDir,
+    ajv,
+    failures,
+  );
   const manifestRaw = readJson(join(fixturesDir, "manifest.json"), failures);
   const entries = parseManifest(manifestRaw, failures);
   checkManifestCoverage(fixturesDir, entries, failures);
@@ -376,11 +487,20 @@ export function verifyHubProtocolDesign(
     validateFixtureEntry(entry, fixturesDir, ajv, schemaIdByFile, failures);
   }
 
+  const traceBlockCount = validateTraceJsonBlocks(
+    protocolDir,
+    ajv,
+    schemaIdByFile,
+    failures,
+  );
   const operationCount = verifyOperationTraceability(protocolDir, failures);
+  checkNoDecisionScars(protocolDir, failures);
   return {
     schemaCount: schemaIdByFile.size,
+    definitionCount,
     acceptedCount,
     rejectedCount,
+    traceBlockCount,
     operationCount,
     failures,
   };
@@ -398,7 +518,7 @@ function main(): number {
     return 1;
   }
   console.log(
-    `hub-protocol-design: OK — ${result.schemaCount} schemas, ${result.acceptedCount} accepted fixtures, ${result.rejectedCount} rejected fixtures, ${result.operationCount} cataloged operations verified`,
+    `hub-protocol-design: OK — ${result.schemaCount} schemas (${result.definitionCount} defs), ${result.acceptedCount} accepted fixtures, ${result.rejectedCount} rejected fixtures, ${result.traceBlockCount} trace blocks, ${result.operationCount} cataloged operations verified`,
   );
   return 0;
 }
