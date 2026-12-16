@@ -278,6 +278,18 @@ function lackingHealth(
 const standard = (types: IssueTypeMeta[]) =>
   types.filter((t) => !t.subtask && t.level === 0);
 
+/** Whether the edit screen of `key` has `field`; throws where the answer proves nothing. */
+function editHolds(screen: FieldMeta, key: string, field: FacetField): boolean {
+  // Edit metadata is filtered by the caller's permissions: a screen with no
+  // summary is not a screen's answer, so nothing is exempt.
+  if (!screen.has("summary"))
+    throw new TrackerRequestError(
+      "unresolved",
+      `the edit screen of ${key} lists no summary, so it may be filtered by the caller's permissions and cannot show whether ${field.name} is absent from it`,
+    );
+  return screen.has(field.id);
+}
+
 export function jiraFacetStores(client: Client): JiraFacetStores {
   const { facets, project, settings } = client;
   const type =
@@ -862,12 +874,13 @@ export function jiraFacetStores(client: Client): JiraFacetStores {
       return { issueType, fields: written, add, remove: [] };
     },
 
-    async unavailableFacets(nativeType, candidates, key, signal) {
+    async unavailableFacets(nativeType, candidates, key, signal, options) {
       const relevant = fields.filter((field) =>
         candidates.includes(field.facet),
       );
       if (nativeType === null || relevant.length === 0) return [];
-      const create = await createScreen(nativeType, signal)();
+      const editOnly = options?.editOnly === true && key !== undefined;
+      const create = editOnly ? null : await createScreen(nativeType, signal)();
       // An existing issue's type need not be in the create metadata; its
       // edit screen still decides. A draft has no edit screen to ask.
       if (create === null && key === undefined) return [];
@@ -878,15 +891,7 @@ export function jiraFacetStores(client: Client): JiraFacetStores {
         if (create?.screen.has(field.id) === true) continue;
         if (key !== undefined) {
           edit ??= client.editMeta(key, signal);
-          const screen = await edit;
-          // Edit metadata is filtered by the caller's permissions: a screen
-          // with no summary is not a screen's answer, so nothing is exempt.
-          if (!screen.has("summary"))
-            throw new TrackerRequestError(
-              "unresolved",
-              `the edit screen of ${key} lists no summary, so it may be filtered by the caller's permissions and cannot show whether ${field.name} is absent from it`,
-            );
-          if (screen.has(field.id)) continue;
+          if (editHolds(await edit, key, field)) continue;
         }
         unavailable.push(slot.facet);
       }

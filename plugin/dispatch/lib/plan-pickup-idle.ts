@@ -6,6 +6,7 @@ import { minutes } from "./duration.ts";
 import type { Holding } from "./holding.ts";
 import { pickupNotice } from "./notices.ts";
 import { latestPickupFor, pickupsOf } from "./pickup-host-fault.ts";
+import { reportEvidence } from "./report-needs.ts";
 import { relaunched, relaunchStep } from "./pickup-relaunch.ts";
 import { recoverableClaimNeed } from "./plan-pickup-questions.ts";
 import type { PickupInput, PickupPlan } from "./plan-pickups.ts";
@@ -127,6 +128,7 @@ export function stalledPickup(
       title: item.title,
       state: item.state,
       idleSince: isoFromMs(since),
+      ...reportEvidence(latest?.report),
       ...(held.kind === "free" && held.evidence !== null
         ? { finishedSessions: held.evidence }
         : {}),

@@ -186,6 +186,13 @@ entry under the reuse rule above. Loop until the verdict is `APPROVED` or
 - **`APPROVED`**:
   `bun "<skill-dir>/../../shared/command.ts" --timeout-seconds 3600 -- git push -u <remote> "<branch>"`.
 
+Whichever verdict pushes, a session whose prompt states a deadline runs it
+with the seconds left before that deadline (at most 3600, keeping time to
+record the result) in place of `3600`, so the push and its pre-push hook end
+before the deadline; once two thirds of the deadline have passed, it starts
+no push whose pre-push hook may run the full gates unless it can finish
+before the deadline.
+
 Before that push, when `pull_requests.commit_prefix` is set, run
 `bun "<skill-dir>/../drive-pr/scripts/commit-prefix.ts"`: it rewords every
 unpushed commit whose message lacks the prefix (exit `0`); exit `3` means the
@@ -205,12 +212,12 @@ the host's machine-wide test lock waits for that lock first; when the wait
 runs out, the lock's own refusal is in the hook's output,
 `ERROR: could not acquire lock '<name>' within <N>s (held by …)`, and no check
 ran; where the hook's output shows the lock command's exit,
-`with-resource-lock` exits `3` for it. Nothing failed, so nothing is related
-or unrelated to fix: push again after a bounded backoff (a few minutes, longer
-each time, a few tries at most) while the session has time left, the hook
-running every time. When the retries do not get through and the session cannot
-wait longer, stop and report the lock and its holder; a dispatched pass
-records the test-lock wait instead
+`with-resource-lock` exits `3` for it. Nothing failed and no check ran, so it
+is not a full gate run and nothing is related or unrelated to fix: push again
+after a bounded backoff (a few minutes, longer each time, a few tries at most)
+while the session has time left, the hook running every time. When the retries
+do not get through and the session cannot wait longer, stop and report the
+lock and its holder; a dispatched pass records the test-lock wait instead
 ([dispatched-passes.md](dispatched-passes.md)). Never get past the lock by
 bypassing the hook: no `--no-verify`, no `RESOURCE_LOCK_BYPASS`, no `CI=1`.
 
@@ -234,7 +241,15 @@ acting:
    with [`/jig:reflect`](../../reflect/SKILL.md) so the class of failure gets
    a systematic fix.
 4. **judgment** — If any error is related, fix it. When delegating a
-   mechanical repair, use the `ci_repair` role.
+   mechanical repair, use the `ci_repair` role. A repair that changes
+   committed content runs the complete validation plan and every applicable
+   `do_item.gates` approval on the repair before its commit, as the skill's
+   commit step requires, then repeats the pre-PR review (a new validation
+   with its own two runs) before another push; a repair that
+   changes no committed content, an unrelated failure, and a second
+   final-hook failure stop without pushing again. A dispatched pass records
+   `failed` under its validation bound
+   ([dispatched-passes.md](dispatched-passes.md)).
 5. **judgment** — If you cannot tell, assume related and investigate.
 
 Repository hooks are mandatory: a failing hook means the branch is not ready
