@@ -205,6 +205,14 @@ export interface JiraFacetStores {
     issue: NewIssue,
     placed: { issueType: string; top: boolean },
   ): Promise<FacetWrite & { issueType: string }>;
+  /**
+   * The issue type an issue filed with no parent gets: the one its type value
+   * is kept as where the type is kept in issue types, else the fallback
+   * `issue_type`.
+   */
+  rootType(type?: string): Promise<IssueTypeMeta>;
+  /** Whether the type value decides the issue type of an issue filed with no parent. */
+  readonly keepsTypeNatively: boolean;
   /** What a patch of the facets kept here writes to `issue`. */
   update(
     issue: JiraIssue,
@@ -860,6 +868,14 @@ export function jiraFacetStores(client: Client): JiraFacetStores {
         "refused",
         `the label '${owned}' ${where} is the type ${value}; give it as the issue's type (type: ${value}), not as a label`,
       );
+    },
+
+    keepsTypeNatively: type !== null,
+
+    async rootType(value) {
+      const kept =
+        type !== null && value !== undefined ? await issueTypeOf(value) : null;
+      return kept ?? (await fallbackType());
     },
 
     async create(issue, placed) {

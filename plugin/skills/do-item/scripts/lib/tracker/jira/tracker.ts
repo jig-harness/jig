@@ -40,6 +40,7 @@ import type {
   IssuePatch,
   IssueRelation,
   IssueSummary,
+  PendingParent,
   RelationType,
   Tracker,
   UnrelateType,
@@ -115,6 +116,51 @@ function levelOf(parent: JiraIssue, types: IssueTypeMeta[]): number {
   return meta.subtask ? -1 : meta.level;
 }
 
+/** The level a type has as a parent: -1 where it takes no children, else its hierarchy level. */
+const parentLevel = (t: IssueTypeMeta) => (t.subtask ? -1 : t.level);
+
+/** A child's parent, filed or pending, as its placement reads it. */
+interface ParentRef {
+  /** `ENG-2`, or `the pending parent`. */
+  name: string;
+  /** A further way out that a refusal names for this parent, or nothing. */
+  remedy: string;
+  level: number;
+  issueType: string | null;
+}
+
+/**
+ * The issue type a child gets under a parent of this level: the sub-task type
+ * under a standard parent, `issue_type` under a higher one, and never a type
+ * that is not below the parent, which Jira rejects.
+ */
+function childTypeUnder(
+  parent: ParentRef,
+  types: IssueTypeMeta[],
+  settings: { issueType: string; subtaskType: string | null },
+  project: string,
+): string {
+  if (parent.level < 0)
+    throw new TrackerRequestError(
+      "refused",
+      `${parent.name} is a sub-task, and Jira gives a sub-task no children`,
+    );
+  if (parent.level === 0)
+    return settings.subtaskType ?? onlySubtaskType(types, project);
+  const child = types.find((t) => same(t.name, settings.issueType));
+  const sameType =
+    parent.issueType !== null && same(parent.issueType, settings.issueType);
+  if (
+    sameType ||
+    (child?.levelKnown === true && parentLevel(child) >= parent.level)
+  )
+    throw new TrackerRequestError(
+      "refused",
+      `${parent.name}${parent.issueType === null ? "" : ` (${parent.issueType})`} takes only a child of a lower level, and its child's issue type is ${settings.issueType} (issue_tracker.jira.issue_type); name a lower issue type in issue_tracker.jira.issue_type, or file the child without the parent${parent.remedy}`,
+    );
+  return settings.issueType;
+}
+
 /** The project's one sub-task type; none or several is a setting to make. */
 function onlySubtaskType(types: IssueTypeMeta[], project: string): string {
   const subtasks = types.filter((t) => t.subtask).map((t) => t.name);
@@ -175,14 +221,57 @@ export function jiraTracker(client: Client): Tracker {
   async function issueTypeUnder(parent: JiraIssue | null): Promise<string> {
     if (parent === null) return settings.issueType;
     const types = await client.issueTypes();
-    const level = levelOf(parent, types);
-    if (level < 0)
+    return childTypeUnder(
+      {
+        name: parent.key,
+        remedy: "",
+        level: levelOf(parent, types),
+        issueType: parent.issueType?.name ?? null,
+      },
+      types,
+      settings,
+      project,
+    );
+  }
+
+  /** The issue type a pending parent will be filed as. */
+  async function pendingType(pending: PendingParent): Promise<IssueTypeMeta> {
+    if (pending === true) {
+      const fallback = await stores.rootType();
+      // A type value is kept only as a standard issue type, so every type
+      // places alike beside a standard fallback, and not beside another.
+      if (stores.keepsTypeNatively && parentLevel(fallback) !== 0)
+        throw new TrackerRequestError(
+          "unresolved",
+          `the pending parent's issue type depends on its type; give it as "parentPending": {"type": "<the parent's type>"}`,
+        );
+      return fallback;
+    }
+    if (pending.parent === undefined) return stores.rootType(pending.type);
+    const name = await issueTypeUnder(await client.mustIssue(pending.parent));
+    const found = (await client.issueTypes()).find((t) => same(t.name, name));
+    if (found === undefined)
       throw new TrackerRequestError(
-        "refused",
-        `${parent.key} is a sub-task, and Jira gives a sub-task no children`,
+        "unresolved",
+        `the pending parent would be filed as '${name}', which is no issue type of ${project}`,
       );
-    if (level >= 1) return settings.issueType;
-    return settings.subtaskType ?? onlySubtaskType(types, project);
+    return found;
+  }
+
+  /** A draft's parent as it will be once filed. */
+  async function pendingParent(pending: PendingParent): Promise<ParentRef> {
+    const type = await pendingType(pending);
+    const typeDecides =
+      stores.keepsTypeNatively &&
+      (pending === true || pending.parent === undefined);
+    return {
+      name: "the pending parent",
+      remedy: typeDecides
+        ? ", or give the parent a type kept as a standard issue type"
+        : "",
+      level: parentLevel(type),
+      issueType: type.name,
+    };
   }
 
   async function priorityField(
@@ -600,20 +689,25 @@ export function jiraTracker(client: Client): Tracker {
     ...jiraAttachments(transport),
 
     async filedAs(issue, options) {
-      // A child drafted before its parent exists is placed as the child of a
-      // standard parent, the type the parent is filed as.
+      // A child drafted before its parent exists is placed under the issue
+      // type the parent will be filed as.
       const pending =
-        options?.parentPending === true && issue.parent === undefined;
+        issue.parent === undefined ? options?.parentPending : undefined;
       const parent =
         issue.parent === undefined
           ? null
           : await client.mustIssue(issue.parent);
       const facet = await stores.create(issue, {
-        issueType: pending
-          ? (settings.subtaskType ??
-            onlySubtaskType(await client.issueTypes(), project))
-          : await issueTypeUnder(parent),
-        top: parent === null && !pending,
+        issueType:
+          pending === undefined
+            ? await issueTypeUnder(parent)
+            : childTypeUnder(
+                await pendingParent(pending),
+                await client.issueTypes(),
+                settings,
+                project,
+              ),
+        top: parent === null && pending === undefined,
       });
       return {
         labels: [...new Set([...issue.labels, ...facet.add])],
