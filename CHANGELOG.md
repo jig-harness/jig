@@ -475,6 +475,24 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.432.0] - 2026-12-16
+
+### Added
+
+- `jig dispatch` takes a per-stage slot cap on an account
+  (`accounts[].stage_caps` in `dispatch.yaml` or `dispatch.local.yaml`, for
+  example `{rearm: 8}` under `max_per_account: 14`). Once a stage holds its
+  cap, its launches wait while the account's other stages keep taking the
+  remaining slots, so long drives no longer crowd out follow-ups and pickups.
+  A cap of `0` holds the stage out of the account (a repair re-drive then
+  falls back to an account that escalates repairs, as it does under
+  `max_per_account: 0`). A local `max_per_account` below a machine-file cap
+  lowers that cap rather than refusing the local file. A takeover that shares its
+  replaced record's slot is never refused by a cap with room left in it. Waits name the capped
+  stage and its `held/cap`; the receipt and `jig dispatch line --json`
+  (`stageCaps`) show each capped stage's occupancy. See
+  [CONFIGURATION.md](plugin/CONFIGURATION.md).
+
 ## [0.431.0] - 2026-12-16
 
 Implement the Relay dispatch dashboard shell, upper-right System/Light/Dark theme selector, phone bottom navigation, client-side host display filter, and real forge/tracker link resolution.
@@ -15575,7 +15593,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.431.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.432.0...HEAD
+[0.432.0]: https://github.com/jig-harness/jig/compare/v0.431.0...v0.432.0
 [0.431.0]: https://github.com/jig-harness/jig/compare/v0.430.1...v0.431.0
 [0.430.1]: https://github.com/jig-harness/jig/compare/v0.430.0...v0.430.1
 [0.430.0]: https://github.com/jig-harness/jig/compare/v0.429.3...v0.430.0
