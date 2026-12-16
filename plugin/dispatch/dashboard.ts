@@ -62,6 +62,7 @@ import {
   localDashboardSource,
 } from "./lib/dashboard-source.ts";
 import {
+  filterLineHealthForViewer,
   filterStateAnswerForViewer,
   findViewerScope,
   publicLogRow,
@@ -498,7 +499,17 @@ function wrapSourceWithGrants(
     async health(params, nowMs, viewer) {
       const scope = check(viewer);
       if (!scope.ok) return scope;
-      return inner.health(params, nowMs, viewer);
+      if (scope.value.repositories !== "all")
+        return failed(
+          "viewer-refused",
+          "health answers from a supplied source cannot be scoped to a partial grant after limiting",
+        );
+      const res = await inner.health(params, nowMs, viewer);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        value: filterLineHealthForViewer(res.value, scope.value),
+      };
     },
     async receipt(run, host, viewer) {
       const scope = check(viewer);

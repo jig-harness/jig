@@ -157,7 +157,14 @@ export function localDashboardSource(
           line.failure.cause ?? "",
         );
       return attempt("log-unreadable", "the outcome log cannot be read", () =>
-        localHealth(params, nowMs, shownTimeZone(root), root, line),
+        localHealth(
+          params,
+          nowMs,
+          shownTimeZone(root),
+          root,
+          line,
+          scope.value,
+        ),
       );
     },
     scoreboard: (params, nowMs, viewer) => {
@@ -266,10 +273,11 @@ export function healthQuery(
   };
 }
 
-/** The rows the figures read from the log under `root`: every row an outcome class names, which a delegated merge that went through is too. */
+/** The rows the figures read from the log under `root`, scoped to `scope`'s granted repositories when a grant applies: every row an outcome class names, which a delegated merge that went through is too. */
 function healthRows(
   query: HealthQuery,
   root: string,
+  scope: ViewerScope | undefined,
 ): { rows: LogRow[]; truncated: boolean; rowsUnread: number } {
   const db = existingStateDb(root);
   if (db === null) return { rows: [], truncated: false, rowsUnread: 0 };
@@ -284,11 +292,14 @@ function healthRows(
     .slice(0, MAX_ROWS)
     .reverse()
     .map((entry) => parseLine(entry.row));
-  const rows = parsed.filter((row): row is LogRow => row !== null);
+  const readable = parsed.filter((row): row is LogRow => row !== null);
   return {
-    rows,
+    rows:
+      scope === undefined
+        ? readable
+        : readable.filter((row) => viewerAllowsRepo(scope, row.repo)),
     truncated: found.length > MAX_ROWS,
-    rowsUnread: parsed.length - rows.length,
+    rowsUnread: parsed.length - readable.length,
   };
 }
 
@@ -307,19 +318,22 @@ function thisHost(line: LineSnapshot, nowMs: number): LineHealthHost {
   };
 }
 
-/** `GET /health` of one host, over the log under `root`. A line that could not be read leaves the host's slots unknown for that reason, which is not the one of a host no tick has written a line for. */
+/** `GET /health` of one host, over the log under `root`, scoped to `scope`'s grant when one applies. A line that could not be read leaves the host's slots unknown for that reason, which is not the one of a host no tick has written a line for. */
 function localHealth(
   params: URLSearchParams,
   nowMs: number,
   timeZone: string,
   root: string,
   line: Outcome<LineSnapshot | null>,
+  scope: ViewerScope | undefined,
 ): LineHealth {
   const query = healthQuery(params, nowMs, timeZone);
+  const fleet = scope === undefined || viewerSeesFleetResources(scope);
   return lineHealth({
     ...query,
-    ...healthRows(query, root),
+    ...healthRows(query, root, scope),
     hosts: line.ok && line.value !== null ? [thisHost(line.value, nowMs)] : [],
+    capacityWithheld: !fleet,
     ...(line.ok
       ? {}
       : {

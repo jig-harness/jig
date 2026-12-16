@@ -148,6 +148,58 @@ describe("GET /health on a host", () => {
     );
     expect(logged.mock.calls.join()).toContain("line-unreadable");
   });
+
+  it("filters the log rows to a repository-list grant and withholds capacity without fleet visibility", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dashboard-health-"));
+    cleanups.push(() => rmSync(root, { recursive: true }));
+    for (const entry of ROWS) writeRow(entry, root);
+    writeRow(
+      row(27, "rearm", "PR #9", "merged", { repo: "acme/secret" }),
+      root,
+    );
+    const grants = [
+      { viewer: "alice@example.com", repositories: "all" as const },
+      { viewer: "bob@example.com", repositories: ["acme/web"] },
+      {
+        viewer: "carol@example.com",
+        repositories: "all" as const,
+        fleetResources: false,
+      },
+    ];
+    const source = localDashboardSource(root, undefined, false, grants);
+    for (const [viewer, merged] of [
+      ["bob@example.com", 1],
+      ["alice@example.com", 2],
+    ] as const) {
+      const answer = await source.health(
+        new URLSearchParams({ window: "7d" }),
+        NOW,
+        viewer,
+      );
+      expect(answer.ok && answer.value).toMatchObject({
+        outcomes: { merged },
+        busy: null,
+        slots: null,
+      });
+    }
+    const carol = await source.health(
+      new URLSearchParams({ window: "7d" }),
+      NOW,
+      "carol@example.com",
+    );
+    expect(carol.ok).toBe(true);
+    if (!carol.ok) return;
+    expect(carol.value.outcomes.merged).toBe(2);
+    expect(carol.value.busy).toBeNull();
+    expect(carol.value.slots).toBeNull();
+    expect(carol.value.gaps).toContainEqual({
+      field: "slots",
+      reason: "what a host runs is shown to a viewer of the whole fleet only",
+    });
+    expect(carol.value.gaps.map((gap) => gap.reason)).not.toContain(
+      "no host has reported",
+    );
+  });
 });
 
 /** A feed that answers `snapshot` and `log.rows` as a hub does, for a viewer of `repositories`. */

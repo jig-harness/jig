@@ -15,6 +15,7 @@
 import type {
   HubHealth,
   LineAnsweredHold,
+  LineHealth,
   LineHost,
   LineNeed,
   LineReady,
@@ -352,6 +353,7 @@ export function filterLineSnapshotForViewer(
     parks: _parks,
     settled: _settled,
     answeredHolds: _answeredHolds,
+    work: _work,
     hosts: _hosts,
     hubHealth: _hubHealth,
     health: _health,
@@ -370,6 +372,7 @@ export function filterLineSnapshotForViewer(
     scope,
     fleet,
   );
+  const work = keepReposOf(line.work, scope);
   const hosts = filterHostsPart(line.hosts, scope);
   const hubHealth = filterHubHealthPart(line.hubHealth, hosts, scope);
   const health = filterHealthPart(line.health, scope, healthScoped);
@@ -387,6 +390,7 @@ export function filterLineSnapshotForViewer(
     ...(parks === undefined ? {} : { parks }),
     ...(settled === undefined ? {} : { settled }),
     ...(answeredHolds === undefined ? {} : { answeredHolds }),
+    ...(work === undefined ? {} : { work }),
     ...(hosts === undefined ? {} : { hosts }),
     ...(hubHealth === undefined ? {} : { hubHealth }),
     ...(health === undefined ? {} : { health }),
@@ -395,6 +399,31 @@ export function filterLineSnapshotForViewer(
   return {
     ...filtered,
     summary: summarizeLine(filtered),
+  };
+}
+
+/** Withhold a `LineHealth`'s host capacity figures from a viewer without fleet visibility. */
+export function filterLineHealthForViewer(
+  health: LineHealth,
+  scope: ViewerScope,
+): LineHealth {
+  if (viewerSeesFleetResources(scope)) return health;
+  const gap = {
+    field: "slots",
+    reason: "what a host runs is shown to a viewer of the whole fleet only",
+  };
+  const gaps = health.gaps.some(
+    (existing) =>
+      existing.field === gap.field && existing.reason === gap.reason,
+  )
+    ? health.gaps
+    : [...health.gaps, gap];
+  return {
+    ...health,
+    busy: null,
+    slots: null,
+    hosts: health.hosts.map((host) => ({ ...host, busy: null, slots: null })),
+    gaps,
   };
 }
 

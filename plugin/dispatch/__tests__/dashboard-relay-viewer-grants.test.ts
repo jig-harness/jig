@@ -13,11 +13,14 @@ import { foldHubSnapshot } from "../../hub/core/feed-fold.ts";
 import { filterHealthForGrant } from "../../hub/core/feed-wire.ts";
 import { evaluateHealth } from "../../hub/core/health.ts";
 import { metricWindows } from "../../hub/core/metric-windows.ts";
+import { failed, ok } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
 import { type Dashboard, serveDashboard } from "../dashboard.ts";
 import type {
   Answer,
+  LineHealth,
   LineSnapshot,
+  LineWork,
   LocalView,
   RowsAnswer,
   StateAnswer,
@@ -47,6 +50,24 @@ function scratch(): string {
 
 const NOW_ISO = "2026-12-10T12:00:00.000Z";
 const NOW_MS = parseMs(NOW_ISO);
+
+function workEntry(repo: string, pr: number): LineWork {
+  return {
+    repo,
+    pr,
+    item: null,
+    observedAt: NOW_ISO,
+    priority: null,
+    head: null,
+    areas: [],
+    diff: null,
+    rounds: [],
+    roundsOmitted: 0,
+    intervals: [],
+    intervalsOmitted: false,
+    gaps: [],
+  };
+}
 
 function richLine(): LineSnapshot {
   return {
@@ -326,6 +347,7 @@ function richLine(): LineSnapshot {
         since: "2026-12-10T11:40:00.000Z",
       },
     ],
+    work: [workEntry("acme/one", 15), workEntry("acme/secret", 25)],
     repos: [
       {
         slug: "acme/one",
@@ -522,6 +544,7 @@ describe("Relay step 1: server-side viewer-grant enforcement", () => {
         (h) => h.repo,
       ),
     ).toEqual(["acme/one"]);
+    expect(bobState.value.line?.work?.map((w) => w.repo)).toEqual(["acme/one"]);
     // Derived aggregate counts reflect ONLY Bob's granted records!
     expect(bobState.value.line?.summary).toEqual({
       sessions: 1,
@@ -563,6 +586,22 @@ describe("Relay step 1: server-side viewer-grant enforcement", () => {
       expect(bobSecretRows.value.logHasRows).toBe(false);
     }
 
+    // 3b. Health rows are scoped to Bob's grant, and host capacity is withheld.
+    const bobHealthRes = await fetch("http://dashboard/health?window=today", {
+      unix: socket,
+      headers: { "tailscale-user-login": "bob@example.com" },
+    } as RequestInit);
+    expect(bobHealthRes.status).toBe(200);
+    const bobHealth = (await bobHealthRes.json()) as Answer<LineHealth>;
+    expect(bobHealth.ok).toBe(true);
+    if (!bobHealth.ok) return;
+    expect(bobHealth.value.outcomes.merged).toBe(1);
+    expect(bobHealth.value.busy).toBeNull();
+    expect(bobHealth.value.slots).toBeNull();
+    expect(bobHealth.value.gaps.map((gap) => gap.reason)).toContain(
+      "what a host runs is shown to a viewer of the whole fleet only",
+    );
+
     // Non-owner Bob is refused /capacity and /receipt.
     expect(
       (
@@ -595,6 +634,101 @@ describe("Relay step 1: server-side viewer-grant enforcement", () => {
     expect(aliceState.value.line?.summary?.repos).toBe(2);
     expect(aliceState.value.line?.summary?.needs).toBe(3);
     expect(aliceState.value.line?.health?.capacity?.totalSlots).toBe(4);
+    expect(aliceState.value.line?.work?.map((w) => w.repo)).toEqual([
+      "acme/one",
+      "acme/secret",
+    ]);
+    const aliceHealth = (await (
+      await fetch("http://dashboard/health?window=today", {
+        unix: socket,
+        headers: { "tailscale-user-login": "alice@example.com" },
+      } as RequestInit)
+    ).json()) as Answer<LineHealth>;
+    expect(aliceHealth.ok).toBe(true);
+    if (!aliceHealth.ok) return;
+    expect(aliceHealth.value.outcomes.merged).toBe(2);
+    expect(aliceHealth.value.busy).toBe(2);
+    expect(aliceHealth.value.slots).toBe(4);
+  });
+
+  test("refuses a partial grant for a supplied source's health and withholds its capacity", async () => {
+    const dir = scratch();
+    const socket = join(dir, "dash.sock");
+    const health: LineHealth = {
+      window: "7d",
+      from: "2026-12-03T12:00:00.000Z",
+      to: NOW_ISO,
+      partial: false,
+      staleHosts: [],
+      truncated: false,
+      busy: 2,
+      slots: 4,
+      hosts: [
+        {
+          host: "h1",
+          name: "Host 1",
+          current: true,
+          busy: 2,
+          slots: 4,
+          lastReportAt: NOW_ISO,
+        },
+      ],
+      outcomes: { ready: 1, merged: 2, waiting: 0, lost: 0 },
+      cycle: { medianMs: 1200, samples: 2, missing: 0 },
+      agentMs: 3600,
+      stalls: 0,
+      days: [],
+      gaps: [],
+    };
+    const grants: ViewerScope[] = [
+      { viewer: "alice@example.com", repositories: "all" },
+      { viewer: "bob@example.com", repositories: ["acme/one"] },
+      {
+        viewer: "carol@example.com",
+        repositories: "all",
+        fleetResources: false,
+      },
+    ];
+    const dash = serveDashboard({
+      listen: { host: "127.0.0.1", port: null },
+      port: 0,
+      root: dir,
+      socket,
+      now: () => NOW_MS,
+      viewerGrants: grants,
+      source: {
+        state: () => failed("viewer-refused", "unused"),
+        rows: () => failed("viewer-refused", "unused"),
+        scoreboard: () => failed("viewer-refused", "unused"),
+        health: () => ok(health),
+        receipt: () => failed("viewer-refused", "unused"),
+        readPr: () => Promise.resolve(null),
+      },
+    });
+    cleanups.push(() => dash.stop());
+    const ask = (viewer: string) =>
+      fetch("http://dashboard/health?window=7d", {
+        unix: socket,
+        headers: { "tailscale-user-login": viewer },
+      } as RequestInit);
+
+    expect((await ask("bob@example.com")).status).toBe(403);
+    const carolRes = await ask("carol@example.com");
+    expect(carolRes.status).toBe(200);
+    const carol = (await carolRes.json()) as Answer<LineHealth>;
+    expect(carol.ok).toBe(true);
+    if (!carol.ok) return;
+    expect(carol.value.busy).toBeNull();
+    expect(carol.value.slots).toBeNull();
+    expect(carol.value.hosts[0]?.busy).toBeNull();
+    expect(carol.value.hosts[0]?.slots).toBeNull();
+    expect(carol.value.gaps.map((gap) => gap.reason)).toEqual([
+      "what a host runs is shown to a viewer of the whole fleet only",
+    ]);
+    const aliceRes = await ask("alice@example.com");
+    expect(aliceRes.status).toBe(200);
+    const alice = (await aliceRes.json()) as Answer<LineHealth>;
+    expect(alice.ok && alice.value).toMatchObject({ busy: 2, slots: 4 });
   });
 
   test("hub foldHubSnapshot and filterHealthForGrant strip ungranted repos and fleet internals for scoped viewers", () => {
