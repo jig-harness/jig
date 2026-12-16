@@ -231,10 +231,10 @@ reconciliation.
 5. **The epic** (the item's parent, or an `epics` entry): `do-item`'s
    parent-status rule decides its status
    (`${CLAUDE_SKILL_DIR}/../do-item/scripts/reconcile_parent_status.ts`, as
-   `../do-item/SKILL.md` Step 5a feeds it). Epic closure requires verified
-   scope and an accepting verdict or waiver. When reconciliation finds the
-   epic eligible for closure, direct the coordinator to assess the scope
-   and run the on-demand sweep in Step 5a.
+   `../do-item/SKILL.md` Step 5a feeds it, with the epic's comments from `list_comments.ts` with `--verified`). Closure
+   needs verified scope and a clean `ACCEPT` or waiver: `acceptance_required` leaves the
+   epic open for `/jig:accept-epic`, `followups_required` for the sweep's `--settle-followups`
+   and a fresh one. When eligible, direct the coordinator to assess the scope, then sweep (Step 5a).
    Before recommending closure, read the instructions file of each of the
    repository's own arms (`followup.arms`) that this run applies and that
    has one (the `instructions` command, § The repository's own arms)
