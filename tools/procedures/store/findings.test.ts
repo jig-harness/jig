@@ -3,6 +3,7 @@
  * that the order the events arrive in does not.
  */
 import { describe, expect, it } from "bun:test";
+import { renderMarkdown } from "./markdown.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
 import {
   AS_OF,
@@ -18,6 +19,7 @@ import {
   openExample,
   put,
   recheck,
+  refusal,
   reservation,
   revisit,
   runPair,
@@ -204,6 +206,69 @@ describe("finding status", () => {
     expect(statusOf(store, parseMs("2026-12-21T00:00:00.000Z"))).toBe(
       "resolved",
     );
+  });
+});
+
+describe("decisions", () => {
+  it("keeps every decision's reason in both reports, revisited ones too", () => {
+    const { store, studyId } = seeded();
+    put(
+      store,
+      disp(studyId, FID, "rejected", {
+        reason: "The reader is being replaced.",
+      }),
+    );
+    put(store, revisit(FID));
+    put(
+      store,
+      disp(studyId, FID, "deferred", {
+        date: "2026-12-20T00:00:00.000Z",
+        reason: "Waits for the release.",
+        revisit: "when the release ships",
+      }),
+    );
+    const view = store.model(AS_OF);
+    expect(view.findings[0]?.decisions).toEqual([
+      {
+        decision: "rejected",
+        reason: "The reader is being replaced.",
+        date: "2026-12-17T00:00:00.000Z",
+        revisit: "when the reader changes",
+      },
+      {
+        decision: "deferred",
+        reason: "Waits for the release.",
+        date: "2026-12-20T00:00:00.000Z",
+        revisit: "when the release ships",
+      },
+    ]);
+    const markdown = renderMarkdown(view);
+    for (const shown of [
+      "The reader is being replaced.",
+      "when the release ships",
+      "2026-12-17T00:00:00.000Z",
+    ])
+      expect(markdown).toContain(shown);
+  });
+
+  it("refuses a decision dated before its observation, or a second one at the same instant", () => {
+    const { store, studyId } = seeded();
+    for (const date of ["2026-12-16", "2020-01-01"])
+      expect(refusal(store, disp(studyId, FID, "rejected", { date }))).toBe(
+        "impossible-time",
+      );
+    put(store, disp(studyId, FID, "rejected"));
+    expect(refusal(store, disp(studyId, FID, "accepted"))).toBe("conflict");
+    expect(put(store, disp(studyId, FID, "rejected")).created).toBe(false);
+    expect(statusOf(store)).toBe("rejected");
+  });
+
+  it("asks for a decision only while none stands", () => {
+    const { store, studyId } = seeded();
+    const waiting = () => store.model(AS_OF).sections.outstandingDecisions;
+    expect(waiting()).toEqual([FID]);
+    put(store, disp(studyId, FID, "accepted"));
+    expect(waiting()).toEqual([]);
   });
 });
 

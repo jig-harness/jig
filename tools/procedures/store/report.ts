@@ -138,13 +138,9 @@ function missingOf(facts: Facts): MissingBundle[] {
     for (const item of study.record.cases) {
       const caseKey = `${item.instance}/${item.case}`;
       want(study.id, item.snapshot, `snapshot of ${caseKey}`, caseKey);
-      for (const input of item.inputs)
-        want(
-          study.id,
-          input.content,
-          `input ${input.id} of ${caseKey}`,
-          caseKey,
-        );
+      for (const { id, content } of item.inputs)
+        if (content !== null)
+          want(study.id, content, `input ${id} of ${caseKey}`, caseKey);
     }
   for (const item of facts.settlements) {
     const caseKey = `${item.instance}/${item.case}`;

@@ -16,8 +16,11 @@ import {
   recheck,
   REPOSITORY,
   revisit,
+  runPair,
   seeded,
   statusOf,
+  study,
+  studyCase,
 } from "./test-data.ts";
 
 describe("several interventions and decisions", () => {
@@ -57,6 +60,15 @@ describe("several interventions and decisions", () => {
       }),
     );
     expect(statusOf(store)).toBe("resolved");
+    // Once settled, the cause found anywhere is the cause come back.
+    put(
+      store,
+      recheck(KEY, {
+        at: "2026-12-26T00:00:00.000Z",
+        probes: [{ probe: "omission", result: "cause-found", evidence: ["R"] }],
+      }),
+    );
+    expect(statusOf(store)).toBe("reopened");
   });
 
   it("reopens when a live recheck finds the cause before anything resolved it", () => {
@@ -82,6 +94,60 @@ describe("several interventions and decisions", () => {
     expect(statusOf(store)).toBe("reopened");
     put(store, second());
     expect(statusOf(store)).toBe("awaiting-recheck");
+  });
+
+  it("reopens when the cause is seen on a commit made after the change", () => {
+    const observe = (store: Store, head: string, sealed: string) => {
+      const { id } = put(
+        store,
+        study({
+          sealedAt: sealed,
+          cases: [studyCase("D", { headCommitTime: head })],
+        }),
+      );
+      runPair(store, id);
+    };
+    const pass = recheck(KEY, { at: "2026-12-20T00:00:00.000Z" });
+    const after = "2026-12-21T00:00:00.000Z";
+    // Seen after a passing recheck, on a commit older than that recheck.
+    const seenLater = linked().store;
+    put(seenLater, pass);
+    observe(seenLater, "2026-12-18T00:00:00.000Z", after);
+    expect(statusOf(seenLater)).toBe("reopened");
+    // Seen before any recheck: a later pass does not hide it.
+    const seenFirst = linked().store;
+    observe(seenFirst, "2026-12-18T00:00:00.000Z", "2026-12-19T00:00:00.000Z");
+    expect(statusOf(seenFirst)).toBe("reopened");
+    put(seenFirst, pass);
+    expect(statusOf(seenFirst)).toBe("reopened");
+    // A commit made at the very time of the change counts as after it.
+    const same = linked().store;
+    observe(same, "2026-12-17T00:00:00.000Z", after);
+    expect(statusOf(same)).toBe("reopened");
+    // A commit from before the change shows the old cause, not a new one.
+    const old = linked().store;
+    put(old, pass);
+    observe(old, "2026-12-16T00:00:00.000Z", after);
+    expect(statusOf(old)).toBe("resolved");
+  });
+
+  it("does not let a recheck settle a cause that came back while rejected", () => {
+    const { store, studyId } = linked();
+    put(
+      store,
+      disp(studyId, FID, "rejected", { date: "2026-12-17T12:00:00.000Z" }),
+    );
+    put(
+      store,
+      recheck(KEY, {
+        at: "2026-12-18T00:00:00.000Z",
+        probes: [{ probe: "omission", result: "cause-found", evidence: ["R"] }],
+      }),
+    );
+    expect(statusOf(store)).toBe("rejected");
+    put(store, revisit(FID));
+    put(store, recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }));
+    expect(statusOf(store)).toBe("outstanding");
   });
 
   it("keeps awaiting the latest intervention when an earlier one's recheck finds the cause", () => {

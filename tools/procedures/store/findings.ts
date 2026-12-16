@@ -62,19 +62,25 @@ export interface FindingRow {
   }[];
   firstSeen: string | null;
   lastSeen: string | null;
-  decision: {
-    decision: DispositionRecord["decision"];
-    reason: string;
-    date: string;
-    revisit: string;
-  } | null;
+  /** The decision that stands; none once it was revisited or the cause came back. */
+  decision: Decision | null;
+  /** Every decision ever made, oldest first, so no reason is lost. */
+  decisions: Decision[];
   /** Cases that showed the cause again in an attempt that ended after the decision. */
   recurrencesSinceDecision: number;
   interventions: string[];
 }
 
+export interface Decision {
+  decision: DispositionRecord["decision"];
+  reason: string;
+  date: string;
+  revisit: string;
+}
+
 interface Event {
   timeMs: number;
+  /** At one instant what a person did (0) comes before what was then seen (1). */
   rank: number;
   id: string;
   apply: (state: State) => void;
@@ -91,10 +97,16 @@ interface State {
 const unsettled = (state: State): Status =>
   state.intervention === null ? "outstanding" : "awaiting-recheck";
 
-function reopen(state: State): void {
+/**
+ * The cause was seen after a change meant to remove it: the change did not, or
+ * did not for long, so it can settle nothing any more. A finding a person
+ * rejected stays rejected.
+ */
+function comeBack(state: State): void {
+  state.intervention = null;
+  if (state.status === "rejected") return;
   state.status = "reopened";
   state.decision = null;
-  state.intervention = null;
 }
 
 export function observationsOf(facts: Facts): Observation[] {
@@ -153,10 +165,11 @@ function eventsFor(
   for (const item of observations.filter((obs) => obs.finding === id))
     events.push({
       timeMs: item.timeMs,
-      rank: 2,
+      rank: 1,
       id: `obs:${item.study}|${item.instance}|${item.case}|${item.arm}|${item.number}|${item.local}`,
       apply: (state) => {
-        if (state.status === "resolved") reopen(state);
+        // Ordered by its case's head commit: made after the change, or not.
+        if (state.intervention !== null) comeBack(state);
       },
     });
   for (const item of facts.dispositions.filter((disp) => disp.finding === id))
@@ -213,17 +226,13 @@ function recheckEvents(
     const timeMs = parseMs(item.at);
     events.push({
       timeMs,
-      rank: effect === "resolves" ? 1 : 2,
+      rank: 1,
       id: `recheck:${item.id}`,
       apply: (state) => {
         const latest = state.intervention === fact.key;
         if (effect === "resolves") {
           if (latest) state.status = "resolved";
-        } else if (
-          state.status === "resolved" ||
-          (latest && state.status === "awaiting-recheck")
-        )
-          reopen(state);
+        } else if (latest || state.status === "resolved") comeBack(state);
       },
     });
   }
@@ -321,6 +330,13 @@ function latestOf(seen: readonly Observation[]): Observation | undefined {
   return [...seen].sort((a, b) => compareKeys(key(a), key(b))).at(-1);
 }
 
+const decisionOf = (item: DispositionRecord): Decision => ({
+  decision: item.decision,
+  reason: item.reason,
+  date: item.date,
+  revisit: item.revisit,
+});
+
 /**
  * The cases, each once per study, whose attempt saw the cause after a
  * decision. When it was seen is what counts, not the age of the case: a study
@@ -383,15 +399,11 @@ export function deriveFindings(
       })),
       firstSeen: times.length === 0 ? null : isoFromMs(Math.min(...times)),
       lastSeen: times.length === 0 ? null : isoFromMs(Math.max(...times)),
-      decision:
-        state.decision === null
-          ? null
-          : {
-              decision: state.decision.decision,
-              reason: state.decision.reason,
-              date: state.decision.date,
-              revisit: state.decision.revisit,
-            },
+      decision: state.decision === null ? null : decisionOf(state.decision),
+      decisions: facts.dispositions
+        .filter((item) => item.finding === id)
+        .sort((a, b) => (a.date < b.date ? -1 : 1))
+        .map(decisionOf),
       recurrencesSinceDecision: seenSince(seen, state.decision?.date),
       interventions: facts.interventions
         .filter((item) => item.record.finding === id)

@@ -1344,6 +1344,9 @@ make, use the entry's term instead.
   on failure; if the watcher itself stops, the report goes missing and the
   monitor raises the incident. Reporting only on failure would make a dead
   watcher look like a healthy quiet one.
+
+<a id="digest"></a>
+
 - **Digest (content digest)** — a hash of an artifact's exact bytes, such as
   the `sha256:…` that names a container image (`image@sha256:…`). Unlike a
   tag, which can be moved to other bytes, a digest always names the same

@@ -14,6 +14,8 @@ import { ExitError, USAGE_EXIT } from "../../../plugin/shared/cli.ts";
 import { attempt } from "../../../plugin/shared/outcome.ts";
 import { currentMs, parseMs } from "../../../plugin/shared/time.ts";
 import { MAX_RETENTION_DAYS } from "./expiry.ts";
+import { normalizeRepository } from "./identity.ts";
+import { parseRecord } from "./records.ts";
 import { openStore, type Store } from "./store.ts";
 
 const USAGE =
@@ -35,7 +37,7 @@ function refuse(code: string, reason: string): number {
   return 1;
 }
 
-function record(store: Store, file: string | undefined): number {
+function readRecord(file: string | undefined): unknown {
   if (file === undefined)
     throw new ExitError(USAGE_EXIT, `record needs --file\n${USAGE}`);
   const raw = attempt("unreadable", `${file} is not a readable JSON file`, () =>
@@ -45,7 +47,22 @@ function record(store: Store, file: string | undefined): number {
     throw new ExitError(USAGE_EXIT, raw.failure.reason, {
       cause: raw.failure.cause,
     });
-  const result = store.record(raw.value);
+  return raw.value;
+}
+
+/** Whether the record can be a store's first: a study that names its repository. */
+function startsStore(raw: unknown, repository: string): boolean {
+  const parsed = parseRecord(raw);
+  return (
+    parsed.ok &&
+    parsed.value.type === "study" &&
+    normalizeRepository(parsed.value.repository) ===
+      normalizeRepository(repository)
+  );
+}
+
+function record(store: Store, raw: unknown): number {
+  const result = store.record(raw);
   if (!result.ok) return refuse(result.failure.code, result.failure.reason);
   console.log(JSON.stringify({ ok: true, ...result.value }));
   return 0;
@@ -80,15 +97,16 @@ function run(argv: string[], env: Record<string, string | undefined>): number {
       USAGE_EXIT,
       `expire needs --retention-days, a whole number up to ${MAX_RETENTION_DAYS}\n${USAGE}`,
     );
-  // Only a record may start a store: a mistyped name must not look like one
+  const raw = command === "record" ? readRecord(values.file) : undefined;
+  // Only a study may start a store: a mistyped name must not look like one
   // with nothing in it to report or expire.
   const opened = openStore(values.repository, env, {
-    existing: command !== "record",
+    existing: !startsStore(raw, values.repository),
   });
   if (!opened.ok) return refuse(opened.failure.code, opened.failure.reason);
   const store = opened.value;
   try {
-    if (command === "record") return record(store, values.file);
+    if (command === "record") return record(store, raw);
     const done =
       command === "report" ? store.report(asOfMs) : store.expire(asOfMs, days);
     if (!done.ok) return refuse(done.failure.code, done.failure.reason);
@@ -101,7 +119,7 @@ function run(argv: string[], env: Record<string, string | undefined>): number {
               asOf: done.value.model.asOf,
               ...done.value.paths,
             }
-          : { ok: true, ...done.value },
+          : { ok: true, directory: store.directory, ...done.value },
       ),
     );
     return 0;

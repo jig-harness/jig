@@ -6,6 +6,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -18,7 +19,7 @@ import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
 import { Defect } from "../../../plugin/shared/errors.ts";
 import { truncateLog } from "./expiry.ts";
-import { renderMarkdown } from "./markdown.ts";
+import { escapeMarkdown, renderMarkdown } from "./markdown.ts";
 import { storeSlug } from "./location.ts";
 import { MIGRATIONS } from "./schema.ts";
 import {
@@ -173,6 +174,7 @@ describe("stored text in the Markdown", () => {
     const plain = render("plain words");
     for (const end of ["\n\n", "\r\r", "\r\n", "\u2028", " "])
       expect(render(hostile.join(end))).toBe(plain);
+    expect(escapeMarkdown("a\u202Eb\u2066c")).toBe("abc");
   });
 });
 
@@ -333,9 +335,12 @@ describe("expiry", () => {
   it("keeps bundles inside the retention", () => {
     const store = openExample(scratch());
     const { id } = put(store, study());
-    put(store, bundle(id, "fresh", { at: "2026-12-30T00:00:00.000Z" }));
+    put(store, bundle(id, "fresh", { at: "2026-12-24T00:00:00.001Z" }));
+    const kept = store.expire(AS_OF, 7);
+    expect(kept.ok && kept.value.expiredBundles).toBe(0);
+    put(store, bundle(id, "a week old", { at: "2026-12-24T00:00:00.000Z" }));
     const expired = store.expire(AS_OF, 7);
-    expect(expired.ok && expired.value.expiredBundles).toBe(0);
+    expect(expired.ok && expired.value.expiredBundles).toBe(1);
     store.close();
   });
 });
@@ -364,11 +369,15 @@ describe("report files and expiry together", () => {
   it("sweeps a report's leftover temporary files when it expires", () => {
     const store = openExample();
     put(store, study());
-    writeFileSync(join(store.directory, ".report.json.abc123.tmp"), "partial");
-    expect(store.expire(AS_OF, 7).ok).toBe(true);
-    expect(readdirSync(store.directory)).not.toContain(
-      ".report.json.abc123.tmp",
-    );
+    const leftover = ".report.json.abc123.tmp";
+    for (const act of [
+      () => store.report(AS_OF),
+      () => store.expire(AS_OF, 7),
+    ]) {
+      writeFileSync(join(store.directory, leftover), "partial");
+      expect(act().ok).toBe(true);
+      expect(readdirSync(store.directory)).not.toContain(leftover);
+    }
     store.close();
   });
 
@@ -399,7 +408,7 @@ describe("report files and expiry together", () => {
     expect(markdown).toContain("## All findings");
     expect(table).toContain(FID.slice(0, 11));
     expect(table).toContain("accepted");
-    expect(table).toContain("D check 1: R, S");
+    expect(table).toContain(`${id.slice(0, 8)} D check 1: R, S`);
     expect(table).toContain("It misleads new users.");
     expect(table).toContain("Document the default as off.");
     expect(markdown).toContain("docs/procedure\\-pilot.md");
@@ -413,10 +422,43 @@ describe("report files and expiry together", () => {
     // A file where the store's directory should be: no log can be looked up.
     const file = join(scratch(), "file");
     writeFileSync(file, "");
-    expect(truncateLog(db, file)).toBe(false);
+    expect(() => truncateLog(db, file)).toThrow();
     expect(truncateLog(db, scratch())).toBe(true);
     db.close();
+    // Another connection reading the log keeps it from being emptied.
+    const { id } = put(store, study());
+    const reader = new Database(join(store.directory, "state.sqlite"));
+    reader.run("BEGIN");
+    reader.query("SELECT COUNT(*) FROM studies").get();
+    put(store, bundle(id, "held by a reader"));
+    openDatabase({
+      path: join(store.directory, "state.sqlite"),
+      migrations: MIGRATIONS,
+      busyMs: 0,
+    });
+    const held = store.expire(AS_OF, 0);
+    expect(held.ok && held.value.walTruncated).toBe(false);
+    reader.run("COMMIT");
+    reader.close();
+    const done = store.expire(AS_OF, 0);
+    expect(done.ok && done.value.walTruncated).toBe(true);
     store.close();
+  });
+});
+
+describe("permissions", () => {
+  it("makes a loosened store owner-only again when it opens", () => {
+    const home = scratch();
+    const store = openExample(home);
+    const path = join(store.directory, "state.sqlite");
+    store.close();
+    chmodSync(path, 0o644);
+    chmodSync(store.directory, 0o755);
+    openExample(home).close();
+    exceptOnWindows("Windows keeps access in lists, not in the mode", () => {
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(statSync(store.directory).mode & 0o777).toBe(0o700);
+    });
   });
 });
 
@@ -499,7 +541,33 @@ describe("command", () => {
       expectSpawnExit(done, 1);
       expect(JSON.parse(done.stderr).code).toBe("no-store");
     }
+    // Nor does a record that could not be the first of one.
+    for (const raw of [
+      reservation("a".repeat(64), "check"),
+      study(),
+      { version: 1, type: "study" },
+    ]) {
+      const file = join(scratch(), "record.json");
+      writeFileSync(file, JSON.stringify(raw));
+      const done = await run(
+        ["record", "--repository", "example/ap", "--file", file],
+        home,
+      );
+      expectSpawnExit(done, 1);
+    }
     expect(readdirSync(home)).toEqual([]);
+  });
+
+  it("names the directory it expired", async () => {
+    const home = scratch();
+    const store = openExample(home);
+    const done = await run(
+      ["expire", "--repository", REPOSITORY, "--retention-days", "90"],
+      home,
+    );
+    expectSpawnExit(done, 0);
+    expect(JSON.parse(done.stdout).directory).toBe(store.directory);
+    store.close();
   });
 
   it("creates one attempt when many processes reserve it at once", async () => {
@@ -547,7 +615,7 @@ describe("command", () => {
       home,
     );
     expectSpawnExit(other, 1);
-    expect(JSON.parse(other.stderr).code).toBe("wrong-repository");
+    expect(JSON.parse(other.stderr).code).toBe("no-store");
     const mismatch = scratch();
     expectSpawnExit(
       await run(

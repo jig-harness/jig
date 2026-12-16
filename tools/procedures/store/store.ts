@@ -164,7 +164,10 @@ function requireStore(env: Env, repository: string): Outcome<void, StoreCode> {
   if (!exists.ok) return exists;
   return exists.value
     ? ok(undefined)
-    : failed("no-store", `nothing was ever recorded for ${repository}`);
+    : failed(
+        "no-store",
+        `nothing was ever recorded for ${repository}; a store starts with a study that names it`,
+      );
 }
 
 /**
@@ -233,10 +236,18 @@ export function openStore(
         return ok(clearExpired(db, asOfMs, cutoff));
       });
       if (!cleared.ok) return cleared;
-      const walTruncated = truncateLog(db, directory);
+      const truncated = attempt(
+        "storage-failed",
+        "the text was cleared but the log may still hold it",
+        () => truncateLog(db, directory),
+      );
+      if (!truncated.ok) return truncated;
       const regenerated = report(asOfMs);
       if (!regenerated.ok) return regenerated;
-      return ok({ expiredBundles: cleared.value, walTruncated });
+      return ok({
+        expiredBundles: cleared.value,
+        walTruncated: truncated.value,
+      });
     },
     close() {
       closeDatabase(path);

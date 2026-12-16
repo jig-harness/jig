@@ -1,14 +1,16 @@
 /**
  * The records the store accepts. Each arrives as `unknown` and is read with
  * the shared shapes: closed objects, bounded sizes, instants in one form.
- * Text that redaction would change is refused (`unsanitized`), so no address
- * or account identifier reaches the store.
+ * Text that redaction would change, or that holds a token in a known vendor's
+ * form, is refused (`unsanitized`), so no address, account identifier or such
+ * token reaches the store.
  *
  * Reports (`report.ts`) never hold raw logs; the only free text kept is
  * sanitized and short, and the long text (claims, recommendations, judge
  * reasons) lives in bundles that expire.
  */
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import { scanCredentials } from "../../../plugin/shared/credential-grammar.ts";
 import { redactStrings } from "../../../plugin/shared/redact.ts";
 import {
   type Infer,
@@ -61,7 +63,7 @@ const manifestInput = closed({
   revision: label(),
   scope: text(),
   observedAt: instant(),
-  content: digest(),
+  content: s.nullable(digest()),
   required: s.boolean(),
   coverage: coverage(),
   gap: s.nullable(text()),
@@ -362,6 +364,17 @@ function invalid(type: string, why: string) {
   return failed("invalid-record" as const, `${type} record: ${why}`);
 }
 
+/** What an input says of its coverage that its gap or content denies, or null. */
+function inputProblem(
+  input: StudyRecord["cases"][number]["inputs"][number],
+): string | null {
+  if ((input.coverage === "complete") !== (input.gap === null))
+    return "needs a gap exactly when its coverage is not complete";
+  return (input.coverage === "unavailable") === (input.content === null)
+    ? null
+    : "has null content exactly when it was unavailable";
+}
+
 function studyProblem(record: StudyRecord): string | null {
   const instances = new Set(record.instances.map((item) => item.instance));
   const seen = new Set<string>();
@@ -374,9 +387,11 @@ function studyProblem(record: StudyRecord): string | null {
     const ids = new Set(item.inputs.map((input) => input.id));
     if (ids.size !== item.inputs.length)
       return `case ${key} repeats an input id`;
-    for (const input of item.inputs)
-      if ((input.coverage === "complete") !== (input.gap === null))
-        return `input ${input.id} of case ${key} needs a gap exactly when its coverage is not complete`;
+    for (const input of item.inputs) {
+      const problem = inputProblem(input);
+      if (problem !== null)
+        return `input ${input.id} of case ${key} ${problem}`;
+    }
   }
   for (const item of record.exclusions)
     if (!instances.has(item.instance))
@@ -461,6 +476,22 @@ function semanticProblem(record: ParsedRecord): string | null {
   }
 }
 
+/**
+ * Whether the text holds a token in a known vendor's form, alone or as a value.
+ * The grammar also marks every value named like a secret (`token: string`);
+ * those are ordinary source, which a snapshot may hold.
+ */
+function holdsToken(text: string): boolean {
+  return scanCredentials(text).spans.some(({ start, end, what }) => {
+    if (what.kind === "token") return true;
+    const value = text.slice(start, end).replace(/^[^:=\s]*[:=\s"']+/, "");
+    return value.length < end - start && holdsToken(value);
+  });
+}
+
+const withoutToken = (text: string): string =>
+  holdsToken(text) ? "<redacted>" : text;
+
 /** Read one versioned record from untrusted JSON. */
 export function parseRecord(raw: unknown): Outcome<ParsedRecord, RecordCode> {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw))
@@ -475,7 +506,7 @@ export function parseRecord(raw: unknown): Outcome<ParsedRecord, RecordCode> {
       `type must be one of ${Object.keys(SHAPES).join(", ")}`,
     );
   const shape: Shape = SHAPES[type as keyof typeof SHAPES];
-  if (JSON.stringify(redactStrings(raw)) !== JSON.stringify(raw))
+  if (JSON.stringify(redactStrings(raw, withoutToken)) !== JSON.stringify(raw))
     return failed(
       "unsanitized",
       `${type} record: text that redaction would change`,

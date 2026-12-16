@@ -14,7 +14,6 @@
  * bytes: the row stays, empty.
  */
 import type { Database } from "bun:sqlite";
-import { swallow } from "../../../plugin/shared/errors.ts";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { isoFromMs } from "../../../plugin/shared/time.ts";
@@ -63,20 +62,14 @@ export function clearExpired(
 
 /**
  * Checkpoint and truncate the log; whether it is known to be empty afterwards.
- * What cannot be looked at is never called empty.
+ * Throws when the log cannot be emptied or looked at for another reason than
+ * a connection that holds it.
  */
 export function truncateLog(db: Database, dir: string): boolean {
-  try {
-    const row = db.query("PRAGMA wal_checkpoint(TRUNCATE)").get() as {
-      busy: number;
-    } | null;
-    if (row === null || row.busy !== 0) return false;
-    const log = statSync(join(dir, `${DATABASE_FILE}-wal`), {
-      throwIfNoEntry: false,
-    });
-    return log === undefined || log.size === 0;
-  } catch (error) {
-    swallow(error, "the result says the log is not known to be empty");
-    return false;
-  }
+  // A connection that holds the log keeps it from shrinking, which shows below.
+  db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  const log = statSync(join(dir, `${DATABASE_FILE}-wal`), {
+    throwIfNoEntry: false,
+  });
+  return log === undefined || log.size === 0;
 }

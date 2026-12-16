@@ -54,7 +54,7 @@ export type IngestCode =
 
 export interface RecordResult {
   type: ParsedRecord["type"];
-  /** The study id, the intervention key or the content digest of the record. */
+  /** The study id, the intervention or decision key, or the content digest of the record. */
   id: string;
   /** Whether this call stored something new. */
   created: boolean;
@@ -80,7 +80,10 @@ function inserted(db: Database): boolean {
 /** The study id: the digest of its content without the seal time. */
 export function studyId(record: StudyRecord): string {
   const { sealedAt: _sealedAt, ...content } = record;
-  return digestOf(content);
+  return digestOf({
+    ...content,
+    repository: normalizeRepository(record.repository),
+  });
 }
 
 /** Keep a study once. Copies that differ only in seal time are one study, sealed at the earliest. */
@@ -438,12 +441,24 @@ function putDisposition(
     row === null
       ? undefined
       : reportedBy(repository, row.body).get(record.observation.finding);
-  return reported?.id === record.finding
-    ? putEvent(db, record.type, digestOf(record), record)
-    : failed(
-        "unknown-observation",
-        `no settled attempt reported ${record.finding} as ${record.observation.finding}`,
-      );
+  if (row === null || reported?.id !== record.finding)
+    return failed(
+      "unknown-observation",
+      `no settled attempt reported ${record.finding} as ${record.observation.finding}`,
+    );
+  const { finishedAt } = stored<StoredSettlement>(row.body);
+  if (record.date < finishedAt)
+    return failed(
+      "impossible-time",
+      `the decision is dated before its observation ended, at ${finishedAt}`,
+    );
+  // One decision an instant, or nothing would say which of two stands.
+  return putEvent(
+    db,
+    record.type,
+    `${record.finding}|${record.type}|${record.date}`,
+    record,
+  );
 }
 
 function aboutFinding(

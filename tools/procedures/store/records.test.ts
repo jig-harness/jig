@@ -45,6 +45,41 @@ describe("parseRecord", () => {
     if (!parsed.ok) expect(parsed.failure.reason).toContain("repository");
   });
 
+  it("refuses a token in a known vendor's form, and keeps source that names one", () => {
+    const content = (text: string) => parseRecord(bundle("a".repeat(64), text));
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    for (const text of [
+      token,
+      `token = "${token}"`,
+      `curl -H "Authorization: Bearer ${token}"`,
+    ]) {
+      const parsed = content(text);
+      expect(parsed.ok ? null : parsed.failure.code).toBe("unsanitized");
+    }
+    for (const text of ["token: string;", "tokens: 120", "secret: s.string()"])
+      expect(content(text).ok).toBe(true);
+  });
+
+  it("takes an input without content exactly when the input was unavailable", () => {
+    const withInput = (extra: Record<string, unknown>) => {
+      const [first, ...rest] = studyCase("D").inputs as Record<
+        string,
+        unknown
+      >[];
+      return parseRecord(
+        study({
+          cases: [
+            studyCase("D", { inputs: [{ ...first, ...extra }, ...rest] }),
+          ],
+        }),
+      ).ok;
+    };
+    const gone = { coverage: "unavailable", gap: "no archived workflow" };
+    expect(withInput({ ...gone, content: null })).toBe(true);
+    expect(withInput({ content: null })).toBe(false);
+    expect(withInput({ ...gone, content: "a".repeat(64) })).toBe(false);
+  });
+
   it("refuses text that redaction would change", () => {
     const parsed = parseRecord(
       study({

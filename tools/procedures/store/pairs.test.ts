@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { parseMs } from "../../../plugin/shared/time.ts";
+import { renderMarkdown } from "./markdown.ts";
 import {
   AS_OF,
   bundle,
@@ -266,7 +267,7 @@ describe("paired counts", () => {
           revision: "d1",
           scope: "s",
           observedAt: "2026-12-16T00:00:00.000Z",
-          content: "a".repeat(64),
+          content: null,
           required: true,
           coverage: "unavailable",
           gap: "no archived workflow",
@@ -293,6 +294,13 @@ describe("paired counts", () => {
     const ordinary = rows.find((pair) => pair.cohort === "ordinary");
     expect(ordinary?.complete).toBe(0);
     expect(ordinary?.incomplete[0]?.reasons.join(" ")).toContain("unavailable");
+    // What never existed is a gap, not evidence the store has lost.
+    expect(
+      store
+        .model(AS_OF)
+        .missingEvidence.flatMap((item) => item.neededBy)
+        .filter((text) => text.startsWith("input P of machine-defaults/D")),
+    ).toEqual([]);
     const control = rows.find((pair) => pair.cohort === "control");
     expect(control?.incomplete[0]?.reasons.join(" ")).toContain("not settled");
     const unsettled = store
@@ -321,6 +329,58 @@ describe("paired counts", () => {
     );
     runPair(store, id);
     expect(store.model(AS_OF).pairs[0]?.complete).toBe(1);
+  });
+
+  it("counts each recommendation of one cause, and one cause however it is written", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    const check = checkReport("D", [
+      finding("A"),
+      finding("B", { recommendation: "Remove the setting." }),
+      finding("C", { cause: "Stale  Default" }),
+    ]);
+    settle(store, settlement(id, "check", check));
+    // The judge dismisses one copy of a piece of advice and confirms the other.
+    settle(
+      store,
+      judgeSettlement(
+        id,
+        check,
+        judgeReport("D", [
+          disposition("A", "confirm"),
+          disposition("B", "uncertain"),
+          disposition("C", "dismiss"),
+        ]),
+      ),
+    );
+    const pair = store
+      .model(AS_OF)
+      .pairs.find((row) => row.cohort === "ordinary");
+    expect(pair?.counts).toEqual({
+      retained: 1,
+      uncertain: 1,
+      dismissed: 0,
+      added: 0,
+    });
+  });
+
+  it("gives one study one id however its repository is spelled", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    const again = put(store, study({ repository: "Example/App" }));
+    expect(again).toMatchObject({ id, created: false });
+  });
+
+  it("names the study of every attempt in the Markdown", () => {
+    const { store, studyId } = seeded();
+    put(store, reservation(studyId, "check", { number: 2 }));
+    const markdown = renderMarkdown(store.model(AS_OF));
+    const short = studyId.slice(0, 8);
+    for (const title of ["### Retries", "## Incomplete attempts"])
+      expect(markdown.slice(markdown.indexOf(title)).split("\n")[4]).toContain(
+        short,
+      );
+    expect(markdown).toContain(`${short} D check 1: R, S`);
   });
 
   it("counts two causes apart whatever characters their scopes hold", () => {

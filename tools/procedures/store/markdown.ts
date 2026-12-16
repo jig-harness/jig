@@ -9,12 +9,14 @@ import type { ReportModel } from "./report.ts";
 
 /**
  * Escape text for one Markdown line or table cell: every line ending and
- * control character becomes a space, and no character starts markup, ends a
- * cell or makes a bare address a link.
+ * control character becomes a space, what would reorder the text on screen is
+ * dropped, and no character starts markup, ends a cell or makes a bare address
+ * a link.
  */
 export function escapeMarkdown(text: string): string {
   return text
     .replace(/[\s\p{Cc}\u2028\u2029]+/gu, " ")
+    .replace(/\p{Bidi_Control}/gu, "")
     .replace(/[\\`*_{}[\]<>()#+!|~&@-]/g, (char) => `\\${char}`)
     .replaceAll("://", ":\\/\\/")
     .replace(/(www)\./gi, "$1\\.");
@@ -83,6 +85,28 @@ function rejectedSection(model: ReportModel): string[] {
   ];
 }
 
+/** Every decision, so a reason outlives the revisit or recurrence that ended it. */
+function decisionSection(model: ReportModel): string[] {
+  const rows = model.findings.flatMap((row) =>
+    row.decisions.map((item) => [
+      code(row.id.slice(0, 11)),
+      item.date,
+      item.decision,
+      cell(item.reason),
+      cell(item.revisit),
+      item.date === row.decision?.date ? "yes" : "no",
+    ]),
+  );
+  return [
+    "## Decisions",
+    "",
+    ...table(
+      ["Finding", "Date", "Decision", "Reason", "Revisit when", "Stands"],
+      rows,
+    ),
+  ];
+}
+
 function studySection(model: ReportModel): string[] {
   const day = (study: ReportModel["studies"][number]) => [
     code(study.id.slice(0, 8)),
@@ -113,15 +137,13 @@ function allFindings(model: ReportModel): string[] {
     row.status,
     row.novelty ?? "unseen",
     cell(row.recommendation ?? NOT_HELD),
-    row.decision === null
-      ? "none"
-      : `${row.decision.decision}: ${cell(row.decision.reason)}`,
+    row.decision?.decision ?? "none",
     `${row.firstSeen ?? "?"} to ${row.lastSeen ?? "?"}`,
     cell(
       row.evidence
         .map(
           (item) =>
-            `${item.case} ${item.arm} ${item.number}: ${item.inputs.join(", ")}`,
+            `${item.study.slice(0, 8)} ${item.case} ${item.arm} ${item.number}: ${item.inputs.join(", ")}`,
         )
         .join("; "),
     ),
@@ -241,8 +263,9 @@ function pairSection(model: ReportModel): string[] {
     "### Retries",
     "",
     ...table(
-      ["Case", "Arm", "Attempt", "Status", "Charge"],
+      ["Study", "Case", "Arm", "Attempt", "Status", "Charge"],
       model.retries.map((item) => [
+        code(item.study.slice(0, 8)),
         cell(`${item.instance}/${item.case}`),
         item.arm,
         String(item.number),
@@ -257,6 +280,7 @@ function attemptSection(model: ReportModel): string[] {
   const rows = model.attempts
     .filter((item) => item.status !== "complete")
     .map((item) => [
+      code(item.study.slice(0, 8)),
       cell(`${item.instance}/${item.case}`),
       item.arm,
       String(item.number),
@@ -267,7 +291,10 @@ function attemptSection(model: ReportModel): string[] {
   return [
     "## Incomplete attempts",
     "",
-    ...table(["Case", "Arm", "Attempt", "Status", "Reason", "Charge"], rows),
+    ...table(
+      ["Study", "Case", "Arm", "Attempt", "Status", "Reason", "Charge"],
+      rows,
+    ),
   ];
 }
 
@@ -321,6 +348,7 @@ export function renderMarkdown(model: ReportModel): string {
     ...rejectedSection(model),
     ...findingSection(model, "Resolved", sections.resolved),
     ...allFindings(model),
+    ...decisionSection(model),
     ...studySection(model),
     ...pairSection(model),
     ...attemptSection(model),
