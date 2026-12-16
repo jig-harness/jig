@@ -164,6 +164,101 @@
         "principalId": { "$ref": "#/$defs/nullableSubjectId" }
       }
     },
+    "contextBundleRole": {
+      "type": "string",
+      "enum": ["rules", "skills", "docs", "knowledge", "tools"]
+    },
+    "contextBundleRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bundleId", "repoId", "commitSha", "digest", "role"],
+      "properties": {
+        "bundleId": { "$ref": "#/$defs/idToken" },
+        "repoId": { "$ref": "#/$defs/repoSlug" },
+        "commitSha": { "$ref": "#/$defs/gitSha40" },
+        "digest": { "$ref": "#/$defs/sha256Digest" },
+        "role": { "$ref": "#/$defs/contextBundleRole" }
+      }
+    },
+    "appliedContextBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bundleId", "repoId", "commitSha", "digest"],
+      "properties": {
+        "bundleId": { "$ref": "#/$defs/idToken" },
+        "repoId": { "$ref": "#/$defs/repoSlug" },
+        "commitSha": { "$ref": "#/$defs/gitSha40" },
+        "digest": { "$ref": "#/$defs/sha256Digest" }
+      }
+    },
+    "connectorProfileId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9-]*:[a-z0-9._-]+$"
+    },
+    "tokenBreakdownEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model",
+        "inputTokens",
+        "outputTokens",
+        "startedAtMs",
+        "endedAtMs"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "stage": { "$ref": "#/$defs/subjectId" },
+        "inputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "outputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "cacheReadTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "cacheWriteTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "reasoningTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "startedAtMs": { "$ref": "#/$defs/epochMs" },
+        "endedAtMs": { "$ref": "#/$defs/epochMs" },
+        "sourceEventId": { "$ref": "#/$defs/idToken" }
+      }
+    },
+    "usageMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputTokens", "outputTokens", "tokenBreakdown"],
+      "properties": {
+        "inputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "outputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "cachedInputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "estimatedCostMicroUsd": { "$ref": "#/$defs/nonNegSeq" },
+        "tokenBreakdown": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/tokenBreakdownEntry" }
+        }
+      }
+    },
+    "learningSignal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["signalId", "category", "targetRef", "summaryDigest"],
+      "properties": {
+        "signalId": { "$ref": "#/$defs/idToken" },
+        "category": {
+          "type": "string",
+          "enum": ["scaffolding", "config", "procedure", "gate", "rule"]
+        },
+        "targetRef": { "$ref": "#/$defs/subjectId" },
+        "summaryDigest": { "$ref": "#/$defs/sha256Digest" },
+        "artifactId": { "$ref": "#/$defs/idToken" }
+      }
+    },
     "hostScope": {
       "type": "object",
       "additionalProperties": false,

@@ -30,7 +30,21 @@
       "inputTokens": 12000,
       "outputTokens": 1800,
       "cachedInputTokens": 6000,
-      "estimatedCostMicroUsd": 55000
+      "estimatedCostMicroUsd": 55000,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "conflict.resolve",
+          "inputTokens": 12000,
+          "outputTokens": 1800,
+          "cacheReadTokens": 6000,
+          "cacheWriteTokens": 1200,
+          "startedAtMs": 1765900008000,
+          "endedAtMs": 1765900040000,
+          "sourceEventId": "ev-tok-1"
+        }
+      ]
     },
     "actorAttribution": {
       "sourceSystem": "hub",

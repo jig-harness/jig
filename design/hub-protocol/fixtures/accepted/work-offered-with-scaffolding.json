@@ -1,0 +1,35 @@
+{
+  "kind": "work.offered",
+  "v": 1,
+  "id": "ev-scaf-01",
+  "payload": {
+    "streamSeq": 950,
+    "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+    "workId": "w7",
+    "repo": "acme/app",
+    "actionKind": "conflict.resolve",
+    "evidenceRevision": 81,
+    "evaluationGeneration": 12,
+    "grantRevision": 5,
+    "offerExpiresAtMs": 1765900046000,
+    "contextBundles": [
+      {
+        "bundleId": "org-rules-core",
+        "repoId": "acme/agent-scaffolding",
+        "commitSha": "1111111111111111111111111111111111111111",
+        "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+        "role": "rules"
+      },
+      {
+        "bundleId": "org-skills-sec",
+        "repoId": "acme/agent-scaffolding",
+        "commitSha": "1111111111111111111111111111111111111111",
+        "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "role": "skills"
+      }
+    ],
+    "requiredConnectors": [
+      "mcp:org-knowledge-ro"
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 # Hosted Hub Protocol — Verification Matrix
 
-This matrix maps every cataloged operation (`OP-ID-01` through `OP-EXT-15`,
-90 operations total) to its risk class and verification obligations under
+This matrix maps every cataloged operation (`OP-ID-01` through `OP-EXT-17`,
+92 operations total) to its risk class and verification obligations under
 [hub-verification.md](../hub-verification.md). It distinguishes **design-time**
 checks (executed in this repository now via
 `tools/design/verify-hub-protocol.ts`) from **implementation-time** checks
@@ -61,7 +61,7 @@ and model-check the following cross-operation invariants before cutover:
 
 ---
 
-## 3. Operation-by-operation verification matrix (90 operations)
+## 3. Operation-by-operation verification matrix (92 operations)
 
 ### Boundary 1: Identity, Epoch, Enrollment and Token Lifecycle (`OP-ID-01`..`OP-ID-13`)
 
@@ -76,7 +76,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-ID-07` | A | Schema + fixtures + Trace 5 validated | Signed current-epoch retry within 24h returns `alreadyRevoked: true`; other `/v1/*` routes return `401 credential-revoked` |
 | `OP-ID-08` | B | Schema + fixtures | `defaultBranchSha` + `policyDigest` canonical `RFC 8785` parity; `repo.default-branch-moved` trigger test |
 | `OP-ID-09` | C | Schema + fixtures | Unauthenticated health reflects `ok`/`quarantine`/`degraded`/`paused` without leaking secrets |
-| `OP-ID-10` | B | Catalog contract + CLI auth tests | Trusted-front vs `__Host-jig_session` cookie + `Origin`/`X-Jig-Csrf` hostile tests |
+| `OP-ID-10` | B | Schema + accepted/rejected fixtures (`contextBundles[]` pin checks) | `defaultBranchSha`, `policyDigest` canonical `RFC 8785` parity, immutable `contextBundles[]` pin & logical `requiredConnectors[]` checks |
 | `OP-ID-11` | A | Catalog contract + authority registry rules | Unmanaged `<org>/.jig-hub-authority` `404` proof-of-absence vs managed `403 authority-unverified` fail-closed tests |
 | `OP-ID-12` | A | Catalog contract + Admin CLI separation | Verify Admin CLI commands never bind to `/v1/*`, `/feed/*`, or `/webhooks/*` listeners |
 | `OP-ID-13` | A | Schema + fixtures | Token class enforcement (`service-read` barred from `work.operate` and human-only `work.release`); immediate revocation (`401 token-revoked`) |
@@ -123,7 +123,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-HOST-04` | A | Schema + fixtures + Traces 1 & 5 validated | Replay-before-freshness returns live `work.granted` (`replayed: true`), or `lease-expired`/`attempt-closed`; blocks during quarantine |
 | `OP-HOST-05` | A | Schema + fixtures | Batch limit 200; Lean preservation across `work-stopped`, `incarnation-fenced`, `quarantine-active`, `lease-lost` |
 | `OP-HOST-06` | A | Schema + fixtures + Trace 1 validated | Lean preservation: `exclusivityStillHeld: true` whenever any admitted effect remains unsettled |
-| `OP-HOST-07` | A | Schema + fixtures + Trace 1 validated | `proposal` binds `(attempt, patchDigest)` without closing attempt; `terminal` closes attempt only if no unsettled effect; captures `usage` + `actorAttribution` |
+| `OP-HOST-07` | A | Schema + accepted/rejected fixtures + Trace 1 validated | `proposal` binds `(attempt, patchDigest)` without closing attempt; `terminal` closes attempt only if no unsettled effect; captures per-model `usage.tokenBreakdown[]` (tri-state & `endedAtMs >= startedAtMs`), `appliedContextBundles[]`, `approvedConnectorIds[]`, `actorAttribution` and strictly advisory `learningSignals[]` |
 | `OP-HOST-08` | B | Schema + fixtures | Read-only snapshot consistency with `evidenceRevision` and `snapshotDigest` |
 | `OP-HOST-09` | A | Schema + fixtures | Enforces `ownerEligible: true` (`403 owner-ineligible`); monotonic `ownerGeneration` fencing |
 | `OP-HOST-10` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced notice duty; publication routed through `effect.*` with `ownerLeaseId`/`ownerGeneration` |
@@ -137,7 +137,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-HOST-18` | D | Catalog retirement entry | Verify retired routes/discovery ticks/offline `OwnerReleaseProof` are absent in cutover build |
 | `OP-HOST-19` | B | Schema + fixtures | Paged `host.resync` returns `completionCursor` only on `complete: true`; replaces expired feed cursor |
 | `OP-HOST-20` | A | Schema + fixtures + Trace 2 validated | Crash-recovery listing of active leases, pending reservations, and uncertain effects across prior incarnations |
-| `OP-HOST-21` | B | Schema + fixtures | Explicit offer decline releases offer immediately for re-offer without waiting for 45s expiry |
+| `OP-HOST-21` | B | Schema + accepted fixtures (`connector-unapproved`) | Explicit offer decline (including `bundle-unavailable` and `connector-unapproved`) releases offer immediately for re-offer without waiting for 45s expiry |
 
 ### Boundary 5: Plugin, Harness and Worker (`OP-WORK-01`..`OP-WORK-10`)
 
@@ -145,7 +145,7 @@ and model-check the following cross-operation invariants before cutover:
 | --- | --- | --- | --- |
 | `OP-WORK-01` | C | Schema + fixtures | Pinned binary direct exec (no shell/`PATH`); manifest/package digest mismatch exits `4`; zero non-protocol stdout |
 | `OP-WORK-02` | C | Schema + fixtures | Proposal-only `pickup.execute` omits `leaseId`; artifact digests verified before `work.result` |
-| `OP-WORK-03` | C | Schema + fixtures + Trace 1 validated | Proposal-only `conflict.resolve` omits `leaseId` (rejected fixture verifies!); returns `usage` |
+| `OP-WORK-03` | C | Schema + accepted/rejected fixtures + Trace 1 validated | Proposal-only `conflict.resolve` omits `leaseId`, enforces `contextMounts[].readOnly: true` and host-brokered `approvedConnectors[]`; returns per-model `usage.tokenBreakdown[]` |
 | `OP-WORK-04` | C | Schema + accepted/rejected fixtures | Uses `threadRevision` (never bare `revision`); omits `leaseId`; validates thread dispositions |
 | `OP-WORK-05` | C | Schema + fixtures | Proposal-only `ci.repair` omits `leaseId`; verifies local check outcome and patch digest |
 | `OP-WORK-06` | C | Schema + fixtures | Proposal-only `followup.execute` omits `leaseId`; verifies settled arms evidence |
@@ -168,7 +168,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-EFF-08` | A | Schema + fixtures | Conditional abandon fails with `409 already-consumed` if `effect.consume` committed first; cleanly frees reservation otherwise |
 | `OP-EFF-09` | A | Schema + fixtures + Trace 3 validated | Keeps `exclusivityHeld: true`, raises Inbox item, awaits Admin CLI `admin.effect.resolve` (`operator-resolved`) |
 
-### Boundary 7: Extensions (`OP-EXT-01`..`OP-EXT-15`)
+### Boundary 7: Extensions (`OP-EXT-01`..`OP-EXT-17`)
 
 | Operation ID | Risk | Design-time check | Implementation-time verification |
 | --- | --- | --- | --- |
@@ -187,6 +187,8 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-EXT-13` | D | Catalog deferred-scope entry | Deferred past cutover (cost attribution report API) |
 | `OP-EXT-14` | D | Catalog deferred-scope entry | Deferred past cutover (custom policy webhook evaluator) |
 | `OP-EXT-15` | D | Catalog deferred-scope entry (teams hierarchy) | Deferred past cutover (acyclic teams graph/cycle rejection, read-only manager `teamSubtree ∩ readRepositories`, point-in-time attribution, `IdP`/`SCIM`/GitHub Teams sync) |
+| `OP-EXT-16` | D | Schema cutover hooks + accepted/rejected fixtures + catalog contract | Deferred past cutover (pinned scaffolding bundle fetch/digest verification outside target git worktree, local host-approval connector table, OpenCode 2.x/Claude Code/Codex adapter translation without shadowing Jig skills or `policies`, prompt-cache prefix validation) |
+| `OP-EXT-17` | D | Schema cutover hook (`learningSignals[]`) + accepted/rejected fixtures + catalog contract | Deferred past cutover (cross-repo aggregation of `learningSignals[]`, review dispositions and per-model token/cache metrics into human-reviewed tracker issues or draft pull requests; verify zero automatic policy/pin mutation) |
 
 ---
 

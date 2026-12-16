@@ -24,8 +24,8 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **State transition / Durable decision point:** Holds up to 30s and answers immediately with `host.batch` carrying `fromCursor`, `cursor`, `streamSeq`, `grantRevision`, optional `reset: true` + `resetReason` (`cursor-expired | grant-changed | hub-restored`), and `events[]` where each event is one of seven closed kinds:
   - `pr.changed` (`forgeId`, `repoId`, `pullId`, `evidenceRevision`, `fields[]`)
   - `tracker.changed` (`trackerInstanceId`, `trackerNamespace`, `issueId`, `evidenceRevision`, `fields[]`)
-  - `work.offered` (`offerId`, `workId`, `workKind`, `evaluationGeneration`, `evidenceRevision`, `grantRevision`, `offerExpiresAtMs`, `priorityRank`)
-  - `duty.offered` (`offerId`, `workId`, `dutyKind`, `repoId`, `evaluationGeneration`, `evidenceRevision`, `grantRevision`, `offerExpiresAtMs`)
+  - `work.offered` (`offerId`, `workId`, `repo`, `actionKind`, `evidenceRevision`, `evaluationGeneration`, `grantRevision`, `offerExpiresAtMs`, optional pinned `contextBundles[]`, optional logical `requiredConnectors[]`)
+  - `duty.offered` (`offerId`, `workId`, `repo`, `dutyKind`, `ownerGeneration`, `evidenceRevision`, `evaluationGeneration`, `grantRevision`, `offerExpiresAtMs`, optional pinned `contextBundles[]`, optional logical `requiredConnectors[]`)
   - `work.stopped` (`workId`, `attempt` nullable, `reason`: `stop | hold | superseded`, `evidenceRevision`, `stoppedAtMs`)
   - `grant.changed` (`grantRevision`, `grantExpiresAtMs`, `removedRepositories[]`, `removedQueues[]`, `ownerEligible`)
   - `repo.default-branch-moved` (`forgeId`, `repoId`, `defaultBranch`, `previousCommitSha`, `newCommitSha`, `evidenceRevision`) — triggers `OP-ID-10` (`policy.sync`) on the owner host
@@ -115,11 +115,11 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(workId, attempt, evidenceRevision)`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
-- **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, `evidenceRevision`, `resultKind` (`"proposal" | "terminal"`), `outcome` (`proposed | completed | refused | failed | aborted`), `exitCode`, `patchDigest` (nullable), `artifactDigests[]`, `executionMeta` (`agent`, `model`, `effort`, `harnessVersion`, `procedureVersion`, `startedAtMs`, `endedAtMs`), `usage` (tokens by category, metered charge/currency, estimate price version, finding disposition counts) and `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`).
-- **State transition / Durable decision point:** Under work-partition writer lock: validate, append to recovery log, commit result and usage once by `(workId, attempt, idempotencyKey)`, and return `work.result.acked`:
+- **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, `evidenceRevision`, `resultKind` (`"proposal" | "terminal"`), `outcome` (`proposed | completed | superseded | failed | stopped | refused | escalated`), `patchDigest` (optional), `artifactDigests[]`, `executionMeta` (`procedure`, `model`, optional `effort`, `exitCode`, `durationMs`, optional `appliedContextBundles[]` `{ bundleId, repoId, commitSha, digest }`, optional `approvedConnectorIds[]`), `usage` (`inputTokens`, `outputTokens`, optional `cachedInputTokens`, optional `estimatedCostMicroUsd`, and structured per-model `tokenBreakdown[]` where each entry carries `{ provider, model, stage?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, startedAtMs, endedAtMs, sourceEventId? }` with non-negative integer counts, `endedAtMs >= startedAtMs`, and strict tri-state semantics where `0` means confirmed zero and omitting optional cache/reasoning keys means unreported), `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`), and optional strictly advisory `learningSignals[]` (max 20 entries of `{ signalId, category: "scaffolding" | "config" | "procedure" | "gate" | "rule", targetRef, summaryDigest, artifactId? }`).
+- **State transition / Durable decision point:** Under work-partition writer lock: validate (including `endedAtMs >= startedAtMs` on every `tokenBreakdown[]` entry), append to recovery log, commit result, usage and advisory learning signals once by `(workId, attempt, idempotencyKey)`, and return `work.result.recorded`:
   - `resultKind: "proposal"` records durable proposal `(attempt, patchDigest)` required before `OP-EFF-02` consumes any patch publication, while keeping the attempt open; may run in parallel with `OP-EFF-01` (`effect.reserve`).
   - `resultKind: "terminal"` closes the attempt (unless an unresolved effect still holds exclusivity); once terminal commits, any racing `OP-EFF-02` fails with `409 attempt-closed`. A delayed result from a superseded attempt records historical evidence/usage without settling current work or reopening closed work.
-- **Allowed effects:** Advances Work/Health views, captures raw analytics evidence + actor attribution before local pruning, and lets host clear local outbox record on signed ack
+- **Allowed effects:** Advances Work/Health views, captures raw analytics evidence (per-model token/cache metrics, applied scaffolding pins, actor attribution and advisory learning signals) before local pruning, and lets host clear local outbox record on signed ack. Recording `learningSignals[]` grants zero execution authority and triggers no automatic policy or scaffolding mutation.
 - **Transport / Route & Proof:** `POST /v1/work/result` on `host` · Dedicated urgent non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`work.result.acked`)
 - **Limits, Timeouts & Retries:** Body max 256 KiB; 5s deadline; persisted locally and retried with same `idempotencyKey` and fresh `RFC 9421` nonce until signed ack
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `attempt-closed`, `not-found`, `payload-too-large`, `recovery-paused`, `hub-busy`, `internal-defect`
@@ -319,7 +319,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · offered `(workId, offerId, evaluationGeneration)`
 - **Permission:** Enrolled `dispatcher` matching `offerId`'s `(hostId, incarnation)` + Layer 1 `RFC 9421` + current `recoveryEpoch`
-- **Preconditions:** Host cannot run the offered task (local slot taken, harness/plugin check failed, provider account walled, or local policy refusal) and supplies typed `declineReason` (`no-capacity | tool-mismatch | account-walled | policy-refused`)
+- **Preconditions:** Host cannot run the offered task (local slot taken, provider account walled, workspace unavailable, harness/plugin check failed, local policy refusal, draining, missing/unverified pinned scaffolding bundle, or unapproved connector profile) and supplies typed `reason` (`no-capacity | account-wall | workspace-unavailable | tool-mismatch | policy-refused | draining | bundle-unavailable | connector-unapproved`)
 - **State transition / Durable decision point:** Under work-partition lock: marks `offerId` declined by this host (no-op if already expired/superseded), returns `work.declined`, and immediately schedules re-evaluation to offer `workId` to the next eligible host without waiting for `offerExpiresAtMs`
 - **Allowed effects:** Eliminates offer-expiry wait latency when a host cannot accept work
 - **Transport / Route & Proof:** `POST /v1/work/decline` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`work.declined`)
@@ -357,6 +357,17 @@ frame; diagnostics go exclusively to `stderr`).
   `outputDir`, rejecting `..` or symlinks). The dispatcher hashes every
   returned file against `digest` before persisting `work.result` or reserving
   publication.
+- **Scaffolding mounts and host-brokered connectors (optional cutover hooks):**
+  Any work order (`OP-WORK-02`–`OP-WORK-07`) may carry pinned
+  `contextBundles[]`, logical `requiredConnectors[]`, dispatcher-verified
+  read-only `contextMounts[]` (`{ bundleId, commitSha, mountPath, readOnly: true, role }`
+  materialized outside the target git worktree), and host-brokered
+  `approvedConnectors[]` (`{ connectorId, transport: "unix-socket" | "loopback-http", endpointRef, readOnly }`).
+  Workers never receive raw credentials, raw connector definitions or writable
+  mounts. Every worker reply (`*.proposed`) reports structured per-model
+  `usage.tokenBreakdown[]` (strict tri-state for unreported cache/reasoning
+  fields, `endedAtMs >= startedAtMs`) and may attach optional strictly advisory
+  `learningSignals[]` (max 20 entries).
 
 **Worker subprocess exit-code table:**
 

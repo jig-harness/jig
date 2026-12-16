@@ -48,10 +48,10 @@ describe("verifyHubProtocolDesign", () => {
     expect(summary.failures).toEqual([]);
     expect(summary.schemaCount).toBe(7);
     expect(summary.definitionCount).toBeGreaterThanOrEqual(90);
-    expect(summary.acceptedCount).toBe(51);
-    expect(summary.rejectedCount).toBe(25);
+    expect(summary.acceptedCount).toBe(55);
+    expect(summary.rejectedCount).toBe(30);
     expect(summary.traceBlockCount).toBeGreaterThanOrEqual(20);
-    expect(summary.operationCount).toBe(90);
+    expect(summary.operationCount).toBe(92);
   });
 
   test("fails when a rejected fixture passes, a trace block is invalid, a scar appears, or an operation is dropped", () => {

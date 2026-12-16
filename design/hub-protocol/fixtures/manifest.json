@@ -566,6 +566,80 @@
         "enum"
       ],
       "expectedInstancePath": "/payload/capabilities/1"
+    },
+    {
+      "path": "accepted/work-offered-with-scaffolding.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "accept",
+      "description": "work.offered carrying immutable pinned contextBundles and logical requiredConnectors"
+    },
+    {
+      "path": "accepted/conflict-resolve-with-scaffolding.json",
+      "schemaRef": "worker.schema.json#/$defs/conflictResolveOrder",
+      "expect": "accept",
+      "description": "Local conflict.resolve order with pinned contextBundles, read-only contextMounts and host-brokered approvedConnectors"
+    },
+    {
+      "path": "accepted/work-decline-connector-unapproved.json",
+      "schemaRef": "host.schema.json#/$defs/workDeclineRequest",
+      "expect": "accept",
+      "description": "work.decline when requested connector profile is not in local host-approval table"
+    },
+    {
+      "path": "accepted/work-result-scaffolding-tokens-learnings.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "work.result with multi-model tokenBreakdown (explicit 0 vs omitted cache fields), appliedContextBundles, approvedConnectorIds and advisory learningSignals"
+    },
+    {
+      "path": "rejected/context-bundle-missing-commit-sha.json",
+      "schemaRef": "identity.schema.json#/$defs/policySyncRequest",
+      "expect": "reject",
+      "description": "Rejects non-pinned contextBundle missing immutable commitSha",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/contextBundles/0"
+    },
+    {
+      "path": "rejected/context-bundle-missing-digest.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "reject",
+      "description": "Rejects contextBundle missing content digest",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/contextBundles/0"
+    },
+    {
+      "path": "rejected/context-mount-writable.json",
+      "schemaRef": "worker.schema.json#/$defs/conflictResolveOrder",
+      "expect": "reject",
+      "description": "Rejects writable contextMount (readOnly: false)",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/contextMounts/0/readOnly"
+    },
+    {
+      "path": "rejected/token-breakdown-negative-count.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects negative inputTokens in usage.tokenBreakdown",
+      "expectedKeywords": [
+        "minimum"
+      ],
+      "expectedInstancePath": "/payload/usage/tokenBreakdown/0/inputTokens"
+    },
+    {
+      "path": "rejected/learning-signal-unknown-category.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects unknown learningSignals[].category outside closed enum",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/payload/learningSignals/0/category"
     }
   ]
 }

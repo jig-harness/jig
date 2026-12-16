@@ -153,6 +153,90 @@ export const ActorAttribution = Type.Object(
   { additionalProperties: false },
 );
 
+export const ContextBundleRole = Type.Union([
+  Type.Literal("rules"),
+  Type.Literal("skills"),
+  Type.Literal("docs"),
+  Type.Literal("knowledge"),
+  Type.Literal("tools"),
+]);
+
+export const ContextBundleRef = Type.Object(
+  {
+    bundleId: IdToken,
+    repoId: RepoSlug,
+    commitSha: GitSha40,
+    digest: Sha256Digest,
+    role: ContextBundleRole,
+  },
+  { additionalProperties: false },
+);
+
+export const AppliedContextBundle = Type.Object(
+  {
+    bundleId: IdToken,
+    repoId: RepoSlug,
+    commitSha: GitSha40,
+    digest: Sha256Digest,
+  },
+  { additionalProperties: false },
+);
+
+export const ConnectorProfileId = Type.String({
+  minLength: 3,
+  maxLength: 128,
+  pattern: "^[a-z][a-z0-9-]*:[a-z0-9._-]+$",
+});
+
+export const TokenBreakdownEntry = Type.Object(
+  {
+    provider: Type.String({
+      minLength: 1,
+      maxLength: 64,
+      pattern: "^[a-z][a-z0-9-]*$",
+    }),
+    model: Type.String({ minLength: 1, maxLength: 128 }),
+    stage: Type.Optional(SubjectId),
+    inputTokens: NonNegSeq,
+    outputTokens: NonNegSeq,
+    cacheReadTokens: Type.Optional(NonNegSeq),
+    cacheWriteTokens: Type.Optional(NonNegSeq),
+    reasoningTokens: Type.Optional(NonNegSeq),
+    startedAtMs: EpochMs,
+    endedAtMs: EpochMs,
+    sourceEventId: Type.Optional(IdToken),
+  },
+  { additionalProperties: false },
+);
+
+export const UsageMetrics = Type.Object(
+  {
+    inputTokens: NonNegSeq,
+    outputTokens: NonNegSeq,
+    cachedInputTokens: Type.Optional(NonNegSeq),
+    estimatedCostMicroUsd: Type.Optional(NonNegSeq),
+    tokenBreakdown: Type.Array(TokenBreakdownEntry, { minItems: 1, maxItems: 128 }),
+  },
+  { additionalProperties: false },
+);
+
+export const LearningSignal = Type.Object(
+  {
+    signalId: IdToken,
+    category: Type.Union([
+      Type.Literal("scaffolding"),
+      Type.Literal("config"),
+      Type.Literal("procedure"),
+      Type.Literal("gate"),
+      Type.Literal("rule"),
+    ]),
+    targetRef: SubjectId,
+    summaryDigest: Sha256Digest,
+    artifactId: Type.Optional(IdToken),
+  },
+  { additionalProperties: false },
+);
+
 export const SourceBindingGrant = Type.Object(
   {
     sourceInstanceId: SubjectId,
@@ -500,6 +584,8 @@ export const PolicySyncRequest = RequestEnvelope(
       policyVersion: PosSeq,
       mergeDelegated: Type.Optional(Type.Boolean()),
       allowedProcedures: Type.Optional(Type.Array(SubjectId, { maxItems: 64 })),
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -1282,6 +1368,8 @@ export const WorkOfferedEvent = RequestEnvelope(
       evaluationGeneration: PosSeq,
       grantRevision: PosSeq,
       offerExpiresAtMs: EpochMs,
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -1301,6 +1389,8 @@ export const DutyOfferedEvent = RequestEnvelope(
       evaluationGeneration: PosSeq,
       grantRevision: PosSeq,
       offerExpiresAtMs: EpochMs,
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -1593,7 +1683,11 @@ export const WorkDeclineRequest = RequestEnvelope(
         Type.Literal("no-capacity"),
         Type.Literal("account-wall"),
         Type.Literal("workspace-unavailable"),
+        Type.Literal("tool-mismatch"),
+        Type.Literal("policy-refused"),
         Type.Literal("draining"),
+        Type.Literal("bundle-unavailable"),
+        Type.Literal("connector-unapproved"),
       ]),
     },
     { additionalProperties: false },
@@ -1718,11 +1812,18 @@ export const WorkResultRequest = RequestEnvelope(
           ),
           exitCode: Type.Integer({ minimum: 0, maximum: 255 }),
           durationMs: DurationMs,
+          appliedContextBundles: Type.Optional(
+            Type.Array(AppliedContextBundle, { maxItems: 32 }),
+          ),
+          approvedConnectorIds: Type.Optional(
+            Type.Array(ConnectorProfileId, { maxItems: 32 }),
+          ),
         },
         { additionalProperties: false },
       ),
-      usage: WorkerUsage,
+      usage: UsageMetrics,
       actorAttribution: Type.Optional(ActorAttribution),
+      learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
       completedAtMs: EpochMs,
     },
@@ -1881,15 +1982,28 @@ export const ArtifactRef = Type.Object(
   { additionalProperties: false },
 );
 
-export const WorkerUsage = Type.Object(
+export const ContextMount = Type.Object(
   {
-    inputTokens: NonNegSeq,
-    outputTokens: NonNegSeq,
-    cachedInputTokens: Type.Optional(NonNegSeq),
-    estimatedCostMicroUsd: Type.Optional(NonNegSeq),
+    bundleId: IdToken,
+    commitSha: GitSha40,
+    mountPath: Type.String({ minLength: 1, maxLength: 256 }),
+    readOnly: Type.Literal(true),
+    role: ContextBundleRole,
   },
   { additionalProperties: false },
 );
+
+export const ApprovedConnector = Type.Object(
+  {
+    connectorId: ConnectorProfileId,
+    transport: Type.Union([Type.Literal("unix-socket"), Type.Literal("loopback-http")]),
+    endpointRef: Type.String({ minLength: 1, maxLength: 256 }),
+    readOnly: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+
+export const WorkerUsage = UsageMetrics;
 
 export const HarnessHandshakeRequest = RequestEnvelope(
   "harness.handshake",
@@ -1939,6 +2053,10 @@ export const PickupExecuteOrder = RequestEnvelope(
       snapshot: SnapshotDelivery,
       execution: ExecutionSpec,
       publicationMode: Type.Literal("proposal-only"),
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
+      contextMounts: Type.Optional(Type.Array(ContextMount, { maxItems: 32 })),
+      approvedConnectors: Type.Optional(Type.Array(ApprovedConnector, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -1955,6 +2073,7 @@ export const PickupProposedReply = ReplyEnvelope(
       patchDigest: Sha256Digest,
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       usage: WorkerUsage,
+      learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),
     },
     { additionalProperties: false },
@@ -1975,6 +2094,10 @@ export const ConflictResolveOrder = RequestEnvelope(
       snapshot: SnapshotDelivery,
       execution: ExecutionSpec,
       publicationMode: Type.Literal("proposal-only"),
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
+      contextMounts: Type.Optional(Type.Array(ContextMount, { maxItems: 32 })),
+      approvedConnectors: Type.Optional(Type.Array(ApprovedConnector, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -1992,6 +2115,7 @@ export const ConflictProposedReply = ReplyEnvelope(
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       checksPassed: Type.Boolean(),
       usage: WorkerUsage,
+      learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),
     },
     { additionalProperties: false },
@@ -2017,6 +2141,10 @@ export const ReviewRespondOrder = RequestEnvelope(
       snapshot: SnapshotDelivery,
       execution: ExecutionSpec,
       publicationMode: Type.Literal("proposal-only"),
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
+      contextMounts: Type.Optional(Type.Array(ContextMount, { maxItems: 32 })),
+      approvedConnectors: Type.Optional(Type.Array(ApprovedConnector, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -2048,6 +2176,7 @@ export const ReviewProposedReply = ReplyEnvelope(
       ),
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       usage: WorkerUsage,
+      learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),
     },
     { additionalProperties: false },
@@ -2071,6 +2200,10 @@ export const CiRepairOrder = RequestEnvelope(
       snapshot: SnapshotDelivery,
       execution: ExecutionSpec,
       publicationMode: Type.Literal("proposal-only"),
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
+      contextMounts: Type.Optional(Type.Array(ContextMount, { maxItems: 32 })),
+      approvedConnectors: Type.Optional(Type.Array(ApprovedConnector, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -2088,6 +2221,7 @@ export const CiProposedReply = ReplyEnvelope(
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       localChecksPassed: Type.Boolean(),
       usage: WorkerUsage,
+      learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),
     },
     { additionalProperties: false },
@@ -2107,6 +2241,10 @@ export const FollowupExecuteOrder = RequestEnvelope(
       snapshot: SnapshotDelivery,
       execution: ExecutionSpec,
       publicationMode: Type.Literal("proposal-only"),
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
+      contextMounts: Type.Optional(Type.Array(ContextMount, { maxItems: 32 })),
+      approvedConnectors: Type.Optional(Type.Array(ApprovedConnector, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -2122,6 +2260,7 @@ export const FollowupProposedReply = ReplyEnvelope(
       settledArms: Type.Array(SubjectId, { minItems: 1, maxItems: 16 }),
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       usage: WorkerUsage,
+      learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),
     },
     { additionalProperties: false },
@@ -2139,6 +2278,10 @@ export const OwnerDutyOrder = RequestEnvelope(
       snapshot: SnapshotDelivery,
       execution: ExecutionSpec,
       publicationMode: Type.Literal("proposal-only"),
+      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
+      contextMounts: Type.Optional(Type.Array(ContextMount, { maxItems: 32 })),
+      approvedConnectors: Type.Optional(Type.Array(ApprovedConnector, { maxItems: 32 })),
     },
     { additionalProperties: false },
   ),
@@ -2154,6 +2297,7 @@ export const OwnerDutyProposedReply = ReplyEnvelope(
       evidenceRevision: PosSeq,
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       usage: WorkerUsage,
+      learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),
     },
     { additionalProperties: false },

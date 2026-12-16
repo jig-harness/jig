@@ -179,6 +179,8 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-EXT-13` | `inbox.list` | `new` | `later` | Viewer / CLI / Host → Hub | `POST /feed/inbox/list` / `POST /v1/inbox/list` |
 | `OP-EXT-14` | `analytics.export` | `new` | `later` | Viewer / CLI → Hub | `POST /feed/analytics/{query,export}` (`feed`/`auth`) |
 | `OP-EXT-15` | `teams.hierarchy` | `new` | `later` | Admin / IdP Sync / Viewer → Hub | Post-cutover teams graph & `"scoped"` visibility |
+| `OP-EXT-16` | `scaffolding.bundles` | `new` | `later` | Policy / Hub / Dispatcher → Harness | Pinned org scaffolding bundles & host-brokered connectors |
+| `OP-EXT-17` | `learnings.loop` | `new` | `later` | Hub Aggregator → Tracker / Forge Draft PR | Advisory `learningSignals[]` aggregated into human-reviewed proposals |
 
 ## Complete surviving dispatcher-action parity mapping
 

@@ -44,7 +44,7 @@ const LOWER_CAMEL = /^[a-z][A-Za-z0-9]*$/;
 const OP_ID_RE = /\bOP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2}\b/g;
 const DETAIL_HEADING_RE =
   /^### `(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`/gm;
-const SCAR_LABEL_RE = /\bD[1-7]\b/;
+const SCAR_LABEL_RE = /\bD(?:[1-9]|10)\b/;
 const TRACE_JSON_BLOCK_RE =
   /(?:<!--\s*schema:\s*([^\s]+)\s*-->\r?\n)?```json\r?\n([\s\S]*?)```/g;
 const SUB_CATALOGS = [
@@ -305,6 +305,29 @@ function checkRejectedErrors(
   }
 }
 
+function checkTokenBreakdownBounds(
+  data: unknown,
+  label: string,
+  failures: string[],
+): void {
+  if (!isRecord(data) || !isRecord(data.payload)) return;
+  const usage = data.payload.usage;
+  if (!isRecord(usage) || !Array.isArray(usage.tokenBreakdown)) return;
+  usage.tokenBreakdown.forEach((entry, index) => {
+    if (!isRecord(entry)) return;
+    const { startedAtMs, endedAtMs } = entry;
+    if (
+      typeof startedAtMs === "number" &&
+      typeof endedAtMs === "number" &&
+      endedAtMs < startedAtMs
+    ) {
+      failures.push(
+        `${label}: payload.usage.tokenBreakdown[${index}] has endedAtMs (${endedAtMs}) < startedAtMs (${startedAtMs})`,
+      );
+    }
+  });
+}
+
 function validateFixtureEntry(
   entry: FixtureEntry,
   fixturesDir: string,
@@ -328,6 +351,8 @@ function validateFixtureEntry(
       failures.push(
         `accepted fixture ${entry.path} failed ${entry.schemaRef}: ${ajv.errorsText(validate.errors)}`,
       );
+    } else {
+      checkTokenBreakdownBounds(fixtureData, entry.path, failures);
     }
     return;
   }
@@ -378,6 +403,8 @@ function validateTraceJsonBlocks(
       failures.push(
         `${label} failed ${schemaRef}: ${ajv.errorsText(validate.errors)}`,
       );
+    } else {
+      checkTokenBreakdownBounds(parsed, label, failures);
     }
   }
   if (blockCount === 0) {

@@ -345,7 +345,7 @@ forges, trackers and third-party readers already depend on:
 | 30-second host feed (`pr.changed`, `tracker.changed`, `work.offered`, `duty.offered`, `work.stopped`, `grant.changed`, `repo.default-branch-moved`), paged `host.resync`, `host.held-state`, `work.decline`, `host.ack`, non-blocking `lease.renew`, `work.result` and surviving owner-lease duties | `cutover` | `OP-HOST-01`–`OP-HOST-21` | Retires timer-based discovery tick; `work.claim` checks replay before freshness |
 | Standalone pinned local harness (`stdin`/`stdout`), all six workflow orders/replies, `worker.cancel`, artifact handover, worker isolation (no `leaseId`), unmanaged local mode with defined registry absence proof | `cutover` | `OP-WORK-01`–`OP-WORK-10` | Retires plugin-cache `plugin/runtime/launcher.ts` |
 | Unified `effect.reserve`, `effect.consume`, `effect.abandon`, `effect.status`, `effect.reconcile` (`confirmed-applied`, `definite-refusal`, `confirmed-absent`), `effect.escalate`, admin-CLI-only `operator-resolved`, `ADR-0030` delegated merge | `cutover` | `OP-EFF-01`–`OP-EFF-09` | Every publication settles via `effect.reconcile`; post-handoff crash never auto-clears push/merge |
-| Raw analytics evidence capture with day-one actor attribution (`sourceSystem`, `externalActorId`, `principalId`) | `cutover` | `OP-HOST-07`, `OP-SRC-05`, `OP-SRC-06` | Enables future team/individual attribution without backfill |
+| Raw analytics evidence capture with day-one actor attribution (`sourceSystem`, `externalActorId`, `principalId`), per-model `usage.tokenBreakdown[]`, `appliedContextBundles[]`, and advisory `learningSignals[]` | `cutover` | `OP-HOST-07`, `OP-SRC-05`, `OP-SRC-06` | Enables future team/individual attribution, token/cache economics, and reviewable learnings without backfill |
 | Slack notifications and `ADR-0022` Socket Mode chat bridge | `cutover` | `OP-EXT-01`–`OP-EXT-02` | Retained with its named bridge-identity exception |
 | Outbound workflow webhooks and signed delivery callbacks | `later` | `OP-EXT-03`–`OP-EXT-04` | Post-cutover extension |
 | Shared account slot pools (`slot-pools-v1`) | `later` | `OP-EXT-05`–`OP-EXT-07` | Managed mode supersedes offline starts (`F[h]`/`G[h]`) |
@@ -353,6 +353,8 @@ forges, trackers and third-party readers already depend on:
 | Agent inbox and outbox context messages | `later` | `OP-EXT-12`–`OP-EXT-13` | Context-only; never grants authority |
 | Advanced analytics comparison queries and paged JSON Lines exports | `later` | `OP-EXT-14` | Pinned revision set, cutoff and `grantRevision` |
 | Hierarchical teams (teams containing teams, read-only `"scoped"` manager visibility, point-in-time attribution, IdP/SCIM/GitHub Teams sync) | `later` | `OP-EXT-15` | Cutover keeps three minimal future-proofing hooks below; zero teams tables or routes ship at cutover |
+| Shared organizational agent scaffolding bundles and host-brokered connectors | `later` | `OP-EXT-16` | Cutover carries optional pinned `contextBundles[]`, logical `requiredConnectors[]`, read-only `contextMounts[]`, `approvedConnectors[]`, and `work.decline` reasons (`bundle-unavailable`, `connector-unapproved`) |
+| Learnings and self-improvement feedback loop | `later` | `OP-EXT-17` | Cutover carries optional strictly advisory `learningSignals[]` on `work.result` and worker replies; aggregates into human-reviewed proposals post-cutover |
 | Production PostgreSQL adapter | `later` | — | First infrastructure priority after cutover; logical schema designed in Stage 3a |
 
 ### Cutover hooks for future hierarchical teams
@@ -383,6 +385,51 @@ can be added post-cutover without breaking clients:
    externalActorId, principalId }` (where `principalId` is nullable until
    identity mapping resolves it), preserving point-in-time human and bot
    attribution for future historical team metrics without backfill.
+
+### Cutover hooks for shared scaffolding, per-model token metrics and learnings
+
+Three additional cutover-compatible hooks (all defaulting to empty/omitted
+unless populated) preserve forward compatibility for organizational scaffolding,
+token economics and continuous improvement without expanding cutover build
+scope:
+
+1. **Pinned organizational scaffolding and host-brokered connectors (`OP-EXT-16`).**
+   `policy.sync` (`OP-ID-10`), `work.offered` / `duty.offered` (`OP-HOST-01`)
+   and local work orders (`OP-WORK-02`–`OP-WORK-07`) accept optional immutable
+   `contextBundles[]` (`{ bundleId, repoId, commitSha, digest, role }` with
+   `role` in `"rules" | "skills" | "docs" | "knowledge" | "tools"`, never
+   mutable branch refs) and optional logical `requiredConnectors[]` (logical
+   profile identifiers such as `mcp:org-knowledge-ro`, never raw web addresses,
+   shell commands or credentials). After local digest verification and
+   host-approval matching, the dispatcher supplies read-only `contextMounts[]`
+   (`readOnly: true`, materialized outside the target git worktree) and
+   host-brokered `approvedConnectors[]` on local work orders, records
+   `appliedContextBundles[]` and `approvedConnectorIds[]` in
+   `work.result.executionMeta`, and declines unapproved or missing inputs before
+   claiming via `work.decline` (`OP-HOST-21`) with `bundle-unavailable` or
+   `connector-unapproved`. See
+   [catalog-effects-and-extensions.md § `OP-EXT-16`](catalog-effects-and-extensions.md#op-ext-16--scaffoldingbundles-v-1).
+2. **Day-one per-model token, cache and time metrics (`OP-HOST-07`).** `usage`
+   on `work.result` and worker replies includes `tokenBreakdown[]` with
+   per-model, time-bounded entries (`provider`, `model`, optional `stage`,
+   `inputTokens`, `outputTokens`, optional `cacheReadTokens`,
+   `cacheWriteTokens`, `reasoningTokens`, `startedAtMs`, `endedAtMs`, optional
+   `sourceEventId`) enforcing non-negative integers and
+   `endedAtMs >= startedAtMs`. Tri-state reporting holds strictly: `0` means
+   confirmed zero tokens, while omitting `cacheReadTokens`, `cacheWriteTokens`
+   or `reasoningTokens` means the provider or harness did not report that
+   sub-bucket (never fabricate `0`). Pairing `tokenBreakdown[]` with
+   `appliedContextBundles[]` enables token economics and prompt-cache hit-rate
+   analysis across models, procedures and scaffolding pins from day one.
+3. **Day-one advisory learning signals (`OP-EXT-17`).** `work.result` and
+   worker replies accept optional `learningSignals[]` (max 20 entries of
+   `{ signalId, category, targetRef, summaryDigest, artifactId? }` where
+   `category` is `"scaffolding" | "config" | "procedure" | "gate" | "rule"`).
+   Learning signals are **strictly advisory**: emitting or reading them grants
+   zero execution authority and triggers no automatic change to active policy,
+   scaffolding pins or host approvals. See
+   [catalog-effects-and-extensions.md § `OP-EXT-17`](catalog-effects-and-extensions.md#op-ext-17--learningsloop-v-1)
+   and [design/reflection.md](../reflection.md).
 
 ## Common schema and wire rules
 
@@ -505,6 +552,14 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `hub-busy` | `503` | Yes, after `retryMs` | Yes | Admission queue or database writer saturated; signed `retryMs` spreads reconnects (`host`, `feed`) |
 | `dependency-unavailable` | `503` | Yes, after `retryMs` | Yes | Upstream forge, tracker or circuit-broken dependency unavailable; no unsafe fallback (`host`, `feed`, local harness) |
 | `deadline-passed` | `504` | Reconcile before retrying mutations | No | Unit deadline elapsed before durable commit confirmation (`host`, `feed`, local harness) |
+
+**Host offer-decline reason codes (`work.decline`, `OP-HOST-21`):** When a
+dispatcher cannot run an offered task before claiming, it sends one of the
+closed lowercase decline reasons `no-capacity`, `account-wall`,
+`workspace-unavailable`, `tool-mismatch`, `policy-refused`, `draining`,
+`bundle-unavailable` (a pinned `contextBundles[]` commit or digest could not be
+verified locally), or `connector-unapproved` (a requested `requiredConnectors[]`
+profile is not present in the host's local approval table).
 
 ## Review
 

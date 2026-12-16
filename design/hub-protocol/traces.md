@@ -289,7 +289,21 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
       "inputTokens": 42000,
       "outputTokens": 3100,
       "cachedInputTokens": 28000,
-      "estimatedCostMicroUsd": 185000
+      "estimatedCostMicroUsd": 185000,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "conflict.resolve",
+          "inputTokens": 42000,
+          "outputTokens": 3100,
+          "cacheReadTokens": 28000,
+          "cacheWriteTokens": 4000,
+          "startedAtMs": 1765900004500,
+          "endedAtMs": 1765900052700,
+          "sourceEventId": "ev-tok-w7-a3-1"
+        }
+      ]
     },
     "summary": "Rebased jig/feat-7 onto bbbb... and verified local unit tests."
   }
@@ -328,19 +342,49 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
       "model": "claude-sonnet-4-6",
       "effort": "high",
       "exitCode": 0,
-      "durationMs": 48200
+      "durationMs": 48200,
+      "appliedContextBundles": [
+        {
+          "bundleId": "org-rules-core",
+          "repoId": "acme/agent-scaffolding",
+          "commitSha": "1111111111111111111111111111111111111111",
+          "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+        }
+      ]
     },
     "usage": {
       "inputTokens": 42000,
       "outputTokens": 3100,
       "cachedInputTokens": 28000,
-      "estimatedCostMicroUsd": 185000
+      "estimatedCostMicroUsd": 185000,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "conflict.resolve",
+          "inputTokens": 42000,
+          "outputTokens": 3100,
+          "cacheReadTokens": 28000,
+          "cacheWriteTokens": 4000,
+          "startedAtMs": 1765900004500,
+          "endedAtMs": 1765900052700,
+          "sourceEventId": "ev-tok-w7-a3-1"
+        }
+      ]
     },
     "actorAttribution": {
       "sourceSystem": "hub",
       "externalActorId": "host:h1",
       "principalId": "usr-alice"
     },
+    "learningSignals": [
+      {
+        "signalId": "sig-w7-a3-01",
+        "category": "procedure",
+        "targetRef": "procedure:resolve-conflicts",
+        "summaryDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+      }
+    ],
     "summary": "Prepared rebased patch for jig/feat-7.",
     "completedAtMs": 1765900053000
   }

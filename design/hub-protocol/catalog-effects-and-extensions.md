@@ -414,3 +414,104 @@ are explicitly deferred past cutover.
 - **Transport / Route & Proof:** Deferred post-cutover admin/sync routes and `feed`/`auth` filter extensions
 - **Limits, Timeouts & Retries:** Bounded tree depth (max 16) and fan-out; cycle-checked atomically
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `outside-scope`, `grant-stale`, `recovery-paused`
+
+### `OP-EXT-16` — `scaffolding.bundles` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub` / `dispatcher` / `harness`
+- **Sender → Recipient / Audience:** Repository Policy / Hub / Dispatcher → Harness Adapter · `host`, `local`
+- **Hub instance / Subject:** Pinned organizational agent-scaffolding bundles (`contextBundles[]`) and host-brokered logical connectors (`requiredConnectors[]`, `contextMounts[]`, `approvedConnectors[]`)
+- **Permission:** Hub and repository policy pin immutable bundle references and name logical connector profiles; only the enrolled host's local operator approval table authorizes concrete connector endpoints
+- **Design contract (post-cutover extension built on the cutover hooks in [README.md](README.md#cutover-hooks-for-shared-scaffolding-per-model-token-metrics-and-learnings)):**
+  - **Organizational problem:** Large research and development organizations
+    curate shared agent skills, engineering rules, specifications, architecture
+    decision records, helper tools, knowledge bases, knowledge graphs and Model
+    Context Protocol (`MCP`) configurations in dedicated organizational
+    scaffolding repositories outside each individual target repository so teams
+    do not copy and drift governance files across hundreds of repositories.
+  - **Trust split ([ADR-0032](../../docs/adr/ADR-0032-procedure-permissions.md)):**
+    - *Hub and repository policy (`policy.sync`, `work.offered`, `duty.offered`):*
+      Pin passive scaffolding bundles strictly by immutable
+      `(bundleId, repoId, commitSha, digest, role)` (never mutable branch or tag
+      refs) and list `requiredConnectors[]` strictly as logical profile
+      identifiers (such as `mcp:org-knowledge-ro`), never raw web addresses,
+      shell commands or credentials.
+    - *Dispatcher and host:* Independently fetches or reads each pinned
+      `(repoId, commitSha)`, verifies its content `digest` locally, materializes
+      passive context read-only **outside** the target git worktree (so shared
+      scaffolding never dirties `git status`, working-tree diffs or proposed
+      patches), and checks every requested `requiredConnectors[]` entry against
+      the host's **local host-approval table** *before* calling `work.claim`. If
+      a pinned bundle cannot be fetched or fails digest verification, the
+      dispatcher declines with `work.decline` (`reason: "bundle-unavailable"`);
+      if any requested connector profile is unapproved locally, it declines with
+      `work.decline` (`reason: "connector-unapproved"`). Workers never receive
+      raw organizational, forge or connector credentials.
+  - **Harness-adapter translation boundary ([provider-accounts.md](../provider-accounts.md)):**
+    The hub wire stays harness-agnostic; each harness adapter translates the
+    verified `contextMounts[]` and `approvedConnectors[]` into its own isolated
+    per-launch configuration:
+    - *OpenCode 2.x adapter:* Stages read-only skill bundles into the isolated
+      per-launch `$XDG_CONFIG_HOME/opencode/skills/` directory while protecting
+      Jig's built-in skills from shadowing, passes explicit rule files through
+      `instructions` in `OPENCODE_CONFIG_CONTENT` alongside read-only mount
+      paths for on-demand specifications, architecture decision records and
+      knowledge documents, leaves Jig's earliest-loaded-wins `policies` in
+      `$XDG_CONFIG_HOME/opencode/opencode.json` untouched (preserving the
+      provider pin from [provider-accounts.md](../provider-accounts.md#the-provider-pin)),
+      and injects only host-approved, host-brokered `mcp` entries (over
+      `unix-socket` or `loopback-http`) via `OPENCODE_CONFIG_CONTENT`—never
+      loading raw `opencode.json` from a scaffolding or target repository.
+    - *Claude Code and Codex adapters:* Translate the exact same pinned
+      `contextBundles[]`, read-only `contextMounts[]` and host-brokered
+      `approvedConnectors[]` into their own isolated per-launch configuration
+      directories and instruction/skill flags without exposing host state or
+      ambient configuration.
+  - **Prompt-cache efficiency payoff:** Prompt-cache prefix layout remains a
+    harness-layer responsibility rather than a hub wire concern, and immutable
+    pinned `contextBundles[]` give every harness a deterministic, stable
+    cacheable prefix across turns and across tasks sharing the same scaffolding
+    pin. Recording `appliedContextBundles[]` alongside `usage.tokenBreakdown[]`
+    in `work.result` lets operators measure cache hit-rate and cost changes
+    across scaffolding revisions directly.
+- **State transition / Durable decision point:** Repository policy pins advance only via reviewed default-branch commits (`OP-ID-10`); each attempt records `appliedContextBundles[]` and `approvedConnectorIds[]` in `work.result.executionMeta` (`OP-HOST-07`)
+- **Allowed effects:** Supplies verified read-only organizational context and host-brokered read/tool access to isolated workers without weakening credential or worktree boundaries
+- **Transport / Route & Proof:** Optional cutover fields on `policy.sync`, `work.offered`, `duty.offered`, `work.decline`, local work orders and `work.result`; future bundle-registry status and approval-audit routes deferred post-cutover
+- **Limits, Timeouts & Retries:** Max 32 `contextBundles[]`, 32 `requiredConnectors[]`, 32 `contextMounts[]`, 32 `approvedConnectors[]` per order; every `contextMount` enforces `readOnly: true`
+- **Coded failure modes:** `invalid-request`, `outside-scope`, `effect-forbidden`, `bundle-unavailable` (`work.decline`), `connector-unapproved` (`work.decline`)
+
+### `OP-EXT-17` — `learnings.loop` (`v: 1`)
+
+- **Disposition / Scope:** `new` · `later`
+- **Owner:** `hub`
+- **Sender → Recipient / Audience:** Hub Learnings Aggregator → Issue Tracker / Forge Draft Pull Requests (Human Reviewers) · `outbound`, `feed`, `auth`
+- **Hub instance / Subject:** Aggregated recurring `learningSignals[]`, review dispositions, retry/conflict rates and per-model token/cache metrics across repositories
+- **Permission:** Read-only hub aggregation scoped to authorized repositories; proposing an improvement uses governed tracker/forge creation (`ADR-0021`) strictly as a human-reviewable draft or issue
+- **Design contract (post-cutover extension linked to [design/reflection.md](../reflection.md) and `OP-HOST-14` reflection duty):**
+  - **Day-one advisory signal capture:** Workers and dispatchers may attach up
+    to 20 advisory `learningSignals[]` entries (`{ signalId, category,
+    targetRef, summaryDigest, artifactId? }` with `category` in
+    `"scaffolding" | "config" | "procedure" | "gate" | "rule"`) to worker
+    replies and `work.result` (`OP-HOST-07`). Signals complement the reflection
+    store contract in [design/reflection.md](../reflection.md) and the
+    `OP-HOST-14` (`duty.reflection`) owner duty.
+  - **Cross-repository aggregation into reviewable proposals:** Post-cutover,
+    the hub correlates recurring `learningSignals[]` with review finding
+    dispositions, retry and conflict rates, gate failures and per-model
+    `usage.tokenBreakdown[]` / prompt-cache hit rates across repositories to
+    surface systemic friction (for example, an unhelpful rule wasting cached
+    tokens or a gate causing repeated false failures) and propose concrete,
+    evidence-backed tracker issues or draft pull requests against repository
+    configuration, procedures or the shared organizational scaffolding
+    repository (`OP-EXT-16`).
+  - **Strict safety invariant (zero self-mutation):** `learningSignals[]` are
+    **strictly advisory**. Emitting, storing or aggregating learning signals
+    grants zero execution authority and never automatically modifies active
+    repository policy, pinned `contextBundles[]`, host connector approval tables
+    or procedure permissions. Only normal human review and merged, pinned
+    commits advance active policy or scaffolding revisions.
+- **State transition / Durable decision point:** Hub records advisory `learningSignals[]` durably on `work.result` at cutover; post-cutover aggregation jobs produce evidence-linked tracker issues or draft pull requests under explicit human review
+- **Allowed effects:** Produces reviewable human proposals only; never mutates active policy, pins or grants directly
+- **Transport / Route & Proof:** Day-one optional `learningSignals[]` on `work.result` and worker replies; post-cutover aggregation queries and governed outbound proposal drafts
+- **Limits, Timeouts & Retries:** Max 20 `learningSignals[]` per attempt; bounded aggregation windows on non-critical analytics lane
+- **Coded failure modes:** `invalid-request`, `outside-scope`, `rate-limited`, `hub-busy`

@@ -20,7 +20,18 @@
     "checksPassed": true,
     "usage": {
       "inputTokens": 10000,
-      "outputTokens": 900
+      "outputTokens": 900,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "conflict.resolve",
+          "inputTokens": 10000,
+          "outputTokens": 900,
+          "startedAtMs": 1765900010000,
+          "endedAtMs": 1765900038000
+        }
+      ]
     },
     "summary": "Resolved conflict cleanly."
   }
