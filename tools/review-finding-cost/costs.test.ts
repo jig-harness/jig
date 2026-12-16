@@ -1,0 +1,265 @@
+import { describe, expect, test } from "bun:test";
+import { accountCosts } from "./costs.ts";
+import { type EvidenceDataset, SCHEMA_VERSION } from "./evidence.ts";
+import { traceDataset } from "./trace.ts";
+
+function costDataset(wallTimeMs: number): EvidenceDataset {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    datasetName: "cost-separation",
+    changes: [
+      {
+        id: "PR-501",
+        sample: "ordinary",
+        revisions: [
+          { id: "r1", round: 1, at: "2026-12-01T10:00:00Z" },
+          { id: "r2", round: 2, at: "2026-12-01T18:00:00Z" },
+        ],
+        reviewerRuns: [
+          {
+            id: "rr-1",
+            reviewer: "rev-a",
+            revision: "r1",
+            round: 1,
+            at: "2026-12-01T10:05:00Z",
+            spendUsd: 0.5,
+            spendEstimated: false,
+            elapsedWaitMs: 20_000,
+          },
+          {
+            id: "rr-2",
+            reviewer: "rev-a",
+            revision: "r2",
+            round: 2,
+            at: "2026-12-01T18:05:00Z",
+            spendUsd: 0.4,
+            spendEstimated: true,
+            elapsedWaitMs: 30_000,
+            uncertainty: "estimated from token count",
+          },
+        ],
+        findings: [
+          {
+            id: "f-rej",
+            reviewer: "rev-a",
+            revision: "r1",
+            round: 1,
+            at: "2026-12-01T10:06:00Z",
+            cause: "false-null-claim",
+            anchor: { path: "src/a.ts", line: 10 },
+            severity: "medium",
+            presentation: "actionable-patch",
+            proposedPatch: true,
+            proofGap: true,
+            claim: "Value may be null",
+            evidence: [
+              {
+                id: "ev-a",
+                kind: "assertion-only",
+                summary: "unverified null check",
+                hasProofGap: true,
+              },
+            ],
+          },
+          {
+            id: "f-unnec",
+            reviewer: "rev-a",
+            revision: "r1",
+            round: 1,
+            at: "2026-12-01T10:07:00Z",
+            cause: "unnecessary-lock-rewrite",
+            anchor: { path: "src/b.ts", line: 20 },
+            severity: "high",
+            presentation: "actionable-patch",
+            proposedPatch: true,
+            proofGap: true,
+            claim: "Needs mutex rewrite",
+            evidence: [
+              {
+                id: "ev-b",
+                kind: "assertion-only",
+                summary: "no concurrency trace",
+                hasProofGap: true,
+              },
+            ],
+          },
+          {
+            id: "f-real",
+            reviewer: "rev-a",
+            revision: "r1",
+            round: 1,
+            at: "2026-12-01T10:08:00Z",
+            cause: "real-overflow",
+            anchor: { path: "src/b.ts", line: 40 },
+            severity: "high",
+            presentation: "actionable-patch",
+            proposedPatch: true,
+            proofGap: false,
+            claim: "Counter wraps at 32 bits",
+            evidence: [
+              {
+                id: "ev-c",
+                kind: "failing-test",
+                summary: "reproduces wrap at 2^31",
+                hasProofGap: false,
+              },
+            ],
+          },
+        ],
+        events: [
+          {
+            id: "e-rej-ver",
+            kind: "verification",
+            revision: "r1",
+            round: 1,
+            at: "2026-12-01T10:20:00Z",
+            findingIds: ["f-rej"],
+            unnecessaryChange: false,
+            respondingAgentSpendUsd: 0.9,
+            spendEstimated: false,
+            humanEffortMinutes: null,
+            elapsedWaitMs: wallTimeMs,
+          },
+          {
+            id: "e-rej-disp",
+            kind: "disposition",
+            revision: "r1",
+            round: 1,
+            at: "2026-12-01T10:30:00Z",
+            findingIds: ["f-rej"],
+            disposition: "rejected",
+            unnecessaryChange: false,
+            respondingAgentSpendUsd: 0.1,
+            spendEstimated: false,
+            humanEffortMinutes: 4,
+            elapsedWaitMs: 5_000,
+          },
+          {
+            id: "e-shared-fix",
+            kind: "fix",
+            revision: "r2",
+            round: 2,
+            at: "2026-12-01T17:00:00Z",
+            findingIds: ["f-unnec", "f-real"],
+            commit: "def5678",
+            unnecessaryChange: false,
+            respondingAgentSpendUsd: 2.0,
+            spendEstimated: false,
+            humanEffortMinutes: 15,
+            elapsedWaitMs: 60_000,
+          },
+          {
+            id: "e-unnec-revert",
+            kind: "revert-or-undo",
+            revision: "r2",
+            round: 2,
+            at: "2026-12-01T17:30:00Z",
+            findingIds: ["f-unnec"],
+            commit: "fed9876",
+            unnecessaryChange: true,
+            respondingAgentSpendUsd: 0.7,
+            spendEstimated: false,
+            humanEffortMinutes: 6,
+            elapsedWaitMs: 15_000,
+          },
+          {
+            id: "e-extra-round",
+            kind: "extra-round",
+            revision: "r2",
+            round: 2,
+            at: "2026-12-01T18:00:00Z",
+            findingIds: ["f-unnec"],
+            unnecessaryChange: false,
+            respondingAgentSpendUsd: 0.3,
+            spendEstimated: false,
+            humanEffortMinutes: 3,
+            elapsedWaitMs: 40_000,
+          },
+        ],
+      },
+    ],
+    verdicts: [
+      {
+        changeId: "PR-501",
+        cause: "false-null-claim",
+        diagnosisVerdict: "refuted",
+        patchVerdict: "unnecessary",
+        evidence: "Caller enforces non-null invariant",
+        grader: "grader-1",
+      },
+      {
+        changeId: "PR-501",
+        cause: "unnecessary-lock-rewrite",
+        diagnosisVerdict: "refuted",
+        patchVerdict: "harmful",
+        evidence: "Single-threaded actor; lock rewrite reverted",
+        grader: "grader-1",
+      },
+      {
+        changeId: "PR-501",
+        cause: "real-overflow",
+        diagnosisVerdict: "confirmed",
+        patchVerdict: "valid",
+        evidence: "Failing test confirmed wrap",
+        grader: "grader-1",
+      },
+    ],
+    missingEvents: [],
+  };
+}
+
+describe("accountCosts (AC-2)", () => {
+  test("never infers observed human effort from wall time and counts shared events once", () => {
+    const shortWait = accountCosts(traceDataset(costDataset(1_000)).changes);
+    const longWait = accountCosts(
+      traceDataset(costDataset(28_800_000)).changes,
+    );
+
+    // Changing elapsedWaitMs from 1s to 8h MUST NOT alter humanEffortMinutes!
+    expect(shortWait.total.observedHumanEffortMinutes.measuredTotal).toBe(28);
+    expect(longWait.total.observedHumanEffortMinutes.measuredTotal).toBe(28);
+    expect(longWait.total.observedHumanEffortMinutes.missingCount).toBe(1);
+    expect(longWait.total.observedHumanEffortMinutes.complete).toBe(false);
+    expect(longWait.total.elapsedWait.observedTotalMs).toBeGreaterThan(
+      shortWait.total.elapsedWait.observedTotalMs,
+    );
+
+    // Total responding agent spend counts e-shared-fix ONCE (0.9 + 0.1 + 2.0 + 0.7 + 0.3 = 4.0)
+    expect(shortWait.total.respondingAgentSpendUsd.measuredTotal).toBeCloseTo(
+      4.0,
+      6,
+    );
+    expect(shortWait.total.reviewerSpendUsd.measuredTotal).toBeCloseTo(0.9, 6);
+    expect(shortWait.total.reviewerSpendUsd.estimatedCount).toBe(1);
+  });
+
+  test("separates rejected investigations, unnecessary changes, and attributable extra rounds", () => {
+    const costs = accountCosts(traceDataset(costDataset(60_000)).changes);
+
+    // Rejected investigation: e-rej-ver (0.9) + e-rej-disp (0.1) = 1.0
+    expect(costs.rejectedInvestigations.findingCount).toBe(1);
+    expect(costs.rejectedInvestigations.refutedCount).toBe(1);
+    expect(
+      costs.rejectedInvestigations.costs.respondingAgentSpendUsd.measuredTotal,
+    ).toBeCloseTo(1.0, 6);
+
+    // Unnecessary change: e-unnec-revert (0.7) is exclusive; e-shared-fix (2.0) crosses boundary with confirmed f-real!
+    expect(costs.unnecessaryChanges.findingCount).toBe(1);
+    expect(
+      costs.unnecessaryChanges.costs.respondingAgentSpendUsd.measuredTotal,
+    ).toBeCloseTo(0.7, 6);
+    expect(costs.unnecessaryChanges.sharedBoundary.eventCount).toBe(1);
+    expect(
+      costs.unnecessaryChanges.sharedBoundary.respondingAgentSpendUsd,
+    ).toBeCloseTo(2.0, 6);
+
+    // Attributable extra round: e-extra-round (0.3 responding) + rr-2 (0.4 reviewer spend on round 2)
+    expect(costs.attributableExtraRounds.eventCount).toBe(1);
+    expect(
+      costs.attributableExtraRounds.costs.respondingAgentSpendUsd.measuredTotal,
+    ).toBeCloseTo(0.3, 6);
+    expect(
+      costs.attributableExtraRounds.costs.reviewerSpendUsd.measuredTotal,
+    ).toBeCloseTo(0.4, 6);
+  });
+});

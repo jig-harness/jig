@@ -56,6 +56,12 @@ person's review queue is deep would have helped.
 study of pull request review: whether a blind reading of the diff catches
 misleading pull request descriptions.
 
+[review-finding-cost/](review-finding-cost/README.md) is an experimental,
+read-only study of downstream review costs: joining review findings to
+verification, disposition, repair, and extra rounds, and replaying whether
+requiring supporting evidence for an actionable patch reduces avoidable work
+without losing important defects.
+
 ## Runtime choice
 
 Use the exact Bun version in [mise.toml](../mise.toml), including when the target

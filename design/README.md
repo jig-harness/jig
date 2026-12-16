@@ -93,6 +93,7 @@ with the review.
 | [Review capacity and new pickups, a study before any start limit](review-capacity-study.md) | Backlog: #3315 |
 | [Provider accounts and an agent-harness interface, a host's own model providers and a choice of agent program](provider-accounts.md) | 59 |
 | [Blind reading of the diff, and misleading pull request descriptions](blind-reading-study.md) | Backlog: #3316 |
+| [Investigation and repair costs against review finding evidence](review-finding-cost-study.md) | Backlog: #3337 |
 
 ## Starting a design
 

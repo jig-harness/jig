@@ -1,0 +1,351 @@
+import { describe, expect, test } from "bun:test";
+import { type EvidenceDataset, SCHEMA_VERSION } from "./evidence.ts";
+import { computeSampleMetrics } from "./metrics.ts";
+import { DEFAULT_PROTOCOL } from "./protocol.ts";
+import { traceDataset } from "./trace.ts";
+
+describe("computeSampleMetrics (AC-3)", () => {
+  test("handles zero-confirmation case without Infinity or NaN and keeps disputed claims separate", () => {
+    const dataset: EvidenceDataset = {
+      schemaVersion: SCHEMA_VERSION,
+      datasetName: "zero-confirmations",
+      changes: [
+        {
+          id: "PR-601",
+          sample: "ordinary",
+          revisions: [{ id: "r1", round: 1, at: "2026-12-01T10:00:00Z" }],
+          reviewerRuns: [
+            {
+              id: "rr-1",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:01:00Z",
+              spendUsd: 0.6,
+              spendEstimated: false,
+              elapsedWaitMs: 10_000,
+            },
+          ],
+          findings: [
+            {
+              id: "f-1",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:02:00Z",
+              cause: "false-alarm-1",
+              anchor: { path: "src/x.ts", line: 5 },
+              severity: "high",
+              presentation: "actionable-patch",
+              proposedPatch: true,
+              proofGap: true,
+              claim: "False alarm",
+              evidence: [
+                {
+                  id: "e1",
+                  kind: "assertion-only",
+                  summary: "guess",
+                  hasProofGap: true,
+                },
+              ],
+            },
+            {
+              id: "f-2",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:03:00Z",
+              cause: "disputed-1",
+              anchor: { path: "src/y.ts", line: 9 },
+              severity: "critical",
+              presentation: "comment",
+              proposedPatch: false,
+              proofGap: true,
+              claim: "Disputed edge case",
+              evidence: [
+                {
+                  id: "e2",
+                  kind: "assertion-only",
+                  summary: "disputed",
+                  hasProofGap: true,
+                },
+              ],
+            },
+          ],
+          events: [
+            {
+              id: "ev-1",
+              kind: "verification",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:10:00Z",
+              findingIds: ["f-1"],
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: 1.2,
+              spendEstimated: false,
+              humanEffortMinutes: 10,
+              elapsedWaitMs: 20_000,
+            },
+            {
+              id: "ev-2",
+              kind: "disposition",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:15:00Z",
+              findingIds: ["f-2"],
+              disposition: "addressed",
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: 0.8,
+              spendEstimated: false,
+              humanEffortMinutes: 5,
+              elapsedWaitMs: 15_000,
+            },
+          ],
+        },
+      ],
+      verdicts: [
+        {
+          changeId: "PR-601",
+          cause: "false-alarm-1",
+          diagnosisVerdict: "refuted",
+          patchVerdict: "unnecessary",
+          evidence: "Not reproducible",
+          grader: "g1",
+        },
+        {
+          changeId: "PR-601",
+          cause: "disputed-1",
+          diagnosisVerdict: "disputed",
+          patchVerdict: "unknown",
+          evidence: "Open disagreement",
+          grader: "g1",
+        },
+      ],
+      missingEvents: [],
+    };
+
+    const metrics = computeSampleMetrics(
+      traceDataset(dataset).changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+
+    expect(metrics.confirmedFindings).toBe(0);
+    expect(metrics.verifiedSevereFindings).toBe(0);
+    expect(metrics.falseAlarms).toBe(1);
+    expect(metrics.disputedClaims).toBe(1);
+    expect(metrics.unresolvedClaimsTotal).toBe(2); // f-1 lacks disposition + f-2 is disputed
+    expect(metrics.overallCostPerConfirmed.reviewerSpendUsd.status).toBe(
+      "zero-confirmations",
+    );
+    expect(
+      metrics.overallCostPerConfirmed.reviewerSpendUsd.costPerConfirmed,
+    ).toBeNull();
+    expect(
+      metrics.overallCostPerConfirmed.respondingAgentSpendUsd.observedTotal,
+    ).toBeCloseTo(2.0, 6);
+    expect(
+      metrics.overallCostPerConfirmed.respondingAgentSpendUsd.denominator,
+    ).toBe(0);
+    expect(metrics.bySeverity).toHaveLength(4);
+    const highRow = metrics.bySeverity.find((r) => r.severity === "high");
+    expect(highRow?.respondingAgentSpend.status).toBe("zero-confirmations");
+    expect(highRow?.respondingAgentSpend.costPerConfirmed).toBeNull();
+  });
+
+  test("computes per-severity cost per confirmed finding with exact denominators and withholds when incomplete", () => {
+    const dataset: EvidenceDataset = {
+      schemaVersion: SCHEMA_VERSION,
+      datasetName: "severity-denominators",
+      changes: [
+        {
+          id: "PR-602",
+          sample: "ordinary",
+          revisions: [{ id: "r1", round: 1, at: "2026-12-01T10:00:00Z" }],
+          reviewerRuns: [
+            {
+              id: "rr-1",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:01:00Z",
+              spendUsd: 1.0,
+              spendEstimated: false,
+              elapsedWaitMs: 10_000,
+            },
+          ],
+          findings: [
+            {
+              id: "f-high-1",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:02:00Z",
+              cause: "high-confirmed",
+              anchor: { path: "src/a.ts", line: 1 },
+              severity: "high",
+              presentation: "actionable-patch",
+              proposedPatch: true,
+              proofGap: false,
+              claim: "Real high bug",
+              evidence: [
+                {
+                  id: "e1",
+                  kind: "failing-test",
+                  summary: "repro",
+                  hasProofGap: false,
+                },
+              ],
+            },
+            {
+              id: "f-high-2",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:03:00Z",
+              cause: "high-refuted",
+              anchor: { path: "src/a.ts", line: 20 },
+              severity: "high",
+              presentation: "actionable-patch",
+              proposedPatch: true,
+              proofGap: true,
+              claim: "False high alarm",
+              evidence: [
+                {
+                  id: "e2",
+                  kind: "assertion-only",
+                  summary: "no proof",
+                  hasProofGap: true,
+                },
+              ],
+            },
+            {
+              id: "f-med-1",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:04:00Z",
+              cause: "med-confirmed",
+              anchor: { path: "src/b.ts", line: 10 },
+              severity: "medium",
+              presentation: "comment",
+              proposedPatch: false,
+              proofGap: false,
+              claim: "Medium issue",
+              evidence: [
+                {
+                  id: "e3",
+                  kind: "code-trace",
+                  summary: "trace",
+                  hasProofGap: false,
+                },
+              ],
+            },
+          ],
+          events: [
+            {
+              id: "ev-h1",
+              kind: "fix",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:10:00Z",
+              findingIds: ["f-high-1"],
+              commit: "aaa",
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: 2.0,
+              spendEstimated: false,
+              humanEffortMinutes: 10,
+              elapsedWaitMs: 10_000,
+            },
+            {
+              id: "ev-h2",
+              kind: "verification",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:12:00Z",
+              findingIds: ["f-high-2"],
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: 1.0,
+              spendEstimated: false,
+              humanEffortMinutes: 5,
+              elapsedWaitMs: 10_000,
+            },
+            {
+              id: "ev-m1",
+              kind: "fix",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:15:00Z",
+              findingIds: ["f-med-1"],
+              commit: "bbb",
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: null,
+              spendEstimated: false,
+              humanEffortMinutes: 4,
+              elapsedWaitMs: 10_000,
+            },
+          ],
+        },
+      ],
+      verdicts: [
+        {
+          changeId: "PR-602",
+          cause: "high-confirmed",
+          diagnosisVerdict: "confirmed",
+          patchVerdict: "valid",
+          evidence: "Verified",
+          grader: "g1",
+        },
+        {
+          changeId: "PR-602",
+          cause: "high-refuted",
+          diagnosisVerdict: "refuted",
+          patchVerdict: "unnecessary",
+          evidence: "Refuted",
+          grader: "g1",
+        },
+        {
+          changeId: "PR-602",
+          cause: "med-confirmed",
+          diagnosisVerdict: "confirmed",
+          patchVerdict: "valid",
+          evidence: "Verified",
+          grader: "g1",
+        },
+      ],
+      missingEvents: [],
+    };
+
+    const metrics = computeSampleMetrics(
+      traceDataset(dataset).changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+
+    expect(metrics.confirmedFindings).toBe(2);
+    expect(metrics.verifiedSevereFindings).toBe(1);
+    expect(
+      metrics.overallCostPerConfirmed.reviewerSpendUsd.costPerConfirmed,
+    ).toBeCloseTo(0.5, 6);
+    // Overall responding spend has 1 missing measurement (ev-m1), so per-confirmed is withheld!
+    expect(metrics.overallCostPerConfirmed.respondingAgentSpendUsd.status).toBe(
+      "incomplete-measurements",
+    );
+    expect(
+      metrics.overallCostPerConfirmed.respondingAgentSpendUsd.costPerConfirmed,
+    ).toBeNull();
+
+    // High severity has complete measurements: (2.0 + 1.0) / 1 confirmed = 3.0!
+    const highRow = metrics.bySeverity.find((r) => r.severity === "high");
+    expect(highRow?.respondingAgentSpend.status).toBe("defined");
+    expect(highRow?.respondingAgentSpend.denominator).toBe(1);
+    expect(highRow?.respondingAgentSpend.costPerConfirmed).toBeCloseTo(3.0, 6);
+    expect(highRow?.observedHumanEffort.costPerConfirmed).toBeCloseTo(15, 6);
+
+    // Medium severity has missing respondingAgentSpend -> withheld, while humanEffort is complete (4 / 1 = 4)!
+    const medRow = metrics.bySeverity.find((r) => r.severity === "medium");
+    expect(medRow?.respondingAgentSpend.status).toBe("incomplete-measurements");
+    expect(medRow?.observedHumanEffort.status).toBe("defined");
+    expect(medRow?.observedHumanEffort.costPerConfirmed).toBeCloseTo(4, 6);
+  });
+});
