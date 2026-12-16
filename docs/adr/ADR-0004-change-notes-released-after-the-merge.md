@@ -217,24 +217,30 @@ stopped. Refuse preparation when that pin cannot be held. This includes the
 [72-hour promotion delay](ADR-0002-the-plugin-is-its-directory.md) on
 `stable`.
 
-Keep both global channels on compatible full-plugin releases while any known
-installation is unprepared. An offline, unenrolled or unverified installation
-blocks the cutover; it is not safe to infer that it can receive the smaller
-plugin. Before changing a channel's layout, reconcile the installation
-inventory against signed enrollment receipts and either prepare every entry
-or retire it through the drained transfer. The coordinator then moves the
-existing channel once to the approved smaller-plugin digest and releases the
-prepared pins. No parallel channel or per-installation channel variant is
-used, so no update can deliver the smaller plugin to a population that still
-needs the full layout.
+Keep both global channels on compatible full-plugin releases. Public
+marketplace installation has no authoritative inventory, so an offline or
+previously unknown installation can never establish that it may receive the
+smaller plugin. A global channel must therefore never change layout or
+deliver it.
+
+Deliver the smaller plugin only through an enrollment-only, immutable
+marketplace artifact named by the signed release manifest. The installer
+downloads that exact digest, changes the prepared tool's source to it and
+keeps global marketplace and scheduled upgrades disabled. It then verifies
+the artifact, harness manifest and enrollment receipt before releasing the
+pin. This is an explicit exception to the no-parallel-channel rule: the
+enrollment artifact is an exact per-installation delivery record, not a
+promotable or rollbackable release channel, and an existing channel can
+never select it. Install and verify the smaller release on every prepared
+tool before considering its enrollment complete.
 
 The local launcher activates the smaller plugin only after it has verified
 the matching harness manifest; otherwise it retains the previous verified
-set and reports the opt-in repair. After the cohort switch, reject any
-promotion, rollback or delayed job that would restore the old layout, even
-with an ordinary rollback override. Check at the point of updating the
-channel. Resume automatic updates only after every prepared installation
-acknowledges the verified smaller-plugin release.
+set and reports the opt-in repair. After enrollment, reject any promotion,
+rollback or delayed job that would restore the old layout, even with an
+ordinary rollback override. Check at the point of updating the enrollment
+artifact. Resume automatic updates only through that verified artifact after
+the installation acknowledges the smaller-plugin release.
 
 Request a version bump in a change note for each affected product.
 Trace [shared build inputs](ADR-0001-bun-typescript-toolchain.md) through
