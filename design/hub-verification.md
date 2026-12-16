@@ -52,6 +52,14 @@ against `packages/protocol` and validate its inputs and results at runtime.
 Keep the model's decision independent of the production function.
 A shared implementation could agree with its own bug.
 
+Before publishing, check [names](hub-interfaces.md#field-names-and-operation-names)
+in schemas, generated chapters, client bindings and examples. Fail if
+two fields, operations or generated names collide in the same scope.
+Run each valid example through installed readers and writers. In a
+closed object try `work_id` alone and alongside `workId`. Require
+refusal in both cases. Separately, verify that an opaque map key
+survives unchanged.
+
 ## Which rules to prove
 
 Model the state before and after each step, including failed writes,

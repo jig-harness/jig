@@ -545,10 +545,16 @@ paused.
 
 ## Left out
 
-Implementation planning follows design review. A dedicated design session
-will explore [analytics](hub-data.md), including how people compare
-effort, cost and quality, drill into the evidence and export permitted
-data.
+After architecture review, the next design step is a dedicated
+[session to design and review the full protocol](hub-interfaces.md#reviewing-the-complete-protocol).
+Before breaking implementation into tasks, review all operations in both
+directions, their schemas, example messages, authority and recovery rules,
+and the tests and models that establish agreement between participants.
+The sketches here leave the exact contracts open.
+
+A separate design session will explore [analytics](hub-data.md),
+including how people compare effort, cost and quality, drill into
+the evidence and export permitted data.
 
 ## Review
 

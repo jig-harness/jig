@@ -3435,6 +3435,10 @@ make, use the entry's term instead.
 - <a id="viewer-feed"></a>**Viewer feed** — the [hosted dashboard's](design/hosted-hub.md)
   proposed stream of changed rows and removals a viewer may see. Each
   batch updates the affected views together.
+- <a id="lower-camel-case"></a>**Lower camel case** — join words, starting
+  with a lowercase letter and capitalizing each later word, as in
+  `expectedRevision`. In **kebab case**, join lowercase words with
+  hyphens, as in `expected-revision`.
 - <a id="typebox"></a>**TypeBox** — a library for describing the shape of
   data once and deriving both [JSON Schema](https://json-schema.org/draft/2020-12)
   rules for checking values and TypeScript types for callers.

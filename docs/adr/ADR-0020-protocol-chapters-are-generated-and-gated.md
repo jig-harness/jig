@@ -157,6 +157,16 @@ Unmigrated contracts keep their existing definition. Keep comparison
 fixtures out of shipped packages. Version deliberate changes in meaning.
 Ship only the current reader and writer for each migrated contract.
 
+Use [lower camel case](../../GLOSSARY.md#lower-camel-case) throughout
+new and migrated Jig JSON contracts, including nested fields, command
+output and tool arguments and results. Write `headSha` and `ciStatus`.
+Use lowercase dot-separated words for message kinds and lowercase
+hyphenated words for error codes and command flags. Apply the
+[naming rules](../../design/hub-interfaces.md#field-names-and-operation-names)
+without aliases. Only adapters translate external names. Preserve
+opaque values and map keys. Require [name and collision checks](../../design/hub-verification.md#what-a-change-must-show)
+before publication.
+
 Give each client only the types and validators for its operations.
 For [Eden Treaty](../../GLOSSARY.md#elysia-and-eden-treaty), generate
 type-only route declarations for that audience without server imports.

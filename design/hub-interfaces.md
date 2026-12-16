@@ -37,22 +37,18 @@ declaration. Generate any required internal `Shape` representation
 from the same schema. Change the version for changed meaning. Keep
 comparison fixtures outside shipped products.
 
-Here is how a change might look on the host feed.
-
-```json
-{
-  "kind": "pr.changed", "v": 1, "id": "m7", "revision": 42,
-  "payload": { "repo": "sample/widgets", "pr": 7, "fields": ["checks"] }
-}
-```
-
-The authenticated sender retries `m7` unchanged. The receiver records the
+In the [example exchange](hub-protocol-examples.md#what-changed), the
+hub retries `pr.changed` message `m2` unchanged. The receiver records the
 sender, message ID, content digest and outcome together with acceptance.
 The same message gets its previous receipt within the caller's current
-scope. Reusing the ID with different content fails. Revision 42 orders
+scope. Reusing the ID with different content fails. Revision 81 orders
 changes to this pull request within the source's current incarnation. A
 [cursor](../GLOSSARY.md) records how far one subscriber read. A change
 prompts reevaluation. It grants no permission to run anything.
+
+Retire the illustrative exchange once generated examples cover it.
+The [protocol design session](#reviewing-the-complete-protocol) will
+settle the contracts before implementation.
 
 Use the [host handshake](../plugin/hub/core/host-routes.ts), opening
 viewer or CLI request and integration registration to check the
@@ -67,6 +63,53 @@ acknowledge a message that cannot be applied or downgrade to an older
 protocol. Before changing versions migrate retained state and pending
 messages or reconcile them explicitly. Refuse activation on any gap.
 Keep message versions distinct from chapter and product versions.
+
+### Field names and operation names
+
+Use [lower camel case](../GLOSSARY.md#lower-camel-case) for every
+Jig-defined JSON field in these contracts, including nested fields,
+CLI JSON and [JSON Lines](../GLOSSARY.md), and Model Context Protocol
+([MCP](../GLOSSARY.md#mcp-model-context-protocol)) arguments and results.
+Treat acronyms as words, as in `workId`, `runUrl`, `headSha`
+and `ciStatus`. Spell message kinds as lowercase words separated by dots
+(`pr.changed`). Use lowercase words joined by hyphens for error codes
+(`rate-limited`) and CLI flags (`--expected-revision`).
+
+Validate exact names. In a closed object reject `work_id` even if
+`workId` is absent. Accept no aliases and never convert case on input.
+Translate external fields explicitly at the source adapter after
+authenticating the original bytes. Preserve opaque identifiers,
+data used as map keys and literal values. Leave configuration files
+and database names alone.
+
+### Reviewing the complete protocol
+
+The next design step after architecture review is a dedicated session
+to design and review the full protocol. Finish that review before
+breaking implementation into tasks or freezing any interface.
+
+- List every operation in both directions across the hub, app, CLI,
+  MCP tools, plugin, dispatcher, harness, worker, integration runtime
+  and external adapters.
+  Account for setup and revocation as well as normal operation. Name the
+  owner, caller, recipient, identity, permission, scope and point at
+  which each consequential action becomes authoritative.
+- Specify each request, response, event, acknowledgement and error.
+  Describe how each message version maps to transports and routes,
+  including authentication, signatures, timeouts and size limits.
+  Define message ordering, duplicate handling, replay, cursor expiry,
+  reconnects and recovery. State which combinations the
+  [tested set](hosted-hub.md#what-each-installation-includes) accepts
+  and how incompatible versions fail. Include migration of pending records.
+- Review concrete schemas for `packages/protocol`, fixed examples of
+  accepted and rejected messages with expected results, and a
+  [verification matrix](hub-verification.md#what-a-change-must-show)
+  mapping each operation to tests, models and proofs by risk.
+
+Require independent review from both sides of each interface. Proceed
+only when every operation has a complete entry, the example messages
+match the schemas or fail as specified, and the participants agree on
+the allowed effects and recovery after a lost reply.
 
 ## HTTP and reconnects
 
@@ -231,9 +274,8 @@ or script can discover work, see why a pull request is blocked, inspect
 checks and decisions, watch a selection, request a retry and follow its
 receipt. With the appropriate grants, inspect fleet health and
 [query or export measurements](hub-data.md#seeing-where-the-work-went).
-The app, CLI and Model Context Protocol ([MCP](../GLOSSARY.md#mcp-model-context-protocol))
-tools call the same operations. The CLI needs neither a browser nor an
-MCP client to run them.
+The app, CLI and MCP tools call the same operations. The CLI needs
+neither a browser nor an MCP client to run them.
 
 An operator investigating a failed check could use these proposed commands.
 
@@ -263,7 +305,7 @@ input, denied access, stale revisions and transport failure. Return
 request IDs and distinguish acceptance from completion. If a timeout
 leaves acceptance unknown, repeat the same key and payload.
 
-For a watch, `--jsonl` emits one [JSON Lines](../GLOSSARY.md) record
+For a watch, `--jsonl` emits one JSON Lines record
 per complete viewer batch, including its cursor. With `--cursor-file`
 save progress atomically after successful output. A crash can repeat
 the last batch. Consumers needing durable processing store the cursor
@@ -375,7 +417,7 @@ or to a person's accounts.
    reporting that merge create one delivery even with different message IDs.
 2. Resolve the approved destination through the governed transport immediately
    before every send and status check. Bind that connection to the approved
-   DNS result and egress policy; reject loopback, link-local, metadata and
+   DNS result and egress policy. Reject loopback, link-local, metadata and
    unauthorized private addresses, including after a redirect or DNS rebinding.
    A private receiver needs an explicit isolated egress authorization.
    Sign the destination, timestamp, stable delivery ID and exact payload
