@@ -150,7 +150,7 @@ describe("a stop's message", () => {
     expect(notice.acts).toEqual(["/jig:drive-pr 7"]);
   });
 
-  it("offers no re-arm for a reviewer skip or a failed check", () => {
+  it("names the manual re-arm for a reviewer skip or a failed check, and offers no re-arm act on the same head", () => {
     for (const exit of [
       DRIVE_EXIT.REVIEW_SKIPPED,
       DRIVE_EXIT.REVIEWER_FAILED,
@@ -161,8 +161,9 @@ describe("a stop's message", () => {
       );
       expect(notice.acts).toBeUndefined();
       expect(notice.text).toContain("re-run its check");
-      expect(notice.text).not.toContain("/jig:drive-pr");
-      expect(notice.text).not.toContain("rearm");
+      expect(notice.text).toContain("does not re-arm");
+      expect(notice.text).toContain("run `/jig:drive-pr 7`");
+      expect(notice.text).not.toContain("The dispatcher re-arms when");
     }
   });
 });

@@ -624,9 +624,9 @@ function driveReadStopNotice(
 /** How a reviewer stop's notice says to get the review, or the handoff for any other stop. */
 function stopNextText(slug: string, pr: DrivenPr, exit: unknown): string {
   if (exit === DRIVE_EXIT.REVIEW_SKIPPED)
-    return "The reviewer skipped this head: re-run its check on this commit (GitHub's Re-run sends it the rerequest action) or push a new commit. The dispatcher re-arms when that review appears or the head changes.";
+    return `The reviewer skipped this head: re-run its check on this commit (GitHub's Re-run sends it the rerequest action) or push a new commit. The dispatcher does not re-arm a review-skipped stop by itself: once that review appears or the head changes, re-arm the drive from its workspace (read \`.context/pr-drive-${pr.number}.md\` there, then run \`/jig:drive-pr ${pr.number}\`), or stop it.`;
   if (exit === DRIVE_EXIT.REVIEWER_FAILED)
-    return "The reviewer's check on this head failed or did not complete: re-run its check on this commit (GitHub's Re-run sends it the rerequest action) or push a new commit. The dispatcher re-arms when that review appears or the head changes.";
+    return `The reviewer's check on this head failed or did not complete: re-run its check on this commit (GitHub's Re-run sends it the rerequest action) or push a new commit. The dispatcher does not re-arm this stop by itself: once that review appears or the head changes, re-arm the drive from its workspace (read \`.context/pr-drive-${pr.number}.md\` there, then run \`/jig:drive-pr ${pr.number}\`), or stop it.`;
   return `Read the drive's handoff, \`.context/pr-drive-${pr.number}.md\` in the workspace that drove it (named below while it is open), then run \`/jig:drive-pr ${pr.number}\` there to re-arm it, or stop it. Where dispatch labels are enabled, you can instead use \`jig send drive@${slug}#${pr.number} rearm\`.`;
 }
 

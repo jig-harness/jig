@@ -1,5 +1,5 @@
 /** REST observations of a commit, without reading the caller's reviewer settings. */
-import { saysGaveUp } from "../../../../../shared/reviewer-profiles.ts";
+import { checkRunSummaryOf } from "../../../../../shared/reviewer-profiles.ts";
 import { suiteIdOf } from "../ci-hold.ts";
 import { type PagedRead, slurpPages } from "../paged-read.ts";
 
@@ -64,19 +64,12 @@ function jobTiming(c: Record<string, unknown>) {
   };
 }
 
-const MAX_SUMMARY = 2000;
-
 /** A check run's output summary, bounded, when it carries one; `summaryGaveUp` reads all of it first. */
 function summaryOf(output: unknown): {
   summary?: string;
   summaryGaveUp?: true;
 } {
-  const summary = (output as Record<string, unknown> | null)?.summary;
-  if (typeof summary !== "string" || summary.trim() === "") return {};
-  return {
-    summary: summary.slice(0, MAX_SUMMARY),
-    ...(saysGaveUp(summary) ? { summaryGaveUp: true as const } : {}),
-  };
+  return checkRunSummaryOf(output);
 }
 
 /** One check-run of a listing page, reduced to the fields the decision reads. */

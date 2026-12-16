@@ -68,6 +68,28 @@ export function saysGaveUp(text: string): boolean {
   return GAVE_UP.test(text);
 }
 
+/** The most of a check run's output summary an observation keeps; `summaryGaveUp` reads the whole summary first. */
+export const CHECK_SUMMARY_LIMIT = 2000;
+
+/**
+ * A check run's output summary, at most `CHECK_SUMMARY_LIMIT` characters,
+ * and whether the whole summary before the cut says the reviewer gave up.
+ */
+export function checkRunSummaryOf(output: unknown): {
+  summary?: string;
+  summaryGaveUp?: true;
+} {
+  const summary =
+    typeof output === "object" && output !== null
+      ? (output as Record<string, unknown>).summary
+      : undefined;
+  if (typeof summary !== "string" || summary.trim() === "") return {};
+  return {
+    summary: summary.slice(0, CHECK_SUMMARY_LIMIT),
+    ...(saysGaveUp(summary) ? { summaryGaveUp: true as const } : {}),
+  };
+}
+
 export type RunTitleSays = "paused" | "draft-skip" | "skipped" | null;
 
 /** What a review-object check-run title says it did. */

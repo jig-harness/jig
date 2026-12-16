@@ -51,6 +51,7 @@ import type { Outcome } from "../../../../../shared/outcome.ts";
 import { credentialKey } from "../../../../../shared/outbound/budget.ts";
 import { outboundOf } from "../../../../../shared/outbound/failure.ts";
 import { recordCall } from "../../../../../shared/outbound/ledger.ts";
+import { CHECK_SUMMARY_LIMIT } from "../../../../../shared/reviewer-profiles.ts";
 import {
   heldComments,
   heldFact,
@@ -173,6 +174,8 @@ const CHECK_FIELDS = [
   "suite",
   "app",
   "title",
+  "summary",
+  "summaryGaveUp",
   "startedAt",
   "completedAt",
 ] as const;
@@ -189,7 +192,9 @@ function checkRunOf(
     !Number.isSafeInteger(number) ||
     !isText(check.name) ||
     !isText(check.status) ||
-    (suite !== null && !Number.isSafeInteger(suite))
+    (suite !== null && !Number.isSafeInteger(suite)) ||
+    (check.summary !== null && !isText(check.summary)) ||
+    !isFlag(check.summaryGaveUp)
   )
     return "malformed";
   return {
@@ -198,6 +203,10 @@ function checkRunOf(
     conclusion: text(check.conclusion),
     app: text(check.app) ?? "",
     title: text(check.title) ?? "",
+    ...(isText(check.summary) && check.summary.trim() !== ""
+      ? { summary: check.summary.slice(0, CHECK_SUMMARY_LIMIT) }
+      : {}),
+    ...(check.summaryGaveUp ? { summaryGaveUp: true as const } : {}),
     id: number,
     started: text(check.startedAt),
     completed: text(check.completedAt),
