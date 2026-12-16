@@ -6,8 +6,9 @@
  *
  * Type: Decision
  * Input: JSON on stdin — the tracker port's answers for the parent and each
- *   child (`lib/reconcile-answers.ts`: `{ issue, parent, children, complete }`,
- *   the same shape on every adapter), or a `ReconcileInput` (below). The
+ *   child (`lib/reconcile-answers.ts`: `{ issue, parent, children, complete,
+ *   comments? }`, the same shape on every adapter; `comments` carries an
+ *   epic's write-verified comments), or a `ReconcileInput` (below). The
  *   caller (SKILL.md Step 5a) fetches and, on a harness's own integration,
  *   pages the child list to its end before invoking this script; a script
  *   cannot itself call the harness's tracker tools. Fetching or paging that
@@ -719,7 +720,7 @@ async function main(): Promise<number> {
 
   if (!isReconcileInputShape(input)) {
     console.error(
-      "input is not a valid ReconcileInput: expected { found?, truncated?, parentLabels: [], children: [{ state?, labels?, pullRequest? }] }, or the tracker's answers { issue, parent, children: { <key>: answer }, complete }",
+      "input is not a valid ReconcileInput: expected { found?, truncated?, parentLabels: [], children: [{ state?, labels?, pullRequest? }], acceptance?: { verdict, waived } }, or the tracker's answers { issue, parent, children: { <key>: answer }, complete, comments? }",
     );
     return 1;
   }
