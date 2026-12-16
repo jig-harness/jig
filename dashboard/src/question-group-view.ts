@@ -12,7 +12,10 @@
  * that decision's key and digest, only when it is sent or copied
  * (`question-group-commit.ts`).
  */
-import type { LineNeed } from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import type {
+  LineLinks,
+  LineNeed,
+} from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { formatAddress } from "../../plugin/shared/address.ts";
 import { uniqueLogins } from "../../plugin/shared/forge-logins.ts";
 import {
@@ -34,6 +37,7 @@ export interface GroupMember {
   title: string | null;
   url: string | null;
   noLink: string | null;
+  links?: LineLinks;
   stage: string;
   age: string;
   since: string;
@@ -94,6 +98,7 @@ function memberOf(need: LineNeed, view: NeedView): GroupMember {
     title: view.title,
     url: view.url,
     noLink: view.noLink,
+    ...(view.links === undefined ? {} : { links: view.links }),
     stage: view.stage,
     age: view.age,
     since: need.since,
@@ -127,7 +132,13 @@ function groupFraming(
 ): DecisionRow["framing"] {
   const each = members.map((m) => {
     const own = m.rows[place - 1]?.framing;
-    return [m.rowKey, own?.digest ?? null, own?.parkedAt ?? null];
+    return [
+      m.rowKey,
+      own?.digest ?? null,
+      own?.parkedAt ?? null,
+      own?.questionId ?? null,
+      own?.optionVersion ?? null,
+    ];
   });
   return {
     digest: `${id}/${place}/${textDigest(JSON.stringify(each))}`,
@@ -141,7 +152,9 @@ function groupRow(
   framing: DecisionRow["framing"],
   words: (text: string) => string,
 ): DecisionRow {
-  const { digest: _own, ...rest } = row;
+  // Strip single-target digest and durable Inbox metadata: each target renders
+  // its own durable questionId, receiver, and submission/receipt state.
+  const { digest: _own, inbox: _inbox, ...rest } = row;
   const or = (text: string | null) => (text === null ? null : words(text));
   return {
     ...rest,

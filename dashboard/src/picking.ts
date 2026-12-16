@@ -10,6 +10,7 @@
  * committing is copying ([structured-answers.md § Picking an answer](../../design/structured-answers.md#picking-an-answer)).
  */
 import type {
+  InboxDecisionMetadata,
   LineDecision,
   LineOption,
 } from "../../plugin/dispatch/lib/dashboard-contract.ts";
@@ -35,10 +36,12 @@ import { isRecord } from "../../plugin/shared/guards.ts";
 
 // ---------- what is kept ----------
 
-/** The framing an answer was made for: its digest and when it was parked, each `null` where the line holds none. */
+/** The framing an answer was made for: its digest, park time, and durable Inbox question/option identity. */
 export interface Framing {
   digest: string | null;
   parkedAt: string | null;
+  questionId?: string | null;
+  optionVersion?: string | null;
 }
 
 /** One kept text or pick, with when it was last changed. */
@@ -72,19 +75,43 @@ function nullOrText(value: unknown): string | null | undefined {
   return value === null ? null : typeof value === "string" ? value : undefined;
 }
 
+function optionalNullOrText(
+  raw: Record<string, unknown>,
+  field: string,
+): { ok: true; value: string | null | undefined } | { ok: false } {
+  if (!(field in raw) || raw[field] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const value = nullOrText(raw[field]);
+  return value === undefined ? { ok: false } : { ok: true, value };
+}
+
+function readKeptFraming(raw: unknown): Framing | null {
+  if (!isRecord(raw)) return null;
+  const digest = nullOrText(raw.digest);
+  const parkedAt = nullOrText(raw.parkedAt);
+  if (digest === undefined || parkedAt === undefined) return null;
+  const q = optionalNullOrText(raw, "questionId");
+  const v = optionalNullOrText(raw, "optionVersion");
+  if (!q.ok || !v.ok) return null;
+  return {
+    digest,
+    parkedAt,
+    ...(q.value === undefined ? {} : { questionId: q.value }),
+    ...(v.value === undefined ? {} : { optionVersion: v.value }),
+  };
+}
+
 /** A kept value read back; `null` when it is not one this page wrote. */
 export function keptAnswerOf(value: unknown): KeptAnswer | null {
   if (!isRecord(value) || typeof value.at !== "number") return null;
-  const framing = value.framing;
-  if (!isRecord(framing)) return null;
-  const digest = nullOrText(framing.digest);
-  const parkedAt = nullOrText(framing.parkedAt);
-  if (digest === undefined || parkedAt === undefined) return null;
+  const framing = readKeptFraming(value.framing);
+  if (framing === null) return null;
   const pick = stamped(value.pick, "option");
   const note = stamped(value.note, "text");
   const free = stamped(value.free, "text");
   return {
-    framing: { digest, parkedAt },
+    framing,
     ...(pick === undefined ? {} : { pick }),
     ...(note === undefined ? {} : { note }),
     ...(free === undefined ? {} : { free }),
@@ -93,25 +120,54 @@ export function keptAnswerOf(value: unknown): KeptAnswer | null {
 }
 
 function framingOf(d: LineDecision): Framing {
-  return { digest: d.digest ?? null, parkedAt: d.parkedAt ?? null };
+  return {
+    digest: d.digest ?? null,
+    parkedAt: d.parkedAt ?? null,
+    ...(d.inbox === undefined
+      ? {}
+      : {
+          questionId: d.inbox.questionId,
+          optionVersion: d.inbox.optionVersion,
+        }),
+  };
 }
 
 /**
- * Whether two framings are one: the same digest, and the same park time
- * where both know it. A line written before it kept park times says nothing
- * about one, so a pick made on it is not dropped for that alone.
+ * Whether two framings are one: the same digest, the same park time where
+ * both know it, and the same durable `questionId` and `optionVersion` where
+ * both know them. A line written before it kept park times or Inbox metadata
+ * says nothing about them, so a pick made on it is not dropped for that alone.
  */
 function sameFraming(a: Framing, b: Framing): boolean {
+  const sameId =
+    a.questionId == null ||
+    b.questionId == null ||
+    a.questionId === b.questionId;
+  const sameVersion =
+    a.optionVersion == null ||
+    b.optionVersion == null ||
+    a.optionVersion === b.optionVersion;
   return (
     a.digest === b.digest &&
-    (a.parkedAt === null || b.parkedAt === null || a.parkedAt === b.parkedAt)
+    (a.parkedAt === null || b.parkedAt === null || a.parkedAt === b.parkedAt) &&
+    sameId &&
+    sameVersion
+  );
+}
+
+function hasNewFramingBinding(kept: Framing, row: Framing): boolean {
+  return (
+    (kept.parkedAt === null && row.parkedAt !== null) ||
+    (kept.questionId == null && row.questionId != null) ||
+    (kept.optionVersion == null && row.optionVersion != null)
   );
 }
 
 /**
- * `kept` bound to the park time `row` shows, when it was made on a line that
- * knew none: it then counts for that occurrence only, so the same decision
- * parked again later drops it. `null` when there is nothing to bind.
+ * `kept` bound to the park time and durable Relay framing (`questionId` /
+ * `optionVersion`) that `row` shows when it was saved without them: it then
+ * counts for that exact framing only, so reframing or reparking drops it.
+ * `null` when there is nothing to bind.
  */
 export function boundToPark(
   row: DecisionRow,
@@ -119,8 +175,7 @@ export function boundToPark(
 ): KeptAnswer | null {
   if (
     kept === null ||
-    kept.framing.parkedAt !== null ||
-    row.framing.parkedAt === null ||
+    !hasNewFramingBinding(kept.framing, row.framing) ||
     !sameFraming(kept.framing, row.framing)
   )
     return null;
@@ -159,6 +214,8 @@ export interface DecisionRow {
   interplay: string[];
   /** The record's recommendation as Markdown, where no option reads as the recommended one; `null` otherwise. */
   recommendation: string | null;
+  /** Durable Relay Inbox metadata (questionId, optionVersion, receiver, actor, evidence, submission, receipt). */
+  inbox?: InboxDecisionMetadata;
 }
 
 /** Whether the decision marks `option` as one that cannot be undone: by its own field, else by the detail the line carries. */
@@ -236,6 +293,7 @@ export function decisionRows(decisions: LineDecision[]): DecisionRow[] {
       d.recommendation === null || (d.options ?? []).some((o) => o.recommended)
         ? null
         : d.recommendation,
+    ...(d.inbox === undefined ? {} : { inbox: d.inbox }),
   }));
 }
 
