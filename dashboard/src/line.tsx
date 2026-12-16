@@ -140,11 +140,14 @@ export function LinePanel({
   line,
   clock,
   local = null,
+  fleetResourcesVisible = true,
 }: {
   line: LineSnapshot | null;
   clock: Clock;
   /** The local loop's newest view of the host; `null` before it wrote one. */
   local?: LocalView | null;
+  /** Whether machine/fleet telemetry (hub jobs, change-feed counters) is visible to this viewer. */
+  fleetResourcesVisible?: boolean;
 }) {
   const slots =
     line === null ? [] : line.sessions.map((s) => slotView(s, clock, line));
@@ -164,7 +167,11 @@ export function LinePanel({
           </span>
         )}
       </div>
-      <HubHealthPanel line={line} clock={clock} />
+      <HubHealthPanel
+        line={line}
+        clock={clock}
+        fleetResourcesVisible={fleetResourcesVisible}
+      />
       <LoadGauge line={line} />
       <LoadSources line={line} local={local} nowMs={clock.nowMs} />
       <div className="terms sm mut">
