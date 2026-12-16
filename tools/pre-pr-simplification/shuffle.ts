@@ -186,7 +186,7 @@ function buildSimplificationEntries(
       existing.owner.findingsByArm[f.arm] = f;
       existing.entry.evidence = [
         ...new Set([...existing.entry.evidence, ...f.evidence]),
-      ].sort();
+      ].sort((a, b) => a.localeCompare(b));
       continue;
     }
     const entry: SimplificationGradingEntry = {
@@ -197,7 +197,7 @@ function buildSimplificationEntries(
       line: f.line,
       burden: f.burden,
       alternative: f.alternative,
-      evidence: [...new Set(f.evidence)].sort(),
+      evidence: [...new Set(f.evidence)].sort((a, b) => a.localeCompare(b)),
       guaranteeChecks: f.guaranteeChecks,
       guarantees: c.guarantees,
       diffDeltaLines: f.diffDeltaLines,

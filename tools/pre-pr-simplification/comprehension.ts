@@ -298,7 +298,7 @@ export function indexVerdicts(
     byId,
     missingIds,
     duplicateIds,
-    unrecognizedIds: [...unrecognized].sort(),
+    unrecognizedIds: [...unrecognized].sort((a, b) => a.localeCompare(b)),
     ignoredIncomplete,
   };
 }
