@@ -456,8 +456,11 @@ and the drive stops (exit `7`), the dispatcher counts the failures on that
 pull request's head. At
 [`dispatch.reviewer_failures_before_escalation`](CONFIGURATION.md#dispatch)
 it raises one need naming the reviewer and waits for a review of that head
-or a new head. A drive that could not read its head's check-runs listing whole (exit
-`25`) is re-driven once per head commit, and a second such stop on that head
+or a new head; when the reviewer's check says it will not retry, the need
+comes at the first stop. The need for a stop on the reviewer's skip or failed
+check offers no re-arm on the same head: it names the re-run of the
+reviewer's check or the new commit a re-arm needs first. A drive that could
+not read its head's check-runs listing whole (exit `25`) is re-driven once per head commit, and a second such stop on that head
 goes to a person as a systematic read failure, with the pages read. A pass
 deadline that recurred past the drive's restarts (exit `15`)
 is re-driven once per head commit too, one that left work in its tree only in
@@ -985,6 +988,34 @@ follow-up's marker deleted, or the item released), and the session started
 next is handed the option you chose, narrowed by your note. On a tracker
 whose adapter cannot name who wrote a comment, the answers are not read,
 and the need says so.
+
+**Infrastructure anomalies apart from decisions.** Each need on the line
+carries a `category`: `anomaly` when the dispatcher can name a mechanical
+root for it from its own records, `decision` otherwise. An anomaly carries a
+`signature`, a kebab-case name of that root: a stage's launch that died,
+crashed, failed at startup, could not record its result or ended unsuccessfully
+within a minute with no result (`followup-rapid-exit`, `rearm-died`,
+`pickup-startup`); a re-arm that ended without moving its ledger
+(`rearm-ended-unmoved`); a drive stopped on a reviewer that failed
+(`reviewer-failed`) or skipped its head (`drive-review-skipped`), on a wait
+that never settled (`drive-not-settled-repeated`), or on a mechanical exit
+past its re-drives (`drive-ci-infra-persisted`,
+`drive-check-runs-unreadable`, `drive-worktree-unclean`,
+`drive-held-by-other-worktree`); and the host's own faults (an unreachable
+tracker, failing calls, its state storage), whose signature is their cause.
+When a repository has reflection enabled, its route records a host fault too;
+the finding remains attributable to that repository's configured reflection
+store while naming the host fault in its evidence.
+A need that asks a question, carries a decision a pass framed, or is a park
+is always a decision, whatever its records say; the choice the tick frames
+for a stop it cannot settle itself (run it again, or hide the card) leaves
+an anomaly an anomaly. Anomalies of one repository that share a cause, a
+stage and a signature fold into one incident card: the earliest one's need,
+whose `incident` gives the signature, the count, every target with when it
+began (which each keeps from tick to tick) and when the first and the last
+began, and whose `covers` lists the other targets; one anomaly alone, and
+each of the host's own faults, stays its own card. A line written before
+these fields reads every need as a decision.
 
 **The steward** (the `steward` stage, with `steward.enabled: true` in the
 machine file) inspects what the rules leave stopped, under the owner host's
@@ -1893,8 +1924,17 @@ was; a tick without `--apply` lists what it would record. The tick never
 acts on a recurrence: [`review-reflections`](skills/review-reflections/README.md),
 run in Jig by a person, is where the change is approved, a cap, an
 expectation, a skill's step, or where the finding is moved to the
-repository's own scaffolding. A pattern the route does not count (pickups
-that drift past `pickup_within`, since a drift carries no class; quota walls
+repository's own scaffolding. The same route records the
+line's infrastructure anomalies (above): each incident of the newest line
+the tick before wrote that folds at least 2 needs, and each anomaly whose
+signature a re-arm cannot clear (`reviewer-failed`,
+`drive-review-skipped`) on its first occurrence, as one finding per
+repository, stage and signature per week, its class
+`dispatch-anomaly-<signature>`, naming the signature, the count, up to ten
+targets and when the first and the last began, never a need's own words; a
+line that does not read is named on the receipt, and its anomalies wait for
+one that does. A pattern the route does not count (pickups that drift past
+`pickup_within`, since a drift carries no class; quota walls
 at the same hour; a reason recurring among the `unknown` rows), and any
 recurrence while reflection is off, is a person's to record with
 [`reflect`](skills/reflect/README.md).

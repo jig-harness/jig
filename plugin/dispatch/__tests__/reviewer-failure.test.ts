@@ -147,6 +147,27 @@ it("escalates reviewer failure once at the configured same-head threshold and re
   expect(notifyWrites(w)).toHaveLength(1);
 }, 120_000);
 
+it("holds a failure whose reviewer said it will not retry at its first stop on the head", async () => {
+  const gaveUp: DriveEvent = { ...FIRST, reviewerGaveUp: true };
+  const w = fixture([PRIOR, gaveUp]);
+  stopped(w, [PRIOR, gaveUp], [sticky(BASE_SHA, FIRST.at)]);
+  const held = await tick(w);
+  expect(held.launches).toEqual([]);
+  expect(held.notifications).toMatchObject([
+    { cause: "needs-person", outcome: "sent" },
+  ]);
+  const text =
+    held.actions.find((a) => a.stage === "notify")?.notice?.text ?? "";
+  expect(text).toContain(
+    `${REVIEWER} failed on ${HEAD_SHA} and said it will not retry`,
+  );
+  expect(text).toContain("re-run its check");
+
+  // A review of the head still settles the hold.
+  stopped(w, [PRIOR, gaveUp], [sticky(HEAD_SHA, FIRST.at)]);
+  await rearmed(w);
+}, 120_000);
+
 it("a new head lifts the reviewer hold", async () => {
   const w = fixture([FIRST, SECOND]);
   const held = await tick(w);

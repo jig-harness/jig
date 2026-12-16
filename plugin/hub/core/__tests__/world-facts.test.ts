@@ -136,9 +136,27 @@ test("a check run keeps what a drive pass judges its reviewer by, a review its c
     suite: "3",
     app: "example-review",
     title: "Review completed",
+    summary: null,
+    summaryGaveUp: false,
     startedAt: "2026-11-30T09:55:00Z",
     completedAt: at,
   });
+  // A summary past the bound is cut, and its gave-up wording is read before the cut.
+  const gaveUp = checkFact({
+    id: 10,
+    name: "AI review",
+    status: "completed",
+    conclusion: "neutral",
+    head_sha: "a".repeat(40),
+    completed_at: at,
+    app: { slug: "example-review" },
+    output: {
+      title: "Review failed",
+      summary: `${"x".repeat(3000)} It will not retry automatically.`,
+    },
+  })?.value as { summary?: string; summaryGaveUp?: boolean } | undefined;
+  expect(gaveUp?.summary?.length).toBe(2000);
+  expect(gaveUp?.summaryGaveUp).toBe(true);
   expect(
     reviewFact({
       id: 4,

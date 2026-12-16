@@ -91,12 +91,16 @@ export interface ProcedureInstance {
   repository: string;
   /** Everything it asks the host for. */
   access: readonly Access[];
+  /** The host-granted agent profile, if this procedure asks for a judge. */
+  profile?: string | null;
   /** The check's program first, then every file it imports. */
   program: readonly [StagedFile, ...StagedFile[]];
   /** What the judge is told, beside the response format. */
   instructions: StagedFile;
   /** The check's typed settings, handed to it as data. */
   parameters: Readonly<Record<string, unknown>>;
+  /** The paths selected for this invocation, handed to the check separately from parameters. */
+  selection?: { source: "changes"; paths: readonly string[] };
   /** Limits of its own, which may only lower the host's. */
   limits: Partial<Limits>;
 }
@@ -263,6 +267,9 @@ const requestOf = ({ instance }: RunInput): AuthorityRequest => ({
   repository: instance.repository,
   instance: instance.id,
   access: instance.access,
+  ...(typeof instance.profile === "string"
+    ? { profile: instance.profile }
+    : {}),
   limits: instance.limits,
 });
 
@@ -282,6 +289,7 @@ function runDigest(
     program: instance.program.map(recorded),
     instructions: recorded(instance.instructions),
     parameters: instance.parameters,
+    selection: instance.selection ?? null,
     cases: cases.map(({ manifest, digest }) => ({
       case: manifest.case,
       digest,
@@ -377,7 +385,7 @@ function attemptDigest(
   { input, binding }: PreparedRun,
   snapshot: CaseSnapshot,
 ): string {
-  const { program, instructions, parameters } = input.instance;
+  const { program, instructions, parameters, selection } = input.instance;
   const recorded = ({ path, sha256: digest }: StagedFile) => ({ path, digest });
   return digestOf({
     version: 1,
@@ -385,10 +393,14 @@ function attemptDigest(
     program: program.map(recorded),
     instructions: recorded(instructions),
     parameters,
+    selection: selection ?? null,
     runner: input.runner,
     binding,
   });
 }
+
+const selectionDigest = ({ input }: PreparedRun): string =>
+  digestOf(input.instance.selection ?? null);
 
 /** What a stored attempt came to: its frozen response, read under the same rules again, or why there is none. */
 function storedOutcome<T extends FrozenResponse>(
@@ -447,14 +459,15 @@ function caseFiles({ manifest, digest, contents }: CaseSnapshot): StagedFile[] {
 /** What a check is asked, as it reads it on standard input: the case, its settings, and where its files are. */
 function checkRequest(
   { manifest }: CaseSnapshot,
-  parameters: ProcedureInstance["parameters"],
+  instance: Pick<ProcedureInstance, "parameters" | "selection">,
 ): string {
   const at = (path: string) => `${INPUTS}/${path}`;
   return canonicalJson({
     version: 1,
     case: manifest.case,
     scope: manifest.scope,
-    parameters,
+    parameters: instance.parameters,
+    selection: instance.selection ?? { source: "changes", paths: [] },
     manifest: at(MANIFEST_FILE),
     evidence: Object.fromEntries(
       manifest.evidence.map(({ id }) => [id, at(evidenceFile(id))]),
@@ -488,7 +501,7 @@ async function checked(
   const ran = await runner.run({
     program: instance.program,
     inputs: caseFiles(snapshot),
-    request: checkRequest(snapshot, instance.parameters),
+    request: checkRequest(snapshot, instance),
     timeoutMs: prepared.limits.checkMs,
     signal,
   });
@@ -514,9 +527,10 @@ const storedAttempt = (
   { attempts }: Run,
   { manifest }: CaseSnapshot,
   arm: Arm,
+  selection: string,
 ): Outcome<Attempt | null, "unaffordable"> =>
   attempt("unaffordable", "the attempts could not be read", () =>
-    findAttempt(attempts, manifest, arm),
+    findAttempt(attempts, manifest, arm, selection),
   );
 
 /** Why a run ends that its deadline or its caller stopped. */
@@ -542,9 +556,10 @@ async function checkArm(
   const { prepared, attempts, runner } = run;
   const { manifest } = snapshot;
   const digest = attemptDigest(prepared, snapshot);
+  const selection = selectionDigest(prepared);
   const authority = authorityNow(run);
   if (!authority.ok) return fresh(authority);
-  const stored = storedAttempt(run, snapshot, "check");
+  const stored = storedAttempt(run, snapshot, "check", selection);
   if (!stored.ok) return fresh(stored);
   if (stored.value !== null)
     return {
@@ -557,7 +572,13 @@ async function checkArm(
     return fresh(
       failed("not-confined", "the runner is not the one that was verified"),
     );
-  const begun = beginCheck(attempts, manifest, digest, prepared.limits);
+  const begun = beginCheck(
+    attempts,
+    manifest,
+    digest,
+    prepared.limits,
+    selection,
+  );
   if (!begun.ok)
     return fresh(failed(beginReason(begun.failure.code), begun.failure.reason));
   const refusal = startRefusal(run);
@@ -581,7 +602,8 @@ async function judgeArm(
   const { instance, policy } = prepared.input;
   const { manifest } = snapshot;
   const digest = attemptDigest(prepared, snapshot);
-  const stored = storedAttempt(run, snapshot, "judge");
+  const selection = selectionDigest(prepared);
+  const stored = storedAttempt(run, snapshot, "judge", selection);
   if (!stored.ok) return fresh(stored);
   if (stored.value !== null)
     return {
@@ -592,7 +614,13 @@ async function judgeArm(
     };
   return fresh(
     await runJudge(
-      { instructions: instance.instructions, snapshot, check, attempt: digest },
+      {
+        instructions: instance.instructions,
+        snapshot,
+        check,
+        attempt: digest,
+        selection,
+      },
       {
         authority: () => authorityNow(run),
         attempts,
@@ -681,7 +709,7 @@ function resultOf(
     check,
     judge,
     reason: reasonOf(check) ?? reasonOf(judge),
-    charge: chargeFor(attempts, manifest),
+    charge: chargeFor(attempts, manifest, selectionDigest(prepared)),
     elapsedMs,
   };
 }

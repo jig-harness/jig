@@ -147,6 +147,7 @@ const event = s.union([
     // shape accepts extensions independently of whether they are usable.
     reviewerHead: s.optional(s.unknown()),
     reviewerApp: s.optional(s.unknown()),
+    reviewerGaveUp: s.optional(s.unknown()),
     until: s.optional(s.unknown()),
     probe: s.optional(s.unknown()),
     // A stall's shared finish: `{ state, reason }`, read through `stopFinish`.

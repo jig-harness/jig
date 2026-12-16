@@ -94,6 +94,7 @@ import {
   incompleteReviewReason,
   judgeReviewObject,
   latestReviewBy,
+  reviewerRunFields,
 } from "./review-object.ts";
 import { missingReviewerVerdict } from "./comment-draft-skip.ts";
 import { strandedRunNote } from "./stranded-run.ts";
@@ -678,11 +679,7 @@ async function evaluateFresh(
     report.reviewedShaSource = "draft-skip";
   }
 
-  if (reviewer !== null) {
-    report.reviewerPresent = true;
-    report.reviewerStatus = reviewer.status;
-    report.reviewerConclusion = reviewer.conclusion ?? "";
-  }
+  if (reviewer !== null) Object.assign(report, reviewerRunFields(reviewer));
 
   // Set only by the stranded-check-run bypass below, and appended to whichever
   // terminal reason this evaluation ends up reporting — so a ROUND_READY,

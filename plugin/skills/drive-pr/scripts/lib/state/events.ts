@@ -68,6 +68,8 @@ export interface DriveEvent {
   reviewerHead?: string;
   /** GitHub App that owns the reviewer check, when configured. */
   reviewerApp?: string;
+  /** Present when the reviewer's check on `reviewerHead` said it will not retry. */
+  reviewerGaveUp?: true;
   /** On a `stop` for a check-runs listing cut short: the pages it read. */
   listingPages?: number;
   /** On a `stop` on the forge's spent rate limit: when the limit resets, an instant. The ledger's shape leaves the field open, so a reader takes it only when it is an instant (`stopInstant`) and a malformed value never makes the ledger unreadable. */
@@ -437,7 +439,9 @@ export async function recordEvent(
     (input.reviewerApp !== undefined &&
       (!hasReviewerHead ||
         typeof input.reviewerApp !== "string" ||
-        !/^[a-z0-9-]+$/i.test(input.reviewerApp)))
+        !/^[a-z0-9-]+$/i.test(input.reviewerApp))) ||
+    (input.reviewerGaveUp !== undefined &&
+      (!hasReviewerHead || input.reviewerGaveUp !== true))
   )
     fail(
       2,
@@ -457,6 +461,7 @@ export async function recordEvent(
       ...(input.reviewerApp === undefined
         ? {}
         : { reviewerApp: input.reviewerApp }),
+      ...(input.reviewerGaveUp === true ? { reviewerGaveUp: true } : {}),
       ...(input.listingPages === undefined
         ? {}
         : { listingPages: input.listingPages }),

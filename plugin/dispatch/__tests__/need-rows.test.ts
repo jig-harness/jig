@@ -83,7 +83,8 @@ describe("need rows", () => {
       ).needs;
       line(needs, minute);
     }
-    expect(needs).toEqual([need()]);
+    // The line it carries the need on categorizes it: a stall is a person's decision.
+    expect(needs).toEqual([{ ...need(), category: "decision" }]);
     expect(rows().map((row) => row.event)).toEqual(["need-opened"]);
   });
 

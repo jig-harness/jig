@@ -45,6 +45,32 @@ describe("additive CI telemetry", () => {
     expect(parsed?.kind).toBe("ledger");
   });
 
+  it("records that the reviewer gave up beside the head it failed on", async () => {
+    let state = freshState(999);
+    const store = {
+      update: async (transform: (s: DriveState) => DriveState) => {
+        state = transform(state);
+      },
+    } as StateStore;
+    const head = "a".repeat(40);
+    await recordEvent(
+      store,
+      JSON.stringify({
+        kind: "stop",
+        cause: "7",
+        reviewerHead: head,
+        reviewerApp: "example-review",
+        reviewerGaveUp: true,
+      }),
+    );
+    expect(state.events?.at(-1)).toMatchObject({
+      kind: "stop",
+      reviewerHead: head,
+      reviewerGaveUp: true,
+    });
+    expect(isOptionalEvents(state.events)).toBe(true);
+  });
+
   it("records bounded telemetry without changing the control events older readers validate", async () => {
     let state = freshState(999);
     const store = {
