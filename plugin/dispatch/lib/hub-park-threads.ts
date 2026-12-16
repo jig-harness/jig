@@ -106,6 +106,7 @@ function indexReviewComments(
 ): {
   byId: Map<number, ReviewComment>;
   groups: Map<number, ReviewComment[]>;
+  groupsWithMissingParents: Set<number>;
 } | null {
   const byId = new Map<number, ReviewComment>();
   for (const [idText, raw] of rows) {
@@ -114,14 +115,17 @@ function indexReviewComments(
     byId.set(parsed.id, parsed);
   }
   const groups = new Map<number, ReviewComment[]>();
+  const groupsWithMissingParents = new Set<number>();
   for (const comment of byId.values()) {
     const key = groupKey(comment, byId);
+    if (comment.inReplyToId !== null && !byId.has(comment.inReplyToId))
+      groupsWithMissingParents.add(key);
     const list = groups.get(key) ?? [];
     list.push(comment);
     groups.set(key, list);
   }
   for (const list of groups.values()) list.sort((a, b) => a.id - b.id);
-  return { byId, groups };
+  return { byId, groups, groupsWithMissingParents };
 }
 
 type BuiltThread =
@@ -190,6 +194,20 @@ function pullParkThreads(
   const indexed = indexReviewComments(commentRows);
   if (indexed === null) {
     onMalformed?.("unreadable review-comment row in the hub's copy");
+    return null;
+  }
+  const rootIds = new Set<number>();
+  for (const [, thread] of threadRows) {
+    const root = thread.rootCommentId;
+    if (isPositiveInt(root)) rootIds.add(root);
+  }
+  if (
+    [...indexed.groupsWithMissingParents].some(
+      (key) =>
+        !indexed.groups.get(key)?.some((comment) => rootIds.has(comment.id)),
+    )
+  ) {
+    onMalformed?.("review-comment group cannot be associated with a thread");
     return null;
   }
   const served = new Map<string, ThreadComments>();

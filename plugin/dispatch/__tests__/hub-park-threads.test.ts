@@ -171,6 +171,26 @@ describe("an enrolled tick's park thread reads", () => {
     }
   }, 120_000);
 
+  it("falls back to the forge when a copied reply has an unassociated parent", async () => {
+    const orphan = reviewComment(
+      104,
+      "drive-bot",
+      "MEMBER",
+      "Keep three retries.",
+      "2026-10-30T22:00:00Z",
+      103,
+    );
+    const w = parkedWorld([BOT_ROOT, MEMBER_ANSWER, orphan]);
+    const hub = signedHub(fromCopy(heldCopy(w)));
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      await tick(w);
+      expect(making(forgeCalls(w), PARK_FORGE_CALLS).length).toBeGreaterThan(0);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 120_000);
+
   it("reads a park thread on the forge when the hub's copy holds an untrusted-association comment", async () => {
     const w = parkedWorld([BOT_ROOT, UNTRUSTED_REPLY]);
     const hub = signedHub(fromCopy(heldCopy(w)));

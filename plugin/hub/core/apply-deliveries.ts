@@ -413,9 +413,9 @@ async function reviewCommentWrites(
                   value: false,
                   // The delivery is evidence we observed after the snapshot
                   // that supplied the held marker, regardless of GitHub's
-                  // source timestamp. Ordering by receipt keeps that snapshot
-                  // from restoring a complete marker over this invalidation.
-                  version: observedAt,
+                  // source timestamp. The successor wins a same-millisecond
+                  // snapshot write as well as an older one.
+                  version: observedAt + 1,
                 },
               ],
             }

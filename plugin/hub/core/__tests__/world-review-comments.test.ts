@@ -530,6 +530,35 @@ test("pull_request_review_comment keeps no comment when reviewCommentsHeld is no
   );
 });
 
+test("a fact-cap invalidation wins a snapshot written in the same millisecond", async () => {
+  harness = intakeHarness();
+  const facts = [
+    { fact: "reviewCommentsHeld", value: true, version: now },
+    ...Array.from({ length: 499 }, (_, id) => ({
+      fact: `reviewComment:${id + 1}`,
+      value: {},
+      version: now,
+    })),
+  ];
+  await seedPull(harness, facts);
+  await harness.github(
+    {
+      action: "created",
+      repository: { full_name: "acme/widgets" },
+      pull_request: { number: 7 },
+      comment: reviewComment(501, { in_reply_to_id: 101 }),
+    },
+    "rc-at-cap",
+    { event: "pull_request_review_comment" },
+  );
+  expect(await apply(harness)).toEqual(ok(undefined));
+  const target = await readTarget(harness);
+  expect(target.ok && target.value[0]?.facts.reviewCommentsHeld).toMatchObject({
+    value: false,
+    version: now + 1,
+  });
+});
+
 test("pull_request_review_thread preserves existing rootCommentId and extracts one when payload includes comments", async () => {
   harness = intakeHarness();
   const { ports } = harness;
