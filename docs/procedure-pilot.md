@@ -49,7 +49,7 @@ Use the 500 first-parent changes ending at Jig commit
 `798f8b3f1c6648dcc5431ab5128c7ddee6328eda` inclusive. Record the end and
 its 500th first-parent ancestor
 `d0658a99a7cc0878c174fb8d9dcaa511cd42940d` as exclusive base.
-Stop on missing history.
+Stop if the ancestry range cannot be enumerated.
 Each case compares a commit to its first parent, including after a squash.
 Keep both names on renames and all paths even when one path selects the case.
 Record exclusions with reasons before running either arm.
@@ -102,7 +102,7 @@ enablement through the reader and the behavior it controls.
 
 Give the judge the same snapshot and frozen response as untrusted data,
 even for an empty list. Require a disposition per baseline identifier.
-For T the historical plan selects every test, and the check attributes
+For negative control T the historical plan selects every test, and the check attributes
 that to missing ownership (B). The judge returns
 
 ```json
@@ -152,10 +152,21 @@ once, with evidence. Require reproducible support for confirmed, contrary
 evidence for refuted and use unknown otherwise. Absence of a fix proves
 nothing. Lock grades before restoring arm labels.
 
-Match across arms by case, normalized scope and cause, counting each once
-per arm. Collapse duplicate evidence. If conflicting recommendations for
-one cause cannot be reconciled, grade the action unknown. Score the
-**actionable claim** for gains, losses and alarms. Keep factual grades visible.
+Match across arms by case, normalized scope and cause. Count that group
+once per arm. Within it, merge only equivalent actions. Grade each distinct
+recommendation independently. Give the group the common actionable grade
+within that arm, or unknown for conflicting grades or incompatible actions.
+Keep factual grades visible. An observation without advice earns no action
+credit.
+
+Compare the group's actionable grades, treating absence separately from
+unknown. Entering confirmed counts as a gain and leaving it as a loss.
+Entering refuted introduces an alarm and leaving it avoids one. Unchanged
+grades retain their status. If either action grade is unknown, record only
+uncertainty for that comparison. For example, replacing refuted advice to
+narrow selection with confirmed advice to assign an owner for the same
+gap yields one confirmed gain and one avoided alarm in a single paired
+group. Count that gain once toward the additions threshold.
 
 | Synthetic finding | Judge | Independent grade | Paired effect |
 | --- | --- | --- | --- |
@@ -165,7 +176,9 @@ one cause cannot be reconciled, grade the action unknown. Score the
 | Separate control E, wording may mislead | Confirm | Unknown, ambiguous promise | Unknown retained |
 | Separate control F, disputed recommendation | Dismiss | Unknown | Unknown removed, no credit |
 
-For A, B and C together the assisted report retains A, avoids B and adds C.
+A, B and C illustrate retention, dismissal and addition. T contributes
+its avoided alarm and gain only to the control report. None of these
+synthetic examples enters the ordinary sample.
 If B's recommendation were confirmed, count a valid loss. If unknown, count
 only uncertainty. A refuted addition introduces a false alarm.
 

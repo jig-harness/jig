@@ -31,7 +31,7 @@ historical change it examines.
 ## Decision
 
 Let repositories supply checks and prompts over isolated evidence through
-the same versioned interface for both sources. Separate three decisions.
+the same versioned interface for both sources. Decide the following independently.
 
 1. **Which bytes to use.** Read an explicitly trusted study independent
    of the history under test. Resolve a shared name only against the
