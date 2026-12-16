@@ -551,35 +551,72 @@ function editBatches(edits: Edit[]): Edit[][] {
   return [...groups.values(), ...host];
 }
 
+type Retained = { config: MachineConfig; accepted: Edit[]; problems: string[] };
+
+/** A failed batch without the one edit whose loss lets the rest stand together. */
+function withoutOneEdit(
+  values: unknown,
+  accepted: Edit[],
+  batch: Edit[],
+  base: MachineConfig,
+  parse: Parse,
+): { dropped: Edit; kept: Edit[]; config: MachineConfig } | null {
+  if (batch.length < 2) return null;
+  for (const [index, dropped] of batch.entries()) {
+    const kept = batch.filter((_, other) => other !== index);
+    const trial = applyEdits(values, [...accepted, ...kept], base, parse);
+    if (trial.ok) return { dropped, kept, config: trial.value };
+  }
+  return null;
+}
+
+/** Retain what a failed batch can: its dependent edits minus one, else edit by edit. */
+function retainBatch(
+  values: unknown,
+  batch: Edit[],
+  reason: string,
+  into: Retained,
+  base: MachineConfig,
+  parse: Parse,
+): void {
+  const lean = withoutOneEdit(values, into.accepted, batch, base, parse);
+  if (lean) {
+    into.problems.push(`saved setting ${lean.dropped.path}: ${reason}`);
+    into.accepted.push(...lean.kept);
+    into.config = lean.config;
+    return;
+  }
+  for (const edit of batch) {
+    const single = applyEdits(values, [...into.accepted, edit], base, parse);
+    if (single.ok) {
+      into.accepted.push(edit);
+      into.config = single.value;
+    } else {
+      into.problems.push(
+        `saved setting ${edit.path}: ${single.failure.reason}`,
+      );
+    }
+  }
+}
+
 /** Retain every saved edit the current machine file still permits. */
 function retainEdits(
   values: unknown,
   edits: Edit[],
   base: MachineConfig,
   parse: Parse,
-): { config: MachineConfig; accepted: Edit[]; problems: string[] } {
-  const accepted: Edit[] = [];
-  const problems: string[] = [];
-  let config = base;
+): Retained {
+  const out: Retained = { config: base, accepted: [], problems: [] };
   for (const batch of editBatches(edits)) {
-    const next = applyEdits(values, [...accepted, ...batch], base, parse);
+    const next = applyEdits(values, [...out.accepted, ...batch], base, parse);
     if (next.ok) {
-      accepted.push(...batch);
-      config = next.value;
-      continue;
-    }
-    // A batch that fails together may still hold edits that stand alone.
-    for (const edit of batch) {
-      const single = applyEdits(values, [...accepted, edit], base, parse);
-      if (single.ok) {
-        accepted.push(edit);
-        config = single.value;
-      } else {
-        problems.push(`saved setting ${edit.path}: ${single.failure.reason}`);
-      }
+      out.accepted.push(...batch);
+      out.config = next.value;
+    } else {
+      retainBatch(values, batch, next.failure.reason, out, base, parse);
     }
   }
-  return { config, accepted, problems };
+  return out;
 }
 
 function fallbackUnlocked(
