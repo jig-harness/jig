@@ -146,6 +146,19 @@ function listAt(
   };
 }
 
+/**
+ * The list the last whole branch read in this process named, or `null`
+ * before one read: what a reader with no driver context of its own — the
+ * status gate's summary reader — answers an unreadable base with, before
+ * the user and environment layers.
+ */
+let lastWholeRead: string[] | null = null;
+
+/** The list the last whole branch read in this process named, or `null`. */
+export function lastReadDraftSkippingReviewers(): string[] | null {
+  return lastWholeRead;
+}
+
 function branchLists(): DraftSkippers {
   const named = (variable: string) => (process.env[variable] ?? "").trim();
   const base = listAt(
@@ -154,11 +167,16 @@ function branchLists(): DraftSkippers {
     "base",
   );
   const boundCommit = named(POLICY_BOUND_VARIABLE);
-  if (boundCommit === "") return base;
+  if (boundCommit === "") {
+    if (base.unreadable === null) lastWholeRead = base.apps;
+    return base;
+  }
   const bound = listAt(boundCommit, POLICY_BOUND_VARIABLE, "integration");
-  return {
+  const merged: DraftSkippers = {
     apps: [...new Set([...bound.apps, ...base.apps])],
     unreadable: base.unreadable ?? bound.unreadable,
     trusted: base.unreadable === null || bound.unreadable === null,
   };
+  if (merged.unreadable === null) lastWholeRead = merged.apps;
+  return merged;
 }

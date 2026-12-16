@@ -76,6 +76,7 @@ import {
   DEFAULT_STICKY_MARKER,
   draftSkippingReviewersFor,
   isReviewerLogin,
+  lastReadDraftSkippingReviewers,
   reviewedShaMarker,
   reviewerApp,
   reviewerEvidence,
@@ -757,13 +758,27 @@ function namedReviewBodyFormat(app: string): ReviewBodyFormat | undefined {
 /**
  * The named draft-skipping reviewers apart from the configured reviewer
  * whose review bodies Jig supports reading: a reviewer Ready summons whose
- * summary-only findings the configured reviewer's gate would not read. A
- * malformed or unreadable list names none here; the driver's wait rejects
- * an unreadable list on its own.
+ * summary-only findings the configured reviewer's gate would not read. An
+ * unreadable base policy is answered by the list last read whole in this
+ * process, or a trusted user or environment layer; when neither names the
+ * reviewers it fails closed (`null`) rather than pass for a policy that
+ * names nobody, since a named reviewer's review-body findings could then
+ * go unread.
  */
-function namedReviewBodySources(): ReviewBodySource[] {
+function namedReviewBodySources(): ReviewBodySource[] | null {
   const configured = reviewerApp();
-  const { apps } = draftSkippingReviewersFor(null);
+  const { apps, unreadable, trusted } = draftSkippingReviewersFor(
+    lastReadDraftSkippingReviewers(),
+  );
+  if (!trusted) {
+    console.error(
+      `summary-findings: review.draft_skipping_reviewers cannot be read: ${unreadable}; no list has been read from the base branch and no user or environment layer names the reviewers to wait for.`,
+    );
+    console.error(
+      "  The list fails closed: a named reviewer's review-body findings cannot be ruled out.",
+    );
+    return null;
+  }
   const out: ReviewBodySource[] = [];
   for (const app of apps) {
     if (app === configured) continue;
@@ -869,6 +884,7 @@ export async function summaryReport(
 ): Promise<SummaryReport | null> {
   try {
     const named = namedReviewBodySources();
+    if (named === null) return null;
     if (
       readsNoComments(configuredReviewerOnly, undefined) &&
       named.length === 0

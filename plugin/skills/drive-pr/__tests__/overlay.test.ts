@@ -366,7 +366,7 @@ describe("reviewer protocol", () => {
       [
         process.execPath,
         "-e",
-        `import { draftSkippingReviewers, draftSkippingReviewersFor } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
+        `import { draftSkippingReviewers, draftSkippingReviewersFor, lastReadDraftSkippingReviewers } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
 try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e)); }`,
       ],
       { cwd: repo, env },
@@ -457,6 +457,30 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
         JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[a, a]",
       }),
     ).toContain("must be a list of distinct");
+  });
+
+  it("answers an unreadable base with the list last read whole in this process", () => {
+    const list = (apps: string[]) =>
+      `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
+    const result = JSON.parse(
+      skippers(
+        { base: list(["coderabbitai"]) },
+        {},
+        `(() => {
+          const before = draftSkippingReviewersFor(lastReadDraftSkippingReviewers());
+          process.env.DRIVE_PR_POLICY_BASE = "";
+          const after = draftSkippingReviewersFor(lastReadDraftSkippingReviewers());
+          return { before, after, last: lastReadDraftSkippingReviewers() };
+        })()`,
+        list([]),
+      ),
+    );
+    expect(result.before.apps).toEqual(["coderabbitai"]);
+    expect(result.before.unreadable).toBeNull();
+    expect(result.last).toEqual(["coderabbitai"]);
+    expect(result.after.apps).toEqual(["coderabbitai"]);
+    expect(result.after.trusted).toBe(true);
+    expect(result.after.unreadable).toContain("cannot be read");
   });
 
   it("adds a stacked layer's list to the integration branch's, never removing from it", () => {

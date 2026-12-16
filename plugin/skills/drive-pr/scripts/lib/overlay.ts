@@ -191,6 +191,7 @@ export function reviewerEvidenceProblem(): string | null {
 export {
   draftSkippingReviewers,
   draftSkippingReviewersFor,
+  lastReadDraftSkippingReviewers,
 } from "./draft-skippers-config.ts";
 
 /**

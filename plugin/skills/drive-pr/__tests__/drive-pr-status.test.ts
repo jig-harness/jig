@@ -324,6 +324,20 @@ describe("drive-status.ts terminal states", () => {
     );
   });
 
+  it("fails closed when review.draft_skipping_reviewers cannot be read and no trusted list names it", async () => {
+    const r = await probe({ threads: [], reviewedSha: HEAD }, [], {
+      env: { JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "" },
+    });
+    expect(r.state).toBe("INDETERMINATE");
+    expectSpawnExit(
+      { exitCode: r.exitCode, stdout: null, stderr: r.stderr },
+      1,
+      "unreadable policy fails closed",
+    );
+    expect(r.stderr).toContain("review.draft_skipping_reviewers");
+    expect(r.stderr).toContain("fails closed");
+  });
+
   it("ROUND_READY — unresolved threads on a reviewed head", async () => {
     const r = await probe({
       threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],

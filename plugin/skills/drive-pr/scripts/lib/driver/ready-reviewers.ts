@@ -17,7 +17,10 @@
 import { currentMs } from "../../../../../shared/time.ts";
 import { sleep } from "../cli.ts";
 import { draftSkippersRan } from "../announce-draft-skippers.ts";
-import { draftSkippingReviewersFor } from "../overlay.ts";
+import {
+  draftSkippingReviewersFor,
+  lastReadDraftSkippingReviewers,
+} from "../overlay.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { recordNotSettledStop } from "./not-settled-stop.ts";
@@ -50,9 +53,8 @@ export function readyReviewWaitSpent(context: DriveRoundContext): boolean {
 function namedReviewers(context: DriveRoundContext): string[] | number {
   const known = context.readyReviewers;
   try {
-    const { apps, unreadable, trusted } = draftSkippingReviewersFor(
-      known.lastRead,
-    );
+    const lastRead = known.lastRead ?? lastReadDraftSkippingReviewers();
+    const { apps, unreadable, trusted } = draftSkippingReviewersFor(lastRead);
     if (unreadable === null) {
       known.lastRead = apps;
       known.unreadableSaid = false;
@@ -72,7 +74,7 @@ function namedReviewers(context: DriveRoundContext): string[] | number {
     } else if (!known.unreadableSaid) {
       known.unreadableSaid = true;
       const source =
-        known.lastRead === null
+        lastRead === null
           ? "the user and environment configuration this drive runs under"
           : "the list it last read";
       console.error(
