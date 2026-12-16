@@ -73,6 +73,23 @@ describe("Claude stream answers", () => {
     expect(claudeFailureDetail(parsed)).toBe("error_during_execution");
   });
 
+  test("an object line cut short is never read as a plain answer", () => {
+    for (const stdout of [
+      '{"message":{"content":"sensitive source',
+      '{"ty',
+      '{\n  "message": "sensitive source',
+      'Warning: slow start\n{"message":{"content":"sensitive source',
+    ]) {
+      const parsed = parse(stdout);
+      expect(parsed?.result).toBe("");
+      expect(parsed?.completed).toBe(false);
+    }
+    expect(parse(init, said("kept a.ts:1"), '{"mess')?.result).toBe(
+      "kept a.ts:1",
+    );
+    expect(parse("plain text")).toBeNull();
+  });
+
   test("drops tool results and deltas as they arrive", () => {
     expect(keepClaudeStreamLine('{"type":"user","message":{}}')).toBe(false);
     expect(keepClaudeStreamLine('{"type":"stream_event"}')).toBe(false);

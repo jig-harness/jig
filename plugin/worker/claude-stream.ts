@@ -218,36 +218,49 @@ function parseJsonLine(line: string): Record<string, unknown> | null {
   }
 }
 
-/** A stream has one event a line; a legacy result may be one object over several. */
-function parseEvents(text: string): Record<string, unknown>[] {
+function opensObject(line: string): boolean {
+  return line.trimStart().startsWith("{");
+}
+
+/**
+ * A stream has one event a line; a legacy result may be one object over
+ * several. `torn` marks an object that could not be read.
+ */
+function parseEvents(text: string): {
+  events: Record<string, unknown>[];
+  torn: boolean;
+} {
   const lines = text.split("\n");
   if (lines[0]?.trim() === "{") {
     const whole = parseJsonLine(text);
-    return whole === null ? [] : [whole];
+    return { events: whole === null ? [] : [whole], torn: whole === null };
   }
-  return lines.flatMap((line) => {
+  const objects = lines.filter(opensObject);
+  const events = objects.flatMap((line) => {
     const event = parseJsonLine(line);
     return event === null ? [] : [event];
   });
+  return { events, torn: events.length < objects.length };
 }
 
 /**
  * Parse Claude Code `json` or `stream-json` stdout into the answer,
  * completion, error flag, turns, usage and errors. Null means stdout is not
- * Claude JSON at all, so a caller may read it as plain text; a recognized
- * stream with no answer yields an empty `result`.
+ * Claude JSON, so a caller may read it as plain text. A recognized stream with
+ * no answer yields an empty `result`, and so does stdout holding only an
+ * unreadable object: a cut-off event may carry a tool payload.
  */
 export function parseClaudeJsonOutput(stdout: string): ClaudeJsonParsed | null {
   const trimmed = stdout.trim();
-  if (!trimmed.startsWith("{")) return null;
-  const events = parseEvents(trimmed);
+  const { events, torn } = parseEvents(trimmed);
   const [first] = events;
   if (events.length === 1 && first !== undefined && isLegacyResult(first))
     return completedResult(first, null);
   const streamed =
     STREAM_START.test(trimmed) ||
     events.some((event) => STREAM_TYPES.has(String(event.type)));
-  return streamed ? parseStream(events) : null;
+  if (streamed) return parseStream(events);
+  return torn ? interrupted("", null) : null;
 }
 
 /** The failure detail a Claude result reports, preferring its `errors` list. */
