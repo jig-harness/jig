@@ -713,7 +713,7 @@ export interface LineSnapshot {
   runId: string;
   startedAt: string;
   finishedAt: string;
-  /** How the tick ended; from a hub, the first failure among its hosts' ticks. `null` when no host says, and for a hub viewer granted listed repositories. */
+  /** How the tick ended; from a hub, the first failure among its hosts' ticks. `null` when no host says, and for a viewer whose grant lacks fleet visibility. */
   exitStatus: number | null;
   /** Whether the tick launched what the machine file enables. */
   apply: boolean;
@@ -727,7 +727,7 @@ export interface LineSnapshot {
   recentTicksMs?: number[];
   /** How the recent ticks ran, the oldest first, this one last; a tick that does not replace the line still adds its entry. Absent from a line written before ticks were kept. */
   ticks?: LineTick[];
-  /** The plugin version the tick ran. */
+  /** The plugin version the tick ran; `null` for a viewer whose grant lacks fleet visibility. */
   plugin: string | null;
   /** The host's IANA time zone, which a server on a copy of the database may not share. */
   timeZone?: string;

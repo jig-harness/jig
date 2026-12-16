@@ -48,8 +48,8 @@ export interface ReceiptRecord {
 }
 
 /**
- * `viewer` scopes the answer only in a hub source, by that viewer's grant. A
- * local source ignores it and answers for the whole database.
+ * `viewer` scopes the answer by that viewer's grant when the source was given
+ * grants; a source without grants answers for the whole database.
  */
 export interface DashboardSource {
   state(
@@ -170,6 +170,11 @@ export function localDashboardSource(
     scoreboard: (params, nowMs, viewer) => {
       const scope = resolveScope(viewerGrants, viewer);
       if (!scope.ok) return scope;
+      if (scope.value !== undefined && !viewerSeesFleetResources(scope.value))
+        return failed(
+          "scoreboard-refused",
+          "the scoreboard compares the Jig releases the hosts ran, so only a viewer with fleet visibility reads it",
+        );
       if (scope.value === undefined) {
         const line = readLine(root);
         return attempt("log-unreadable", "the outcome log cannot be read", () =>

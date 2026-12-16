@@ -489,10 +489,10 @@ function wrapSourceWithGrants(
     async scoreboard(params, nowMs, viewer) {
       const scope = check(viewer);
       if (!scope.ok) return scope;
-      if (scope.value.repositories !== "all")
+      if (!viewerSeesFleetResources(scope.value))
         return failed(
           "viewer-refused",
-          "scoreboards from a supplied source require an all-repositories grant",
+          "scoreboards from a supplied source require fleet visibility",
         );
       return inner.scoreboard(params, nowMs, viewer);
     },

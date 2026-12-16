@@ -2,7 +2,7 @@
 release: minor
 ---
 
-The dispatcher's line now carries the evidence the dashboard's next views show, so none of them will ask the forge or the tracker for a row, and a hub sends a viewer nothing outside that viewer's grant. The line stays at version 1: each new record is optional, and an older line still reads.
+The dispatcher's line now carries the evidence the dashboard's next views show, so none of them will ask the forge or the tracker for a row, and the hub and the local dashboard send a viewer nothing outside that viewer's grant. The line stays at version 1: each new record is optional, and an older line still reads.
 
 ### Added
 
@@ -15,3 +15,7 @@ The dispatcher's line now carries the evidence the dashboard's next views show, 
 ### Changed
 
 - **Breaking:** A hub viewer whose `feed.grants` entry lists repositories reads only the public facts of those repositories. Accounts, slots, workspaces, paths, receipts, releases, the scoreboard, needs about the host itself, the reasons a run wrote and the hub's own health go to a viewer granted `all`. **Consumer action:** required at machine. In the hub's settings file, grant `all` to each viewer who runs the hosts, then restart the hub.
+
+### Fixed
+
+- A local dashboard viewer without fleet visibility no longer reads the scoreboard by release or a host's Jig release in the line, its hosts and the log rows: the dashboard refuses the scoreboard and withholds those release identifiers, as it withholds capacity. **Consumer action:** none.

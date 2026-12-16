@@ -346,7 +346,8 @@ selector:
   host's freshness, load, accounts, walls, failed reads and protocol version,
   and lets a person click a host to pivot the shared display filter. Machine
   and fleet resources (capacity gauges, accounts, walls, workspaces, terminals,
-  paths and receipts) respect **owner visibility**: only the host's owner
+  paths, receipts, a host's Jig release and the scoreboard by release) respect
+  **owner visibility**: only the host's owner
   locally, or a hub viewer with a `fleet` grant covering the host's enrolled
   repositories, receives them. Scoped non-owner viewers receive only permitted
   public repository metrics computed strictly from their granted repositories.
@@ -1429,8 +1430,9 @@ its 1.104 command line, not yet with the dashboard.
   Health totals and medians, and the keys `changes` names alike. A viewer
   other than the owner, and without a covering `fleet` grant, gets the public facts and repository-scoped aggregates
   of the repositories the scope names, never a fleet or machine fact
-  (capacity gauges, an account, a wall, a workspace, a terminal, a path) and
-  never a receipt, which are the owner's. A test of each call and of the
+  (capacity gauges, an account, a wall, a workspace, a terminal, a path, a
+  host's Jig release) and
+  never a receipt or the scoreboard by release, which are the owner's. A test of each call and of the
   stream holds it, and another that the stream ends at its 5 minutes.
 - **A grant shows what the owner can read.** A host's dashboard reads every
   repository with the owner's forge login, or the read-only token the user

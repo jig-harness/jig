@@ -32,13 +32,19 @@ import type { LogRow } from "./log.ts";
 
 const SPEND_PREFIX = "spend-against-host:";
 
-/** One log row as a viewer without fleet visibility receives it: no account, transcript or diagnostic path. */
+/** One log row as a viewer without fleet visibility receives it: no account, Jig release, transcript or diagnostic path. */
 export function publicLogRow(row: LogRow): LogRow {
   if (row.kind === "ended") {
-    const { transcript: _transcript, diagnostic: _diagnostic, ...rest } = row;
+    const {
+      release: _release,
+      transcript: _transcript,
+      diagnostic: _diagnostic,
+      ...rest
+    } = row;
     return { ...rest, account: "" };
   }
-  return { ...row, account: null };
+  const { release: _release, ...rest } = row;
+  return { ...rest, account: null };
 }
 
 /** Authenticated viewer grant evaluated on the server before serialization. */
@@ -163,9 +169,10 @@ function filterHostsForViewer(
       viewerAllowsRepo(scope, repo),
     );
     if (scope.repositories !== "all" && repositories.length === 0) continue;
-    const { capacity, resources, ...base } = host;
+    const { capacity, resources, version, ...base } = host;
     kept.push({
       ...base,
+      version: fleet ? version : null,
       repositories,
       ...(fleet && capacity !== undefined ? { capacity } : {}),
       ...(fleet && resources !== undefined ? { resources } : {}),
@@ -342,6 +349,8 @@ export function filterLineSnapshotForViewer(
     localValues: _localValues,
     prioritiesEnforceReason: _prioritiesEnforceReason,
     ingested: _ingested,
+    plugin: _plugin,
+    exitStatus: _exitStatus,
     accounts: _accounts,
     lastAccount: _lastAccount,
     sessions: _sessions,
@@ -379,6 +388,8 @@ export function filterLineSnapshotForViewer(
 
   const filtered: LineSnapshot = {
     ...publicBase,
+    plugin: fleet ? line.plugin : null,
+    exitStatus: fleet ? line.exitStatus : null,
     accounts: fleet ? line.accounts : [],
     lastAccount: fleet ? line.lastAccount : null,
     repos,
