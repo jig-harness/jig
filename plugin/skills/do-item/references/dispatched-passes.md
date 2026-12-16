@@ -160,14 +160,15 @@ the `jig dispatch report` command for its closing report. In such a pass:
   known, and a diagnosis of what failed and what it tried. When the final
   push's hook fails, fix what it named and rerun only the checks it named
   (the failing test files or the named gate): a fix that changes
-  committed content is committed and returns through the required
-  validation plan and the pre-PR review (a new validation with its own
-  two runs) before another push, while a fix that changes nothing
-  committed, an unrelated failure, or a second final-hook failure stops
-  without pushing again, pushes nothing, records failed, and gives the
-  closing report the cause gates-failed, its gate_failure only when the
-  base commit and the failing check are both known, and a diagnosis of
-  what failed and what it tried. The deadline stays a backstop, and this
+  committed content runs the complete validation plan and every applicable
+  `do_item.gates` approval on the repair before its commit, as the
+  skill's commit step requires, then repeats the pre-PR review (a new
+  validation with its own two runs) before another push, while a fix that
+  changes nothing committed, an unrelated failure, or a second
+  final-hook failure stops without pushing again, pushes nothing,
+  records failed, and gives the closing report the cause gates-failed,
+  its gate_failure only when the base commit and the failing check are
+  both known, and a diagnosis of what failed and what it tried. The deadline stays a backstop, and this
   is where the pass wraps up: run every full run and targeted check under
   a timeout that ends before the deadline with time left to push and
   record the result, so a hung check cannot hold the pass until the

@@ -242,8 +242,10 @@ acting:
    a systematic fix.
 4. **judgment** — If any error is related, fix it. When delegating a
    mechanical repair, use the `ci_repair` role. A repair that changes
-   committed content is committed, then returns through the required
-   validation plan and the pre-PR review before another push; a repair that
+   committed content runs the complete validation plan and every applicable
+   `do_item.gates` approval on the repair before its commit, as the skill's
+   commit step requires, then repeats the pre-PR review (a new validation
+   with its own two runs) before another push; a repair that
    changes no committed content, an unrelated failure, and a second
    final-hook failure stop without pushing again. A dispatched pass records
    `failed` under its validation bound

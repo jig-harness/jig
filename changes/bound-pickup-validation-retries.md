@@ -23,11 +23,13 @@ release: patch
   for one, and reserves one of that validation's two runs, so the pass
   runs the full gate command itself at most once before the final push
   and a failed first run leaves no second run to launch another hook. A
-  failed final-push hook whose fix changes committed content is committed
-  and returns through the required validation plan and the pre-PR review
-  (a new validation with its own two runs) before another push; a fix
-  that changes nothing committed, an unrelated failure, or a second
-  final-hook failure stops without pushing again and records `failed`.
+  failed final-push hook whose fix changes committed content runs the
+  complete validation plan and every applicable `do_item.gates` approval
+  on the repair before its commit, as the skill's commit step requires,
+  then repeats the pre-PR review (a new validation with its own two runs)
+  before another push; a fix that changes nothing committed, an
+  unrelated failure, or a second final-hook failure stops without pushing
+  again and records `failed`.
   Where retrying stops, the pass pushes committed work only when the
   repository does not require validation before every push and the
   pre-push hook will not run the full gates again. A fixed batch's

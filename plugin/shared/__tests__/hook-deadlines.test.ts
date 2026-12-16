@@ -330,7 +330,7 @@ describe("hook-running commands carry a deadline", () => {
       "a fix that changes nothing committed, an unrelated failure, or a second final-hook failure stops without pushing again, pushes nothing, records failed",
     );
     expect(bound).toContain(
-      "a fix that changes committed content is committed and returns through the required validation plan and the pre-PR review",
+      "a fix that changes committed content runs the complete validation plan and every applicable `do_item.gates` approval on the repair before its commit, as the skill's commit step requires, then repeats the pre-PR review",
     );
   });
 });

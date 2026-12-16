@@ -174,7 +174,7 @@ describe("a pickup's validation retries", () => {
         "a second full run for that validation runs only once those pass and when a run remains that the final push's hook has not reserved",
         "a failed first direct run leaves no second run before the final push where that hook will run the full gates",
         "When the final push's hook fails, fix what it named and rerun only the checks it named",
-        "a fix that changes committed content is committed and returns through the required validation plan and the pre-PR review (a new validation with its own two runs) before another push",
+        "a fix that changes committed content runs the complete validation plan and every applicable `do_item.gates` approval on the repair before its commit, as the skill's commit step requires, then repeats the pre-PR review (a new validation with its own two runs) before another push",
         "a fix that changes nothing committed, an unrelated failure, or a second final-hook failure stops without pushing again, pushes nothing, records failed",
         "the repository does not require validation before every push",
         "run every full run and targeted check under a timeout that ends before the deadline",
