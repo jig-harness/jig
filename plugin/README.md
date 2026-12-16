@@ -2492,8 +2492,9 @@ the native way immediately, and `worker-delegation.ts` prints
 ```text
 jig worker check --role <role> [--dir <path>] [--json]
 jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
-                 [--dir <path>] [--tools <list>] [--keep] [--tag <label>] \
-                 [--parent-session <id>] --brief <file> [--brief <file>...]
+                 [--max-turns <n>] [--dir <path>] [--tools <list>] [--keep] \
+                 [--tag <label>] [--parent-session <id>] \
+                 --brief <file> [--brief <file>...]
 ```
 
 - **`jig worker check`** is a lightweight, read-only preflight probe. It
@@ -2510,19 +2511,33 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   answers (`outbox/<id>.md`) and structured receipts (`outbox/<id>.json`),
   prints redacted `manifest.json` to standard output, and appends one redacted
   JSON Lines record per brief to `~/.local/state/jig/workers/telemetry.jsonl`.
+  `--max-turns <n>` sets a positive whole-number soft turn budget for the
+  briefs, overriding `workers.roles.<role>.max_turns` and
+  `workers.default_max_turns` from the [machine file](CONFIGURATION.md#host-workers).
+  It is passed to harnesses with a native turn cap (Claude Code
+  `--max-turns`) and stated after the brief, asking the worker to wrap up and
+  send its structured findings; nothing guarantees it does so before the cap.
+  Each brief's manifest and telemetry entry records `max_turns` (the budget
+  known when the receipt was written, or `null`) and `hit_turn_cap`; a brief
+  that hits the cap is recorded as `status: timeout`. Answer text that reached
+  the worker runner before a cap or timeout is kept in `outbox/<id>.md`, with
+  its cited paths extracted from that answer. A Claude brief that exits
+  without a terminal result is recorded as `failed`.
 
 Hosts can add [brief profiles](CONFIGURATION.md#host-workers) by role or
 model family. By default, workers must cite `file:line` for repository claims.
-When a profile applies, it sets the citation rules. The shared preamble
+When a profile applies, it sets the citation rules, and
+the turn budget line asks for none of its own. The shared preamble
 states the mode limits and a single `BLOCKED: <question>` line when the brief
-is too ambiguous to act on. One line after the brief states the timeout in
-force for that brief (`--timeout`, the role's `timeout` or
+is too ambiguous to act on. After the brief, a soft turn budget line (when
+set) states the turn budget and asks for the wrap-up, then one line states
+the timeout in force for that brief (`--timeout`, the role's `timeout` or
 `workers.default_timeout`, as resolved) as a duration and an end time in
 Coordinated Universal Time (UTC), as a backstop against a stuck worker rather
 than a budget to pace the work against, in the words every headless session
-Jig starts uses. It comes last because it carries the brief's start time: the
-preamble, and a brief several workers share, stay a common prefix a
-provider's prompt cache can reuse.
+Jig starts uses. The deadline line comes last because it carries the brief's
+start time: the preamble, and a brief several workers share, stay a common
+prefix a provider's prompt cache can reuse.
 
 Built-in default modes by role: `scout` and `review` default to `ro`;
 `implement` defaults to `patch`; custom roles must pass `--mode` explicitly
@@ -2603,8 +2618,9 @@ unless created with `--keep` or still referenced by a live lease.
 Telemetry rows in `~/.local/state/jig/workers/telemetry.jsonl` record counters
 and metadata only (never prompt text, code or credentials), including
 `run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
-(from `--tag`), `cited_paths` parsed from each answer, and token/cost fields
-using `null` whenever unavailable (never a false zero). `parent_session` is
+(from `--tag`), `max_turns`, `hit_turn_cap`, `cited_paths` parsed from each
+answer, and token/cost fields using `null` whenever unavailable (never a
+false zero). `parent_session` is
 the session or launch that started the worker: `--parent-session` when a
 caller or skill supplies it, else the session its harness names in its own
 variable, else the session the dispatcher minted for the stage, else the

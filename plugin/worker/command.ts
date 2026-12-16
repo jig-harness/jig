@@ -48,6 +48,11 @@ const runSubcommand = command(
         description: message`Per-brief hard timeout (for example 180s, 4m).`,
       }),
     ),
+    maxTurns: optional(
+      option("--max-turns", string({ metavar: "N" }), {
+        description: message`Soft turn budget per brief (positive whole number); the worker is asked to wrap up and report findings within it.`,
+      }),
+    ),
     dir: optional(
       option("--dir", string({ metavar: "PATH" }), {
         description: message`Target repository directory (defaults to current working directory).`,
