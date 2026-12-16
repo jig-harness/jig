@@ -303,17 +303,12 @@ for (const status of [403, 404] as const)
       }),
       { taxonomy, issue_tracker: { facets: nativeType } },
     );
-    const warnings: string[] = [];
-    const read = await t.unassignedIssues?.(
-      ["todo"],
-      {
-        onWarning: (message) => warnings.push(message),
-      },
-      types,
-    );
+    const read = await t.unassignedIssues?.(["todo"], undefined, types);
     expect(read?.[0]?.type).toBe("bug");
-    expect(warnings.join(" ")).toContain(`HTTP ${status}`);
-    expect(warnings.join(" ")).toContain("broader issue listing");
+    expect(read?.[0]?.readWarnings?.join(" ")).toContain(`HTTP ${status}`);
+    expect(read?.[0]?.readWarnings?.join(" ")).toContain(
+      "broader issue listing",
+    );
   });
 
 test("Jira reports the metadata fallback even when the broader listing is empty", async () => {

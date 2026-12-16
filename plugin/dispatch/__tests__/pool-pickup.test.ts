@@ -703,6 +703,7 @@ describe("the pool's guards", () => {
       truncated: ["labels"],
     };
     const tracker = trackerOf({
+      assignedIssues: async () => [],
       poolIssue: async () => partial,
       unassignedIssues: async () => [partial],
       unassignedCount: async () => 1,
@@ -725,6 +726,7 @@ describe("the pool's guards", () => {
     expect(byLabels.unplaced[0]?.reason).toContain("partial label");
     expect(byLabels.unplaced[0]?.readFailed).toBe(true);
     expect(byLabels.excluded).toBe(0);
+    expect((await readPickups(() => tracker, selected)).partial).toBe(true);
     expect(byLabels.exclusionCountEstimate).toContain("separate reads");
     expect(await freshPoolPickup(tracker, selected, "ENG-1")).toContain(
       "partial label",

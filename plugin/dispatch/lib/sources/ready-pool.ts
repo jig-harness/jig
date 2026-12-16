@@ -63,6 +63,8 @@ export interface PoolReading {
   readWarnings?: string[];
   /** The pool could not be read: its items are not known. */
   failed?: true;
+  /** Some candidates could not be checked against the selectors. */
+  partial?: true;
 }
 
 const NONE: PoolReading = { wanted: [], unplaced: [], states: null, read: 0 };
@@ -538,18 +540,7 @@ export async function readPoolPickups(
   if ("reading" in candidates) return candidates.reading;
   const issues = candidates.issues;
   const read = moverReader(tracker, stateChangedBy, cache, bound);
-  const query = pool.query;
-  const selected: PoolIssue[] = [];
-  const unknown: Unplaced[] = [];
-  for (const issue of issues) {
-    const match = query === undefined ? true : matchesSelectors(issue, query);
-    if (match === true) selected.push(issue);
-    else if (match === null)
-      unknown.push({
-        ...rowOf(issue, selectorRejection(match)).row,
-        readFailed: true,
-      });
-  }
+  const { selected, unknown } = selectCandidates(issues, pool.query, warnings);
   const out = await placeAll(
     read,
     blockerReader(tracker, cache, bound, view),
@@ -575,10 +566,31 @@ export async function readPoolPickups(
     ...out.reading,
     ...census,
     unplaced: [...out.reading.unplaced, ...unknown],
+    ...(unknown.length === 0 ? {} : { partial: true as const }),
     states: names,
     wanted: out.ranked.map((c) => wantedOf(c.issue, identity, c.by)),
     ...(warnings.size === 0 ? {} : { readWarnings: [...warnings] }),
   };
+}
+
+function selectCandidates(
+  issues: PoolIssue[],
+  query: NonNullable<DispatchSection["pool"]>["query"],
+  warnings: Set<string>,
+) {
+  const selected: PoolIssue[] = [];
+  const unknown: Unplaced[] = [];
+  for (const issue of issues) {
+    for (const warning of issue.readWarnings ?? []) warnings.add(warning);
+    const match = query === undefined ? true : matchesSelectors(issue, query);
+    if (match === true) selected.push(issue);
+    else if (match === null)
+      unknown.push({
+        ...rowOf(issue, selectorRejection(match)).row,
+        readFailed: true,
+      });
+  }
+  return { selected, unknown };
 }
 
 async function countPoolExclusions(

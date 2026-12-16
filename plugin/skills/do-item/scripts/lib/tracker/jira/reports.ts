@@ -780,16 +780,29 @@ export function reportOperations(
     },
 
     async unassignedIssues(states, signal, query, warn) {
-      return inStates(
+      const warnings: string[] = [];
+      const read = await inStates(
         states,
         async () => [
           `assignee is EMPTY AND ${open}`,
           ...(query === undefined
             ? []
-            : await readyClauses(query, signal, warn)),
+            : await readyClauses(
+                query,
+                signal,
+                warn ?? ((warning) => warnings.push(warning)),
+              )),
         ],
         `unassigned issues of ${project}`,
         signal,
+      );
+      return read.map((issue) =>
+        warnings.length === 0
+          ? issue
+          : {
+              ...issue,
+              readWarnings: [...(issue.readWarnings ?? []), ...warnings],
+            },
       );
     },
   };
