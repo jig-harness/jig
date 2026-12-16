@@ -309,10 +309,8 @@ interface DecisionInput {
 }
 
 function hasPairedOrdinaryComprehension(input: DecisionInput): boolean {
-  return (
-    input.comprehension.ordinaryPairedCases > 0 &&
-    input.comprehension.ordinaryPairedCases >= input.limits.minValidAdditions
-  );
+  const minimum = Math.max(1, input.limits.minValidAdditions);
+  return input.comprehension.ordinaryValidAdditionPairedCases >= minimum;
 }
 
 function collectWithholdReasons(input: DecisionInput): string[] {
@@ -426,14 +424,11 @@ function decideOutcome(input: DecisionInput): {
     };
   }
   if (!hasPairedOrdinaryComprehension(input)) {
-    const pairedCoverage = input.comprehension.ordinaryPairedCases;
-    const pairedCoverageReason =
-      pairedCoverage === 0
-        ? "paired ordinary-case comprehension coverage requires at least one pair"
-        : `paired ordinary-case comprehension coverage (${pairedCoverage}) is below the minimum valid-addition sample (${input.limits.minValidAdditions})`;
     return {
       outcome: "withhold-judgement",
-      reasons: [pairedCoverageReason],
+      reasons: [
+        `complete paired ordinary-case comprehension coverage for valid simplification additions (${input.comprehension.ordinaryValidAdditionPairedCases}) is below the minimum (${Math.max(1, input.limits.minValidAdditions)})`,
+      ],
       humanTrialNote: null,
     };
   }
@@ -587,6 +582,17 @@ function updateControlMetrics(
   }
 }
 
+function recordOrdinarySimplification(
+  tally: ArmSimplificationTally,
+  c: FrozenCase,
+  ord: EffectiveFindingClass | null,
+  self: EffectiveFindingClass | null,
+  validAdditionCases: Set<string>,
+): void {
+  recordTally(tally, ord, self);
+  if (self === "valid" && ord !== "valid") validAdditionCases.add(c.id);
+}
+
 function scoreSimplifications(
   packet: GradingPacket,
   caseById: ReadonlyMap<string, FrozenCase>,
@@ -598,6 +604,7 @@ function scoreSimplifications(
   const contradictions: string[] = [];
   const caughtPositiveCases = new Set<string>();
   const violatedNegativeCases = new Set<string>();
+  const validAdditionCases = new Set<string>();
   let decisive = 0;
   let unknown = 0;
 
@@ -624,7 +631,13 @@ function scoreSimplifications(
     else decisive += 1;
 
     if (c.controlKind === "ordinary") {
-      recordTally(ordinaryTally, ord, self);
+      recordOrdinarySimplification(
+        ordinaryTally,
+        c,
+        ord,
+        self,
+        validAdditionCases,
+      );
     } else {
       recordTally(controlTally, ord, self);
       updateControlMetrics(
@@ -642,6 +655,7 @@ function scoreSimplifications(
     unknown,
     positiveControlsCaught: caughtPositiveCases.size,
     negativeControlsViolated: violatedNegativeCases.size,
+    validAdditionCases,
   };
 }
 
@@ -691,7 +705,12 @@ export function gradeStudy(
     counts.controlTally,
     counts.byControl,
   );
-  const comp = scoreComprehension(packet, indexed.byId, caseById);
+  const comp = scoreComprehension(
+    packet,
+    indexed.byId,
+    caseById,
+    simp.validAdditionCases,
+  );
 
   const totalDecisive = simp.decisive + comp.decisive;
   const totalUnknown = simp.unknown + comp.unknown;

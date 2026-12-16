@@ -224,7 +224,7 @@ describe("scenarios and grading", () => {
     expect(graded.comprehension.human.ordinary.paired.pairedKeys).toBe(0);
     expect(graded.outcome).toBe("withhold-judgement");
     expect(graded.reasons).toContain(
-      "paired ordinary-case comprehension coverage requires at least one pair",
+      "complete paired ordinary-case comprehension coverage for valid simplification additions (0) is below the minimum (1)",
     );
   });
 
@@ -277,10 +277,66 @@ describe("scenarios and grading", () => {
     );
 
     expect(graded.comprehension.ordinaryPairedCases).toBe(1);
+    expect(graded.comprehension.ordinaryValidAdditionPairedCases).toBe(1);
     expect(graded.outcome).toBe("withhold-judgement");
     expect(graded.reasons).toContain(
-      "paired ordinary-case comprehension coverage (1) is below the minimum valid-addition sample (2)",
+      "complete paired ordinary-case comprehension coverage for valid simplification additions (1) is below the minimum (2)",
     );
+  });
+
+  it("requires all comprehension questions for each counted valid addition", () => {
+    const data = buildTrialWarrantedData();
+    const sample = selectSample(data.rawCases);
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(
+      sample.cases.map((c) => [c.id, buildCasePackets(c)]),
+    );
+    const findings = readFindings(data.rawFindings, cases, packets);
+    const explanations = readExplanations(data.rawExplanations, cases, packets);
+    const packet = buildGradingPacket(
+      findings.findings,
+      explanations.explanations,
+      cases,
+      1,
+    );
+    const verdicts = [
+      ...packet.simplifications.map((entry) => ({
+        id: entry.id,
+        verdict: "valid-simplification",
+        evidence: "Graded.",
+      })),
+      ...packet.comprehensions.map((entry) => {
+        const owner = packet.comprehensionOwners.get(entry.id);
+        return {
+          id: entry.id,
+          verdict:
+            owner?.case === "case-06" &&
+            owner.variant === "simplified" &&
+            owner.question !== "ownership"
+              ? "unknown"
+              : "accurate",
+          evidence: "Matches established fact.",
+        };
+      }),
+    ];
+    const { attempts, onExcluded } = readAttempts(
+      data.rawAttempts,
+      cases,
+      new Set(),
+    );
+    const graded = gradeStudy(
+      sample,
+      explanations.explanations,
+      packet,
+      verdicts,
+      attempts,
+      onExcluded,
+      readLimits(data.limits),
+    );
+
+    expect(graded.comprehension.ordinaryPairedCases).toBe(1);
+    expect(graded.comprehension.ordinaryValidAdditionPairedCases).toBe(1);
+    expect(graded.outcome).toBe("withhold-judgement");
   });
 
   it("does not let control-case comprehension improvements mask ordinary-case regressions and handles between-subject fresh readers", () => {

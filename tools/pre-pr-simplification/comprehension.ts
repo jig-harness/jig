@@ -7,7 +7,10 @@
 import { isRecord } from "../../plugin/shared/guards.ts";
 import type { FrozenCase } from "./cases.ts";
 import type { ReaderKind, ReaderVariant } from "./findings.ts";
-import type { ComprehensionQuestionKey } from "./packet.ts";
+import {
+  COMPREHENSION_QUESTIONS,
+  type ComprehensionQuestionKey,
+} from "./packet.ts";
 import type { GradingPacket } from "./shuffle.ts";
 
 export class GradeInputError extends Error {
@@ -97,6 +100,7 @@ export interface ComprehensionSummary {
   human: ReaderKindComprehension;
   hasMeasuredHumanComprehension: boolean;
   ordinaryPairedCases: number;
+  ordinaryValidAdditionPairedCases: number;
 }
 
 export interface StageCost {
@@ -433,6 +437,7 @@ interface VariantCounts {
  */
 interface QuestionSlot {
   caseId: string;
+  question: ComprehensionQuestionKey;
   isOrdinary: boolean;
   baseline: VariantCounts;
   simplified: VariantCounts;
@@ -529,26 +534,40 @@ function finalizeKind(
 
 function countOrdinaryPairedCases(
   accumulators: Iterable<KindAccumulator>,
-): number {
+): Set<string> {
   const cases = new Set<string>();
   for (const accumulator of accumulators) {
+    const pairedQuestionsByCase = new Map<
+      string,
+      Set<ComprehensionQuestionKey>
+    >();
     for (const slot of accumulator.slots.values()) {
       if (
         slot.isOrdinary &&
         slot.baseline.decisive > 0 &&
         slot.simplified.decisive > 0
       ) {
-        cases.add(slot.caseId);
+        const questions = pairedQuestionsByCase.get(slot.caseId) ?? new Set();
+        questions.add(slot.question);
+        pairedQuestionsByCase.set(slot.caseId, questions);
+      }
+    }
+    for (const [caseId, questions] of pairedQuestionsByCase) {
+      if (
+        COMPREHENSION_QUESTIONS.every((question) => questions.has(question.key))
+      ) {
+        cases.add(caseId);
       }
     }
   }
-  return cases.size;
+  return cases;
 }
 
 export function scoreComprehension(
   packet: GradingPacket,
   verdictsById: ReadonlyMap<string, ParsedVerdict>,
   caseById: ReadonlyMap<string, FrozenCase>,
+  validAdditionCases: ReadonlySet<string> = new Set(),
 ): { summary: ComprehensionSummary; decisive: number; unknown: number } {
   const acc: Record<ReaderKind, KindAccumulator> = {
     "model-proxy": makeAccumulator(),
@@ -582,6 +601,7 @@ export function scoreComprehension(
       const slotKey = `${owner.case}\0${owner.question}`;
       const slot = bucket.slots.get(slotKey) ?? {
         caseId: owner.case,
+        question: owner.question,
         isOrdinary,
         baseline: { decisive: 0, errors: 0 },
         simplified: { decisive: 0, errors: 0 },
@@ -594,12 +614,16 @@ export function scoreComprehension(
 
   const modelProxy = finalizeKind("model-proxy", acc["model-proxy"]);
   const human = finalizeKind("human", acc.human);
+  const ordinaryPairedCases = countOrdinaryPairedCases(Object.values(acc));
   return {
     summary: {
       modelProxy,
       human,
       hasMeasuredHumanComprehension: human.readers > 0,
-      ordinaryPairedCases: countOrdinaryPairedCases(Object.values(acc)),
+      ordinaryPairedCases: ordinaryPairedCases.size,
+      ordinaryValidAdditionPairedCases: [...ordinaryPairedCases].filter(
+        (caseId) => validAdditionCases.has(caseId),
+      ).length,
     },
     decisive,
     unknown,
