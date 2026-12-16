@@ -254,7 +254,11 @@ async function fileBatch(
   const tracker = openTracker(config);
   const { originating, origin } = await originFor(tracker, a.originating);
   const entry = findingEntry(a, finding);
-  const facets = entryFacets(entry, facetsOf(config, consumerRoot()));
+  const facets = entryFacets(
+    entry,
+    facetsOf(config, consumerRoot()),
+    tracker.unavailableFacets !== undefined,
+  );
   if ("why" in facets) throw new JigError("deferral", facets.why);
   const text = `${entry.text}\n\nSeverity: ${a.severity}. Category: ${a.category}.\n\n${identityLine(entry)}\n${textLine(entry)}`;
   return deferToTracker(tracker, {
@@ -266,6 +270,8 @@ async function fileBatch(
     category: a.category,
     priority: facets.priority ?? 3,
     size: facets.size,
+    defaultedSize: entry.size === undefined,
+    sizeRefusal: facets.sizeRefusal,
     labels: await filingLabels(
       a,
       config,

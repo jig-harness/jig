@@ -26,6 +26,10 @@ export interface TrackerDeferral {
   category: string;
   priority: number;
   size?: string | undefined;
+  /** Only a synthesized size may be omitted when its field is unavailable. */
+  defaultedSize?: boolean;
+  /** Why the default cannot be written where a screen holds the size field. */
+  sizeRefusal?: string | undefined;
   labels: string[];
   /** Refuse a combined label set that violates this consumer's taxonomy. */
   labelConflict?: (labels: string[]) => string | undefined;
@@ -221,11 +225,8 @@ function assertBatch(issue: Issue, d: TrackerDeferral): void {
   if (conflict !== undefined) throw new JigError("deferral", conflict);
 }
 
-async function createBatch(
-  tracker: Tracker,
-  d: TrackerDeferral,
-): Promise<Issue> {
-  const made = await tracker.createIssue({
+function batchDraft(d: TrackerDeferral) {
+  return {
     title: batchTitle(d.pr, d.type),
     description: descriptionFor(
       `${batchKeyMarker(d.repo, d.pr, d.type)}\n\nDeferred review findings from pull request #${d.pr}.\n\n## Entries\n`,
@@ -234,6 +235,54 @@ async function createBatch(
     labels: [...new Set(d.labels)],
     type: d.type,
     priority: d.priority,
+  };
+}
+
+/** A finding a person files: refused before anything is written. */
+export class DeferralRefused extends JigError {
+  constructor(why: string) {
+    super("deferral", why);
+  }
+}
+
+/** Resolve the default once so repair and verification agree with the write. */
+async function sizedBatch(
+  tracker: Tracker,
+  d: TrackerDeferral,
+  found: Issue | null,
+): Promise<TrackerDeferral> {
+  if (
+    !d.defaultedSize ||
+    d.size === undefined ||
+    !tracker.unavailableFacets ||
+    found?.size != null
+  )
+    return d;
+  const nativeType =
+    found === null
+      ? (await tracker.filedAs?.(batchDraft(d)))?.nativeType
+      : found.nativeType;
+  const unavailable =
+    nativeType == null
+      ? []
+      : await tracker.unavailableFacets(
+          nativeType,
+          ["size"],
+          found?.identifier,
+          undefined,
+          { editOnly: true },
+        );
+  if (unavailable.includes("size")) return { ...d, size: undefined };
+  if (d.sizeRefusal !== undefined) throw new DeferralRefused(d.sizeRefusal);
+  return d;
+}
+
+async function createBatch(
+  tracker: Tracker,
+  d: TrackerDeferral,
+): Promise<Issue> {
+  const made = await tracker.createIssue({
+    ...batchDraft(d),
     ...(d.size === undefined ? {} : { size: d.size }),
   });
   const issue = await tracker.getIssue(made.identifier);
@@ -327,6 +376,7 @@ export async function deferToTracker(
   const alreadyPresent =
     found !== null && hasFinding(found.description, d.identity);
   if (found !== null) assertBatch(found, d);
+  const batch = await sizedBatch(tracker, d, found);
   if (d.dryRun)
     return {
       identifier: found?.identifier ?? "(new batch)",
@@ -334,10 +384,10 @@ export async function deferToTracker(
       created,
       alreadyPresent,
     };
-  let issue = found ?? (await createBatch(tracker, d));
+  let issue = found ?? (await createBatch(tracker, batch));
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    issue = await persist(tracker, issue, d, targets);
-    if (await confirmed(tracker, issue, d, targets))
+    issue = await persist(tracker, issue, batch, targets);
+    if (await confirmed(tracker, issue, batch, targets))
       return {
         identifier: issue.identifier,
         url: issue.url,
