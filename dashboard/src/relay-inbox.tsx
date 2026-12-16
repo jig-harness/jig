@@ -177,12 +177,18 @@ function OutcomeEvents({
 
 function RecordedEvidence({ lines }: { lines: readonly string[] }) {
   if (lines.length === 0) return null;
+  const counts = new Map<string, number>();
+  const keyed = lines.map((line) => {
+    const next = (counts.get(line) ?? 0) + 1;
+    counts.set(line, next);
+    return { key: next === 1 ? line : `${line}#${next}`, line };
+  });
   return (
     <details className="inboxEvidence sm">
       <summary>Recorded evidence ({lines.length})</summary>
       <ul>
-        {lines.map((line) => (
-          <li key={line}>{line}</li>
+        {keyed.map((item) => (
+          <li key={item.key}>{item.line}</li>
         ))}
       </ul>
     </details>
@@ -307,13 +313,15 @@ function GuardBindingItem({
 export function GuardBindings({
   need,
   left,
+  answeredKeys,
   loginFor,
 }: {
   need: NeedView;
   left?: ReadonlySet<string> | undefined;
+  answeredKeys?: ReadonlySet<string> | undefined;
   loginFor: (binding: ConfirmationBinding) => string | null;
 }) {
-  const bindings = confirmationBindings(need, left).filter(
+  const bindings = confirmationBindings(need, left, answeredKeys).filter(
     (b) =>
       b.questionId !== null || b.optionVersion !== null || b.receiver !== null,
   );

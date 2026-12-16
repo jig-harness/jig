@@ -154,10 +154,19 @@ function sameFraming(a: Framing, b: Framing): boolean {
   );
 }
 
+function hasNewFramingBinding(kept: Framing, row: Framing): boolean {
+  return (
+    (kept.parkedAt === null && row.parkedAt !== null) ||
+    (kept.questionId == null && row.questionId != null) ||
+    (kept.optionVersion == null && row.optionVersion != null)
+  );
+}
+
 /**
- * `kept` bound to the park time `row` shows, when it was made on a line that
- * knew none: it then counts for that occurrence only, so the same decision
- * parked again later drops it. `null` when there is nothing to bind.
+ * `kept` bound to the park time and durable Relay framing (`questionId` /
+ * `optionVersion`) that `row` shows when it was saved without them: it then
+ * counts for that exact framing only, so reframing or reparking drops it.
+ * `null` when there is nothing to bind.
  */
 export function boundToPark(
   row: DecisionRow,
@@ -165,8 +174,7 @@ export function boundToPark(
 ): KeptAnswer | null {
   if (
     kept === null ||
-    kept.framing.parkedAt !== null ||
-    row.framing.parkedAt === null ||
+    !hasNewFramingBinding(kept.framing, row.framing) ||
     !sameFraming(kept.framing, row.framing)
   )
     return null;

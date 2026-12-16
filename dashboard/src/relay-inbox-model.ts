@@ -17,7 +17,11 @@ import { needCount, type NeedView } from "./needs-view.ts";
 import type { DecisionRow } from "./picking.ts";
 import { prNumber } from "./pr-state.ts";
 import type { RelayWorkItem } from "./relay-model.ts";
-import { extractReferenceUrl, type SentHere } from "./sent.ts";
+import {
+  extractReferenceTimeMs,
+  extractReferenceUrl,
+  type SentHere,
+} from "./sent.ts";
 import type { Clock } from "./view.ts";
 
 export interface LocalSendStatus {
@@ -152,16 +156,26 @@ function matchSentForRow(
   if (inbox === undefined) {
     return { url: sent.urls[0] ?? null, at: sent.at, login: sent.login };
   }
-  const hasIds = sent.questionIds !== undefined && sent.questionIds.length > 0;
-  const hasVers =
-    sent.optionVersions !== undefined && sent.optionVersions.length > 0;
-  if (!hasIds || !hasVers) return null;
-  const matched =
-    sent.questionIds?.includes(inbox.questionId) === true &&
-    sent.optionVersions?.includes(inbox.optionVersion) === true;
-  return matched
-    ? { url: sent.urls[0] ?? null, at: sent.at, login: sent.login }
-    : null;
+  const qIds = sent.questionIds;
+  const optVers = sent.optionVersions;
+  if (
+    qIds === undefined ||
+    qIds.length === 0 ||
+    optVers === undefined ||
+    optVers.length === 0
+  ) {
+    return null;
+  }
+  const idx = qIds.findIndex(
+    (id, i) => id === inbox.questionId && optVers[i] === inbox.optionVersion,
+  );
+  return idx === -1
+    ? null
+    : {
+        url: sent.urls[idx] ?? sent.urls[0] ?? null,
+        at: sent.at,
+        login: sent.login,
+      };
 }
 
 function isoFromMs(ms: number | null | undefined): string | null {
@@ -179,6 +193,14 @@ function serverSubmissionMatches(
   return versionOk ? server : null;
 }
 
+function serverSubmissionTimeMs(server: InboxSubmissionStatus): number {
+  if (server.at !== null) {
+    const parsed = Date.parse(server.at);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return extractReferenceTimeMs(server.reference);
+}
+
 function isNewerLocalSubmission(
   matched: MatchedSent | null,
   server: InboxSubmissionStatus | null,
@@ -188,10 +210,12 @@ function isNewerLocalSubmission(
   if (server === null) return true;
   const localUrl = extractReferenceUrl(matched.url);
   const serverUrl = extractReferenceUrl(server.reference);
-  if (localUrl !== null && serverUrl !== null) {
-    if (localUrl === serverUrl) return false;
-    const serverMs = server.at === null ? Number.NaN : Date.parse(server.at);
-    return watching || !Number.isFinite(serverMs) || matched.at > serverMs;
+  if (localUrl !== null && serverUrl !== null && localUrl === serverUrl) {
+    return false;
+  }
+  const serverMs = serverSubmissionTimeMs(server);
+  if (Number.isFinite(serverMs)) {
+    return matched.at > serverMs || watching;
   }
   return watching;
 }
@@ -367,21 +391,28 @@ function resolveReceipt(
   hasNewerSubmission: boolean,
 ): ResolvedReceipt {
   const server = row.inbox?.receipt;
-  const supersededPrior =
+  const supersededServer =
     hasNewerSubmission &&
     server !== undefined &&
     RESENDABLE_RECEIPT_STATES.has(server.state);
+  const supersededActed =
+    hasNewerSubmission &&
+    acted !== undefined &&
+    (acted.outcome === "refused" || acted.outcome === "held");
   if (
     server !== undefined &&
     server.state !== "awaiting-receipt" &&
-    !supersededPrior
+    !supersededServer
   ) {
     return receiptFromServer(server, watching);
   }
-  if (acted !== undefined && !supersededPrior) {
+  if (acted !== undefined && !supersededServer && !supersededActed) {
     return receiptFromActed(acted, watching);
   }
-  return receiptAwaiting(supersededPrior ? undefined : server, watching);
+  return receiptAwaiting(
+    supersededServer || supersededActed ? undefined : server,
+    watching,
+  );
 }
 
 function forgeLoginFor(

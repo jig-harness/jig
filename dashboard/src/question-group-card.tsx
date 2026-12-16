@@ -41,27 +41,40 @@ import type { LocalSendStatus } from "./relay-inbox-model.ts";
 import { relatedWorkId } from "./relay-inbox-model.ts";
 import type { RelayWorkItem } from "./relay-model.ts";
 import { useSentHere } from "./sent.ts";
-import { finishSend, sendKeyOf, useSendState } from "./send-record.ts";
+import {
+  finishSend,
+  isDecisionUncertain,
+  sendKeyOf,
+  useSendState,
+} from "./send-record.ts";
 import { targetWords } from "./question-group-words.ts";
 import { disarmOnLeave, type Picking, usePicking } from "./use-picking.ts";
 
-function memberSendStatus(
-  outcome: TargetOutcome | undefined,
-  state: ReturnType<typeof useSendState>,
-  login: string | null,
-): LocalSendStatus | null {
-  if (state === "sending") return { kind: "sending", login };
-  if (state !== null) {
-    return { kind: "indeterminate", detail: state.uncertain, login };
+function memberRowSendStatus(input: {
+  outcome: TargetOutcome | undefined;
+  state: ReturnType<typeof useSendState>;
+  login: string | null;
+  rowKey: string;
+  answeredKeys: ReadonlySet<string> | undefined;
+}): LocalSendStatus | null {
+  const { outcome, state, login, rowKey, answeredKeys } = input;
+  const targeted = answeredKeys === undefined || answeredKeys.has(rowKey);
+  if (state === "sending") {
+    return targeted ? { kind: "sending", login } : null;
+  }
+  if (isDecisionUncertain(state, login, rowKey)) {
+    const detail = state !== null ? state.uncertain : null;
+    return { kind: "indeterminate", detail, login };
   }
   if (outcome?.kind === "refused") {
+    if (outcome.failedKey != null && outcome.failedKey !== rowKey) return null;
     return {
       kind: outcome.uncertain ? "indeterminate" : "refused",
       detail: outcome.reason,
       login,
     };
   }
-  if (outcome?.kind === "not attempted") {
+  if (outcome?.kind === "not attempted" && targeted) {
     return { kind: "failed", detail: outcome.reason, login };
   }
   return null;
@@ -71,15 +84,16 @@ function MemberInboxMeta({
   member,
   outcome,
   state,
+  answeredKeys,
 }: {
   member: GroupMember;
   outcome: TargetOutcome | undefined;
   state: ReturnType<typeof useSendState>;
+  answeredKeys: ReadonlySet<string> | undefined;
 }) {
   const rowsWithInbox = member.rows.filter((r) => r.inbox !== undefined);
   if (rowsWithInbox.length === 0) return null;
   const activeLogin = tokenForRepo(member.repo)?.login ?? null;
-  const sendStatus = memberSendStatus(outcome, state, activeLogin);
   return (
     <div className="groupTargetInbox">
       {rowsWithInbox.map((row) => (
@@ -91,7 +105,13 @@ function MemberInboxMeta({
             target: member.target,
             acted: member.acted,
           }}
-          sendStatus={sendStatus}
+          sendStatus={memberRowSendStatus({
+            outcome,
+            state,
+            login: activeLogin,
+            rowKey: row.key,
+            answeredKeys,
+          })}
           activeLogin={activeLogin}
         />
       ))}
@@ -105,12 +125,14 @@ function TargetState({
   outcome,
   listed,
   current,
+  answeredKeys,
 }: {
   member: GroupMember;
   outcome: TargetOutcome | undefined;
   listed: boolean;
   /** The answer the card would send it now; absent while it is left out. */
   current: string | undefined;
+  answeredKeys: ReadonlySet<string> | undefined;
 }) {
   const sent = useSentHere(member.repo, member.target);
   const record = sendKeyOf(member.repo, member.target);
@@ -118,7 +140,12 @@ function TargetState({
   const said = targetWords(member, outcome, sent, current);
   return (
     <>
-      <MemberInboxMeta member={member} outcome={outcome} state={state} />
+      <MemberInboxMeta
+        member={member}
+        outcome={outcome}
+        state={state}
+        answeredKeys={answeredKeys}
+      />
       {said === null ? null : (
         <span
           className={`sm ${said.fault ? "decFault" : "mut"} groupTargetState`}
@@ -154,6 +181,7 @@ function GroupTargets({
   toggle,
   outcomes,
   current,
+  answeredKeysByTarget,
   workItems,
 }: {
   group: QuestionGroupView;
@@ -162,6 +190,7 @@ function GroupTargets({
   outcomes: ReadonlyMap<string, TargetOutcome>;
   /** The answer the card would send each listed target now, by its card key. */
   current: ReadonlyMap<string, string>;
+  answeredKeysByTarget: ReadonlyMap<string, ReadonlySet<string>>;
   workItems: readonly RelayWorkItem[];
 }) {
   return (
@@ -218,6 +247,7 @@ function GroupTargets({
               outcome={outcomes.get(m.rowKey)}
               listed={listed}
               current={current.get(m.rowKey)}
+              answeredKeys={answeredKeysByTarget.get(m.rowKey)}
             />
           </li>
         );
@@ -271,6 +301,9 @@ function GroupGuard({
       <GuardBindings
         need={need}
         left={left}
+        answeredKeys={
+          new Set(perTarget.flatMap((t) => t.commit.answers.map((a) => a.key)))
+        }
         loginFor={(binding) =>
           send !== null ? (tokenForRepo(binding.repo)?.login ?? null) : null
         }
@@ -508,6 +541,14 @@ export function GroupNeedItem({
             current={
               new Map(
                 targetsOf(picking).map((t) => [t.member.rowKey, t.commit.text]),
+              )
+            }
+            answeredKeysByTarget={
+              new Map(
+                targetsOf(picking).map((t) => [
+                  t.member.rowKey,
+                  new Set(t.commit.answers.map((a) => a.key)),
+                ]),
               )
             }
           />

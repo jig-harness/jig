@@ -70,20 +70,37 @@ function parseHexColor(hex: string): RgbaColor | null {
   return null;
 }
 
+const CSS_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(%)?$/;
+
+function parseCssNumber(
+  token: string | undefined,
+  percentScale: number,
+): number | null {
+  if (token === undefined) return null;
+  const match = CSS_NUMBER_RE.exec(token.trim());
+  if (match === null) return null;
+  const value = Number.parseFloat(token);
+  if (!Number.isFinite(value)) return null;
+  return match[1] === "%" ? (value / 100) * percentScale : value;
+}
+
 function parseRgbFunction(inner: string): RgbaColor | null {
-  const [rgbPart = "", alphaPart] = inner.split("/");
+  const slashParts = inner.split("/");
+  if (slashParts.length > 2) return null;
+  const [rgbPart = "", alphaPart] = slashParts;
   const channels = rgbPart
     .trim()
     .split(/[\s,]+/)
     .filter(Boolean);
+  if (channels.length < 3 || channels.length > 4) return null;
+  if (alphaPart !== undefined && channels.length !== 3) return null;
   const [c0, c1, c2, c3] = channels;
-  if (c0 === undefined || c1 === undefined || c2 === undefined) return null;
-  const r = Number.parseFloat(c0);
-  const g = Number.parseFloat(c1);
-  const b = Number.parseFloat(c2);
-  const alphaText = alphaPart?.trim() ?? c3;
-  const a = alphaText === undefined ? 1 : Number.parseFloat(alphaText);
-  if ([r, g, b, a].some((v) => !Number.isFinite(v))) return null;
+  const r = parseCssNumber(c0, 255);
+  const g = parseCssNumber(c1, 255);
+  const b = parseCssNumber(c2, 255);
+  const alphaToken = alphaPart ?? c3;
+  const a = alphaToken === undefined ? 1 : parseCssNumber(alphaToken, 1);
+  if (r === null || g === null || b === null || a === null) return null;
   return {
     r: clampByte(r),
     g: clampByte(g),
@@ -93,14 +110,16 @@ function parseRgbFunction(inner: string): RgbaColor | null {
 }
 
 function parseSrgbColorFunction(inner: string): RgbaColor | null {
-  const [spaceAndRgb = "", alphaPart] = inner.split("/");
+  const slashParts = inner.split("/");
+  if (slashParts.length > 2) return null;
+  const [spaceAndRgb = "", alphaPart] = slashParts;
   const tokens = spaceAndRgb.trim().split(/\s+/).filter(Boolean);
-  if (tokens[0] !== "srgb" || tokens.length < 4) return null;
-  const r = Number.parseFloat(tokens[1] ?? "");
-  const g = Number.parseFloat(tokens[2] ?? "");
-  const b = Number.parseFloat(tokens[3] ?? "");
-  const a = alphaPart === undefined ? 1 : Number.parseFloat(alphaPart.trim());
-  if ([r, g, b, a].some((v) => !Number.isFinite(v))) return null;
+  if (tokens[0] !== "srgb" || tokens.length !== 4) return null;
+  const r = parseCssNumber(tokens[1], 1);
+  const g = parseCssNumber(tokens[2], 1);
+  const b = parseCssNumber(tokens[3], 1);
+  const a = alphaPart === undefined ? 1 : parseCssNumber(alphaPart, 1);
+  if (r === null || g === null || b === null || a === null) return null;
   return {
     r: clampByte(r * 255),
     g: clampByte(g * 255),
@@ -180,8 +199,7 @@ interface RawControlSample {
   selector: string;
   text: string;
   fill: string;
-  borderColor: string;
-  hasVisibleBorder: boolean;
+  visibleBorderColors: string[];
   parentBgChain: string[];
 }
 
@@ -255,6 +273,42 @@ function evaluateTextSample(sample: RawTextSample): ContrastViolation | null {
   };
 }
 
+function bestBorderContrast(
+  sample: RawControlSample,
+  parentBg: RgbaColor,
+  fill: RgbaColor,
+):
+  | { ok: true; contrast: number; color: RgbaColor }
+  | { ok: false; violation: ContrastViolation } {
+  let contrast = 0;
+  let color = fill;
+  for (const raw of sample.visibleBorderColors) {
+    const parsed = parseCssColor(raw);
+    if (parsed === null) {
+      return {
+        ok: false,
+        violation: parseViolation(
+          sample.selector,
+          sample.text,
+          raw,
+          "unparsed-border",
+        ),
+      };
+    }
+    if (parsed.a <= 0) continue;
+    const resolved = compositeOver(parsed, parentBg);
+    const ratio = Math.max(
+      contrastRatio(resolved, parentBg),
+      contrastRatio(resolved, fill),
+    );
+    if (ratio >= contrast) {
+      contrast = ratio;
+      color = resolved;
+    }
+  }
+  return { ok: true, contrast, color };
+}
+
 function evaluateControlSample(sample: RawControlSample): {
   checked: boolean;
   violation: ContrastViolation | null;
@@ -271,8 +325,9 @@ function evaluateControlSample(sample: RawControlSample): {
       ),
     };
   }
+  const hasVisibleBorder = sample.visibleBorderColors.length > 0;
   const hasDistinctFill = bgRaw.a > 0.05;
-  if (!sample.hasVisibleBorder && !hasDistinctFill) {
+  if (!hasVisibleBorder && !hasDistinctFill) {
     return { checked: false, violation: null };
   }
   const parentResult = compositeChain(sample.parentBgChain);
@@ -290,30 +345,9 @@ function evaluateControlSample(sample: RawControlSample): {
   const parentBg = parentResult.color;
   const fill = bgRaw.a > 0 ? compositeOver(bgRaw, parentBg) : parentBg;
   const fillContrast = contrastRatio(fill, parentBg);
-  let borderContrast = 0;
-  let borderColor = fill;
-  if (sample.hasVisibleBorder) {
-    const bRaw = parseCssColor(sample.borderColor);
-    if (bRaw === null) {
-      return {
-        checked: true,
-        violation: parseViolation(
-          sample.selector,
-          sample.text,
-          sample.borderColor,
-          "unparsed-border",
-        ),
-      };
-    }
-    if (bRaw.a > 0) {
-      borderColor = compositeOver(bRaw, parentBg);
-      borderContrast = Math.max(
-        contrastRatio(borderColor, parentBg),
-        contrastRatio(borderColor, fill),
-      );
-    }
-  }
-  const best = Math.max(fillContrast, borderContrast);
+  const border = bestBorderContrast(sample, parentBg, fill);
+  if (!border.ok) return { checked: true, violation: border.violation };
+  const best = Math.max(fillContrast, border.contrast);
   if (best + 0.01 >= 3) return { checked: true, violation: null };
   return {
     checked: true,
@@ -323,7 +357,7 @@ function evaluateControlSample(sample: RawControlSample): {
       text: sample.text,
       ratio: Math.round(best * 100) / 100,
       required: 3,
-      fg: formatRgb(sample.hasVisibleBorder ? borderColor : fill),
+      fg: formatRgb(hasVisibleBorder ? border.color : fill),
       bg: formatRgb(parentBg),
     },
   };
@@ -394,28 +428,34 @@ export async function auditPageContrast(
       return text.trim();
     }
 
+    function visibleBorderColorsOf(cs: CSSStyleDeclaration): string[] {
+      const sides: ReadonlyArray<[string, string, string]> = [
+        [cs.borderTopWidth, cs.borderTopStyle, cs.borderTopColor],
+        [cs.borderBottomWidth, cs.borderBottomStyle, cs.borderBottomColor],
+        [cs.borderLeftWidth, cs.borderLeftStyle, cs.borderLeftColor],
+        [cs.borderRightWidth, cs.borderRightStyle, cs.borderRightColor],
+      ];
+      const colors: string[] = [];
+      for (const [widthText, style, color] of sides) {
+        const width = Number.parseFloat(widthText) || 0;
+        if (width >= 1 && style !== "none" && style !== "hidden") {
+          colors.push(color);
+        }
+      }
+      return colors;
+    }
+
     function collectControl(
       el: Element,
       cs: CSSStyleDeclaration,
       selector: string,
     ): RawControlSample | null {
       if (!el.matches(CONTROL_SELECTOR)) return null;
-      const borderWidth = Math.max(
-        Number.parseFloat(cs.borderTopWidth) || 0,
-        Number.parseFloat(cs.borderBottomWidth) || 0,
-        Number.parseFloat(cs.borderLeftWidth) || 0,
-        Number.parseFloat(cs.borderRightWidth) || 0,
-      );
-      const hasVisibleBorder =
-        borderWidth >= 1 &&
-        cs.borderTopStyle !== "none" &&
-        cs.borderTopStyle !== "hidden";
       return {
         selector,
         text: (el.textContent ?? "").trim().slice(0, 60),
         fill: cs.backgroundColor,
-        borderColor: cs.borderTopColor,
-        hasVisibleBorder,
+        visibleBorderColors: visibleBorderColorsOf(cs),
         parentBgChain: bgChain(el.parentElement),
       };
     }
@@ -464,30 +504,49 @@ export async function auditPageContrast(
   };
 }
 
-/** Verifies the currently focused element has a visible focus outline or ring. */
+/** Verifies the currently focused element has a visible focus outline (or non-resting ring). */
 export async function inspectFocusedElement(
   page: Page,
 ): Promise<FocusIndicatorCheck | null> {
-  return await page.evaluate(() => {
+  const raw = await page.evaluate(() => {
     const el = document.activeElement;
     if (!el || el === document.body || el === document.documentElement) {
       return null;
     }
     const cs = getComputedStyle(el);
     const outlineWidth = Number.parseFloat(cs.outlineWidth) || 0;
-    const hasOutline =
+    const hasOutlineStyle =
       cs.outlineStyle !== "none" &&
       cs.outlineStyle !== "hidden" &&
       outlineWidth >= 1;
-    const hasShadow = cs.boxShadow !== "none" && cs.boxShadow.trim() !== "";
+    // Ignore resting selection shadows (e.g. `.relaySelected`) so focus visibility
+    // cannot pass solely on an unfocused shadow.
+    const hasFocusRingShadow =
+      !el.classList.contains("relaySelected") &&
+      cs.boxShadow !== "none" &&
+      cs.boxShadow.trim() !== "";
     return {
       tag: el.tagName.toLowerCase(),
       text: (el.textContent ?? "").trim().slice(0, 80),
-      visible: hasOutline || hasShadow,
+      hasOutlineStyle,
+      hasFocusRingShadow,
       outlineStyle: cs.outlineStyle,
       outlineWidth,
       outlineColor: cs.outlineColor,
       boxShadow: cs.boxShadow,
     };
   });
+  if (raw === null) return null;
+  const parsedOutline = parseCssColor(raw.outlineColor);
+  const hasVisibleOutline =
+    raw.hasOutlineStyle && parsedOutline !== null && parsedOutline.a > 0;
+  return {
+    tag: raw.tag,
+    text: raw.text,
+    visible: hasVisibleOutline || raw.hasFocusRingShadow,
+    outlineStyle: raw.outlineStyle,
+    outlineWidth: raw.outlineWidth,
+    outlineColor: raw.outlineColor,
+    boxShadow: raw.boxShadow,
+  };
 }

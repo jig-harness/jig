@@ -12,7 +12,7 @@ import {
   needsConfirmation,
 } from "./confirmation.ts";
 import { needView } from "./needs-view.ts";
-import { decisionRows, rowAnswer, withPick } from "./picking.ts";
+import { boundToPark, decisionRows, rowAnswer, withPick } from "./picking.ts";
 import { groupedNeedView } from "./question-group-view.ts";
 import type { Clock } from "./view.ts";
 
@@ -186,6 +186,52 @@ describe("confirmation bindings and signature", () => {
     const afterChange = rowAnswer(row2, kept);
     expect(afterChange.pick).toBeNull();
     expect(afterChange.dropped).toContain("Framed again");
+  });
+
+  it("narrows confirmationBindings to answered decision keys on multi-decision cards", () => {
+    const base = sampleNeed({
+      questionId: "q_first",
+      optionVersion: "opt_v1",
+    });
+    const first = base.decisions[0];
+    if (first === undefined) throw new Error("missing decision");
+    const multi: LineNeed = {
+      ...base,
+      decisions: [
+        { ...first, key: "D1" },
+        {
+          ...first,
+          key: "D2",
+          inbox: {
+            ...(first.inbox as NonNullable<typeof first.inbox>),
+            questionId: "q_second",
+            optionVersion: "opt_v2",
+          },
+        },
+      ],
+    };
+    const view = needView(multi, CLOCK);
+    expect(confirmationBindings(view)).toHaveLength(2);
+    const narrowed = confirmationBindings(view, new Set(), new Set(["D1"]));
+    expect(narrowed).toHaveLength(1);
+    expect(narrowed[0]?.questionId).toBe("q_first");
+  });
+
+  it("binds newly arrived questionId and optionVersion onto pre-Relay picks that already have parkedAt", () => {
+    const withRelay = sampleNeed({
+      questionId: "q_bound_1",
+      optionVersion: "opt_v1",
+    });
+    const relayRow = needView(withRelay, CLOCK).rows[0];
+    if (relayRow?.options[0] === undefined) throw new Error("missing row");
+    const preRelayKept = {
+      ...withPick(relayRow, null, relayRow.options[0], CLOCK.nowMs),
+      framing: { digest: relayRow.framing.digest, parkedAt: withRelay.since },
+    };
+    const bound = boundToPark(relayRow, preRelayKept);
+    expect(bound).not.toBeNull();
+    expect(bound?.framing.questionId).toBe("q_bound_1");
+    expect(bound?.framing.optionVersion).toBe("opt_v1");
   });
 
   it("preserves ADR-0023 confirmation requirements for Send and guarded Copy", () => {

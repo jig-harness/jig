@@ -56,6 +56,17 @@ export function extractReferenceUrl(
   return token && token !== "" ? token : null;
 }
 
+/** Extracts the trailing ISO timestamp (ms) from a `"${url} ${at}"` reference, or `NaN` when absent/invalid. */
+export function extractReferenceTimeMs(
+  reference: string | null | undefined,
+): number {
+  if (reference == null) return Number.NaN;
+  const parts = reference.trim().split(/\s+/);
+  if (parts.length < 2) return Number.NaN;
+  const last = parts[parts.length - 1];
+  return last === undefined ? Number.NaN : Date.parse(last);
+}
+
 function stringList(value: unknown): string[] | undefined {
   return Array.isArray(value) &&
     value.every((entry) => typeof entry === "string" && entry !== "")

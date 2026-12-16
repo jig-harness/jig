@@ -22,6 +22,7 @@ interface Watch {
   urls: string[];
   questionIds: string[];
   until: number;
+  startedAtMs: number;
 }
 const watches = new Map<string, Watch>();
 const listeners = new Set<() => void>();
@@ -42,6 +43,7 @@ export function watchAnswer(
   urls: string[],
   now = performance.now(),
   questionIds: readonly string[] = [],
+  startedAtMs = Date.now(),
 ): void {
   watches.set(watchKey(repo, target), {
     repo,
@@ -49,6 +51,7 @@ export function watchAnswer(
     urls: [...urls],
     questionIds: [...questionIds],
     until: now + ANSWER_WAIT_MS,
+    startedAtMs,
   });
   notify();
 }
@@ -96,20 +99,41 @@ function decisionMatchesUrl(decision: LineDecision, url: string): boolean {
   return refUrl !== null && refUrl === url;
 }
 
+function receiptIsNewerThanWatch(
+  decision: LineDecision,
+  startedAtMs: number,
+): boolean {
+  const at = decision.inbox?.receipt.at;
+  if (at == null) return false;
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) && ms > startedAtMs;
+}
+
 function receiptMatchesWatchedSubmission(
   decision: LineDecision,
-  watchUrls: readonly string[],
+  watch: Watch,
 ): boolean {
+  const state = decision.inbox?.receipt.state;
+  if (state === undefined) return false;
   const refUrl = extractReferenceUrl(decision.inbox?.submission.reference);
-  // If the server's terminal receipt is bound to a DIFFERENT comment URL,
+  // If the server's receipt is bound to a DIFFERENT comment URL,
   // it belongs to an earlier answer and must not cancel polling for our new comment.
-  if (refUrl !== null && watchUrls.length > 0 && !watchUrls.includes(refUrl)) {
+  if (
+    refUrl !== null &&
+    watch.urls.length > 0 &&
+    !watch.urls.includes(refUrl)
+  ) {
     return false;
   }
-  return receiptSettled(
-    decision,
-    refUrl !== null && watchUrls.includes(refUrl),
-  );
+  const matchingUrl = refUrl !== null && watch.urls.includes(refUrl);
+  if (state === "acted") return true;
+  if (state === "refused" || state === "held") {
+    if (watch.urls.length === 0 || matchingUrl) return true;
+    // When submission.reference is absent, require a receipt recorded strictly
+    // after this watch started so a prior refused/held receipt never stops resend polling.
+    return receiptIsNewerThanWatch(decision, watch.startedAtMs);
+  }
+  return state === "expired" && matchingUrl;
 }
 
 function watchSettled(
@@ -133,7 +157,7 @@ function watchSettled(
     decisions.some(
       (d) =>
         d.inbox?.questionId === questionId &&
-        receiptMatchesWatchedSubmission(d, watch.urls),
+        receiptMatchesWatchedSubmission(d, watch),
     ),
   );
 }

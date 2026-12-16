@@ -56,22 +56,36 @@ function bindingOf(
   };
 }
 
-/** Durable Inbox bindings for every decision covered by `need` (excluding left-out group members). */
+function includeRow(
+  row: DecisionRow,
+  answeredKeys?: ReadonlySet<string>,
+): boolean {
+  return (
+    answeredKeys === undefined ||
+    answeredKeys.size === 0 ||
+    answeredKeys.has(row.key)
+  );
+}
+
+/** Durable Inbox bindings for decisions covered by `need` (excluding left-out group members and optionally narrowed to answered keys). */
 export function confirmationBindings(
   need: NeedView,
   left: ReadonlySet<string> = new Set(),
+  answeredKeys?: ReadonlySet<string>,
 ): ConfirmationBinding[] {
   if (need.group !== undefined) {
     return need.group.members
       .filter((member) => !left.has(member.rowKey))
       .flatMap((member) =>
         member.rows.flatMap((row) => {
+          if (!includeRow(row, answeredKeys)) return [];
           const binding = bindingOf(member.repo, member.target, row);
           return binding === null ? [] : [binding];
         }),
       );
   }
   return need.rows.flatMap((row) => {
+    if (!includeRow(row, answeredKeys)) return [];
     const binding = bindingOf(need.repo, need.target, row);
     return binding === null ? [] : [binding];
   });

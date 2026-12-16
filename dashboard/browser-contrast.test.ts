@@ -32,6 +32,19 @@ describe("WCAG AA contrast math", () => {
       b: 255,
       a: 0.5,
     });
+    expect(parseCssColor("rgb(50% 100% 0% / 50%)")).toEqual({
+      r: 128,
+      g: 255,
+      b: 0,
+      a: 0.5,
+    });
+    expect(parseCssColor("color(srgb 50% 25% 100% / 50%)")).toEqual({
+      r: 128,
+      g: 64,
+      b: 255,
+      a: 0.5,
+    });
+    expect(parseCssColor("rgb(10px 20 30)")).toBeNull();
     expect(parseCssColor("oklch(0.6 0.1 200)")).toBeNull();
     expect(
       compositeOver(

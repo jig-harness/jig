@@ -22,6 +22,15 @@ import {
   isWatchingAnswer,
   watchAnswer,
 } from "./send-watch.ts";
+import { decisionSendStatus } from "./send.tsx";
+import {
+  finishSend,
+  isDecisionUncertain,
+  sendKeyOf,
+  sendStateOf,
+  settleSend,
+  startSend,
+} from "./send-record.ts";
 import type { Clock } from "./view.ts";
 
 const CLOCK: Clock = {
@@ -413,5 +422,374 @@ describe("Relay Inbox model", () => {
     expect(partial.submission.reference).toBe(
       "https://github.com/example-org/web/pull/501#issuecomment-20",
     );
+
+    // Legacy questionIds/optionVersions fallback pairs by index so q_1 cannot match q_2's optionVersion.
+    const legacyMultiSent = {
+      text: "two answers",
+      urls: [
+        "https://github.com/example-org/web/pull/501#issuecomment-10",
+        "https://github.com/example-org/web/pull/501#issuecomment-20",
+      ],
+      at: CLOCK.nowMs,
+      login: "maintainer-a",
+      questionIds: ["q_1", "q_2"],
+      optionVersions: ["opt_v1", "opt_v2"],
+    };
+    const legacyReframed = resolveDecisionOutcome({
+      row: row1,
+      sent: legacyMultiSent,
+      sendState: null,
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    expect(legacyReframed.submission.state).toBe("not-sent");
+    const legacyMatched = resolveDecisionOutcome({
+      row: row2,
+      sent: legacyMultiSent,
+      sendState: null,
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    expect(legacyMatched.submission.state).toBe("submitted");
+    expect(legacyMatched.submission.reference).toBe(
+      "https://github.com/example-org/web/pull/501#issuecomment-20",
+    );
+  });
+
+  it("isolates per-decision sending, refusal, and uncertainty on multi-decision cards", () => {
+    const need = makeNeed({
+      questionId: "q_d1",
+      optionVersion: "opt_v1",
+      submission: {
+        state: "submitted",
+        at: "2026-12-15T14:25:00.000Z",
+        optionVersion: "opt_v1",
+        reference:
+          "https://github.com/example-org/web/pull/501#issuecomment-11",
+        actor: { viewerLogin: null, forgeLogin: "maintainer-a" },
+      },
+    });
+    const baseRow = needView(need, CLOCK).rows[0];
+    if (baseRow === undefined || baseRow.inbox === undefined) {
+      throw new Error("missing row");
+    }
+    const d1 = { ...baseRow, key: "D1" };
+    const d2 = {
+      ...baseRow,
+      key: "D2",
+      inbox: {
+        ...baseRow.inbox,
+        questionId: "q_d2",
+        submission: { state: "not-sent" as const, at: null },
+        receipt: { state: "awaiting-receipt" as const, at: null },
+      },
+    };
+    const d3 = {
+      ...baseRow,
+      key: "D3",
+      inbox: {
+        ...baseRow.inbox,
+        questionId: "q_d3",
+        submission: { state: "not-sent" as const, at: null },
+        receipt: { state: "awaiting-receipt" as const, at: null },
+      },
+    };
+
+    // (a) D1 confirmed on server while D2 is refused (HTTP 422): D1 stays submitted, D2 is refused, D3 is not-sent.
+    const refusedPhase = {
+      kind: "failed" as const,
+      reason: "HTTP 422 on D2",
+      failedKey: "D2",
+      failedKind: "refused" as const,
+    };
+    const d1AfterRefusal = resolveDecisionOutcome({
+      row: d1,
+      sent: null,
+      sendState: decisionSendStatus({
+        phase: refusedPhase,
+        sending: null,
+        uncertainReason: null,
+        login: "maintainer-a",
+        decisionKey: "D1",
+      }),
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    const d2AfterRefusal = resolveDecisionOutcome({
+      row: d2,
+      sent: null,
+      sendState: decisionSendStatus({
+        phase: refusedPhase,
+        sending: null,
+        uncertainReason: null,
+        login: "maintainer-a",
+        decisionKey: "D2",
+      }),
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    const d3AfterRefusal = resolveDecisionOutcome({
+      row: d3,
+      sent: null,
+      sendState: decisionSendStatus({
+        phase: refusedPhase,
+        sending: null,
+        uncertainReason: null,
+        login: "maintainer-a",
+        decisionKey: "D3",
+      }),
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    expect(d1AfterRefusal.submission.state).toBe("submitted");
+    expect(d2AfterRefusal.submission.state).toBe("refused");
+    expect(d3AfterRefusal.submission.state).toBe("not-sent");
+
+    // (b) While sending D2 alone, unpicked D1 is NOT smeared with "pending".
+    const sendingPhase = { kind: "sending" as const, keys: new Set(["D2"]) };
+    expect(
+      decisionSendStatus({
+        phase: sendingPhase,
+        sending: "sending",
+        uncertainReason: null,
+        login: "maintainer-a",
+        decisionKey: "D1",
+      }),
+    ).toBeNull();
+    expect(
+      decisionSendStatus({
+        phase: sendingPhase,
+        sending: "sending",
+        uncertainReason: null,
+        login: "maintainer-a",
+        decisionKey: "D2",
+      })?.kind,
+    ).toBe("sending");
+
+    // (c) 3-decision partial send where D1 posted, D2 dropped connection (uncertain), D3 was not attempted.
+    const recKey = sendKeyOf("example-org/web", "PR #501-partial");
+    try {
+      const before = startSend(recKey);
+      settleSend(
+        recKey,
+        before,
+        "maintainer-a",
+        [
+          {
+            key: "D1",
+            answer: { kind: "pick", option: "Keep", recommended: true },
+          },
+          {
+            key: "D2",
+            answer: { kind: "pick", option: "Drop", recommended: false },
+          },
+          {
+            key: "D3",
+            answer: { kind: "pick", option: "Hold", recommended: false },
+          },
+        ],
+        1,
+        "D2",
+        "Lost connection mid-send on D2",
+      );
+      const st = sendStateOf(recKey);
+      expect(isDecisionUncertain(st, "maintainer-a", "D1")).toBe(false);
+      expect(isDecisionUncertain(st, "maintainer-a", "D2")).toBe(true);
+      expect(isDecisionUncertain(st, "maintainer-a", "D3")).toBe(false);
+      expect(
+        decisionSendStatus({
+          phase: { kind: "idle" },
+          sending: st,
+          uncertainReason: "Lost connection mid-send on D2",
+          login: "maintainer-a",
+          decisionKey: "D1",
+        }),
+      ).toBeNull();
+      expect(
+        decisionSendStatus({
+          phase: { kind: "idle" },
+          sending: st,
+          uncertainReason: "Lost connection mid-send on D2",
+          login: "maintainer-a",
+          decisionKey: "D2",
+        })?.kind,
+      ).toBe("indeterminate");
+      expect(
+        decisionSendStatus({
+          phase: { kind: "idle" },
+          sending: st,
+          uncertainReason: "Lost connection mid-send on D2",
+          login: "maintainer-a",
+          decisionKey: "D3",
+        }),
+      ).toBeNull();
+    } finally {
+      finishSend(recKey, null);
+    }
+  });
+
+  it("prevents stale local SentHere from masking newer server decision.acted with submission.at=null, and preserves resends when server.reference=null", () => {
+    const oldUrl =
+      "https://github.com/example-org/web/pull/501#issuecomment-100";
+    const newerServerUrl =
+      "https://github.com/example-org/web/pull/501#issuecomment-200";
+    // Server emitted submission from decision.acted: at is null, timestamp is embedded in reference.
+    const needNewerServer = makeNeed({
+      questionId: "q_stale_local",
+      optionVersion: "opt_v1",
+      submission: {
+        state: "submitted",
+        at: null,
+        optionVersion: "opt_v1",
+        reference: `${newerServerUrl} 2026-12-15T14:40:00.000Z`,
+        actor: { viewerLogin: null, forgeLogin: "maintainer-b" },
+      },
+      receipt: {
+        state: "refused",
+        at: "2026-12-15T14:40:15.000Z",
+        outcome: "refused",
+        detail: "Refused newer answer from another maintainer.",
+      },
+    });
+    const rowNewerServer = needView(needNewerServer, CLOCK).rows[0];
+    if (rowNewerServer === undefined) throw new Error("missing row");
+
+    const staleLocalOutcome = resolveDecisionOutcome({
+      row: rowNewerServer,
+      sent: {
+        text: "older local answer",
+        urls: [oldUrl],
+        at: Date.parse("2026-12-15T14:30:00.000Z"),
+        login: "maintainer-a",
+        decisions: [
+          {
+            key: rowNewerServer.key,
+            questionId: "q_stale_local",
+            optionVersion: "opt_v1",
+            url: oldUrl,
+          },
+        ],
+      },
+      sendState: null,
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    expect(staleLocalOutcome.submission.reference).toBe(newerServerUrl);
+    expect(staleLocalOutcome.submission.actor?.forgeLogin).toBe("maintainer-b");
+    expect(staleLocalOutcome.receipt.state).toBe("refused");
+
+    // Resend when prior server submission had reference: null stays submitted/awaiting-receipt after watching expires.
+    const needNullRef = makeNeed({
+      questionId: "q_null_ref",
+      optionVersion: "opt_v1",
+      submission: {
+        state: "submitted",
+        at: "2026-12-15T14:30:00.000Z",
+        optionVersion: "opt_v1",
+        reference: null,
+        actor: { viewerLogin: null, forgeLogin: "maintainer-a" },
+      },
+      receipt: {
+        state: "refused",
+        at: "2026-12-15T14:30:20.000Z",
+        outcome: "refused",
+        detail: "Earlier answer refused.",
+      },
+    });
+    const rowNullRef = needView(needNullRef, CLOCK).rows[0];
+    if (rowNullRef === undefined) throw new Error("missing rowNullRef");
+    const afterWatchExpired = resolveDecisionOutcome({
+      row: rowNullRef,
+      sent: {
+        text: "resent answer",
+        urls: [newerServerUrl],
+        at: Date.parse("2026-12-15T14:35:00.000Z"),
+        login: "maintainer-a",
+        decisions: [
+          {
+            key: rowNullRef.key,
+            questionId: "q_null_ref",
+            optionVersion: "opt_v1",
+            url: newerServerUrl,
+          },
+        ],
+      },
+      sendState: null,
+      watching: false,
+      acted: undefined,
+      activeLogin: "maintainer-a",
+    });
+    expect(afterWatchExpired.submission.state).toBe("submitted");
+    expect(afterWatchExpired.submission.reference).toBe(newerServerUrl);
+    expect(afterWatchExpired.receipt.state).toBe("awaiting-receipt");
+
+    // Legacy acted refusal is superseded while resending even when inbox receipt is awaiting-receipt.
+    const needAwaiting = makeNeed({
+      questionId: "q_legacy_acted",
+      optionVersion: "opt_v1",
+      submission: { state: "not-sent", at: null },
+      receipt: { state: "awaiting-receipt", at: null },
+    });
+    const rowAwaiting = needView(needAwaiting, CLOCK).rows[0];
+    if (rowAwaiting === undefined) throw new Error("missing rowAwaiting");
+    const legacyActedResend = resolveDecisionOutcome({
+      row: rowAwaiting,
+      sent: null,
+      sendState: { kind: "sending", login: "maintainer-a" },
+      watching: false,
+      acted: {
+        key: rowAwaiting.key,
+        option: "Old",
+        author: "maintainer-a",
+        outcome: "refused",
+        detail: "Old refusal",
+      },
+      activeLogin: "maintainer-a",
+    });
+    expect(legacyActedResend.receipt.state).toBe("awaiting-receipt");
+
+    // send-watch keeps polling on resend when prior refused receipt has reference: null and older receipt.at.
+    const line = fixture("picks").line as LineSnapshot;
+    const watchStartedMs = Date.parse("2026-12-15T14:35:00.000Z");
+    watchAnswer(
+      needNullRef.repo,
+      needNullRef.target,
+      [newerServerUrl],
+      3_000,
+      ["q_null_ref"],
+      watchStartedMs,
+    );
+    try {
+      expect(answerReadInterval({ ...line, needs: [needNullRef] }, 3_001)).toBe(
+        ANSWER_POLL_MS,
+      );
+      const newerRefusal = makeNeed({
+        questionId: "q_null_ref",
+        optionVersion: "opt_v1",
+        submission: {
+          state: "submitted",
+          at: "2026-12-15T14:35:10.000Z",
+          optionVersion: "opt_v1",
+          reference: null,
+        },
+        receipt: {
+          state: "refused",
+          at: "2026-12-15T14:35:20.000Z",
+          outcome: "refused",
+          detail: "Newer refusal after resend.",
+        },
+      });
+      expect(
+        answerReadInterval({ ...line, needs: [newerRefusal] }, 3_002),
+      ).toBe(60_000);
+    } finally {
+      answerReadInterval(null, 3_000 + ANSWER_WAIT_MS);
+    }
   });
 });

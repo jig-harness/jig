@@ -29,12 +29,15 @@ import { announce } from "./copy.tsx";
 import { credentialFor, tokenForRepo, useKeptTokens } from "./forge-token.ts";
 import { postComment, sendRefusal } from "./github.ts";
 import type { NeedView } from "./needs-view.ts";
+import type { LocalSendStatus } from "./relay-inbox-model.ts";
 import { type SendTarget, transportFault } from "./send-target.ts";
 import { watchAnswer } from "./send-watch.ts";
 import { keepSent, postedInboxBindings, useSentHere } from "./sent.ts";
 import {
   finishSend,
   heldBack,
+  isDecisionUncertain,
+  type SendState,
   sendKeyOf,
   settleSend,
   startSend,
@@ -55,11 +58,40 @@ export function pageTransportFault(): string | null {
 
 type Phase =
   | { kind: "idle" }
-  | { kind: "sending" }
-  | { kind: "failed"; reason: string };
+  | { kind: "sending"; keys: ReadonlySet<string> }
+  | {
+      kind: "failed";
+      reason: string;
+      failedKey: string | null;
+      failedKind: "failed" | "refused" | "indeterminate";
+    };
 
 function sendKey(need: NeedView): string {
   return sendKeyOf(need.repo, need.target);
+}
+
+/** Per-decision local send status, keeping untouched and already-posted rows isolated from failures on another decision. */
+export function decisionSendStatus(input: {
+  phase: Phase;
+  sending: SendState | null;
+  uncertainReason: string | null;
+  login: string | null;
+  decisionKey: string;
+}): LocalSendStatus | null {
+  const { phase, sending, uncertainReason, login, decisionKey } = input;
+  if (phase.kind === "sending") {
+    return phase.keys.has(decisionKey) ? { kind: "sending", login } : null;
+  }
+  if (sending === "sending") {
+    return { kind: "sending", login };
+  }
+  if (isDecisionUncertain(sending, login, decisionKey)) {
+    return { kind: "indeterminate", detail: uncertainReason, login };
+  }
+  if (phase.kind === "failed" && phase.failedKey === decisionKey) {
+    return { kind: phase.failedKind, detail: phase.reason, login };
+  }
+  return null;
 }
 
 /** A card's Send: how to start it, and what it is doing; `null` when the card has none. */
@@ -76,6 +108,8 @@ export interface Sending {
   uncertain: boolean;
   /** Why an earlier send may have posted, while it is unchecked. */
   uncertainReason: string | null;
+  /** Per-decision send status so multi-decision cards never smear failures or in-flight state onto untouched decisions. */
+  statusFor: (decisionKey: string) => LocalSendStatus | null;
   send: () => void;
   /** The person checked the pull request: lets the held-back answer send again. */
   checked: () => void;
@@ -119,6 +153,8 @@ export async function postAll(
   uncertain: boolean;
   /** The decision whose comment may have posted; `null` when none. */
   uncertainKey: string | null;
+  /** The exact decision refused by GitHub (non-uncertain HTTP refusal), when any. */
+  refusedKey?: string;
 }> {
   for (const comment of comments) {
     if (!held())
@@ -140,6 +176,7 @@ export async function postAll(
         refused: `${sendRefusal(posted, to)}${note}`,
         uncertain,
         uncertainKey: uncertain ? comment.key : null,
+        ...(uncertain ? {} : { refusedKey: comment.key }),
       };
     }
     urls.push(posted.value);
@@ -172,7 +209,8 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
     const urls: string[] = [];
     const credential = credentialOf(token);
     const earlierUncertain = startSend(key);
-    setPhase({ kind: "sending" });
+    const sendingKeys = new Set(commit.answers.map((a) => a.key));
+    setPhase({ kind: "sending", keys: sendingKeys });
     announce(`Sending the answers for ${need.target} as ${token.login}`);
     // What was posted: the whole answer, or only the comments that went, so a
     // reload never reads a partial send as the card's whole answer.
@@ -183,7 +221,11 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
             .slice(0, done)
             .map((c) => c.body)
             .join("\n\n");
-    const settle = (refused: string | null, uncertainKey: string | null) => {
+    const settle = (
+      refused: string | null,
+      uncertainKey: string | null,
+      refusedKey: string | null = null,
+    ) => {
       if (urls.length > 0) {
         const { questionIds, optionVersions, decisions } = postedInboxBindings(
           need.rows,
@@ -215,7 +257,17 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
         announce(`Sent the answers for ${need.target} as ${token.login}`);
         return;
       }
-      setPhase({ kind: "failed", reason: refused });
+      setPhase({
+        kind: "failed",
+        reason: refused,
+        failedKey: uncertainKey ?? refusedKey,
+        failedKind:
+          uncertainKey !== null
+            ? "indeterminate"
+            : refusedKey !== null
+              ? "refused"
+              : "failed",
+      });
       announce(`Not sent: ${refused}`);
     };
     void postAll(
@@ -225,7 +277,8 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
       urls,
       () => credentialFor(to.repo) === credential,
     ).then(
-      ({ refused, uncertainKey }) => settle(refused, uncertainKey),
+      ({ refused, uncertainKey, refusedKey }) =>
+        settle(refused, uncertainKey, refusedKey ?? null),
       () =>
         settle(
           "The page lost the connection to GitHub mid-send. Open the linked target and check before sending again.",
@@ -241,10 +294,18 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
     sending !== null && sending !== "sending" ? sending.uncertain : null;
   const currentPhase: Phase =
     sending === "sending"
-      ? { kind: "sending" }
+      ? phase.kind === "sending"
+        ? phase
+        : { kind: "sending", keys: new Set<string>() }
       : phase.kind === "failed" || uncertainReason === null
         ? phase
-        : { kind: "failed", reason: uncertainReason };
+        : {
+            kind: "failed",
+            reason: uncertainReason,
+            failedKey: null,
+            failedKind: "indeterminate",
+          };
+  const activeLogin = chosen?.login ?? null;
   return {
     to,
     login: chosen?.login ?? "",
@@ -253,6 +314,14 @@ export function useSend(need: NeedView, picking: Picking): Sending | null {
     ready: picking.commit.picked > 0,
     uncertain: uncertainReason !== null,
     uncertainReason,
+    statusFor: (decisionKey) =>
+      decisionSendStatus({
+        phase,
+        sending,
+        uncertainReason,
+        login: activeLogin,
+        decisionKey,
+      }),
     send,
     checked: () => finishSend(key, null),
   };

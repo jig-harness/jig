@@ -486,6 +486,41 @@ function buildCycleDisplay(
   );
 }
 
+function windowMetrics(
+  health: DashboardHealthSummary | undefined,
+  rangeDays: HealthRangeDays,
+) {
+  const fullSeries = health?.series ?? [];
+  const windowDays = health?.windowDays ?? rangeDays;
+  const effectiveRangeDays: HealthRangeDays =
+    health !== undefined && rangeDays > windowDays && windowDays <= 7
+      ? 7
+      : rangeDays;
+  const series = fullSeries.slice(-effectiveRangeDays);
+  const isFullWindow =
+    health !== undefined &&
+    series.length === fullSeries.length &&
+    effectiveRangeDays >= windowDays;
+  const full = isFullWindow && health !== undefined;
+  return {
+    windowDays,
+    effectiveRangeDays,
+    series,
+    isFullWindow,
+    mergesTotal: full
+      ? health.merges.total
+      : series.reduce((sum, b) => sum + b.merges, 0),
+    stalledTotal: full
+      ? health.stalled
+      : series.reduce((sum, b) => sum + b.stalled, 0),
+    occupancyHoursTotal: full
+      ? health.occupancyHours
+      : Math.round(series.reduce((sum, b) => sum + b.occupancyHours, 0) * 100) /
+        100,
+    maxDailyMerges: series.reduce((max, b) => Math.max(max, b.merges), 0),
+  };
+}
+
 /** Projects the host-scoped snapshot into the Relay Health view model. */
 export function relayHealthView(input: {
   line: LineSnapshot | null;
@@ -503,28 +538,7 @@ export function relayHealthView(input: {
     health?.fleetResourcesVisible !== false &&
     sourceLine?.health?.fleetResourcesVisible !== false;
 
-  const fullSeries = health?.series ?? [];
-  const series = fullSeries.slice(-rangeDays);
-  const windowDays = health?.windowDays ?? rangeDays;
-  const isFullWindow =
-    health !== undefined &&
-    series.length === fullSeries.length &&
-    rangeDays >= windowDays;
-
-  const mergesTotal =
-    isFullWindow && health !== undefined
-      ? health.merges.total
-      : series.reduce((sum, b) => sum + b.merges, 0);
-  const stalledTotal =
-    isFullWindow && health !== undefined
-      ? health.stalled
-      : series.reduce((sum, b) => sum + b.stalled, 0);
-  const occupancyHoursTotal =
-    isFullWindow && health !== undefined
-      ? health.occupancyHours
-      : Math.round(series.reduce((sum, b) => sum + b.occupancyHours, 0) * 10) /
-        10;
-
+  const metrics = windowMetrics(health, rangeDays);
   const hosts = hostRowsOf(
     line,
     health,
@@ -540,26 +554,26 @@ export function relayHealthView(input: {
     sourceLine,
     fleetResourcesVisible,
   );
-  const cycleDisplay = buildCycleDisplay(health, series, isFullWindow);
-  const maxDailyMerges = series.reduce(
-    (max, bucket) => Math.max(max, bucket.merges),
-    0,
+  const cycleDisplay = buildCycleDisplay(
+    health,
+    metrics.series,
+    metrics.isFullWindow,
   );
 
   return {
     hasHealthSummary: health !== undefined,
     fleetResourcesVisible,
-    rangeDays,
-    windowDays,
+    rangeDays: metrics.effectiveRangeDays,
+    windowDays: metrics.windowDays,
     generatedAt: health?.generatedAt ?? null,
     coverage,
     capacity,
     hosts,
-    mergesTotal,
+    mergesTotal: metrics.mergesTotal,
     cycleDisplay,
-    stalledTotal,
-    occupancyHoursTotal,
-    series,
-    maxDailyMerges,
+    stalledTotal: metrics.stalledTotal,
+    occupancyHoursTotal: metrics.occupancyHoursTotal,
+    series: metrics.series,
+    maxDailyMerges: metrics.maxDailyMerges,
   };
 }

@@ -46,7 +46,12 @@ import type { Picking } from "./use-picking.ts";
 /** What one send did for one target. */
 export type TargetOutcome =
   | { kind: "sent"; urls: string[] }
-  | { kind: "refused"; reason: string; uncertain: boolean }
+  | {
+      kind: "refused";
+      reason: string;
+      uncertain: boolean;
+      failedKey?: string | null;
+    }
   | { kind: "not attempted"; reason: string };
 
 /**
@@ -202,16 +207,19 @@ export async function sendToTarget(
   const urls: string[] = [];
   let refused: string | null;
   let uncertainKey: string | null;
+  let failedKey: string | null = null;
   try {
     const posted = await postAll(token.token, s.to, s.comments, urls, held);
     refused = posted.refused;
     uncertainKey = posted.uncertainKey;
+    failedKey = posted.uncertainKey ?? posted.refusedKey ?? null;
   } catch {
     // The page lost GitHub mid-send: the comment it was posting may have posted.
     refused =
       "The page lost the connection to GitHub mid-send. Open the linked target and check before sending again.";
     uncertainKey =
       s.comments[urls.length]?.key ?? s.comments.at(-1)?.key ?? null;
+    failedKey = uncertainKey;
   }
   settleSend(
     record,
@@ -224,7 +232,12 @@ export async function sendToTarget(
   );
   if (urls.length > 0) recordTargetSent(s, urls, token.login);
   if (refused === null) return { kind: "sent", urls: [...urls] };
-  return { kind: "refused", reason: refused, uncertain: uncertainKey !== null };
+  return {
+    kind: "refused",
+    reason: refused,
+    uncertain: uncertainKey !== null,
+    ...(failedKey === null ? {} : { failedKey }),
+  };
 }
 
 /** What the person is told once a send has gone through every target. */

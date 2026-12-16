@@ -16,7 +16,6 @@ import type { NeedView } from "./needs-view.ts";
 import { OptionText } from "./option-text.tsx";
 import type { DecisionRow, RowAnswer, RowOption } from "./picking.ts";
 import { DecisionBindings, GuardBindings } from "./relay-inbox.tsx";
-import type { LocalSendStatus } from "./relay-inbox-model.ts";
 import { SendButton, SendSaid, type Sending } from "./send.tsx";
 import type { Field, Picking } from "./use-picking.ts";
 
@@ -301,30 +300,6 @@ function RowWords({ row, index, picking }: Omit<RowProps, "need">) {
   );
 }
 
-function sendStatusOf(
-  sending: Sending | null | undefined,
-): LocalSendStatus | null {
-  if (sending == null) return null;
-  if (sending.phase.kind === "sending") {
-    return { kind: "sending", login: sending.login || null };
-  }
-  if (sending.uncertain) {
-    return {
-      kind: "indeterminate",
-      detail: sending.uncertainReason,
-      login: sending.login || null,
-    };
-  }
-  if (sending.phase.kind === "failed") {
-    return {
-      kind: "failed",
-      detail: sending.phase.reason,
-      login: sending.login || null,
-    };
-  }
-  return null;
-}
-
 function DecisionRowView({ need, row, index, picking, sending }: RowProps) {
   const answer = picking.answers[index];
   if (answer === undefined) return null;
@@ -352,7 +327,7 @@ function DecisionRowView({ need, row, index, picking, sending }: RowProps) {
       <DecisionBindings
         row={row}
         need={need}
-        sendStatus={sendStatusOf(sending)}
+        sendStatus={sending?.statusFor(row.key) ?? null}
         activeLogin={sending?.available ? sending.login : null}
       />
       <div className="decExpanded decFields">
@@ -425,6 +400,7 @@ function GuardPanel({
       )}
       <GuardBindings
         need={need}
+        answeredKeys={new Set(commit.answers.map((a) => a.key))}
         loginFor={() => (send !== null ? send.login : null)}
       />
       <ul className="sm">
