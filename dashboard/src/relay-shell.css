@@ -13,7 +13,7 @@
   --ink: light-dark(#102537, #f4f9ff);
   --muted: light-dark(#496173, #a9bdce);
   --line: light-dark(#c8d7e0, #273d50);
-  --line-strong: light-dark(#7b93a5, #395266);
+  --line-strong: light-dark(#677f91, #67879f);
   --accent: light-dark(#006855, #81ffe0);
   --accent-hover: light-dark(#005243, #b3ffea);
   --on-accent: light-dark(#ffffff, #08241d);
@@ -43,7 +43,7 @@ html[data-theme="light"] .dd {
   --ink: #102537;
   --muted: #496173;
   --line: #c8d7e0;
-  --line-strong: #7b93a5;
+  --line-strong: #677f91;
   --accent: #006855;
   --accent-hover: #005243;
   --on-accent: #ffffff;
@@ -71,7 +71,7 @@ html[data-theme="dark"] .dd {
   --ink: #f4f9ff;
   --muted: #a9bdce;
   --line: #273d50;
-  --line-strong: #395266;
+  --line-strong: #67879f;
   --accent: #81ffe0;
   --accent-hover: #b3ffea;
   --on-accent: #08241d;
@@ -258,7 +258,7 @@ html[data-theme="dark"] .dd {
   padding: 6px 30px 6px 32px;
   background: var(--card);
   color: var(--ink);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   font: 500 13px/1.3 var(--sans);
   cursor: pointer;
@@ -281,7 +281,7 @@ html[data-theme="dark"] .dd {
   min-width: 44px;
   min-height: 44px;
   color: var(--muted);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--card);
   cursor: pointer;

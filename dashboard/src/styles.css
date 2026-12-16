@@ -68,7 +68,7 @@ a.tgt { display: inline-flex; align-items: center; min-height: 44px; }
 .dd .viewTab[aria-current="page"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
 .badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid var(--hl-line); border-radius: 10px; background: var(--hl); color: var(--ink); font: 600 12px/1 var(--mono); }
 .badge.quiet { border-color: var(--line); background: transparent; color: var(--muted); font-weight: 400; }
-.themeBtn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 44px; justify-content: center; padding: 0 8px; background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-tag); font: 400 14px/1 var(--sans); cursor: pointer; }
+.themeBtn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 44px; justify-content: center; padding: 0 8px; background: transparent; color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r-tag); font: 400 14px/1 var(--sans); cursor: pointer; }
 .themeBtn:hover { border-color: var(--line-strong); }
 .themeWord { display: none; }
 
@@ -187,7 +187,7 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 .quote.md th, .quote.md td { padding: 2px 6px; border: 1px solid var(--line); text-align: left; }
 
 /* Copy icons write only to the reader's clipboard. */
-.copy { flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 56px; padding: 2px 8px; background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-tag); font: 400 14px/1.2 var(--sans); cursor: pointer; white-space: nowrap; }
+.copy { flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 56px; padding: 2px 8px; background: transparent; color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r-tag); font: 400 14px/1.2 var(--sans); cursor: pointer; white-space: nowrap; }
 .copy:hover { border-color: var(--line-strong); }
 .copyRow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 6px; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -202,7 +202,7 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 .dec.cur { border-left-color: var(--focus); }
 .decHead { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
 .opts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
-.opt { display: flex; align-items: baseline; gap: 6px; width: 100%; min-height: 44px; padding: 6px 8px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); font: 400 var(--small)/1.4 var(--sans); text-align: left; cursor: pointer; }
+.opt { display: flex; align-items: baseline; gap: 6px; width: 100%; min-height: 44px; padding: 6px 8px; background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r); font: 400 var(--small)/1.4 var(--sans); text-align: left; cursor: pointer; }
 .opt:hover { border-color: var(--line-strong); }
 .opt.on { border-color: var(--accent); background: var(--accent-soft); }
 .opt .optNum { display: none; }
@@ -572,7 +572,7 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 .flashText { flex: 1 1 16em; font-weight: 600; }
 .dd .flashGo { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; }
 .flashGo kbd { display: none; }
-.flashOff { min-height: 44px; padding: 0 10px; background: transparent; color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r-tag); font: 400 14px/1 var(--sans); cursor: pointer; }
+.flashOff { min-height: 44px; padding: 0 10px; background: transparent; color: var(--ink); border: 1px solid var(--accent); border-radius: var(--r-tag); font: 400 14px/1 var(--sans); cursor: pointer; }
 .viewFilter { display: flex; align-items: center; gap: 10px; }
 .viewFilterField { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
 .viewFilterField svg { flex: none; }
@@ -685,7 +685,7 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 
 /* The answer-state filter in the Needs you head. */
 .answerFilter { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap); }
-.answerFilter select { min-height: var(--tap); font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: var(--r-tag); }
+.answerFilter select { min-height: var(--tap); font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--r-tag); }
 
 /* Multi-host stamp and hub health beside enrolled hosts. */
 .hostStamp { display: inline-flex; align-items: center; gap: 4px; border: 1px dashed var(--line-strong); }
