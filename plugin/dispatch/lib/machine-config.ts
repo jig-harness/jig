@@ -287,6 +287,8 @@ export interface MachineConfig {
   dashboardActs: DashboardActs | null;
   /** Optional hub feed source (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
   dashboardHub?: DashboardHub | null;
+  /** Viewer grants for the local dashboard (`dashboard.grants`), enforced before serialization; absent leaves the owner view. */
+  dashboardViewerGrants?: import("./dashboard-viewer-scope.ts").ViewerScope[];
   /** Where the records another host reads are shared (`records.shared`). */
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */

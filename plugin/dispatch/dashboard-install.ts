@@ -300,6 +300,7 @@ function settingsMatch(
         machine.value.dashboardSocket,
         actSettings(machine.value),
         machine.value.dashboardHub ?? null,
+        machine.value.dashboardViewerGrants ?? null,
       )
   );
 }
@@ -388,6 +389,7 @@ export async function scheduledDashboard(script: string): Promise<number> {
     socket: machine.value.dashboardSocket,
     acts: actSettings(machine.value),
     hub: machine.value.dashboardHub ?? null,
+    viewerGrants: machine.value.dashboardViewerGrants ?? null,
     entry: ownEntry,
     current: async () => {
       const currentConfig = attempt(

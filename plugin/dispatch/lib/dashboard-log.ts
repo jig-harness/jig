@@ -10,6 +10,12 @@
  * observations, not something that ended or a cause a person reads.
  */
 import type { RowsAnswer, WindowName } from "./dashboard-contract.ts";
+import {
+  publicLogRow,
+  viewerAllowsRepo,
+  type ViewerScope,
+  viewerSeesFleetResources,
+} from "./dashboard-viewer-scope.ts";
 import { midnightIn } from "./host-time.ts";
 import { OUTCOME_CLASSES, rowsOf } from "./log.ts";
 import { NOTICES_READ } from "./notices-read.ts";
@@ -145,25 +151,81 @@ const CHOICES = [
   "report_by",
 ] as const;
 
+/** SQL predicate restricting log rows to `scope`'s granted repositories, plus bound values. */
+function scopeClause(scope: ViewerScope | undefined): {
+  sql: string;
+  args: string[];
+  empty: boolean;
+} {
+  if (scope === undefined) return { sql: "", args: [], empty: false };
+  const fleet = viewerSeesFleetResources(scope);
+  if (scope.repositories === "all") {
+    return fleet
+      ? { sql: "", args: [], empty: false }
+      : { sql: " AND lower(repo) <> 'host'", args: [], empty: false };
+  }
+  const allowed = [
+    ...new Set(
+      scope.repositories
+        .map((r) => r.trim().toLowerCase())
+        .filter((r) => r !== "" && (fleet || r !== "host")),
+    ),
+  ];
+  if (allowed.length === 0) return { sql: "", args: [], empty: true };
+  const placeholders = allowed.map(() => "?").join(", ");
+  return {
+    sql: ` AND lower(repo) IN (${placeholders})`,
+    args: allowed,
+    empty: false,
+  };
+}
+
 /** The values each field takes in the window, for the page's choices. */
 function windowValues(
   db: NonNullable<ReturnType<typeof existingStateDb>>,
   f: LogFilter,
+  scopeSql: string,
+  scopeArgs: readonly string[],
+  includeAccounts: boolean,
 ): Record<(typeof CHOICES)[number], string[]> {
   const values = (field: (typeof CHOICES)[number]): string[] =>
-    (
-      db
-        .query(
-          `SELECT DISTINCT ${field} AS value FROM log
-           WHERE at_ms >= ? AND at_ms <= ? AND ${field} IS NOT NULL`,
+    field === "account" && !includeAccounts
+      ? []
+      : (
+          db
+            .query(
+              `SELECT DISTINCT ${field} AS value FROM log
+               WHERE at_ms >= ? AND at_ms <= ? AND ${field} IS NOT NULL${scopeSql}`,
+            )
+            .all(f.fromMs, f.toMs, ...scopeArgs) as Array<{ value: string }>
         )
-        .all(f.fromMs, f.toMs) as Array<{ value: string }>
-    )
-      .map((r) => r.value)
-      .sort((a, b) => a.localeCompare(b));
+          .map((r) => r.value)
+          .sort((a, b) => a.localeCompare(b));
   const out = {} as Record<(typeof CHOICES)[number], string[]>;
   for (const field of CHOICES) out[field] = values(field);
   return out;
+}
+
+function emptyRowsAnswer(
+  window: Pick<RowsAnswer, "window" | "from" | "to">,
+): RowsAnswer {
+  return {
+    ...window,
+    counts: {},
+    total: 0,
+    rows: [],
+    truncated: false,
+    options: {
+      repo: [],
+      stage: [],
+      account: [],
+      class: [...OUTCOME_CLASSES],
+      cause: [],
+      by: [],
+    },
+    recurring: [],
+    logHasRows: false,
+  };
 }
 
 /** The answer to one query over the log: the page's `GET /rows`. */
@@ -172,6 +234,7 @@ export function queryLog(
   nowMs: number,
   root: string,
   timeZone: string,
+  scope?: ViewerScope,
 ): RowsAnswer {
   const filter = parseFilter(params, nowMs, timeZone);
   const window = {
@@ -179,46 +242,63 @@ export function queryLog(
     from: isoFromMs(filter.fromMs),
     to: isoFromMs(filter.toMs),
   };
+  const scoped = scopeClause(scope);
+  if (scoped.empty) return emptyRowsAnswer(window);
+  if (
+    scope !== undefined &&
+    filter.repo !== undefined &&
+    !viewerAllowsRepo(scope, filter.repo)
+  )
+    return emptyRowsAnswer(window);
   const db = existingStateDb(root);
-  if (db === null)
-    return {
-      ...window,
-      counts: {},
-      total: 0,
-      rows: [],
-      truncated: false,
-      options: {
-        repo: [],
-        stage: [],
-        account: [],
-        class: [...OUTCOME_CLASSES],
-        cause: [],
-        by: [],
-      },
-      recurring: [],
-      logHasRows: false,
-    };
+  if (db === null) return emptyRowsAnswer(window);
+  const fleet = scope === undefined ? true : viewerSeesFleetResources(scope);
+  const activeFilter: LogFilter =
+    fleet || filter.account === undefined
+      ? filter
+      : (() => {
+          const { account: _account, ...rest } = filter;
+          return rest;
+        })();
   return db.transaction(() => {
-    const args = filterArgs(filter);
+    const args = [...filterArgs(activeFilter), ...scoped.args];
+    const keptAny = `${KEPT_ANY_CLASS}${scoped.sql}`;
+    const keptAll = `${KEPT}${scoped.sql}`;
     const counted = db
       .query(
-        `SELECT bucket, COUNT(*) AS n FROM log WHERE ${KEPT_ANY_CLASS} GROUP BY bucket`,
+        `SELECT bucket, COUNT(*) AS n FROM log WHERE ${keptAny} GROUP BY bucket`,
       )
       .all(...args) as Array<{ bucket: string; n: number }>;
     const total = (
-      db.query(`SELECT COUNT(*) AS n FROM log WHERE ${KEPT}`).get(...args) as {
+      db
+        .query(`SELECT COUNT(*) AS n FROM log WHERE ${keptAll}`)
+        .get(...args) as {
         n: number;
       }
     ).n;
-    const rows = rowsOf(
+    const rawRows = rowsOf(
       db
         .query(
-          `SELECT row FROM log WHERE ${KEPT}
+          `SELECT row FROM log WHERE ${keptAll}
            ORDER BY at_ms DESC, seq DESC LIMIT ${MAX_ROWS}`,
         )
         .all(...args) as Array<{ row: string }>,
     );
-    const values = windowValues(db, filter);
+    const rows = fleet ? rawRows : rawRows.map(publicLogRow);
+    const values = windowValues(
+      db,
+      activeFilter,
+      scoped.sql,
+      scoped.args,
+      fleet,
+    );
+    const recurring = recurringClasses(db, nowMs, timeZone).filter((entry) =>
+      scope === undefined ? true : viewerAllowsRepo(scope, entry.repo),
+    );
+    const hasRows =
+      db
+        .query(`SELECT 1 FROM log WHERE 1 = 1${scoped.sql} LIMIT 1`)
+        .get(...scoped.args) !== null;
     return {
       ...window,
       counts: Object.fromEntries(counted.map((c) => [c.bucket, c.n])),
@@ -233,8 +313,8 @@ export function queryLog(
         cause: values.cause,
         by: values.report_by,
       },
-      recurring: recurringClasses(db, nowMs, timeZone),
-      logHasRows: db.query("SELECT 1 FROM log LIMIT 1").get() !== null,
+      recurring,
+      logHasRows: hasRows,
     };
   })();
 }

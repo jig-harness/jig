@@ -106,25 +106,34 @@ export function filterHealthForGrant(
   visibleHosts: ReadonlySet<string>,
   grant: ViewerGrant,
 ): HealthReport {
+  const fleetOwner = grant.repositories === "all";
   const feeds = health.feeds.filter((feed) => {
     if (feed.feed.startsWith("host:")) {
       const hostId = feed.feed.slice("host:".length);
       return visibleHosts.has(hostId);
     }
-    return true;
+    return fleetOwner;
   });
   const thresholds = health.thresholds.filter((row) => {
     if (row.signal.startsWith(SPEND_PREFIX)) {
       const repo = row.signal.slice(SPEND_PREFIX.length);
       return grantAllows(grant, repo);
     }
-    return true;
+    return fleetOwner;
   });
+  const jobs = fleetOwner ? health.jobs : [];
+  const sinks = fleetOwner ? health.sinks : [];
+  const changes = fleetOwner
+    ? health.changes
+    : { held: {}, wakeups: 0, cursorsExpired: 0 };
   return {
     ...health,
-    class: overallHealthClass(health.jobs, thresholds, health.sinks),
+    class: overallHealthClass(jobs, thresholds, sinks),
+    jobs,
     feeds,
     thresholds,
+    sinks,
+    changes,
   };
 }
 
