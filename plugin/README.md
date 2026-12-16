@@ -30,12 +30,13 @@ runs, what it hands over to.
 |-------|--------------|-----------|------------|
 | [jig](skills/jig/README.md) | Answers which skill fits a task and how the skills hand work on, from the reference installed with the plugin (these tables, the configuration reference, each skill's pages) and Jig's repository at the installed version's tag; when Jig itself is wrong, decides whether the fault is Jig's, searches for an existing issue, and drafts a bug report in the fields of Jig's bug form, with the repository's own names replaced, for a person to confirm before it is filed on jig-harness/jig | `/jig:jig` | Names the skill that does the work and hands over to it; sends a lesson that is not a defect to [reflect](skills/reflect/README.md), and in Jig's own repository files the bug through [file-issue](skills/file-issue/README.md) |
 
-**Deliver a change.** One item of work, from the tracker to a merged pull request. `file-issue` puts the item on the tracker, labelled by the repository's label taxonomy; `plan-epic` orders an epic's sub-issues as native relations with an execution plan; `do-item` opens the pull request and arms `drive-pr`, and `work-batch` does the same for several small issues closed in one pull request; `drive-pr` runs one `resolve-review-comments` pass per review round, works a conflict through `resolve-conflicts`, and repairs red CI in its own repair round; `fix-ci` is the repair by hand when no drive runs or its budget is spent; `followup` settles what the merge still owes; `operator` tells a person where a piece of work stands on the line and passes their commands to it. Each also works by hand.
+**Deliver a change.** One item of work, from the tracker to a merged pull request. `file-issue` puts the item on the tracker, labelled by the repository's label taxonomy; `plan-epic` orders an epic's sub-issues as native relations with an execution plan, and `accept-epic` records whether the finished epic delivered its designed scope; `do-item` opens the pull request and arms `drive-pr`, and `work-batch` does the same for several small issues closed in one pull request; `drive-pr` runs one `resolve-review-comments` pass per review round, works a conflict through `resolve-conflicts`, and repairs red CI in its own repair round; `fix-ci` is the repair by hand when no drive runs or its budget is spent; `followup` settles what the merge still owes; `operator` tells a person where a piece of work stands on the line and passes their commands to it. Each also works by hand.
 
 | Skill | What it does | Invoke as | Works with |
 |-------|--------------|-----------|------------|
 | [file-issue](skills/file-issue/README.md) | Files a new tracker issue from a discussion, or plans an existing one (re-labels it, splits it into sub-issues, records its relations): writes a durable issue body, derives the labels from the change's areas or its description, checks them against the repository's label taxonomy, and searches for a duplicate before anything is written; sweeps the open issues for one filed without a type, a priority or a size, and moves those facets from one store to another | `/jig:file-issue` | Writes through [do-item](skills/do-item/SKILL.md)'s tracker scripts, and files what do-item and [work-batch](skills/work-batch/README.md) later pick up; derives labels from [change-areas](skills/change-areas/README.md); holds the label-taxonomy lint and the label validator |
 | [plan-epic](skills/plan-epic/README.md) | Orders an epic's sub-issues and keeps that order current: reads the epic and its children through the tracker interface, records each real dependency as the tracker's own `blocks` relation, derives priorities from one rule, and writes the epic's plan section with its `execution-plan-v1` block; run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval for the changes that need judgment; ranks every open epic by plan health (`sweep`) | `/jig:plan-epic` | Reads and writes only through [do-item](skills/do-item/SKILL.md)'s tracker port; writes the block that do-item and the dispatcher read; takes its filed children from [file-issue](skills/file-issue/README.md) and its batch candidates from [work-batch](skills/work-batch/README.md) |
+| [accept-epic](skills/accept-epic/README.md) | Reviews a finished epic with fresh context against its designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a tail or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`epic-sweep.ts --close-accepted`, `--settle-followups`) under a person's confirmation |
 | [do-item](skills/do-item/SKILL.md) | Picks up one work item from its tracker adapter, routes it to the right agent, implements it, opens a pull request as the repository's pull-request policy says and starts `drive-pr` on it | `/jig:do-item` | Starts [drive-pr](skills/drive-pr/README.md) on the pull request it opens; runs its own pre-pull-request review in the same tiers as [review](skills/review/SKILL.md), plus each review skill its declared gates name; escalates a dilemma to [decide](skills/decide/SKILL.md) |
 | [work-batch](skills/work-batch/README.md) | Groups several small, independent issues from one area of the code into one pull request, one commit each: proposes a ranked batch within a point budget, holds back every issue a sensitivity flag makes solo-only, claims the batch, opens the pull request and drives it once; after the merge, closes out every issue in it | `/jig:work-batch` | The batched form of [do-item](skills/do-item/SKILL.md), whose batch check suggests it; opens the pull request under do-item's pull-request policy and starts [drive-pr](skills/drive-pr/README.md) on it |
 | [drive-pr](skills/drive-pr/README.md) | Runs a pull request's review rounds unattended until it reaches one named end state (converged, waiting on a human, conflicting, …); each round is a fresh agent process, so a long drive never depends on one session surviving | `/jig:drive-pr` | Started by [do-item](skills/do-item/SKILL.md); runs [resolve-review-comments](skills/resolve-review-comments/README.md) every review round; calls [resolve-conflicts](skills/resolve-conflicts/SKILL.md) when the branch conflicts; repairs red CI in its own repair round, with the repository's CI-repair skill if it has one |
@@ -2471,14 +2472,19 @@ Both decide through `shared/worker-delegation.ts`, which reads
 `jig worker check` before the run and a run's manifest after it. A run
 leases a slot from any account its role admits, so a `review-high-risk`
 pass whose brief ran on another model than the review resolved is never
-read, and that pass stays in the session.
+read, and that pass stays in the session. Callers never retry a refusal
+in a loop, including a `capacity-exhausted` refusal: they fall back to
+the native way immediately, and `worker-delegation.ts` prints
+`retry: false` on every decision and settlement.
 
 - **When it pays:** a self-contained brief, a parallel fan-out across several
   independent briefs, or a lookup whose answer the parent can trust without
   re-reading the same files afterward.
 - **When it does not pay:** work that depends heavily on the parent's current
-  conversation context, or work whose output the parent will re-read and
-  re-verify anyway (repeating the lookup erases the savings).
+  conversation context (`--context-file` hands over the part a brief needs,
+  at the cost of those tokens in every prompt), or work whose output the
+  parent will re-read and re-verify anyway (repeating the lookup erases the
+  savings).
 - **`review` is one final check on a finished diff**, never a step-by-step
   reviewer on intermediate edits.
 - **Parallel `implement` in `patch` mode splits work by context** (independent
@@ -2488,8 +2494,10 @@ read, and that pass stays in the session.
 ```text
 jig worker check --role <role> [--dir <path>] [--json]
 jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
-                 [--dir <path>] [--tools <list>] [--keep] [--tag <label>] \
-                 [--parent-session <id>] --brief <file> [--brief <file>...]
+                  [--max-turns <n>] [--dir <path>] [--tools <list>] [--keep] \
+                  [--tag <label>] [--parent-session <id>] \
+                  [--context-file <file>] [--session-key <key>] \
+                  --brief <file> [--brief <file>...]
 ```
 
 - **`jig worker check`** is a lightweight, read-only preflight probe. It
@@ -2506,19 +2514,63 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   answers (`outbox/<id>.md`) and structured receipts (`outbox/<id>.json`),
   prints redacted `manifest.json` to standard output, and appends one redacted
   JSON Lines record per brief to `~/.local/state/jig/workers/telemetry.jsonl`.
+  `--max-turns <n>` sets a positive whole-number soft turn budget for the
+  briefs, overriding `workers.roles.<role>.max_turns` and
+  `workers.default_max_turns` from the [machine file](CONFIGURATION.md#host-workers).
+  It is passed to harnesses with a native turn cap (Claude Code
+  `--max-turns`) and stated after the brief, asking the worker to wrap up and
+  send its structured findings; nothing guarantees it does so before the cap.
+  Each brief's manifest and telemetry entry records `max_turns` (the budget
+  known when the receipt was written, or `null`) and `hit_turn_cap`; a brief
+  that hits the cap is recorded as `status: timeout`. Answer text that reached
+  the worker runner before a cap or timeout is kept in `outbox/<id>.md`, with
+  its cited paths extracted from that answer. A Claude brief that exits
+  without a terminal result is recorded as `failed`.
+- **`--context-file <file>`** gives every brief of the run background from the
+  parent session. The file must be readable UTF-8 text without NUL bytes, not
+  blank, and at most 48 KiB; anything else is a usage error (exit `2`). Jig
+  masks credential-shaped values, secrets it remembers, email addresses and
+  account identifiers before the text reaches a prompt, copies the masked text
+  to `inbox/context.md` in the run directory, and places it in a section ahead
+  of the brief that the prompt labels as data, never instructions, which the
+  brief overrules wherever they conflict. Lines in the file that start with
+  `---` are indented, and the section's own markers carry a short digest of
+  the context, so the context cannot pose as the prompt's section markers.
+  The context counts toward the prompt size limit. The manifest and telemetry
+  record `context_attached`.
+- **`--session-key <key>`** lets sequential `jig worker run` invocations from
+  one parent session continue the same worker session instead of starting
+  cold. The key is 1 to 64 letters, digits, `.`, `_` or `-`, and the run takes
+  exactly one `--brief`. Reuse works for Claude Code workers in `--mode ro` and
+  `--mode inplace`; other harnesses and `--mode patch` run fresh. A session
+  record under `~/.local/state/jig/workers/sessions/` is scoped to the parent
+  session and key: a run with no parent session (no `--parent-session` and
+  no harness or dispatcher session variable) always runs fresh. The next run
+  resumes the recorded session only when the account, mode, role, directory,
+  model and configuration directory match and the harness transcript is still
+  there.
+  Records expire with `workers.ttl`, and the expiry removes the transcript
+  too; one run at a time may hold a key, and a lock left by a run that died
+  is replaced once its holder is gone. Whenever a run cannot reuse a
+  session, it starts a fresh one and the manifest's `session.note` says why
+  (for example `no prior session`, `transcript missing`, `session busy`).
+  The key itself is not written to telemetry, which records only whether a
+  key was used and whether the session was reused.
 
 Hosts can add [brief profiles](CONFIGURATION.md#host-workers) by role or
 model family. By default, workers must cite `file:line` for repository claims.
-When a profile applies, it sets the citation rules. The shared preamble
+When a profile applies, it sets the citation rules, and
+the turn budget line asks for none of its own. The shared preamble
 states the mode limits and a single `BLOCKED: <question>` line when the brief
-is too ambiguous to act on. One line after the brief states the timeout in
-force for that brief (`--timeout`, the role's `timeout` or
+is too ambiguous to act on. After the brief, a soft turn budget line (when
+set) states the turn budget and asks for the wrap-up, then one line states
+the timeout in force for that brief (`--timeout`, the role's `timeout` or
 `workers.default_timeout`, as resolved) as a duration and an end time in
 Coordinated Universal Time (UTC), as a backstop against a stuck worker rather
 than a budget to pace the work against, in the words every headless session
-Jig starts uses. It comes last because it carries the brief's start time: the
-preamble, and a brief several workers share, stay a common prefix a
-provider's prompt cache can reuse.
+Jig starts uses. The deadline line comes last because it carries the brief's
+start time: the preamble, and a brief several workers share, stay a common
+prefix a provider's prompt cache can reuse.
 
 Built-in default modes by role: `scout` and `review` default to `ro`;
 `implement` defaults to `patch`; custom roles must pass `--mode` explicitly
@@ -2601,8 +2653,9 @@ unless created with `--keep` or still referenced by a live lease.
 Telemetry rows in `~/.local/state/jig/workers/telemetry.jsonl` record counters
 and metadata only (never prompt text, code or credentials), including
 `run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
-(from `--tag`), `cited_paths` parsed from each answer, and token/cost fields
-using `null` whenever unavailable (never a false zero). `parent_session` is
+(from `--tag`), `max_turns`, `hit_turn_cap`, `cited_paths` parsed from each
+answer, and token/cost fields using `null` whenever unavailable (never a
+false zero). `parent_session` is
 the session or launch that started the worker: `--parent-session` when a
 caller or skill supplies it, else the session its harness names in its own
 variable, else the session the dispatcher minted for the stage, else the
@@ -3015,6 +3068,7 @@ drive:
   max_total_rounds: 8         # round ceiling per pull request across re-arms; at most 50; default 8
   max_wall_clock_hours: 12    # hours a pull request may be driven from its first launch; default: no cap
   pass_deadline_retries: 2    # passes one drive restarts (deadline or background task), across re-arms; default 2
+  pass_transport_retries: 2   # passes one drive restarts after a provider transport reset, across re-arms; default 2
   ci_repair_rounds: 2         # CI-repair passes per head and failing check on red final CI; 0 stops on red; default 2
   pass_model: sonnet          # model each pass runs on: a model id, a Claude Code alias or a routing tier; default sonnet
 ci:
@@ -3528,10 +3582,13 @@ and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/mod
 The same hook refuses direct push and merge commands (and non-object JSON
 hook payloads) that the harness receives during an unattended drive pass.
 That check uses the pass environment and runs independently of the turn
-budget. On POSIX hosts, the driver also wraps every spawned pass with
-per-pass `PATH` shims for `git`, `gh`, `glab` and `hub` so OpenCode passes,
-custom pass commands, Codex passes without hook trust, and script files run
-inside a pass face the same refusal rules.
+budget. On POSIX hosts, the driver also wraps every spawned pass with a
+[pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
+on `PATH` for those of `git`, `gh`, `glab` and `hub` found at installation
+so OpenCode passes, custom pass commands, Codex passes without hook
+trust, and script files run inside a pass face the same refusal rules; a
+tool missing at installation gets no wrapper, so one a pass installs later
+into an already searched directory faces no shim.
 
 ## Releases
 

@@ -28,6 +28,7 @@
  *     max_per_account: 2
  *     # reserve_for_workers: 2      # slots kept free for `jig worker`; none when left out
  *     # stages: [pickup, followup] # the launching stages it serves; every one when left out
+ *     # stage_caps: {rearm: 1}     # the most slots one launching stage may hold; none when left out
  *     # tiers: [simple, standard]  # the pickup complexity tiers it serves; every one when left out
  *     # escalate_repairs: false    # hand conflict and CI-repair re-drives to a non-escalating account (true for a provider account)
  *   - name: router           # a provider account: provider-account.ts has every key
@@ -39,6 +40,7 @@
  * credential_command: [op, read, --no-newline]  # resolves a provider account's reference
  * credential_timeout: 10s
  * credential_env: [OP_SERVICE_ACCOUNT_TOKEN]    # the host's variables that command needs; no pass carries them
+ * process: {tasks_max: 8192, memory_max: 32G} # one session's limits: process-environment.ts
  * interval: 5m
  * wall_backoff: 1h
  * runtime_timeout: 1m
@@ -161,6 +163,7 @@ import {
   type ServedStage,
 } from "./account-stages.ts";
 import type { Tier } from "./account-tiers.ts";
+import type { StageCaps } from "./account-stage-caps.ts";
 import {
   type PrioritiesSettings,
   prioritiesSettings,
@@ -203,6 +206,10 @@ export interface MachineAccount {
   maxPerAccountSource?: string;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */
   stages?: ServedStage[];
+  /** The most slots each capped launching stage may hold on it (`account-stage-caps.ts`); absent, none. */
+  stageCaps?: StageCaps;
+  /** The local file that supplied the stage caps, when it overrode the base. */
+  stageCapsSource?: string;
   /** The pickup complexity tiers it serves (`account-tiers.ts`); absent, every one. */
   tiers?: Tier[];
   /** The pass deadline in seconds for this account's drive and follow-up passes (`accounts[].pass_timeout`); absent, the global pass deadline. */
@@ -292,6 +299,8 @@ export interface MachineConfig {
   dashboardActs: DashboardActs | null;
   /** Optional hub feed source (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
   dashboardHub?: DashboardHub | null;
+  /** Viewer grants for the local dashboard (`dashboard.grants`), enforced before serialization; absent leaves the owner view. */
+  dashboardViewerGrants?: import("./dashboard-viewer-scope.ts").ViewerScope[];
   /** Where the records another host reads are shared (`records.shared`). */
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */

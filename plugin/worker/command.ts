@@ -48,6 +48,11 @@ const runSubcommand = command(
         description: message`Per-brief hard timeout (for example 180s, 4m).`,
       }),
     ),
+    maxTurns: optional(
+      option("--max-turns", string({ metavar: "N" }), {
+        description: message`Soft turn budget per brief (positive whole number); the worker is asked to wrap up and report findings within it.`,
+      }),
+    ),
     dir: optional(
       option("--dir", string({ metavar: "PATH" }), {
         description: message`Target repository directory (defaults to current working directory).`,
@@ -72,6 +77,16 @@ const runSubcommand = command(
     parentSession: optional(
       option("--parent-session", string({ metavar: "ID" }), {
         description: message`Explicit parent session id recorded in worker telemetry, taking precedence over environment values.`,
+      }),
+    ),
+    contextFile: optional(
+      option("--context-file", string({ metavar: "FILE" }), {
+        description: message`Background context from the parent session, fenced in every prompt as data and never as instructions.`,
+      }),
+    ),
+    sessionKey: optional(
+      option("--session-key", string({ metavar: "KEY" }), {
+        description: message`Continue the same worker session across sequential runs of one parent session (one --brief; Claude Code in --mode ro or inplace).`,
       }),
     ),
     briefs: multiple(

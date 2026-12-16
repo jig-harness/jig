@@ -79,6 +79,22 @@ Knowledge moves up three layers, each promoting into the next:
    change adds; a scheduled check on the default branch, the only step holding
    the tracker credential, fails a deferral whose items have all closed.
 
+## Explain how a mechanism works where people change it
+
+When several parts must cooperate to keep a promise, a reader can follow
+each part and still miss the promise. Put a short explanation at the entry
+point. Name who owns the state, what must stay true across transitions and
+how to recover after an interruption. Link to the decision that explains
+any surprising constraint. Keep one account of the mechanism and link to it
+from the other parts.
+
+For example, a worker can stop after writing a result but before acknowledging
+the job. Explain how the next worker recognizes that result and why it must
+check before repeating the work. Ask a reader who missed the design discussion
+to trace that restart. Where they need the author to fill a gap, improve the
+explanation or simplify the code. Review the explanation when the behaviour
+changes.
+
 ## Maturity levels
 
 - **Lite** — a written governance model: a schema doc naming the frontmatter

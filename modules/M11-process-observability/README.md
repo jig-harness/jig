@@ -124,6 +124,25 @@ inspect; tracker reconciliation is the explicit write boundary. The
 
 The model as a copyable narrative is [`templates/TELEMETRY.md`](templates/TELEMETRY.md).
 
+## Measure the work behind a review finding
+
+Follow a claim from its first appearance through investigation and resolution.
+Count it once across rounds, including a later correction or rejection.
+Keep the independent verdict on its validity separate from what the author
+did. An author may defer a real defect or accept an unnecessary edit.
+
+For a comparable set of changes, report the cost of running the reviewer,
+agent work spent checking and repairing findings, and observed human effort
+separately. Include investigations of false alarms. For each measure, divide
+the total only by distinct confirmed defects in the same changes with that
+measure completely observed. Compare reviewers only on changes measured for
+both. If the sets cannot be matched, a measure is incomplete, or no defect was
+confirmed, report only the observed totals. Show unresolved claims, missing
+measurements and the share of changes covered alongside each result. Leave
+unobserved effort unknown.
+Elapsed time between comments measures delay. It cannot tell you how long
+someone spent investigating.
+
 ## Merge conflicts: share and coverage
 
 Parallel work's conflict rate measures pull requests, rather than how many
@@ -158,6 +177,55 @@ incomplete populations.
 The [`drive-pr` scoreboard](../../plugin/skills/drive-pr/README.md) is the
 runnable form; [M12](../M12-parallel-agent-ergonomics/README.md) owns the
 practice of acting on recurring conflict paths.
+
+## Counting waits without dropping open work
+
+A measure of waiting (for a review, a person's answer, a merge) errs in the
+direction that flatters. Count only the waits that ended inside a window,
+and the longest waits drop out, because they are still open; so does every
+wait that began before the window. A window with a stuck queue then reads
+as a quick one. Count waits so that open work stays in:
+
+- **Keep both edges.** A wait already open when the window starts counts
+  from the window's start, and one still open when it ends counts to its
+  end, marked open. Report the oldest outstanding wait beside the median of
+  the ended ones, and arrivals and clearances a day over the window and its
+  most recent part, so a growing queue shows as growing.
+- **Unknown is not empty.** A record speaks only for the stretches it was
+  written in. A gap in its writer's heartbeat, a stretch written before the
+  writer recorded waits at all, and a stretch in which its reads were
+  failing are each unknown. Report coverage, the share of the window
+  observed, first, and never read an unobserved stretch as a queue with
+  nothing in it.
+- **Bound what was not seen.** A wait first seen at the end of an
+  unobserved stretch began somewhere inside it, and one seen in the first
+  record of all may have begun any time before. Count each as a
+  [censored wait](../../GLOSSARY.md#censored-wait) with the bound the record
+  gives, never as starting when it was first seen.
+- **Keep two series where the record is incomplete.** One counts the waits
+  the record shows; the other adds each wait it allows but does not show:
+  work that ended with no sign of having waited, or a wait whose end no
+  record shows. Where the record is observed, the true queue lies between
+  them, and only a conclusion both support stands, as the
+  [merge-conflict share](#merge-conflicts-share-and-coverage) is bounded by
+  counting its unknown pull requests both ways.
+- **Time an end by the record that shows it.** When only a later event
+  implies a wait's end (a merge known from the follow-up that came after
+  it), the end lies before that event; say so beside the figure.
+- **Keep who must act apart.** Waits a person clears (an answer, an
+  approval, a merge by hand) are the review queue. Waits that clear by
+  themselves (a delegated merge, a check, a serialized hold) are reported
+  beside it, not in it, so the automation's progress does not hide a
+  person's backlog.
+
+The [dispatch board](../../design/dispatch-board.md#what-waiting-cost)
+designs [ready episodes](../../GLOSSARY.md) so that a ready pull request's
+wait is recorded rather than inferred. An experimental, read-only study
+([tools/review-capacity/](../../tools/review-capacity/README.md)) counts the
+waits in a [dispatcher](../../GLOSSARY.md)'s
+[outcome log](../../GLOSSARY.md) this way, and
+[M12](../M12-parallel-agent-ergonomics/README.md#limiting-starts-at-the-slowest-stage-a-worked-example)
+uses the count to decide whether to limit new starts.
 
 ## Heartbeat: a stopped schedule is stale, never green
 
@@ -296,6 +364,115 @@ The [tracker mappings](mappings.md#scheduled-failure-issues) describe how a
 repository can implement this practice today. Jig's reusable [reconciler](../../GLOSSARY.md) is
 [future work](../../design/scheduled-failure-reconciliation.md).
 
+## Rework across runs: a worked example
+
+A drive stops itself when it reaches a limit: so many rounds, so many
+retries. Each limit looks at one run. A line can stay inside every limit and
+still redo the same work. The same changes conflict again and again, one
+change undoes another, a person steps in more often than last month. No run
+failed, so no run reports it. The cost shows only when many runs are read
+together, and it is easy to misread: more conflicts may mean worse work, or
+only more of the work that always conflicts.
+
+The practice compares windows of delivery evidence, and warns a person only
+when the change persists:
+
+1. **Declare the limits first.** Before counting, write down what makes a
+   change count (for example more than three review rounds, one or more
+   unplanned interventions, a first answer later than a day), the window
+   length and where windows start, the baseline, the minimum sample and every
+   threshold below. A
+   threshold edited after a result is no longer a measurement.
+2. **Count shares of changes, with denominators.** Each measure is the share
+   of changes that crossed a limit, such as conflict while the change was
+   being worked. Print the count over its denominator, never a bare
+   percentage. Unplanned human acts count; an ordinary approval or merge does
+   not.
+3. **Keep unfinished and unknown work in.** A change not yet finished is
+   *open*; a change whose field was never collected is *unknown*. Report the
+   share with two bounds: open and unknown work counted as not over, then as
+   over. Report coverage, the share of changes whose measure is known, beside
+   it. A field that is **missing** was not collected; `null`, an empty list or
+   0 was collected and did not happen. The two are never the same. Medians
+   hide what is missing, so print a count where you can: interventions in
+   total, and for first answers the number still waiting and the oldest wait.
+4. **Compare like with like.** A window may hold more of a kind of work that
+   always conflicts more (a different [workload
+   mix](../../GLOSSARY.md#workload-mix)). Weight each workload's share by the
+   baseline's mix and compare that. Print the change as measured beside the
+   like-for-like change: the difference is mix, and only the like-for-like
+   change may warn.
+5. **Warn only on a persistent change.** A window is *worse* when even its
+   low bound sits a set margin above the baseline's high bound, and *clear*
+   when its high bound is within a smaller margin. Two worse windows in a row
+   warn; two clear ones in a row recover. One bad window is a spike and warns
+   nobody.
+6. **A missing signal is not recovery.** A window with too few changes
+   (*sparse*), too little coverage or a gap in what the collector watched
+   (*unavailable*), or mostly work of a kind the baseline has too little of
+   (*incomparable*) neither warns nor recovers: a warning stands until clear
+   windows are seen, and the report says that the signal is missing. Say, with
+   each warning, what evidence would clear it.
+7. **One finding per origin, with one owner.** Tell rework from backlog:
+   conflicts, late rounds and interventions mean work is redone after a
+   pickup; a conflict while the change waits for a person's first answer, or a
+   slow first answer, mean work waits for a person, and more pickups would
+   add to it. An area that shows both gets two findings, each with its own
+   origin. Judge each area alone, then, measure by measure, the rest of the
+   line without the areas that warned on it, and report a line-wide problem only if that still
+   warns. Group repeated evidence by its origin: a path that changes keep
+   undoing (for rework, only while it was warning when the measures were
+   worse), then one recorded conflict cause behind at least half of the
+   conflicts, else the area itself. Areas with the same origin are one
+   finding, which goes to the area's owner, or to the decision owner when it
+   spans areas. The origin is a lead to check, not a proven cause. A finding
+   that recovers and warns again keeps its identity, and the report counts its
+   returns.
+8. **Do not count a repair as the problem.** A change that says it repairs a
+   finding the replay had already raised is left out of the measures, so the
+   fix never reads as fresh rework. It is listed on the finding and the same
+   comparison rechecks it, concluding only from windows after its merge that
+   could be judged. A claim that matches no finding is ordinary work.
+9. **[Opposing edits](../../GLOSSARY.md#opposing-edits) are lines, not files.** Two changes touching one file is
+   overlap. Change B undoes change A only when, at the same path and later,
+   it removes the lines A added and puts back the lines A removed, each by at
+   least a declared share. Replacing A's lines with other lines is no undo,
+   and a change counts at most one undo. Keep apart a revert someone states,
+   a person correcting their own change, and an undo between different
+   owners: only the last warns, at a declared number of undos.
+
+The report changes nothing. It may show what a scoped pause of new pickups
+would affect (drives, conflict repair, merges, follow-ups and the linked repair
+would continue), and it shows a person's stop and resume. A person decides; on
+recovery with a stop in force, the report says that a person may resume.
+
+The table replays synthetic lines built to a known shape. They are
+demonstrations; they observe no line. Each has a baseline of two windows of
+ten changes, and in the scenarios about conflicts, 2 of the 20 conflicted
+(10%).
+
+| Scenario | What was built | What the replay reports |
+| --- | --- | --- |
+| Opposing edits | One path is changed, then changed back by another owner, then changed again, over two windows | Two undos between owners: a warning at that path. The path is then untouched, so the signal is missing and the warning stands |
+| Stated revert | Two reverts that say so, by a different owner each time | Two undos, both stated reverts: no finding |
+| Overlap only | Four changes each add different lines to one file | Six pairs overlap, none undoes another: no finding |
+| Spike | 5 of 10 changes conflict in one window, then 1 of 10 | One worse window (+40 points), then clear: no finding |
+| Sparse | All 4 changes in each judged window conflict | 4 changes is under the minimum of 8: every window is sparse, nothing warns |
+| Sustained | 5 of 10 conflict in each of four windows | Worse in all four (+40 points); warns after the second, one finding with one owner |
+| Recovery | Two such windows, then two with 1 of 10, a person's stop in force | Warns, then recovers after the second clear window; the stop remains, so a person may resume |
+| Unavailable | Two such windows, then two whose conflicts were never collected | Coverage 0% in both: unavailable, not clear; the warning stands and the signal is missing |
+| Mix shift | Docs work falls from 14 of 20 changes to 3 of 10; feature work conflicts in 2 of 6, then 3 of 7 | Change +20 points as measured, +3 like for like: no finding |
+| Backlog | First answers take 40 hours and 5 of 10 changes conflict while waiting | 10 of 10 slow answers against 0 of 20, and 5 of 10 waiting conflicts: a backlog finding; rework measures stay clear |
+| Repair | A warning, a repair change that names it, a stop and pending work | The repair is left out and listed, its recheck pending (0 of 2 windows since its merge could be judged); a new pickup would wait, the linked repair, drives, conflict repair, merges and follow-ups continue |
+
+An experimental, read-only replay
+([tools/recurring-rework/](../../tools/recurring-rework/README.md)) runs the
+comparison over an evidence file or one of these scenarios. No collector writes
+such a file yet. [M12](../M12-parallel-agent-ergonomics/README.md)'s conflict
+analysis says where conflicts gather;
+[M8](../M8-learning-loop/README.md#a-cause-that-returns) says what happens
+when a cause returns.
+
 ## Maturity levels
 
 - **Lite** — the process events you care about are **named and documented**
@@ -403,6 +580,13 @@ and M11 owns the emission, registry and dashboard side.
 
 ### Left out by design
 
+- **Product outcome checks.** Whether a change improved its intended product
+  signal is a later measurement of a
+  [delivery goal](../../GLOSSARY.md#delivery-goal), recorded in a
+  [Procedures outcome record](../../design/procedures.md#findings-and-follow-up)
+  and read over a comparison window after delivery closes. It is not a
+  process metric or event, so M11 stays focused on delivery metrics
+  ([the outcome check study](../../design/outcome-check-study.md)).
 - **A dashboard product and threshold values.** The specific charts, layout,
   backend wiring, metric thresholds and alert values belong to each
   repository. The module provides the mechanism (typed events, a wired
@@ -436,3 +620,8 @@ A reusable scheduled-failure reconciler on the existing tracker interface is
 [designed](../../design/scheduled-failure-reconciliation.md), but not shipped.
 The doctrine and tracker mappings above are adoptable with a repository's own
 triage; no new runtime configuration or tracker-writing command is provided.
+
+An automatic pause of new pickups on a recurring-rework warning, and a
+maturity criterion for it, wait until a real line has been studied. Until
+then the [replay](../../tools/recurring-rework/README.md) stays advisory
+tooling, and no maturity level asks for it.

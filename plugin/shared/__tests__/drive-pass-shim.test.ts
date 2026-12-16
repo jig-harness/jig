@@ -1,9 +1,14 @@
+import {
+  requireUnshimmedGit,
+  unshimmedGit,
+} from "../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -222,12 +227,20 @@ describe.skipIf(
       "hub pr merge 42",
       "gh api repos/example/project/pulls/42/merge -X PUT",
       "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { pullRequest { merged } } }'",
-      "gh api graphql --input /tmp/query.json",
     ]) {
       const blocked = runSh(cmd);
       expectSpawnExit(blocked, 2, cmd);
       expect(blocked.stderr).toContain("refusing direct forge merge");
     }
+
+    // A GraphQL request document the guard cannot read is refused.
+    const missingRequest = runSh(
+      `gh api graphql --input '${join(root, "missing-query.json")}'`,
+    );
+    expectSpawnExit(missingRequest, 2, "gh api graphql missing input");
+    expect(missingRequest.stderr).toContain(
+      "refusing a GraphQL request the guard could not read",
+    );
 
     // hub forwards unknown subcommands to git, so its push, merge and pull are
     // refused as the git operations they are; git pull, an inline alias
@@ -319,6 +332,99 @@ describe.skipIf(
     expect(existsSync(shimDir)).toBe(false);
   });
 
+  it("replays inspected GraphQL stdin and refuses mutable request files", () => {
+    const root = scratch("pass-shim-graphql-");
+    const { tree } = initRepo(root, "driven");
+    const fakeBin = join(root, "fake-bin");
+    const logFile = join(root, "called.log");
+    const stdinFile = join(root, "stdin.out");
+    mkdirSync(fakeBin, { recursive: true });
+    writeExecutable(
+      join(fakeBin, "gh"),
+      `#!/bin/sh\ncat > '${stdinFile}'\nprintf '%s\\n' "$*" >> '${logFile}'\nprintf 'ok:gh\\n'\n`,
+    );
+    const safeReply = JSON.stringify({
+      query:
+        "mutation($threadId:ID!, $body:String!){ addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId, body:$body}){ comment{ url } } }",
+      variables: {
+        threadId: "PRRT_1",
+        body: "reply\nmentions mergePullRequest and resolveReviewThread",
+      },
+    });
+    const mergeRequest = JSON.stringify({
+      query:
+        "mutation($id:ID!){ mergePullRequest(input:{pullRequestId:$id}){ pullRequest{ merged } } }",
+    });
+    const autoMergeRequest = JSON.stringify({
+      query:
+        "mutation($id:ID!){ enablePullRequestAutoMerge(input:{pullRequestId:$id}){ clientMutationId } }",
+    });
+    const safeRequestFile = join(root, "safe-request.json");
+    writeFileSync(safeRequestFile, safeReply);
+    const mergeQueryFile = join(root, "merge.graphql");
+    writeFileSync(mergeQueryFile, JSON.parse(mergeRequest).query);
+
+    const installed = installPassGuardShims(
+      cleanEnv({
+        PATH: `${fakeBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        [PASS_GUARD_ENV]: "1",
+      }),
+      tree,
+    );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) throw new Error(installed.reason);
+    cleanups.push(installed.cleanup);
+    const passEnv = installed.env as Record<string, string>;
+    const runSh = (script: string) => {
+      const r = spawnSync("sh", ["-c", script], {
+        cwd: tree,
+        env: passEnv,
+        encoding: "utf8",
+      });
+      return { ...r, exitCode: r.status };
+    };
+    const expectRefused = (label: string, script: string, refusal: string) => {
+      rmSync(logFile, { force: true });
+      const result = runSh(script);
+      expectSpawnExit(result, 2, label);
+      expect(result.stderr).toContain(refusal);
+      expect(existsSync(logFile)).toBe(false);
+    };
+
+    const safeViaStdin = runSh(
+      `printf '%s' '${safeReply}' | gh api graphql --input -`,
+    );
+    expectSpawnExit(safeViaStdin, 0, "safe GraphQL request on stdin");
+    expect(safeViaStdin.stdout).toContain("ok:gh");
+    expect(readFileSync(stdinFile, "utf8")).toBe(safeReply);
+
+    const oversized = join(root, "oversized.json");
+    writeFileSync(oversized, safeReply.padEnd(1024 * 1024 + 1));
+    for (const script of [
+      `gh api graphql --input - < '${oversized}'`,
+      `gh api graphql --input '${safeRequestFile}'`,
+      `gh api graphql -F query=@'${mergeQueryFile}'`,
+      "printf invalid | gh api graphql --input -",
+      "printf '{}' | gh api graphql --input=-",
+    ]) {
+      expectRefused(
+        script,
+        script,
+        "refusing a GraphQL request the guard could not read",
+      );
+    }
+    expectRefused(
+      "merge mutation on stdin",
+      `printf '%s' '${mergeRequest}' | gh api graphql --input -`,
+      "refusing direct forge merge",
+    );
+    expectRefused(
+      "auto-merge mutation on stdin",
+      `printf '%s' '${autoMergeRequest}' | gh api graphql --input -`,
+      "refusing direct forge merge",
+    );
+  });
+
   it("keeps the guarded PATH for the hooks an authorized git call launches", () => {
     const root = scratch("pass-shim-hooks-");
     const { tree } = initRepo(root, "driven");
@@ -379,7 +485,7 @@ describe.skipIf(
     const { tree } = initRepo(root, "driven");
     const minimalBin = join(root, "bin");
     mkdirSync(minimalBin, { recursive: true });
-    const realGit = Bun.which("git");
+    const realGit = unshimmedGit();
     expect(realGit).not.toBeNull();
     writeExecutable(
       join(minimalBin, "git"),
@@ -403,10 +509,7 @@ describe.skipIf(
     const root = scratch("pass-shim-remote-probe-");
     const driven = initRepo(root, "driven");
     const scratchRepo = initRepo(root, "scratch");
-    const realGit = spawnSync("sh", ["-c", "command -v git"], {
-      env: cleanEnv(),
-      encoding: "utf8",
-    }).stdout.trim();
+    const realGit = requireUnshimmedGit();
     const binDir = scratch("pass-shim-failing-remote-");
     writeExecutable(
       join(binDir, "git"),
@@ -731,5 +834,89 @@ console.log("ok=" + r.ok + " shimDir=" + (r.ok ? String(r.shimDir) : r.reason));
     expect(r.stdout).toContain(
       "a pass cannot run with the process-boundary guard disarmed",
     );
+  });
+});
+
+// A stand-in `git` ahead of the shim directory, forwarding to the git it
+// resolved, which under a pass is the shim. Each stand-in bounds its own hops,
+// so a shim that resolves the stand-in again fails the test instead of
+// spawning processes until the host is out of memory.
+describe.skipIf(
+  skipsOnWindows(
+    "powershell",
+    "process-boundary PATH shims use POSIX shell wrappers",
+  ),
+)("a program that forwards to the shim", () => {
+  function standIn(maxHops: number): {
+    tree: string;
+    binDir: string;
+    env: Record<string, string>;
+    shimDir: string;
+  } {
+    const root = scratch("pass-shim-forwarder-");
+    const { tree } = initRepo(root, "driven");
+    const installed = installPassGuardShims(
+      cleanEnv({ [PASS_GUARD_ENV]: "1" }),
+      tree,
+    );
+    if (!installed.ok) throw new Error(installed.reason);
+    cleanups.push(installed.cleanup);
+    const shimDir = installed.shimDir ?? "";
+    const binDir = join(root, "bin");
+    mkdirSync(binDir);
+    writeExecutable(
+      join(binDir, "git"),
+      `#!/bin/sh\nhops=\${STAND_IN_HOPS:-0}\n[ "$hops" -ge ${maxHops} ] && exit 99\nSTAND_IN_HOPS=$((hops + 1)) exec '${join(shimDir, "git")}' "$@"\n`,
+    );
+    return {
+      tree,
+      binDir,
+      env: installed.env as Record<string, string>,
+      shimDir,
+    };
+  }
+
+  function version(cwd: string, env: Record<string, string>) {
+    const r = spawnSync("git", ["--version"], {
+      cwd,
+      env,
+      encoding: "utf8",
+    });
+    return { ...r, exitCode: r.status };
+  }
+
+  it("reaches the git that follows the shim directory on PATH", () => {
+    const { tree, binDir, env } = standIn(3);
+    const r = version(tree, {
+      ...env,
+      PATH: `${binDir}${delimiter}${env.PATH}`,
+    });
+    expectSpawnExit(r, 0, "git --version through the stand-in");
+    expect(r.stdout).toStartWith("git version");
+  });
+
+  it("reaches it too when the shim routes the call through its module", () => {
+    const { tree, binDir, env } = standIn(3);
+    const r = version(tree, {
+      ...env,
+      PATH: `${binDir}${delimiter}${env.PATH}`,
+      // An environment-supplied configuration file leaves the fast path.
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    });
+    expectSpawnExit(r, 0, "git --version through the module");
+    expect(r.stdout).toStartWith("git version");
+  });
+
+  it("stops a forwarding cycle the PATH order cannot break", () => {
+    const { tree, binDir, env, shimDir } = standIn(100);
+    const withoutShim = (env.PATH ?? "")
+      .split(delimiter)
+      .filter((dir) => dir !== shimDir);
+    const r = version(tree, {
+      ...env,
+      PATH: [binDir, ...withoutShim].join(delimiter),
+    });
+    expectSpawnExit(r, 126, "forwarding cycle");
+    expect(r.stderr).toContain("forwarding cycle");
   });
 });

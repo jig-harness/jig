@@ -7,6 +7,7 @@
  * drive-pr-pickup-fixtures.ts.
  */
 
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -384,7 +385,7 @@ describe("drive.ts --take-over admits and refuses by the holder", () => {
         extraBinDir,
         env: {
           DRIVE_PR_HELPER_TIMEOUT: "4",
-          FIXTURE_GIT: Bun.which("git") ?? "git",
+          FIXTURE_GIT: requireUnshimmedGit(),
           UNRELATED_TREE: unrelatedTree,
         },
       },

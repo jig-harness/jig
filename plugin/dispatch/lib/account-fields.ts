@@ -3,6 +3,7 @@ import { ok } from "../../shared/outcome.ts";
 import { ACCOUNT_NAME } from "../../shared/address.ts";
 import { accountStages, type ServedStage } from "./account-stages.ts";
 import { accountEscalation } from "./account-escalation.ts";
+import { accountStageCaps, type StageCaps } from "./account-stage-caps.ts";
 import { accountTiers, type Tier } from "./account-tiers.ts";
 import { duration } from "./duration.ts";
 import { type Checked, invalid, text } from "./machine-values.ts";
@@ -51,8 +52,8 @@ function reserveForWorkers(
 
 /**
  * An account's `max_per_account` (default `maxPerAccount`),
- * `reserve_for_workers` (default 0), `stages`, `tiers`, `escalate_repairs`
- * and `pass_timeout`, the account `name` named in reasons.
+ * `reserve_for_workers` (default 0), `stages`, `stage_caps`, `tiers`,
+ * `escalate_repairs` and `pass_timeout`, the account `name` named in reasons.
  */
 export function slotsAndStages(
   value: Record<string, unknown>,
@@ -63,6 +64,7 @@ export function slotsAndStages(
   maxPerAccount: number;
   reserveForWorkers?: number;
   stages?: ServedStage[];
+  stageCaps?: StageCaps;
   tiers?: Tier[];
   escalateRepairs?: boolean;
   passTimeoutSec?: number;
@@ -76,6 +78,12 @@ export function slotsAndStages(
   if (!reserve.ok) return reserve;
   const served = accountStages(value.stages, `${where}.stages (${name})`);
   if (!served.ok) return served;
+  const caps = accountStageCaps(
+    value.stage_caps,
+    `${where}.stage_caps (${name})`,
+    slots,
+  );
+  if (!caps.ok) return caps;
   const tiers = accountTiers(value.tiers, `${where}.tiers (${name})`);
   if (!tiers.ok) return tiers;
   const escalates = accountEscalation(
@@ -91,6 +99,7 @@ export function slotsAndStages(
       ? {}
       : { reserveForWorkers: reserve.value }),
     ...(served.value === undefined ? {} : { stages: served.value }),
+    ...(caps.value === undefined ? {} : { stageCaps: caps.value }),
     ...(tiers.value === undefined ? {} : { tiers: tiers.value }),
     ...(escalates.value === undefined
       ? {}

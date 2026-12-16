@@ -21,7 +21,12 @@ import {
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { readAccess, reportGeneration } from "../dashboard-reader.ts";
+import {
+  readAccess,
+  readerSettings,
+  reportGeneration,
+} from "../dashboard-reader.ts";
+import type { ViewerScope } from "../lib/dashboard-viewer-scope.ts";
 import { ownIdentity } from "../../shared/liveness.ts";
 
 const reader = resolve(import.meta.dir, "../dashboard-reader.ts");
@@ -351,6 +356,83 @@ runTest(
     }
   },
   90_000,
+);
+
+runTest(
+  "the scheduled reader enforces dashboard.grants and records them in its fingerprint",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-reader-grants-"));
+    const home = join(root, "home"),
+      jigHome = join(root, "jig-home");
+    const state = join(home, ".local/state/jig/dispatch/dashboard");
+    const entry = join(root, "entry.ts");
+    for (const directory of [home, jigHome, state, dirname(entry)])
+      mkdirSync(directory, { recursive: true });
+    writeFileSync(join(state, "enabled"), "installation");
+    const reservation = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(),
+    });
+    const port = reservation.port ?? 0;
+    reservation.stop(true);
+    const listen = { host: "127.0.0.1", port };
+    writeFileSync(
+      join(jigHome, "dispatch.yaml"),
+      `dashboard:\n  listen: 127.0.0.1:${port}\n  grants:\n    bob@example.com: [acme/one]\n`,
+    );
+    const grants: readonly ViewerScope[] = [
+      { viewer: "bob@example.com", repositories: ["acme/one"] },
+    ];
+    const module = resolve(import.meta.dir, "../dashboard-install.ts");
+    writeFileSync(
+      entry,
+      `import {scheduledDashboard} from ${JSON.stringify(module)}; process.exitCode=await scheduledDashboard(import.meta.path);`,
+    );
+    const env = {
+      ...process.env,
+      HOME: home,
+      JIG_HOME: jigHome,
+    };
+    const child = Bun.spawn([process.execPath, entry], {
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    try {
+      const access = await until(
+        () => readAccess(state),
+        (value) => value.ok,
+      );
+      expect(access.ok).toBe(true);
+      if (!access.ok) return;
+      expect(access.value.configuration).toBe(
+        readerSettings(listen, true, [], null, null, null, grants),
+      );
+      const url = new URL(access.value.url);
+      const denied = await fetch(new URL(`/state${url.search}`, url));
+      expect(denied.status).toBe(401);
+      await denied.body?.cancel();
+      rmSync(join(jigHome, "dispatch.yaml"));
+      await until(
+        () => child.exitCode,
+        (value) => value !== null,
+      );
+      expectSpawnExit(
+        {
+          exitCode: await child.exited,
+          stdout: await new Response(child.stdout).text(),
+          stderr: await new Response(child.stderr).text(),
+        },
+        0,
+      );
+    } finally {
+      child.kill();
+      await child.exited;
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  45_000,
 );
 
 test("an installation marker that cannot be read is a failure, not an absence", () => {

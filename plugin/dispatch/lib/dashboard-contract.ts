@@ -26,6 +26,49 @@ import type {
 import type { NeedAct } from "../../shared/acts.ts";
 import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
 import type { DispatchCost } from "./capacity-state.ts";
+import type { LocalView } from "./dashboard-local-contract.ts";
+import type {
+  DashboardHealthSummary,
+  HostHealthCapacity,
+  HostHealthResources,
+  InboxDecisionMetadata,
+  LineSummaryCounts,
+  MergeRankingEvidence,
+  WorkEvidence,
+} from "./dashboard-relay-contract.ts";
+
+export type {
+  LocalRun,
+  LocalSessions,
+  LocalView,
+  LocalWake,
+} from "./dashboard-local-contract.ts";
+export type {
+  ActivityInterval,
+  ActivityIntervalKind,
+  AnswerSubmissionState,
+  DashboardHealthSummary,
+  DependencyHoldRef,
+  EvidenceGap,
+  EvidenceGapKind,
+  HealthDailyBucket,
+  HostHealthCapacity,
+  HostHealthResources,
+  HostHealthSummary,
+  InboxActorMetadata,
+  InboxDecisionMetadata,
+  InboxReceiver,
+  InboxReceiptStatus,
+  InboxSubmissionStatus,
+  IssuePriority,
+  LineSummaryCounts,
+  MergeRankingEvidence,
+  RoundEvidence,
+  SharedFileRecheckHint,
+  StationReceiptState,
+  WorkChangeArea,
+  WorkEvidence,
+} from "./dashboard-relay-contract.ts";
 
 /** The work a row is linked to: for a pull request, the items it closes or was opened from; for an item, the open pull requests that do. Absent from a line written before it was kept, and when the tick could not tell (`work-links.ts`). */
 export interface LineLinks {
@@ -90,6 +133,8 @@ export interface LineDecision {
     outcome: "done" | "refused" | "held" | null;
     detail: string | null;
   };
+  /** Durable Inbox question/option-version/receiver/actor/submission/receipt metadata; absent in older version-1 snapshots. */
+  inbox?: InboxDecisionMetadata;
 }
 
 /** A park on a ledger the tick read, kept so the next tick can tell how it left (`park-events.ts`). */
@@ -284,6 +329,8 @@ export interface LineAccount {
   stages?: string[];
   /** The pickup complexity tiers it serves, when the machine file narrows them (`accounts[].tiers`); absent, every one. */
   tiers?: string[];
+  /** Each capped launching stage's slots held against its cap (`accounts[].stage_caps`); absent when none is capped. */
+  stageCaps?: Record<string, { held: number; cap: number }>;
   /** Outside consumers declared as sharing this account (`accounts[].outside_consumers`); absent when unshared. */
   outsideConsumers?: string[];
   /** Declared free-percent reserve per usage window (`accounts[].reserve`); absent when none. */
@@ -374,6 +421,8 @@ export interface LineSession {
   drifting: string | null;
   /** Set when the session has waited past `blocked_after`: the tick's reason, verbatim. */
   waiting: string | null;
+  /** Governed per-round observations, missing-evidence gaps, change areas, and activity intervals; absent in older version-1 snapshots. */
+  workEvidence?: WorkEvidence;
   host?: string;
   hostName?: string;
 }
@@ -410,6 +459,9 @@ export type QueueSource =
   | "assigned"
   | "merged";
 
+/** The stage a queued target waits for: a pickup's, a re-arm's or a follow-up's. */
+export type QueuedStage = "pickup" | "rearm" | "followup";
+
 /**
  * What will happen to a queued target, which is how the page orders them:
  * `starts` when a tick finds a free slot; `held` behind a serialized leader or
@@ -428,6 +480,8 @@ export type QueueGroup =
 export interface LineQueued {
   source: QueueSource;
   group: QueueGroup;
+  /** The stage its record names it waits for; absent when no record names one, as a hold that does not repeat the stage it kept off. */
+  stage?: QueuedStage;
   repo: string;
   target: string;
   pr: number | null;
@@ -507,6 +561,8 @@ export interface LineRepo {
   notes: string[];
   /** What its delegated merge policy, in shadow mode, decided at the newest tick: each candidate's refusal, or the merge it would have sent. A read the shadow failed stays in `failedReads`, marked `shadow`. Absent when the shadow decided nothing. */
   shadowMerges?: Array<{ detail: string; pr?: number }>;
+  /** What its real delegated merge policy refused at the newest tick after reading the evidence. Absent when no such refusal occurred. */
+  mergeRefusals?: Array<{ detail: string; pr?: number }>;
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
   boardUnread?: string | null;
   /** Cards beyond the line's per-repository bound; absent before Ready was read. */
@@ -576,6 +632,10 @@ export interface LineReady {
   unblocks: number[];
   /** When it converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
+  /** Governed Merge ranking evidence (priority, confirmed dependency holds, deduplicated high-risk lines, recheck hints); absent in older version-1 snapshots. */
+  mergeEvidence?: MergeRankingEvidence;
+  /** Governed per-round observations, gaps, change areas, and activity intervals; absent in older version-1 snapshots. */
+  workEvidence?: WorkEvidence;
   host?: string;
   hostName?: string;
 }
@@ -681,6 +741,10 @@ export interface LineHost {
   repositories: string[];
   lastReportAt: string | null;
   health: "green" | "stale";
+  /** Current slot capacity (fresh hosts and owner scope only); absent in older snapshots or for non-owner viewers. */
+  capacity?: HostHealthCapacity;
+  /** Machine load resources (owner scope only); absent in older snapshots or for non-owner viewers. */
+  resources?: HostHealthResources;
 }
 
 /** The hub's health summary, shown beside its enrolled hosts on a hub-sourced dashboard. */
@@ -775,6 +839,10 @@ export interface LineSnapshot {
   hosts?: LineHost[];
   /** The hub's own health report (present when sourced from a hub). */
   hubHealth?: HubHealth;
+  /** Viewer-scoped aggregate counts derived strictly from records visible to the viewer; absent in older snapshots. */
+  summary?: LineSummaryCounts;
+  /** Server-aggregated Health summary (stale-excluded capacity, deduplicated merges, pooled cycle-time median); absent in older snapshots. */
+  health?: DashboardHealthSummary;
 }
 
 /** Who settled a need that left the line: a person, the tick (a rule of the line), the steward (a record the tick applied), or no one (its facts changed). */
@@ -848,69 +916,6 @@ export interface StateAnswer {
   localUnread?: string;
 }
 
-/** A recorded run as the local loop read its processes. */
-export interface LocalRun {
-  /** The launch record's id. */
-  id: string;
-  /** `owner/name`. */
-  repo: string;
-  target: string;
-  action: string;
-  /** `alive`: a process of the run runs; `gone`: its processes are gone and no record shows its end; `pending`: no wrapper claimed it yet; `unknown`: a process of it could not be judged from here. */
-  processes: "alive" | "gone" | "pending" | "unknown";
-  /** Why it is gone or unknown; `null` otherwise. */
-  why: string | null;
-  /** When the process table was read. */
-  readAt: string;
-}
-
-/** One repository's sessions as the session runtime listed them for the local loop. */
-export interface LocalSessions {
-  /** The repository's checkout, as the machine file names it. */
-  repo: string;
-  readAt: string;
-  /** Each agent the runtime lists in the repository's workspaces; `null` when the listing did not read. */
-  agents: Array<{ workspace: string; agent: string; state: string }> | null;
-  /** Why the listing did not read; absent when it did. */
-  unread?: string;
-}
-
-/** A tick the local loop asked for, and how the request went. */
-export interface LocalWake {
-  /** The repository's checkout, as the machine file names it. */
-  repo: string;
-  why: string;
-  /** `woken`, `taken by the waiter already holding the wake`, why it did not record, or `would wake` from a run without `--apply`. */
-  outcome: string;
-}
-
-/** The local loop's record of the host (`local-view.ts`): for showing and waking, never an input to admitting a launch. */
-export interface LocalView {
-  version: 1;
-  /** When the run that wrote it started reading. */
-  readAt: string;
-  /** How often the loop runs, as the machine file sets it. */
-  intervalMs: number;
-  /** Each gauge's fill and the gauge that binds, read by the reader the tick's load factor uses; or why the host was not read. */
-  load:
-    | {
-        readAt: string;
-        factor: number | null;
-        binds: LoadGauge | null;
-        gauges: LineLoadGauge[];
-      }
-    | { readAt: string; unread: string };
-  /** Why the newest tick's line did not read, when it did not: no launch held for load is woken then. */
-  lineUnread?: string;
-  /** Each recorded run that holds its stage or whose end no record shows yet. */
-  runs: LocalRun[];
-  sessions: LocalSessions[];
-  /** The ticks this run asked for. */
-  wakes: LocalWake[];
-  /** Each condition a tick was woken for, with when: a condition wakes once while it holds. */
-  woke: Record<string, string>;
-}
-
 /** The windows the page names. `range` is `from` and `to`. */
 export type WindowName = "today" | "yesterday" | "7d" | "30d" | "range";
 
@@ -959,6 +964,29 @@ export type Answer<T> =
   | { ok: true; value: T }
   | { ok: false; failure: { code: string; reason: string } };
 
+/**
+ * The launches running at once over the report window, for the Capacity view's
+ * sparkline: at most one bucket an hour, so a week carries at most a
+ * `MAX_CONCURRENCY_BUCKETS` series. It belongs to this read alone, never to
+ * the shared snapshot.
+ */
+export interface DashboardConcurrencyHours {
+  /** The length of each bucket, in minutes. */
+  stepMinutes: number;
+  /** Each bucket's start and the launches running at once in it, the earliest first. A series is never empty. */
+  buckets: Array<{ at: string; launches: number }>;
+  /**
+   * Whether every launch that could have run in the window was read. `false`
+   * when a launch record did not read, or one still open started before the
+   * read's look-back: each bucket then holds at least the launches it counts,
+   * so its peak is a floor.
+   */
+  complete: boolean;
+}
+
+/** The longest hourly series a read carries: a week of buckets. */
+export const MAX_CONCURRENCY_BUCKETS = 168;
+
 /** Consumption for the dashboard's own dispatcher and workers over the same recent window. */
 export type DashboardCapacity = Pick<
   CapacitySnapshot,
@@ -966,4 +994,6 @@ export type DashboardCapacity = Pick<
 > & {
   /** Costs read from pass-usage rows for counted dispatch launches. */
   dispatchCost?: DispatchCost;
+  /** The hourly concurrency beside the snapshot; absent from a collector that did not read it. */
+  concurrencyHours?: DashboardConcurrencyHours;
 };

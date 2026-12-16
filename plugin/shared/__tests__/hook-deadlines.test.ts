@@ -291,4 +291,46 @@ describe("hook-running commands carry a deadline", () => {
         offenders.push(`${relative(PLUGIN, file)}: ${call}`);
     expect(offenders).toEqual([]);
   });
+
+  test("do-item bounds a push that may run the full gates by the session's deadline", () => {
+    const doc = (path: string) =>
+      readFileSync(join(PLUGIN, path), "utf8").replace(/\s+/g, " ");
+    for (const path of [
+      "skills/do-item/SKILL.md",
+      "skills/do-item/references/review-and-arm.md",
+      "skills/do-item/references/dispatched-passes.md",
+    ])
+      expect(doc(path)).toContain("pre-push hook may run the full gates");
+    for (const path of [
+      "skills/do-item/SKILL.md",
+      "skills/do-item/references/review-and-arm.md",
+    ]) {
+      const text = doc(path);
+      expect(text).toContain("seconds left before");
+      expect(text).toContain("in place of `3600`");
+      expect(text).toContain("two thirds of the deadline have passed");
+    }
+    // A hook run before a required validation counts as one of its two runs
+    // but never satisfies it; the final push's hook runs after those
+    // validations, never substitutes for one, and reserves one of the two
+    // runs, so a failed first full run leaves no second run and a failed
+    // final hook stops without pushing again unless its repair returns
+    // through validation and the pre-PR review.
+    const bound = doc("skills/do-item/references/dispatched-passes.md");
+    expect(bound).toContain(
+      "a hook run before it counts as one of its two runs, and the full gate command itself still runs for it when the hook has spent one",
+    );
+    expect(bound).toContain(
+      "the final push's pre-push hook runs after those validations, is never a substitute for one, and reserves one of that validation's two runs",
+    );
+    expect(bound).toContain(
+      "a failed first direct run leaves no second run before the final push where that hook will run the full gates",
+    );
+    expect(bound).toContain(
+      "a fix that changes nothing committed, an unrelated failure, or a second final-hook failure stops without pushing again, pushes nothing, records failed",
+    );
+    expect(bound).toContain(
+      "a fix that changes committed content runs the complete validation plan and every applicable `do_item.gates` approval on the repair before its commit, as the skill's commit step requires, then repeats the pre-PR review",
+    );
+  });
 });

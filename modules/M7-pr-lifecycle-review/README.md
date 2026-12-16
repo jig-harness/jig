@@ -222,7 +222,14 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
      evidence of unlanded work or an active operational problem remains owed.
    - **Live verification**: owed only when the change has a runtime surface,
      has reached an environment and is not already covered by CI. Anything
-     else is not owed, and says which condition it fails.
+     else is not owed, and says which condition it fails. It reports what
+     the deployed environment did at the merge; it is not a later outcome
+     measurement. A [delivery goal](../../GLOSSARY.md#delivery-goal) is
+     measured over its comparison window after delivery closes, so the
+     follow-up neither waits for the result nor keeps the pull request
+     open. Handing the goal once to the Procedures outcome record is
+     proposed and not built
+     ([the outcome check study](../../design/outcome-check-study.md)).
    - **Next step**: picked with a bias toward closure. Finish a nearly-done
      epic first; otherwise clear the operations that can be cleared;
      otherwise take a batch of small items
@@ -238,6 +245,85 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    [`PR-LIFECYCLE.md`](templates/PR-LIFECYCLE.md) is the copyable form, and
    [mappings.md](mappings.md#the-post-merge-stage) says how each class is
    checked per forge and tracker.
+
+## Help the next person take responsibility for the change
+
+During self-review, try removing an abstraction or reusing an existing
+mechanism. Check which guarantees would change, including what happens
+after a failure. A useful simplification request shows a smaller alternative
+and explains why it preserves those guarantees. Where the complexity is
+necessary, [explain how the parts work together](../M4-docs-governance/#explain-how-a-mechanism-works-where-people-change-it).
+
+For a change that is hard to navigate, give reviewers a starting point.
+Separate mechanical edits from behaviour changes, point to the riskiest
+transition and say what has been checked and what remains uncertain.
+If a reviewer is independently reconstructing the behaviour, give them
+this guide after they have recorded their account.
+
+Reviewers owe the author enough evidence to evaluate a request. Describe
+the triggering case, the consequence and how to check it. If the decisive
+fact is missing, ask for that fact. A proposed edit can look ready to apply
+even when the diagnosis is uncertain. Check the diagnosis before acting
+on the edit, regardless of who suggested it.
+
+If successive rounds revisit the same disagreement, trace one concrete
+case together. For a change that would be hard to diagnose or reverse,
+consider this walkthrough before the first round. Record the outcome in
+the usual review trail and improve the artifact where the explanation
+depended on private context. All required reviews and approvals still apply.
+
+## Checking a description against the diff: a study
+
+A pull request description is how a reviewer learns what a change intends.
+When it omits a side effect, claims more than the diff does, or calls
+unfinished work done, a reviewer who reads the description first tends to
+review what it says rather than what the diff does. An intent-aware
+reviewer that also sees the issue and its acceptance criteria is better at
+checking completeness, but those same inputs can lead it to repeat an
+inaccurate account.
+
+A [blind reading](../../GLOSSARY.md#blind-reading) of the diff is an
+independent account of its observable behaviour, written from only the
+relevant diff and bounded code context, before the reader sees the
+description. Title, commit messages, issue text, prior reviews, check
+results and future fixes are excluded, and a changed description alone
+cannot change the reader's input. Freeze the account before a separate
+comparison sees the description:
+
+1. **Freeze the sample.** Take delegated-merge candidates whose eligibility
+   is known, and match each diff, description version and review to the
+   same head and time. Report missing evidence; never substitute a later
+   edited description.
+2. **Read the diff blind.** Write the account from the diff and bounded
+   code context alone, and freeze it against the packet's digest.
+3. **Compare the description with the frozen account.** Record each claim
+   as an accurate summary, a harmless wording difference, an omitted side
+   effect, scope creep or a claim of unfinished behaviour. Ground each
+   material discrepancy (the last three) in a path and line in the diff or
+   its bounded code context. Keep known examples apart from ordinary cases.
+4. **Compare the same review with and without the account.** Shuffle the
+   claims without arm labels for an independent grader, and map its
+   confirmed, refuted and unknown verdicts back after grading. Count
+   confirmed additions, misses, false alarms introduced and avoided, and
+   unknowns, with sample size by change size and latency and cost against
+   predeclared limits.
+
+This is **not [checking intent](../../GLOSSARY.md#checking-intent)**:
+whether the change does what the issue and its acceptance criteria asked
+is a different question. An accurate description can still be the wrong
+change. Whether the account earns a place in review is marginal value,
+and M8's [parity report](../M8-learning-loop/README.md#status) measures
+it; a study's counts are the evidence a larger trial would need.
+
+Ordinary semantic review is preserved: the account adds beside it and
+never replaces it, and this is no mandatory review, comment or merge gate.
+Jig builds no blind reader profile and no model runner; the proposed
+Procedures pilot judge sees the baseline, so it cannot serve as the blind
+reader unchanged. An experimental, read-only study
+([tools/blind-reading/](../../tools/blind-reading/README.md)) freezes the
+sample and packets, shuffles the claims and grades them; its
+[design](../../design/blind-reading-study.md) names the result that would
+justify a larger trial ([Future](#future)).
 
 ## Maturity levels
 
@@ -435,3 +521,12 @@ merge request. The concrete GitHub wiring
 is in [mappings.md](mappings.md#delegated-merge-on-github), beside the other
 forge implementations. See also the [configuration](../../plugin/CONFIGURATION.md#delegated-merge)
 and [decision](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
+
+### Future
+
+- **A review lens for description accuracy.** Comparing a description
+  with a blind reading of the diff waits on the study
+  ([the practice](#checking-a-description-against-the-diff-a-study),
+  [its design](../../design/blind-reading-study.md)) and on M8's measurement
+  of marginal value. Until a result supports it, the practice stays
+  advisory, and no maturity level asks for it.

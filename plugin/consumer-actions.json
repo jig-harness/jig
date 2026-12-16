@@ -2,8 +2,8 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.427.1",
-    "date": "2026-12-15"
+    "version": "0.434.0",
+    "date": "2026-12-16"
   },
   "releases": [
     {
@@ -832,6 +832,25 @@
           "description": "The hub assigns a renewable owner lease to one dispatcher per repository. Owner duties pause when the hub cannot confirm permission. Drives and pickups continue. `jig hub release-owner --to HOST-ID` drains the lease and gives one enrolled host a signed proof for offline ownership until its fixed cutoff. An interrupted release can be retried for the same host. Undo revokes the proof and waits for every enrolled host.",
           "instruction": "Upgrade enrolled dispatchers and let earlier ticks and owner-only passes finish before upgrading the hub. Keep one explicit owner until the other candidates verify lease support. [Repository owners](plugin/hub/README.md#repository-owners).",
           "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.434.0",
+      "actions": [
+        {
+          "id": "0.434.0#05f3e08c",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "The parent-status decision (`reconcile_parent_status.ts`) reads an epic's acceptance before it proposes `done`. A clean `ACCEPT`, or a recorded waiver where no review judged the epic, allows the move, still capped by `manual-ops` and `do_item.post_merge_state`. A newest `REJECT` or invalid verdict, and an epic with no verdict and no waiver, return the new `acceptance_required` verdict, which names `/jig:accept-epic` and leaves the epic open; a waiver never overrides a `REJECT` or an invalid verdict. Comments that could not be read keep the epic open too, and the reason says to read them again. An `ACCEPT-WITH-FOLLOWUPS` returns the new `followups_required` verdict, which names `epic-sweep.ts --settle-followups` and a fresh `/jig:accept-epic`. Ordinary parents keep their rules; where the supplied answers do not say whether the parent is an epic (the native transport), the script reads it from the parent's labels and native type, and holds the parent open when epics are told by type and no type was read. The tails' reason now names `/jig:accept-epic` instead of a skill that does not exist.",
+          "instruction": "Close an epic through `epic-sweep.ts --close-accepted`, not `tracker.ts transition <EPIC> done`, and read its comments into the reconciler's input as `/jig:do-item` Step 5a describes.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "reconcile_parent_status"
+            }
+          ]
         }
       ],
       "retracts": []

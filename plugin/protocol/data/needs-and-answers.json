@@ -702,7 +702,7 @@
     },
     {
       "kind": "normalization",
-      "name": "marks",
+      "name": "emphasis",
       "type": null,
       "carried": null,
       "written": null,
@@ -714,7 +714,23 @@
       "options": null,
       "option": null,
       "reversible": null,
-      "meaning": "Removes backticks and the bold marks `**` and `__`, which a pasted or formatted answer may carry."
+      "meaning": "Reads the emphasis mark `*` as `_`, since a tracker's rich text may write either for the other (Jira's turns `_strict_` into `*strict*`)."
+    },
+    {
+      "kind": "normalization",
+      "name": "marks",
+      "type": null,
+      "carried": null,
+      "written": null,
+      "step": 6,
+      "value": null,
+      "unit": null,
+      "act": null,
+      "class": null,
+      "options": null,
+      "option": null,
+      "reversible": null,
+      "meaning": "Removes backticks and the bold marks `**` and `__` (each `**` reads as `__` by now), which a pasted or formatted answer may carry, until none is left: removing one can join two `_` into another."
     },
     {
       "kind": "normalization",
@@ -722,7 +738,7 @@
       "type": null,
       "carried": null,
       "written": null,
-      "step": 6,
+      "step": 7,
       "value": null,
       "unit": null,
       "act": null,
@@ -738,7 +754,7 @@
       "type": null,
       "carried": null,
       "written": null,
-      "step": 7,
+      "step": 8,
       "value": null,
       "unit": null,
       "act": null,

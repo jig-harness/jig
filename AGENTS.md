@@ -118,9 +118,10 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [ADR-0025](docs/adr/ADR-0025-deferred-findings-stay-outside-epic-scope.md)
   (deferred findings stay outside epics),
   [ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)
-  (epic scope), and
+  (epic scope),
   [ADR-0024](docs/adr/ADR-0024-epic-children-are-admitted-in-parallel.md)
-  (parallel epic children).
+  (parallel epic children), and
+  [ADR-0032](docs/adr/ADR-0032-procedure-permissions.md) (procedure permissions).
 - **HITL (human-in-the-loop) decisions**: publishing/visibility, licence,
   deleting seed material, and anything touching the origin-reference boundary —
   flag, don't act.

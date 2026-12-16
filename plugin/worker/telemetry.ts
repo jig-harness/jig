@@ -366,6 +366,8 @@ export function buildTelemetryRecord(input: {
     parallel: input.parallel,
     exit_code: brief.exit_code,
     num_turns: brief.num_turns,
+    max_turns: brief.max_turns,
+    hit_turn_cap: brief.hit_turn_cap,
     tree_clean: brief.tree_clean,
     cited_paths: brief.cited_paths,
     usage: brief.usage,
@@ -374,5 +376,8 @@ export function buildTelemetryRecord(input: {
     cache_read_tokens: brief.tokens.cache_read,
     output_tokens: brief.tokens.output,
     cost_micros: brief.cost_micros,
+    context_attached: brief.context_attached,
+    session_key_used: brief.session !== null,
+    session_reused: brief.session?.reused === true,
   };
 }

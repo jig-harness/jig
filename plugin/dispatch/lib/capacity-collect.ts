@@ -12,13 +12,15 @@
  * sessions are not in files, leaves its account's tokens unread and says
  * so (`telemetryGap`), never zero by mistake. It reads the `jig worker`
  * telemetry file beside the dispatcher's state directory into the report's
- * worker section (`capacity-workers.ts`).
+ * worker section (`capacity-workers.ts`). The hourly concurrency series is
+ * carried beside the snapshot, for the dashboard's sparkline alone.
  */
 import { realpathSync } from "node:fs";
 import type {
   CapacitySnapshot,
   StandingWall,
 } from "../../shared/capacity/snapshot.ts";
+import type { DashboardConcurrencyHours } from "./dashboard-contract.ts";
 import type { QuotaReading } from "../../shared/agent-harness/port.ts";
 import { NAME_SHAPE } from "../../shared/capacity/snapshot.ts";
 import { USAGE_WINDOWS } from "../../shared/outbound/opencode-go-usage.ts";
@@ -28,7 +30,9 @@ import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import {
   buildCapacitySnapshot,
+  CONCURRENCY_HOUR_MINUTES,
   type CapacityWindow,
+  concurrencyHours,
   type ReviewRow,
 } from "./capacity-core.ts";
 import { listSessionFiles, readSessions } from "./capacity-sessions.ts";
@@ -77,6 +81,8 @@ export interface CapacityOptions {
 interface CapacityCollection {
   snapshot: CapacitySnapshot;
   dispatchCost: DispatchCost | undefined;
+  /** The hourly concurrency the dashboard draws; it stays out of the snapshot. */
+  concurrencyHours: DashboardConcurrencyHours;
 }
 
 /**
@@ -239,6 +245,7 @@ function completeReport(
   names: ReadonlyMap<string, string>,
   unread: UnreadLog,
   dispatchCost: DispatchCost | undefined,
+  hours: DashboardConcurrencyHours,
 ): Outcome<CapacityCollection, CapacityCode> {
   const workerFile = workerTelemetryPath(workersDir);
   const workerUnread = (cause: string) =>
@@ -254,7 +261,9 @@ function completeReport(
   const checked = validateSnapshot(
     workers === undefined ? snapshot : { ...snapshot, workers },
   );
-  return checked.ok ? ok({ snapshot: checked.value, dispatchCost }) : checked;
+  return checked.ok
+    ? ok({ snapshot: checked.value, dispatchCost, concurrencyHours: hours })
+    : checked;
 }
 
 function collectReport(
@@ -335,6 +344,20 @@ function collectReport(
     names,
     unread,
     state.value.dispatchCost,
+    // The sparkline's series reads the same launches and window as the
+    // snapshot's samples, and is carried beside the snapshot, never in it.
+    {
+      stepMinutes: CONCURRENCY_HOUR_MINUTES,
+      buckets: concurrencyHours(state.value.launches, window).map((hour) => ({
+        at: isoFromMs(hour.atMs),
+        launches: hour.launches,
+      })),
+      // A launch record that did not read, and one still open that started
+      // before the read's look-back, both leave launches out: the series then
+      // holds at least what it counts, and says so.
+      complete:
+        unread.counts.launchRecords === 0 && !state.value.openBeforeLookback,
+    },
   );
 }
 

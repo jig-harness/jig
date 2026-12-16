@@ -25,10 +25,13 @@ import {
   tryAcquireLease,
 } from "./leases.ts";
 import type { AdmittedRolePlan } from "./policy.ts";
+import { releaseAllSessionLocks } from "./session-reuse.ts";
 import { removePatchWorktree } from "./tree.ts";
 import type { RefusalCode, WorkerBriefResult, WorkerMode } from "./types.ts";
 
 export interface WorkerRunContext {
+  /** The turn budget known so far: the flag, then the admitted role's. */
+  maxTurns: number | null | undefined;
   runId: string;
   runDir: string;
   inboxDir: string;
@@ -45,6 +48,10 @@ export interface WorkerRunContext {
   reworkTag: string | null;
   briefIds: string[];
   briefPaths: string[];
+  /** The redacted `--context-file` text, shared by every brief; null without the flag. */
+  context: string | null;
+  /** The validated `--session-key`; null without the flag. */
+  sessionKey: string | null;
 }
 
 export interface PoolEntry {
@@ -65,7 +72,9 @@ export function makeUnspawnedBriefResult(params: {
   wallMs: number;
   treeClean: boolean | null;
   parentSession: string | null;
+  maxTurns: number | null;
   error: string;
+  sessionKey?: string | null;
 }): WorkerBriefResult {
   return {
     id: params.id,
@@ -90,10 +99,22 @@ export function makeUnspawnedBriefResult(params: {
     tokens: { input: null, cache_write: null, cache_read: null, output: null },
     cost_micros: null,
     num_turns: null,
+    max_turns: params.maxTurns,
+    hit_turn_cap: false,
     cited_paths: [],
     parent_session: params.parentSession,
     error: params.error,
     question: null,
+    context_attached: false,
+    session:
+      params.sessionKey == null
+        ? null
+        : {
+            key: params.sessionKey,
+            reused: false,
+            recorded: false,
+            note: null,
+          },
   };
 }
 
@@ -118,7 +139,9 @@ function buildCapacityRefusalEntry(
       wallMs: Math.max(0, currentMs() - ctx.runStartMs),
       treeClean: ctx.mode === "inplace" ? null : true,
       parentSession: ctx.parentSession,
+      maxTurns: ctx.maxTurns ?? null,
       error: reason,
+      sessionKey: ctx.sessionKey,
     }),
     account: null,
     secrets: [],
@@ -155,6 +178,7 @@ export async function runBriefPool(params: {
   machineConfig: MachineConfig;
   tools: readonly string[] | null;
   effectiveTimeoutMs: number;
+  maxTurns: number | null;
   inboxPaths: readonly string[];
   briefTexts: readonly string[];
   profiles: ReadonlyMap<string, string>;
@@ -169,6 +193,7 @@ export async function runBriefPool(params: {
     machineConfig,
     tools,
     effectiveTimeoutMs,
+    maxTurns,
     inboxPaths,
     briefTexts,
     baseEnv,
@@ -204,6 +229,7 @@ export async function runBriefPool(params: {
       lease.release();
       activeLeases.delete(lease);
     }
+    releaseAllSessionLocks();
   });
 
   const concurrencyLimit = Math.max(
@@ -357,6 +383,9 @@ export async function runBriefPool(params: {
         briefPath,
         inboxPath,
         briefText,
+        context: ctx.context,
+        sessionKey: ctx.sessionKey,
+        stateDir: ctx.stateDir,
         profile: params.profiles.get(account.name),
         runDir: ctx.runDir,
         outboxDir: ctx.outboxDir,
@@ -365,6 +394,7 @@ export async function runBriefPool(params: {
         mode: ctx.mode,
         tools,
         timeoutMs: effectiveTimeoutMs,
+        maxTurns,
         repoRoot,
         targetDir: ctx.targetDir,
         repo,

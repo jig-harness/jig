@@ -171,7 +171,10 @@ ladder is `in_progress` < `in_review` < `ops_pending`; `done` is completed.
 
 | Condition | Parent status |
 |-----------|---------------|
-| Every sub-issue is `done`, or `canceled`/`duplicate` (abandoned, never completing) | `done` — capped at `ops_pending` if the **parent itself** carries `manual-ops`, and at `do_item.post_merge_state` when that is not `done` |
+| Every sub-issue of an epic is `done`, or `canceled`/`duplicate` (abandoned, never completing), and its newest verdict is a clean `ACCEPT` (or no review judged it and a person recorded a waiver) | `done` — capped at `ops_pending` if the **parent itself** carries `manual-ops`, and at `do_item.post_merge_state` when that is not `done` |
+| Every sub-issue of an epic is finished and it has no clean `ACCEPT` and no waiver, or its newest verdict is `REJECT` or invalid (a waiver never overrides either) | Unchanged: run `/jig:accept-epic` |
+| Every sub-issue of an epic is finished and its newest verdict is `ACCEPT-WITH-FOLLOWUPS` | Unchanged: settle the follow-ups, then run a fresh `/jig:accept-epic` |
+| Every sub-issue of any other parent is `done`, or `canceled`/`duplicate` | `done` — with the same caps |
 | Every open sub-issue is a tail, including a person check in `ops_pending` | Eligible for the epic closure sweep |
 | Every sub-issue is merged-and-parked (`done`, `ops_pending`, `in_review`) or abandoned | The least advanced of those (any sub-issue in `in_review` → `in_review`; otherwise `ops_pending`) |
 | Any sub-issue still in progress, with its pull request open (`pr_open`), to do or blocked (`blocked`, or blocked by another issue) | Keep `in_progress`; continue with Step 4b |
@@ -188,10 +191,26 @@ removes its active plan and roadmap entries wherever listed. For an epic whose
 scope appears delivered, use the [on-demand sweep procedure](epic-sweep.md) to
 propose closure, record the person's waiver, and transfer tails before
 closing. It uses current tracker facts and the coordinator's explicit scope
-assessments. Closure requires the newest verdict to accept the scope or a
-recorded person's waiver. The sweep's waiver is a trusted tracker comment that
-links the person's reply and ends with `<!-- jig:epic-waiver -->`. A waiver
-never overrides the newest rejecting verdict.
+assessments. Closure requires the newest verdict to be a clean `ACCEPT`, or a
+recorded person's waiver where no review judged the epic. The sweep's waiver
+is a trusted tracker comment that links the person's reply and ends with
+`<!-- jig:epic-waiver -->`. A waiver never overrides the newest rejecting
+verdict or an invalid one, and the reconciler never applies it to an
+`ACCEPT-WITH-FOLLOWUPS`: settle the follow-ups first. The sweep's `--accept`
+refuses every epic with a verdict, a clean `ACCEPT` among them, which only
+`--close-accepted` checks against the epic as it stands.
+
+An epic closes by one of two sweep modes, each on a person's confirmation
+([Close on an acceptance verdict](epic-sweep.md#close-on-an-acceptance-verdict)):
+a clean `ACCEPT` through the sweep's `--close-accepted`, a recorded waiver
+through its `--accept`. Never move an epic to `done` with the tracker's
+`transition`. An `ACCEPT-WITH-FOLLOWUPS` is settled with the sweep's
+`--settle-followups`, the status-page entries are removed, and a
+fresh `/jig:accept-epic` supplies the clean `ACCEPT` that closes it. A target
+the reconciler caps at `ops_pending` or `in_review` still uses the tracker's
+transition with `--post-merge`. The reconciler does not compare an `ACCEPT`
+with the epic's current children and description; `--close-accepted` does, and
+refuses an outdated one, which needs a fresh `/jig:accept-epic`.
 
 ## Re-fetching children and reconciling parent status
 
@@ -205,7 +224,9 @@ never overrides the newest rejecting verdict.
    issues as `get_issue.ts` prints them (`identifier`, `state` with `name` and
    `type`, `labels`, `nativeType`), `children` maps each child key the
    parent's listing gave to its answer (`null` when its read failed), and
-   `complete` says the listing was read to its end. The reconciler fails
+   `complete` says the listing was read to its end. For an epic, `comments`
+   carries the parent's comments as the port gives them (see below), which the
+   reconciler reads its acceptance verdict and waiver from. The reconciler fails
    closed on every gap: a missing or mismatched parent, an incomplete listing,
    a parent without its labels, and a child whose answer is missing, is for
    another key or has an unreadable state. The pseudocode below shows the
@@ -246,10 +267,15 @@ never overrides the newest rejecting verdict.
        }
        answers = {
          issue: issue.identifier,
+         // No `isEpic`: the reconciler reads it from the labels and native
+         // type. On a tracker with issue types, where `epic_types` is set
+         // and no type was read, it holds the parent open as an epic.
          parent: asAnswer(parent),
          children: Object.fromEntries(children.map((c) => [c.identifier, asAnswer(c)])),
          // Complete only on an explicit final `hasNextPage === false` and no stuck cursor.
          complete: !paginationStuck && page.hasNextPage === false,
+         // No `comments`: the native answers carry no write-verified comment
+         // facts, so an epic reads as unaccepted and stays open.
        }
      } catch (err) {
        // Any rejected call or unreadable response is a failed listing.
@@ -283,6 +309,16 @@ never overrides the newest rejecting verdict.
        children: Object.fromEntries(keys.map((k) => [k, childFetchResults.get(k) ?? null])),
        // get_issue.ts reads a parent's children to their end or fails the read.
        complete: parent?.found === true,
+     }
+     if (parent?.isEpic !== false) {
+       // The parent's write-verified comment facts (verdict and waiver).
+       // `null` when the read failed: the reconciler then keeps the epic
+       // open. Report the command's own error beside its decision.
+       try {
+         answers.comments = JSON.parse(run(`bun "<skill-dir>/scripts/list_comments.ts" "${issue.identifier}" --verified`))
+       } catch (err) {
+         answers.comments = null
+       }
      }
    }
    ```
@@ -332,7 +368,9 @@ never overrides the newest rejecting verdict.
    | `listing_failed` | **Stop**: report that the tracker refresh failed or was incomplete; do not change the parent's status |
    | `keep_in_progress` | Go to Step 4b |
    | `extract_and_close_eligible` | For an epic, report eligibility and use the on-demand sweep procedure. |
-   | `set_status` | For an epic whose proposed state is `done`, hold it at `in_review` until its scope and closing authorization are verified. For any other target, transition the parent through the tracker script's transition operation with `--post-merge`. On the native Linear transport, verify the cap through the post-merge operation first. Include the configured closing sentence when the cap applies. |
+   | `acceptance_required` | Leave the epic open and report `decision.reason`: run `/jig:accept-epic`. A newest `REJECT` or invalid verdict is not overridden by a waiver. |
+   | `followups_required` | Leave the epic open and report `decision.reason`: settle the follow-ups with the sweep's `--settle-followups`, remove the status-page entries, and run a fresh `/jig:accept-epic`. |
+   | `set_status` | For an epic whose proposed state is `done`, do not transition it: close it through the sweep's `--close-accepted` (a recorded waiver through its `--accept`) on a person's confirmation, as the epic closure rule above says. For any other target, including an epic capped at `ops_pending` or `in_review`, transition the parent through the tracker script's transition operation with `--post-merge`. On the native Linear transport, verify the cap through the post-merge operation first. Include the configured closing sentence when the cap applies. |
 
    **Operator checklist.** When the parent carries `manual-ops` and the
    reconciler parks it for operator work, comment with each unchecked entry in

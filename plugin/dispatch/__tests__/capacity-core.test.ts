@@ -12,6 +12,7 @@ import {
   buildCapacitySnapshot,
   type CapacityFacts,
   concurrency,
+  concurrencyHours,
   type LaunchFacts,
   percentile,
   type ReviewRow,
@@ -571,6 +572,59 @@ describe("coupling and concurrency", () => {
       samples: 288,
       stepMinutes: 5,
     });
+  });
+});
+
+describe("hourly concurrency buckets", () => {
+  it("takes the most launches running at once in each hour of the window", () => {
+    const hours = concurrencyHours(
+      [
+        launch({
+          createdMs: WINDOW.sinceMs + 10 * 60_000,
+          endedMs: WINDOW.sinceMs + 70 * 60_000,
+        }),
+        launch({
+          createdMs: WINDOW.sinceMs + 20 * 60_000,
+          endedMs: WINDOW.sinceMs + 90 * 60_000,
+        }),
+        launch({
+          createdMs: WINDOW.sinceMs + 25 * 60_000,
+          endedMs: WINDOW.sinceMs + 40 * 60_000,
+        }),
+      ],
+      WINDOW,
+    );
+    // Two days, one bucket an hour: no bucket more often than an hour.
+    expect(hours).toHaveLength(48);
+    expect(hours.slice(0, 3)).toEqual([
+      { atMs: WINDOW.sinceMs, launches: 3 },
+      { atMs: WINDOW.sinceMs + HOUR, launches: 2 },
+      { atMs: WINDOW.sinceMs + 2 * HOUR, launches: 0 },
+    ]);
+  });
+
+  it("counts a launch that started before the window and one still open from the window's start to its end", () => {
+    const hours = concurrencyHours(
+      [launch({ createdMs: WINDOW.sinceMs - 3 * HOUR, endedMs: null })],
+      WINDOW,
+    );
+    expect(hours).toHaveLength(48);
+    expect(hours.every((hour) => hour.launches === 1)).toBe(true);
+    expect(hours[0]?.atMs).toBe(WINDOW.sinceMs);
+  });
+
+  it("takes a launch ending as its hour starts as running through that hour", () => {
+    const hours = concurrencyHours(
+      [
+        launch({
+          createdMs: WINDOW.sinceMs,
+          endedMs: WINDOW.sinceMs + HOUR,
+        }),
+      ],
+      WINDOW,
+    );
+    expect(hours[0]?.launches).toBe(1);
+    expect(hours[1]?.launches).toBe(0);
   });
 });
 

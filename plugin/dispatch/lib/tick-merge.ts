@@ -61,7 +61,13 @@ function reportMerge(
     pr,
     ok = false,
     failure,
-  }: { pr?: number; ok?: boolean; failure?: OutboundFailure | undefined } = {},
+    mergeRefusal = false,
+  }: {
+    pr?: number;
+    ok?: boolean;
+    failure?: OutboundFailure | undefined;
+    mergeRefusal?: boolean;
+  } = {},
 ): void {
   const read = failure === undefined ? undefined : readFailureOf(failure);
   obs.opened.report.records.push({
@@ -71,7 +77,28 @@ function reportMerge(
     ok,
     ...(pr === undefined ? {} : { pr }),
     ...(read === undefined ? {} : { failure: read }),
+    ...(mergeRefusal ? { mergeRefusal: true as const } : {}),
   });
+}
+
+/** Record a readable policy refusal so the dashboard distinguishes it from a failed read. */
+function reportReadableRefusal(
+  obs: RepoObservation,
+  pr: number,
+  detail: string,
+): void {
+  reportMerge(obs, detail, { pr, ok: true, mergeRefusal: true });
+}
+
+/** Record a policy refusal as a visible verdict only when its underlying evidence read. */
+function reportPolicyRefusal(
+  obs: RepoObservation,
+  pr: number,
+  detail: string,
+  readable: boolean,
+): void {
+  if (readable) reportReadableRefusal(obs, pr, detail);
+  else reportMerge(obs, detail, { pr });
 }
 
 interface DriveCertificate extends MergeCertificate {
@@ -228,7 +255,10 @@ export function reviewDispositionsMatch(
   );
 }
 
-type EvidenceRead<T> = { ok: true; value: T } | { ok: false; reason: string };
+type EvidenceRead<T> =
+  | { ok: true; value: T }
+  /** `read` is true when the evidence read and its content is what holds the merge back. */
+  | { ok: false; reason: string; read?: boolean };
 
 async function readReviewTimeline(
   obs: RepoObservation,
@@ -282,6 +312,7 @@ async function readReviewSummary(
           report === null
             ? "the review summary findings did not read"
             : "the review summary has findings without a disposition; a new convergence round is required",
+        read: report !== null,
       };
     return { ok: true, value: settled };
   } catch (error) {
@@ -461,11 +492,13 @@ async function admit(
     ...(timeline.value === undefined ? {} : { reviewTimeline: timeline.value }),
   });
   if (!admitted.ok) {
-    reportMerge(
+    const detail = `PR #${drive.number} waits for a person. ${admitted.failure.reason}`;
+    // Evidence that did not read is a failed read, not the policy's refusal.
+    reportPolicyRefusal(
       obs,
-      `PR #${drive.number} waits for a person. ${admitted.failure.reason}`,
-      // Evidence that did not read is a failed read, not the policy's refusal.
-      { pr: drive.number, ok: !admitted.failure.code.endsWith("-unreadable") },
+      drive.number,
+      detail,
+      !admitted.failure.code.endsWith("-unreadable"),
     );
     return null;
   }
@@ -485,11 +518,8 @@ async function admit(
   }
   const summary = await readReviewSummary(obs, candidate, bound, io);
   if (!summary.ok) {
-    reportMerge(
-      obs,
-      `PR #${drive.number} waits for a person. ${summary.reason}`,
-      { pr: drive.number },
-    );
+    const detail = `PR #${drive.number} waits for a person. ${summary.reason}`;
+    reportPolicyRefusal(obs, drive.number, detail, summary.read === true);
     return null;
   }
   return {

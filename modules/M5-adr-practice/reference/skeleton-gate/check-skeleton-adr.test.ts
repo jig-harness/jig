@@ -1,3 +1,4 @@
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -413,7 +414,7 @@ describe("could not check", () => {
       "the stand-in git is a /bin/sh script that kills itself with a POSIX signal",
     ),
   )("a git diff killed by a signal is exit 2, not an empty change", () => {
-    const realGit = Bun.which("git");
+    const realGit = unshimmedGit();
     if (!realGit) throw new Error("git is not on PATH");
     const bin = join(scratch, `bin-${counter++}`);
     mkdirSync(bin);

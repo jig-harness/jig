@@ -612,7 +612,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "Records a person's acceptance of an epic closure proposal. An epic may close with this waiver when its newest write-verified acceptance verdict is absent or accepting."
+      "meaning": "Records a person's acceptance of an epic closure proposal. The sweep closes an epic with this waiver only when it has no write-verified acceptance verdict."
     },
     {
       "kind": "active",
@@ -1013,6 +1013,7 @@
                   "minimum": 0,
                   "maximum": 1.7976931348623157e308
                 },
+                "transportRetries": true,
                 "roundsGranted": true,
                 "ceilingRaised": true,
                 "firstDrivenAt": true,
@@ -1434,7 +1435,8 @@
                             "enum": [
                               "pass-deadline",
                               "background-pending",
-                              "stall"
+                              "stall",
+                              "pass-transport"
                             ]
                           },
                           "leftWork": false,
@@ -1757,6 +1759,7 @@
                 },
                 "roundPaths": true,
                 "churnAckRound": true,
+                "roundEvidence": true,
                 "driver": {
                   "type": "object",
                   "properties": {
@@ -1938,6 +1941,7 @@
                   "minimum": 0,
                   "maximum": 1.7976931348623157e308
                 },
+                "transportRetries": true,
                 "roundsGranted": true,
                 "ceilingRaised": true,
                 "firstDrivenAt": true,
@@ -2359,7 +2363,8 @@
                             "enum": [
                               "pass-deadline",
                               "background-pending",
-                              "stall"
+                              "stall",
+                              "pass-transport"
                             ]
                           },
                           "leftWork": false,
@@ -2682,6 +2687,7 @@
                 },
                 "roundPaths": true,
                 "churnAckRound": true,
+                "roundEvidence": true,
                 "driver": {
                   "type": "object",
                   "properties": {
@@ -2807,6 +2813,7 @@
               "minimum": 0,
               "maximum": 1.7976931348623157e308
             },
+            "transportRetries": true,
             "roundsGranted": true,
             "ceilingRaised": true,
             "firstDrivenAt": true,
@@ -3225,7 +3232,12 @@
                         "const": "restart"
                       },
                       "cause": {
-                        "enum": ["pass-deadline", "background-pending", "stall"]
+                        "enum": [
+                          "pass-deadline",
+                          "background-pending",
+                          "stall",
+                          "pass-transport"
+                        ]
                       },
                       "leftWork": false,
                       "tree": false
@@ -3547,6 +3559,7 @@
             },
             "roundPaths": true,
             "churnAckRound": true,
+            "roundEvidence": true,
             "driver": {
               "type": "object",
               "properties": {
@@ -3668,6 +3681,7 @@
               "minimum": 0,
               "maximum": 1.7976931348623157e308
             },
+            "transportRetries": true,
             "roundsGranted": true,
             "ceilingRaised": true,
             "firstDrivenAt": true,
@@ -4086,7 +4100,12 @@
                         "const": "restart"
                       },
                       "cause": {
-                        "enum": ["pass-deadline", "background-pending", "stall"]
+                        "enum": [
+                          "pass-deadline",
+                          "background-pending",
+                          "stall",
+                          "pass-transport"
+                        ]
                       },
                       "leftWork": false,
                       "tree": false
@@ -4408,6 +4427,7 @@
             },
             "roundPaths": true,
             "churnAckRound": true,
+            "roundEvidence": true,
             "driver": {
               "type": "object",
               "properties": {

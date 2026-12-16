@@ -80,6 +80,41 @@ be; concrete per-ecosystem wiring lives in [mappings.md](mappings.md).
    [M9](../M9-tasks-memory/) and [M3](../M3-change-area-catalog/), and the PR
    loop that consumes them is [M7](../M7-pr-lifecycle-review/).
 
+### Where the delivery goal enters
+
+A change that makes a measurable product claim carries a
+[delivery goal](../../GLOSSARY.md#delivery-goal), and shaping records it
+before the intervention. The PRD's `## Success metrics` names the
+intended effect and expected direction; the architecture's scope fixes
+what the later check reads; the goal's owner is named there, before the
+pull request opens, and epic decomposition carries the goal and its owner
+into the sub-issue. A change with no measurable product effect states why
+no outcome check is owed instead.
+
+The goal fixes its intended effect, scope, baseline, expected direction,
+tolerance for regressions, comparison window, owner, due date and
+conditions for reconsidering the decision before the change ships. In the
+proposed handoff, which no Jig stage performs today, the post-merge stage
+hands it once to the Procedures outcome record, and the later check reads
+the comparison window and records its verdict there.
+[The outcome check study](../../design/outcome-check-study.md) has the
+proposal, and [M7](../M7-pr-lifecycle-review/README.md) distinguishes
+live verification from that later measurement.
+
+## Challenge the design while it is cheap to change
+
+Ask what the simplest approach would leave unprotected. For each new
+component, name a case the existing mechanism cannot handle. If two designs
+make the same promises, compare what a future maintainer would have to
+understand, operate and repair.
+
+Consider how someone would detect a mistake and undo its effects. A small
+change that rewrites stored records may deserve a walkthrough before anyone
+writes code. Have the author and reviewer trace a partial rewrite, show how
+to identify the affected records and explain how to recover them. If recovery
+depends on keeping the old values, that constraint belongs in the design.
+Carry any remaining uncertainty into [pull request review](../M7-pr-lifecycle-review/).
+
 ## The lifecycle map
 
 **What goes wrong without it.** The loop from steering to a closed epic is

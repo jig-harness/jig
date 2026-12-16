@@ -5,6 +5,9 @@ import { route, items, visible } from "./model";
 import { holds } from "./mergeData";
 import { pickTheme } from "./theme";
 import Work from "./Work";
+import { questionIssues } from "./Inbox";
+import Merge, { Impact } from "./Merge";
+import { candidates } from "./mergeData";
 test("work across visible hosts follows priority without changing input order", () => {
   const ids = items.map((i) => i.issue);
   expect(
@@ -58,6 +61,38 @@ test("phone route selection, theme fallback and gaps", () => {
   expect(account?.threads[6]).toBeNull();
   expect(account?.comments.reduce((a, b) => a + b)).toBe(67);
 });
+test("work links to a decision only for issues that have inbox questions", () => {
+  const props = {
+    items,
+    scope: "All" as const,
+    order: [] as number[],
+    setScope: () => undefined,
+    setOrder: () => undefined,
+    open: 0,
+    status: () => undefined,
+  };
+  const link = (issue: number) =>
+    renderToStaticMarkup(<Work {...props} selected={issue} />).match(
+      /href="#inbox\/(\d+)">View decision/,
+    )?.[1];
+  const check = () => {
+    for (const { issue } of items)
+      expect(link(issue)).toBe(
+        questionIssues.includes(issue) ? String(issue) : undefined,
+      );
+  };
+  for (const issue of questionIssues)
+    expect(items.some((i) => i.issue === issue)).toBe(true);
+  check();
+  const original = [...questionIssues];
+  const added = items.find((i) => !original.includes(i.issue))?.issue ?? 0;
+  questionIssues.splice(0, questionIssues.length, added);
+  try {
+    check();
+  } finally {
+    questionIssues.splice(0, questionIssues.length, ...original);
+  }
+});
 test("work previews the merge position within the selected host", () => {
   const markup = renderToStaticMarkup(
     <Work
@@ -72,4 +107,34 @@ test("work previews the merge position within the selected host", () => {
     />,
   );
   expect(markup).toContain("Preview merge order · Pick 1");
+});
+test("merge wording describes waits, not released holds", () => {
+  const all = candidates(items);
+  const pick = all.find((c) => c.blocked.length) ?? all[0];
+  const normal = renderToStaticMarkup(
+    <Impact selected={pick} all={all} sim={false} />,
+  );
+  expect(normal).toContain("Pickups waiting");
+  expect(normal).toContain("Waiting for this merge");
+  expect(normal).toContain("These pickups still need to pass other checks.");
+  const sim = renderToStaticMarkup(
+    <Impact selected={pick} all={all} sim={true} />,
+  );
+  expect(sim).toContain("Waits ended");
+  expect(sim).toContain("Dependency cleared");
+  const page = renderToStaticMarkup(
+    <Merge
+      items={items}
+      scope="All"
+      selected={undefined}
+      order={all.map((c) => c.issue)}
+      setScope={() => undefined}
+      setOrder={() => undefined}
+    />,
+  );
+  for (const text of [normal, sim, page]) {
+    expect(text).not.toContain("Holds released");
+    expect(text).not.toContain("Pickup holds to release");
+  }
+  expect(page).toContain("Waits");
 });

@@ -178,3 +178,19 @@ body:has(#dash-lightbox[open]){overflow:hidden}
 @media(max-width:1060px){.dash-chooser{align-items:flex-start;flex-direction:column;gap:14px}.dash-tabs{gap:4px}#dash-copy{max-width:none}}
 @media(max-width:860px){#dashboard .wrap{max-width:585px}#dashboard .section-title{margin-bottom:20px}.dash-device{display:block}.dash-device[data-size=desktop] [data-device=phone],.dash-device[data-size=phone] [data-device=desktop]{display:none}.dash-device [data-device=phone]{max-width:272px;margin-inline:auto}.dash-end{flex-direction:column;align-items:start;gap:0;line-height:1.5}.dash-switch{display:flex;justify-content:center;margin:0 auto 15px;gap:3px}.dash-switch button{font-size:14px;padding-inline:18px}.dash-chooser{padding-block:18px 12px}.dash-tabs{display:grid;grid-template-columns:repeat(4,1fr);width:100%;gap:3px}.dash-tabs button{font-size:14px;padding:7px;gap:3px}.dash-bar{font-size:13px;gap:0;padding:6px 8px}#dash-copy{min-height:4.7em}#dashboard .section-title p{font-size:16px}}
 @media(max-width:475px){.dash-tabs button{flex-direction:column;padding:8px 0 6px;font-size:13px}.dash-screen[data-device=desktop] img{border-radius:7px}.dash-switch button{font-size:13px;padding:0 14px;min-height:40px}}
+
+.configure{display:grid;grid-template-columns:1fr 1fr;gap:7%;align-items:center;padding-block:64px;border-top:1px solid var(--line)}
+.configure h2{font-size:clamp(34px,3.4vw,48px);letter-spacing:-.055em;margin:12px 0 16px}
+.configure p{color:var(--muted);max-width:49ch}
+.configure .goals{background:linear-gradient(135deg,var(--panel),transparent);border:1px solid var(--line);border-radius:16px}
+.goals a{display:flex;align-items:center;gap:18px;font-size:17px;font-weight:710;padding:20px 24px;color:var(--text)}
+.goals a+a{border-top:1px solid var(--line)}
+.goals a:after{content:'→';margin-left:auto;color:var(--mint)}
+.goals a:hover{text-decoration:none;color:var(--mint)}
+.goals small{display:block;color:var(--muted);font-size:15px;font-weight:500}
+.goals svg{width:30px;flex-shrink:0;fill:none;stroke:var(--mint);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:860px){
+ .configure{max-width:585px;grid-template-columns:1fr;gap:24px;padding-block:42px}
+ .goals a{gap:12px;padding:16px}
+ .goals small{font-size:14px}
+}

@@ -8,12 +8,19 @@
  */
 
 import { isRecord } from "../../../../../shared/guards.ts";
+import {
+  isRoundObservation,
+  type LedgerRoundObservation,
+} from "./ledger-round-evidence.ts";
 
 /** What `record-paths` may store beside a round's paths. */
 export interface RoundFacts {
   severe?: boolean;
   blobs?: Record<string, string>;
 }
+
+/** A round observation as `record-paths --stdin-json` carries it, before the current round is stamped. */
+export type RecordedRoundEvidence = Omit<LedgerRoundObservation, "round">;
 
 /** A git object id: SHA-1 or SHA-256, lowercase hex. */
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -69,7 +76,7 @@ export function roundFactsFor(
  * not mean, and storing the rest would hide that.
  */
 function inputProblem(value: Record<string, unknown>): string | null {
-  const { paths, severe, blobs, round } = value;
+  const { paths, severe, blobs, round, evidence } = value;
   if (
     round !== undefined &&
     !(typeof round === "number" && Number.isInteger(round) && round >= 1)
@@ -79,6 +86,11 @@ function inputProblem(value: Record<string, unknown>): string | null {
     return "paths must be a list of strings";
   if (severe !== undefined && typeof severe !== "boolean")
     return "severe must be true or false";
+  if (
+    evidence !== undefined &&
+    (!isRecord(evidence) || !isRoundObservation({ ...evidence, round: 1 }))
+  )
+    return "evidence must be a well-formed round observation";
   return blobs === undefined ? null : blobsProblem(blobs, paths as string[]);
 }
 
@@ -117,6 +129,7 @@ export function parseRoundInput(text: string):
       facts: RoundFacts;
       round?: number;
       judged?: RoundFacts;
+      evidence?: RecordedRoundEvidence;
     }
   | { problem: string } {
   let value: unknown;
@@ -130,12 +143,15 @@ export function parseRoundInput(text: string):
   if (!isRecord(value)) return { problem: "not a JSON object" };
   const problem = inputProblem(value) ?? judgedProblem(value.judged);
   if (problem !== null) return { problem };
-  const { severe, blobs } = value as RoundFacts;
+  const { severe, blobs, evidence } = value as RoundFacts & {
+    evidence?: RecordedRoundEvidence;
+  };
   const judged = value.judged;
   return {
     paths: value.paths as string[],
     ...(judged === undefined ? {} : { judged: judged as RoundFacts }),
     ...(value.round === undefined ? {} : { round: value.round as number }),
+    ...(evidence === undefined ? {} : { evidence }),
     facts: {
       ...(severe === undefined ? {} : { severe }),
       ...(blobs === undefined ? {} : { blobs }),

@@ -35,6 +35,12 @@ dated run in the map. Only that run describes a real pull request.
   successful review. Follow the link to [configuration](config.html),
   inspect the override and return to the guide. The [Docs index](docs.html)
   keeps detailed reference material within reach of the explanation.
+- Choose **Configure** to open the [configuration builder](builder/index.html).
+  Remove the repository's review limit and inspect the personal default.
+  Add a limit, compare the draft with the original and export an annotated
+  file. Follow a link from the [field index](builder/coverage.html) or
+  search the site for `drive.max_rounds`. See the [builder notes](builder/README.md)
+  for example journeys and limits on what the preview can verify.
 - In [the factory in practice](cases.html), compare the queue at different
   hours. Distinguish an unanswered decision from missing evidence.
   Review a proposed rule, inspect a handoff, check what a silent host
@@ -65,7 +71,8 @@ when that reader needs the exact field.
 | Opening and actions | [Home copy](index.html) and [step copy](home.js) are proposals. Verify against [the delivery contract](../../website.md#the-message-the-delivery-line) before changing any visitor document. |
 | Station map and timing | Derive stations, actors, handoffs and dispatcher connections from [FACTORY.md](../../../FACTORY.md) with the [existing parser](../../../website/src/lib/data/factory.ts). Keep the [recorded run](../../../website/src/data/walkthrough.yaml) separate from the teaching examples. |
 | Decisions and recovery | Check the [operator](../../../plugin/skills/operator/SKILL.md), [drive](../../../plugin/skills/drive-pr/README.md), [hub](../../../plugin/hub/README.md) and [phone guide](../../../plugin/phone-access.md). A missing report cannot authorize a recovery. |
-| Configuration, routes and search | The inventory and example field use Jig v0.426.0, commit `fdd6efb57dde3bd0f1f755975e23731c45428e95`. Regenerate from the target revision's [route mappings](../../../website/src/lib/routes.ts), catalogs and [configuration](../../../plugin/CONFIGURATION.md). |
+| Configuration, routes and search | The route inventory uses Jig v0.426.0, commit `fdd6efb57dde3bd0f1f755975e23731c45428e95`. Regenerate from the target revision's [route mappings](../../../website/src/lib/routes.ts), catalogs and [configuration](../../../plugin/CONFIGURATION.md). |
+| Configuration guide and builder | The example field and builder use Jig v0.427.0, commit `760af669d64643a486cc4315aa521cc6b83f3087`. [Regenerate the snapshot](builder/README.md#regenerate-the-snapshot) and review the extra file rules and examples before changing the target. |
 | Gallery | The approved dashboard source at `95e62a05e3ba0e16b913a3e5e20dfd20e6d6ec6c` supplied the captures. Renew the sample images in both themes when that interface changes. |
 | Brand | Preserve [Jig's original geometry](../../../website/src/components/Logo.astro) and [favicon](../../../website/public/favicon.svg). The local Manrope font carries its [Open Font License](font-LICENSE.txt). |
 
@@ -80,8 +87,9 @@ From the repository root with its pinned Bun install, run
 
 ```sh
 bun x tsc --noEmit -p design/prototypes/relay-website
-bun test ./design/prototypes/relay-website/assets.test.ts
+bun test ./design/prototypes/relay-website/
 ```
 
-The check compares the browser entry files with the styles and scripts
-linked by the pages. The shared navigation loads search indexes separately.
+The tests check the page assets and links to the builder, then load its
+offline parser and check each editable example in every supported file.
+They compare imported and exported values with and without annotations.

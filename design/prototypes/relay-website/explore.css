@@ -69,3 +69,6 @@ h1 span{color:var(--mint)}
  .art{padding:16px 0}
 }
 @media(max-width:370px){.selections a{font-size:12px;padding:8px}.caption{padding:14px}}
+
+.guide-settings{display:flex;flex-wrap:wrap;gap:0 24px;margin-top:8px}
+.guide-settings a{display:flex;align-items:center;min-height:44px}

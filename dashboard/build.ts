@@ -24,6 +24,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { cli } from "../lib/cli.ts";
 import { Refused } from "./src/refused.tsx";
+import relayShellStyles from "./src/relay-shell.css" with { type: "text" };
 import styles from "./src/styles.css" with { type: "text" };
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -33,7 +34,7 @@ const COMMAND = "bun dashboard/build.ts";
 /** Jig's square mark, the one that follows the reader's theme: the site's favicon too. */
 const MARK = "website/public/brand/jig-mark-adaptive.svg";
 /** The page's colours as the stylesheet sets them (`--bg`), for the browser's own chrome around an installed page. */
-const THEME = { light: "#f9f6f1", dark: "#1a1713" };
+const THEME = { light: "#f4f8fa", dark: "#08111c" };
 /** The app's icons, as `icons/` holds them: a PNG a launcher shows as it is, and a full-bleed one it may crop to its own shape. */
 const ICONS = [
   { file: "icon-192.png", sizes: "192x192", purpose: "any" },
@@ -169,18 +170,36 @@ function licences(inputs: string[]): string {
     .join("\n----------------------------------------\n\n")}`;
 }
 
+async function buildStyles(): Promise<string> {
+  const built = await Bun.build({
+    entrypoints: ["/virtual/dashboard.css"],
+    files: {
+      "/virtual/dashboard.css": `${styles}\n${relayShellStyles}`,
+    },
+    target: "browser",
+    minify: true,
+  });
+  const css = built.outputs.find((o) => o.path.endsWith(".css"));
+  if (css === undefined)
+    throw new PageBuildError(`bundling ${SOURCE} styles wrote no CSS`);
+  return (await css.text()).trim();
+}
+
 /** The files, by name. The bundler runs from the repository root, so its output does not depend on where this was called from. */
 export async function buildPage(): Promise<Record<string, string>> {
-  const built = await Bun.build({
-    entrypoints: [join(ROOT, SOURCE, "main.tsx")],
-    root: ROOT,
-    target: "browser",
-    format: "iife",
-    minify: true,
-    metafile: true,
-    define: { "process.env.NODE_ENV": '"production"' },
-    tsconfig: join(ROOT, "dashboard/tsconfig.json"),
-  });
+  const [built, allStyles] = await Promise.all([
+    Bun.build({
+      entrypoints: [join(ROOT, SOURCE, "main.tsx")],
+      root: ROOT,
+      target: "browser",
+      format: "iife",
+      minify: true,
+      metafile: true,
+      define: { "process.env.NODE_ENV": '"production"' },
+      tsconfig: join(ROOT, "dashboard/tsconfig.json"),
+    }),
+    buildStyles(),
+  ]);
   const script = built.outputs.find((o) => o.path.endsWith(".js"));
   if (script === undefined)
     throw new PageBuildError(`bundling ${SOURCE}/main.tsx wrote no script`);
@@ -190,13 +209,13 @@ export async function buildPage(): Promise<Record<string, string>> {
   return {
     "index.html": document(
       "Dispatch",
-      styles,
+      allStyles,
       `<div id="root"></div>\n<script>${inlineScript(await script.text())}</script>`,
       INSTALLABLE,
     ),
     "refused.html": document(
       "Dispatch: refused",
-      styles,
+      allStyles,
       renderToStaticMarkup(createElement(Refused)),
     ),
     "bundle.LICENSE": licences(inputs),

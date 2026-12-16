@@ -1,6 +1,6 @@
 # Forge claims: takeover, launch and merge-ready
 
-Version 1 · provisional, moved by [plan item 40](https://github.com/jig-harness/jig/issues/517), [plan item 49](https://github.com/jig-harness/jig/issues/865)
+Version 1 · provisional, moved by [plan item 49](https://github.com/jig-harness/jig/issues/865)
 
 Several sessions and machines can act on one pull request at once: the
 [drive](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pr-drive-loop) that

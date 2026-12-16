@@ -18,6 +18,7 @@ import type { ReadRecord } from "./launches.ts";
 import { type ServedStage, stageAccounts } from "./account-stages.ts";
 import { narrowing, pickupTierAccounts, type Tier } from "./account-tiers.ts";
 import { formatWallBlock } from "./account-reserve.ts";
+import { stageCapSummary } from "./account-stage-caps.ts";
 
 export interface AccountWeightReport {
   account: string;
@@ -63,10 +64,12 @@ export function weightReport(
   const worker = workerSlotsHeld(slots);
   const why = weightWhy(slots, refusal);
   const source = slots.account.maxPerAccountSource;
+  const capped = stageCapSummary(slots);
   const reasons = [
     ...(why === null ? [] : [why]),
     slots.weight.reason,
     ...(source === undefined ? [] : [`max_per_account from ${source}`]),
+    ...(capped === null ? [] : [capped]),
   ];
   return {
     account: slots.account.name,

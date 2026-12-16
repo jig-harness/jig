@@ -37,7 +37,33 @@ export interface ProcessSettings {
   envKeep: string[];
   /** The credential command's variables (`credential_env`), which only a provider account's wrapper gets, to resolve its credential with. */
   credentialEnv?: string[];
+  /** The most tasks (processes and threads) one session's service may hold (`process.tasks_max`); `DEFAULT_SESSION_TASKS_MAX` when absent. */
+  tasksMax?: number | "infinity";
+  /** The most memory one session's service may use (`process.memory_max`); unlimited when absent. */
+  memoryMax?: string;
 }
+
+/**
+ * A session that starts processes without end is stopped inside its own
+ * service before it takes the host's memory from every other one. A full test
+ * run holds a few thousand tasks at most.
+ */
+const DEFAULT_SESSION_TASKS_MAX = 8192;
+
+/** The `systemd-run` properties that bound one session's service. */
+export function sessionLimitProperties(settings: ProcessSettings): string[] {
+  return [
+    `--property=TasksMax=${settings.tasksMax ?? DEFAULT_SESSION_TASKS_MAX}`,
+    ...(settings.memoryMax === undefined
+      ? []
+      : [`--property=MemoryMax=${settings.memoryMax}`]),
+  ];
+}
+
+const PROCESS_KEYS = ["path", "env_keep", "tasks_max", "memory_max"];
+
+/** A size as systemd reads one: bytes, a binary suffix or a share of the host's memory. */
+const MEMORY_SIZE = /^[1-9]\d*[KMGT%]?$/;
 
 type Environment = Record<string, string | undefined>;
 
@@ -88,23 +114,69 @@ export function isBlockedVariable(name: string): boolean {
   );
 }
 
+function isTasksMax(value: unknown): value is number | "infinity" {
+  return (
+    value === "infinity" ||
+    (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+  );
+}
+
+const MEMORY_UNITS: Record<string, bigint> = {
+  "": 1n,
+  K: 1024n,
+  M: 1024n ** 2n,
+  G: 1024n ** 3n,
+  T: 1024n ** 4n,
+};
+
+/** A size systemd accepts: a share of 1% to 100%, or a byte count within 64 bits. */
+function isMemoryMax(value: unknown): value is string {
+  if (typeof value !== "string" || !MEMORY_SIZE.test(value)) return false;
+  const amount = BigInt(value.replace(/[KMGT%]$/, ""));
+  if (value.endsWith("%")) return amount >= 1n && amount <= 100n;
+  return amount * (MEMORY_UNITS[value.slice(-1)] ?? 1n) < 2n ** 64n;
+}
+
+/** A search path of absolute directories on one line. */
+function isSearchPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    !/[\r\n\0]/.test(value) &&
+    value.split(delimiter).every(isAbsolute)
+  );
+}
+
+/** The machine file's `process.tasks_max` and `process.memory_max`. */
+function sessionLimits(
+  value: Record<string, unknown>,
+): Outcome<Pick<ProcessSettings, "tasksMax" | "memoryMax">, "invalid"> {
+  const { tasks_max: tasks, memory_max: memory } = value;
+  if (tasks !== undefined && !isTasksMax(tasks))
+    return failed(
+      "invalid",
+      'process.tasks_max must be a positive integer or "infinity"',
+    );
+  if (memory !== undefined && !isMemoryMax(memory))
+    return failed(
+      "invalid",
+      "process.memory_max must be a size such as 32G, or a share such as 50%",
+    );
+  return ok({
+    ...(tasks === undefined ? {} : { tasksMax: tasks }),
+    ...(memory === undefined ? {} : { memoryMax: memory }),
+  });
+}
+
 export function processSettings(
   value: unknown,
 ): Outcome<ProcessSettings, "invalid"> {
   const invalid = (reason: string) => failed("invalid", reason);
   if (value === undefined) return ok({ envKeep: [] });
   if (!isMapping(value)) return invalid("process must be a mapping");
-  const unknown = Object.keys(value).find(
-    (key) => key !== "path" && key !== "env_keep",
-  );
+  const unknown = Object.keys(value).find((key) => !PROCESS_KEYS.includes(key));
   if (unknown !== undefined) return invalid(`process.${unknown} is unknown`);
   const path = value.path;
-  if (
-    path !== undefined &&
-    (typeof path !== "string" ||
-      /[\r\n\0]/.test(path) ||
-      !path.split(delimiter).every(isAbsolute))
-  )
+  if (path !== undefined && !isSearchPath(path))
     return invalid("process.path must contain only absolute directories");
   const keep = value.env_keep === undefined ? [] : value.env_keep;
   if (!Array.isArray(keep))
@@ -115,9 +187,12 @@ export function processSettings(
     if (isBlockedVariable(name))
       return invalid(`process.env_keep cannot keep ${name}`);
   }
+  const limits = sessionLimits(value);
+  if (!limits.ok) return limits;
   return ok({
     ...(path === undefined ? {} : { path }),
     envKeep: [...new Set(keep as string[])],
+    ...limits.value,
   });
 }
 

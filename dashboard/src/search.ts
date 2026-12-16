@@ -4,7 +4,13 @@
  * view is a link a laptop can open. A change replaces the address; it adds no
  * history entry.
  */
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   CARD_FILTER_PARAMS,
   type CardFilter,
@@ -31,10 +37,11 @@ export type Preset = (typeof PRESETS)[number]["id"];
  * capacity, what is coming, how it went, and how to read the page.
  */
 export const VIEWS = [
+  { id: "work", label: "Work", key: "w" },
   { id: "merge", label: "Merge", key: "m" },
-  { id: "needs", label: "Needs you", key: "n" },
+  { id: "needs", label: "Inbox", key: "n" },
   { id: "running", label: "Running", key: "r" },
-  { id: "capacity", label: "Capacity", key: "c" },
+  { id: "capacity", label: "Health", key: "c" },
   { id: "queue", label: "Queue", key: "q" },
   { id: "history", label: "History", key: "h" },
   { id: "help", label: "Help", key: null },
@@ -42,16 +49,42 @@ export const VIEWS = [
 
 export type ViewId = (typeof VIEWS)[number]["id"];
 
+/** The four top-level Relay navigation tabs. */
+export type RelayTabId = "work" | "merge" | "inbox" | "health";
+
+/** Which Relay primary tab owns `view`, or `null` for administrative/diagnostic views. */
+export function relayTabOf(view: ViewId): RelayTabId | null {
+  switch (view) {
+    case "work":
+    case "running":
+    case "queue":
+      return "work";
+    case "merge":
+      return "merge";
+    case "needs":
+      return "inbox";
+    case "capacity":
+      return "health";
+    default:
+      return null;
+  }
+}
+
 /** The views whose cards the view's own filter narrows; History's log has its own filters. */
 export const FILTERED_VIEWS: ReadonlySet<ViewId> = new Set([
+  "work",
   "merge",
   "needs",
   "running",
   "queue",
 ]);
 
-/** The view an address from before the five views names: Now became Needs you. */
-const RENAMED: ReadonlyMap<string, ViewId> = new Map([["now", "needs"]]);
+/** Aliases accepted in `?view=` and `#hash` routes for backwards compatibility and Relay URLs. */
+const RENAMED: ReadonlyMap<string, ViewId> = new Map([
+  ["now", "needs"],
+  ["inbox", "needs"],
+  ["health", "capacity"],
+]);
 
 /** A named window, or `range` when `from` or `to` names one. */
 export type WindowChoice = Preset | "range";
@@ -159,12 +192,17 @@ export function viewQuery(filter: LogFilter): string {
  * host's zone, which the server may not be running in. A time that already
  * names its offset goes as it is.
  */
-export function rowsQuery(filter: LogFilter, timeZone: string | null): string {
+export function rowsQuery(
+  filter: LogFilter,
+  timeZone: string | null,
+  host: string | null = null,
+): string {
   const pairs = filterPairs(filter).map(([name, value]): [string, string] => {
     if ((name !== "from" && name !== "to") || timeZone === null)
       return [name, value];
     return [name, instantOf(value, timeZone) ?? value];
   });
+  if (host !== null) pairs.push(["host", host]);
   return queryOf(pairs);
 }
 
@@ -173,7 +211,7 @@ const GROUPING_PARAM = "group-by";
 /** The whole query string: what the page was opened with, then the filter. */
 export function pageQuery(filter: LogFilter, search: string): string {
   const params = new URLSearchParams(search);
-  const kept = ["token", "theme", "view", GROUPING_PARAM].flatMap(
+  const kept = ["token", "theme", "view", "host", GROUPING_PARAM].flatMap(
     (name): Array<[string, string]> => {
       const value = params.get(name);
       return value === null ? [] : [[name, value]];
@@ -190,14 +228,35 @@ export function tokenOf(search: string): string {
   return new URLSearchParams(search).get("token") ?? "";
 }
 
-/** The view the address names; `null` when it names none, and the page picks one from the line. */
-export function viewOf(search: string): ViewId | null {
-  const named = new URLSearchParams(search).get("view");
-  if (named === null) return null;
-  return VIEWS.find((v) => v.id === named)?.id ?? RENAMED.get(named) ?? null;
+function resolveViewName(name: string | null): ViewId | null {
+  if (name === null || name === "") return null;
+  const lowered = name.toLowerCase();
+  return (
+    VIEWS.find((v) => v.id === lowered)?.id ?? RENAMED.get(lowered) ?? null
+  );
 }
 
-/** The view a page opens on when its address names none: Merge while merge now holds anything, else Needs you. */
+/** Parses a Relay hash route such as `#work`, `#work/79`, `#merge/88`, or `#inbox/46`. */
+export function hashRouteOf(hash: string): {
+  view: ViewId | null;
+  selected: string | null;
+} {
+  const cleaned = hash.replace(/^#/, "").trim();
+  if (cleaned === "") return { view: null, selected: null };
+  const [segment = "", selected] = cleaned.split("/");
+  const view = resolveViewName(segment);
+  if (view === null) return { view: null, selected: null };
+  return { view, selected: selected && selected !== "" ? selected : null };
+}
+
+/** The view the address names (`?view=` first, then `#hash`); `null` when it names none, and the page picks one from the line. */
+export function viewOf(search: string, hash = ""): ViewId | null {
+  const fromQuery = resolveViewName(new URLSearchParams(search).get("view"));
+  if (fromQuery !== null) return fromQuery;
+  return hashRouteOf(hash).view;
+}
+
+/** The view a page opens on when its address names none: Merge while merge now holds anything, else Inbox. */
 export function openingView(mergeNow: number): ViewId {
   return mergeNow > 0 ? "merge" : "needs";
 }
@@ -219,12 +278,12 @@ export function withParam(
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`;
 }
 
-/** Sets one parameter of the address in place, adding no history entry. */
+/** Sets one parameter of the address in place, preserving hash and adding no history entry. */
 export function replaceParam(name: string, value: string | null): void {
   history.replaceState(
     null,
     "",
-    `${location.pathname}${withParam(location.search, name, value)}`,
+    `${location.pathname}${withParam(location.search, name, value)}${location.hash}`,
   );
 }
 
@@ -232,17 +291,53 @@ export function replaceParam(name: string, value: string | null): void {
  * The view in the address, and how to change it. An address that names none
  * opens on the view `opening` gives once the first line is read, and stays
  * there as later reads arrive: a page never moves under a person.
+ * Hash routes (`#work`, `#merge`, `#inbox`, `#health`) stay synchronized too.
  */
 export function useView(
   opening: ViewId | null,
 ): [ViewId, (view: ViewId) => void] {
-  const [named, setNamed] = useState(() => viewOf(location.search));
+  const [named, setNamed] = useState(() =>
+    viewOf(location.search, location.hash),
+  );
   const [settled, setSettled] = useState<ViewId | null>(null);
   if (named === null && settled === null && opening !== null)
     setSettled(opening);
+
+  useEffect(() => {
+    const onHash = () => {
+      const fromHash = hashRouteOf(location.hash).view;
+      if (fromHash === null) return;
+      setNamed(fromHash);
+      try {
+        history.replaceState(
+          null,
+          "",
+          `${location.pathname}${withParam(location.search, "view", fromHash)}${location.hash}`,
+        );
+      } catch (cause) {
+        if (!(cause instanceof DOMException)) throw cause;
+        // Restricted history in sandboxed contexts keeps view selection in memory.
+      }
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
   const change = useCallback((next: ViewId) => {
     setNamed(next);
-    replaceParam("view", next);
+    const nextHash =
+      hashRouteOf(location.hash).view !== null ? "" : location.hash;
+    try {
+      history.replaceState(
+        null,
+        "",
+        `${location.pathname}${withParam(location.search, "view", next)}${nextHash}`,
+      );
+    } catch (cause) {
+      if (!(cause instanceof DOMException)) throw cause;
+      // Restricted history in sandboxed contexts keeps view selection in memory.
+    }
     window.scrollTo({ top: 0 });
   }, []);
   return [named ?? settled ?? "needs", change];
@@ -259,7 +354,7 @@ export function useFilter(): [LogFilter, (patch: Partial<LogFilter>) => void] {
     history.replaceState(
       null,
       "",
-      `${location.pathname}${pageQuery(next, location.search)}`,
+      `${location.pathname}${pageQuery(next, location.search)}${location.hash}`,
     );
   }, []);
   return [filter, patch];

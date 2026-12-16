@@ -187,6 +187,87 @@ changes are marked **Breaking** and say what a consumer changes.
   program reports to its terminal through OSC 7501.
 - Defined the planned priorities record, progress review and overview terms,
   with a design for reproducible ranking and confirmed browser actions.
+- The glossary explains the proposed [Jig Procedures](GLOSSARY.md#jig-procedure) and [Jig Exchange](GLOSSARY.md#jig-exchange) and how a listing differs from permission to run a check.
+- [M12](modules/M12-parallel-agent-ergonomics/README.md#limiting-starts-at-the-slowest-stage-a-worked-example)
+  has a worked example of limiting starts at the slowest stage: when the
+  queue waiting for a person is deep and old, hold new pickups only, keep
+  drives, conflict repair, merges and follow-ups going, resume at a lower
+  depth, let a person override the limit, and replay it over the record
+  before enforcing it, claiming no time saved. Jig enforces no such limit;
+  an experimental, read-only study of a dispatcher's outcome log replays a
+  candidate ([tools/review-capacity/](tools/review-capacity/README.md)).
+- [M11](modules/M11-process-observability/README.md#counting-waits-without-dropping-open-work)
+  says how to count waits without dropping open work: keep the waits open
+  at either edge of a window, report the oldest outstanding wait beside the
+  medians, read a stretch the record cannot speak for as unknown rather than
+  empty, and bound what the record did not see. The glossary defines a
+  start limit, a censored wait and lost readiness.
+- [M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)
+  has a worked example of finding rework that persists across runs, each of
+  which stays inside its own limits: compare windows of delivery evidence
+  against limits declared first, count shares of changes with their
+  denominators and coverage, keep unfinished and unknown work in, compare
+  like for like against the workload mix, warn only on a persistent change,
+  and never read a missing signal as recovery. One finding has one origin and
+  one owner, a linked repair is rechecked instead of counted, and a person
+  decides to stop and to resume.
+- [M12](modules/M12-parallel-agent-ergonomics/README.md) connects its
+  conflict analysis to that comparison: a hotspot says where conflicts
+  gather, the comparison says whether they persist, and the recorded cause
+  becomes the finding's origin.
+- [M8](modules/M8-learning-loop/README.md#a-cause-that-returns) says how a
+  cause that returns is handled: an independent check of the finding, a
+  person's approval of any change to rules, the same comparison as the
+  recheck, and a reopened finding on a return.
+- The glossary defines [recurring rework](GLOSSARY.md#recurring-rework),
+  [opposing edits](GLOSSARY.md#opposing-edits) and
+  [workload mix](GLOSSARY.md#workload-mix). An experimental, read-only
+  replay of a line's delivery evidence
+  ([tools/recurring-rework/](tools/recurring-rework/README.md)) runs the
+  comparison; nothing collects the evidence yet, no pause is automatic and no
+  maturity level asks for it.
+- M1 and M8 show how to compare the same changes with and without a gate,
+  hook or review lens, record what retirement would lose and revisit the
+  decision when the work or tools change.
+- [M6](modules/M6-feature-delivery-pipeline/README.md#where-the-delivery-goal-enters)
+  says where a delivery goal and its owner enter delivery: the PRD names
+  the intended effect and expected direction, the architecture fixes the
+  scope, and the owner is named at shaping before the pull request opens.
+  The PRD template's success metrics gain an owner column.
+- [M7](modules/M7-pr-lifecycle-review/README.md) distinguishes live
+  verification from a later outcome measurement: live verification reports
+  what the deployed environment did at the merge, while a delivery goal is
+  read over its comparison window after delivery closes. Handing the goal
+  once to the Procedures outcome record is proposed, not built. The
+  post-merge template and the delivery lifecycle say the same.
+- [M11](modules/M11-process-observability/README.md) stays focused on
+  delivery metrics and leaves a product outcome check to the Procedures
+  outcome record.
+- The [outcome check study](design/outcome-check-study.md) designs the
+  handoff from shaping through post-merge follow-up to an independent
+  outcome check: capture before the intervention, one link to the outcome
+  record, comparable windows through overlap-aware admission, a repeat
+  observation reopening a finding without a fix, a historical replay that
+  settles no live obligation, and a reviewer's retain, revisit or revert
+  recommendation with no automatic reversal. An experimental, read-only
+  tool ([tools/outcome-check/](tools/outcome-check/README.md)) simulates
+  the link and checks
+  one handoff record and demonstrates the cases. The glossary defines a
+  delivery goal and an outcome check.
+- [M7](modules/M7-pr-lifecycle-review/README.md#checking-a-description-against-the-diff-a-study)
+  has a study-backed practice for checking a pull request description
+  against a blind reading of the diff: the account is written from the
+  diff and bounded code context alone before a comparison sees the
+  description, material discrepancies cite evidence in the diff, known
+  examples stay apart, and an independent grader evaluates shuffled
+  claims without arm labels. Ordinary semantic review is preserved, and
+  the practice is not checking intent. Jig adds no mandatory review or
+  gate; an experimental, read-only study
+  ([tools/blind-reading/](tools/blind-reading/README.md)) prepares the
+  frozen sample and blind packets, shuffles the claims and grades them,
+  and its [design](design/blind-reading-study.md) names the result
+  that would justify a larger trial.
+- The glossary defines a blind reading and checking intent.
 
 ### Changed
 
@@ -379,6 +460,10 @@ changes are marked **Breaking** and say what a consumer changes.
 - [M7](modules/M7-pr-lifecycle-review/README.md) no longer lists a reviewer runtime as left out by design. It now names the reviewer-evidence contract that the drive reads and a reference reviewer that implements it, planned as `jig-harness/ai-review` in its own repository. The Standard level says the automated reviewer can be any reviewer that meets the contract. Decision record: [ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md).
 - M7's [mappings](modules/M7-pr-lifecycle-review/mappings.md) gain a table of the reviewers a team can add today, most with its own model key: PR-Agent, openai/codex-action, anthropics/claude-code-action, the opencode GitHub Action, CodeRabbit for public repositories and the reference reviewer. Each row says what the reviewer posts of the evidence the drive reads and whether drive-pr has a built-in profile for it.
 - The [glossary](GLOSSARY.md) defines *reviewer-evidence contract* and *reference reviewer*.
+- The delivery, documentation and review modules show how to challenge
+  unnecessary complexity and guide a fresh reader through a change. The
+  testing and measurement modules explain how to derive expected results
+  independently and account for the work of investigating review findings.
 
 ### Fixed
 
@@ -403,6 +488,278 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.434.0] - 2026-12-16
+
+An epic whose sub-issues are all finished now closes only on a clean acceptance verdict.
+
+### Changed
+
+- The parent-status decision (`reconcile_parent_status.ts`) reads an epic's
+  acceptance before it proposes `done`. A clean `ACCEPT`, or a recorded
+  waiver where no review judged the epic, allows the move, still capped by
+  `manual-ops` and `do_item.post_merge_state`. A newest `REJECT` or invalid
+  verdict, and an epic with no verdict and no waiver, return the new
+  `acceptance_required` verdict, which names `/jig:accept-epic` and leaves the
+  epic open; a waiver never overrides a `REJECT` or an invalid verdict.
+  Comments that could not be read keep the epic open too, and the reason says
+  to read them again. An
+  `ACCEPT-WITH-FOLLOWUPS` returns the new `followups_required` verdict, which
+  names `epic-sweep.ts --settle-followups` and a fresh `/jig:accept-epic`.
+  Ordinary parents keep their rules; where the supplied answers do not say
+  whether the parent is an epic (the native transport), the script reads it
+  from the parent's labels and native type, and holds the parent open when
+  epics are told by type and no type was read. The tails' reason now names
+  `/jig:accept-epic` instead of a skill that does not exist.
+  **Consumer action:** advised at instructions. Close an epic through
+  `epic-sweep.ts --close-accepted`, not `tracker.ts transition <EPIC> done`,
+  and read its comments into the reconciler's input as `/jig:do-item` Step 5a
+  describes. **Detect:** `text:reconcile_parent_status`.
+- The sweep's `--accept` closes only an epic no review judged. Close one with
+  an `ACCEPT` verdict through `--close-accepted`, and settle an
+  `ACCEPT-WITH-FOLLOWUPS` with `--settle-followups` first.
+- `list_comments.ts` takes `--verified` and prints the tracker port's
+  write-verified comment facts (author trust, edit time, link), the form the
+  reconciler reads an epic's verdict and waiver from. The default output is
+  unchanged.
+- `/jig:do-item` Step 5a and `/jig:followup` close an epic only through
+  `epic-sweep.ts --close-accepted` on a person's confirmation, or the sweep's
+  `--accept` for a recorded waiver. On the native transport, which supplies no
+  verified comments, an epic stays open.
+
+## [0.433.1] - 2026-12-16
+
+### Fixed
+
+- Dispatch, the steward and work-batch skip size suggestions when the issue's Jira edit screen omits the field. An issue still needs a batchable size to join a batch.
+- The dispatcher lists ready pool items it cannot check because their labels are incomplete. It also reports when Jira has to search more broadly because it cannot read type metadata, even if the search finds no items. A warning collected before a failed or rate-limited read is kept.
+- An answer choosing an option whose name has underscore emphasis, such as
+  `Use _strict_ mode`, now chooses it on a Jira item. Jira's document format
+  hands the line back as `Use *strict* mode`, so the dispatcher read the
+  answer with the right digest and no option, and did not act on it.
+  Matching an answer to an option's name now reads the emphasis mark `*` as
+  `_`, a new step before bold marks are removed in the normalization the
+  Protocol's needs and structured answers chapter lists, and removes bold
+  marks until none is left. Two options whose names differ only by `*` and
+  `_` now normalize alike, so a new decision cannot offer both, as for any
+  other two names that normalize alike.
+- A dispatched pickup the wrapper stopped at its deadline was counted as
+  `interrupted` in the dispatcher's per-pass usage, so a pass that ran out
+  its `pass_timeout` could not be told from one the host stopped. It is now
+  counted as `timed-out`.
+- A dispatched pickup could spend its whole deadline re-running the full
+  gates after each small fix and end with no result. Its prompt now bounds
+  validation: at most two full gate runs for each validation the
+  repository's plan and the skill's workflow require, a failed run
+  included, in the foreground, with the failing checks alone rerun between
+  them and a clean `failed` carrying a `gates-failed` diagnosis once the
+  retries make no progress. A pre-push hook's full run counts toward the
+  two, never as the validation itself: a validation required before a
+  commit or review still runs in full before it, with the hook run
+  spending at most one of its runs. Where the pre-push hook may run the
+  full gates, the pass makes no push before a required validation; the
+  final push's hook runs after those validations, never as a substitute
+  for one, and reserves one of that validation's two runs, so the pass
+  runs the full gate command itself at most once before the final push
+  and a failed first run leaves no second run to launch another hook. A
+  failed final-push hook whose fix changes committed content runs the
+  complete validation plan and every applicable `do_item.gates` approval
+  on the repair before its commit, as the skill's commit step requires,
+  then repeats the pre-PR review (a new validation with its own two runs)
+  before another push; a fix that changes nothing committed, an
+  unrelated failure, or a second final-hook failure stops without pushing
+  again and records `failed`.
+  Where retrying stops, the pass pushes committed work only when the
+  repository does not require validation before every push and the
+  pre-push hook will not run the full gates again. A fixed batch's
+  per-member staged validation and its final whole-batch validation are
+  required runs, never retries. Each run, targeted check and push whose
+  pre-push hook may run the full gates has a timeout that ends before the
+  deadline, and once two thirds of the deadline have passed it starts
+  none that cannot finish and records `failed` with what remains. A
+  pickup that records `gates-failed` is handed off with its diagnosis
+  and never relaunched for a fresh allowance, through the immediate
+  retry or the ordinary stall relaunch. `/jig:do-item`'s dispatched-pass
+  rules and its push step state the same bound.
+
+## [0.433.0] - 2026-12-16
+
+`jig worker run` can hand a brief background from the parent session and keep a worker session across runs.
+
+### Added
+
+- `jig worker run --context-file <file>` adds up to 48 KiB of background text, masked for credentials and emails, to every brief's prompt as a section the worker treats as data and not as instructions.
+- `jig worker run --session-key <key>` continues the same Claude Code worker session across sequential runs of one parent session (one `--brief`, `--mode ro` or `inplace`), and falls back to a fresh session with the reason in the manifest's `session.note`. Records expire with `workers.ttl`.
+- The worker manifest and telemetry record whether context was attached and whether a session was reused.
+
+## [0.432.0] - 2026-12-16
+
+### Added
+
+- `jig dispatch` takes a per-stage slot cap on an account
+  (`accounts[].stage_caps` in `dispatch.yaml` or `dispatch.local.yaml`, for
+  example `{rearm: 8}` under `max_per_account: 14`). Once a stage holds its
+  cap, its launches wait while the account's other stages keep taking the
+  remaining slots, so long drives no longer crowd out follow-ups and pickups.
+  A cap of `0` holds the stage out of the account (a repair re-drive then
+  falls back to an account that escalates repairs, as it does under
+  `max_per_account: 0`). A local `max_per_account` below a machine-file cap
+  lowers that cap rather than refusing the local file. A takeover that shares its
+  replaced record's slot is never refused by a cap with room left in it. Waits name the capped
+  stage and its `held/cap`; the receipt and `jig dispatch line --json`
+  (`stageCaps`) show each capped stage's occupancy. See
+  [CONFIGURATION.md](plugin/CONFIGURATION.md).
+
+## [0.431.0] - 2026-12-16
+
+Implement the Relay dispatch dashboard shell, upper-right System/Light/Dark theme selector, phone bottom navigation, client-side host display filter, and real forge/tracker link resolution.
+
+Workers can run under a soft turn budget that asks a slower worker to wrap up and report its findings before a harness turn cap ends the session.
+
+### Added
+
+- Added the Relay top bar, navigation chrome (Work, Merge, Inbox, Health), Jig symbol-and-wordmark vector logo with theme-specific ink and accent, and responsive layout across desktop (1440px, 1920px) and phone (320px, 390px) viewports with a fixed touch-friendly bottom navigation bar on phone widths while keeping History, Help, local-view, and Send settings reachable. **Consumer action:** none.
+- Added the upper-right System/Light/Dark theme selector that reactively tracks `prefers-color-scheme` changes in System mode, persists explicit choices in browser storage with graceful in-memory fallback when storage is unavailable, and honors `?theme=light|dark|system` visit overrides without overwriting storage or breaking query/hash routing. **Consumer action:** none.
+- Added the client-side host display filter (`All dispatches` or individual enrolled hosts with stale markers) that narrows displayed view data across views without triggering extra server requests or breaking standalone single-host dashboards. **Consumer action:** none.
+- Wired the shared Relay work model and `WorkRecordLink` component to real forge and tracker link resolvers (`dashboard/src/links.ts`), harvesting nested linked-item and dependency-hold bases and rendering clean plain identifiers whenever a safe URL is unavailable. **Consumer action:** none.
+- `jig worker run --max-turns <n>` and `workers.default_max_turns` / `workers.roles.<role>.max_turns` in `dispatch.yaml` and `dispatch.local.yaml` set a per-brief soft turn budget, overriding in the order flag, role, default. Claude Code receives the budget as `--max-turns`; the worker prompt states it after the brief asking the worker to wrap up and send its structured findings. Brief manifests and telemetry records carry `max_turns` and `hit_turn_cap`; a brief stopped by its turn cap is recorded as `status: timeout` with any answer text that reached the worker runner kept in `outbox/<id>.md` and its cited paths extracted from that answer. **Consumer action:** none.
+
+### Changed
+
+- A Claude brief that exits without a terminal result is recorded as `failed`, not `ok`.
+
+### Fixed
+
+- Provider forwarder retries a pre-header socket reset (`ECONNRESET`) on a
+  `GET`, `HEAD` or `OPTIONS` request a bounded number of times on a fresh
+  connection. It never replays another method, since the provider may have
+  acted on it. It terminates a mid-stream reset cleanly downstream with a
+  structured host/code warning. A reset it does not retry, or has exhausted,
+  answers `502 jig_upstream_error` carrying `transport: ECONNRESET`, which is
+  the forwarder response `drive-pr` restarts on.
+  **Consumer action:** none.
+- `drive-pr` restarts a review or CI-repair pass that failed on a confirmed
+  transient provider transport reset within `drive.pass_transport_retries`
+  (default 2), without charging `drive.ci_repair_rounds` or parking the
+  provider account, and a dispatcher no longer marks an isolated
+  transport-reset re-arm as `needs-person` while that budget is unspent.
+  **Consumer action:** none.
+
+## [0.430.1] - 2026-12-16
+
+### Fixed
+
+- Guarded drive passes can send review replies through `gh api graphql --input -`.
+  The guard checks the query in the JSON request and still blocks direct
+  merges, auto-merge mutations, unreadable requests and file-backed queries.
+
+## [0.430.0] - 2026-12-16
+
+Extend the dispatch dashboard snapshot, ledger, and hub feed contracts for the Relay dashboard with server-side viewer-grant filtering, per-round evidence and missing-evidence gaps, Merge ranking inputs, durable Inbox metadata, and Health aggregation.
+
+### Added
+
+- Extended `LineSnapshot`, `LineSession`, `LineReady`, `LineDecision`, `LineHost`, and the drive ledger contract with optional backward-compatible Relay fields for per-round new-comment and first-observed unresolved-thread evidence, independent build-failure and merge-conflict states, explicit missing-evidence gaps, change-area risk metadata, structured activity intervals, Merge ranking evidence with confirmed downstream dependency holds and deduplicated high-risk changed line counts, durable Inbox question IDs, option versions, receiver/actor metadata, separate send-submission vs station-receipt tracking, and server-side Health aggregation (stale-host capacity exclusion with partial-coverage flags, `(repo, pr)` merge deduplication, and pooled raw cycle-time medians). **Consumer action:** none.
+- Enforced server-side viewer-grant filtering across `StateAnswer`, `RowsAnswer`, `/capacity`, `/receipt`, hub-sourced snapshots and incremental changes so ungranted repositories and out-of-scope machine or fleet details are omitted from both individual records and derived aggregate counts before serialization. The local dashboard reads each viewer's grants from `dashboard.grants` (`all`, a repository list, or `{repositories, fleet}`), applies them through the installed and scheduled reader too, records them in the reader's settings fingerprint, and refuses rows, scoreboards or receipts it cannot scope safely. Act confirmation binds the question ID and option version to the answered decision key and station; dependency-hold references carry the target's repository and copy its metadata only when shared visibility is proven. **Consumer action:** none.
+- `/jig:accept-epic` reviews a finished epic with fresh context against its
+  designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`
+  verdict on the epic. Its script (`skills/accept-epic/scripts/accept-epic.ts`)
+  reads the epic and every child (refusing a partial list), binds the verdict
+  to a child watermark, the description's hash and the fetched integration
+  commit in an `epic-acceptance-meta` record, checks the epic's
+  `design/plan.md` and `ROADMAP.md` entries and its operator checks, and
+  refuses a verdict those facts contradict or a reviewed snapshot that went
+  stale. It never closes the epic, moves a tail or files an issue.
+- do-item's `epic-sweep.ts --close-accepted --epic <KEY>` closes an epic on a
+  newest, unedited, write-verified clean `ACCEPT` that still matches it, and
+  `--settle-followups` moves an `ACCEPT-WITH-FOLLOWUPS` verdict's person
+  checks to the standing list and its ordinary tails to the backlog without
+  closing the epic. Neither needs a sweep proposal: run without `--reply` to
+  print the confirmation line a person posts on the epic, then again with
+  the reply's link
+  ([epic-sweep.md](plugin/skills/do-item/references/epic-sweep.md)).
+
+### Changed
+
+- An epic sweep heading given as a bare item number (`61.`) matches that
+  item's heading whatever its title.
+
+## [0.429.3] - 2026-12-15
+
+### Fixed
+
+- Worker delegation no longer leaves callers retrying a refused `jig worker` brief in a tight loop: `worker-delegation.ts` prints `retry: false` and a `reason` that forbids retrying and asks for the native fallback, and the scout and review worker procedures now require falling back natively immediately after a `capacity-exhausted` or other refusal. **Consumer action:** none.
+
+## [0.429.2] - 2026-12-15
+
+### Changed
+
+- Linked the new [pass-guard shim directory](GLOSSARY.md#pass-guard-shim-directory) glossary entry at first use across the plugin documentation ([MECHANISMS.md](plugin/MECHANISMS.md), [CONFIGURATION.md](plugin/CONFIGURATION.md), [plugin/README.md](plugin/README.md), and [drive-pr/README.md](plugin/skills/drive-pr/README.md)), and dropped the retired plan item 40 reference from the [forge-claims](plugin/protocol/forge-claims.md) protocol chapter. **Consumer action:** none.
+
+## [0.429.1] - 2026-12-15
+
+### Fixed
+
+- A shadow delegated merge now records a review summary whose findings read but
+  have no disposition as a verdict that holds the merge back, not as a failed
+  read; only a summary that does not read is a failed read.
+- The dashboard says when the tick recording a shadow merge verdict started,
+  so it does not present the tick start as the verdict's evaluation time.
+- The dashboard also retains a real delegated merge refusal whose evidence
+  read, rather than losing it with successful forge records.
+- The configuration reference now says how a shadow treats an HTTP 401 or a
+  non-rate-limited 403 from the merge App's installation, token or repository
+  listing: a refusal, with GitHub's reason.
+- The `dispatch-probe` record's `spend` and the change probe's glossary entry
+  describe the probe's single search, which also reads served pickup
+  repositories' issue updates.
+
+## [0.429.0] - 2026-12-15
+
+Drive-pass shims limit forwarding cycles, and systemd sessions gain configurable resource limits.
+
+### Added
+
+- `process.tasks_max` and `process.memory_max` in the dispatcher's machine file
+  bound each session that runs as a systemd service. `tasks_max` is `8192`
+  when the file names none ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+
+### Fixed
+
+- A program ahead of a drive pass's guard shims on `PATH` that called the
+  `git`, `gh`, `glab` or `hub` it had resolved, such as a test's stand-in,
+  was handed its own call back by the shim: the two started processes until
+  the host was out of memory. A shim now forwards only to what follows its own
+  directory on `PATH`, and refuses a chain of shim calls that nests past its
+  limit.
+
+## [0.428.0] - 2026-12-15
+
+### Changed
+
+- The dispatch dashboard's Capacity view leads with a chip an account (its
+  slots held, then the lowest quota its current windows leave, or the state
+  that keeps the quota unknown), a fleet overview (the slots held, the worker
+  briefs, the frontier share of the tokens, the hourly concurrency and each
+  stage's split) and a callout for queued work no eligible account can
+  start. At 1024px and wider the accounts line up as one comparison matrix
+  with aligned Account, Slots, Quota, Spend and Routing columns; on a phone
+  they stay tight single-column cards.
+- Each account's routing state is a set of word pills: the stages it serves
+  and the ones it leaves out, its tiers, its worker roles and its effective
+  weight, plus the state that keeps it out of admission. The harness, the
+  provider, the outside consumers and the weight's detail sit behind the
+  account's one disclosure. The dispatcher and worker slot legend now
+  stands once in the Accounts header, and each card shows its occupancy
+  beside the slot counts.
+- A flat-rate plan with no usage windows says so in words (`∞ Flat rate`)
+  rather than reading as an unmetered one; one whose recorded windows have
+  all reset or expired reads as `quota stale`, not unlimited, and one whose
+  read failed says its windows are unreadable. A pay-per-token account's
+  spend cap stands without a quota block beside it. `GET /capacity` also
+  carries an hourly concurrency series, at most one bucket an hour, which
+  says whether every launch record was read; the shared
+  `capacity-snapshot/v1` report is unchanged.
 
 ## [0.427.1] - 2026-12-15
 
@@ -15353,7 +15710,19 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.427.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.434.0...HEAD
+[0.434.0]: https://github.com/jig-harness/jig/compare/v0.433.1...v0.434.0
+[0.433.1]: https://github.com/jig-harness/jig/compare/v0.433.0...v0.433.1
+[0.433.0]: https://github.com/jig-harness/jig/compare/v0.432.0...v0.433.0
+[0.432.0]: https://github.com/jig-harness/jig/compare/v0.431.0...v0.432.0
+[0.431.0]: https://github.com/jig-harness/jig/compare/v0.430.1...v0.431.0
+[0.430.1]: https://github.com/jig-harness/jig/compare/v0.430.0...v0.430.1
+[0.430.0]: https://github.com/jig-harness/jig/compare/v0.429.3...v0.430.0
+[0.429.3]: https://github.com/jig-harness/jig/compare/v0.429.2...v0.429.3
+[0.429.2]: https://github.com/jig-harness/jig/compare/v0.429.1...v0.429.2
+[0.429.1]: https://github.com/jig-harness/jig/compare/v0.429.0...v0.429.1
+[0.429.0]: https://github.com/jig-harness/jig/compare/v0.428.0...v0.429.0
+[0.428.0]: https://github.com/jig-harness/jig/compare/v0.427.1...v0.428.0
 [0.427.1]: https://github.com/jig-harness/jig/compare/v0.427.0...v0.427.1
 [0.427.0]: https://github.com/jig-harness/jig/compare/v0.426.0...v0.427.0
 [0.426.0]: https://github.com/jig-harness/jig/compare/v0.425.0...v0.426.0

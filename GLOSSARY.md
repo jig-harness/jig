@@ -44,6 +44,24 @@ make, use the entry's term instead.
   order and persists that sequence across restart; a changed authority instance
   requires a fresh authorization handshake.
 
+<a id="authorization-ledger"></a>
+
+- **Authorization ledger** — the append-only record of revocations, narrower
+  grants, and verified identity changes in a *hub*'s directory partition,
+  advanced with a monotonic generation and mirrored outside the point-in-time
+  SQLite backup set. After a restore, the hub replays entries newer than the
+  restored generation before serving an authorization decision, so a backup
+  taken before a revocation cannot reinstate access.
+
+<a id="host-signing-key"></a>
+
+- **Host signing key** — a persistent Ed25519 key pair a host generates for
+  itself at enrollment, separate from the ephemeral X25519 key that decrypts
+  hub-sealed credentials. The host keeps the private key locally and the
+  *hub* records the public key on the enrollment and its revocation
+  tombstone, so the host can sign `POST /v1/leave` and the hub can verify
+  it after revocation.
+
 <a id="scope-invalidation"></a>
 
 - **Scope invalidation** — a feed event that tells a consumer to remove a row
@@ -169,10 +187,13 @@ make, use the entry's term instead.
 - **Invariant** — the tool-independent statement of a practice ("every
   committed generated file has a drift check"), as opposed to any particular
   tool that implements it.
+<a id="disposition"></a>
+
 - **Disposition** — a written behavioral default ("systematic over
   improvised", "no backward compatibility yet") paired with the explicit
   condition under which it flips (its *flip condition*). A disposition
-  without a flip condition becomes dogma.
+  without a flip condition becomes dogma. In the Procedures pilot's records it
+  means something else: a person's decision about one *finding*.
 - **Tool delta** — a runtime-specific instruction file (`CLAUDE.md`,
   `.cursorrules`, …) carrying only what is specific to that runtime, with the
   universal instruction file brought in by the runtime's import or native
@@ -602,7 +623,7 @@ make, use the entry's term instead.
   watchdog notices it; when the job belongs to serialized post-merge
   verification, the watchdog also cancels the run, since it holds the slot
   every newer run waits behind.
-- **Enterprise Managed User** — a GitHub account that an enterprise
+- <a id="enterprise-managed-user"></a>**Enterprise Managed User** — a GitHub account that an enterprise
   manages through its identity provider: GitHub creates it when the
   identity provider provisions the user, from an identifier the identity
   provider supplies. On GitHub.com, its visible login joins a handle and the
@@ -711,6 +732,26 @@ make, use the entry's term instead.
   keeps the cause open and continues collecting evidence. Confirmed recovery
   closes the issue and re-arms reporting; silence does not. See
   [M11](modules/M11-process-observability/README.md#scheduled-failures-one-issue-per-cause).
+- <a id="watched-workflow"></a>**Watched workflow** — a workflow a repository
+  will name in `ci.watch_workflows` on its default branch. The hub will cache
+  its run references, and reconciliation and remediation will act on its
+  failures. Planned, not built yet: see the
+  [reactive remediation design](design/reactive-remediation.md#trusted-ref-watch-policy).
+- <a id="recovery-closure"></a>**Recovery closure** — closing the canonical
+  tracker issue on a later complete passing run of the
+  [watched workflow](#watched-workflow) that covers the same branch and scope
+  and executed the job, step or check whose failure opened the issue. A passing
+  run observed as older than the latest failure never closes it. Planned, not
+  built yet: see the
+  [reactive remediation design](design/reactive-remediation.md#owner-leased-m11-canonical-issue-reconciler).
+  *Avoid*: confirmed recovery, mechanical recovery (both name other ideas).
+- <a id="host-health"></a>**Host health** — the operational health of an
+  enrolled dispatch host, observed as a host silent past three of its tick
+  intervals, reporting repeated preflight or credential health failures, or a
+  hub partition reporting red apply lag or persistent webhook drift. The
+  design frames a silent or unhealthy host as a read-only operations card for
+  a person. Planned, not built yet: see the
+  [reactive remediation design](design/reactive-remediation.md#host-health-extension-silent-or-unhealthy-dispatch-hosts).
 
 - **ADR (architecture decision record)** — a short numbered document capturing
   one significant decision, its context, and its consequences. Append-only
@@ -830,6 +871,24 @@ make, use the entry's term instead.
   pull requests merge, usually because it keeps in one place something every
   change adds to (a count, a list, a version). Measuring the conflicts
   finds it; moving that fact out of the shared place removes it.
+- <a id="recurring-rework"></a>**Recurring rework** — the same work redone
+  across many runs while each run stays inside its own limits: the same
+  changes conflict again, one change undoes another, or a person steps in
+  more often. Only a comparison of windows of evidence shows it
+  ([M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)).
+- <a id="opposing-edits"></a>**Opposing edits** — a later change that undoes
+  an earlier one at the same path: it removes the lines the earlier change
+  added and puts back the lines it removed, each by at least a declared share
+  (where the earlier change only added, or only removed, that one side
+  decides). Replacing the lines with other lines is no undo, and two changes
+  touching the same file is only overlap. A revert someone states, and a person
+  correcting their own change, are kept apart from an undo between different
+  owners.
+- <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
+  (features, documentation, fixes) a window holds. A window with more of a
+  kind that always conflicts more shows a higher share without any change in
+  how each kind fares, so a comparison reweights each kind by the baseline's
+  mix before it calls anything worse.
 - <a id="merge-replay"></a>**Merge replay** — merging the two parents of a past merge commit again,
   without a working tree (`git merge-tree`), to see what conflicted then and
   why. Jig's conflict report replays every merge in a range of time and gives
@@ -1288,6 +1347,9 @@ make, use the entry's term instead.
   on failure; if the watcher itself stops, the report goes missing and the
   monitor raises the incident. Reporting only on failure would make a dead
   watcher look like a healthy quiet one.
+
+<a id="digest"></a>
+
 - **Digest (content digest)** — a hash of an artifact's exact bytes, such as
   the `sha256:…` that names a container image (`image@sha256:…`). Unlike a
   tag, which can be moved to other bytes, a digest always names the same
@@ -1436,6 +1498,63 @@ make, use the entry's term instead.
   seeding a database.
 
 ## Review & learning
+
+<a id="jig-procedure"></a>
+
+- **Jig procedure** — a proposed way to repeat a maintenance check. It
+  names the evidence to examine, where a model may help and how to verify
+  the result. A team could define one locally or select it by name at a
+  fixed revision of a shared *procedure catalog*.
+- **Procedure catalog** — a proposed collection of named procedures,
+  checks and instructions that a team maintains in its own repository.
+
+<a id="finding"></a>
+
+- **Finding (Procedures pilot)** — one cause that a check reported in one
+  repository. Seeing the same cause again updates it rather than adding
+  another.
+
+<a id="intervention"></a>
+
+- **Intervention** — in the proposed Procedures pilot, a merged change meant
+  to remove the cause of a *finding*, recorded with the goal it should meet.
+
+<a id="recheck"></a>
+
+- **Recheck** — in the proposed Procedures pilot, a later look, after an
+  *intervention*, at whether its cause is still there.
+
+<a id="judge"></a>
+
+- **Judge** — in the proposed Procedures pilot, a model that examines
+  the same evidence as a check and can propose adding or dismissing a
+  finding. An independent grader assesses the result.
+
+<a id="jig-exchange"></a>
+
+- **Jig Exchange** — a proposed directory for finding extensions, their
+  authors, access requirements and evaluation results. A listing grants
+  no permission to run an extension.
+
+- <a id="blind-reading"></a>**Blind reading** — an independent account of
+  what a pull request diff's observable behaviour does, written from only
+  the relevant diff and bounded code context. It is frozen before a
+  separate comparison sees the description, and excludes the title, commit
+  messages, issue text, prior reviews, check results and future fixes.
+  The comparison checks the description against it, grounding each
+  material discrepancy — an omitted side effect, scope creep or a claim of
+  unfinished behaviour — in evidence. It checks whether a description
+  matches the diff, not whether the change does what the issue asked
+  (*checking intent*), and adds to ordinary semantic review rather than
+  replacing it
+  ([M7](modules/M7-pr-lifecycle-review/README.md#checking-a-description-against-the-diff-a-study),
+  [the study](design/blind-reading-study.md)).
+- <a id="checking-intent"></a>**Checking intent** — asking whether a
+  change does what its issue and acceptance criteria asked, which an
+  intent-aware reviewer's issue context helps answer. Distinct from a
+  *blind reading*, which asks whether the description matches the diff's
+  observable behaviour; an accurate description can still be the wrong
+  change.
 
 - **Shadow reviewer** — an in-house automated PR reviewer that runs alongside
   commercial review bots in comment-only mode, so its quality can be measured
@@ -1708,6 +1827,20 @@ make, use the entry's term instead.
   group as one card, and one answer on it is sent to each target as that
   target's own answer; `jig ask --waiting` names each need's group
   ([design](design/need-classes.md#identical-questions-fold)).
+- **Durable question identifier** — the identifier of a need's question that
+  stays the same across ticks and reloads for as long as the question is open,
+  derived from the need's class, target, decision key (a thread park's own key
+  included) and occurrence identity rather than from its wording, so two
+  questions on one pull request, or one question reopened on the same target,
+  never share an identifier and an answer or receipt always names the
+  question it replies to.
+- **Option version** — the digest of a need's framing (question, options and
+  recommended option). A change to any of these produces a new option version,
+  and an answer to an older version is refused rather than applied.
+- **Heavier-first ranking** — the Merge view's order for ready pull requests:
+  priority, pickups waiting for that merge, high-risk changed lines, total changed lines
+  and time ready, so larger changes land first and smaller ones absorb the
+  conflicts ([design](design/dispatch-dashboard.md)).
 - **Decision class** — one row of the *HITL* registry, named by a short
   slug (`merge`, `scope`, `human-thread`, …): a kind of decision that must
   stay a person's. A repository lists its classes in
@@ -1769,21 +1902,21 @@ make, use the entry's term instead.
 - **Attested class** — a *decision class* whose answers count only with
   proof that a person, not a pass posting under their login, gave them
   ([design](design/structured-answers.md#who-may-answer)).
-- **Pass trust boundary** — the mechanisms that hold an unattended drive pass
-  to its limits rather than relying on its instructions alone: refusing direct
-  pushes and merges (the *drive pass guard* and remaining runtimes outside the
-  hook), checking review-thread resolution, verifying launch records and the
-  installed plugin copy, and validating the site's sync record — each with the
-  residual bypass the
+- <a id="pass-trust-boundary"></a>**Pass trust boundary** — the mechanisms
+  that hold an unattended drive pass to its limits rather than relying on its
+  instructions alone: refusing direct pushes and merges (the
+  *drive pass guard* and the POSIX *pass-guard shim directory*), checking
+  review-thread resolution, verifying launch records and the installed plugin
+  copy, and validating the site's sync record — each with the residual
+  bypasses the
   [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-  records, whether as open work or an accepted risk. It distinguishes those
-  mechanism-backed boundaries from the two accepted shared-login risks no
-  mechanism narrows: a pass's shared login does not establish that a trusted
-  comment (such as a park answer, drive ledger entry, takeover claim, or
-  follow-up marker) or a `Ratchet-Loosen` trailer came from a person. Without
-  a separate pass identity, an act from the dashboard's page is trusted as
-  `jig send` from the person's terminal is
-  ([plan item 40](design/plan.md#40-the-pass-trust-boundary-as-mechanisms)).
+  records as accepted risks. It distinguishes those mechanism-backed
+  boundaries from the two accepted shared-login risks no mechanism narrows: a
+  pass's shared login does not establish that a trusted comment (such as a
+  park answer, drive ledger entry, takeover claim, or follow-up marker) or a
+  `Ratchet-Loosen` trailer came from a person. Without a separate pass
+  identity, an act from the dashboard's page is trusted as `jig send` from
+  the person's terminal is.
 - <a id="drive-pass-guard"></a>**Drive pass guard** — the pre-tool
   *agent-runtime hook* check that the driver's pass marker switches on for an
   unattended drive pass to refuse direct Git pushes, Git merges, forge
@@ -1796,6 +1929,25 @@ make, use the entry's term instead.
   on instructions
   ([drive-pr](plugin/skills/drive-pr/README.md#push-hold),
   [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+- <a id="pass-guard-shim-directory"></a>**Pass-guard shim directory** — the
+  per-pass temporary directory `drive-pr` prepends to `PATH` on POSIX hosts
+  for each spawned pass, holding wrapper scripts for those of `git`, `gh`,
+  `glab` and `hub` found on the installation-time `PATH` that enforce the
+  pass guard's direct push, merge and pull refusal rules outside the pre-tool
+  hook (OpenCode passes, custom pass commands, Codex passes without hook
+  trust, and script files run inside a pass). A tool missing at installation
+  gets no wrapper, so a pass that later installs it into an already searched
+  directory reaches it without a shim where no pre-tool hook covers the pass.
+  The installation exports `JIG_DRIVE_PASS_SHIM_DIR` and writes a
+  configuration file recording the pass's driven pull request, worktree,
+  common git directory, remotes and temporary-directory root (recorded on
+  native Windows as well, without wrapper scripts). `start-merge.ts` binds
+  its exempt merge to that install-time record, while `guarded-push.ts`
+  takes its target from the pass's `DRIVE_PR_TARGET` environment value,
+  which the pass can change or unset; the remaining same-user and platform
+  gaps stay recorded as accepted risks
+  ([mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions),
+  [drive-pr](plugin/skills/drive-pr/README.md#push-hold)).
 - **Autonomy level** — how far an agent may decide without asking a person:
   `attended`, the default, `unattended`, or `wide`, which also takes
   *provisional decisions*. A repository sets it and caps it with its
@@ -2311,7 +2463,7 @@ make, use the entry's term instead.
   timer and inside its *probe share*. The forge's makes one search a minute
   by default over every repository it dispatches (one search for each forge account it reads them with, on a host serving several), and wakes only the ticks
   of the repositories where a pull request was updated or its checks
-  changed. Linear's asks each tracker scope the tick reads (one team, read
+  changed, or, for a served pickup repository, an issue changed. Linear's asks each tracker scope the tick reads (one team, read
   with one credential) once a minute by default whether an item it serves,
   or a comment on one, changed, and wakes every repository of a scope that
   did. A run with no change starts nothing.
@@ -3327,6 +3479,57 @@ make, use the entry's term instead.
   within the host's approved scope, and to read its own pull request from
   the hub's copy. Waiting for updates and reading pull requests are its only
   permissions.
+- <a id="host-self-enrollment"></a>**Host self-enrollment** — enrolling a
+  dispatcher host with a *hub* by proving the contributor's identity and
+  repository write access through the hub's human sign-in flow instead of
+  waiting for a hub administrator to run `jig hub approve`. The hub verifies
+  the contributor's repository write permissions, scopes the resulting *host
+  credential* to those repositories, records the contributor as the host's
+  owner and logs the enrollment in the audit trail. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="contributor-only-dispatcher"></a>**Contributor-only dispatcher** — an
+  enrolled *dispatcher* host configured with `owner: false` (or `mode:
+  contributor`) that runs drives, pickups and follow-ups only for the people
+  its local `serve[]` list names, and never holds a repository *owner lease*
+  or runs single-writer repository owner duties. Always-on owner hosts hold
+  those duties while each engineer runs their own workstation dispatcher. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="host-owner-scoped-visibility"></a>**Host-owner-scoped visibility** —
+  the *hub* source-feed rule that shows an authenticated contributor the
+  *fleet* and *machine* details (capacity, accounts, walls, tick receipts and
+  workspace paths) of their own enrolled hosts beside shared repository
+  *public* work, without exposing any peer's private host. See
+  [design/hub-enterprise-auth.md](design/hub-enterprise-auth.md).
+- <a id="idp"></a>**IdP (identity provider)** — an external service that signs
+  a person in and attests who they are (and optionally which groups they
+  belong to) to another application, such as GitHub OAuth, Okta, Microsoft
+  Entra or Google Workspace.
+- <a id="oidc"></a>**OIDC (OpenID Connect)** — an identity layer built on
+  OAuth 2.0 that lets an application verify a person's sign-in and claims
+  through a signed *JWT* issued by an *IdP*, using standard discovery
+  metadata and a public *JWKS*.
+- <a id="jwt"></a>**JWT (JSON Web Token)** — a compact, signed JSON object an
+  identity provider or front issues to assert claims about a signed-in
+  subject, audience, issuer and expiry time.
+- <a id="jwks"></a>**JWKS (JSON Web Key Set)** — a JSON document of public
+  signing keys published by an *IdP* so a relying service can verify *JWT*
+  signatures without sharing a secret.
+- <a id="pkce"></a>**PKCE (Proof Key for Code Exchange)** — an OAuth 2.0 and
+  *OIDC* extension that binds an authorization code to a per-flow secret
+  verifier, preventing an intercepted callback code from being redeemed by
+  another client.
+- <a id="csrf"></a>**CSRF (cross-site request forgery)** — an attack in which
+  a third-party web page tricks a signed-in person's browser into sending an
+  unintended state-changing request carrying their session cookie.
+- <a id="tls"></a>**TLS (Transport Layer Security)** — the cryptographic
+  protocol that encrypts network connections and authenticates servers for
+  HTTPS.
+- <a id="saml"></a>**SAML (Security Assertion Markup Language)** — an
+  XML-based enterprise single-sign-on protocol for exchanging authentication
+  assertions between an *IdP* and a service provider.
+- <a id="scim"></a>**SCIM (System for Cross-domain Identity Management)** — a
+  standard REST protocol for automating user and group provisioning and
+  deprovisioning from an enterprise directory.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.
@@ -3636,6 +3839,29 @@ make, use the entry's term instead.
   except for a notification about the stop of a session it started, which
   its row for that session already covers. One dashboard filters
   it; it is never rendered into a report file.
+- <a id="delivery-goal"></a>**Delivery goal** — a measurable
+  product-effect claim a change makes, captured at shaping before the
+  intervention: its intended effect, scope, baseline (value, unit and
+  window), expected direction, tolerance for regressions, comparison
+  window, owner, due date and conditions for reconsidering the decision;
+  a change with no measurable product effect states why no
+  [outcome check](#outcome-check) is owed. In the proposed handoff, not
+  yet built, the post-merge stage links the intervention once to a
+  Procedures outcome record, and the later check records improved,
+  regressed or inconclusive there
+  ([the outcome check study](design/outcome-check-study.md)).
+- <a id="outcome-check"></a>**Outcome check** — the later measurement of
+  a [delivery goal](#delivery-goal) against its baseline over a comparison
+  window comparable through overlap-aware admission: merged-pull-request
+  conflict share, validation waits and the same completed-work
+  denominator. It is pending before its due date, overdue after it
+  without a live observation, improved, regressed or inconclusive; a
+  historical replay never settles a live obligation and a live repeat
+  observation reopens a finding without triggering its own fix. The
+  proposal records it once in a procedure's outcome record, kept separate from
+  normal delivery closure and from live verification, which says what the
+  deployed environment did at the merge; it is not a delivery metric
+  ([M11](modules/M11-process-observability/README.md)).
 - **Failure ledger** — the *dispatcher*'s count of what failed in a row,
   a table of its state database: one row per action it retries on its own
   (a label write, a notification's delivery, a nudge, a claim end), per
@@ -3711,6 +3937,29 @@ make, use the entry's term instead.
   against it. A gauge of the *load factor*, so the *dispatcher* starts no
   more passes than the host can test in time
   ([overlap-aware admission](design/overlap-aware-admission.md#validation-capacity)).
+- <a id="start-limit"></a>**Start limit** — a rule that holds new starts
+  while the stage after them is full, so a line starts no more work than its
+  slowest stage can finish. Where that stage is a person, it holds new
+  pickups while enough work waits for them and the oldest has waited long
+  enough, and resumes once the queue drains to a lower depth. It never
+  holds what empties the queue: drives, conflict repair, merges and
+  follow-ups. Jig enforces none; its practice and an experimental study
+  come first
+  ([M12](modules/M12-parallel-agent-ergonomics/README.md#limiting-starts-at-the-slowest-stage-a-worked-example)).
+  Not the *load factor*, which holds starts while the host itself is full.
+- <a id="censored-wait"></a>**Censored wait** — a wait whose start or end
+  the record did not see: still open when the record ends, already open
+  when it begins, or begun somewhere in a stretch the record cannot speak
+  for. It is counted with the bound the record gives, such as "open at
+  least this long", never dropped and never closed at the record's edge, so
+  a measure of waiting keeps the longest waits
+  ([M11](modules/M11-process-observability/README.md#counting-waits-without-dropping-open-work)).
+- <a id="lost-readiness"></a>**Lost readiness** — a ready pull request
+  ceasing to be ready before anyone merged it, so it is driven again: it
+  fell into conflict with its base, or its head moved past the one its
+  checks verified. Counted by cause and per merged pull request, it
+  is what a slow review queue costs beyond the wait itself
+  ([the study](design/review-capacity-study.md#what-counts-as-waiting-on-a-person)).
 - **Served person** — a person a *dispatcher*'s host works for, named with
   their forge logins and tracker identities in the host's own dispatch
   file. An open item a person with write access assigned to them, and each

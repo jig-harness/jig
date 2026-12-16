@@ -4,7 +4,11 @@
  * they spawn in, and a fake `linear` client.
  */
 
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 export const SCRIPTS = join(import.meta.dir, "..", "scripts");
 export const OVERLAY = join(import.meta.dir, "fixtures", "overlay.yaml");
@@ -52,4 +56,39 @@ ${branches}
 echo "unexpected linear invocation: $*" >&2
 exit 3
 `;
+}
+
+/**
+ * Spawns `list_comments.ts` against a fake `linear` answering `payload` for
+ * the first page of `ENG-1`'s comments, and `more` for the later ones. The
+ * fake's directory is pushed onto `dirs` for the caller to remove.
+ */
+export function runListComments(
+  dirs: string[],
+  args: string[],
+  payload: string,
+  more: Array<{ variables: string; payload: string }> = [],
+) {
+  const operation = "query TrackerComments";
+  const bin = mkdtempSync(join(tmpdir(), "do-item-comments-"));
+  dirs.push(bin);
+  writeFakeProgram(
+    join(bin, "linear"),
+    linearApiStub([
+      {
+        operation,
+        variables: '{"id":"ENG-1","team":"ENG","after":null}',
+        payload,
+      },
+      ...more.map((m) => ({ operation, ...m })),
+    ]),
+  );
+  return spawnSync(
+    process.execPath,
+    [join(SCRIPTS, "list_comments.ts"), ...args],
+    {
+      encoding: "utf8",
+      env: { ...gitCleanEnv(), PATH: `${bin}${delimiter}${process.env.PATH}` },
+    },
+  );
 }

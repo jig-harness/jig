@@ -29,6 +29,7 @@ import { executeBrief } from "../execute.ts";
 import { leasesDir } from "../leases.ts";
 import { KEEP_MARKER, reapExpiredRuns } from "../reaper.ts";
 import { deriveBriefId } from "../runner.ts";
+import { parseClaudeJsonOutput } from "../claude-stream.ts";
 import {
   buildHarnessCommand,
   buildOpenCodePolicy,
@@ -39,7 +40,6 @@ import {
   hasReadOnlyShell,
   openCodePolicyFor,
   parseBlockedResponse,
-  parseClaudeJsonOutput,
   parseOpenCodeOutput,
   promptProblem,
   MAX_PROMPT_BYTES,
@@ -152,7 +152,10 @@ describe("per-harness command and policy builders", () => {
     expect(spec.argv).toContain("--strict-mcp-config");
     expect(spec.argv[spec.argv.indexOf("--setting-sources") + 1]).toBe("");
     expect(spec.argv).toContain("--output-format");
-    expect(spec.argv[spec.argv.indexOf("--output-format") + 1]).toBe("json");
+    expect(spec.argv[spec.argv.indexOf("--output-format") + 1]).toBe(
+      "stream-json",
+    );
+    expect(spec.argv).toContain("--verbose");
     expect(spec.argv).not.toContain("--dangerously-skip-permissions");
   });
 
@@ -859,6 +862,7 @@ workers:
       roleConfig,
       mode: "ro",
       tools: null,
+      maxTurns: null,
       timeoutMs: 30_000,
       repoRoot: dir,
       targetDir: dir,
@@ -938,6 +942,7 @@ workers:
       roleConfig,
       mode: "patch",
       tools: null,
+      maxTurns: null,
       timeoutMs: 30_000,
       repoRoot: dir,
       targetDir: dir,

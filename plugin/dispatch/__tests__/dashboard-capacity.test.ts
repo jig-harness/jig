@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -6,6 +6,9 @@ import { closeDatabase, openDatabase } from "../../shared/records/db.ts";
 import { failed } from "../../shared/outcome.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import { serveDashboard } from "../dashboard.ts";
+import { buildCapacitySnapshot } from "../lib/capacity-core.ts";
+import { capacityAnswer } from "../lib/dashboard-capacity.ts";
+import { MAX_CONCURRENCY_BUCKETS } from "../lib/dashboard-contract.ts";
 import { type PassUsageRow, recordPassUsage } from "../lib/pass-usage.ts";
 import { PASS_USAGE_SQL } from "../lib/pass-usage-schema.ts";
 import { closeStateDb, MIGRATIONS, stateDb, statePath } from "../lib/state.ts";
@@ -492,4 +495,94 @@ it("reports local capacity unavailable while serving a hub or database snapshot"
       dashboard.stop();
     }
   }
+});
+
+describe("the hourly concurrency series a read passes through", () => {
+  const window = { sinceMs: NOW - DAY, untilMs: NOW };
+  const snapshot = buildCapacitySnapshot({
+    window,
+    nowMs: NOW,
+    accounts: [],
+    launches: [],
+    ticks: [],
+    startup: new Map(),
+    walls: new Map(),
+    sessions: [],
+    reviews: [],
+    reviewSources: [],
+    unread: { receipts: 0, launchRecords: 0, startupRows: 0, sessionFiles: 0 },
+  });
+  const series = (
+    buckets: unknown,
+    stepMinutes = 60,
+    complete: unknown = true,
+  ) => ({
+    stepMinutes,
+    buckets,
+    complete,
+  });
+
+  it("passes a bounded series of whole hours through", () => {
+    const hours = series([
+      { at: isoFromMs(NOW - 2 * HOUR), launches: 2 },
+      { at: isoFromMs(NOW - HOUR), launches: 0 },
+    ]);
+    const answer = capacityAnswer({ snapshot, concurrencyHours: hours });
+    expect(answer.ok).toBe(true);
+    expect(answer.ok && answer.value).toMatchObject({
+      concurrencyHours: hours,
+    });
+  });
+
+  it("refuses a series that is not one bucket an hour at most, with a count that is a count", () => {
+    const tooMany = Array.from(
+      { length: MAX_CONCURRENCY_BUCKETS + 1 },
+      (_, i) => ({ at: isoFromMs(NOW - (i + 1) * HOUR), launches: 1 }),
+    );
+    const refused: unknown[] = [
+      series([], 0),
+      series([], -1),
+      series([], 1.5),
+      // A series with no bucket draws no observation at all.
+      series([]),
+      series([{ at: "yesterday", launches: 1 }]),
+      series([{ at: "2026-11-30T12:00:00+01:00", launches: 1 }]),
+      // A date the calendar does not have passes the shape and names no moment.
+      series([{ at: "2026-02-30T00:00:00.000Z", launches: 1 }]),
+      // Buckets out of order, or not one declared step apart, draw a timeline
+      // the read never took.
+      series([
+        { at: isoFromMs(NOW - HOUR), launches: 1 },
+        { at: isoFromMs(NOW - 2 * HOUR), launches: 1 },
+      ]),
+      series(
+        [
+          { at: isoFromMs(NOW - 2 * HOUR), launches: 1 },
+          { at: isoFromMs(NOW - HOUR), launches: 1 },
+        ],
+        120,
+      ),
+      series([
+        { at: isoFromMs(NOW - 2 * HOUR), launches: 1 },
+        { at: isoFromMs(NOW - 2 * HOUR), launches: 1 },
+      ]),
+      series([{ at: isoFromMs(NOW - HOUR), launches: -1 }]),
+      series([{ at: isoFromMs(NOW - HOUR), launches: 1.5 }]),
+      series([{ at: isoFromMs(NOW - HOUR), launches: "1" }]),
+      series(tooMany),
+      series("none"),
+      // Whether launches were left out is stated, never guessed.
+      {
+        stepMinutes: 60,
+        buckets: [{ at: isoFromMs(NOW - HOUR), launches: 1 }],
+      },
+      series([{ at: isoFromMs(NOW - HOUR), launches: 1 }], 60, "yes"),
+    ];
+    for (const concurrencyHours of refused)
+      expect({
+        answer: capacityAnswer({ snapshot, concurrencyHours }),
+      }).toMatchObject({
+        answer: { ok: false, failure: { code: "capacity-unreadable" } },
+      });
+  });
 });

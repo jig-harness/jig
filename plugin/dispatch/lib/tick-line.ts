@@ -7,6 +7,7 @@
  */
 import { accountStartupNeeds } from "./account-startup.ts";
 import { narrowing } from "./account-tiers.ts";
+import { stageCapPart } from "./account-stage-caps.ts";
 import { creditNeeds } from "./provider-park.ts";
 import { sharedAccountQuotaNeeds } from "./shared-account-needs.ts";
 import { weightReport } from "./account-report.ts";
@@ -27,6 +28,11 @@ import type {
   LineSnapshot,
   LineUsage,
 } from "./dashboard-contract.ts";
+import type { DependencyHoldRef } from "./dashboard-relay-contract.ts";
+import {
+  isRoundObservation,
+  type LedgerRoundObservation,
+} from "../../skills/drive-pr/scripts/lib/state/ledger-round-evidence.ts";
 import {
   answersFrom,
   insertLeaves,
@@ -94,6 +100,9 @@ import { receiptJson, type TickReceipt } from "../receipts.ts";
 import type { ClaimedItem, DrivenPr, RepoReport, WantedItem } from "./types.ts";
 import { type PrLinkText, workLinks } from "./work-links.ts";
 import type { IssueKeys } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+
+type VisibilityTracker = Pick<Tracker, "sharesVisibility">;
 import { parseMs } from "../../shared/time.ts";
 
 /** Copy the outcome log's new rows into its month files; false, with the reason on the receipt, when the copy failed. */
@@ -105,6 +114,130 @@ export function copyLog(receipt: TickReceipt): boolean {
     receipt.logCopyFailed = `the outcome log's month files were not brought up to date, and the next tick copies the rows again: ${failureText(error)}`;
     return false;
   }
+}
+
+function issuePrioritiesOf(tracked: {
+  pickups: WantedItem[];
+}): Map<string, string | number | null> {
+  const priorities = new Map<string, string | number | null>();
+  for (const pickup of tracked.pickups) {
+    const priority = pickup.queueIssue?.priority;
+    if (typeof priority === "number" && Number.isFinite(priority))
+      priorities.set(pickup.key, priority);
+  }
+  return priorities;
+}
+
+function blockingRelations(
+  pickup: WantedItem | undefined,
+): readonly { type: string; issue: string }[] {
+  const relations = (
+    pickup?.queueIssue as
+      | { relations?: readonly { type: string; issue: string }[] | null }
+      | undefined
+  )?.relations;
+  return (relations ?? []).filter((relation) => relation.type === "blocks");
+}
+
+const QUALIFIED_ISSUE = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)#/;
+
+/** The repository that owns a related tracker item: a qualified key names it, else the tracker's own repository. */
+function holdRepoOf(
+  slug: string,
+  issueRepository: string | null | undefined,
+  issue: string,
+): string {
+  const qualified = QUALIFIED_ISSUE.exec(issue);
+  return qualified !== null
+    ? (qualified[1] as string)
+    : (issueRepository ?? slug);
+}
+
+function holdRefOf(
+  slug: string,
+  issueRepository: string | null | undefined,
+  tracker: VisibilityTracker | null | undefined,
+  sourceKey: string,
+  relation: { issue: string },
+  byKey: ReadonlyMap<string, WantedItem>,
+): DependencyHoldRef {
+  const target = byKey.get(relation.issue);
+  const shared =
+    tracker?.sharesVisibility?.(sourceKey, relation.issue) === true;
+  return {
+    repo: holdRepoOf(slug, issueRepository, relation.issue),
+    item: relation.issue,
+    title: shared ? (target?.title ?? null) : null,
+    url: shared ? (target?.url ?? null) : null,
+    source: "tracker-blocks",
+  };
+}
+
+function holdsForPr(
+  slug: string,
+  issueRepository: string | null | undefined,
+  tracker: VisibilityTracker | null | undefined,
+  pr: number,
+  links: ReturnType<typeof workLinks>,
+  byKey: ReadonlyMap<string, WantedItem>,
+): DependencyHoldRef[] {
+  const keys = links.itemsOf(pr) ?? [];
+  return keys.flatMap((key) =>
+    blockingRelations(byKey.get(key)).map((relation) =>
+      holdRefOf(slug, issueRepository, tracker, key, relation, byKey),
+    ),
+  );
+}
+
+function dependencyHoldsOf(
+  repo: { slug: string } | null,
+  forge: { open: ReadonlyArray<{ number: number }> },
+  drives: readonly DrivenPr[],
+  tracked: {
+    pickups: WantedItem[];
+    tracker?: VisibilityTracker | null;
+    issueRepository?: string | null;
+  },
+  links: ReturnType<typeof workLinks> | null,
+): Map<number, DependencyHoldRef[]> {
+  const holds = new Map<number, DependencyHoldRef[]>();
+  if (repo === null || links === null) return holds;
+  const byKey = new Map(tracked.pickups.map((p) => [p.key, p]));
+  const prs = new Set([
+    ...forge.open.map((p) => p.number),
+    ...drives.map((d) => d.number),
+  ]);
+  for (const pr of prs) {
+    const found = holdsForPr(
+      repo.slug,
+      tracked.issueRepository,
+      tracked.tracker,
+      pr,
+      links,
+      byKey,
+    );
+    if (found.length > 0) holds.set(pr, found);
+  }
+  return holds;
+}
+
+function roundEvidenceOf(
+  drives: readonly DrivenPr[],
+): Map<number, readonly LedgerRoundObservation[]> {
+  const evidence = new Map<number, readonly LedgerRoundObservation[]>();
+  for (const drive of drives) {
+    const raw = drive.evidence.roundEvidence;
+    if (typeof raw !== "string" || raw === "") continue;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      const entries = parsed.filter(isRoundObservation);
+      if (entries.length > 0) evidence.set(drive.number, entries);
+    } catch {
+      // A ledger's round evidence that does not parse is left unknown.
+    }
+  }
+  return evidence;
 }
 
 /** What a repository's reads add to its report for the line: its drives, each other target's title and link, its tracker, and, where `repo` names how its branches are named, what links its open pull requests to its items. */
@@ -124,12 +257,22 @@ export function lineInputOf(
     keys?: IssueKeys | null;
     adapter?: string | null;
     issueRepository?: string | null;
+    tracker?: VisibilityTracker | null;
   },
   sessions: SessionsReport,
   repo: { slug: string; branchPattern: string } | null = null,
 ): RepoLineInput {
   const { keys, adapter } = tracked;
   const open = forge.open.map((p) => p.number);
+  const links =
+    repo === null || keys == null || forge.linkTexts === undefined
+      ? null
+      : workLinks(forge.linkTexts, {
+          keys,
+          branchPattern: repo.branchPattern,
+          repository: repo.slug,
+          issueRepository: tracked.issueRepository ?? null,
+        });
   return {
     drives,
     open: forge.ok === false ? null : open,
@@ -169,15 +312,10 @@ export function lineInputOf(
                     : { repository: tracked.issueRepository }),
                 },
         }),
-    links:
-      repo === null || keys == null || forge.linkTexts === undefined
-        ? null
-        : workLinks(forge.linkTexts, {
-            keys,
-            branchPattern: repo.branchPattern,
-            repository: repo.slug,
-            issueRepository: tracked.issueRepository ?? null,
-          }),
+    links,
+    issuePriorities: issuePrioritiesOf(tracked),
+    dependencyHolds: dependencyHoldsOf(repo, forge, drives, tracked, links),
+    prRoundEvidence: roundEvidenceOf(drives),
   };
 }
 
@@ -248,6 +386,7 @@ export function accountsOf(
         ? { workerHeld: workerSlotsHeld(slots) }
         : { workerLeasesUnread: slots.workerLeasesUnread }),
       ...narrowing(account),
+      ...stageCapPart(slots),
       ...(outsideConsumers === undefined
         ? {}
         : { outsideConsumers: [...outsideConsumers] }),

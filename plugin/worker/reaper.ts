@@ -17,10 +17,11 @@ import { isMapping } from "../shared/config-layers.ts";
 import { swallow } from "../shared/errors.ts";
 import { currentMs, parseMs } from "../shared/time.ts";
 import { readActiveLeases } from "./leases.ts";
+import { reapExpiredSessions, SESSIONS_DIR } from "./session-reuse.ts";
 import { workerStateRoot } from "./types.ts";
 
 export const KEEP_MARKER = ".keep";
-const SKIP_ENTRIES = new Set(["leases", "telemetry.jsonl"]);
+const SKIP_ENTRIES = new Set(["leases", "telemetry.jsonl", SESSIONS_DIR]);
 
 function parseIsoTimestamp(value: unknown): number | null {
   if (typeof value !== "string") return null;
@@ -91,6 +92,7 @@ export function reapExpiredRuns(
   const reaped: string[] = [];
   const kept: string[] = [];
   if (!existsSync(stateDir)) return { reaped, kept };
+  reapExpiredSessions(stateDir, ttlMs, nowMs);
 
   const active = readActiveLeases(stateDir, true);
   if (active.unreadable !== undefined) {

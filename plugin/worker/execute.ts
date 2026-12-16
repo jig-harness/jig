@@ -7,21 +7,23 @@
  * commit, and tears down reservations/worktrees/forwarders/leases
  * unconditionally in `finally`.
  */
+import { answerText, classifyWorkerOutput } from "./classify.ts";
+import { parseClaudeJsonOutput } from "./claude-stream.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { providerLaunchOf } from "../dispatch/lib/accounts.ts";
 import { withheldNames } from "../dispatch/lib/credential-env.ts";
 import type {
   MachineAccount,
   MachineConfig,
 } from "../dispatch/lib/machine-config.ts";
-import { spendOf } from "../dispatch/lib/provider-spend.ts";
-import { removeLaunchTranscripts } from "../dispatch/lib/provider-transcripts.ts";
 import { StageStream } from "../dispatch/lib/stream-redact.ts";
+import { spendOf } from "../dispatch/lib/provider-spend.ts";
 import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
-import type { WorkerRoleConfig } from "../dispatch/lib/workers-config.ts";
+import {
+  WORKERS_DEFAULTS,
+  type WorkerRoleConfig,
+} from "../dispatch/lib/workers-config.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
-import { harnessNamed } from "../shared/agent-harness/index.ts";
 import { opencode } from "../shared/agent-harness/opencode.ts";
 import { swallow } from "../shared/errors.ts";
 import {
@@ -30,25 +32,32 @@ import {
   settleOpenReservation,
 } from "../shared/outbound/provider-budget.ts";
 import { microsOf } from "../shared/outbound/provider-money.ts";
-import { run } from "../shared/proc.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import { prepareWorkerLaunch, redactWorkerText } from "./env.ts";
+import {
+  persistRedactedContext,
+  runWorkerProcess,
+  settledSession,
+} from "./execute-runtime.ts";
 import type { LeaseHandle } from "./leases.ts";
 import { accountHarnessName, accountProviderName } from "./policy.ts";
+import {
+  finishSession,
+  planBriefSession,
+  releaseSession,
+  type SessionPlan,
+} from "./session-reuse.ts";
 import {
   accountWorkerUsage,
   recordWorkerUsageBestEffort,
   type UsageAccounting,
 } from "./telemetry.ts";
+import { bestEffortRemoveTranscript } from "./transcripts.ts";
 import {
   buildHarnessCommand,
   buildWorkerPrompt,
-  deadlinePrefix,
   extractCitedPaths,
   hasReadOnlyShell,
-  type OpenCodeParsed,
-  parseBlockedResponse,
-  parseClaudeJsonOutput,
   parseOpenCodeOutput,
 } from "./tools.ts";
 import {
@@ -102,6 +111,12 @@ export interface BriefExecutionInput {
   briefPath: string;
   inboxPath: string;
   briefText: string;
+  /** Redacted `--context-file` text shared by every brief; null without the flag. */
+  context?: string | null;
+  /** The validated `--session-key`; null without the flag. */
+  sessionKey?: string | null;
+  /** The worker state root, where session records live. */
+  stateDir?: string;
   profile: string | undefined;
   runDir: string;
   outboxDir: string;
@@ -110,6 +125,7 @@ export interface BriefExecutionInput {
   mode: WorkerMode;
   tools: readonly string[] | null;
   timeoutMs: number;
+  maxTurns: number | null;
   repoRoot: string;
   targetDir: string;
   repo: string;
@@ -147,38 +163,6 @@ function writeOutboxMarkdown(
   writeFileSync(path, text, { mode: 0o600 });
 }
 
-function bestEffortRemoveTranscript(
-  account: MachineAccount,
-  stdout: string,
-  stderr: string,
-): void {
-  if (account.provider === undefined || account.vendor === claudeCode.name)
-    return;
-  const harness = harnessNamed(account.vendor);
-  if (harness === null) return;
-  const session = harness.sessionIdIn(`${stderr}\n${stdout}`);
-  if (session === null) return;
-  const providerLaunch = providerLaunchOf(account);
-  if (providerLaunch === undefined) return;
-  try {
-    removeLaunchTranscripts(
-      {
-        vendor: account.vendor,
-        configDir: account.configDir,
-        provider: {
-          ...providerLaunch,
-          ...(account.provider.model === undefined
-            ? {}
-            : { model: account.provider.model }),
-        },
-      },
-      [session],
-    );
-  } catch (error) {
-    swallow(error, "worker provider transcript cleanup failed");
-  }
-}
-
 function createBaseBriefResult(
   input: BriefExecutionInput,
   outboxMd: string,
@@ -208,10 +192,17 @@ function createBaseBriefResult(
     tokens: { input: null, cache_write: null, cache_read: null, output: null },
     cost_micros: null,
     num_turns: null,
+    max_turns: input.maxTurns,
+    hit_turn_cap: false,
     cited_paths: [],
     parent_session: input.parentSession,
     error: null,
     question: null,
+    context_attached: input.context != null,
+    session:
+      input.sessionKey == null
+        ? null
+        : { key: input.sessionKey, reused: false, recorded: false, note: null },
   };
 }
 
@@ -280,144 +271,6 @@ function tryReserveWorkerSpend(
       settled: false,
     },
   };
-}
-
-function extractReadableOutput(
-  vendor: string,
-  stdout: string,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-): string {
-  if (vendor === claudeCode.name) {
-    return claudeParsed !== null && claudeParsed.result !== ""
-      ? claudeParsed.result
-      : stdout.trim();
-  }
-  if (vendor === opencode.name) return openCodeParsed?.text ?? stdout;
-  return stdout;
-}
-
-interface ClassifiedWorkerOutput {
-  status: WorkerStatus;
-  error: string | null;
-  question: string | null;
-  outboxBody: string;
-}
-
-function classifyTimeoutOutput(
-  readable: string,
-  stderrTail: string,
-  timeoutMs: number,
-  aborted: boolean,
-  secrets: readonly string[],
-): ClassifiedWorkerOutput {
-  const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
-  const error = aborted
-    ? "worker interrupted by parent signal"
-    : `no answer within ${timeoutSec}s; worker process group was stopped`;
-  const partial = redactWorkerText(readable || stderrTail, secrets).trim();
-  const outboxBody =
-    partial !== ""
-      ? `Worker timed out: ${error}\n\n---\n\n${partial}`
-      : `Worker timed out: ${error}`;
-  return { status: "timeout", error, question: null, outboxBody };
-}
-
-function failureDetailSource(
-  ran: Awaited<ReturnType<typeof run>>,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-): string {
-  if (claudeParsed?.isError === true)
-    return claudeParsed.result || claudeParsed.subtype || "error";
-  if (openCodeParsed?.isError === true)
-    return openCodeParsed.errors.join("; ") || ran.stderrTail;
-  return ran.stderrTail || ran.stderr.trim().split("\n").slice(-3).join(" ");
-}
-
-function classifyFailedOutput(
-  vendor: string,
-  ran: Awaited<ReturnType<typeof run>>,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-  secrets: readonly string[],
-): ClassifiedWorkerOutput {
-  const detail = redactWorkerText(
-    failureDetailSource(ran, claudeParsed, openCodeParsed),
-    secrets,
-  ).slice(0, 1500);
-  let error: string;
-  if (ran.spawnFailed) {
-    error = `could not start ${vendor}: ${detail}`;
-  } else if (ran.bufferExceeded) {
-    error = `${vendor} was killed for exceeding the output buffer limit${detail !== "" ? `: ${detail}` : ""}`;
-  } else {
-    error = `${vendor} exited ${ran.code}${detail !== "" ? `: ${detail}` : ""}`;
-  }
-  const partial =
-    openCodeParsed?.isError === true && openCodeParsed.text !== ""
-      ? redactWorkerText(openCodeParsed.text, secrets).trim()
-      : "";
-  const outboxBody =
-    partial !== "" && (detail === "" || !partial.includes(detail))
-      ? `Worker failed: ${error}\n\n---\n\n${partial}`
-      : `Worker failed: ${error}`;
-  return { status: "failed", error, question: null, outboxBody };
-}
-
-function classifyWorkerOutput(params: {
-  vendor: string;
-  ran: Awaited<ReturnType<typeof run>>;
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>;
-  openCodeParsed: OpenCodeParsed | null;
-  timeoutMs: number;
-  abortSignal: AbortSignal;
-  secrets: readonly string[];
-}): ClassifiedWorkerOutput {
-  const {
-    vendor,
-    ran,
-    claudeParsed,
-    openCodeParsed,
-    timeoutMs,
-    abortSignal,
-    secrets,
-  } = params;
-  const readable = extractReadableOutput(
-    vendor,
-    ran.stdout,
-    claudeParsed,
-    openCodeParsed,
-  );
-  if (ran.timedOut || abortSignal.aborted) {
-    return classifyTimeoutOutput(
-      readable,
-      ran.stderrTail,
-      timeoutMs,
-      abortSignal.aborted,
-      secrets,
-    );
-  }
-  if (
-    ran.spawnFailed ||
-    ran.bufferExceeded ||
-    ran.code !== 0 ||
-    claudeParsed?.isError === true ||
-    openCodeParsed?.isError === true
-  ) {
-    return classifyFailedOutput(
-      vendor,
-      ran,
-      claudeParsed,
-      openCodeParsed,
-      secrets,
-    );
-  }
-  const text = redactWorkerText(readable, secrets);
-  const blocked = parseBlockedResponse(text);
-  return blocked !== null
-    ? { status: "blocked", error: null, question: blocked, outboxBody: text }
-    : { status: "ok", error: null, question: null, outboxBody: text };
 }
 
 async function exportBriefPatchIfNeeded(params: {
@@ -530,8 +383,12 @@ async function spawnAndCollectBrief(params: {
   outboxMd: string;
   wallStart: number;
   startedAtIso: string;
+  sessionPlan: SessionPlan | null;
+  onSessionSettled(): void;
 }): Promise<BriefExecutionOutcome> {
   const {
+    sessionPlan,
+    onSessionSettled,
     input,
     prepared,
     execCwd,
@@ -547,6 +404,8 @@ async function spawnAndCollectBrief(params: {
   const { account, mode, timeoutMs, abortSignal, outboxDir, briefId } = input;
   const secrets = prepared.secrets;
 
+  persistRedactedContext(input.runDir, input.context, secrets);
+
   const stderrRedactor = new StageStream([...secrets]);
   if (reservation !== null) reservation.spawned = true;
   const spawnStart = currentMs();
@@ -558,24 +417,24 @@ async function spawnAndCollectBrief(params: {
     startedMs: spawnStart,
     briefText: input.briefText,
     profile: input.profile,
+    context:
+      input.context == null ? null : redactWorkerText(input.context, secrets),
+    maxTurns: input.maxTurns,
+    turnCapEnforced:
+      account.vendor === claudeCode.name && claudeCode.capabilities.turnCap,
   });
-  const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
-  const argv = promptInArgv
-    ? prepared.argv.map((arg) => (arg === WORKER_PROMPT_TOKEN ? prompt : arg))
-    : prepared.argv;
-  const fullArgv = [...deadlinePrefix(timeoutMs), ...argv];
-  const ran = await run(fullArgv, {
-    cwd: execCwd,
+  const ran = await runWorkerProcess({
+    argv: prepared.argv,
     env: prepared.env,
-    ...(promptInArgv ? {} : { stdin: prompt }),
-    timeoutSec: timeoutMs / 1000,
+    prompt,
+    promptToken: WORKER_PROMPT_TOKEN,
+    timeoutMs,
+    cwd: execCwd,
     signal: abortSignal,
-    reapGroup: true,
-    redactStderr: (chunk, final) => {
-      const took = stderrRedactor.take(Buffer.from(chunk)).text;
-      return final === true ? took + stderrRedactor.finish().text : took;
-    },
+    stderrRedactor,
+    vendor: account.vendor,
   });
+  if (sessionPlan !== null) sessionPlan.started = !ran.spawnFailed;
   const latencyMs = Math.max(0, currentMs() - spawnStart);
 
   const claudeParsed =
@@ -602,8 +461,15 @@ async function spawnAndCollectBrief(params: {
     timeoutMs,
     abortSignal,
     secrets,
+    maxTurns: input.maxTurns,
   });
-  const citedPaths = extractCitedPaths(classified.outboxBody);
+  // Citations come from the answer alone, never from failure diagnostics.
+  const citedPaths = extractCitedPaths(
+    redactWorkerText(
+      answerText(account.vendor, ran.stdout, claudeParsed, openCodeParsed),
+      secrets,
+    ),
+  );
   const patched = await exportBriefPatchIfNeeded({
     mode,
     worktree,
@@ -632,6 +498,8 @@ async function spawnAndCollectBrief(params: {
     tokens: accounting.tokens,
     cost_micros: accounting.costMicros,
     num_turns: claudeParsed?.numTurns ?? null,
+    max_turns: input.maxTurns,
+    hit_turn_cap: classified.hitTurnCap,
     cited_paths: citedPaths,
     error:
       patched.error === null ? null : redactWorkerText(patched.error, secrets),
@@ -639,7 +507,9 @@ async function spawnAndCollectBrief(params: {
       classified.question === null
         ? null
         : redactWorkerText(classified.question, secrets),
+    session: settledSession(sessionPlan, patched.status, baseResult.session),
   };
+  onSessionSettled();
 
   settleBriefAccounting({
     input,
@@ -663,6 +533,8 @@ interface BriefTeardownState {
   reservation: ActiveReservation | null;
   secrets: readonly string[];
   stopForwarder: (() => Promise<void>) | null;
+  sessionPlan: SessionPlan | null;
+  sessionSettled: boolean;
 }
 
 function makeAbortedOutcome(
@@ -757,6 +629,32 @@ function prepareBriefLaunch(
   });
 }
 
+/** Plan the brief's `--session-key` session, if any, and note the plan on its result. */
+function beginBriefSession(
+  input: BriefExecutionInput,
+  state: BriefTeardownState,
+  model: string | null,
+  baseResult: WorkerBriefResult,
+): WorkerBriefResult {
+  state.sessionPlan = planBriefSession({
+    key: input.sessionKey,
+    stateDir: input.stateDir,
+    parentSession: input.parentSession,
+    account: input.account,
+    mode: input.mode,
+    role: input.role,
+    targetDir: input.targetDir,
+    model,
+    ttlMs: input.machine.workers?.ttlMs ?? WORKERS_DEFAULTS.ttlMs,
+  });
+  if (state.sessionPlan === null || baseResult.session === null)
+    return baseResult;
+  return {
+    ...baseResult,
+    session: { ...baseResult.session, note: state.sessionPlan.note },
+  };
+}
+
 async function runBriefLifecycle(
   input: BriefExecutionInput,
   state: BriefTeardownState,
@@ -769,14 +667,8 @@ async function runBriefLifecycle(
     baseResult: WorkerBriefResult;
   },
 ): Promise<BriefExecutionOutcome> {
-  const {
-    wallStart,
-    startedAtIso,
-    launchId,
-    outboxMd,
-    configuredModel,
-    baseResult,
-  } = meta;
+  const { wallStart, startedAtIso, launchId, outboxMd, configuredModel } = meta;
+  let { baseResult } = meta;
   if (input.abortSignal.aborted) {
     return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
   }
@@ -813,12 +705,15 @@ async function runBriefLifecycle(
     return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
   }
 
+  baseResult = beginBriefSession(input, state, configuredModel, baseResult);
   const command = buildHarnessCommand({
+    session: state.sessionPlan?.argv ?? undefined,
     vendor: input.account.vendor,
     mode: input.mode,
     tools: input.tools,
     model: configuredModel,
     effort: input.roleConfig.effort ?? null,
+    maxTurns: input.maxTurns,
     title: `jig worker ${input.role} ${input.briefId}`,
     prompt: WORKER_PROMPT_TOKEN,
     baseEnv: input.baseEnv ?? process.env,
@@ -866,6 +761,10 @@ async function runBriefLifecycle(
     outboxMd,
     wallStart,
     startedAtIso,
+    sessionPlan: state.sessionPlan,
+    onSessionSettled: () => {
+      state.sessionSettled = true;
+    },
   });
 }
 
@@ -887,6 +786,8 @@ export async function executeBrief(
     reservation: null,
     secrets: [],
     stopForwarder: null,
+    sessionPlan: null,
+    sessionSettled: false,
   };
   let worktreeRemoved = true;
   let outcome: BriefExecutionOutcome | undefined;
@@ -929,7 +830,10 @@ export async function executeBrief(
     if (state.worktree !== null) {
       worktreeRemoved = await input.removeWorktree(state.worktree.path);
     }
+    if (state.sessionPlan !== null && !state.sessionSettled)
+      finishSession(state.sessionPlan, "failed");
     input.lease.release();
+    releaseSession(state.sessionPlan);
   }
 
   return {

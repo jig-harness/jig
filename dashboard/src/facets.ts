@@ -74,6 +74,7 @@ export function facetsFor(view: ViewId): readonly Facet[] {
   switch (view) {
     case "needs":
       return ["act", "repo", "person", "stage", "age"];
+    case "work":
     case "merge":
     case "running":
       return ["repo"];

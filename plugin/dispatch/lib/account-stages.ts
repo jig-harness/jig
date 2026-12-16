@@ -29,8 +29,13 @@ const MACHINE_STAGES = [
 ] as const;
 export type MachineStage = (typeof MACHINE_STAGES)[number];
 
-/** The stages that launch a session on an account. */
-const SERVED_STAGES = ["pickup", "rearm", "followup", "steward"] as const;
+/** The stages that launch a session on an account, and so the ones an account can narrow. */
+export const SERVED_STAGES = [
+  "pickup",
+  "rearm",
+  "followup",
+  "steward",
+] as const;
 export type ServedStage = (typeof SERVED_STAGES)[number];
 
 /** The machine file's stages that start no session, so no account serves them. */

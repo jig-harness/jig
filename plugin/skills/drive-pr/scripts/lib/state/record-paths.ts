@@ -12,7 +12,12 @@
  * records the facts.
  */
 import { fail, printCliErr, readStdinAll, writeCliStdout } from "../cli.ts";
-import { parseRoundInput, type RoundFacts } from "./churn-facts.ts";
+import {
+  parseRoundInput,
+  type RecordedRoundEvidence,
+  type RoundFacts,
+} from "./churn-facts.ts";
+import { ROUND_EVIDENCE_WINDOW } from "./ledger-round-evidence.ts";
 import {
   foldRoundPaths,
   normalizeRoundPathsUncapped,
@@ -32,6 +37,7 @@ async function readInput(a: RecordPathsArgs): Promise<{
   facts: RoundFacts;
   round?: number;
   judged?: RoundFacts;
+  evidence?: RecordedRoundEvidence;
 }> {
   if (!a.stdinJson)
     return {
@@ -41,6 +47,20 @@ async function readInput(a: RecordPathsArgs): Promise<{
   const read = parseRoundInput(await readStdinAll());
   if ("problem" in read) fail(2, `record-paths --stdin-json: ${read.problem}`);
   return read;
+}
+
+function foldRoundEvidence(
+  existing:
+    | readonly import("./ledger-round-evidence.ts").LedgerRoundObservation[]
+    | undefined,
+  evidence: RecordedRoundEvidence,
+  round: number,
+): import("./ledger-round-evidence.ts").LedgerRoundObservation[] {
+  const next = [
+    ...(existing ?? []).filter((entry) => entry.round !== round),
+    { round, ...evidence },
+  ].sort((a, b) => a.round - b.round);
+  return next.slice(-ROUND_EVIDENCE_WINDOW);
 }
 
 export async function recordPathsCommand(
@@ -90,6 +110,7 @@ export async function recordPathsCommand(
     facts,
     round: expectedRound,
     judged,
+    evidence,
   } = await readInput(a);
   // The cap `foldRoundPaths` applies is silent by construction — sort,
   // then slice — so a round with genuinely more distinct anchor paths
@@ -171,6 +192,15 @@ export async function recordPathsCommand(
         s.lastEscalatedRound,
         facts,
       ),
+      ...(evidence === undefined
+        ? {}
+        : {
+            roundEvidence: foldRoundEvidence(
+              s.roundEvidence,
+              evidence,
+              s.rounds,
+            ),
+          }),
     };
   });
   if (stale) {

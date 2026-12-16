@@ -116,12 +116,78 @@ the `jig dispatch report` command for its closing report. In such a pass:
   branch holds committed work, push it before a long validation step and
   after each later commit, so a deadline or an interrupted run strands
   less on the host. Where the repository's instructions require validation
-  before every push, they win and the early push is skipped. Each such push is the push step of
+  before every push, they win and the early push is skipped. Where the
+  pre-push hook may run the full gates, the required validation runs first
+  and the push follows it (the bound below says when); that early hook run
+  would otherwise spend one of the validation's two runs before it. Each such push is the push step of
   [review-and-arm.md](review-and-arm.md): `commit-prefix.ts`
   first when `pull_requests.commit_prefix` is set, since a pushed commit is
-  never reworded. A push the repository's pre-push hook refuses is no stop:
-  go on with validation, fix what it found, and push after it. The pull
+  never reworded, and it runs under the deadline timeout below. A push the
+  repository's pre-push hook refuses is no stop:
+  go on with validation, fix what it found, and push after it, within the
+  validation bound below. The pull
   request still opens only after validation and the pre-PR review.
+- **Validation retries are bounded.** Bound validation retries, since each
+  full run of the repository's gates costs a large share of this pass's
+  deadline: run the full gate command at most twice for each validation
+  the repository's plan and the skill's workflow require, each in the
+  foreground and never in the background polled with sleeps; a pre-push
+  hook that runs the full gates counts as a run, and a failed run counts
+  too. A validation required before a commit or the pre-PR review runs and
+  passes before it, and no pre-push hook run can satisfy it: a hook run
+  before it counts as one of its two runs, and the full gate command
+  itself still runs for it when the hook has spent one. Where the final
+  push's hook will run the full gates, the pass makes no push before that
+  validation, so no early hook run spends one of its two runs; the final
+  push's pre-push hook runs after those validations, is never a substitute
+  for one, and reserves one of that validation's two runs. The pass
+  therefore runs the full gate command itself at most once for that
+  validation before the final push, and a successful first full run
+  leaves the final hook's run as its second. After a full run fails, fix
+  what it named and rerun only the checks it named (the failing test
+  files or the named gate); a second full run for that validation runs
+  only once those pass and when a run remains that the final push's hook
+  has not reserved, so a failed first direct run leaves no second run
+  before the final push where that hook will run the full gates. When
+  retrying stops for a validation (a check still fails after two fixes, a
+  full run fails with no unreserved run left, or a second full run
+  fails), push what is committed only where the repository does not
+  require validation before every push and the pre-push hook will not run
+  the full gates again; otherwise push nothing, since that push would
+  launch another full run or break the repository's validation rule.
+  Record failed, and give the closing report the cause gates-failed, its
+  gate_failure only when the base commit and the failing check are both
+  known, and a diagnosis of what failed and what it tried. When the final
+  push's hook fails, fix what it named and rerun only the checks it named
+  (the failing test files or the named gate): a fix that changes
+  committed content runs the complete validation plan and every applicable
+  `do_item.gates` approval on the repair before its commit, as the
+  skill's commit step requires, then repeats the pre-PR review (a new
+  validation with its own two runs) before another push, while a fix that
+  changes nothing committed, an unrelated failure, or a second
+  final-hook failure stops without pushing again, pushes nothing,
+  records failed, and gives the closing report the cause gates-failed,
+  its gate_failure only when the base commit and the failing check are
+  both known, and a diagnosis of what failed and what it tried. The deadline stays a backstop, and this
+  is where the pass wraps up: run every full run and targeted check under
+  a timeout that ends before the deadline with time left to push and
+  record the result, so a hung check cannot hold the pass until the
+  wrapper stops it, and run every push whose pre-push hook may run the
+  full gates — the early push, the stop path's push and the final push —
+  under that same timeout ending before the deadline with time left to
+  record the result, so a hung hook cannot hold the pass either; once two
+  thirds of it have passed (the launch details give its length and end
+  time), start no full run or targeted rerun that cannot finish before
+  it, and start no such push that cannot finish before it; when the pull
+  request cannot be opened in the time left, push under the rule above,
+  record failed and say in the closing report what remains. A pass the
+  wrapper stops at its deadline is recorded as timed-out in the
+  dispatcher's per-pass usage, apart from one the host interrupted. For a
+  fixed batch, the repository's validation plan on each member's staged
+  work before its commit and once over the whole batch diff before the
+  pull request are each a required validation of its own, never a retry:
+  run each once and never drop the whole-batch validation to stay within
+  this bound.
 - **The host's test lock running out is a wait, not a question.** A push
   the pre-push hook refused only because its wait for the host's test lock
   ran out (the lock-wait timeout of the
@@ -183,7 +249,7 @@ the `jig dispatch report` command for its closing report. In such a pass:
 | Script | Purpose | Input | Output |
 |--------|---------|-------|--------|
 | `get_issue.ts` | Fetch an issue | Issue key | JSON with details and sub-issue analysis |
-| `list_comments.ts` | Fetch an issue's comments | Issue key | JSON array of `{ body, createdAt, author, authorAssociation, trustedAuthor }` |
+| `list_comments.ts` | Fetch an issue's comments; with `--verified`, the tracker port's write-verified comment facts (`trusted`, `unverifiedAuthority`, `authorRepositoryWriter`, `editedAt`, `url`, ...), which Step 5a reads an epic's verdict and waiver from | Issue key, optional `--verified` | JSON array of `{ body, createdAt, author, authorAssociation, trustedAuthor }`, or with `--verified` of the port's comment facts |
 | `tracker.ts` | Tracker operations: `start` (queue existing items for the factory identity or a served person), `children`, `transition` (`--post-merge` for the post-merge rule), `comment`, `footprint` (read; write with `--input`), the configured `states` and `labels`, and the `post-merge` policy | `start` requires `--to <factory\|identity>`, accepts keys or `--stdin`, and supports `--no-wait`; other operations take an issue key and their documented arguments | Operation result; `start` prints per-item JSON results |
 | `write-footprint.ts` | Record an item's predicted footprint: the pickup's, the footprint scout's, or `file-issue`'s from a diff | Issue key, `--source <pickup\|scout\|filing>`, `--paths <file>` or `--diff`, optional `--base <ref>` and `--dry-run` | JSON summary of the written record (the payload with `--dry-run`); exit `3` when no path was named, nothing written |
 | `determine_type.ts` | Derive an issue's work type and its depth-table row | Issue JSON (path or `-`) | JSON `{ type, evidence, depth }` |
@@ -196,4 +262,4 @@ the `jig dispatch report` command for its closing report. In such a pass:
 | `pr-plan.ts` | Apply the pull-request policy: a branch name and the base to cut it from, or the plan for opening the current branch's PR | `branch --issue "<KEY>" --title <title> [--issue-json <file>]`, or `open [--issue "<KEY>"] [--issue-json <file>] [--stack-on <branch>] [--accept-oversize <reason>]` | Branch name and base, or the plan (text or `--json`); exit `3` when the policy refuses |
 | `intent-chain.ts` | Write the Refocus intent-chain snapshot (Step 3.5); `--clear-session` removes this session's copy | `IntentChainInput` JSON (stdin or `--input`); nothing with `--clear-session` | Snapshot files and a JSON summary (`path`, `sessionPath`, `pickupId`, `chars`, `arm`, `truncated`, `pointerErrors`); with `--clear-session`, `{ sessionPath, removed }` |
 | `<skill-dir>/../../shared/spec/resolve.ts` | Resolve the requirements, acceptance criteria, tasks and verification commands the issue carries or links (Step 1) | Issue JSON (`--input` or stdin), optional `--summary` | JSON `{ sources, requirements, acceptance, tasks, verification, unresolved }`, or with `--summary` as text: the counts, every requirement, criterion, task and verification command with its key and text, the sources and the unresolved references |
-| `<skill-dir>/../../shared/worker-delegation.ts` | Decide whether read-only scouts run on the host's `scout` worker role (`admit`), and read a finished `jig worker run` into the answers to read and the briefs to run natively (`settle`) | `admit --role --dir [--model] [--briefs]`; `settle --manifest --exit --brief...` | JSON decision (`use`, `code`, `reason`, `shell_timeout_ms`) or settlement (`outcome`, `answers`, `native`); exit `2` on usage |
+| `<skill-dir>/../../shared/worker-delegation.ts` | Decide whether read-only scouts run on the host's `scout` worker role (`admit`), and read a finished `jig worker run` into the answers to read and the briefs to run natively (`settle`) | `admit --role --dir [--model] [--briefs]`; `settle --role <role> [--model <resolved>] --manifest --exit --brief...` | JSON decision (`use`, `retry`, `code`, `reason`, `shell_timeout_ms`) or settlement (`outcome`, `retry`, `answers`, `native`); `retry` is always `false`, and refusals forbid retry and fall back natively; exit `2` on usage |

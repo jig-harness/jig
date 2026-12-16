@@ -12,6 +12,7 @@
  * the longest prefix of its working directory winning), else `FAKE_GH_REPO`.
  * `api graphql` answers the earlier-base queries from `FAKE_GH_GRAPHQL`.
  */
+import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -165,7 +166,7 @@ function spawn(cwd: string, argv: string[], env: Record<string, string>): Ran {
 let sharedAttachBin: { bin: string; realGit: string } | null = null;
 function attachBin(): { bin: string; realGit: string } {
   if (sharedAttachBin !== null) return sharedAttachBin;
-  const realGit = Bun.which("git");
+  const realGit = unshimmedGit();
   if (!realGit) throw new Error("git is required for attach fixtures");
   const bin = mkdtempSync(join(tmpdir(), "attach-pr-bin-"));
   writeFakeProgram(join(bin, "gh"), FAKE_GH);

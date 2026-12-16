@@ -149,6 +149,16 @@ const LAUNCH_WINDOW = `WHERE launches.created_at < ?2 AND (
 const LAUNCH_FIELDS =
   "launches.id, launches.record, launches.exit, launches.result_at, launches.sessions";
 const LAUNCHES = `SELECT ${LAUNCH_FIELDS} FROM launches ${LAUNCH_WINDOW}`;
+/**
+ * Whether a launch created before the read's look-back is left out of it: one
+ * that records no end the window's read would have found may have been
+ * running into the window, and the look-back deliberately counts none of it.
+ */
+const OPEN_BEFORE_LOOKBACK = `SELECT 1 FROM launches WHERE launches.created_at < ?2 AND NOT (
+    launches.created_at >= ?1 OR launches.result_at >= ?3
+    OR CASE WHEN json_valid(launches.record) THEN json_extract(launches.record, '$.endedAt') END >= ?3
+    OR CASE WHEN json_valid(launches.exit) THEN json_extract(launches.exit, '$.at') END >= ?3
+  ) LIMIT 1`;
 const LAUNCHES_WITH_USAGE = `SELECT ${LAUNCH_FIELDS}, pass_usage.stage AS pass_stage,
     pass_usage.billing, pass_usage.cost_micros, pass_usage.model, pass_usage.usage,
     pass_usage.input_tokens, pass_usage.cache_write_tokens, pass_usage.cache_read_tokens, pass_usage.output_tokens
@@ -369,6 +379,7 @@ function readStateRows(
       launches: [] as LaunchFacts[],
       startup,
       dispatchCost: undefined,
+      openBeforeLookback: false,
     });
   const { db } = opened.value;
   const where = statePath(root);
@@ -414,7 +425,19 @@ function readStateRows(
           );
         else startup.set(name, state);
       }
-      return { launches, startup, dispatchCost };
+      const omitted = db
+        .query(OPEN_BEFORE_LOOKBACK)
+        .get(
+          isoFromMs(window.sinceMs - LOOKBACK_MS),
+          isoFromMs(window.untilMs),
+          isoFromMs(window.sinceMs),
+        );
+      return {
+        launches,
+        startup,
+        dispatchCost,
+        openBeforeLookback: omitted !== null,
+      };
     });
   } finally {
     db.close();
