@@ -65,13 +65,19 @@ export function storeSlug(repository: string): string {
   return `${name === "" ? "repository" : name}-${sha256Hex(normalized).slice(0, 16)}`;
 }
 
-function entry(path: string) {
-  try {
-    return lstatSync(path, { throwIfNoEntry: false });
-  } catch (error) {
-    swallow(error, "an unreadable entry is treated as absent");
-    return undefined;
-  }
+/** What is at `path`, or undefined for nothing; throws when it cannot be looked at. */
+const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+
+/** Run a check that looks at the file system; a place it cannot look into is refused. */
+function looking<T>(
+  work: () => Outcome<T, LocationCode>,
+): Outcome<T, LocationCode> {
+  const looked = attempt<Outcome<T, LocationCode>, LocationCode>(
+    "unusable-location",
+    "the store's location cannot be examined",
+    work,
+  );
+  return looked.ok ? looked.value : looked;
 }
 
 /** The longest existing ancestor of `path`, resolved through links, and the rest. */
@@ -113,6 +119,26 @@ function destination(env: Env, repository: string): string {
 
 /** The resolved destination, checked for links and working trees; nothing is created. */
 export function resolveStoreDirectory(
+  env: Env,
+  repository: string,
+): Outcome<string, LocationCode> {
+  return looking(() => resolveDestination(env, repository));
+}
+
+/** Whether the repository already has a store; refuses what a store may not be. */
+export function storeExists(
+  env: Env,
+  repository: string,
+): Outcome<boolean, LocationCode> {
+  return looking(() => {
+    const dir = resolveDestination(env, repository);
+    return dir.ok
+      ? ok(entry(join(dir.value, DATABASE_FILE)) !== undefined)
+      : dir;
+  });
+}
+
+function resolveDestination(
   env: Env,
   repository: string,
 ): Outcome<string, LocationCode> {
@@ -175,20 +201,22 @@ export function prepareStoreDirectory(
     },
   );
   if (!made.ok) return made;
-  const stat = entry(dir);
-  if (stat === undefined || !stat.isDirectory() || stat.isSymbolicLink())
-    return failed("unusable-location", `${dir} is not a directory`);
-  const files = checkFiles(dir);
-  return files.ok ? ok(dir) : files;
+  return looking(() => {
+    const stat = entry(dir);
+    if (stat === undefined || !stat.isDirectory() || stat.isSymbolicLink())
+      return failed("unusable-location", `${dir} is not a directory`);
+    const files = checkFiles(dir);
+    return files.ok ? ok(dir) : files;
+  });
 }
 
-/** Make the database and its siblings owner-only once they exist. */
+/** Make the database and its siblings owner-only once they exist. Throws, so only under `locked`. */
 export function restrictFiles(dir: string): void {
   for (const name of DATABASE_FILES)
     if (entry(join(dir, name))?.isFile()) chmodSync(join(dir, name), 0o600);
 }
 
-/** Remove a file if present, never following a link. */
+/** Remove a file if present, never following a link. Throws, so only under `locked`. */
 export function removeFile(path: string): void {
   if (entry(path) !== undefined) unlinkSync(path);
 }

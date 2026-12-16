@@ -20,17 +20,26 @@ out of scope.
 
 ```sh
 bun tools/procedures/store/cli.ts record --repository example/app --file study.json
-bun tools/procedures/store/cli.ts report --repository example/app [--as-of 2026-12-31T00:00:00Z]
-bun tools/procedures/store/cli.ts expire --repository example/app --retention-days 90 [--as-of <instant>]
+bun tools/procedures/store/cli.ts report --repository example/app
+bun tools/procedures/store/cli.ts expire --repository example/app --retention-days 90
 ```
 
-`record` takes one versioned record (`"version": 1` and a `type`). It prints
-`{"ok":true,"type":…,"id":…,"created":…}`; `created: false` means the fact
-was already stored, so a caller never resends it. A settlement also prints
-`reportDigest`, the [digest](../../../GLOSSARY.md) of its report, which the
-[judge](../../../GLOSSARY.md)'s settlement names as `checkReportDigest`.
-Exit 0 means done, 1 means the store refused (the stable code is on stderr),
-2 is a usage error.
+`report` and `expire` read the store as of now, or of `--as-of <instant>`. All
+three print one JSON object: exit 0 means done, 1 means the store refused (the
+stable code is on stderr), 2 is a usage error.
+
+- `record` takes one versioned record (`"version": 1` and a `type`) and prints
+  its `type`, its `id` and whether it was `created`; `false` means the fact was
+  already stored, so a caller never resends it. A settlement also prints
+  `reportDigest`, the digest (a hash of the exact content) of its report, which
+  the [judge's](../../../GLOSSARY.md#judge) settlement names as
+  `checkReportDigest`. Only `record` creates a store.
+- `report` writes `report.json` and `report.md` from one model and prints their
+  paths (`json`, `markdown`), the store's `revision` and the `asOf` instant.
+- `expire` deletes evidence text for good; see [Expiry](#expiry) first.
+
+`report` and `expire` refuse a repository without a store as `no-store`, so a
+mistyped name cannot look like one with nothing to report.
 
 ## Principle
 
@@ -61,13 +70,14 @@ The store is `<jig home>/procedures/<slug>-<16 hex of sha256(repository)>/`
 
 ## Records
 
-Every record is a closed object with bounded sizes. Text that redaction would
-change is refused as `unsanitized`. Instants are read in any ISO 8601 form and
+Every record is a closed object with bounded sizes. Text that redaction (the
+removal of secrets and addresses) would change is refused as `unsanitized`, so
+name a repository `example/app`, not by its SSH address. Instants are read in any ISO 8601 form and
 stored as UTC milliseconds.
 
 | `type` | What it records |
 | --- | --- |
-| `study` | Protocol reference and digest, source revisions, per-instance definition, asset, settings, input and profile digests, the ordered cases (instance, case, cohort, basis, base, head, head commit time, snapshot digest, manifest inputs with coverage and gap) and exclusions with reasons. The id is the digest of the content without `sealedAt`; the first seal time stands. |
+| `study` | Protocol reference and digest, source revisions, per-instance definition, asset, settings, input and profile digests, the ordered cases (instance, case, cohort, basis, base, head, head commit time, snapshot digest, manifest inputs with coverage and gap) and exclusions with reasons. The id is the digest of the content without `sealedAt`; of two copies, the earliest seal time stands. |
 | `bundle` | Sanitized snapshot or excerpt text, keyed by study and digest. The digest is verified on write and on read. Records with the same text share one copy, kept for the latest of their times. |
 | `reservation` | Written before anything is sent. Study, instance, case, arm (`check` or `judge`), attempt number, start time (not before the study's seal) and the reserved charge in whole millionths of a US dollar (`reservedMicroUsd`). Number 1 is the first scheduled attempt whatever the arrival order. |
 | `settlement` | Once per reserved attempt: `complete` or `incomplete` with a reason, finish time (not before the reservation's start), elapsed milliseconds, charge (null while unresolved) and the arm's report in the protocol's shape. A judge also carries the digest of the check report it was given. |
@@ -109,9 +119,13 @@ hyphens as one `-`. A new rule needs a new version and a mapping.
   revisited, reason kept), `awaiting-recheck`, `resolved`, `reopened`. Only a
   live, complete, same-scope recheck at the corrected revision with every
   required probe passing resolves, and only for the latest intervention.
-  Nothing from a replay ever resolves. After resolution a live recheck that
-  finds the cause, or an observation on a case whose head commit is later,
-  reopens it, and resolving it again takes a new intervention. At equal times presence beats absence.
+  Nothing from a replay ever resolves. A live same-scope recheck of the latest
+  intervention that finds the cause reopens it, whether or not it had been
+  resolved. After resolution so does such a recheck of any intervention, or an
+  observation on a case whose head commit is later. Resolving it again takes a
+  new intervention. At equal times presence beats absence.
+- **Seen again** counts the cases that showed the cause in an attempt that
+  ended after the standing decision, however old the case's commits are.
 - **Novelty** is separate: `new`, `changed` or `recurring` by comparing kind,
   claim and recommendation digests between the latest study that ran for the
   instance and the previous study that saw the cause; `carried` when the latest
@@ -121,19 +135,33 @@ hyphens as one `-`. A new rule needs a new version and a mapping.
   coverage and every required probe reported, carries a measurement; then
   `improved`, `regressed` or `inconclusive` (not comparable, another unit, a
   window other than the goal's, or within tolerance), using the comparison
-  rule shared with [the outcome check](../../outcome-check/verdict.ts).
+  rule shared with [the outcome check](../../outcome-check/verdict.ts). The
+  verdict is about the measurement alone: a number can improve while the cause
+  is still there, so the report lists every recheck with what it did to the
+  finding and why.
 
 ## Expiry
 
-`expire` deletes the report files and clears the bundle bytes older than the
-retention (0 to 36500 whole days) in one transaction, then truncates the
-write-ahead log and regenerates the report. SQLite's `secure_delete` is on
-from the store's first write, so no earlier copy of a moved row survives in
-free space. The result says when the log could not be truncated. A replayed
-bundle or settlement never restores expired bytes; only a later record of the
-same text does. The report names every missing, expired or damaged bundle (bytes that
-no longer match their digest) and the comparisons that can no longer be
-reproduced.
+**This cannot be undone.** `expire` clears the text of every bundle dated at or
+before the retention's cutoff, `--retention-days` (0 to 36500 whole days)
+before now or the `--as-of` instant: the snapshots, claims, recommendations and
+judge reasons. `--retention-days 0` clears all of it. Run `report` first and
+keep what you still need. Digests, evidence references, decisions, costs and
+every state stay, and the report names each missing, expired or damaged bundle
+(bytes that no longer match their digest) with the comparisons that can no
+longer be reproduced.
+
+The report files go first, then the bytes, in one transaction. SQLite
+overwrites what it deletes (`secure_delete`, on from the store's first write),
+so no earlier copy of a moved row survives in free space. Then the write-ahead
+log, where SQLite keeps recent changes, is emptied and the report written
+again. The command prints `expiredBundles`, the number cleared, and
+`walTruncated`; when that is `false` the log may still hold the text, because
+another process had the store open, so run it again.
+
+A replayed bundle or settlement never restores expired bytes; only a later
+record of the same text does. Nothing but bundle text expires, so put no
+excerpt in an attempt's reason, a decision or a recheck's evidence.
 
 ## Layout
 

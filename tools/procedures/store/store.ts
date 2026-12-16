@@ -11,6 +11,7 @@
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import {
+  attempt,
   failed,
   JigError,
   ok,
@@ -37,6 +38,7 @@ import {
   prepareStoreDirectory,
   removeFile,
   restrictFiles,
+  storeExists,
   sweepTemporaries,
   writeAtomically,
 } from "./location.ts";
@@ -50,6 +52,7 @@ export type StoreCode =
   | RecordCode
   | IngestCode
   | "unopenable"
+  | "no-store"
   | "storage-failed"
   | "invalid-retention"
   | "write-failed";
@@ -110,9 +113,11 @@ function locked<T>(
 
 function claimRepository(
   db: Database,
+  directory: string,
   repository: string,
 ): Outcome<void, StoreCode> {
   return locked(db, () => {
+    restrictFiles(directory);
     const row = db.query("SELECT repository FROM store_meta").get() as {
       repository: string;
     } | null;
@@ -153,12 +158,30 @@ function reportFiles(
   return ok({ model, markdown, paths: { json, markdown: md } });
 }
 
-/** Open (creating if needed) the store of one repository. */
+/** Refuse a repository that has no store yet, creating nothing. */
+function requireStore(env: Env, repository: string): Outcome<void, StoreCode> {
+  const exists = storeExists(env, repository);
+  if (!exists.ok) return exists;
+  return exists.value
+    ? ok(undefined)
+    : failed("no-store", `nothing was ever recorded for ${repository}`);
+}
+
+/**
+ * Open the store of one repository, creating it unless only an `existing` one
+ * will do. One process holds one connection to it, so closing the store closes
+ * it for everyone in that process who opened the same repository.
+ */
 export function openStore(
   repository: string,
   env: Env = process.env,
+  options: { existing?: boolean } = {},
 ): Outcome<Store, StoreCode> {
   const normalized = normalizeRepository(repository);
+  if (options.existing === true) {
+    const found = requireStore(env, normalized);
+    if (!found.ok) return found;
+  }
   const prepared = prepareStoreDirectory(env, normalized);
   if (!prepared.ok) return prepared;
   const directory = prepared.value;
@@ -169,9 +192,13 @@ export function openStore(
   const db = opened.value;
   // On from the first write: SQLite also leaves old bytes in free space when
   // it moves rows between pages, where no later deletion reaches them.
-  db.run("PRAGMA secure_delete = ON");
-  const claimed = claimRepository(db, normalized);
-  restrictFiles(directory);
+  const overwriting = attempt(
+    "unopenable",
+    "the store cannot overwrite what it deletes",
+    () => void db.run("PRAGMA secure_delete = ON"),
+  );
+  if (!overwriting.ok) return overwriting;
+  const claimed = claimRepository(db, directory, normalized);
   if (!claimed.ok) return claimed;
   const report = (asOfMs: number) =>
     locked(db, () => reportFiles(directory, db, asOfMs));
@@ -182,14 +209,12 @@ export function openStore(
     record(raw) {
       const parsed = parseRecord(raw);
       if (!parsed.ok) return parsed;
-      const written = locked(db, () => {
+      return locked(db, () => {
         const result = ingest(db, parsed.value, normalized);
         if (result.ok && result.value.created)
           db.run("UPDATE store_meta SET revision = revision + 1");
         return result;
       });
-      restrictFiles(directory);
-      return written;
     },
     model: (asOfMs) =>
       db.transaction(() => buildModel(loadFacts(db, asOfMs))).deferred(),
@@ -209,7 +234,6 @@ export function openStore(
       });
       if (!cleared.ok) return cleared;
       const walTruncated = truncateLog(db, directory);
-      restrictFiles(directory);
       const regenerated = report(asOfMs);
       if (!regenerated.ok) return regenerated;
       return ok({ expiredBundles: cleared.value, walTruncated });

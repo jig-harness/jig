@@ -83,6 +83,7 @@ export function studyId(record: StudyRecord): string {
   return digestOf(content);
 }
 
+/** Keep a study once. Copies that differ only in seal time are one study, sealed at the earliest. */
 function putStudy(
   db: Database,
   record: StudyRecord,
@@ -95,7 +96,10 @@ function putStudy(
     );
   const id = studyId(record);
   db.query(
-    "INSERT OR IGNORE INTO studies (id, sealed_at, body) VALUES (?, ?, ?)",
+    `INSERT INTO studies (id, sealed_at, body) VALUES (?, ?, ?)
+     ON CONFLICT (id) DO UPDATE
+     SET sealed_at = excluded.sealed_at, body = excluded.body
+     WHERE excluded.sealed_at < studies.sealed_at`,
   ).run(id, record.sealedAt, JSON.stringify(record));
   return created("study", id, inserted(db));
 }
@@ -105,24 +109,31 @@ function putStudy(
  * for the latest of them whichever arrived first. Only a later record brings
  * back bytes that expired, never a replay.
  */
-function putBundle(db: Database, record: BundleRecord): Result {
-  const known = db
-    .query("SELECT 1 FROM studies WHERE id = ?")
-    .get(record.study);
-  if (known === null)
-    return failed("unknown-study", `no study ${record.study}`);
+function keepText(
+  db: Database,
+  text: Pick<BundleRecord, "study" | "digest" | "at" | "content">,
+): void {
   db.query(
     `INSERT INTO bundles (study, digest, at, size, content) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (study, digest) DO UPDATE
      SET at = excluded.at, content = excluded.content, expired_at = NULL
      WHERE excluded.at > bundles.at`,
   ).run(
-    record.study,
-    record.digest,
-    record.at,
-    Buffer.byteLength(record.content),
-    record.content,
+    text.study,
+    text.digest,
+    text.at,
+    Buffer.byteLength(text.content),
+    text.content,
   );
+}
+
+function putBundle(db: Database, record: BundleRecord): Result {
+  const known = db
+    .query("SELECT 1 FROM studies WHERE id = ?")
+    .get(record.study);
+  if (known === null)
+    return failed("unknown-study", `no study ${record.study}`);
+  keepText(db, record);
   return created("bundle", record.digest, inserted(db));
 }
 
@@ -266,9 +277,7 @@ function structured(
   if (report === undefined) return ok({ findings, dispositions });
   const keep = (text: string): string => {
     const digest = sha256Hex(text);
-    putBundle(db, {
-      version: 1,
-      type: "bundle",
+    keepText(db, {
       study: record.study,
       digest,
       at: record.finishedAt,
@@ -314,8 +323,10 @@ function structured(
 function putSettlement(db: Database, record: SettlementRecord): Result {
   const inputs = reservedInputs(db, record);
   if (!inputs.ok) return inputs;
-  const inputDigest = digestOf(record);
   const report = record.report ?? null;
+  const checkReportDigest = record.checkReportDigest ?? null;
+  // An optional field left out means what null means, so it digests the same.
+  const inputDigest = digestOf({ ...record, report, checkReportDigest });
   const reportDigest = report === null ? null : digestOf(report);
   const store = (body: unknown): Result => {
     const row = putAttemptRow(db, "settlements", record, body, inputDigest);
@@ -338,7 +349,7 @@ function putSettlement(db: Database, record: SettlementRecord): Result {
     chargeMicroUsd: record.chargeMicroUsd,
     reportStatus: report === null ? null : report.status,
     reportDigest,
-    checkReportDigest: record.checkReportDigest ?? null,
+    checkReportDigest,
     findings: kept.value.findings,
     dispositions: kept.value.dispositions,
   };
@@ -352,7 +363,12 @@ export function interventionKey(record: InterventionRecord): string {
     intervention: record.intervention,
     goal: record.goal,
   });
-  return `${record.finding}|${outcomeRecordKey(handoff.intervention)}`;
+  const { repository } = handoff.intervention;
+  const key = outcomeRecordKey({
+    ...handoff.intervention,
+    repository: normalizeRepository(repository),
+  });
+  return `${record.finding}|${key}`;
 }
 
 function putEvent(

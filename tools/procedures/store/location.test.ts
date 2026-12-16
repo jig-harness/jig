@@ -49,6 +49,21 @@ describe("the store directory", () => {
     });
   });
 
+  it.skipIf(
+    skipsOnWindows("file-system", "denies a directory search by its mode") ||
+      process.getuid?.() === 0,
+  )("refuses a place it cannot look into instead of calling it empty", () => {
+    const closed = join(scratch(), "closed");
+    mkdirSync(closed);
+    chmodSync(closed, 0o000);
+    const refused = resolveStoreDirectory(
+      env(join(closed, "home")),
+      "example/app",
+    );
+    chmodSync(closed, 0o700);
+    expect(refused.ok ? null : refused.failure.code).toBe("unusable-location");
+  });
+
   it("refuses a destination inside a working tree and creates nothing", () => {
     const tree = scratch();
     mkdirSync(join(tree, ".git"));

@@ -61,16 +61,22 @@ export function clearExpired(
   return cleared;
 }
 
-/** Checkpoint and truncate the log; whether it is empty afterwards. */
+/**
+ * Checkpoint and truncate the log; whether it is known to be empty afterwards.
+ * What cannot be looked at is never called empty.
+ */
 export function truncateLog(db: Database, dir: string): boolean {
-  const row = db.query("PRAGMA wal_checkpoint(TRUNCATE)").get() as {
-    busy: number;
-  } | null;
-  if (row === null || row.busy !== 0) return false;
   try {
-    return statSync(join(dir, `${DATABASE_FILE}-wal`)).size === 0;
+    const row = db.query("PRAGMA wal_checkpoint(TRUNCATE)").get() as {
+      busy: number;
+    } | null;
+    if (row === null || row.busy !== 0) return false;
+    const log = statSync(join(dir, `${DATABASE_FILE}-wal`), {
+      throwIfNoEntry: false,
+    });
+    return log === undefined || log.size === 0;
   } catch (error) {
-    swallow(error, "the log file is gone, so it is empty");
-    return true;
+    swallow(error, "the result says the log is not known to be empty");
+    return false;
   }
 }

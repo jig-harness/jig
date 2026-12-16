@@ -71,9 +71,14 @@ describe("finding status", () => {
       reason: "The reader is being replaced.",
       revisit: "when the reader changes",
     });
+    // Its case is as old as the first one's: what counts is when it was seen.
+    expect(row?.recurrencesSinceDecision).toBe(1);
     expect(store.model(AS_OF).sections.rejected).toEqual([FID]);
     put(store, revisit(FID));
     expect(statusOf(store)).toBe("outstanding");
+    expect(statusOf(store, parseMs("2026-12-18T12:00:00.000Z"))).toBe(
+      "rejected",
+    );
   });
 
   it("awaits a recheck after an intervention and resolves only on a live, complete, same-scope pass", () => {
@@ -113,9 +118,16 @@ describe("finding status", () => {
   });
 
   it("reopens on a live recheck that finds the cause, and on a later observation", () => {
-    const { store } = seeded();
+    const { store, studyId } = seeded();
+    put(store, disp(studyId, FID, "accepted"));
     put(store, intervention(FID));
     put(store, recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }));
+    expect(statusOf(store)).toBe("resolved");
+    // A decision about something settled changes nothing, then or later.
+    put(
+      store,
+      disp(studyId, FID, "rejected", { date: "2026-12-21T00:00:00.000Z" }),
+    );
     expect(statusOf(store)).toBe("resolved");
     put(
       store,
@@ -126,6 +138,8 @@ describe("finding status", () => {
     );
     expect(statusOf(store)).toBe("reopened");
     expect(store.model(AS_OF).sections.reopened).toEqual([FID]);
+    // The earlier decision was about the cause that had gone.
+    expect(store.model(AS_OF).findings[0]?.decision).toBeNull();
 
     const later = openExample();
     const first = put(later, study());
@@ -162,6 +176,19 @@ describe("finding status", () => {
       }),
     );
     expect(statusOf(store)).toBe("reopened");
+
+    const seen = seeded().store;
+    put(seen, intervention(FID));
+    put(seen, recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }));
+    const { id } = put(
+      seen,
+      study({
+        sealedAt: "2026-12-27T00:00:00.000Z",
+        cases: [studyCase("D", { headCommitTime: "2026-12-20T00:00:00.000Z" })],
+      }),
+    );
+    runPair(seen, id);
+    expect(statusOf(seen)).toBe("reopened");
   });
 
   it("ignores events after the as-of instant", () => {

@@ -59,6 +59,110 @@ describe("several interventions and decisions", () => {
     expect(statusOf(store)).toBe("resolved");
   });
 
+  it("reopens when a live recheck finds the cause before anything resolved it", () => {
+    const { store } = linked();
+    const found = [
+      { probe: "omission", result: "cause-found", evidence: ["R"] },
+      { probe: "explicit", result: "pass", evidence: ["S"] },
+    ];
+    put(
+      store,
+      recheck(KEY, {
+        source: "historical-replay",
+        at: "2026-12-19T00:00:00.000Z",
+        probes: found,
+      }),
+    );
+    expect(statusOf(store)).toBe("awaiting-recheck");
+    put(store, recheck(KEY, { probes: found }));
+    expect(statusOf(store)).toBe("reopened");
+    expect(store.model(AS_OF).sections.reopened).toEqual([FID]);
+    // Only a new intervention can settle it now.
+    put(store, recheck(KEY, { at: "2026-12-21T00:00:00.000Z" }));
+    expect(statusOf(store)).toBe("reopened");
+    put(store, second());
+    expect(statusOf(store)).toBe("awaiting-recheck");
+  });
+
+  it("keeps awaiting the latest intervention when an earlier one's recheck finds the cause", () => {
+    const { store } = linked();
+    put(store, second());
+    put(
+      store,
+      recheck(KEY, {
+        at: "2026-12-25T00:00:00.000Z",
+        probes: [{ probe: "omission", result: "cause-found", evidence: ["R"] }],
+      }),
+    );
+    expect(statusOf(store)).toBe("awaiting-recheck");
+  });
+
+  it("says in both reports what every recheck did and why", () => {
+    const { store } = linked();
+    const day = (n: number) => `2026-12-${20 + n}T00:00:00.000Z`;
+    const pass = { probe: "omission", result: "pass", evidence: ["R"] };
+    const cases: [Record<string, unknown>, string, string][] = [
+      [{ source: "historical-replay" }, "none", "historical replay"],
+      [{ at: "2026-12-16T12:00:00.000Z" }, "none", "before the change"],
+      [{ scope: "progress_review.other" }, "none", "another scope"],
+      [{ coverage: "partial", gap: "no workflow" }, "none", "no workflow"],
+      [{ revision: "c0" }, "none", "c0"],
+      [{ probes: [pass] }, "none", "explicit"],
+      [
+        {
+          probes: [
+            pass,
+            { probe: "explicit", result: "fail", evidence: ["S9"] },
+          ],
+        },
+        "none",
+        "explicit",
+      ],
+      [{}, "resolves", "every required probe passed"],
+      [
+        {
+          probes: [
+            { probe: "omission", result: "cause-found", evidence: ["R7"] },
+          ],
+        },
+        "finds-cause",
+        "R7",
+      ],
+    ];
+    for (const [index, [change]] of cases.entries())
+      put(store, recheck(KEY, { at: day(index), ...change }));
+    const view = store.model(AS_OF);
+    const shown = view.interventions[0]?.rechecks ?? [];
+    expect(shown).toHaveLength(cases.length);
+    const markdown = renderMarkdown(view);
+    for (const [index, [change, effect, reason]] of cases.entries()) {
+      const at = (change.at as string | undefined) ?? day(index);
+      const row = shown.find((item) => item.at === at);
+      expect(row?.effect).toBe(effect as "none");
+      expect(row?.reason).toContain(reason);
+      const line = markdown
+        .split("\n")
+        .find((text) => text.startsWith("|") && text.includes(`| ${at} |`));
+      expect(line).toContain(effect);
+      expect(line).toContain(reason);
+    }
+  });
+
+  it("makes one intervention of one change, however its repository is spelled", () => {
+    const { store } = linked();
+    const again = store.record(
+      intervention(FID, {
+        intervention: {
+          repository: "https://github.com/Example/App.git",
+          change: "pr-12",
+          at: "2026-12-17T00:00:00.000Z",
+        },
+      }),
+    );
+    expect(again.ok ? null : again.failure.code).toBe("conflict");
+    expect(store.model(AS_OF).interventions).toHaveLength(1);
+  });
+
   it("needs a new intervention once the cause has come back", () => {
     const { store } = linked();
     put(store, recheck(KEY, { at: "2026-12-20T00:00:00.000Z" }));
@@ -133,7 +237,8 @@ describe("outcome verdicts", () => {
   it("is pending before the due date and overdue after it without a measurement", () => {
     const store = withIntervention();
     expect(verdict(store, "2026-12-20T00:00:00.000Z")).toBe("pending");
-    expect(verdict(store, "2026-12-31T00:00:00.000Z")).toBe("overdue");
+    expect(verdict(store, "2026-12-29T23:59:59.999Z")).toBe("pending");
+    expect(verdict(store, GOAL.dueDate)).toBe("overdue");
     put(
       store,
       recheck(KEY, {
@@ -188,6 +293,12 @@ describe("outcome verdicts", () => {
         },
       },
       // Part of the comparison window says nothing about the rest of it.
+      {
+        window: {
+          from: "2026-12-20T00:00:00.000Z",
+          to: "2026-12-24T00:00:00.000Z",
+        },
+      },
       {
         window: {
           from: "2026-12-18T00:00:00.000Z",
@@ -246,7 +357,16 @@ describe("outcome verdicts", () => {
     const line = renderMarkdown(view)
       .split("\n")
       .find((text) => text.includes("pr\\-12"));
-    for (const shown of ["4 stale", "1 stale", "2026-12-30", "seen again"])
+    for (const shown of [
+      FID.slice(0, 11),
+      "4 stale",
+      "2026-11-01",
+      "1 stale",
+      "2026-12-30",
+      "seen again",
+      "revision c1",
+      "omission, explicit",
+    ])
       expect(line).toContain(shown);
   });
 });

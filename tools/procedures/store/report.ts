@@ -60,7 +60,7 @@ export interface ReportModel {
     sealedAt: string;
     protocol: string;
     cases: number;
-    exclusions: number;
+    exclusions: { instance: string; case: string; reason: string }[];
   }[];
   findings: FindingRow[];
   sections: {
@@ -243,7 +243,7 @@ export function buildModel(facts: Facts): ReportModel {
         sealedAt: study.record.sealedAt,
         protocol: study.record.protocol.reference,
         cases: study.record.cases.length,
-        exclusions: study.record.exclusions.length,
+        exclusions: study.record.exclusions,
       }))
       .sort((a, b) =>
         a.sealedAt === b.sealedAt

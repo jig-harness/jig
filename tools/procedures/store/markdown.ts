@@ -35,14 +35,14 @@ function table(header: string[], rows: string[][]): string[] {
   ];
 }
 
+const NOT_HELD = "text not held (see Missing evidence)";
+const placeOf = (row: FindingRow): string =>
+  cell(`${row.instance ?? "?"} / ${row.scope ?? "?"} / ${row.cause ?? "?"}`);
+
 function findingLine(row: FindingRow): string {
-  const place = `${row.instance ?? "unobserved"} / ${row.scope ?? "?"} / ${row.cause ?? "?"}`;
   const claim =
-    row.claim ??
-    (row.claimDigest === null
-      ? "no observation"
-      : "text not held (see Missing evidence)");
-  return `${code(row.id.slice(0, 11))} ${cell(place)}: ${row.status}, ${row.novelty ?? "unseen"}; ${cell(claim)}`;
+    row.claim ?? (row.claimDigest === null ? "no observation" : NOT_HELD);
+  return `${code(row.id.slice(0, 11))} ${placeOf(row)}: ${row.status}, ${row.novelty ?? "unseen"}; ${cell(claim)}`;
 }
 
 function findingSection(
@@ -66,9 +66,7 @@ function rejectedSection(model: ReportModel): string[] {
     return [
       [
         code(id.slice(0, 11)),
-        cell(
-          `${row.instance ?? "?"} / ${row.scope ?? "?"} / ${row.cause ?? "?"}`,
-        ),
+        placeOf(row),
         cell(row.decision.reason),
         cell(row.decision.revisit),
         String(row.recurrencesSinceDecision),
@@ -85,14 +83,39 @@ function rejectedSection(model: ReportModel): string[] {
   ];
 }
 
+function studySection(model: ReportModel): string[] {
+  const day = (study: ReportModel["studies"][number]) => [
+    code(study.id.slice(0, 8)),
+    study.sealedAt,
+    cell(study.protocol),
+    String(study.cases),
+    cell(
+      study.exclusions
+        .map((item) => `${item.instance}/${item.case}: ${item.reason}`)
+        .join("; "),
+    ),
+  ];
+  return [
+    "## Studies",
+    "",
+    ...table(
+      ["Study", "Sealed", "Protocol", "Cases", "Excluded"],
+      model.studies.map(day),
+    ),
+  ];
+}
+
 /** Every finding with its status, so none is only in the JSON. */
 function allFindings(model: ReportModel): string[] {
   const rows = model.findings.map((row) => [
     code(row.id.slice(0, 11)),
-    cell(`${row.instance ?? "?"} / ${row.scope ?? "?"} / ${row.cause ?? "?"}`),
+    placeOf(row),
     row.status,
     row.novelty ?? "unseen",
-    row.decision?.decision ?? "none",
+    cell(row.recommendation ?? NOT_HELD),
+    row.decision === null
+      ? "none"
+      : `${row.decision.decision}: ${cell(row.decision.reason)}`,
     `${row.firstSeen ?? "?"} to ${row.lastSeen ?? "?"}`,
     cell(
       row.evidence
@@ -107,14 +130,25 @@ function allFindings(model: ReportModel): string[] {
     "## All findings",
     "",
     ...table(
-      ["Finding", "Cause", "Status", "Novelty", "Decision", "Seen", "Evidence"],
+      [
+        "Finding",
+        "Cause",
+        "Status",
+        "Novelty",
+        "Recommendation",
+        "Decision",
+        "Seen",
+        "Evidence",
+      ],
       rows,
     ),
   ];
 }
 
 const INTERVENTION_HEADER = [
+  "Finding",
   "Change",
+  "Recheck needs",
   "Verdict",
   "Baseline",
   "Follow-up",
@@ -128,9 +162,11 @@ function interventionRow(row: OutcomeRow): string[] {
   const value = (item: { value: number; unit: string }) =>
     cell(`${item.value} ${item.unit}`);
   return [
+    code(row.finding.slice(0, 11)),
     cell(row.change),
+    cell(`revision ${row.correctedRevision}; ${row.requiredProbes.join(", ")}`),
     row.verdict,
-    value(row.baseline),
+    `${value(row.baseline)}, ${row.baseline.from} to ${row.baseline.to}`,
     row.measured === null ? "none" : value(row.measured),
     row.dueDate,
     cell(row.owner),
@@ -153,6 +189,24 @@ function interventionSections(model: ReportModel): string[] {
     "## Measured outcomes",
     "",
     ...table(INTERVENTION_HEADER, measured.map(interventionRow)),
+    "## Rechecks",
+    "",
+    "What each recheck did to its finding, whatever its measurement says.",
+    "",
+    ...table(
+      ["Finding", "Change", "At", "Source", "Revision", "Effect", "Why"],
+      model.interventions.flatMap((row) =>
+        row.rechecks.map((item) => [
+          code(row.finding.slice(0, 11)),
+          cell(row.change),
+          item.at,
+          item.source,
+          cell(item.revision),
+          item.effect,
+          cell(item.reason),
+        ]),
+      ),
+    ),
   ];
 }
 
@@ -267,6 +321,7 @@ export function renderMarkdown(model: ReportModel): string {
     ...rejectedSection(model),
     ...findingSection(model, "Resolved", sections.resolved),
     ...allFindings(model),
+    ...studySection(model),
     ...pairSection(model),
     ...attemptSection(model),
     ...costSection(model),

@@ -5,6 +5,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
+import { parseMs } from "../../../plugin/shared/time.ts";
 import {
   AS_OF,
   bundle,
@@ -26,6 +27,7 @@ import {
   REPOSITORY,
   reservation,
   revisit,
+  runPair,
   seeded,
   settle,
   settlement,
@@ -122,6 +124,7 @@ describe("paired counts", () => {
       added: 0,
     });
     expect(after.retries).toHaveLength(1);
+    expect(after.costs.retryMicroUsd).toBe(90_000);
     expect(after.retries[0]).toMatchObject({
       number: 2,
       chargeMicroUsd: 90_000,
@@ -301,6 +304,83 @@ describe("paired counts", () => {
     });
     expect(store.model(AS_OF).costs.unresolvedAttempts).toBe(1);
     expect(store.model(AS_OF).costs.heldMicroUsd).toBe(500_000);
+  });
+
+  it("pairs a case whose optional input is partial", () => {
+    const store = openExample();
+    const [first, ...rest] = studyCase("D").inputs as Record<string, unknown>[];
+    const optional = {
+      ...first,
+      required: false,
+      coverage: "partial",
+      gap: "older logs were rotated",
+    };
+    const { id } = put(
+      store,
+      study({ cases: [studyCase("D", { inputs: [optional, ...rest] })] }),
+    );
+    runPair(store, id);
+    expect(store.model(AS_OF).pairs[0]?.complete).toBe(1);
+  });
+
+  it("counts two causes apart whatever characters their scopes hold", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    const check = checkReport("D", [
+      finding("A", { scope: "a|b", cause: "c" }),
+      finding("B", { scope: "a", cause: "b|c" }),
+    ]);
+    settle(store, settlement(id, "check", check));
+    settle(
+      store,
+      judgeSettlement(
+        id,
+        check,
+        judgeReport("D", [disposition("A"), disposition("B")]),
+      ),
+    );
+    const pair = store
+      .model(AS_OF)
+      .pairs.find((row) => row.cohort === "ordinary");
+    expect(pair?.counts.retained).toBe(2);
+  });
+
+  it("keeps the earliest seal time whichever copy of a study arrives first", () => {
+    const early = study();
+    const late = study({ sealedAt: "2026-12-18T00:00:00.000Z" });
+    for (const order of [
+      [early, late],
+      [late, early],
+    ]) {
+      const store = openExample();
+      for (const copy of order) put(store, copy);
+      expect(store.model(AS_OF).studies).toHaveLength(1);
+      expect(store.model(AS_OF).studies[0]?.sealedAt).toBe(
+        "2026-12-16T00:00:00.000Z",
+      );
+    }
+  });
+
+  it("reads a settlement without a report as one whose report is null", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    const failed = settlement(id, "check", null, {
+      outcome: "incomplete",
+      reason: "timeout",
+    });
+    settle(store, failed);
+    const { report: _report, ...omitted } = failed;
+    expect(put(store, omitted).created).toBe(false);
+  });
+
+  it("leaves out an attempt reserved after the as-of instant", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    put(store, reservation(id, "check"));
+    const at = (instant: string) =>
+      store.model(parseMs(instant)).attempts.length;
+    expect(at("2026-12-16T00:59:59.999Z")).toBe(0);
+    expect(at("2026-12-16T01:00:00.000Z")).toBe(1);
   });
 
   it("refuses a bad settlement", () => {

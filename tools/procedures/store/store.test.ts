@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
+import { Defect } from "../../../plugin/shared/errors.ts";
+import { truncateLog } from "./expiry.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { storeSlug } from "./location.ts";
 import { MIGRATIONS } from "./schema.ts";
@@ -67,6 +69,18 @@ async function run(
   ]);
   const exitCode = await proc.exited;
   return { exitCode, stdout, stderr };
+}
+
+/** What a child that then stays alive printed first; fails when it ends instead. */
+async function firstLine(
+  child: Bun.Subprocess<"ignore", "pipe", "pipe">,
+): Promise<string> {
+  const read = await child.stdout.getReader().read();
+  if (read.value === undefined)
+    throw new Defect(
+      `the child ended before it printed: ${await new Response(child.stderr).text()}`,
+    );
+  return new TextDecoder().decode(read.value);
 }
 
 describe("report files", () => {
@@ -379,13 +393,29 @@ describe("report files and expiry together", () => {
     const store = openExample();
     const { id } = put(store, study());
     settle(store, settlement(id, "check", checkReport("D", [finding("A")])));
-    put(store, disp(id, FID, "accepted"));
+    put(store, disp(id, FID, "accepted", { reason: "It misleads new users." }));
     const markdown = renderMarkdown(store.model(AS_OF));
     const table = markdown.slice(markdown.indexOf("## All findings"));
     expect(markdown).toContain("## All findings");
     expect(table).toContain(FID.slice(0, 11));
     expect(table).toContain("accepted");
     expect(table).toContain("D check 1: R, S");
+    expect(table).toContain("It misleads new users.");
+    expect(table).toContain("Document the default as off.");
+    expect(markdown).toContain("docs/procedure\\-pilot.md");
+    expect(markdown).toContain("no mapped setting");
+    store.close();
+  });
+
+  it("does not say the log is empty when it could not look", () => {
+    const store = openExample();
+    const db = new Database(join(store.directory, "state.sqlite"));
+    // A file where the store's directory should be: no log can be looked up.
+    const file = join(scratch(), "file");
+    writeFileSync(file, "");
+    expect(truncateLog(db, file)).toBe(false);
+    expect(truncateLog(db, scratch())).toBe(true);
+    db.close();
     store.close();
   });
 });
@@ -412,9 +442,7 @@ describe("interruption", () => {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const reader = child.stdout.getReader();
-    const line = new TextDecoder().decode((await reader.read()).value);
-    expect(line).toContain("ready");
+    expect(await firstLine(child)).toContain("ready");
     child.kill("SIGKILL");
     await child.exited;
     const again = openExample(home);
@@ -441,10 +469,7 @@ describe("interruption", () => {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const line = new TextDecoder().decode(
-      (await child.stdout.getReader().read()).value,
-    );
-    expect(JSON.parse(line).value.created).toBe(true);
+    expect(JSON.parse(await firstLine(child)).value.created).toBe(true);
     child.kill("SIGKILL");
     await child.exited;
     const again = openExample(home);
@@ -467,6 +492,16 @@ describe("interruption", () => {
 });
 
 describe("command", () => {
+  it("reports on and expires only a store that exists", async () => {
+    const home = scratch();
+    for (const args of [["report"], ["expire", "--retention-days", "90"]]) {
+      const done = await run([...args, "--repository", "example/ap"], home);
+      expectSpawnExit(done, 1);
+      expect(JSON.parse(done.stderr).code).toBe("no-store");
+    }
+    expect(readdirSync(home)).toEqual([]);
+  });
+
   it("creates one attempt when many processes reserve it at once", async () => {
     const home = scratch();
     const store = openExample(home);

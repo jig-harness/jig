@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import { cli, strictOptions } from "../../../lib/cli.ts";
 import { ExitError, USAGE_EXIT } from "../../../plugin/shared/cli.ts";
+import { attempt } from "../../../plugin/shared/outcome.ts";
 import { currentMs, parseMs } from "../../../plugin/shared/time.ts";
 import { MAX_RETENTION_DAYS } from "./expiry.ts";
 import { openStore, type Store } from "./store.ts";
@@ -37,16 +38,14 @@ function refuse(code: string, reason: string): number {
 function record(store: Store, file: string | undefined): number {
   if (file === undefined)
     throw new ExitError(USAGE_EXIT, `record needs --file\n${USAGE}`);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(file, "utf8"));
-  } catch (error) {
-    throw new ExitError(
-      USAGE_EXIT,
-      `cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  const result = store.record(raw);
+  const raw = attempt("unreadable", `${file} is not a readable JSON file`, () =>
+    JSON.parse(readFileSync(file, "utf8")),
+  );
+  if (!raw.ok)
+    throw new ExitError(USAGE_EXIT, raw.failure.reason, {
+      cause: raw.failure.cause,
+    });
+  const result = store.record(raw.value);
   if (!result.ok) return refuse(result.failure.code, result.failure.reason);
   console.log(JSON.stringify({ ok: true, ...result.value }));
   return 0;
@@ -81,7 +80,11 @@ function run(argv: string[], env: Record<string, string | undefined>): number {
       USAGE_EXIT,
       `expire needs --retention-days, a whole number up to ${MAX_RETENTION_DAYS}\n${USAGE}`,
     );
-  const opened = openStore(values.repository, env);
+  // Only a record may start a store: a mistyped name must not look like one
+  // with nothing in it to report or expire.
+  const opened = openStore(values.repository, env, {
+    existing: command !== "record",
+  });
   if (!opened.ok) return refuse(opened.failure.code, opened.failure.reason);
   const store = opened.value;
   try {

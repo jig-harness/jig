@@ -38,7 +38,14 @@ export interface OutcomeRow {
   verdict: Verdict;
   reason: string;
   measured: { value: number; unit: string } | null;
-  rechecks: number;
+  /** Every recheck so far, oldest first, with what it did and why. */
+  rechecks: {
+    at: string;
+    source: RecheckRecord["source"];
+    revision: string;
+    effect: RecheckEffect;
+    reason: string;
+  }[];
 }
 
 function sameScope(
@@ -53,42 +60,59 @@ function sameScope(
   );
 }
 
-/** Whether the recheck is about this intervention's finding as it is now. */
-function applies(
+/** Why the recheck says nothing of this intervention's finding, or null. */
+function inapplicable(
   fact: InterventionFact,
   recheck: RecheckRecord,
   findingScope: string | null,
-): boolean {
-  return (
-    recheck.source === "live" &&
-    parseMs(recheck.at) >= fact.intervention.atMs &&
-    sameScope(fact, recheck, findingScope)
-  );
+): string | null {
+  if (recheck.source !== "live") return "a historical replay settles nothing";
+  if (parseMs(recheck.at) < fact.intervention.atMs)
+    return "it ran before the change";
+  return sameScope(fact, recheck, findingScope)
+    ? null
+    : `it covered another scope, ${recheck.scope}`;
 }
 
-/** Whether the recheck ran every required probe on all its evidence at the corrected revision. */
-function complete(fact: InterventionFact, recheck: RecheckRecord): boolean {
+/** Why the recheck did not look at everything the corrected revision needs, or null. */
+function incomplete(
+  fact: InterventionFact,
+  recheck: RecheckRecord,
+): string | null {
+  const { correctedRevision, requiredProbes } = fact.record;
+  if (recheck.coverage !== "complete")
+    return `its coverage is ${recheck.coverage}: ${recheck.gap ?? "no gap given"}`;
+  if (recheck.revision !== correctedRevision)
+    return `it ran at ${recheck.revision}, not the corrected ${correctedRevision}`;
   const ran = new Set(recheck.probes.map((probe) => probe.probe));
-  return (
-    recheck.coverage === "complete" &&
-    recheck.revision === fact.record.correctedRevision &&
-    fact.record.requiredProbes.every((probe) => ran.has(probe))
-  );
+  const absent = requiredProbes.filter((probe) => !ran.has(probe));
+  return absent.length === 0
+    ? null
+    : `it did not run the required ${absent.join(", ")}`;
 }
 
-/** What the recheck does to the finding it follows up. */
-export function recheckEffect(
+/** What the recheck does to the finding it follows up, and why. */
+export function readRecheck(
   fact: InterventionFact,
   recheck: RecheckRecord,
   findingScope: string | null,
-): RecheckEffect {
-  if (!applies(fact, recheck, findingScope)) return "none";
-  if (recheck.probes.some((probe) => probe.result === "cause-found"))
-    return "finds-cause";
-  return complete(fact, recheck) &&
-    recheck.probes.every((probe) => probe.result === "pass")
-    ? "resolves"
-    : "none";
+): { effect: RecheckEffect; reason: string } {
+  const named = (result: RecheckRecord["probes"][number]["result"]) =>
+    recheck.probes
+      .filter((probe) => probe.result === result)
+      .map((probe) => `${probe.probe} (${probe.evidence.join(", ")})`)
+      .join(", ");
+  const unfit = inapplicable(fact, recheck, findingScope);
+  if (unfit !== null) return { effect: "none", reason: unfit };
+  const found = named("cause-found");
+  if (found !== "")
+    return { effect: "finds-cause", reason: `the cause was found by ${found}` };
+  const failing = named("fail");
+  const short =
+    incomplete(fact, recheck) ?? (failing === "" ? null : `failed: ${failing}`);
+  return short === null
+    ? { effect: "resolves", reason: "every required probe passed" }
+    : { effect: "none", reason: short };
 }
 
 /** Whether the measurement covers the goal's comparison window, no more and no less. */
@@ -139,19 +163,18 @@ export function deriveOutcomes(
 ): OutcomeRow[] {
   return facts.interventions
     .map((fact) => {
-      const mine = facts.rechecks.filter(
-        (item) => item.intervention === fact.key,
-      );
+      const mine = facts.rechecks
+        .filter((item) => item.intervention === fact.key)
+        .sort((a, b) =>
+          a.at === b.at ? (a.id < b.id ? -1 : 1) : a.at < b.at ? -1 : 1,
+        );
       const scope = findingScope(fact.record.finding);
       const qualifying = mine
         .filter(
           (item) =>
             item.measurement !== undefined &&
-            applies(fact, item, scope) &&
-            complete(fact, item),
-        )
-        .sort((a, b) =>
-          a.at === b.at ? (a.id < b.id ? -1 : 1) : a.at < b.at ? -1 : 1,
+            inapplicable(fact, item, scope) === null &&
+            incomplete(fact, item) === null,
         )
         .at(-1);
       const overdue = facts.asOfMs >= fact.goal.dueDateMs;
@@ -183,7 +206,12 @@ export function deriveOutcomes(
         requiredProbes: [...fact.record.requiredProbes],
         reopening: fact.record.reopening,
         ...result,
-        rechecks: mine.length,
+        rechecks: mine.map((item) => ({
+          at: item.at,
+          source: item.source,
+          revision: item.revision,
+          ...readRecheck(fact, item, scope),
+        })),
       };
     })
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));

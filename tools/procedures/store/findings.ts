@@ -11,7 +11,7 @@
 import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import type { Facts, InterventionFact, StoredFinding } from "./facts.ts";
 import { findingId, normalizeCause, normalizeScope } from "./identity.ts";
-import { recheckEffect } from "./outcomes.ts";
+import { readRecheck } from "./outcomes.ts";
 import type { DispositionRecord } from "./records.ts";
 
 export type Status =
@@ -68,6 +68,7 @@ export interface FindingRow {
     date: string;
     revisit: string;
   } | null;
+  /** Cases that showed the cause again in an attempt that ended after the decision. */
   recurrencesSinceDecision: number;
   interventions: string[];
 }
@@ -84,7 +85,6 @@ interface State {
   decision: DispositionRecord | null;
   /** The latest intervention, the only one whose recheck can resolve; none once the cause came back. */
   intervention: string | null;
-  recurrences: number;
 }
 
 /** The status of a finding that is neither rejected nor resolved. */
@@ -157,7 +157,6 @@ function eventsFor(
       id: `obs:${item.study}|${item.instance}|${item.case}|${item.arm}|${item.number}|${item.local}`,
       apply: (state) => {
         if (state.status === "resolved") reopen(state);
-        else if (state.status === "rejected") state.recurrences += 1;
       },
     });
   for (const item of facts.dispositions.filter((disp) => disp.finding === id))
@@ -168,7 +167,6 @@ function eventsFor(
       apply: (state) => {
         if (state.status === "resolved") return;
         state.decision = item;
-        state.recurrences = 0;
         if (item.decision === "rejected") state.status = "rejected";
         else if (state.status === "rejected") state.status = unsettled(state);
       },
@@ -210,7 +208,7 @@ function recheckEvents(
   for (const item of facts.rechecks.filter(
     (entry) => entry.intervention === fact.key,
   )) {
-    const effect = recheckEffect(fact, item, scope);
+    const { effect } = readRecheck(fact, item, scope);
     if (effect === "none") continue;
     const timeMs = parseMs(item.at);
     events.push({
@@ -218,9 +216,14 @@ function recheckEvents(
       rank: effect === "resolves" ? 1 : 2,
       id: `recheck:${item.id}`,
       apply: (state) => {
-        if (effect === "finds-cause") {
-          if (state.status === "resolved") reopen(state);
-        } else if (state.intervention === fact.key) state.status = "resolved";
+        const latest = state.intervention === fact.key;
+        if (effect === "resolves") {
+          if (latest) state.status = "resolved";
+        } else if (
+          state.status === "resolved" ||
+          (latest && state.status === "awaiting-recheck")
+        )
+          reopen(state);
       },
     });
   }
@@ -232,7 +235,6 @@ function fold(events: Event[]): State {
     status: "outstanding",
     decision: null,
     intervention: null,
-    recurrences: 0,
   };
   events.sort((a, b) =>
     a.timeMs !== b.timeMs
@@ -319,6 +321,23 @@ function latestOf(seen: readonly Observation[]): Observation | undefined {
   return [...seen].sort((a, b) => compareKeys(key(a), key(b))).at(-1);
 }
 
+/**
+ * The cases, each once per study, whose attempt saw the cause after a
+ * decision. When it was seen is what counts, not the age of the case: a study
+ * may look back over commits older than every decision.
+ */
+function seenSince(
+  seen: readonly Observation[],
+  decided: string | undefined,
+): number {
+  if (decided === undefined) return 0;
+  return new Set(
+    seen
+      .filter((obs) => obs.finishedAt > decided)
+      .map((obs) => JSON.stringify([obs.study, obs.case])),
+  ).size;
+}
+
 /** Every finding any fact mentions, with its status and novelty. */
 export function deriveFindings(
   facts: Facts,
@@ -373,7 +392,7 @@ export function deriveFindings(
               date: state.decision.date,
               revisit: state.decision.revisit,
             },
-      recurrencesSinceDecision: state.recurrences,
+      recurrencesSinceDecision: seenSince(seen, state.decision?.date),
       interventions: facts.interventions
         .filter((item) => item.record.finding === id)
         .map((item) => item.key)

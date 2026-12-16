@@ -1501,6 +1501,9 @@ make, use the entry's term instead.
   fixed revision of a shared *procedure catalog*.
 - **Procedure catalog** — a proposed collection of named procedures,
   checks and instructions that a team maintains in its own repository.
+
+<a id="judge"></a>
+
 - **Judge** — in the proposed Procedures pilot, a model that examines
   the same evidence as a check and can propose adding or dismissing a
   finding. An independent grader assesses the result.

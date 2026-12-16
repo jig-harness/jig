@@ -183,11 +183,11 @@ function settlementOf(
 
 /** The distinct-cause key: scope, cause and recommendation. */
 function groupKey(finding: StoredFinding): string {
-  return [
+  return JSON.stringify([
     normalizeScope(finding.scope),
     normalizeCause(finding.cause),
     finding.recommendationDigest,
-  ].join("|");
+  ]);
 }
 
 const PRECEDENCE = ["dismissed", "uncertain", "retained"] as const;
