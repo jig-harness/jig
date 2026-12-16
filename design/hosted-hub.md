@@ -115,7 +115,13 @@ dispatcher and integration packages by digest. Check the installed
 files locally against the trusted manifest before invocation, even
 without a hub. An unexpected marketplace update or stale local binary
 must stop the affected command and explain how to reinstall the tested
-set. Supporting mixed releases would require a separate decision.
+set. A tool-initiated update may install a release, but it must not make
+that release active for managed work until the local launcher has verified
+the manifest's compatible harness and plugin pair. An offline installation
+keeps its previously verified local mode and refuses only the managed
+operations it cannot prove compatible; it can opt in later by installing a
+complete tested set. Supporting mixed releases would require a separate
+decision.
 
 Back up hub state before migrations. Block an older binary that cannot
 read the migrated schema or pending work. Require a proven reverse

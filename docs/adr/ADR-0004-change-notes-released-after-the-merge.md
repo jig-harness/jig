@@ -211,11 +211,18 @@ sources. Counting marketplace installations cannot establish exclusion.
 Use the existing channels. Pin each participating tool to the tested
 release until its channel points at the approved digest. This includes
 the [72-hour promotion delay](ADR-0002-the-plugin-is-its-directory.md)
-on `stable`. Refuse the switch if the pin cannot be held. After cutover
-reject any promotion, rollback or delayed job that would restore the
-old layout, even with an ordinary rollback override. Check at the point
-of updating the channel. Resume automatic updates only on a verified
-channel with these safeguards in force.
+on `stable`. Refuse the switch if the pin cannot be held. The global
+channels keep publishing a compatible full-plugin release until an
+installation has explicitly enrolled in the cutover: a marketplace or
+scheduled update must leave an unenrolled or offline installation on a
+working local path, rather than delivering the smaller plugin alone.
+The local launcher activates the smaller plugin only after it has verified
+the matching harness manifest; otherwise it retains the previous verified
+set and reports the opt-in repair. After enrollment, reject any promotion,
+rollback or delayed job that would restore the old layout, even with an
+ordinary rollback override. Check at the point of updating the channel.
+Resume automatic updates only on a verified channel with these safeguards
+in force.
 
 Request a version bump in a change note for each affected product.
 Trace [shared build inputs](ADR-0001-bun-typescript-toolchain.md) through

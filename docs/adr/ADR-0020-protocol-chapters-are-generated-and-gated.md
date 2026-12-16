@@ -153,7 +153,10 @@ and JSON Schema with its release. Readers need no agent plugin.
 Use the portable subset of [TypeBox](../../GLOSSARY.md#typebox) for
 new and migrated message schemas. Generate types, validators and any
 internal [Jig shapes](../../plugin/shared/shapes.ts) from that definition.
-Unmigrated contracts keep their existing definition. Keep comparison
+Unmigrated contracts keep their existing definition and field spelling until
+their external readers and writers have a coordinated, versioned migration.
+An adapter may translate an external contract at its boundary; it must not
+silently rename an existing repository-supplied payload. Keep comparison
 fixtures out of shipped packages. Version deliberate changes in meaning.
 Ship only the current reader and writer for each migrated contract.
 

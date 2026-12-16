@@ -46,10 +46,12 @@ and label its spend “through last report”. Keep counting any costs
 reported independently, such as a hosted review. Opening a page spends
 no upstream reads. Replaying host reports cannot reopen closed work.
 
-In Merge, show every in-scope open pull request as a candidate. The configured
-ready or converged labels can prioritize its refresh; candidates appear as
-**Checking** until the [shared readiness rule](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
-places them. Bind comparisons to both commits. A change to either
+In Merge, use every in-scope open pull request as a refresh candidate, not as
+a merge candidate. The configured ready or converged labels can prioritize its
+refresh; a candidate appears as **Checking** until the [shared readiness rule](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
+places it. A confirmed conflict is removed from Merge before the readiness
+command is shown, while its refreshed inventory remains visible in Work. Bind
+comparisons to both commits. A change to either
 invalidates dependent evidence and clears the command, including while
 the forge recomputes mergeability. Recheck affected comparisons centrally.
 Apply the [ten-minute active bound](control-plane.md#how-fresh-each-fact-is)
@@ -58,8 +60,7 @@ no drive. Read the complete thread inventory within that bound even if
 no delivery arrived and other resources stayed unchanged. Budget the
 reads centrally. Expire the rank and command on the page at the earliest
 required evidence expiry, even offline. Show **Checking** until all
-required evidence is current.
-A confirmed conflict leaves Merge and updates Work in the same
+required evidence is current. A confirmed conflict updates Work in the same
 [viewer feed](../GLOSSARY.md#viewer-feed) batch. A phone resuming after
 a missed base change must clear stale actions before showing fresh data.
 
