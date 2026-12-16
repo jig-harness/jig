@@ -33,7 +33,10 @@ import type {
   LineWork,
 } from "../../dispatch/lib/dashboard-contract.ts";
 import { withReadableEvidence } from "../../dispatch/lib/line-evidence-fields.ts";
-import { aggregateHealthSummary } from "../../dispatch/lib/dashboard-health.ts";
+import {
+  aggregateHealthSummary,
+  type HealthHostInput,
+} from "../../dispatch/lib/dashboard-health.ts";
 import { withNeedInboxMetadata } from "../../dispatch/lib/dashboard-inbox.ts";
 import {
   filterLineSnapshotForViewer,
@@ -632,6 +635,102 @@ function workGap(keepsWork: boolean | undefined): Pick<LineHost, "gaps"> {
   return { gaps: [{ field: "work", reason }] };
 }
 
+function lineHostsOf(hosts: readonly FeedHostInfo[]): LineHost[] {
+  return hosts.map((h) => ({
+    host: h.host,
+    name: h.name,
+    incarnation: h.incarnation,
+    version: h.version,
+    repositories: [...h.repositories],
+    lastReportAt: h.lastReportAt === null ? null : isoFromMs(h.lastReportAt),
+    health: h.health,
+    ...(h.capacity == null ? {} : { capacity: h.capacity }),
+    ...(h.resources == null ? {} : { resources: h.resources }),
+  }));
+}
+
+/** One host as main's health aggregation reads it, with its slots and occupancy. */
+function healthHostOf(h: LineHost): HealthHostInput {
+  const capacity = h.capacity;
+  return {
+    host: h.host,
+    name: h.name,
+    health: h.health,
+    lastReportAt: h.lastReportAt,
+    repositories: h.repositories,
+    capacity:
+      capacity == null
+        ? null
+        : {
+            busySlots: capacity.busy,
+            totalSlots: capacity.slots,
+            occupancy:
+              capacity.busy !== null &&
+              capacity.slots !== null &&
+              capacity.slots > 0
+                ? capacity.busy / capacity.slots
+                : null,
+          },
+    resources: h.resources ?? null,
+  };
+}
+
+function outcomesFor(
+  outcomes: readonly LogRow[] | undefined,
+  viewerScope: ViewerScope | undefined,
+): readonly LogRow[] | undefined {
+  return viewerScope === undefined || outcomes === undefined
+    ? outcomes
+    : outcomes.filter((row) => viewerAllowsRepo(viewerScope, row.repo));
+}
+
+function healthSummaryOf(
+  input: {
+    readonly nowMs: number;
+    readonly viewerScope?: ViewerScope;
+    readonly outcomes?: readonly LogRow[];
+  },
+  lineHosts: readonly LineHost[],
+) {
+  const outcomes = outcomesFor(input.outcomes, input.viewerScope);
+  return aggregateHealthSummary({
+    nowMs: input.nowMs,
+    fleetResourcesVisible:
+      input.viewerScope === undefined
+        ? true
+        : viewerSeesFleetResources(input.viewerScope),
+    hosts: lineHosts.map(healthHostOf),
+    ...(outcomes === undefined ? {} : { outcomes }),
+  });
+}
+
+function snapshotHosts(
+  lineHosts: readonly LineHost[],
+  accum: SnapshotAccum,
+): LineHost[] {
+  return lineHosts.map((host) => {
+    const capacity = accum.capacity.get(host.host)?.slots;
+    return {
+      ...host,
+      ...workGap(accum.keepsWork.get(host.host)),
+      ...(capacity === undefined ? {} : { capacity }),
+    };
+  });
+}
+
+function scopeSnapshot(
+  assembled: LineSnapshot,
+  viewerScope: ViewerScope | undefined,
+): LineSnapshot {
+  return viewerScope === undefined
+    ? { ...assembled, summary: summarizeLine(assembled) }
+    : {
+        ...filterLineSnapshotForViewer(assembled, viewerScope, {
+          healthScoped: true,
+        }),
+      };
+}
+
 /**
  * Folds every visible host's `HostRepoProjection`s and the hub's health into
  * one unified `LineSnapshot` for the dashboard page. Every fact is stamped
@@ -648,17 +747,7 @@ export function foldHubSnapshot(input: {
   readonly outcomes?: readonly LogRow[];
 }): LineSnapshot | null {
   const hostNames = new Map(input.hosts.map((h) => [h.host, h.name]));
-  const lineHosts: LineHost[] = input.hosts.map((h) => ({
-    host: h.host,
-    name: h.name,
-    incarnation: h.incarnation,
-    version: h.version,
-    repositories: [...h.repositories],
-    lastReportAt: h.lastReportAt === null ? null : isoFromMs(h.lastReportAt),
-    health: h.health,
-    ...(h.capacity == null ? {} : { capacity: h.capacity }),
-    ...(h.resources == null ? {} : { resources: h.resources }),
-  }));
+  const lineHosts = lineHostsOf(input.hosts);
 
   const hubHealth =
     input.health === null ? undefined : toHubHealth(input.health);
@@ -710,41 +799,7 @@ export function foldHubSnapshot(input: {
   accum.settled.sort((a, b) => b.at.localeCompare(a.at));
 
   const fallbackIso = isoFromMs(input.nowMs);
-  const fleetResourcesVisible =
-    input.viewerScope === undefined
-      ? true
-      : viewerSeesFleetResources(input.viewerScope);
-  const viewerScope = input.viewerScope;
-  const outcomes =
-    viewerScope === undefined || input.outcomes === undefined
-      ? input.outcomes
-      : input.outcomes.filter((row) => viewerAllowsRepo(viewerScope, row.repo));
-  const healthSummary = aggregateHealthSummary({
-    nowMs: input.nowMs,
-    fleetResourcesVisible,
-    hosts: lineHosts.map((h) => ({
-      host: h.host,
-      name: h.name,
-      health: h.health,
-      lastReportAt: h.lastReportAt,
-      repositories: h.repositories,
-      capacity:
-        h.capacity == null
-          ? null
-          : {
-              busySlots: h.capacity.busy,
-              totalSlots: h.capacity.slots,
-              occupancy:
-                h.capacity.busy !== null &&
-                h.capacity.slots !== null &&
-                h.capacity.slots > 0
-                  ? h.capacity.busy / h.capacity.slots
-                  : null,
-            },
-      resources: h.resources ?? null,
-    })),
-    ...(outcomes === undefined ? {} : { outcomes }),
-  });
+  const healthSummary = healthSummaryOf(input, lineHosts);
 
   const assembled: LineSnapshot = {
     version: 1,
@@ -779,24 +834,11 @@ export function foldHubSnapshot(input: {
     ...([...accum.keepsWork.values()].includes(true) || accum.work.length > 0
       ? { work: accum.work }
       : {}),
-    hosts: lineHosts.map((host) => {
-      const capacity = accum.capacity.get(host.host)?.slots;
-      return {
-        ...host,
-        ...workGap(accum.keepsWork.get(host.host)),
-        ...(capacity === undefined ? {} : { capacity }),
-      };
-    }),
+    hosts: snapshotHosts(lineHosts, accum),
     ...(hubHealth === undefined ? {} : { hubHealth }),
     health: healthSummary,
   };
-  return input.viewerScope === undefined
-    ? { ...assembled, summary: summarizeLine(assembled) }
-    : {
-        ...filterLineSnapshotForViewer(assembled, input.viewerScope, {
-          healthScoped: true,
-        }),
-      };
+  return scopeSnapshot(assembled, input.viewerScope);
 }
 
 /** One raw row with its reporting host, used by `foldThreadEntries`. */

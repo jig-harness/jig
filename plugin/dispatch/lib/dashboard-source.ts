@@ -308,7 +308,7 @@ function thisHost(line: LineSnapshot, nowMs: number): LineHealthHost {
 }
 
 /** `GET /health` of one host, over the log under `root`. A line that could not be read leaves the host's slots unknown for that reason, which is not the one of a host no tick has written a line for. */
-export function localHealth(
+function localHealth(
   params: URLSearchParams,
   nowMs: number,
   timeZone: string,
