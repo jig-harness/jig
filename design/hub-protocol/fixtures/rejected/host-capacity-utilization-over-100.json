@@ -1,0 +1,47 @@
+{
+  "kind": "host.capacity",
+  "v": 1,
+  "id": "hc-rep-bad-util",
+  "replyTo": "hc-req-01",
+  "payload": {
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "serverTimeMs": 1765900700000,
+    "items": [
+      {
+        "hostId": "22222222222222222222222222222222",
+        "displayName": "eu1-shared-runner-01",
+        "hostKind": "shared",
+        "ownership": "fleet",
+        "ownerPrincipalId": null,
+        "status": "online",
+        "lastSeenAtMs": 1765900698000,
+        "incarnation": "inc-20261216-shared-01",
+        "packageSetStatus": "compatible",
+        "ownerLeaseRepos": [],
+        "totalSlots": 16,
+        "usedSlots": 10,
+        "availableSlots": 6,
+        "activeAttemptCount": 10,
+        "accountWalls": [],
+        "circuitBreakerStates": [],
+        "unresolvedEffectCount": 0,
+        "metrics24h": {
+          "completedAttempts": 10,
+          "failedAttempts": 0,
+          "abortedAttempts": 0,
+          "medianAttemptDurationMs": 30000,
+          "slotUtilizationPct": 105
+        }
+      }
+    ],
+    "page": {
+      "limit": 50,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 140,
+      "totalEstimate": 1
+    }
+  }
+}

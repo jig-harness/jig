@@ -392,13 +392,37 @@ are explicitly deferred past cutover.
     closed (`409 invalid-request`). Reporting trees (single-parent org chart)
     stay structurally distinct from cross-cutting working groups when both are
     modeled.
-  - **Read-only manager visibility intersecting repository access:** A manager's
+  - **Read-only manager visibility intersecting repository access and 4-tier `fleetScope`:** A manager's
     effective `"scoped"` view is strictly `teamSubtree(viewer) ∩ readRepositories(viewer)`—
     exposing team member work statuses, activity timelines and aggregated
     metrics without exposing raw personal workstation `machine` paths, local
     handles, or execution/takeover/dispatch rights (preserving `ADR-0028` and
     the `work.read` vs `work.operate` capability split; read-only managers never
     receive `work.operate` or any future hub-mediated `work.dispatch` right).
+    Host visibility follows the four-tier `fleetScope` model: `none` (cutover),
+    `owned` (cutover: the individual's own hosts), `team-scoped` (reserved
+    post-cutover tier: hosts owned by members in the manager's team subtree plus
+    shared team pool hosts, showing status, capacity, active workload and
+    rolling 24-hour metrics without private workstation paths, local diagnostics
+    or host takeover/admin controls), and `all` (cutover: fleet administrators).
+  - **Shared multi-contributor host model:** Multiple contributors can share one
+    physical or headless host (`hostKind: "shared"`, `ownerPrincipalId: null`)
+    without requiring a dedicated workstation or virtual machine per person:
+    1. **Decoupled ownership and attribution:** Host ownership stays `null` on
+       shared hosts while every attempt carries its own contributor attribution
+       (`assignee`, `requestedBy`, `actorAttribution.principalId`, `repoId`),
+       and shared hosts publish strictly through dedicated automation identities.
+    2. **Per-attempt isolation on shared hardware:** Each attempt runs in a
+       disposable git worktree with an isolated per-launch harness configuration
+       (for example, per-launch `$XDG_CONFIG_HOME/opencode/`), zero worker
+       credentials, attempt-scoped `ADR-0032` host-brokered read-only connectors,
+       and immutable read-only shared `contextBundles[]`.
+    3. **Grant-filtered shared-host visibility:** On a shared host running tasks
+       across several repositories, a viewer sees aggregate host occupancy
+       (`usedSlots` / `totalSlots`, `status`, `unresolvedEffectCount`,
+       `metrics24h`) plus **only** active runs inside their own repository and
+       team grant—never leaking titles, branches or details of unauthorized runs
+       on the same machine.
   - **Live membership vs point-in-time historical attribution:** Live dashboards
     filter by current team subtree membership and trigger coarse `reset: true`
     via `scopeDigest` + opaque monotonic `grantRevision` when membership or

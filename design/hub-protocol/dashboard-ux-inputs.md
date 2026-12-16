@@ -176,3 +176,39 @@ post-cutover extensions without building their management flows at cutover:
   advisory `learningSignals[]`, review dispositions and per-model token/cache
   economics—always rendered as reviewable links to tracker issues or draft pull
   requests, never as auto-applied live configuration changes.
+
+---
+
+## 7. Host filtering, shared multi-contributor hosts and fleet health cards
+
+Stage 3b should design host filters and Health fleet cards around the four-tier
+`fleetScope` (`none`, `owned`, reserved `team-scoped`, `all`) and shared
+multi-contributor host model:
+
+- **Privacy-preserving host filter on Work (`OP-VIEW-04`):** Support filtering
+  by `filter.hostIds[]` (up to 20 hosts) and `filter.unclaimedOnly: true`. The
+  hub intersects `hostIds[]` with the viewer's `fleetScope` before matching so
+  an unauthorized or unknown host ID returns an empty list without ever leaking
+  whether a peer workstation exists or owns a run.
+- **Shared multi-contributor hosts (`hostKind: "shared"`, `ownerPrincipalId: null`):**
+  Render shared pool hosts distinctly from personal machines (`hostKind: "personal"`).
+  On shared hosts serving multiple repositories, display aggregate occupancy
+  (`usedSlots` / `totalSlots`, `availableSlots`) and health posture alongside
+  only the active runs inside the viewer's authorized repository/team grant—
+  never assuming every slot on a shared host belongs to one visible repository.
+- **Fleet health cards (`hostCapacityEntry`):** Each host card in Health
+  (`viewer.snapshot` `health.hosts[]` or paged `host.capacity`) surfaces:
+  - **Liveness and posture:** `displayName`, `hostKind`, `ownership` (`mine`,
+    `team`, `fleet`, `peer`—never exposing `ownerPrincipalId` for `peer`),
+    `status` (`online`, `degraded`, `draining`, `offline`, `quarantined`,
+    `revoked`), `lastSeenAtMs`, `incarnation`, `packageSetStatus`
+    (`compatible` / `mismatch`), and `ownerLeaseRepos[]`.
+  - **Live capacity and throttles:** `usedSlots` / `totalSlots`,
+    `availableSlots`, `activeAttemptCount`, `accountWalls[]`,
+    `circuitBreakerStates[]`, and `unresolvedEffectCount` (highlighting any
+    stuck exclusivity lock awaiting reconciliation or escalation).
+  - **Rolling 24-hour operational metrics (`metrics24h`, optional/nullable for
+    newly enrolled hosts):** `completedAttempts`, `failedAttempts`,
+    `abortedAttempts`, `medianAttemptDurationMs`, `slotUtilizationPct`, and
+    optional `tokenSummary` (`inputTokens`, `outputTokens`, `cacheReadTokens?`,
+    `cacheWriteTokens?`).

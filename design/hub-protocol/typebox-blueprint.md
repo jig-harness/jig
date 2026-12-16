@@ -1366,12 +1366,115 @@ export const ViewerInboxItem = Type.Object(
   { additionalProperties: false },
 );
 
+export const HostAccountWall = Type.Object(
+  {
+    provider: Type.String({ minLength: 1, maxLength: 64 }),
+    state: Type.Union([
+      Type.Literal("ok"),
+      Type.Literal("approaching"),
+      Type.Literal("exhausted"),
+    ]),
+    resetsAtMs: NullableEpochMs,
+  },
+  { additionalProperties: false },
+);
+
+export const HostCircuitBreakerState = Type.Object(
+  {
+    dependency: SubjectId,
+    state: Type.Union([
+      Type.Literal("closed"),
+      Type.Literal("half-open"),
+      Type.Literal("open"),
+    ]),
+    opensUntilAtMs: Type.Optional(NullableEpochMs),
+  },
+  { additionalProperties: false },
+);
+
+export const HostMetrics24h = Type.Object(
+  {
+    completedAttempts: NonNegSeq,
+    failedAttempts: NonNegSeq,
+    abortedAttempts: NonNegSeq,
+    medianAttemptDurationMs: DurationMs,
+    slotUtilizationPct: Type.Number({ minimum: 0, maximum: 100 }),
+    tokenSummary: Type.Optional(
+      Type.Object(
+        {
+          inputTokens: NonNegSeq,
+          outputTokens: NonNegSeq,
+          cacheReadTokens: Type.Optional(NonNegSeq),
+          cacheWriteTokens: Type.Optional(NonNegSeq),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+  },
+  { additionalProperties: false },
+);
+
+export const HostCapacityEntry = Type.Object(
+  {
+    hostId: Hex128,
+    displayName: Type.String({ minLength: 1, maxLength: 128 }),
+    hostKind: Type.Union([Type.Literal("personal"), Type.Literal("shared")]),
+    ownership: Type.Union([
+      Type.Literal("mine"),
+      Type.Literal("team"),
+      Type.Literal("fleet"),
+      Type.Literal("peer"),
+    ]),
+    ownerPrincipalId: Type.Optional(NullableSubjectId),
+    status: Type.Union([
+      Type.Literal("online"),
+      Type.Literal("degraded"),
+      Type.Literal("draining"),
+      Type.Literal("offline"),
+      Type.Literal("quarantined"),
+      Type.Literal("revoked"),
+    ]),
+    lastSeenAtMs: EpochMs,
+    incarnation: IdToken,
+    packageSetStatus: Type.Union([
+      Type.Literal("compatible"),
+      Type.Literal("mismatch"),
+    ]),
+    ownerLeaseRepos: Type.Array(RepoSlug, { maxItems: 200 }),
+    totalSlots: Type.Integer({ minimum: 0, maximum: 200 }),
+    usedSlots: Type.Integer({ minimum: 0, maximum: 200 }),
+    availableSlots: Type.Integer({ minimum: 0, maximum: 200 }),
+    activeAttemptCount: Type.Integer({ minimum: 0, maximum: 200 }),
+    accountWalls: Type.Array(HostAccountWall, { maxItems: 32 }),
+    circuitBreakerStates: Type.Array(HostCircuitBreakerState, { maxItems: 32 }),
+    unresolvedEffectCount: Type.Integer({ minimum: 0, maximum: 1000 }),
+    metrics24h: Type.Optional(Type.Union([HostMetrics24h, Type.Null()])),
+  },
+  { additionalProperties: false },
+);
+
+export const HostCapacityReply = ReplyEnvelope(
+  "host.capacity",
+  Type.Object(
+    {
+      grantRevision: PosSeq,
+      grantExpiresAtMs: EpochMs,
+      scopeDigest: Sha256Digest,
+      serverTimeMs: EpochMs,
+      items: Type.Array(HostCapacityEntry, { maxItems: 200 }),
+      page: PageInfo,
+    },
+    { additionalProperties: false },
+  ),
+);
+
 export const ViewerHealthSummary = Type.Object(
   {
     quarantineActive: Type.Boolean(),
     activeHosts: Type.Integer({ minimum: 0, maximum: 10_000 }),
     degradedSources: Type.Array(SubjectId, { maxItems: 64 }),
     escalatedEffects: Type.Integer({ minimum: 0, maximum: 10_000 }),
+    hosts: Type.Optional(Type.Array(HostCapacityEntry, { maxItems: 200 })),
   },
   { additionalProperties: false },
 );
@@ -1417,6 +1520,7 @@ export const ViewerHelloReply = ReplyEnvelope(
       fleetScope: Type.Union([
         Type.Literal("none"),
         Type.Literal("owned"),
+        Type.Literal("team-scoped"),
         Type.Literal("all"),
       ]),
       grantRevision: PosSeq,
@@ -1520,6 +1624,8 @@ export const PullRefFilter = Type.Object(
 export const WorkListFilter = Type.Object(
   {
     repoIds: Type.Optional(Type.Array(RepoSlug, { minItems: 1, maxItems: 100 })),
+    hostIds: Type.Optional(Type.Array(Hex128, { minItems: 1, maxItems: 20 })),
+    unclaimedOnly: Type.Optional(Type.Boolean()),
     issueKeys: Type.Optional(Type.Array(SubjectId, { minItems: 1, maxItems: 100 })),
     pullRefs: Type.Optional(Type.Array(PullRefFilter, { minItems: 1, maxItems: 100 })),
     epicIds: Type.Optional(Type.Array(SubjectId, { minItems: 1, maxItems: 100 })),

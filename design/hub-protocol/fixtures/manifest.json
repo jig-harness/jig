@@ -863,6 +863,38 @@
         "maxItems"
       ],
       "expectedInstancePath": "/payload/filter/issueLabels/any"
+    },
+    {
+      "path": "accepted/work-list-request-host-filter.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListRequest",
+      "expect": "accept",
+      "description": "work.list typed query filtering by hostIds and unclaimedOnly"
+    },
+    {
+      "path": "accepted/host-capacity-shared-host.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "accept",
+      "description": "host.capacity reply carrying a shared multi-contributor host with null ownerPrincipalId, unresolvedEffectCount and rolling metrics24h"
+    },
+    {
+      "path": "rejected/work-list-host-ids-exceeds-20.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListRequest",
+      "expect": "reject",
+      "description": "Rejects filter.hostIds exceeding maxItems: 20 bound",
+      "expectedKeywords": [
+        "maxItems"
+      ],
+      "expectedInstancePath": "/payload/filter/hostIds"
+    },
+    {
+      "path": "rejected/host-capacity-utilization-over-100.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "reject",
+      "description": "Rejects metrics24h.slotUtilizationPct exceeding 100",
+      "expectedKeywords": [
+        "maximum"
+      ],
+      "expectedInstancePath": "/payload/items/0/metrics24h/slotUtilizationPct"
     }
   ]
 }

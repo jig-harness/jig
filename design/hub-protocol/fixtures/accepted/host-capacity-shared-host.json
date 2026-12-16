@@ -1,0 +1,72 @@
+{
+  "kind": "host.capacity",
+  "v": 1,
+  "id": "hc-rep-shared-01",
+  "replyTo": "hc-req-01",
+  "meta": {
+    "serverTimeMs": 1765900700000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "22f067aa0ba902b9",
+    "requestId": "hc-req-01",
+    "retryMs": null
+  },
+  "payload": {
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "serverTimeMs": 1765900700000,
+    "items": [
+      {
+        "hostId": "22222222222222222222222222222222",
+        "displayName": "eu1-shared-runner-01",
+        "hostKind": "shared",
+        "ownership": "fleet",
+        "ownerPrincipalId": null,
+        "status": "online",
+        "lastSeenAtMs": 1765900698000,
+        "incarnation": "inc-20261216-shared-01",
+        "packageSetStatus": "compatible",
+        "ownerLeaseRepos": ["acme/app"],
+        "totalSlots": 16,
+        "usedSlots": 10,
+        "availableSlots": 6,
+        "activeAttemptCount": 10,
+        "accountWalls": [
+          {
+            "provider": "anthropic",
+            "state": "ok",
+            "resetsAtMs": null
+          }
+        ],
+        "circuitBreakerStates": [
+          {
+            "dependency": "github:acme",
+            "state": "closed",
+            "opensUntilAtMs": null
+          }
+        ],
+        "unresolvedEffectCount": 1,
+        "metrics24h": {
+          "completedAttempts": 142,
+          "failedAttempts": 6,
+          "abortedAttempts": 3,
+          "medianAttemptDurationMs": 84500,
+          "slotUtilizationPct": 62.5,
+          "tokenSummary": {
+            "inputTokens": 4820000,
+            "outputTokens": 310000,
+            "cacheReadTokens": 3100000,
+            "cacheWriteTokens": 420000
+          }
+        }
+      }
+    ],
+    "page": {
+      "limit": 50,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 140,
+      "totalEstimate": 1
+    }
+  }
+}
