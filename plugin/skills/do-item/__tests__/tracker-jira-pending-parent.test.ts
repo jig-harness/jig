@@ -102,6 +102,13 @@ describe("Jira: a child checked before its parent is filed", () => {
     expect(pending).toEqual({ nativeType: "Sub-task", unavailable: ["size"] });
     expect(real).toEqual(pending);
     expect(writes(calls)).toEqual([]);
+    await t.createIssue(child({ type: "feature" }));
+    await t.createIssue(child({ type: "feature", parent: "ENG-2" }));
+    expect(
+      calls
+        .filter((c) => c.route === "POST issue")
+        .map((c) => (c.body.fields as Record<string, unknown>).issuetype),
+    ).toEqual([{ name: "Story" }, { name: "Sub-task" }]);
   });
 
   it("is refused under a pending parent that falls back to a higher-level type, and so is a child of a real Epic", async () => {
