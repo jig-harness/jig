@@ -143,12 +143,13 @@ function offHistory(
     if ("why" in read) return read.why;
     if (read.yes) return null;
   }
-  if (
-    previous?.includes(at) &&
-    recoverCheckout(ctx, path, branch, at, head, scan)
-  )
-    return null;
-  return `${path} is at ${at}, which is neither the pull request head ${head} nor on its history; preserve any local work and reconcile the checkout before re-arming`;
+  const mismatch = `${path} is at ${at}, which is neither the pull request head ${head} nor on its history`;
+  if (!previous?.includes(at))
+    return `${mismatch}; preserve any local work and reconcile the checkout before re-arming`;
+  const refusal = recoverCheckout(ctx, path, branch, at, head, scan);
+  return refusal === null
+    ? null
+    : `${mismatch}; recovery stopped because ${refusal}`;
 }
 
 /** The proof, in a context the caller limits; why the workspace is refused, or `null` once proven. */

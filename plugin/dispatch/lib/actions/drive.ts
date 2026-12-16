@@ -686,9 +686,14 @@ async function admitAndOpen(
   const track = rearmTrack(state, repo.slug, pr, report);
   const original =
     track && pr.class !== "unarmed" ? await open(false) : undefined;
-  const removed = original?.missingOriginal
-    ? replacementFor(repo, pr, sessions, action, previous)
-    : undefined;
+  const removed = replacementFor(
+    repo,
+    pr,
+    sessions,
+    action,
+    previous,
+    original,
+  );
   if (!removed && original?.missingOriginal && "waits" in original) {
     track?.treeMissing(original.waits);
     return { outcome: waits(action, original.waits) };

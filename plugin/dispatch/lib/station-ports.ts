@@ -39,6 +39,7 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { stateRoot } from "../receipts.ts";
 import { readMarkers } from "./followup-marker.ts";
 import { recordTerminalWaiver } from "./followup-waivers.ts";
+import { baseHeads } from "./sources/base-heads.ts";
 import { stationRearmable } from "./sources/ledgers.ts";
 import { editLabels, openPullRequest, pullRequestLabels } from "./forge.ts";
 import {
@@ -818,7 +819,11 @@ async function rearmDrive(
   const { canonical } = snapshotFromListing(verified.value, inputs.login);
   if (
     canonical?.parsed.kind !== "ledger" ||
-    !stationRearmable(canonical.parsed.ledger, pull.value)
+    !(await stationRearmable(
+      canonical.parsed.ledger,
+      pull.value,
+      baseHeads(slug, (read) => read(), inputs.bound),
+    ))
   )
     return refused(`PR #${pr} has no eligible stopped drive to re-arm`);
   return publishStationRearm(inputs.ownerPermit, inputs.login, target, label, {

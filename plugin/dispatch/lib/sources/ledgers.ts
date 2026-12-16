@@ -275,15 +275,16 @@ export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
 }
 
 /** A card can re-arm a converged drive only after the forge confirms it is stale. */
-export function stationRearmable(
+export async function stationRearmable(
   ledger: Ledger,
-  pull: Pick<OpenPr, "headRefOid" | "mergeable">,
-): boolean {
+  pull: Pick<OpenPr, "headRefOid" | "mergeable" | "baseRefName">,
+  baseHead: Reading["baseHead"],
+): Promise<boolean> {
   if (ledger.driver.exit !== DRIVE_EXIT.CONVERGED) return rearmableStop(ledger);
-  const convergence = convergedClass(ledger, {
-    head: pull.headRefOid ?? null,
-    mergeable: pull.mergeable ?? null,
-  });
+  const convergence = convergedClass(
+    ledger,
+    await factsOf(pull, ledger, { baseHead }),
+  );
   return rearmableStop(ledger, convergence.class === "stale");
 }
 
@@ -724,9 +725,9 @@ interface Reading {
 
 /** What the forge reports of a pull request beside its ledger, its base branch's head for a ledger whose stop a conflict re-drives. */
 async function factsOf(
-  pr: OpenPr,
+  pr: Pick<OpenPr, "headRefOid" | "mergeable" | "baseRefName">,
   ledger: Ledger,
-  r: Reading,
+  r: Pick<Reading, "baseHead">,
 ): Promise<PrFacts> {
   const facts = {
     head: pr.headRefOid ?? null,

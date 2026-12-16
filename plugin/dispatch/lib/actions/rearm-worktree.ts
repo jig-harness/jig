@@ -1,3 +1,10 @@
+import {
+  localContext,
+  withLimit,
+} from "../../../shared/orca-workspace/runner.ts";
+import { attempt } from "../../../shared/outcome.ts";
+import { sameReplacement } from "../runtime/replacement-setup.ts";
+import type { Opened } from "./launch.ts";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { worktreePathKey } from "../../../skills/drive-pr/scripts/lib/state/actor.ts";
@@ -6,7 +13,7 @@ import { peekCloneKey } from "../../../skills/drive-pr/scripts/lib/state/clone-k
 import { git, gitIdentityEnv } from "../../../shared/proc.ts";
 import { readCloneKey } from "../host-drivers.ts";
 import type { Action, DrivenPr, RepoTarget } from "../types.ts";
-import type { SessionsReport } from "../runtime/port.ts";
+import type { SessionsReport, Workspace } from "../runtime/port.ts";
 import type { RemovedTree } from "../runtime/superseded-head.ts";
 import { failureText } from "../text.ts";
 
@@ -56,20 +63,70 @@ export function replacementFor(
   sessions: SessionsReport,
   action: Action,
   previous: readonly string[] | undefined,
+  original: (Opened & { missingOriginal?: true }) | undefined,
 ): RemovedTree | undefined {
   if (
+    !original ||
+    (!original.missingOriginal && !("workspace" in original)) ||
     !previous ||
     pr.evidence.replaceable !== true ||
     action.redrive?.tree ||
     action.redrive?.uncleanTree ||
     !sessions.ok ||
-    sessions.workspaces.some(
-      (w) => w.prs.includes(pr.number) || w.branch === pr.head,
-    )
+    typeof pr.evidence.rearmRequestId !== "number"
+  )
+    return undefined;
+  return eligibleReplacement(
+    repo,
+    pr,
+    sessions.workspaces,
+    previous,
+    pr.evidence.rearmRequestId,
+    original.missingOriginal === true,
+  );
+}
+
+function eligibleReplacement(
+  repo: RepoTarget,
+  pr: DrivenPr,
+  workspaces: Workspace[],
+  previous: readonly string[],
+  request: number,
+  missing: boolean,
+): RemovedTree | undefined {
+  const candidates = workspaces.filter(
+    (w) => w.prs.includes(pr.number) || w.branch === pr.head,
+  );
+  const [candidate] = candidates;
+  if (
+    candidates.length > 1 ||
+    (candidate &&
+      (candidate.branch !== pr.head ||
+        candidate.prs.some((n) => n !== pr.number) ||
+        candidate.agents.length ||
+        candidate.unverifiableTerminals))
   )
     return undefined;
   const key = readCloneKey(repo.path);
   if (key === null || cloneId(key) !== pr.evidence.driverClone)
     return undefined;
-  return { actor: String(pr.evidence.driverActor), previous, clone: key };
+  const removed = {
+    actor: String(pr.evidence.driverActor),
+    previous,
+    clone: key,
+    pr: pr.number,
+    request,
+    ...(candidate ? { listed: candidate.path } : {}),
+  };
+
+  if (!candidate) return missing ? removed : undefined;
+  const proof = attempt("unreadable", "replacement checkout", () => {
+    const ctx = withLimit(localContext(), 10000);
+    const head = ctx.run(["git", "-C", candidate.path, "rev-parse", "HEAD"]);
+    return (
+      head.status === 0 &&
+      sameReplacement(ctx, candidate.path, pr.head, head.stdout.trim(), removed)
+    );
+  });
+  return proof.ok && proof.value ? removed : undefined;
 }

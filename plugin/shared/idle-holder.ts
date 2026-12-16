@@ -561,8 +561,8 @@ function driven(drivers: TreeDrivers, tree: HeldTree): string[] {
 }
 
 /** The processes working in `top`, as reasons. */
-function working(run: ProbeRun, top: string): string[] {
-  const answer = cwdHolders(run, top);
+function working(run: ProbeRun, top: string, scan = cwdHolders): string[] {
+  const answer = scan(run, top);
   if ("unknown" in answer)
     return [`whether a process works in it cannot be told: ${answer.unknown}`];
   const { pids } = answer;
@@ -707,7 +707,7 @@ export function idleAtRecordedHead(
   at: string,
   drivers: TreeDrivers,
   scan = cwdHolders,
-): boolean {
+): string | null {
   const { run } = prober(ctx);
   const git: Git = (args) =>
     run([
@@ -720,18 +720,16 @@ export function idleAtRecordedHead(
       ...args,
     ]);
   const tree = locate(git);
-  if (
-    "unreadable" in tree ||
-    tree.admin === tree.commonDir ||
-    tree.head !== at ||
-    tree.top !== path ||
-    otherBranch(git, branch) !== null ||
-    changes(git) !== null ||
-    hiddenChanges(git) !== null ||
-    unfinished(run, tree.admin) !== null ||
-    driven(drivers, { path, commonDir: tree.commonDir }).length !== 0
-  )
-    return false;
-  const held = scan(run, path);
-  return "pids" in held && held.pids.length === 0;
+  if ("unreadable" in tree) return tree.unreadable;
+  if (tree.admin === tree.commonDir || tree.head !== at || tree.top !== path)
+    return "the checkout is not the expected linked worktree at the recorded head";
+  return (
+    otherBranch(git, branch) ??
+    changes(git)?.text ??
+    hiddenChanges(git)?.text ??
+    unfinished(run, tree.admin) ??
+    driven(drivers, { path, commonDir: tree.commonDir })[0] ??
+    working(run, path, scan)[0] ??
+    null
+  );
 }

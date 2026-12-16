@@ -60,13 +60,23 @@ async function provenWorkspace(
   pr: number,
   head: string,
   found: { id: string; path: string },
-  previous?: readonly string[],
+  recovery?: readonly string[] | string,
 ): Promise<Opened> {
   const workspace = { id: found.id, path: found.path };
-  const proof = await unproven(state, repo, workspace, pr, head, previous);
-  return proof === null
-    ? { workspace }
-    : { refused: proof.why, structural: proof.structural };
+  const proof = await unproven(
+    state,
+    repo,
+    workspace,
+    pr,
+    head,
+    typeof recovery === "string" ? undefined : recovery,
+  );
+  if (proof === null) return { workspace };
+  return {
+    refused:
+      typeof recovery === "string" ? `${proof.why}; ${recovery}` : proof.why,
+    structural: proof.structural,
+  };
 }
 
 /** A stall or a deadline that left work runs where the work is, or not at all: a fresh tree would not carry it. */
@@ -128,21 +138,14 @@ export async function workspaceFor(
   const held = matched[0];
   if (matched.length === 1 && held !== undefined) {
     if (!verify) return { workspace: held };
-    const owned = await canRecover(
+    const recovery = await recoveryProof(
       held,
       previous,
       previousActor,
       originalActor,
       originalClone,
     );
-    return provenWorkspace(
-      state,
-      repo,
-      pr,
-      head,
-      held,
-      owned ? previous : undefined,
-    );
+    return provenWorkspace(state, repo, pr, head, held, recovery);
   }
   if (originalActor !== null)
     return {
@@ -166,21 +169,20 @@ function originalGone(
 }
 
 /** The explicit re-arm has already checked identity. A joined workspace needs the same proof before it can move. */
-async function canRecover(
+async function recoveryProof(
   held: Workspace,
   previous: readonly string[] | undefined,
   previousActor: string | undefined,
   originalActor: string | null,
   originalClone: string,
-): Promise<boolean> {
-  if (
-    !previous ||
-    !previousActor ||
-    held.agents.length ||
-    held.unverifiableTerminals
-  )
-    return false;
-  return originalActor !== null
-    ? originalActor === previousActor
-    : (await originalTree(held.path, previousActor, originalClone)) === null;
+): Promise<readonly string[] | string | undefined> {
+  if (!previous || !previousActor) return undefined;
+  if (held.agents.length || held.unverifiableTerminals)
+    return "a session or an unverifiable terminal may still hold the tree";
+  if (originalActor !== null)
+    return originalActor === previousActor
+      ? previous
+      : "the original actor changed";
+  const mismatch = await originalTree(held.path, previousActor, originalClone);
+  return mismatch?.why ?? previous;
 }

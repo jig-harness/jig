@@ -1,9 +1,10 @@
 /** A stopped drive can leave a published head behind when the branch is rewritten. */
+import { sameReplacement } from "./replacement-setup.ts";
 import { idleAtRecordedHead } from "../../../shared/idle-holder.ts";
 import { treeDrivers } from "../../../skills/drive-pr/scripts/lib/state/tree-drivers.ts";
 import { cwdHolders } from "../../../shared/process-cwd.ts";
 import { parseGitWorktreeList } from "../../../shared/orca-workspace/git.ts";
-import type { Context } from "../../../shared/orca-workspace/runner.ts";
+import { type Context, output } from "../../../shared/orca-workspace/runner.ts";
 import { peekCloneKey } from "../../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { worktreePathKey } from "../../../skills/drive-pr/scripts/lib/state/actor.ts";
 import { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
@@ -37,19 +38,37 @@ export function recoverCheckout(
   at: string,
   head: string,
   scan = cwdHolders,
-): boolean {
-  const git = (...args: string[]) => ctx.run(["git", "-C", path, ...args]);
-  const equals = (value: string, ...args: string[]) => {
-    const result = git(...args);
-    return result.status === 0 && result.stdout.trim() === value;
+): string | null {
+  const veto = idleAtRecordedHead(ctx, path, branch, at, treeDrivers, scan);
+  if (veto !== null) return veto;
+  const check = (expected: string | null, ...args: string[]) => {
+    const result = ctx.run([
+      "git",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-C",
+      path,
+      ...args,
+    ]);
+    if (result.status !== 0)
+      return `git ${args[0]} failed (exit ${result.status}): ${output(result)}`;
+    return expected === null || result.stdout.trim() === expected
+      ? null
+      : `git ${args[0]} did not confirm ${expected}`;
   };
-  if (!idleAtRecordedHead(ctx, path, branch, at, treeDrivers, scan))
-    return false;
   return (
-    equals(`refs/heads/${branch}`, "symbolic-ref", "-q", "HEAD") &&
-    equals(at, "rev-parse", "HEAD") &&
-    git("reset", "--keep", head).status === 0 &&
-    equals(head, "rev-parse", "HEAD")
+    check(`refs/heads/${branch}`, "symbolic-ref", "-q", "HEAD") ??
+    check(at, "rev-parse", "HEAD") ??
+    check(
+      null,
+      "checkout",
+      "--no-overwrite-ignore",
+      "-B",
+      branch,
+      head,
+      "--",
+    ) ??
+    check(head, "rev-parse", "HEAD")
   );
 }
 
@@ -59,53 +78,98 @@ export interface RemovedTree {
   actor: string;
   clone: string;
   previous: readonly string[];
+  request: number;
+  pr: number;
+  listed?: string;
 }
 
-/** A removed tree can leave its local branch behind. Move only that exact
- * known ref, and only while no worktree holds it or the original actor. */
+type Git = (...args: string[]) => ReturnType<Context["run"]>;
+
+function branchAt(
+  git: Git,
+  ref: string,
+  head: string,
+  removed: RemovedTree,
+): { at: string | null } | { reason: string } {
+  const read = git("rev-parse", "--verify", "--quiet", ref);
+  if (read.status === 1) return { at: null };
+  if (read.status !== 0)
+    return {
+      reason: `cannot read the local branch (exit ${read.status}): ${output(read)}`,
+    };
+  const at = read.stdout.trim();
+  if (at === head) return { at };
+  if (!removed.previous.includes(at)) return { reason: UNRECORDED_BRANCH };
+  const fetch = git("fetch", "--quiet", "--no-tags", "origin", ref);
+  if (fetch.status !== 0)
+    return {
+      reason: `cannot fetch the replacement branch (exit ${fetch.status}): ${output(fetch)}`,
+    };
+  return { at };
+}
+
+/** Refuse competing trees, including one the runtime did not list. */
+function checkout(
+  git: Git,
+  branch: string,
+  removed: RemovedTree,
+): { path: string | null } | { reason: string } {
+  const listed = git("worktree", "list", "--porcelain", "-z");
+  if (listed.status !== 0)
+    return {
+      reason: `cannot list worktrees (exit ${listed.status}): ${output(listed)}`,
+    };
+  const trees = parseGitWorktreeList(listed.stdout);
+  const held = trees.filter((t) => t.branch === branch);
+  if (
+    !trees.length ||
+    held.length > 1 ||
+    trees.some(
+      (t) =>
+        t.branch !== branch &&
+        `wt-${worktreePathKey(t.path)}` === removed.actor,
+    )
+  )
+    return {
+      reason:
+        "the original tree or a competing checkout of the branch may still exist",
+    };
+  const path = held[0]?.path ?? null;
+  if (removed.listed !== undefined && removed.listed !== path)
+    return { reason: "the listed checkout does not match the branch holder" };
+  return { path };
+}
+
+/** An unheld branch left after removal may move from its recorded head.
+ * A checkout created by a previous open must still be idle at the PR head. */
 export function prepareReplacement(
   ctx: Context,
   path: string,
   branch: string,
   head: string,
   removed: RemovedTree,
+  drivers = treeDrivers,
+  scan = cwdHolders,
 ): string | null {
   const git = (...args: string[]) => ctx.run(["git", "-C", path, ...args]);
   const common = git("rev-parse", "--path-format=absolute", "--git-common-dir");
-  if (
-    common.status !== 0 ||
-    !common.stdout.trim() ||
-    peekCloneKey(common.stdout.trim()) !== removed.clone
-  )
+  if (common.status !== 0 || !common.stdout.trim())
+    return `cannot read the git common directory (exit ${common.status}): ${output(common)}`;
+  if (peekCloneKey(common.stdout.trim()) !== removed.clone)
     return "the replacement would open in another clone";
   const ref = `refs/heads/${branch}`;
-  const read = git("rev-parse", "--verify", "--quiet", ref);
-  const at = read.stdout.trim();
-  if (read.status !== 0 && read.status !== 1)
-    return "the local branch cannot be read";
-  if (read.status === 0 && at !== head && !removed.previous.includes(at))
-    return UNRECORDED_BRANCH;
-  if (at !== head && read.status === 0) {
-    const fetch = git("fetch", "--quiet", "--no-tags", "origin", ref);
-    if (fetch.status !== 0) return "cannot fetch the replacement branch";
+  const proof = branchAt(git, ref, head, removed);
+  if ("reason" in proof) return proof.reason;
+  const tree = checkout(git, branch, removed);
+  if ("reason" in tree) return tree.reason;
+  if (tree.path !== null) {
+    if (!sameReplacement(ctx, tree.path, branch, head, removed))
+      return "the branch holder belongs to another request";
+    return idleAtRecordedHead(ctx, tree.path, branch, head, drivers, scan);
   }
-  const listed = git("worktree", "list", "--porcelain", "-z");
-  const trees = parseGitWorktreeList(listed.stdout);
-  if (
-    listed.status !== 0 ||
-    trees.length === 0 ||
-    trees.some(
-      (tree) =>
-        tree.branch === branch ||
-        `wt-${worktreePathKey(tree.path)}` === removed.actor,
-    )
-  )
-    return "the original tree or a checkout of the branch may still exist";
-  if (
-    read.status === 0 &&
-    at !== head &&
-    git("update-ref", "--no-deref", ref, head, at).status !== 0
-  )
-    return "the recorded branch could not be advanced";
-  return null;
+  if (proof.at === null || proof.at === head) return null;
+  const advanced = git("update-ref", "--no-deref", ref, head, proof.at);
+  return advanced.status === 0
+    ? null
+    : `cannot advance the recorded branch (exit ${advanced.status}): ${output(advanced)}`;
 }

@@ -41,6 +41,7 @@ import {
 import { supervisedHook } from "../../../shared/orca-workspace/supervised-hook.ts";
 import { treeDrivers } from "../../../skills/drive-pr/scripts/lib/state/tree-drivers.ts";
 import { followupCheckout } from "./followup-checkout.ts";
+import { replacementSetup } from "./replacement-setup.ts";
 import { prepareReplacement, type RemovedTree } from "./superseded-head.ts";
 import { resolvePullRequestHead } from "./orca-pr-head.ts";
 import { failureText } from "../text.ts";
@@ -243,6 +244,9 @@ async function open(
         left = holder;
       },
       ...(resolved?.ok ? { expectedHead: resolved.value } : {}),
+      ...(resolved?.ok && options.removed
+        ? replacementSetup(ctx, options.branch, resolved.value, options.removed)
+        : {}),
     });
     return {
       ok: true,

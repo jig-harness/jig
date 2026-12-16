@@ -20,6 +20,8 @@ import {
   type Context,
   localRunner,
 } from "../../shared/orca-workspace/runner.ts";
+import { replacementSetup } from "../lib/runtime/replacement-setup.ts";
+import { openWorkspace } from "../../shared/workspace-open.ts";
 import { prepareReplacement } from "../lib/runtime/superseded-head.ts";
 import { cloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { proveWorkspace } from "../lib/runtime/orca-pr-workspace.ts";
@@ -273,6 +275,82 @@ describe("a workspace's proof against its pull request's head", () => {
     });
   }
 
+  it("refuses a reset that would overwrite an ignored file", async () => {
+    const r = repos();
+    const old = git("-C", r.ws, "commit-tree", "main^{tree}", "-m", "old");
+    git("-C", r.ws, "reset", "--keep", old);
+    writeFileSync(join(r.clone, ".git/info/exclude"), "change.txt\n");
+    writeFileSync(join(r.ws, "change.txt"), "saved");
+    const why = await proveWorkspace(
+      context(r.origin),
+      r.clone,
+      r.ws,
+      7,
+      BRANCH,
+      "example-org/example-repo",
+      undefined,
+      [old],
+      () => ({ pids: [] }),
+    );
+    expect(why).toContain("checkout");
+    expect(readFileSync(join(r.ws, "change.txt"), "utf8")).toBe("saved");
+    expect(git("-C", r.ws, "rev-parse", "HEAD")).toBe(old);
+  });
+  it("retries the same replacement after setup failed, rejecting a different request and dirty work", () => {
+    const r = repos();
+    const ctx = context(r.origin);
+    const clone = cloneKey(join(r.clone, ".git"));
+    const removed = {
+      actor: "wt-0123456789abcdef",
+      previous: [r.head],
+      clone,
+      request: 12,
+      pr: 7,
+    };
+    git("-C", r.clone, "worktree", "remove", r.ws);
+    const retry = (request = 12) =>
+      prepareReplacement(
+        ctx,
+        r.clone,
+        BRANCH,
+        r.head,
+        { ...removed, request },
+        () => [],
+        () => ({ pids: [] }),
+      );
+    expect(retry()).toBeNull();
+    const run = ctx.run;
+    ctx.run = (argv, options) =>
+      argv.includes("--set-upstream-to")
+        ? { status: 1, stdout: "", stderr: "fixture setup failed" }
+        : run(argv, options);
+    const checkout = { path: r.ws, branch: BRANCH, id: "replacement" };
+    expect(() =>
+      openWorkspace(
+        { host: ctx, runHook: () => undefined },
+        r.clone,
+        {
+          branch: BRANCH,
+          expectedHead: r.head,
+          ...replacementSetup(ctx, BRANCH, r.head, removed),
+        },
+        {
+          existing: () => null,
+          create: () => {
+            git("-C", r.clone, "worktree", "add", r.ws, BRANCH);
+            return checkout;
+          },
+        },
+      ),
+    ).toThrow("fixture setup failed");
+    ctx.run = run;
+    expect(retry(13)).not.toBeNull();
+    expect(retry()).toBeNull();
+    writeFileSync(join(r.ws, "notes"), "local");
+    expect(retry()).not.toBeNull();
+    expect(readFileSync(join(r.ws, "notes"), "utf8")).toBe("local");
+  });
+
   it("advances only an unheld branch in the original clone at its recorded head", () => {
     const r = repos();
     const ctx = context(r.origin);
@@ -283,6 +361,8 @@ describe("a workspace's proof against its pull request's head", () => {
       prepareReplacement(ctx, r.clone, BRANCH, r.head, {
         actor: "wt-0123456789abcdef",
         previous,
+        request: 12,
+        pr: 7,
         clone: key,
       });
     const branch = () => git("-C", r.clone, "rev-parse", BRANCH);

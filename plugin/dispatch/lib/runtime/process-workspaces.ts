@@ -28,6 +28,7 @@ import type { LaunchRecord } from "../launches.ts";
 import { stateDb } from "../state.ts";
 import type { DetachedCheckout, RepoTarget } from "../types.ts";
 import { followupCheckout } from "./followup-checkout.ts";
+import { replacementSetup } from "./replacement-setup.ts";
 import { prepareReplacement } from "./superseded-head.ts";
 import { resolvePullRequestHead } from "./orca-pr-head.ts";
 import { detachedField } from "./port.ts";
@@ -204,6 +205,11 @@ async function checkoutPlan(
       target.removed,
     );
     if (reason !== null) return failed("refused", reason);
+    return ok({
+      branch: target.head,
+      expectedHead: expected.value,
+      ...replacementSetup(host, target.head, expected.value, target.removed),
+    });
   }
   return expected.ok
     ? ok({ branch: target.head, expectedHead: expected.value })

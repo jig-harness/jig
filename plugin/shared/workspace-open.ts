@@ -1,4 +1,5 @@
 /** Branch choice, upstream repair and create-hook ordering shared by workspace runtimes. */
+import type { Outcome } from "./outcome.ts";
 import { OrcaError } from "./orca-workspace/envelope.ts";
 import {
   assertBranchName,
@@ -22,6 +23,8 @@ export interface WorkspaceOpenOptions {
   base?: string;
   createHook?: boolean;
   expectedHead?: string;
+  /** Persist caller identity after ownership and before setup can fail. */
+  onAttached?: (path: string, reattached: boolean) => Outcome<void>;
 }
 export interface WorkspaceBackend<T extends WorkspaceCheckout> {
   existing(branch: string): T | null;
@@ -41,6 +44,7 @@ export function attachWorkspace<T extends WorkspaceCheckout>(
   branch: string,
   backend: WorkspaceBackend<T>,
   base?: string,
+  onAttached?: WorkspaceOpenOptions["onAttached"],
 ): { worktree: T; reattached: boolean } {
   const found = backend.existing(branch);
   let worktree: T;
@@ -66,6 +70,9 @@ export function attachWorkspace<T extends WorkspaceCheckout>(
   // another opener observe and reuse it.  Keep this before every operation
   // that can fail after the checkout exists, including expected-head checks.
   backend.prepare?.(worktree);
+  const attached = onAttached?.(worktree.path, found !== null);
+  if (attached && !attached.ok)
+    throw new OrcaError(attached.failure.reason, { cause: attached.failure });
   ensureUpstreamTracking(port.host, repository, branch);
   return { worktree, reattached: found !== null };
 }
@@ -84,6 +91,7 @@ export function openWorkspace<T extends WorkspaceCheckout>(
     options.branch,
     backend,
     options.base,
+    options.onAttached,
   );
   if (options.expectedHead !== undefined) {
     const head = port.host.run([

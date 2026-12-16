@@ -35,18 +35,51 @@ import { closeStateDb } from "../lib/state.ts";
 import type { DispatchSection } from "../lib/types.ts";
 import type { WorkLinks } from "../lib/work-links.ts";
 
-it("offers re-arm after convergence only when the forge confirms a stale drive", () => {
+it("offers re-arm after convergence only when the forge confirms a stale drive", async () => {
+  const noBase = async () => {
+    throw new Error("unexpected base read");
+  };
   const verifiedSha = "a".repeat(40);
   const ledger = stoppedLedger(7, DRIVE_EXIT.CONVERGED, { verifiedSha });
   const changed = { headRefOid: "b".repeat(40), mergeable: "MERGEABLE" };
-  expect(stationRearmable(ledger, changed)).toBe(true);
+  expect(await stationRearmable(ledger, changed, noBase)).toBe(true);
   expect(
-    stationRearmable(ledger, { ...changed, headRefOid: verifiedSha }),
+    await stationRearmable(
+      ledger,
+      { ...changed, headRefOid: verifiedSha },
+      noBase,
+    ),
   ).toBe(false);
-  expect(stationRearmable(ledger, { ...changed, mergeable: "UNKNOWN" })).toBe(
-    false,
-  );
-  expect(stationRearmable(ledger, {})).toBe(false);
+  expect(
+    await stationRearmable(
+      ledger,
+      { ...changed, mergeable: "UNKNOWN" },
+      noBase,
+    ),
+  ).toBe(false);
+  expect(await stationRearmable(ledger, {}, noBase)).toBe(false);
+});
+
+it("checks the live base before re-arming a conflicting converged drive", async () => {
+  const ledger = stoppedLedger(7, DRIVE_EXIT.CONVERGED, {
+    verifiedSha: "a".repeat(40),
+  });
+  const pull = {
+    headRefOid: "b".repeat(40),
+    mergeable: "CONFLICTING",
+    baseRefName: "main",
+  };
+  expect(
+    await stationRearmable(ledger, pull, async (branch) => {
+      expect(branch).toBe("main");
+      return { oid: "c".repeat(40) };
+    }),
+  ).toBe(true);
+  expect(
+    await stationRearmable(ledger, pull, async () => ({
+      unreadable: "offline",
+    })),
+  ).toBe(false);
 });
 
 const FREE: SessionsReport = { ok: true, source: "test", workspaces: [] };
