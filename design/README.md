@@ -88,6 +88,7 @@ with the review.
 | [Epic delivery, acceptance review and line-steering for one epic](epic-delivery.md) | 61 |
 | [A follow-up skill for every repository](followup.md) | Backlog: #305 |
 | [Overlap-aware admission, each item's footprint weighed against all work in flight](overlap-aware-admission.md) | 57 |
+| [Review capacity and new pickups, a study before any start limit](review-capacity-study.md) | Backlog: #3315 |
 | [Provider accounts and an agent-harness interface, a host's own model providers and a choice of agent program](provider-accounts.md) | 59 |
 
 ## Starting a design
