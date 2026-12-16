@@ -5,6 +5,7 @@
  * `--dst-prefix=b/`), unquotes paths git wrote quoted, and throws on a
  * malformed hunk so a partial diff never stands for the change.
  */
+import { swallow } from "../../plugin/shared/errors.ts";
 import {
   DiffError,
   unquote,
@@ -58,8 +59,8 @@ function pathPairAt(rest: string, at: number): PathPair | null {
       oldPath: nameWith(oldRaw, "a/"),
       newPath: nameWith(rest.slice(at + 1), "b/"),
     };
-  } catch {
-    // A quoted prefix still needs its unquoted pair; keep looking.
+  } catch (error) {
+    swallow(error, "this split is not a path pair; try the next one");
     return null;
   }
 }

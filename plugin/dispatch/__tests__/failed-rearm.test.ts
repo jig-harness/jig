@@ -84,6 +84,18 @@ async function rearmed(w: World): Promise<TickReceipt> {
   return receipt;
 }
 
+/** A re-arm whose pass wrote `stderr`, then a tick that notifies a person is needed. */
+async function needsPersonAfterStderr(lines: string[]): Promise<void> {
+  const w = fixture(HEAD_SHA);
+  writeFileSync(join(w.dir, "drive-stderr"), [...lines, ""].join("\n"));
+  await rearmed(w);
+  const second = await tick(w);
+  expect(second.repos[0]?.launches).toEqual([]);
+  expect(second.repos[0]?.actions).toMatchObject([
+    { stage: "notify", cause: "needs-person" },
+  ]);
+}
+
 /** Every notice's suppression record, as if it was sent two hours ago: past `renotify_after`. */
 function sentLongAgo(w: World): void {
   const db = new Database(statePath(dispatchState(w)));
@@ -161,6 +173,38 @@ describe("a failed re-arm", () => {
     const afterHeadChange = JSON.parse(planned.stdout) as TickReceipt;
     expect(afterHeadChange.repos[0]?.actions).toMatchObject([
       { stage: "rearm", reason: expect.stringContaining("re-armable") },
+    ]);
+  }, 120_000);
+
+  it("re-arms an isolated transient provider transport reset while its budget is unspent", async () => {
+    const w = fixture(HEAD_SHA);
+    writeFileSync(
+      join(w.dir, "drive-stderr"),
+      '{"type":"error","error":{"type":"unknown","message":"Transport: ECONNRESET: The socket connection was closed unexpectedly"}}\n',
+    );
+    await rearmed(w);
+    const second = await tick(w);
+    expect(
+      second.repos[0]?.actions.filter((action) => action.stage === "notify"),
+    ).toEqual([]);
+    expect(second.repos[0]?.launches).toMatchObject([
+      { action: "rearm", outcome: "launched" },
+    ]);
+    expect(second.repos[0]?.notifications ?? []).toEqual([]);
+    await waitFor("the second re-arm's run", () => driveRuns(w).length === 2);
+  }, 120_000);
+
+  it("holds as needs-person once the transport retry budget was spent", async () => {
+    await needsPersonAfterStderr([
+      'API Error: 502 {"status":502,"transport":"ECONNRESET","error":{"type":"jig_upstream_error","message":"Jig could not reach provider host"}}',
+      "  The provider transport retry budget is spent (2, drive.pass_transport_retries; 2 restart(s) already taken by this drive): stopping.",
+    ]);
+  }, 120_000);
+
+  it("keeps an account refusal with a transport line as existing needs-person behavior", async () => {
+    await needsPersonAfterStderr([
+      "API Error: 429 Too Many Requests",
+      "Transport: ECONNRESET: The socket connection was closed unexpectedly",
     ]);
   }, 120_000);
 

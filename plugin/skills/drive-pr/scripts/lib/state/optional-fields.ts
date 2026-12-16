@@ -8,6 +8,7 @@ import { isOptionalRetryCount } from "./deadline-retries.ts";
 import { isOptionalLadderVerdicts } from "./ladder-verdict-model.ts";
 import { isOptionalResolvedParks } from "./resolution-receipt.ts";
 import { isOptionalCircuit } from "./circuit-breaker.ts";
+import { isOptionalLedgerRoundEvidence } from "./ledger-round-evidence.ts";
 
 /** The fields a stored state may lack: absent, or well-formed. */
 export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
@@ -15,6 +16,7 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalDrivenBranch(s.drivenBranch),
     isOptionalTakeovers(s.takeovers),
     isOptionalRetryCount(s.deadlineRetries),
+    isOptionalRetryCount(s.transportRetries),
     isOptionalRetryCount(s.roundsGranted),
     isOptionalCircuit(s),
     isOptionalDecisions(s.decisions),
@@ -23,6 +25,7 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalRulings(s.rulings),
     isOptionalLadderVerdicts(s.ladderVerdicts),
     isOptionalResolvedParks(s.resolvedParks),
+    isOptionalLedgerRoundEvidence(s.roundEvidence, s.rounds),
     s.resolvedParksLost === undefined ||
       typeof s.resolvedParksLost === "boolean",
     s.churnEvidenceLost === undefined ||

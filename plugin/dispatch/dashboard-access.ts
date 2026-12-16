@@ -7,6 +7,7 @@
  * on, which is never drawn as a code.
  */
 import type { Outcome } from "../shared/outcome.ts";
+import { actSettings } from "./lib/dashboard-acts.ts";
 import { readAccess, readerSettings } from "./dashboard-reader.ts";
 import {
   type MachineConfig,
@@ -150,8 +151,9 @@ export function accessReport(
             config.dashboardRequireToken,
             config.dashboardAllowedHosts,
             config.dashboardSocket,
-            null,
+            actSettings(config),
             config.dashboardHub ?? null,
+            config.dashboardViewerGrants ?? null,
           )));
   if (config?.dashboardFront != null)
     return frontReport(

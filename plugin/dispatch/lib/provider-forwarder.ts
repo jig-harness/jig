@@ -37,6 +37,12 @@ import {
   PROVIDER_PROFILE_HOSTS,
   type ProviderProtocol,
 } from "./provider-environment.ts";
+import {
+  type HopState,
+  sendHop,
+  transientSocketResetCode,
+  type Upstream,
+} from "./provider-forwarder-transport.ts";
 
 /** How a launch directs its harness to the per-launch loopback forwarder. */
 export type RedirectGuardMode = "env" | "codex-config";
@@ -73,6 +79,8 @@ const MAX_BODY_BYTES = 128 * 1024 * 1024;
 const IDLE_TIMEOUT_SEC = 0;
 /** Long enough for a non-streamed completion, which sends headers only when done. */
 const RESPONSE_TIMEOUT_MS = 10 * 60 * 1000;
+const STREAM_RESET_ABORT =
+  "Jig aborted the provider response stream after an upstream transport reset";
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 const REFUSED_METHODS = new Set(["CONNECT", "TRACE"]);
@@ -165,7 +173,7 @@ function jsonError(
   message: string,
   extraHeaders: Record<string, string> = {},
 ): Response {
-  return new Response(JSON.stringify({ error: { type, message } }), {
+  return new Response(JSON.stringify({ status, error: { type, message } }), {
     status,
     headers: { "content-type": "application/json", ...extraHeaders },
   });
@@ -297,19 +305,6 @@ function validateRedirectTarget(
     : failed("redirect-refused", refusal);
 }
 
-/** How a hop is sent upstream. */
-interface Upstream {
-  fetchImpl: typeof fetch;
-  responseTimeoutMs: number;
-}
-
-interface HopState {
-  url: URL;
-  method: string;
-  headers: Headers;
-  body: ArrayBuffer | undefined;
-}
-
 async function readIncomingBody(
   req: Request,
   method: string,
@@ -326,50 +321,80 @@ async function readIncomingBody(
   }
 }
 
-async function sendHop(
-  state: HopState,
-  signal: AbortSignal,
-  upstream: Upstream,
-): Promise<
-  Outcome<Response, "aborted" | "upstream-timeout" | "upstream-failed">
-> {
-  const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), upstream.responseTimeoutMs);
-  try {
-    const res = await upstream.fetchImpl(state.url.href, {
-      method: state.method,
-      headers: state.headers,
-      ...(state.body === undefined ? {} : { body: state.body }),
-      redirect: "manual",
-      signal: AbortSignal.any([signal, deadline.signal]),
+/** Forward an upstream body while turning a mid-stream reset into a clean downstream abort. */
+function guardedUpstreamBody(
+  body: ReadableStream<Uint8Array>,
+  host: string,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let finished = false;
+  const failStream = (
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    error: unknown,
+  ): void => {
+    if (finished) return;
+    finished = true;
+    log.warn("provider forwarder upstream response stream failed", {
+      host,
+      code: transientSocketResetCode(error) ?? "STREAM_ERROR",
     });
-    return ok(res);
-  } catch (error) {
-    if (signal.aborted) return failed("aborted", "request aborted", error);
-    if (deadline.signal.aborted)
-      return failed(
-        "upstream-timeout",
-        `Jig got no response from provider host ${state.url.hostname} in time`,
-        error,
-      );
-    log.warn("provider forwarder upstream request failed", {
-      host: state.url.hostname,
-      ...failureFields(error),
-    });
-    return failed(
-      "upstream-failed",
-      `Jig could not reach provider host ${state.url.hostname}`,
-      error,
-    );
-  } finally {
-    // Only the wait for headers is bounded; the body may stream on.
-    clearTimeout(timer);
-  }
+    // `reader.read()` already rejected: canceling can reject with the same
+    // upstream error, which would leak it through debug diagnostics.
+    try {
+      controller.error(new Error(STREAM_RESET_ABORT));
+    } catch (controllerError) {
+      swallow(controllerError, "upstream response stream was already settled");
+    }
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        if (finished) return;
+        try {
+          const chunk = await reader.read();
+          if (finished) return;
+          if (chunk.done) {
+            finished = true;
+            try {
+              controller.close();
+            } catch (error) {
+              swallow(error, "upstream response stream was already settled");
+            }
+            return;
+          }
+          try {
+            controller.enqueue(chunk.value);
+          } catch (error) {
+            finished = true;
+            swallow(error, "downstream canceled the upstream response stream");
+            void reader
+              .cancel()
+              .catch((cancelError) =>
+                swallow(
+                  cancelError,
+                  "upstream response body could not be canceled",
+                ),
+              );
+          }
+        } catch (error) {
+          failStream(controller, error);
+        }
+      },
+      cancel(reason) {
+        finished = true;
+        return reader.cancel(reason).catch((error) => {
+          swallow(error, "upstream response body could not be canceled");
+        });
+      },
+    },
+    { highWaterMark: 0 },
+  );
 }
 
 function finalizeUpstreamResponse(
   res: Response,
   method: string,
+  host: string,
   onRefusal?: (reason: string) => void,
 ): Response {
   if (res.status >= 300 && res.status < 400 && res.headers.has("location")) {
@@ -382,7 +407,9 @@ function finalizeUpstreamResponse(
   const headers = filterHeaders(res.headers, HOP_BY_HOP_RESPONSE);
   const dropBody = NULL_BODY_STATUSES.has(res.status) || method === "HEAD";
   if (dropBody) cancelBody(res.body);
-  return new Response(dropBody ? null : res.body, {
+  const body =
+    dropBody || res.body === null ? null : guardedUpstreamBody(res.body, host);
+  return new Response(body, {
     status: res.status,
     statusText: res.statusText,
     headers,
@@ -407,6 +434,15 @@ function advanceRedirectState(
 function unsentResponse(failure: { code: string; reason: string }): Response {
   if (failure.code === "aborted") return new Response(null, { status: 499 });
   const status = failure.code === "upstream-timeout" ? 504 : 502;
+  if (failure.code === "upstream-reset")
+    return new Response(
+      JSON.stringify({
+        status,
+        transport: "ECONNRESET",
+        error: { type: "jig_upstream_error", message: failure.reason },
+      }),
+      { status, headers: { "content-type": "application/json" } },
+    );
   return jsonError(status, "jig_upstream_error", failure.reason);
 }
 
@@ -437,7 +473,12 @@ async function forwardRequest(
     if (!sent.ok) return unsentResponse(sent.failure);
     const res = sent.value;
     if (!REDIRECT_STATUSES.has(res.status))
-      return finalizeUpstreamResponse(res, state.method, onRefusal);
+      return finalizeUpstreamResponse(
+        res,
+        state.method,
+        state.url.hostname,
+        onRefusal,
+      );
     cancelBody(res.body);
     const checked = validateRedirectTarget(
       state.url,

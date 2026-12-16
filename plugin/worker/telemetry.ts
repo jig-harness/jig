@@ -366,6 +366,8 @@ export function buildTelemetryRecord(input: {
     parallel: input.parallel,
     exit_code: brief.exit_code,
     num_turns: brief.num_turns,
+    max_turns: brief.max_turns,
+    hit_turn_cap: brief.hit_turn_cap,
     tree_clean: brief.tree_clean,
     cited_paths: brief.cited_paths,
     usage: brief.usage,

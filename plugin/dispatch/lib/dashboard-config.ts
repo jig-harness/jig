@@ -8,7 +8,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
+import { repoSlug } from "../../hub/core/host-wire.ts";
 import { FRONT_RULES, shownFront } from "./dashboard-front.ts";
+import type { ViewerScope } from "./dashboard-viewer-scope.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import {
   isLoopback,
@@ -33,6 +35,7 @@ const DASHBOARD_KEYS = [
   "socket",
   "acts",
   "hub",
+  "grants",
 ];
 
 /** Where a hub-sourced dashboard reads `/feed` (`dashboard.hub`). */
@@ -206,6 +209,119 @@ function parseOptionalViewer(
   return v.ok ? ok(v.value.trim().toLowerCase()) : v;
 }
 
+function grantSlug(
+  item: unknown,
+  where: string,
+  index: number,
+): Checked<string> {
+  if (typeof item !== "string")
+    return invalid(`${where}[${index}] must be an owner/name repository`);
+  const slug = repoSlug(item);
+  return slug === null
+    ? invalid(`${where}[${index}] must be an owner/name repository`)
+    : ok(slug);
+}
+
+function grantRepositories(
+  value: unknown,
+  where: string,
+): Checked<"all" | string[]> {
+  if (value === "all") return ok("all");
+  if (!Array.isArray(value))
+    return invalid(
+      `${where} must be 'all', a list of owner/name repositories, or a mapping`,
+    );
+  const slugs: string[] = [];
+  for (const [index, item] of value.entries()) {
+    const slug = grantSlug(item, where, index);
+    if (!slug.ok) return slug;
+    slugs.push(slug.value);
+  }
+  return ok([...new Set(slugs)].sort((a, b) => a.localeCompare(b)));
+}
+
+function grantFleet(
+  fleet: unknown,
+  repositories: "all" | string[],
+  where: string,
+): Checked<boolean | undefined> {
+  if (fleet === undefined || fleet === null) return ok(undefined);
+  if (typeof fleet !== "boolean")
+    return invalid(`${where}.fleet must be true or false`);
+  if (repositories !== "all" && fleet === true)
+    return invalid(`${where}.fleet requires repositories: all`);
+  return ok(fleet);
+}
+
+function mappingGrantScope(
+  viewer: string,
+  value: Record<string, unknown>,
+  where: string,
+): Checked<ViewerScope> {
+  const known = only(value, ["repositories", "fleet"], where);
+  if (!known.ok) return known;
+  const repositories = grantRepositories(
+    value.repositories,
+    `${where}.repositories`,
+  );
+  if (!repositories.ok) return repositories;
+  const fleet = grantFleet(value.fleet, repositories.value, where);
+  if (!fleet.ok) return fleet;
+  return ok({
+    viewer,
+    repositories: repositories.value,
+    ...(fleet.value === undefined ? {} : { fleetResources: fleet.value }),
+  });
+}
+
+function grantScope(
+  rawViewer: string,
+  value: unknown,
+  where: string,
+): Checked<ViewerScope> {
+  const viewer = rawViewer.trim().toLowerCase();
+  if (viewer === "")
+    return invalid(`${where} viewer identity must be non-empty`);
+  if (isMapping(value)) return mappingGrantScope(viewer, value, where);
+  const repositories = grantRepositories(value, where);
+  return repositories.ok
+    ? ok({ viewer, repositories: repositories.value })
+    : repositories;
+}
+
+/**
+ * `dashboard.grants`: each viewer identity and the repositories (`all` or
+ * slugs) and machine/fleet visibility (`fleet`) its local dashboard answers.
+ * Absent leaves the local dashboard unfiltered (the owner view).
+ */
+function parseDashboardGrants(
+  value: unknown,
+): Checked<ViewerScope[] | undefined> {
+  const given = isMapping(value) ? value.grants : undefined;
+  if (given === undefined || given === null) return ok(undefined);
+  if (!isMapping(given))
+    return invalid(
+      "dashboard.grants must map each viewer identity to 'all', a list of owner/name repositories, or {repositories, fleet}",
+    );
+  const byViewer = new Map<string, ViewerScope>();
+  for (const [rawViewer, rawValue] of Object.entries(given)) {
+    const parsed = grantScope(
+      rawViewer,
+      rawValue,
+      `dashboard.grants.${rawViewer}`,
+    );
+    if (!parsed.ok) return parsed;
+    if (byViewer.has(parsed.value.viewer))
+      return invalid(
+        `dashboard.grants names viewer ${parsed.value.viewer} more than once`,
+      );
+    byViewer.set(parsed.value.viewer, parsed.value);
+  }
+  return ok(
+    [...byViewer.values()].sort((a, b) => a.viewer.localeCompare(b.viewer)),
+  );
+}
+
 function parseHubSocket(
   given: Record<string, unknown>,
   viewer: string | undefined,
@@ -321,6 +437,7 @@ export function dashboardSettings(
     | "dashboardSocket"
     | "dashboardActs"
     | "dashboardHub"
+    | "dashboardViewerGrants"
   >
 > {
   const listen = dashboard(value);
@@ -341,6 +458,12 @@ export function dashboardSettings(
   if (!acts.ok) return acts;
   const hub = dashboardHub(value, acts.value, requireToken.value);
   if (!hub.ok) return hub;
+  const grants = parseDashboardGrants(value);
+  if (!grants.ok) return grants;
+  if (grants.value !== undefined && hub.value !== null)
+    return invalid(
+      "dashboard.grants applies to the local dashboard; a hub dashboard filters by the hub's feed.grants instead",
+    );
   return ok({
     dashboardListen: listen.value,
     dashboardRequireToken: requireToken.value,
@@ -349,5 +472,8 @@ export function dashboardSettings(
     dashboardSocket: socket.value,
     dashboardActs: acts.value,
     ...(hub.value === null ? {} : { dashboardHub: hub.value }),
+    ...(grants.value === undefined
+      ? {}
+      : { dashboardViewerGrants: grants.value }),
   });
 }

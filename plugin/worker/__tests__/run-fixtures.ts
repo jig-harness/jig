@@ -145,6 +145,33 @@ case "$FAKE_MODE" in
     echo "export const a = 42;" > a.ts
     printf '{"is_error":false,"result":"updated a.ts:1 in place","usage":{}}'
     ;;
+  turn-cap)
+    printf '{"type":"assistant","message":{"content":[{"type":"text","text":"wrap-up answer in a.ts:1 (token %s)"}]}}\n' "$ANTHROPIC_AUTH_TOKEN"
+    printf '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":4,"errors":["Reached maximum number of turns (3)"],"terminal_reason":"max_turns","total_cost_usd":0.01,"usage":{"input_tokens":90,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":20}}\n'
+    ;;
+  assistant-hang)
+    printf '{"type":"assistant","message":{"content":[{"type":"text","text":"streamed partial answer a.ts:1"}]}}\n'
+    sleep 30 &
+    echo $! > "$FAKE_LOG/$id.bgpid"
+    wait
+    ;;
+  error-at-cap)
+    printf '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":3,"result":"other error in a.ts:1"}'
+    ;;
+  no-subtype-at-cap)
+    printf '{"type":"result","is_error":true,"num_turns":3,"terminal_reason":"max_turns","result":"cap stop in a.ts:1"}'
+    ;;
+  long-partial)
+    printf '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"result":"'
+    printf '%01500d' 0
+    printf 'TAILMARKER a.ts:1"}'
+    exit 3
+    ;;
+  fail-partial)
+    printf 'partial claude answer in a.ts:1 (token %s)' "$ANTHROPIC_AUTH_TOKEN"
+    echo "boom $ANTHROPIC_AUTH_TOKEN" >&2
+    exit 3
+    ;;
 esac
 `;
 
@@ -157,6 +184,11 @@ case "$FAKE_MODE" in
   mutate-tracked)
     echo "export const a = 999;" > a.ts
     printf 'edited a.ts:1\\n'
+    ;;
+  fail-partial)
+    printf 'partial codex answer in a.ts:1\\n'
+    echo "boom codex" >&2
+    exit 3
     ;;
   *)
     printf 'Codex scout saw a.ts:1\\n'

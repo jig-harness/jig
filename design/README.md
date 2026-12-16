@@ -61,7 +61,7 @@ with the review.
 | [The audit experience](audit-experience.md) | 8 |
 | [The jig-harness.dev website](website.md) and its [Relay prototype](prototypes/relay-website/README.md) | 18; 52 |
 | [Merge conflicts, measured](merge-conflicts.md) | 22 |
-| [Review lenses](review-lenses.md) | 23 |
+| [Review lenses](review-lenses.md) and [technical review research](technical-review-research.md) | 23 |
 | [Resource garbage collection](resource-gc.md) | 24 |
 | [Setting a repository up for Jig](init.md) | 26 |
 | [Work types](work-types.md) | 27 |
@@ -88,6 +88,8 @@ with the review.
 | [Epic delivery, acceptance review and line-steering for one epic](epic-delivery.md) | 61 |
 | [A follow-up skill for every repository](followup.md) | Backlog: #305 |
 | [Overlap-aware admission, each item's footprint weighed against all work in flight](overlap-aware-admission.md) | 57 |
+| [Carrying a delivery goal to an outcome check, a study for a change with a measurable goal](outcome-check-study.md) | Backlog: #3317 |
+| [Review capacity and new pickups, a study before any start limit](review-capacity-study.md) | Backlog: #3315 |
 | [Provider accounts and an agent-harness interface, a host's own model providers and a choice of agent program](provider-accounts.md) | 59 |
 | [Blind reading of the diff, and misleading pull request descriptions](blind-reading-study.md) | Backlog: #3316 |
 

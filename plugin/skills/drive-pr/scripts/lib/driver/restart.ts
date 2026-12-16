@@ -48,16 +48,19 @@ import { parseJson, recordDriveEvent } from "./rearm.ts";
 /**
  * Admit one more pass restart within `budget`, counting it in the drive state
  * only when it is admitted, so a stop is never recorded as a restart taken.
- * One count serves both causes: a pass killed at its deadline
- * (`pass-deadline`) and one that ended with a background task still running
- * (`background-pending`). Returns the restarts taken, with this one when
- * admitted; `null` when the count could not be read or recorded.
+ * One count serves a pass killed at its deadline (`pass-deadline`) and one
+ * that ended with a background task still running (`background-pending`); a
+ * pass restarted after a transient provider transport reset
+ * (`pass-transport`) has its own durable count and budget
+ * (`drive.pass_transport_retries`). Returns the restarts taken, with this
+ * one when admitted; `null` when the count could not be read or recorded.
  */
 export async function admitPassRestart(
   pr: string,
   budget: number,
-  cause: "pass-deadline" | "background-pending",
+  cause: "pass-deadline" | "background-pending" | "pass-transport",
 ): Promise<{ admitted: boolean; taken: number } | null> {
+  const transport = cause === "pass-transport";
   const got = await runDriveState(["get", pr], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
@@ -65,10 +68,15 @@ export async function admitPassRestart(
   if (got.code !== 0) return null;
   const state = parseJson(got.stdout, "drive-state.ts get");
   if (!isRecord(state)) return null;
-  const taken = state.deadlineRetries ?? 0;
+  const taken = transport
+    ? (state.transportRetries ?? 0)
+    : (state.deadlineRetries ?? 0);
   if (typeof taken !== "number" || !Number.isSafeInteger(taken)) return null;
   if (taken >= budget) return { admitted: false, taken };
-  const bumped = await bumpDeadlineRetries(pr);
+  const bumped = await bumpRetries(
+    pr,
+    transport ? "transport-retries" : "deadline-retries",
+  );
   if (bumped === null) return null;
   await recordDriveEvent(pr, "restart", cause);
   return { admitted: true, taken: bumped };
@@ -78,8 +86,11 @@ export async function admitPassRestart(
  * Count one more pass restart in the drive state and return the
  * drive's total; `null` when it could not be recorded.
  */
-async function bumpDeadlineRetries(pr: string): Promise<number | null> {
-  const res = await runDriveState(["deadline-retries", pr, "--set", "bump"], {
+async function bumpRetries(
+  pr: string,
+  command: string,
+): Promise<number | null> {
+  const res = await runDriveState([command, pr, "--set", "bump"], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -87,24 +98,45 @@ async function bumpDeadlineRetries(pr: string): Promise<number | null> {
   return res.code === 0 && Number.isSafeInteger(n) ? n : null;
 }
 
-/**
- * Clear the count once the drive ends (converged, or the PR closed): a later
- * drive of the same PR is a new drive. Returns whether the clear landed; on a
- * failure it prints the command that clears the count, since a count left
- * standing would spend a later drive's budget, and the caller ends the drive
- * as a failure rather than as the stop it reached.
- */
-export async function clearDeadlineRetries(pr: string): Promise<boolean> {
-  const argv = tsArgv(driveState, ["deadline-retries", pr, "--set", "clear"]);
-  const res = await runDriveState(["deadline-retries", pr, "--set", "clear"], {
+async function clearRetries(
+  pr: string,
+  command: string,
+  what: string,
+): Promise<boolean> {
+  const argv = tsArgv(driveState, [command, pr, "--set", "clear"]);
+  const res = await runDriveState([command, pr, "--set", "clear"], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   });
   if (res.code === 0) return true;
   console.error(
-    `drive.ts: could not clear the pass-deadline restart count (drive-state.ts exited ${res.code}); clear it before re-arming PR #${pr}: ${argv.map(shellQuote).join(" ")}`,
+    `drive.ts: could not clear the ${what} count (drive-state.ts exited ${res.code}); clear it before re-arming PR #${pr}: ${argv.map(shellQuote).join(" ")}`,
   );
   return false;
+}
+
+/**
+ * Clear the deadline and transport retry counts once the drive ends
+ * (converged, or the PR closed): a later drive of the same PR is a new drive.
+ * Returns whether both clears landed; on a failure each prints the command
+ * that clears its count, since a count left standing would spend a later
+ * drive's budget, and the caller ends the drive as a failure rather than as
+ * the stop it reached.
+ */
+export async function clearDeadlineRetries(pr: string): Promise<boolean> {
+  return clearRetries(pr, "deadline-retries", "pass-deadline restart");
+}
+
+/** Clear the provider transport retry count once the drive ends. */
+export async function clearTransportRetries(pr: string): Promise<boolean> {
+  return clearRetries(pr, "transport-retries", "provider transport retry");
+}
+
+/** Clear both pass retry counts when the drive ends or its PR closes. */
+export async function clearPassRetries(pr: string): Promise<boolean> {
+  const deadline = await clearDeadlineRetries(pr);
+  const transport = await clearTransportRetries(pr);
+  return deadline && transport;
 }
 
 /**

@@ -88,7 +88,7 @@ import {
   withTelemetryCut,
 } from "./ci-actions.ts";
 import { type ArbiterRuling, isOptionalRulings } from "./rulings.ts";
-import { isOptionalRetryCount } from "./deadline-retries.ts";
+import * as retries from "./deadline-retries.ts";
 import {
   isOptionalResolvedParks,
   redactedReceipt,
@@ -98,14 +98,18 @@ import {
   cutRoundPathsToFit,
   isOptionalChurnAckRound,
   isOptionalLedgerRoundPaths,
+  isRoundHistoryCut,
   ledgerChurnFields,
   OLDER_ROUND_PATHS_CUT,
-  ROUND_PATHS_CUT,
   seedChurnFields,
 } from "./ledger-churn.ts";
+import {
+  cutRoundEvidenceToFit,
+  isOptionalLedgerRoundEvidence,
+  type LedgerRoundObservation,
+} from "./ledger-round-evidence.ts";
 import type { RoundPaths } from "./round-paths.ts";
 import { decisionAnswerLines } from "./park-frame.ts";
-import { parseMs } from "../../../../../shared/time.ts";
 import * as circuit from "./circuit-breaker.ts";
 
 import {
@@ -132,7 +136,7 @@ export type {
   LedgerClaimRef,
 } from "./ledger-shapes.ts";
 import {
-  LEDGER_DRIVER_SHAPE,
+  isLedgerDriver,
   ledgerPayloadFields,
   type LedgerHeld,
   type LedgerDriver,
@@ -152,7 +156,7 @@ import {
   TAKEOVER_PAYLOAD_SHAPE,
 } from "../../../../../shared/records/forge-claim-shapes.ts";
 
-export interface Ledger extends circuit.LedgerCircuit {
+export interface Ledger extends circuit.LedgerCircuit, retries.RetryCounts {
   ledgerVersion: number;
   /** Monotonic: every write is one past the highest the writer has seen. */
   generation: number;
@@ -161,8 +165,6 @@ export interface Ledger extends circuit.LedgerCircuit {
   /** The passes on `attemptsHead`: the per-head budget a resume keeps. */
   attempts: number;
   attemptsHead: string;
-  /** The deadline restarts already spent, shared with a takeover. */
-  deadlineRetries: number;
   /** The rounds a re-arm added to the round budget, shared with a takeover; absent for none. */
   roundsGranted?: number;
   phase: string;
@@ -187,10 +189,9 @@ export interface Ledger extends circuit.LedgerCircuit {
   rulings?: ArbiterRuling[];
   /** The resolution receipts of the parks re-arms unparked (`resolution-receipt.ts`); absent in a ledger written before them. */
   resolvedParks?: ResolutionReceipt[];
-  /** The structural-churn brake's bounded per-round evidence window (`round-paths.ts`). */
   roundPaths?: RoundPaths[];
-  /** The round at which the brake's evidence was last consumed by a churn park. */
   churnAckRound?: number;
+  roundEvidence?: LedgerRoundObservation[];
   driver: LedgerDriver;
   /** The handoff narrative's last lines. */
   narrative: string[];
@@ -231,7 +232,7 @@ export function ledgerFromState(
     round: s.rounds,
     attempts: s.attempts,
     attemptsHead: s.attemptsHead,
-    deadlineRetries: s.deadlineRetries ?? 0,
+    ...retries.ledgerRetryCounts(s),
     ...(s.roundsGranted ? { roundsGranted: s.roundsGranted } : {}),
     ...circuit.circuitLedgerFields(s),
     phase: s.phase,
@@ -443,8 +444,7 @@ export function renderLedger(
       (c) =>
         c === RESOLVED_PARKS_CUT ||
         c === OLDER_PARKS_CUT ||
-        c === ROUND_PATHS_CUT ||
-        c === OLDER_ROUND_PATHS_CUT,
+        isRoundHistoryCut(c),
     ),
   };
   let body = ledgerBody(l, true, writer);
@@ -482,28 +482,23 @@ export function renderLedger(
   l = { ...l, narrative: [], cut: [...l.cut, "the narrative"] };
   body = ledgerBody(l, true, writer);
   if (bytes(body) <= limit) return { body, ledger: l };
-  const trimmedPaths = cutRoundPathsToFit(l, limit, (candidate) => {
+  const measure = (candidate: Ledger) => {
     const rendered = ledgerBody(candidate, true, writer);
     return { body: rendered, bytes: bytes(rendered) };
-  });
+  };
+  const trimmedPaths = cutRoundPathsToFit(l, limit, measure);
   l = trimmedPaths.ledger;
   if ("body" in trimmedPaths) return { body: trimmedPaths.body, ledger: l };
+  const trimmedEvidence = cutRoundEvidenceToFit(l, limit, measure);
+  l = trimmedEvidence.ledger;
+  if ("body" in trimmedEvidence)
+    return { body: trimmedEvidence.body, ledger: l };
   l = { ...l, cut: [...l.cut, "the visible list of parked decisions"] };
   body = ledgerBody(l, false, writer);
   if (bytes(body) <= limit) return { body, ledger: l };
   return {
     error: `the parked decisions alone need ${bytes(body)} bytes, exceeding the forge's ${limit}-byte comment limit; the ledger was not written`,
   };
-}
-
-/** A driver's timestamps are instants as well as strings in its JSON shape. */
-function isLedgerDriver(v: unknown): v is LedgerDriver {
-  return (
-    matches(LEDGER_DRIVER_SHAPE, v) &&
-    Number.isFinite(parseMs(v.heartbeat)) &&
-    (v.started === undefined || Number.isFinite(parseMs(v.started))) &&
-    (v.personStop === undefined || Number.isFinite(parseMs(v.personStop.at)))
-  );
 }
 
 function ledgerFault(v: Record<string, unknown>): string {
@@ -529,7 +524,10 @@ function ledgerFault(v: Record<string, unknown>): string {
     resolvedParks: () => isOptionalResolvedParks(v.resolvedParks),
     roundPaths: () => isOptionalLedgerRoundPaths(v.roundPaths, v.round),
     churnAckRound: () => isOptionalChurnAckRound(v.churnAckRound, v.round),
-    roundsGranted: () => isOptionalRetryCount(v.roundsGranted),
+    roundEvidence: () =>
+      isOptionalLedgerRoundEvidence(v.roundEvidence, v.round),
+    roundsGranted: () => retries.isOptionalRetryCount(v.roundsGranted),
+    transportRetries: () => retries.isOptionalRetryCount(v.transportRetries),
     driver: () => isLedgerDriver(v.driver),
   };
   return Object.entries(ledgerPayloadFields(v.ledgerVersion))
@@ -1053,7 +1051,7 @@ export function seedFromLedger(
     rounds: l.round,
     attempts: l.attempts,
     attemptsHead: l.attemptsHead,
-    deadlineRetries: l.deadlineRetries,
+    ...retries.seedRetryCounts(l),
     phase: l.phase === CONVERGED_CI_PHASE ? local.phase : l.phase,
     lastCountedHead: l.lastCountedHead,
     verifiedSha: l.verifiedSha,

@@ -42,3 +42,31 @@ it.each(["overflow", "timeout"])(
     });
   },
 );
+
+it("keeps a held stdout line received before the deadline and nothing after it", async () => {
+  const script = `
+    import { PassThrough } from "node:stream";
+    import { captureRun } from ${JSON.stringify(join(import.meta.dir, "../process-output.ts"))};
+    const child = { stdout: new PassThrough(), stderr: new PassThrough() };
+    let timedOut = false;
+    const { output } = captureRun(child, {keepStdoutLine: () => true}, {
+      timedOut: () => timedOut, signalTree: () => {}, settle: () => {},
+    });
+    child.stdout.emit("data", "first\\nheld");
+    timedOut = true;
+    child.stdout.emit("data", " late\\nlater");
+    output.finish();
+    console.log(JSON.stringify(output.stdout));
+  `;
+  const child = Bun.spawn([process.execPath, "-e", script], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expectSpawnExit({ stdout, stderr, exitCode }, 0);
+  expect(JSON.parse(stdout)).toBe("first\nheld");
+});
