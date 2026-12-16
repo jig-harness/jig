@@ -27,7 +27,10 @@ import {
 } from "../dispatch/lib/provider-allow.ts";
 import { capRefusal, spendOf } from "../dispatch/lib/provider-spend.ts";
 import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
-import type { WorkerRoleConfig } from "../dispatch/lib/workers-config.ts";
+import type {
+  WorkerRoleConfig,
+  WorkersSettings,
+} from "../dispatch/lib/workers-config.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { codex } from "../shared/agent-harness/codex.ts";
@@ -75,6 +78,7 @@ export interface AdmittedRolePlan {
   hostMaxConcurrency: number;
   roleMaxConcurrency: number;
   timeoutMs: number;
+  maxTurns: number | null;
   dispatchHeldByAccount: Map<string, number>;
   check: WorkerCheckResult;
 }
@@ -480,6 +484,7 @@ function emptyCheck(
     effort: null,
     timeout_ms: null,
     max_concurrency: null,
+    max_turns: null,
     available_slots: 0,
     repo,
     reason_code: code,
@@ -692,6 +697,13 @@ function evaluateCandidateAccount(
   };
 }
 
+function roleMaxTurns(
+  roleConfig: WorkerRoleConfig,
+  workers: WorkersSettings,
+): number | null {
+  return roleConfig.maxTurns ?? workers.defaultMaxTurns ?? null;
+}
+
 function buildAdmittedPlan(params: {
   role: string;
   roleConfig: WorkerRoleConfig;
@@ -705,6 +717,7 @@ function buildAdmittedPlan(params: {
   roleFree: number;
   totalCandidateSlots: number;
   timeoutMs: number;
+  maxTurns: number | null;
   dispatchHeldByAccount: Map<string, number>;
 }): RoleAdmissionResult {
   const availableSlots = Math.min(
@@ -726,6 +739,7 @@ function buildAdmittedPlan(params: {
       params.hostMaxConcurrency,
       params.roleMaxConcurrency,
     ),
+    max_turns: params.maxTurns,
     available_slots: availableSlots,
     repo: params.repoContext.repo,
     reason_code: null,
@@ -744,6 +758,7 @@ function buildAdmittedPlan(params: {
       hostMaxConcurrency: params.hostMaxConcurrency,
       roleMaxConcurrency: params.roleMaxConcurrency,
       timeoutMs: params.timeoutMs,
+      maxTurns: params.maxTurns,
       dispatchHeldByAccount: params.dispatchHeldByAccount,
       check,
     },
@@ -872,6 +887,7 @@ export async function evaluateRoleAdmission(
     roleFree,
     totalCandidateSlots,
     timeoutMs: roleConfig.timeoutMs ?? workers.defaultTimeoutMs,
+    maxTurns: roleMaxTurns(roleConfig, workers),
     dispatchHeldByAccount: dispatchSlots.heldByAccount,
   });
 }

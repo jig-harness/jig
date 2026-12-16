@@ -92,6 +92,7 @@
               "minimum": 0,
               "maximum": 1.7976931348623157e308
             },
+            "transportRetries": true,
             "roundsGranted": true,
             "ceilingRaised": true,
             "firstDrivenAt": true,
@@ -510,7 +511,12 @@
                         "const": "restart"
                       },
                       "cause": {
-                        "enum": ["pass-deadline", "background-pending", "stall"]
+                        "enum": [
+                          "pass-deadline",
+                          "background-pending",
+                          "stall",
+                          "pass-transport"
+                        ]
                       },
                       "leftWork": false,
                       "tree": false
@@ -1014,6 +1020,7 @@
               "minimum": 0,
               "maximum": 1.7976931348623157e308
             },
+            "transportRetries": true,
             "roundsGranted": true,
             "ceilingRaised": true,
             "firstDrivenAt": true,
@@ -1432,7 +1439,12 @@
                         "const": "restart"
                       },
                       "cause": {
-                        "enum": ["pass-deadline", "background-pending", "stall"]
+                        "enum": [
+                          "pass-deadline",
+                          "background-pending",
+                          "stall",
+                          "pass-transport"
+                        ]
                       },
                       "leftWork": false,
                       "tree": false
@@ -1880,6 +1892,7 @@
           "minimum": 0,
           "maximum": 1.7976931348623157e308
         },
+        "transportRetries": true,
         "roundsGranted": true,
         "ceilingRaised": true,
         "firstDrivenAt": true,
@@ -2292,7 +2305,12 @@
                     "const": "restart"
                   },
                   "cause": {
-                    "enum": ["pass-deadline", "background-pending", "stall"]
+                    "enum": [
+                      "pass-deadline",
+                      "background-pending",
+                      "stall",
+                      "pass-transport"
+                    ]
                   },
                   "leftWork": false,
                   "tree": false
@@ -2730,6 +2748,7 @@
           "minimum": 0,
           "maximum": 1.7976931348623157e308
         },
+        "transportRetries": true,
         "roundsGranted": true,
         "ceilingRaised": true,
         "firstDrivenAt": true,
@@ -3142,7 +3161,12 @@
                     "const": "restart"
                   },
                   "cause": {
-                    "enum": ["pass-deadline", "background-pending", "stall"]
+                    "enum": [
+                      "pass-deadline",
+                      "background-pending",
+                      "stall",
+                      "pass-transport"
+                    ]
                   },
                   "leftWork": false,
                   "tree": false

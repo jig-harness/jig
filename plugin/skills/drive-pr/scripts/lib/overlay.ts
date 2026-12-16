@@ -396,6 +396,9 @@ export function maxRoundsSetting(): number | undefined {
 /** How many passes killed at their deadline a drive restarts from before it stops. */
 export const DEFAULT_PASS_DEADLINE_RETRIES = 2;
 
+/** How many passes restarted after a transient provider transport reset a drive allows. */
+export const DEFAULT_PASS_TRANSPORT_RETRIES = 2;
+
 /** `drive.pass_deadline_retries`: whole number ≥ 0; `undefined` when not configured. */
 export function passDeadlineRetriesSetting(): number | undefined {
   const value = section("drive").pass_deadline_retries;
@@ -404,6 +407,19 @@ export function passDeadlineRetriesSetting(): number | undefined {
     throw new DecodeError(
       configSource("drive.pass_deadline_retries"),
       "$.drive.pass_deadline_retries",
+      "must be a whole number of at least 0",
+    );
+  return value as number;
+}
+
+/** `drive.pass_transport_retries`: whole number ≥ 0; `undefined` when not configured. */
+export function passTransportRetriesSetting(): number | undefined {
+  const value = section("drive").pass_transport_retries;
+  if (value === undefined || value === null) return undefined;
+  if (!Number.isSafeInteger(value) || (value as number) < 0)
+    throw new DecodeError(
+      configSource("drive.pass_transport_retries"),
+      "$.drive.pass_transport_retries",
       "must be a whole number of at least 0",
     );
   return value as number;
