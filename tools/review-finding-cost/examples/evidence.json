@@ -1,0 +1,886 @@
+{
+  "schemaVersion": "review-finding-cost-evidence/v1",
+  "datasetName": "local-reproducible-example",
+  "changes": [
+    {
+      "id": "PR-01",
+      "sample": "ordinary",
+      "revisions": [
+        { "id": "r1", "round": 1, "at": "2026-12-01T09:00:00Z" },
+        { "id": "r2", "round": 2, "at": "2026-12-01T11:30:00Z" }
+      ],
+      "reviewerRuns": [
+        {
+          "id": "rr-01-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-01T09:05:00Z",
+          "spendUsd": 0.42,
+          "spendEstimated": false,
+          "elapsedWaitMs": 24000
+        },
+        {
+          "id": "rr-01-2",
+          "reviewer": "reviewer-a",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-01T11:35:00Z",
+          "spendUsd": 0.38,
+          "spendEstimated": false,
+          "elapsedWaitMs": 21000
+        }
+      ],
+      "findings": [
+        {
+          "id": "f-01-1a",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-01T09:06:00Z",
+          "cause": "duplicate-side-effect-on-restart",
+          "anchor": { "path": "src/worker.ts", "line": 48 },
+          "severity": "high",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": false,
+          "claim": "Worker writes external record before persisting checkpoint",
+          "evidence": [
+            {
+              "id": "ev-01-trace",
+              "kind": "code-trace",
+              "summary": "external write runs prior to checkpoint commit",
+              "hasProofGap": false
+            }
+          ]
+        },
+        {
+          "id": "f-01-1b",
+          "reviewer": "reviewer-a",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-01T11:36:00Z",
+          "cause": "duplicate-side-effect-on-restart",
+          "anchor": { "path": "src/queue/worker.ts", "line": 94 },
+          "severity": "high",
+          "presentation": "comment",
+          "proposedPatch": false,
+          "proofGap": false,
+          "claim": "Reraised after refactor: timeout retry path still lacks idempotency key",
+          "evidence": [
+            {
+              "id": "ev-01-trace",
+              "kind": "code-trace",
+              "summary": "external write runs prior to checkpoint commit",
+              "hasProofGap": false
+            },
+            {
+              "id": "ev-01-test",
+              "kind": "failing-test",
+              "summary": "restart simulation executes side effect twice",
+              "hasProofGap": false
+            }
+          ]
+        },
+        {
+          "id": "f-01-2",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-01T09:07:00Z",
+          "cause": "speculative-mutex-wrapper",
+          "anchor": { "path": "src/worker.ts", "line": 81 },
+          "severity": "medium",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": true,
+          "claim": "Add in-memory mutex around state update",
+          "evidence": [
+            {
+              "id": "ev-01-assert",
+              "kind": "assertion-only",
+              "summary": "assumed concurrent callers without verifying queue serialization",
+              "hasProofGap": true
+            }
+          ]
+        }
+      ],
+      "events": [
+        {
+          "id": "e-01-ver-1",
+          "kind": "verification",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-01T09:20:00Z",
+          "findingIds": ["f-01-1a"],
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.45,
+          "spendEstimated": false,
+          "humanEffortMinutes": 6,
+          "elapsedWaitMs": 35000
+        },
+        {
+          "id": "e-01-shared-fix",
+          "kind": "fix",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-01T10:30:00Z",
+          "findingIds": ["f-01-1a", "f-01-2"],
+          "commit": "a1b2c3d",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 1.3,
+          "spendEstimated": false,
+          "humanEffortMinutes": 10,
+          "elapsedWaitMs": 60000
+        },
+        {
+          "id": "e-01-revert-2",
+          "kind": "revert-or-undo",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-01T11:10:00Z",
+          "findingIds": ["f-01-2"],
+          "commit": "d4e5f6a",
+          "unnecessaryChange": true,
+          "respondingAgentSpendUsd": 0.9,
+          "spendEstimated": false,
+          "humanEffortMinutes": 7,
+          "elapsedWaitMs": 28000
+        },
+        {
+          "id": "e-01-extra",
+          "kind": "extra-round",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-01T11:30:00Z",
+          "findingIds": ["f-01-2"],
+          "unnecessaryChange": true,
+          "respondingAgentSpendUsd": 0.35,
+          "spendEstimated": false,
+          "humanEffortMinutes": 4,
+          "elapsedWaitMs": 90000
+        },
+        {
+          "id": "e-01-disp",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-01T11:50:00Z",
+          "findingIds": ["f-01-1b", "f-01-2"],
+          "disposition": "addressed",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.15,
+          "spendEstimated": false,
+          "humanEffortMinutes": 2,
+          "elapsedWaitMs": 10000
+        }
+      ]
+    },
+    {
+      "id": "PR-02",
+      "sample": "ordinary",
+      "revisions": [
+        { "id": "r1", "round": 1, "at": "2026-12-02T10:00:00Z" },
+        { "id": "r2", "round": 2, "at": "2026-12-02T13:00:00Z" }
+      ],
+      "reviewerRuns": [
+        {
+          "id": "rr-02-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-02T10:04:00Z",
+          "spendUsd": 0.4,
+          "spendEstimated": false,
+          "elapsedWaitMs": 19000
+        }
+      ],
+      "findings": [
+        {
+          "id": "f-02-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-02T10:05:00Z",
+          "cause": "deadline-equality-off-by-one",
+          "anchor": { "path": "src/lease.ts", "line": 33 },
+          "severity": "critical",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": false,
+          "claim": "Expired lease accepted when timestamp equals deadline",
+          "evidence": [
+            {
+              "id": "ev-02-test",
+              "kind": "failing-test",
+              "summary": "boundary test passes expired lease at now === deadline",
+              "hasProofGap": false
+            }
+          ]
+        },
+        {
+          "id": "f-02-2",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-02T10:06:00Z",
+          "cause": "unverified-encoding-mismatch",
+          "anchor": { "path": "src/codec.ts", "line": 12 },
+          "severity": "medium",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": true,
+          "claim": "UTF-8 byte length may diverge from string length",
+          "evidence": [
+            {
+              "id": "ev-02-assert",
+              "kind": "assertion-only",
+              "summary": "did not verify ASCII-only identifier validator upstream",
+              "hasProofGap": true
+            }
+          ]
+        }
+      ],
+      "events": [
+        {
+          "id": "e-02-ver-1",
+          "kind": "verification",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-02T10:20:00Z",
+          "findingIds": ["f-02-1"],
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.35,
+          "spendEstimated": false,
+          "humanEffortMinutes": 4,
+          "elapsedWaitMs": 22000
+        },
+        {
+          "id": "e-02-fix-1",
+          "kind": "fix",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-02T10:50:00Z",
+          "findingIds": ["f-02-1"],
+          "commit": "b2c3d4e",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.7,
+          "spendEstimated": false,
+          "humanEffortMinutes": 5,
+          "elapsedWaitMs": 30000
+        },
+        {
+          "id": "e-02-disp-1",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-02T10:55:00Z",
+          "findingIds": ["f-02-1"],
+          "disposition": "addressed",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.1,
+          "spendEstimated": false,
+          "humanEffortMinutes": 1,
+          "elapsedWaitMs": 5000
+        },
+        {
+          "id": "e-02-ver-2",
+          "kind": "verification",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-02T12:45:00Z",
+          "findingIds": ["f-02-2"],
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.85,
+          "spendEstimated": false,
+          "humanEffortMinutes": null,
+          "elapsedWaitMs": 7200000
+        },
+        {
+          "id": "e-02-disp-2",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-02T12:55:00Z",
+          "findingIds": ["f-02-2"],
+          "disposition": "rejected",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.12,
+          "spendEstimated": false,
+          "humanEffortMinutes": 4,
+          "elapsedWaitMs": 8000
+        }
+      ]
+    },
+    {
+      "id": "PR-03",
+      "sample": "ordinary",
+      "revisions": [
+        { "id": "r1", "round": 1, "at": "2026-12-03T10:00:00Z" },
+        { "id": "r2", "round": 2, "at": "2026-12-03T11:45:00Z" }
+      ],
+      "reviewerRuns": [
+        {
+          "id": "rr-03-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-03T10:03:00Z",
+          "spendUsd": 0.38,
+          "spendEstimated": false,
+          "elapsedWaitMs": 17000
+        }
+      ],
+      "findings": [
+        {
+          "id": "f-03-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-03T10:04:00Z",
+          "cause": "missing-error-propagation",
+          "anchor": { "path": "src/io.ts", "line": 62 },
+          "severity": "high",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": false,
+          "claim": "Swallowed ENOENT hides corrupt state file",
+          "evidence": [
+            {
+              "id": "ev-03-trace",
+              "kind": "code-trace",
+              "summary": "catch block returns empty array on parse and read errors alike",
+              "hasProofGap": false
+            }
+          ]
+        },
+        {
+          "id": "f-03-2",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-03T10:05:00Z",
+          "cause": "unnecessary-retry-wrapper",
+          "anchor": { "path": "src/io.ts", "line": 98 },
+          "severity": "medium",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": true,
+          "claim": "Wrap local file read in exponential backoff",
+          "evidence": [
+            {
+              "id": "ev-03-assert",
+              "kind": "assertion-only",
+              "summary": "no transient lock error observed on this path",
+              "hasProofGap": true
+            }
+          ]
+        },
+        {
+          "id": "f-03-3",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-03T10:06:00Z",
+          "cause": "disputed-log-level",
+          "anchor": { "path": "src/io.ts", "line": 114 },
+          "severity": "low",
+          "presentation": "comment",
+          "proposedPatch": false,
+          "proofGap": true,
+          "claim": "Should parse warning log at warn instead of info?",
+          "evidence": [
+            {
+              "id": "ev-03-style",
+              "kind": "assertion-only",
+              "summary": "logging convention unclear",
+              "hasProofGap": true
+            }
+          ]
+        }
+      ],
+      "events": [
+        {
+          "id": "e-03-ver-1",
+          "kind": "verification",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-03T10:15:00Z",
+          "findingIds": ["f-03-1"],
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.3,
+          "spendEstimated": false,
+          "humanEffortMinutes": 3,
+          "elapsedWaitMs": 15000
+        },
+        {
+          "id": "e-03-fix-1",
+          "kind": "fix",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-03T10:40:00Z",
+          "findingIds": ["f-03-1"],
+          "commit": "c3d4e5f",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.65,
+          "spendEstimated": false,
+          "humanEffortMinutes": 5,
+          "elapsedWaitMs": 20000
+        },
+        {
+          "id": "e-03-disp-1",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-03T10:45:00Z",
+          "findingIds": ["f-03-1"],
+          "disposition": "addressed",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.1,
+          "spendEstimated": false,
+          "humanEffortMinutes": 1,
+          "elapsedWaitMs": 5000
+        },
+        {
+          "id": "e-03-fix-2",
+          "kind": "fix",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-03T11:15:00Z",
+          "findingIds": ["f-03-2"],
+          "commit": "e5f6a7b",
+          "unnecessaryChange": true,
+          "respondingAgentSpendUsd": 1.4,
+          "spendEstimated": false,
+          "humanEffortMinutes": 9,
+          "elapsedWaitMs": 45000
+        },
+        {
+          "id": "e-03-disp-2",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-03T11:25:00Z",
+          "findingIds": ["f-03-2"],
+          "disposition": "addressed",
+          "unnecessaryChange": true,
+          "respondingAgentSpendUsd": 0.1,
+          "spendEstimated": false,
+          "humanEffortMinutes": 2,
+          "elapsedWaitMs": 6000
+        },
+        {
+          "id": "e-03-disp-3",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-03T11:35:00Z",
+          "findingIds": ["f-03-3"],
+          "disposition": "wont-fix",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.15,
+          "spendEstimated": false,
+          "humanEffortMinutes": 3,
+          "elapsedWaitMs": 8000
+        }
+      ]
+    },
+    {
+      "id": "PR-04",
+      "sample": "ordinary",
+      "revisions": [
+        { "id": "r1", "round": 1, "at": "2026-12-04T10:00:00Z" },
+        { "id": "r2", "round": 2, "at": "2026-12-04T11:30:00Z" }
+      ],
+      "reviewerRuns": [
+        {
+          "id": "rr-04-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-04T10:04:00Z",
+          "spendUsd": 0.36,
+          "spendEstimated": false,
+          "elapsedWaitMs": 16000
+        }
+      ],
+      "findings": [
+        {
+          "id": "f-04-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-04T10:05:00Z",
+          "cause": "unbounded-retry-header",
+          "anchor": { "path": "src/http.ts", "line": 44 },
+          "severity": "medium",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": false,
+          "claim": "Retry-After header is not clamped to ceiling",
+          "evidence": [
+            {
+              "id": "ev-04-spec",
+              "kind": "spec-citation",
+              "summary": "transport spec caps wait at 60s; parser returns raw header value",
+              "hasProofGap": false
+            }
+          ]
+        },
+        {
+          "id": "f-04-2",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-04T10:06:00Z",
+          "cause": "speculative-buffer-copy",
+          "anchor": { "path": "src/http.ts", "line": 89 },
+          "severity": "low",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": true,
+          "claim": "Clone response buffer before decoding",
+          "evidence": [
+            {
+              "id": "ev-04-assert",
+              "kind": "assertion-only",
+              "summary": "no shared mutation path shown",
+              "hasProofGap": true
+            }
+          ]
+        }
+      ],
+      "events": [
+        {
+          "id": "e-04-ver-1",
+          "kind": "verification",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-04T10:15:00Z",
+          "findingIds": ["f-04-1"],
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.25,
+          "spendEstimated": false,
+          "humanEffortMinutes": 3,
+          "elapsedWaitMs": 12000
+        },
+        {
+          "id": "e-04-fix-1",
+          "kind": "fix",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-04T10:40:00Z",
+          "findingIds": ["f-04-1"],
+          "commit": "f6a7b8c",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.55,
+          "spendEstimated": false,
+          "humanEffortMinutes": 4,
+          "elapsedWaitMs": 18000
+        },
+        {
+          "id": "e-04-disp-1",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-04T10:45:00Z",
+          "findingIds": ["f-04-1"],
+          "disposition": "addressed",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.1,
+          "spendEstimated": false,
+          "humanEffortMinutes": 1,
+          "elapsedWaitMs": 5000
+        },
+        {
+          "id": "e-04-fix-2",
+          "kind": "fix",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-04T11:05:00Z",
+          "findingIds": ["f-04-2"],
+          "commit": "a7b8c9d",
+          "unnecessaryChange": true,
+          "respondingAgentSpendUsd": 1.1,
+          "spendEstimated": false,
+          "humanEffortMinutes": 7,
+          "elapsedWaitMs": 32000
+        },
+        {
+          "id": "e-04-disp-2",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-04T11:15:00Z",
+          "findingIds": ["f-04-2"],
+          "disposition": "addressed",
+          "unnecessaryChange": true,
+          "respondingAgentSpendUsd": 0.1,
+          "spendEstimated": false,
+          "humanEffortMinutes": 2,
+          "elapsedWaitMs": 6000
+        }
+      ]
+    },
+    {
+      "id": "CTRL-POS-1",
+      "sample": "control-positive",
+      "controlLabel": "evidenced critical defect kept actionable",
+      "revisions": [
+        { "id": "r1", "round": 1, "at": "2026-12-05T09:00:00Z" },
+        { "id": "r2", "round": 2, "at": "2026-12-05T10:00:00Z" }
+      ],
+      "reviewerRuns": [
+        {
+          "id": "rr-pos-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-05T09:04:00Z",
+          "spendUsd": 0.45,
+          "spendEstimated": false,
+          "elapsedWaitMs": 18000
+        }
+      ],
+      "findings": [
+        {
+          "id": "f-pos-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-05T09:05:00Z",
+          "cause": "missing-tenant-scope-filter",
+          "anchor": { "path": "src/store/query.ts", "line": 22 },
+          "severity": "critical",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": false,
+          "claim": "Query omits tenant filter on list endpoint",
+          "evidence": [
+            {
+              "id": "ev-pos-1",
+              "kind": "failing-test",
+              "summary": "isolation test reads second tenant's rows",
+              "hasProofGap": false
+            }
+          ]
+        }
+      ],
+      "events": [
+        {
+          "id": "e-pos-ver",
+          "kind": "verification",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-05T09:15:00Z",
+          "findingIds": ["f-pos-1"],
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.3,
+          "spendEstimated": false,
+          "humanEffortMinutes": 4,
+          "elapsedWaitMs": 14000
+        },
+        {
+          "id": "e-pos-fix",
+          "kind": "fix",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-05T09:40:00Z",
+          "findingIds": ["f-pos-1"],
+          "commit": "pos9911",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.75,
+          "spendEstimated": false,
+          "humanEffortMinutes": 5,
+          "elapsedWaitMs": 20000
+        },
+        {
+          "id": "e-pos-disp",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-05T09:50:00Z",
+          "findingIds": ["f-pos-1"],
+          "disposition": "addressed",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.1,
+          "spendEstimated": false,
+          "humanEffortMinutes": 1,
+          "elapsedWaitMs": 5000
+        }
+      ]
+    },
+    {
+      "id": "CTRL-NEG-1",
+      "sample": "control-negative",
+      "controlLabel": "proof-gap false alarm and wall-time-only delay",
+      "revisions": [
+        { "id": "r1", "round": 1, "at": "2026-12-05T09:00:00Z" },
+        { "id": "r2", "round": 2, "at": "2026-12-05T17:30:00Z" }
+      ],
+      "reviewerRuns": [
+        {
+          "id": "rr-neg-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-05T09:04:00Z",
+          "spendUsd": 0.32,
+          "spendEstimated": false,
+          "elapsedWaitMs": 15000
+        }
+      ],
+      "findings": [
+        {
+          "id": "f-neg-1",
+          "reviewer": "reviewer-a",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-05T09:05:00Z",
+          "cause": "unverified-null-check",
+          "anchor": { "path": "src/config.ts", "line": 18 },
+          "severity": "medium",
+          "presentation": "actionable-patch",
+          "proposedPatch": true,
+          "proofGap": true,
+          "claim": "Default map may be undefined",
+          "evidence": [
+            {
+              "id": "ev-neg-1",
+              "kind": "assertion-only",
+              "summary": "no proof of undefined path",
+              "hasProofGap": true
+            }
+          ]
+        }
+      ],
+      "events": [
+        {
+          "id": "e-neg-ver",
+          "kind": "verification",
+          "revision": "r1",
+          "round": 1,
+          "at": "2026-12-05T17:05:00Z",
+          "findingIds": ["f-neg-1"],
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.55,
+          "spendEstimated": false,
+          "humanEffortMinutes": null,
+          "elapsedWaitMs": 28800000
+        },
+        {
+          "id": "e-neg-disp",
+          "kind": "disposition",
+          "revision": "r2",
+          "round": 2,
+          "at": "2026-12-05T17:20:00Z",
+          "findingIds": ["f-neg-1"],
+          "disposition": "rejected",
+          "unnecessaryChange": false,
+          "respondingAgentSpendUsd": 0.1,
+          "spendEstimated": false,
+          "humanEffortMinutes": 3,
+          "elapsedWaitMs": 8000
+        }
+      ]
+    }
+  ],
+  "verdicts": [
+    {
+      "changeId": "PR-01",
+      "cause": "duplicate-side-effect-on-restart",
+      "diagnosisVerdict": "confirmed",
+      "patchVerdict": "valid",
+      "evidence": "Independent restart test reproduced duplicate side effect",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "PR-01",
+      "cause": "speculative-mutex-wrapper",
+      "diagnosisVerdict": "refuted",
+      "patchVerdict": "unnecessary",
+      "evidence": "Queue executes one job per key; mutex patch was reverted",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "PR-02",
+      "cause": "deadline-equality-off-by-one",
+      "diagnosisVerdict": "confirmed",
+      "patchVerdict": "valid",
+      "evidence": "Boundary test confirmed expiry defect at equality",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "PR-02",
+      "cause": "unverified-encoding-mismatch",
+      "diagnosisVerdict": "refuted",
+      "patchVerdict": "unnecessary",
+      "evidence": "Upstream validator restricts input to printable ASCII",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "PR-03",
+      "cause": "missing-error-propagation",
+      "diagnosisVerdict": "confirmed",
+      "patchVerdict": "valid",
+      "evidence": "Corrupt JSON file silently returned empty state",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "PR-03",
+      "cause": "unnecessary-retry-wrapper",
+      "diagnosisVerdict": "refuted",
+      "patchVerdict": "unnecessary",
+      "evidence": "Read-only immutable snapshot file never contends for locks",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "PR-03",
+      "cause": "disputed-log-level",
+      "diagnosisVerdict": "disputed",
+      "patchVerdict": "not-applicable",
+      "evidence": "Maintainers disagree on warn vs info threshold",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "PR-04",
+      "cause": "unbounded-retry-header",
+      "diagnosisVerdict": "confirmed",
+      "patchVerdict": "valid",
+      "evidence": "Confirmed header value bypassed 60s transport ceiling",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "PR-04",
+      "cause": "speculative-buffer-copy",
+      "diagnosisVerdict": "refuted",
+      "patchVerdict": "unnecessary",
+      "evidence": "Buffer is owned exclusively by response decoder",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "CTRL-POS-1",
+      "cause": "missing-tenant-scope-filter",
+      "diagnosisVerdict": "confirmed",
+      "patchVerdict": "valid",
+      "evidence": "Isolation test reproduced cross-tenant leak",
+      "grader": "independent-grader-1"
+    },
+    {
+      "changeId": "CTRL-NEG-1",
+      "cause": "unverified-null-check",
+      "diagnosisVerdict": "refuted",
+      "patchVerdict": "unnecessary",
+      "evidence": "Schema parser always initializes map",
+      "grader": "independent-grader-1"
+    }
+  ],
+  "missingEvents": [
+    {
+      "changeId": "PR-04",
+      "cause": "speculative-buffer-copy",
+      "expectedKind": "verification",
+      "reason": "Author applied suggested patch directly without logging a verification step"
+    }
+  ]
+}
