@@ -270,7 +270,7 @@ async function handleHostCapacity(
   const hostFilter =
     typeof asked === "string" && asked.trim() !== "" ? asked.trim() : null;
   const fleet = grant.repositories === "all";
-  const hosts: Array<FeedHostInfo & { capacity?: HostCapacity }> = [];
+  const hosts: FeedHostInfo[] = [];
   for (const host of ctx.value.hosts) {
     if (hostFilter !== null && host.enrollment.host !== hostFilter) continue;
     let capacity: HostCapacity | undefined;

@@ -14,7 +14,7 @@ import type {
 } from "../../skills/drive-pr/scripts/lib/state/round-records.ts";
 import type { ThreadSample } from "./launches.ts";
 import type {
-  EvidenceGap,
+  LineEvidenceGap,
   LineRound,
   LineWork,
 } from "./line-evidence-contract.ts";
@@ -97,7 +97,7 @@ const unseen = (round: number, lostThrough: number): LineRound => ({
 const isWholeGap = (round: LineRound): boolean =>
   round.gaps.some((gap) => gap.field === "round");
 
-const SAMPLE_ONLY: EvidenceGap[] = (
+const SAMPLE_ONLY: LineEvidenceGap[] = (
   ["head", "newComments", "buildFailed", "conflict"] as const
 ).map((field) => ({
   field,
@@ -128,7 +128,7 @@ export function lineRounds(known: {
   driveMissing?: string | undefined;
   samples: readonly ThreadSample[];
   before: readonly LineRound[];
-}): Pick<LineWork, "rounds" | "roundsOmitted"> & { gap?: EvidenceGap } {
+}): Pick<LineWork, "rounds" | "roundsOmitted"> & { gap?: LineEvidenceGap } {
   const newest = (rounds: ReadonlyArray<{ round: number }>): number =>
     Math.max(0, ...rounds.map((r) => r.round));
   const current =

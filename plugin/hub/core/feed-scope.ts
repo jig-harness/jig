@@ -336,7 +336,8 @@ export function scopeOutcome(
       facts.at,
       `${place.host}:${run}`,
     ].join(" "),
-    ...(ended ? { record: "", account: "" } : { account: null }),
+    ...(ended ? { record: "" } : {}),
+    account: null,
   };
 }
 

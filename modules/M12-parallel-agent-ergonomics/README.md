@@ -230,7 +230,13 @@ per-ecosystem wiring lives in [mappings.md](mappings.md).
     [`reflect`](../../plugin/skills/reflect/README.md) skill's `hotspots`
     operation enters each measured hotspot into the reflection store as a
     finding whose class is its cause, so a cause that recurs across files
-    escalates to one tracker issue.
+    escalates to one tracker issue. A hotspot says where conflicts gather;
+    it does not say whether they persist. The comparison in
+    [M11 § Rework across runs](../M11-process-observability/README.md#rework-across-runs-a-worked-example)
+    says whether conflicts, undone edits and human interventions stay worse
+    than a baseline across windows, and the recorded conflict cause becomes
+    the origin of its finding. That comparison is advisory and experimental;
+    it changes no hotspot threshold.
 
 11. **Repository visual icon** — when a person runs agents across several
     repositories at once in a multi-repository workspace or watches them in a
@@ -280,6 +286,57 @@ Jig's `.context/scratch/`), and any
 other ignored path keeps the worktree until it is preserved
 ([the collector's rule](../../plugin/gc/README.md#ignored-content)). The machine policy
 can tighten a repository declaration and cannot widen it.
+
+## Limiting starts at the slowest stage: a worked example
+
+A line of agents finishes work no faster than its slowest stage. Where that
+stage is a person (answering questions, approving and merging pull
+requests), starting more work adds to that person's queue, not to the work
+merged. Work that waits also goes stale: a ready pull request falls into
+conflict with its base, or its head moves past the one its checks verified,
+and it is driven again ([lost readiness](../../GLOSSARY.md#lost-readiness)).
+The remedy flow practice offers is a
+[start limit](../../GLOSSARY.md#start-limit): hold new starts while the
+slowest stage's queue is full. Every start it holds is a delay, so the limit
+is earned by measurement first:
+
+1. **Measure the queue before limiting it.** Count every wait for the
+   person, keeping the ones still open at either edge of the window, as
+   [M11 § Counting waits without dropping open work](../M11-process-observability/README.md#counting-waits-without-dropping-open-work)
+   says. A stretch the record cannot speak for is unknown, never an empty
+   queue.
+2. **Limit new starts only.** Drives, conflict repair, merges (delegated
+   ones too) and follow-ups keep their admission: they empty the queue, and
+   holding them would lengthen it.
+3. **Key it on depth and age, and resume lower.** Hold while at least *H*
+   pieces of work wait and the oldest has waited *T*; resume at *R*, below
+   *H*, so a queue hovering at the limit does not start and stop by turns.
+   Depth alone holds on a burst that clears within hours; age alone holds
+   for one old question nobody is answering.
+4. **Let a person override it**: resume for a stretch, let one item
+   through, or leave the limit off, reporting what it would hold, until a
+   person turns it on.
+5. **Replay it before enforcing it, and claim no time saved.** A replay of
+   the record shows which starts would have waited and for how long. It
+   cannot show time saved: a held start would have changed the queue that
+   followed it.
+
+The table replays one rule (hold while at least 4 wait and the oldest has
+waited a day, resume at 2) over three queues built to a known shape. They
+demonstrate the rule; they observe no line.
+
+| The queue | What the rule does |
+| --- | --- |
+| Growing: a wait arrives every three hours, and a person clears one every eight | Holds every new pickup from the second day on and never resumes; drives, a conflict repair, follow-ups and a delegated merge carry on |
+| A burst: six waits arrive within an hour and clear within a few hours | Holds nothing, since no wait reaches a day; a rule on depth alone would hold two pickups |
+| Recovering: seven waits open at the start, one cleared every two hours | Holds from the start; a person releases starts for the first six hours, the next two pickups wait three hours and one hour, and it resumes after ten hours, once two waits remain |
+
+Jig enforces no start limit. An experimental, read-only study
+([tools/review-capacity/](../../tools/review-capacity/README.md)) replays this
+rule over a [dispatcher](../../GLOSSARY.md)'s
+[outcome log](../../GLOSSARY.md), and
+[its design](../../design/review-capacity-study.md) names the result that
+would justify a live limit ([Future](#future)).
 
 ## Maturity levels
 
@@ -439,3 +496,9 @@ at the same place relative to them
   scores piece 8 absent; wrapping its steps in
   [`reference/quiet-run/`](reference/quiet-run/), one verdict line per step,
   is open work.
+- **A live start limit.** Holding new pickups while a person's review queue
+  is deep and old waits on the study of a line's record
+  ([the worked example](#limiting-starts-at-the-slowest-stage-a-worked-example),
+  [its design](../../design/review-capacity-study.md)). Until a result
+  supports it, the limit stays advisory practice, and no maturity level asks
+  for it.

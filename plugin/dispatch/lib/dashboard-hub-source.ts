@@ -26,7 +26,7 @@ import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { HUB_SCHEMA } from "../../shared/records/registry-hub.ts";
 import type { DashboardHub } from "./dashboard-config.ts";
 import type { RowsAnswer, StateAnswer } from "./dashboard-contract.ts";
-import { healthQuery, hubHealthFigures } from "./dashboard-health.ts";
+import { healthQuery, hubHealthFigures } from "./dashboard-source.ts";
 import { type LogFilter, parseFilter } from "./dashboard-log.ts";
 import type { DashboardSource, ReceiptRecord } from "./dashboard-source.ts";
 import { hostTimeZone } from "./host-time.ts";
@@ -319,12 +319,28 @@ export function hubDashboardSource(
         viewer,
       );
       if (!snap.ok) return snap;
+      const outcomes = await callHubFeed<FeedLogRowsValue>(
+        config,
+        "log.rows",
+        { fromMs: nowMs - 14 * DAY_MS, toMs: nowMs },
+        viewer,
+      );
+      if (!outcomes.ok) return outcomes;
+      const viewerScope =
+        snap.value.viewer === undefined
+          ? undefined
+          : {
+              viewer: snap.value.viewer.id,
+              repositories: snap.value.viewer.repositories,
+            };
       const line = foldHubSnapshot({
         hosts: snap.value.hosts,
         projections: snap.value.projections,
         health: snap.value.health,
+        outcomes: outcomes.value.rows,
         nowMs,
         timeZone: tz,
+        ...(viewerScope === undefined ? {} : { viewerScope }),
       });
       return ok<StateAnswer>({
         now: isoFromMs(nowMs),
@@ -413,9 +429,7 @@ export function hubDashboardSource(
               host: entry.host,
               name: entry.name,
               health: entry.health,
-              ...(entry.capacity === undefined
-                ? {}
-                : { capacity: entry.capacity }),
+              ...(entry.capacity == null ? {} : { capacity: entry.capacity }),
               lastReportAt:
                 entry.lastReportAt === null
                   ? null

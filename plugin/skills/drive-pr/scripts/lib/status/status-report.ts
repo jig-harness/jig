@@ -7,6 +7,7 @@ import type { RoundGap } from "../state/round-records.ts";
 import type { CiReport } from "./evidence.ts";
 import type { OpenComments } from "./round-observation.ts";
 import type { ProbeFailure } from "./probe-stop.ts";
+import { currentMs, isoFromMs } from "../../../../../shared/time.ts";
 
 export interface StatusReport extends CiReport {
   state: string;
@@ -124,6 +125,33 @@ export interface StatusReport extends CiReport {
    * `null` when nothing enumerated them (`round-evidence.ts`).
    */
   roundSevere: boolean | null;
+}
+
+/** On `CHECK_RUNS_UNREADABLE`: what the driver records on its stop. */
+export function optionalListingFields(report: StatusReport) {
+  return report.listingPagesRead === undefined
+    ? {}
+    : { listingPagesRead: report.listingPagesRead };
+}
+
+/** The round observation `record-paths` records for this round, stamped at write time. */
+export function roundObservationOf(report: StatusReport) {
+  return {
+    head: report.apiHead || null,
+    newComments: null,
+    unresolvedThreads: report.threadsOpen ?? null,
+    observedAt: isoFromMs(currentMs()),
+    buildFailed:
+      report.failingCheckNames == null
+        ? null
+        : report.failingCheckNames.length > 0,
+    hasConflict:
+      report.mergeable === "CONFLICTING"
+        ? true
+        : report.mergeable === "MERGEABLE"
+          ? false
+          : null,
+  };
 }
 
 export function emptyReport(): StatusReport {

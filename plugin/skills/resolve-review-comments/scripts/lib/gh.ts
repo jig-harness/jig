@@ -146,11 +146,9 @@ export async function repoViewOrExit(
 /**
  * The real `gh` binary by absolute path for a call authorized to bypass the
  * pass-guard PATH shims (`realBinaryForAuthorizedCall`,
- * `shared/drive-pass-shim.ts`): the shims a driver installs on a pass cannot
- * read a request document on stdin, so a reply's `gh api graphql --input`
- * routed through them is refused as though it were the forge merge they
- * cannot prove it is not. The calling script's own checks are what authorize
- * the post — this helper only names the binary, and only this file, the
+ * `shared/drive-pass-shim.ts`). The calling script's own checks are what
+ * authorize the post, so a reply does not also depend on the shim's inspection
+ * of the request — this helper only names the binary, and only this file, the
  * skill's `gh` chokepoint, may do so. Outside a pass the shim directory is
  * unset and this resolves to plain `gh` again, so a standalone install
  * behaves exactly as before.

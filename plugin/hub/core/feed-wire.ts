@@ -113,24 +113,37 @@ export function filterHealthForGrant(
   visibleHosts: ReadonlySet<string>,
   grant: ViewerGrant,
 ): HealthReport {
-  if (grant.repositories === "all") return health;
-  const feeds = health.feeds.filter(
-    ({ feed }) =>
-      feed.startsWith("host:") && visibleHosts.has(feed.slice("host:".length)),
-  );
-  const thresholds = health.thresholds.filter(
-    ({ signal }) =>
-      signal.startsWith(SPEND_PREFIX) &&
-      grantAllows(grant, signal.slice(SPEND_PREFIX.length)),
-  );
+  const fleetOwner = grant.repositories === "all";
+  if (fleetOwner) return health;
+  const feeds = health.feeds.filter((feed) => {
+    if (feed.feed.startsWith("host:")) {
+      const hostId = feed.feed.slice("host:".length);
+      return visibleHosts.has(hostId);
+    }
+    return false;
+  });
+  const thresholds = health.thresholds.filter((row) => {
+    if (row.signal.startsWith(SPEND_PREFIX)) {
+      const repo = row.signal.slice(SPEND_PREFIX.length);
+      return grantAllows(grant, repo);
+    }
+    return false;
+  });
+  const jobs = [] as HealthReport["jobs"];
+  const sinks = [] as HealthReport["sinks"];
+  const changes = {
+    held: {},
+    wakeups: 0,
+    cursorsExpired: 0,
+  } as HealthReport["changes"];
   return {
-    at: health.at,
-    class: overallHealthClass([], thresholds, []),
-    jobs: [],
+    ...health,
+    class: overallHealthClass(jobs, thresholds, sinks),
+    jobs,
     feeds,
     thresholds,
-    sinks: [],
-    changes: { held: {}, wakeups: 0, cursorsExpired: 0 },
+    sinks,
+    changes,
     withheld: true,
   };
 }

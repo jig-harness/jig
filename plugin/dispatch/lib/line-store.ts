@@ -23,6 +23,10 @@ import {
   type Fields,
   hasFields,
   isNumber,
+  isOptionalHealthSummary,
+  isOptionalMergeEvidence,
+  isOptionalSummary,
+  isOptionalWorkEvidence,
   isString,
   listOf,
   NEED_FIELDS,
@@ -87,6 +91,7 @@ const ENTRY_FIELDS = {
     target: isString,
     createdAt: isTime,
     samples: listOf(SAMPLE_FIELDS),
+    workEvidence: isOptionalWorkEvidence,
   },
   accounts: {
     weight: (value) =>
@@ -308,6 +313,8 @@ const LINE_FIELDS: Fields = {
       unblocks: (v) =>
         Array.isArray(v) && v.every((n) => Number.isSafeInteger(n) && n > 0),
       since: isString,
+      mergeEvidence: isOptionalMergeEvidence,
+      workEvidence: isOptionalWorkEvidence,
     })(value),
   load: (value) => value === undefined || hasFields(value, LOAD_FIELDS),
   repos: listOf(ENTRY_FIELDS.repos),
@@ -323,6 +330,8 @@ const LINE_FIELDS: Fields = {
     })(value),
   ingested: (value) =>
     value === undefined || (Array.isArray(value) && value.every(isString)),
+  summary: isOptionalSummary,
+  health: isOptionalHealthSummary,
 };
 
 /** Whether the spans the page adds to the tick's start (and to each other) stay times it can show; `value` has passed `LINE_FIELDS`. */

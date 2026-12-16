@@ -13,6 +13,11 @@ import {
   OLDER_ROUND_PATHS_CUT,
   ROUND_PATHS_CUT,
 } from "./ledger-churn.ts";
+import {
+  cutRoundEvidenceToFit,
+  OLDER_ROUND_EVIDENCE_CUT,
+  ROUND_EVIDENCE_CUT,
+} from "./ledger-round-evidence.ts";
 import { renderRoundsFirst } from "./ledger-rounds.ts";
 
 /** What `cut` names when the size cut dropped receipts: all of them, or the older ones. Readers treat either as an incomplete read of the receipts. */
@@ -27,6 +32,8 @@ const CARRIED_CUTS: readonly string[] = [
   OLDER_PARKS_CUT,
   ROUND_PATHS_CUT,
   OLDER_ROUND_PATHS_CUT,
+  ROUND_EVIDENCE_CUT,
+  OLDER_ROUND_EVIDENCE_CUT,
 ];
 
 export interface RenderedLedger {
@@ -92,9 +99,14 @@ export function cutToFit(
       return { body, bytes: bytes(body) };
     });
     if ("body" in paths) return paths;
+    const evidence = cutRoundEvidenceToFit(paths.ledger, limit, (l) => {
+      const body = render(l);
+      return { body, bytes: bytes(body) };
+    });
+    if ("body" in evidence) return evidence;
     const l = {
-      ...paths.ledger,
-      cut: [...paths.ledger.cut, PARKED_LIST_CUT],
+      ...evidence.ledger,
+      cut: [...evidence.ledger.cut, PARKED_LIST_CUT],
     };
     return (
       fits(l) ?? {

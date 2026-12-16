@@ -9,12 +9,19 @@
 
 import { isRecord } from "../../../../../shared/guards.ts";
 import { observationProblem, type RoundObservation } from "./round-records.ts";
+import {
+  isRoundObservation,
+  type LedgerRoundObservation,
+} from "./ledger-round-evidence.ts";
 
 /** What `record-paths` may store beside a round's paths. */
 export interface RoundFacts {
   severe?: boolean;
   blobs?: Record<string, string>;
 }
+
+/** A round observation as `record-paths --stdin-json` carries it, before the current round is stamped. */
+export type RecordedRoundEvidence = Omit<LedgerRoundObservation, "round">;
 
 /** A git object id: SHA-1 or SHA-256, lowercase hex. */
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -121,6 +128,7 @@ export function parseRoundInput(text: string):
       round?: number;
       judged?: RoundFacts;
       evidence?: RoundObservation;
+      roundEvidence?: RecordedRoundEvidence;
     }
   | { problem: string } {
   let value: unknown;
@@ -135,9 +143,16 @@ export function parseRoundInput(text: string):
   const problem =
     inputProblem(value) ??
     judgedProblem(value.judged) ??
-    observationProblem(value.evidence);
+    observationProblem(value.evidence) ??
+    (value.roundEvidence !== undefined &&
+    (!isRecord(value.roundEvidence) ||
+      !isRoundObservation({ ...value.roundEvidence, round: 1 }))
+      ? "roundEvidence must be a well-formed round observation"
+      : null);
   if (problem !== null) return { problem };
-  const { severe, blobs } = value as RoundFacts;
+  const { severe, blobs } = value as RoundFacts & {
+    evidence?: RecordedRoundEvidence;
+  };
   const judged = value.judged;
   return {
     paths: value.paths as string[],
@@ -146,6 +161,11 @@ export function parseRoundInput(text: string):
     ...(value.evidence === undefined
       ? {}
       : { evidence: value.evidence as RoundObservation }),
+    ...(value.roundEvidence === undefined
+      ? {}
+      : {
+          roundEvidence: value.roundEvidence as RecordedRoundEvidence,
+        }),
     facts: {
       ...(severe === undefined ? {} : { severe }),
       ...(blobs === undefined ? {} : { blobs }),

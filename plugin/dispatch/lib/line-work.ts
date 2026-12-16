@@ -17,7 +17,7 @@ import type {
 } from "./dashboard-contract.ts";
 import type { ListedPr } from "./forge.ts";
 import type {
-  EvidenceGap,
+  LineEvidenceGap,
   LineDiff,
   LinePriority,
   LineWork,
@@ -175,7 +175,7 @@ function pullGaps(
   values: PullFacts,
   listed: ListedPr | undefined,
   evidence: RepoEvidence,
-): EvidenceGap[] {
+): LineEvidenceGap[] {
   if (pr === null)
     return ["head", "areas", "diff"].map((field) => ({ field, reason: NO_PR }));
   const unlisted = listed === undefined ? evidence.openMissing : null;
@@ -223,7 +223,7 @@ function pullFacts(
   piece: Piece,
   { evidence }: WorkFacts,
   before: LineWork | undefined,
-): { values: PullFacts; gaps: EvidenceGap[] } {
+): { values: PullFacts; gaps: LineEvidenceGap[] } {
   const { listed, files } = pullReads(piece.pr, evidence);
   const head = listed?.headRefOid ?? before?.head ?? null;
   const base = listed?.baseRefOid ?? null;
@@ -246,7 +246,7 @@ function priorityOf(
   evidence: Pick<RepoEvidence, "priorities">,
   at: string,
   before: LineWork | undefined,
-): { priority: LinePriority | null; gap: EvidenceGap | null } {
+): { priority: LinePriority | null; gap: LineEvidenceGap | null } {
   const value = item === null ? undefined : evidence.priorities.get(item);
   if (value !== undefined)
     return { priority: { value, readAt: at }, gap: null };

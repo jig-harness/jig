@@ -34,6 +34,10 @@ import {
 } from "./tick-context.ts";
 import { projectObserved } from "./tick-labels.ts";
 import { lineInputOf } from "./tick-line.ts";
+import {
+  areaRulesFromCatalog,
+  type FileLineStat,
+} from "./dashboard-work-evidence.ts";
 import { finalParkLedgers } from "./final-park-ledgers.ts";
 import { branchPattern, trackerConfigOf } from "./section.ts";
 import {
@@ -74,6 +78,27 @@ export interface RepoTurn {
 
 export function startTurn(path: string): RepoTurn {
   return { path, timer: new PhaseTimer(), report: null };
+}
+
+/** Changed files the tick's file observation read, with line counts left unknown (not observed). */
+function prFilesOf(
+  observation: RepoObservation,
+): ReadonlyMap<number, readonly FileLineStat[]> | undefined {
+  const evidence = observation.prFiles?.evidence;
+  if (evidence === undefined) return undefined;
+  const files = new Map<number, readonly FileLineStat[]>();
+  for (const entry of evidence) {
+    if (!("files" in entry) || !Array.isArray(entry.files)) continue;
+    files.set(
+      entry.pr,
+      entry.files.map((file) => ({
+        path: file,
+        additions: null,
+        deletions: null,
+      })),
+    );
+  }
+  return files.size === 0 ? undefined : files;
 }
 
 /** A repository's observe part done: what it read, for its act part; or the report that ends its turn. */
@@ -347,12 +372,19 @@ export async function observeOpenedTurn(
   }
   // Observations belong to the tick even when a later phase fails.
   const icon = resolveRepoIcon(opened.repo.path, opened.values);
+  const areaRules =
+    observation.overlap?.catalog == null
+      ? undefined
+      : areaRulesFromCatalog(observation.overlap.catalog);
+  const prFiles = prFilesOf(observation);
   context.lineInputs.set(path, {
     ...lineInputOf(observation.drives, forge, tracked, sessions, {
       slug: opened.repo.slug,
       branchPattern: branchPattern(opened.values),
     }),
     ...(icon === undefined ? {} : { icon }),
+    ...(areaRules === undefined ? {} : { areaRules }),
+    ...(prFiles === undefined ? {} : { prFiles }),
     finalParks,
     ...observedEvidence(opened, observation),
   });

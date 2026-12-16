@@ -68,14 +68,19 @@ each stated as an observable target rather than a stack choice.
 ## Success metrics
 
 How you will know it worked, in numbers, after it ships. Each metric names a
-target and how it is measured. Vague metrics ("users are happier") are a review
-finding.
+target, its owner and how it is measured. Vague metrics ("users are happier")
+are a review finding. A metric that states a measurable delivery goal is
+captured before the intervention, with its baseline, expected direction,
+tolerance for regressions, comparison window, due date and conditions for
+reconsidering the decision. Handing it once from the post-merge follow-up to a
+later outcome check is a proposal, not a built step: until then the owner
+reads the result ([the outcome check study](https://github.com/jig-harness/jig/blob/main/design/outcome-check-study.md)).
 
-| Metric | Target | How measured |
-|--------|--------|--------------|
-| <adoption> | <e.g. 50% of weekly-active users use it in month one> | <event / query> |
-| <effectiveness> | <e.g. task completion rises from X to Y> | <event / query> |
-| <quality> | <e.g. error rate on the new flow < Z%> | <event / query> |
+| Metric | Target | Owner | How measured |
+|--------|--------|-------|--------------|
+| <adoption> | <e.g. 50% of weekly-active users use it in month one> | <role> | <event / query> |
+| <effectiveness> | <e.g. task completion rises from X to Y> | <role> | <event / query> |
+| <quality> | <e.g. error rate on the new flow < Z%> | <role> | <event / query> |
 
 ## Scope
 

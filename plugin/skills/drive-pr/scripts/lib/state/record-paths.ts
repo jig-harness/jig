@@ -15,7 +15,15 @@
  */
 import { currentIso } from "../../../../../shared/time.ts";
 import { fail, printCliErr, readStdinAll, writeCliStdout } from "../cli.ts";
-import { parseRoundInput, type RoundFacts } from "./churn-facts.ts";
+import {
+  parseRoundInput,
+  type RecordedRoundEvidence,
+  type RoundFacts,
+} from "./churn-facts.ts";
+import {
+  ROUND_EVIDENCE_WINDOW,
+  type LedgerRoundObservation,
+} from "./ledger-round-evidence.ts";
 import {
   foldRoundPaths,
   normalizeRoundPathsUncapped,
@@ -37,6 +45,7 @@ async function readInput(a: RecordPathsArgs): Promise<{
   round?: number;
   judged?: RoundFacts;
   evidence?: RoundObservation;
+  roundEvidence?: RecordedRoundEvidence;
 }> {
   if (!a.stdinJson)
     return {
@@ -46,6 +55,18 @@ async function readInput(a: RecordPathsArgs): Promise<{
   const read = parseRoundInput(await readStdinAll());
   if ("problem" in read) fail(2, `record-paths --stdin-json: ${read.problem}`);
   return read;
+}
+
+function foldRoundEvidence(
+  existing: readonly LedgerRoundObservation[] | undefined,
+  evidence: RecordedRoundEvidence,
+  round: number,
+): LedgerRoundObservation[] {
+  const next = [
+    ...(existing ?? []).filter((entry) => entry.round !== round),
+    { round, ...evidence },
+  ].sort((a, b) => a.round - b.round);
+  return next.slice(-ROUND_EVIDENCE_WINDOW);
 }
 
 export async function recordPathsCommand(
@@ -96,6 +117,7 @@ export async function recordPathsCommand(
     round: expectedRound,
     judged,
     evidence,
+    roundEvidence,
   } = await readInput(a);
   // The cap `foldRoundPaths` applies is silent by construction — sort,
   // then slice — so a round with genuinely more distinct anchor paths
@@ -178,6 +200,15 @@ export async function recordPathsCommand(
         facts,
       ),
       ...withObservedRound(s, evidence, currentIso()),
+      ...(roundEvidence === undefined
+        ? {}
+        : {
+            roundEvidence: foldRoundEvidence(
+              s.roundEvidence,
+              roundEvidence,
+              s.rounds,
+            ),
+          }),
     };
   });
   if (stale) {

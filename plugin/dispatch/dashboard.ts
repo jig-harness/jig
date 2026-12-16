@@ -61,6 +61,14 @@ import {
   type DashboardSource,
   localDashboardSource,
 } from "./lib/dashboard-source.ts";
+import {
+  filterStateAnswerForViewer,
+  findViewerScope,
+  publicLogRow,
+  type ViewerScope,
+  viewerAllowsRepo,
+  viewerSeesFleetResources,
+} from "./lib/dashboard-viewer-scope.ts";
 import { hostTimeZone } from "./lib/host-time.ts";
 import { currentMs } from "../shared/time.ts";
 import { readLine } from "./lib/line-store.ts";
@@ -125,6 +133,7 @@ function readsOf(
   now: () => number,
   readCapacity: CapacityReader,
   readChecks: ChecksReader = NO_CHECKS,
+  viewerGrants?: readonly ViewerScope[],
 ): Record<
   string,
   (
@@ -132,6 +141,26 @@ function readsOf(
     viewer: string | null,
   ) => Promise<Outcome<unknown, string>> | Outcome<unknown, string>
 > {
+  const enforceCapacity = (viewer: string | null) => {
+    if (viewerGrants === undefined) return readCapacity(now());
+    if (viewer === null)
+      return failed(
+        "viewer-required",
+        "no viewer identity was provided for capacity",
+      );
+    if (viewer === "")
+      return failed(
+        "viewer-ambiguous",
+        "conflicting viewer identity headers were supplied",
+      );
+    const scope = findViewerScope(viewerGrants, viewer);
+    if (scope === null || !viewerSeesFleetResources(scope))
+      return failed(
+        "viewer-refused",
+        "capacity telemetry requires owner/fleet visibility",
+      );
+    return readCapacity(now());
+  };
   return {
     "/state": (_url, viewer) => source.state(now(), viewer),
     "/rows": (url, viewer) => source.rows(url.searchParams, now(), viewer),
@@ -139,7 +168,7 @@ function readsOf(
       source.scoreboard(url.searchParams, now(), viewer),
     "/health": (url, viewer) => source.health(url.searchParams, now(), viewer),
     "/checks": () => readChecks(),
-    "/capacity": () => readCapacity(now()),
+    "/capacity": (_url, viewer) => enforceCapacity(viewer),
   };
 }
 
@@ -402,16 +431,111 @@ function readSnapshotInPlace(path: string | null): () => void {
   return () => undefined;
 }
 
+function wrapSourceWithGrants(
+  inner: DashboardSource,
+  grants: readonly ViewerScope[],
+): DashboardSource {
+  const check = (viewer: string | null): Outcome<ViewerScope, string> => {
+    if (viewer === null)
+      return failed(
+        "viewer-required",
+        "no viewer identity was provided for this dashboard",
+      );
+    if (viewer === "")
+      return failed(
+        "viewer-ambiguous",
+        "conflicting viewer identity headers were supplied",
+      );
+    const scope = findViewerScope(grants, viewer);
+    return scope === null
+      ? failed(
+          "viewer-refused",
+          `viewer ${viewer} is not granted access to this dashboard`,
+        )
+      : { ok: true, value: scope };
+  };
+  return {
+    async state(nowMs, viewer) {
+      const scope = check(viewer);
+      if (!scope.ok) return scope;
+      const res = await inner.state(nowMs, viewer);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        value: filterStateAnswerForViewer(res.value, scope.value),
+      };
+    },
+    async rows(params, nowMs, viewer) {
+      const scope = check(viewer);
+      if (!scope.ok) return scope;
+      if (scope.value.repositories !== "all")
+        return failed(
+          "viewer-refused",
+          "row answers from a supplied source cannot be scoped to a partial grant after limiting",
+        );
+      const res = await inner.rows(params, nowMs, viewer);
+      if (!res.ok) return res;
+      if (viewerSeesFleetResources(scope.value)) return res;
+      return {
+        ok: true,
+        value: {
+          ...res.value,
+          rows: res.value.rows.map(publicLogRow),
+          options: { ...res.value.options, account: [] },
+        },
+      };
+    },
+    async scoreboard(params, nowMs, viewer) {
+      const scope = check(viewer);
+      if (!scope.ok) return scope;
+      if (scope.value.repositories !== "all")
+        return failed(
+          "viewer-refused",
+          "scoreboards from a supplied source require an all-repositories grant",
+        );
+      return inner.scoreboard(params, nowMs, viewer);
+    },
+    async health(params, nowMs, viewer) {
+      const scope = check(viewer);
+      if (!scope.ok) return scope;
+      return inner.health(params, nowMs, viewer);
+    },
+    async receipt(run, host, viewer) {
+      const scope = check(viewer);
+      if (!scope.ok) return scope;
+      if (!viewerSeesFleetResources(scope.value))
+        return failed(
+          "viewer-refused",
+          "receipts require owner/fleet visibility over every repository",
+        );
+      return inner.receipt(run, host, viewer);
+    },
+    async readPr(repo, pr, viewer) {
+      const scope = check(viewer);
+      if (!scope.ok) return null;
+      if (!viewerAllowsRepo(scope.value, repo)) return null;
+      return inner.readPr(repo, pr, viewer);
+    },
+  };
+}
+
 function resolveDashboardSource(
   root: string,
   source: DashboardSource | undefined,
   hub: DashboardHub | undefined,
   readPr: ReturnType<typeof prReader> | undefined,
   liveWorkers: boolean,
+  viewerGrants?: readonly ViewerScope[],
 ): DashboardSource {
-  if (source !== undefined) return source;
-  if (hub !== undefined) return hubDashboardSource(hub);
-  return localDashboardSource(root, readPr, liveWorkers);
+  if (source !== undefined)
+    return viewerGrants === undefined
+      ? source
+      : wrapSourceWithGrants(source, viewerGrants);
+  if (hub !== undefined)
+    return viewerGrants === undefined
+      ? hubDashboardSource(hub)
+      : wrapSourceWithGrants(hubDashboardSource(hub), viewerGrants);
+  return localDashboardSource(root, readPr, liveWorkers, viewerGrants);
 }
 
 /** The capacity answer a hub, snapshot or supplied source dashboard gives: no host telemetry. */
@@ -501,6 +625,8 @@ export function serveDashboard(options: {
   snapshot?: boolean;
   /** Hub source configuration (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
   hub?: DashboardHub;
+  /** Server-side viewer grants enforced before serializing `StateAnswer`, `RowsAnswer`, or hub-sourced snapshots. */
+  viewerGrants?: readonly ViewerScope[];
   /** Custom data source (overrides `hub` and local SQLite; primarily for tests); such a dashboard answers no capacity. */
   source?: DashboardSource;
 }): Dashboard {
@@ -523,6 +649,7 @@ export function serveDashboard(options: {
     options.hub,
     options.readPr,
     options.liveWorkers ?? snapshot === null,
+    options.viewerGrants,
   );
   const capacitySignal = new AbortController();
   const readCapacity = capacityReaderFor({
@@ -533,13 +660,26 @@ export function serveDashboard(options: {
     root,
     signal: capacitySignal.signal,
   });
-  const reads = readsOf(source, now, readCapacity, options.readChecks);
+  const reads = readsOf(
+    source,
+    now,
+    readCapacity,
+    options.readChecks,
+    options.viewerGrants,
+  );
   const acts =
     options.acts !== undefined &&
     options.socket !== undefined &&
     options.hub === undefined &&
     snapshot === null
-      ? actRoute({ ...options.acts, root, now })
+      ? actRoute({
+          ...options.acts,
+          root,
+          now,
+          ...(options.viewerGrants === undefined
+            ? {}
+            : { viewerGrants: options.viewerGrants }),
+        })
       : null;
 
   async function route(
@@ -696,6 +836,7 @@ export async function dashboardMain(
   socket: string | null = null,
   acts: ActSettings | null = null,
   hub: DashboardHub | null = null,
+  viewerGrants: readonly ViewerScope[] | null = null,
 ): Promise<number> {
   if (listen === null)
     throw new ExitError(
@@ -710,6 +851,7 @@ export async function dashboardMain(
     ...(socket === null ? {} : { socket }),
     ...(acts === null ? {} : { acts }),
     ...(hub === null ? {} : { hub }),
+    ...(viewerGrants === null ? {} : { viewerGrants }),
     ...(port === undefined ? {} : { port }),
     ...(requireToken ? {} : { token: null, allowedHosts }),
   });

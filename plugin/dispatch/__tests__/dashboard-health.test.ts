@@ -1,5 +1,5 @@
 /**
- * `GET /health` (`lib/dashboard-health.ts`): its windows on the host's clock,
+ * `GET /health` (`lib/dashboard-source.ts`): its windows on the host's clock,
  * the figures over this host's own log and line, and the same figures over a
  * hub's rows and hosts, with the slots withheld from a viewer who may read
  * only some repositories.
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { isoFromMs } from "../../shared/time.ts";
 import { serveDashboard } from "../dashboard.ts";
 import type { LineHealth } from "../lib/dashboard-contract.ts";
-import { healthQuery } from "../lib/dashboard-health.ts";
+import { healthQuery } from "../lib/dashboard-source.ts";
 import { hubDashboardSource } from "../lib/dashboard-hub-source.ts";
 import { type LogRow, writeRow } from "../lib/log.ts";
 import { localDashboardSource } from "../lib/dashboard-source.ts";

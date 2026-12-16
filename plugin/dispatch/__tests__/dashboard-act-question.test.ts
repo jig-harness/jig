@@ -140,8 +140,11 @@ describe("the question an act answers", () => {
         option: "keep",
         url: COMMENT,
       },
-      // Sent is not acted on: the station's own receipt is on the line.
-      receipt: null,
+      // Sent is not acted on: the receipt still awaits the station's own word.
+      receipt: expect.objectContaining({
+        state: "awaiting-receipt",
+        outcome: null,
+      }),
     });
     const log = readActs(actLogPath(root));
     if (!log.ok) throw new Error(log.failure.reason);

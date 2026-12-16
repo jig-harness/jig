@@ -33,6 +33,16 @@ import type {
   LineWork,
 } from "../../dispatch/lib/dashboard-contract.ts";
 import { withReadableEvidence } from "../../dispatch/lib/line-evidence-fields.ts";
+import { aggregateHealthSummary } from "../../dispatch/lib/dashboard-health.ts";
+import { withNeedInboxMetadata } from "../../dispatch/lib/dashboard-inbox.ts";
+import {
+  filterLineSnapshotForViewer,
+  summarizeLine,
+  type ViewerScope,
+  viewerAllowsRepo,
+  viewerSeesFleetResources,
+} from "../../dispatch/lib/dashboard-viewer-scope.ts";
+import type { LogRow } from "../../dispatch/lib/log.ts";
 import { dropped } from "../../shared/dropped.ts";
 import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt } from "../../shared/outcome.ts";
@@ -187,6 +197,12 @@ export interface FeedHostInfo {
   readonly repositories: readonly string[];
   readonly lastReportAt: number | null;
   readonly health: "green" | "stale";
+  /** Current slot capacity, when the host reported one. */
+  readonly capacity?: HostCapacity | null;
+  /** Machine load resources, when the host reported them. */
+  readonly resources?:
+    | import("../../dispatch/lib/dashboard-relay-contract.ts").HostHealthResources
+    | null;
 }
 
 /** One chronological entry returned by `/feed` `thread.get`. */
@@ -588,7 +604,9 @@ function appendProjectionLine(
 
   accum.repos.push({ ...line.repo, ...stamp });
   pushStamped(accum.sessions, line.sessions, stamp);
-  pushStamped(accum.needs, line.needs, stamp);
+  for (const need of line.needs) {
+    accum.needs.push(withNeedInboxMetadata({ ...need, ...stamp }));
+  }
   pushStamped(accum.queue, line.queue, stamp);
   pushStamped(accum.ready, line.ready, stamp);
   pushStamped(accum.carried, line.carried, stamp);
@@ -626,6 +644,8 @@ export function foldHubSnapshot(input: {
   readonly health: HealthReport | null;
   readonly nowMs: number;
   readonly timeZone?: string;
+  readonly viewerScope?: ViewerScope;
+  readonly outcomes?: readonly LogRow[];
 }): LineSnapshot | null {
   const hostNames = new Map(input.hosts.map((h) => [h.host, h.name]));
   const lineHosts: LineHost[] = input.hosts.map((h) => ({
@@ -636,6 +656,8 @@ export function foldHubSnapshot(input: {
     repositories: [...h.repositories],
     lastReportAt: h.lastReportAt === null ? null : isoFromMs(h.lastReportAt),
     health: h.health,
+    ...(h.capacity == null ? {} : { capacity: h.capacity }),
+    ...(h.resources == null ? {} : { resources: h.resources }),
   }));
 
   const hubHealth =
@@ -688,7 +710,43 @@ export function foldHubSnapshot(input: {
   accum.settled.sort((a, b) => b.at.localeCompare(a.at));
 
   const fallbackIso = isoFromMs(input.nowMs);
-  return {
+  const fleetResourcesVisible =
+    input.viewerScope === undefined
+      ? true
+      : viewerSeesFleetResources(input.viewerScope);
+  const viewerScope = input.viewerScope;
+  const outcomes =
+    viewerScope === undefined || input.outcomes === undefined
+      ? input.outcomes
+      : input.outcomes.filter((row) => viewerAllowsRepo(viewerScope, row.repo));
+  const healthSummary = aggregateHealthSummary({
+    nowMs: input.nowMs,
+    fleetResourcesVisible,
+    hosts: lineHosts.map((h) => ({
+      host: h.host,
+      name: h.name,
+      health: h.health,
+      lastReportAt: h.lastReportAt,
+      repositories: h.repositories,
+      capacity:
+        h.capacity == null
+          ? null
+          : {
+              busySlots: h.capacity.busy,
+              totalSlots: h.capacity.slots,
+              occupancy:
+                h.capacity.busy !== null &&
+                h.capacity.slots !== null &&
+                h.capacity.slots > 0
+                  ? h.capacity.busy / h.capacity.slots
+                  : null,
+            },
+      resources: h.resources ?? null,
+    })),
+    ...(outcomes === undefined ? {} : { outcomes }),
+  });
+
+  const assembled: LineSnapshot = {
     version: 1,
     runId: accum.newestRunId,
     startedAt:
@@ -730,7 +788,15 @@ export function foldHubSnapshot(input: {
       };
     }),
     ...(hubHealth === undefined ? {} : { hubHealth }),
+    health: healthSummary,
   };
+  return input.viewerScope === undefined
+    ? { ...assembled, summary: summarizeLine(assembled) }
+    : {
+        ...filterLineSnapshotForViewer(assembled, input.viewerScope, {
+          healthScoped: true,
+        }),
+      };
 }
 
 /** One raw row with its reporting host, used by `foldThreadEntries`. */

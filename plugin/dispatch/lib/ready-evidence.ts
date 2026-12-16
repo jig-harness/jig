@@ -10,7 +10,7 @@ import { areasTouched, highRiskLines } from "./area-risk.ts";
 import type { BoardCard } from "./board.ts";
 import type { LineReady } from "./dashboard-contract.ts";
 import type {
-  EvidenceGap,
+  LineEvidenceGap,
   LineMergeEvidence,
   LineMergeRelease,
   LinePriority,
@@ -157,7 +157,7 @@ export function mergeEvidence(
   card: BoardCard,
   facts: MergeFacts,
 ): LineMergeEvidence {
-  const gaps: EvidenceGap[] = [];
+  const gaps: LineEvidenceGap[] = [];
   const take = <T>(field: string, known: Known<T>): T | null => {
     if ("value" in known) return known.value;
     gaps.push({ field, reason: known.missing });

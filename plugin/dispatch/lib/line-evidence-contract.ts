@@ -16,7 +16,7 @@
  */
 
 /** One fact a record does not hold, or holds only from an earlier tick or in part, and why: what a reader shows in its place or beside it. The reason can repeat what a failed read said, so it is for the host's own viewers. */
-export interface EvidenceGap {
+export interface LineEvidenceGap {
   /** The field it explains, as the record names it (`newComments`, `areas`, …); `round` for a whole round nobody observed. */
   field: string;
   /** Why it is not known, or not known whole or as of this tick, in one sentence for a person. */
@@ -69,7 +69,7 @@ export interface LineRound {
   buildFailed: boolean | null;
   /** Whether the pull request conflicted with its base. */
   conflict: boolean | null;
-  gaps: EvidenceGap[];
+  gaps: LineEvidenceGap[];
 }
 
 /**
@@ -124,7 +124,7 @@ export interface LineWork {
   intervals: WorkInterval[];
   /** Whether the list's bound left older intervals out. */
   intervalsOmitted: boolean;
-  gaps: EvidenceGap[];
+  gaps: LineEvidenceGap[];
   host?: string;
   hostName?: string;
 }
@@ -179,7 +179,7 @@ export interface LineMergeEvidence {
    * leaves it nowhere, and the next placement starts it again.
    */
   readyAt: string | null;
-  gaps: EvidenceGap[];
+  gaps: LineEvidenceGap[];
 }
 
 /** One link a question rests on: the pull request, the item, or the comment or thread it was asked on. */

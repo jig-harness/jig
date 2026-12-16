@@ -209,6 +209,13 @@ Each class ends in exactly one of two states, and "nothing found" is neither:
 | **Live verification** | The change was seen working, but only when it has a runtime surface, has reached an environment, and is not already covered by CI. Owed means run it and record what it showed | The change is documentation only, or no environment has it yet, or a named CI job exercises it |
 | **Next step** | The next item is picked, with a bias toward closure (below) | No open work remains, shown by the tracker's open-item list; never "not owed" in a repository that has open work; the pick itself is a [human decision](#human-in-the-loop-boundaries) |
 
+Live verification reports what the deployed environment did at the merge;
+it is not a later outcome measurement. A measurable delivery goal is
+measured over its comparison window after the merge, so the follow-up
+neither waits for the result nor keeps the pull request open. Recording it
+once in an outcome record at follow-up is a proposal, not a built step
+([the outcome check study](https://github.com/jig-harness/jig/blob/main/design/outcome-check-study.md)).
+
 **Picking the next step.** In order: finish a nearly-done epic first, since
 closing one removes a whole line from the board; otherwise clear the
 operations that can be cleared now (a step waiting only on a person who is

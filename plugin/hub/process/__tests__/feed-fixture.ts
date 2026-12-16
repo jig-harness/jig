@@ -23,7 +23,7 @@ import { openHubSqlite } from "../sqlite.ts";
 export const HOST_VERSION = "0.397.1";
 
 /** Enrols `host` for `repositories`, as an approved join does. */
-export async function enrollHost(
+async function enrollHost(
   storage: ReturnType<typeof createStorage>,
   host: string,
   name: string,

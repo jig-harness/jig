@@ -113,6 +113,12 @@ export interface BoardCard {
   pullDiff?: PullDiff;
   /** When its drive converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
+  /** Target base branch name from board facts, when read; `null` when absent. */
+  baseBranch?: string | null;
+  /** Target base commit SHA from board facts, when read; `null` when absent. */
+  baseHead?: string | null;
+  /** Fresh forge mergeability state (`MERGEABLE`, `CONFLICTING`, `UNKNOWN`) from board facts. */
+  mergeable?: string;
   /** In Coming only because this pull request, also behind its base, is in update next: the predicate places it in Ready to merge. */
   queuedBehind?: number;
 }
@@ -729,6 +735,9 @@ async function placeOne(
       drive === undefined
         ? isoFromMs(io.now())
         : String(drive.evidence.heartbeat ?? ""),
+    baseBranch: facts.delegated?.branch ?? null,
+    baseHead: facts.base ?? null,
+    mergeable: facts.mergeable,
   };
 }
 

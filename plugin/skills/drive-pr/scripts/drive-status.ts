@@ -322,6 +322,10 @@ import {
   waitingChecksMaxAgeMs,
 } from "./lib/status/waiting-cache.ts";
 import { currentMs } from "../../../shared/time.ts";
+import {
+  optionalListingFields,
+  roundObservationOf,
+} from "./lib/status/status-report.ts";
 import { systemClock } from "../../../shared/clock.ts";
 import { forgeLimitHeld, limitLine, reportLimit } from "./lib/forge-limit.ts";
 import {
@@ -358,13 +362,6 @@ function optionalVerdictFields(
     ...(report.failure === undefined ? {} : { failure: report.failure }),
     ...(rateLimit === null ? {} : { rateLimit }),
   };
-}
-
-/** On `CHECK_RUNS_UNREADABLE`: what the driver records on its stop. */
-function optionalListingFields(report: StatusReport) {
-  return report.listingPagesRead === undefined
-    ? {}
-    : { listingPagesRead: report.listingPagesRead };
 }
 
 /** The advisory fields of a report that reads none of them. */
@@ -884,6 +881,7 @@ async function main(
         paths,
         blobs: read.blobs,
         evidence: roundObservation(report),
+        roundEvidence: roundObservationOf(report),
         ...(!withFacts || read.failed || report.roundSevere === null
           ? {}
           : { severe: report.roundSevere }),

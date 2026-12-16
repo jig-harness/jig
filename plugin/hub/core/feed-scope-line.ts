@@ -557,7 +557,7 @@ const REPO: Shapes<Omit<LineRepo, "path">> = {
 /** The line of one granted repository, its rows about anything else left out. */
 export function scopeLine(
   grant: ViewerGrant,
-  repository: string,
+  _repository: string,
   line: ReportedRepoLine,
 ): ReportedRepoLine {
   const rows = <T extends object>(
@@ -578,7 +578,7 @@ export function scopeLine(
     plugin: null,
     exitStatus: null,
     // The path only tells two checkouts apart, which the slug does here.
-    repo: { ...shaped(REPO, line.repo, grant), path: repository },
+    repo: { ...shaped(REPO, line.repo, grant), path: "" },
     sessions: rows(SESSION, line.sessions, (row) => readsRow(grant, row)),
     needs: entries(line.needs)
       .filter((need) => needVisible(grant, need))

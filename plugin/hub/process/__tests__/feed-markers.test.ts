@@ -80,6 +80,102 @@ const question: Full<QuestionRecord> = {
   receipt: { outcome: "refused", at: AT, detail: "no" },
 };
 
+const actor = {
+  viewerLogin: MARKER,
+  forgeLogin: MARKER,
+  device: MARKER,
+};
+
+const inbox: Full<NonNullable<LineDecision["inbox"]>> = {
+  questionId: MARKER,
+  optionVersion: MARKER,
+  receiver: {
+    station: "drive",
+    address: MARKER,
+    host: MARKER,
+    hostName: MARKER,
+  },
+  actor,
+  evidence: [MARKER],
+  submission: {
+    state: "pending",
+    at: AT,
+    optionId: MARKER,
+    optionName: MARKER,
+    optionVersion: MARKER,
+    actor,
+    reference: MARKER,
+    detail: MARKER,
+  },
+  receipt: {
+    state: "awaiting-receipt",
+    at: AT,
+    outcome: "done",
+    actor,
+    detail: MARKER,
+  },
+};
+
+const workEvidence: Full<NonNullable<LineSession["workEvidence"]>> = {
+  head: MARKER,
+  observedAt: MARKER,
+  rounds: [
+    {
+      round: 1,
+      head: MARKER,
+      newComments: 2,
+      unresolvedThreads: 1,
+      observedAt: MARKER,
+      buildFailed: false,
+      hasConflict: false,
+      gaps: [
+        { kind: "areas-unread", round: 1, reason: MARKER, observedAt: MARKER },
+      ],
+    },
+  ],
+  gaps: [
+    { kind: "areas-unread", round: null, reason: MARKER, observedAt: MARKER },
+  ],
+  changeAreas: [
+    {
+      area: MARKER,
+      highRisk: true,
+      flags: [MARKER],
+      serialized: false,
+    },
+  ],
+  additions: 2,
+  deletions: 3,
+  intervals: [
+    { kind: "active", from: AT, to: AT, durationMs: 1, detail: MARKER },
+  ],
+};
+
+const mergeEvidence: Full<NonNullable<LineReady["mergeEvidence"]>> = {
+  issuePriority: "high",
+  dependencyHoldsReleased: [
+    {
+      repo: MARKER,
+      item: MARKER,
+      title: MARKER,
+      url: MARKER,
+      source: "tracker-blocks",
+    },
+  ],
+  highRiskChangedLines: 4,
+  totalChangedLines: 9,
+  changeAreas: workEvidence.changeAreas,
+  baseBranch: MARKER,
+  baseHead: MARKER,
+  head: MARKER,
+  readySince: MARKER,
+  observedAt: MARKER,
+  recheckHints: [
+    { pr: 8, head: MARKER, sharedFiles: [MARKER], conflictConfirmed: false },
+  ],
+  gaps: workEvidence.gaps,
+};
+
 /** Framed by the pull request's drive, unless `answer` says by whom. */
 const decision = (
   framedBy: "session" | "dispatcher",
@@ -125,6 +221,7 @@ const decision = (
     detail: "no",
   },
   questionRecord: question,
+  inbox,
 });
 
 /** What is stamped by the hub, and so never in a report. */
@@ -185,6 +282,7 @@ const session: Reported<LineSession> = {
   nudge: { at: AT, delivery: "sent", detail: "go on" },
   drifting: "late",
   waiting: "long",
+  workEvidence,
 };
 
 const queued: Reported<LineQueued> = {
@@ -252,6 +350,8 @@ const ready: Reported<LineReady> = {
     readyAt: AT,
     gaps,
   },
+  mergeEvidence,
+  workEvidence,
   since: AT,
 };
 

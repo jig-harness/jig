@@ -114,9 +114,12 @@ import {
   RESOLVED_PARKS_CUT,
 } from "./ledger-cut.ts";
 export { OLDER_PARKS_CUT, RESOLVED_PARKS_CUT } from "./ledger-cut.ts";
+import {
+  isOptionalLedgerRoundEvidence,
+  type LedgerRoundObservation,
+} from "./ledger-round-evidence.ts";
 import type { RoundPaths } from "./round-paths.ts";
 import { decisionAnswerLines } from "./park-frame.ts";
-import { parseMs } from "../../../../../shared/time.ts";
 import * as circuit from "./circuit-breaker.ts";
 
 import {
@@ -143,7 +146,7 @@ export type {
   LedgerClaimRef,
 } from "./ledger-shapes.ts";
 import {
-  LEDGER_DRIVER_SHAPE,
+  isLedgerDriver,
   ledgerPayloadFields,
   type LedgerHeld,
   type LedgerDriver,
@@ -199,10 +202,9 @@ export interface Ledger extends circuit.LedgerCircuit, RoundRecordFields {
   rulings?: ArbiterRuling[];
   /** The resolution receipts of the parks re-arms unparked (`resolution-receipt.ts`); absent in a ledger written before them. */
   resolvedParks?: ResolutionReceipt[];
-  /** The structural-churn brake's bounded per-round evidence window (`round-paths.ts`). */
   roundPaths?: RoundPaths[];
-  /** The round at which the brake's evidence was last consumed by a churn park. */
   churnAckRound?: number;
+  roundEvidence?: LedgerRoundObservation[];
   driver: LedgerDriver;
   /** The handoff narrative's last lines. */
   narrative: string[];
@@ -445,16 +447,6 @@ export function renderLedger(
   );
 }
 
-/** A driver's timestamps are instants as well as strings in its JSON shape. */
-function isLedgerDriver(v: unknown): v is LedgerDriver {
-  return (
-    matches(LEDGER_DRIVER_SHAPE, v) &&
-    Number.isFinite(parseMs(v.heartbeat)) &&
-    (v.started === undefined || Number.isFinite(parseMs(v.started))) &&
-    (v.personStop === undefined || Number.isFinite(parseMs(v.personStop.at)))
-  );
-}
-
 function ledgerFault(v: Record<string, unknown>): string {
   // These checks interpret fields after their shared JSON descriptions hold.
   const semantic: Record<string, () => boolean> = {
@@ -478,6 +470,8 @@ function ledgerFault(v: Record<string, unknown>): string {
     resolvedParks: () => isOptionalResolvedParks(v.resolvedParks),
     roundPaths: () => isOptionalLedgerRoundPaths(v.roundPaths, v.round),
     churnAckRound: () => isOptionalChurnAckRound(v.churnAckRound, v.round),
+    roundEvidence: () =>
+      isOptionalLedgerRoundEvidence(v.roundEvidence, v.round),
     roundsGranted: () => isOptionalRetryCount(v.roundsGranted),
     driver: () => isLedgerDriver(v.driver),
   };

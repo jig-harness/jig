@@ -545,6 +545,9 @@ function ledgerEvidence(
       : null,
     parked: ledger.parked.length,
     quotaResetAt: ledger.quotaPark?.resetAt ?? null,
+    ...(ledger.roundEvidence === undefined
+      ? {}
+      : { roundEvidence: JSON.stringify(ledger.roundEvidence) }),
   };
 }
 

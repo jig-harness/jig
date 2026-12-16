@@ -28,15 +28,49 @@ import type { CapacitySnapshot } from "../../shared/capacity/snapshot.ts";
 import type { DispatchCost } from "./capacity-state.ts";
 import type { HubHealth, LineLoad, LocalView } from "./host-contract.ts";
 import type {
-  EvidenceGap,
   HostCapacity,
+  LineEvidenceGap,
   LineMergeEvidence,
   LineWork,
   QuestionRecord,
 } from "./line-evidence-contract.ts";
+import type {
+  DashboardHealthSummary,
+  HostHealthResources,
+  InboxDecisionMetadata,
+  LineSummaryCounts,
+  MergeRankingEvidence,
+  WorkEvidence,
+} from "./dashboard-relay-contract.ts";
 
 export type * from "./host-contract.ts";
 export type * from "./line-evidence-contract.ts";
+export type {
+  ActivityInterval,
+  ActivityIntervalKind,
+  AnswerSubmissionState,
+  DashboardHealthSummary,
+  DependencyHoldRef,
+  EvidenceGap,
+  EvidenceGapKind,
+  HealthDailyBucket,
+  HostHealthCapacity,
+  HostHealthResources,
+  HostHealthSummary,
+  InboxActorMetadata,
+  InboxDecisionMetadata,
+  InboxReceiver,
+  InboxReceiptStatus,
+  InboxSubmissionStatus,
+  IssuePriority,
+  LineSummaryCounts,
+  MergeRankingEvidence,
+  RoundEvidence,
+  SharedFileRecheckHint,
+  StationReceiptState,
+  WorkChangeArea,
+  WorkEvidence,
+} from "./dashboard-relay-contract.ts";
 
 /** The work a row is linked to: for a pull request, the items it closes or was opened from; for an item, the open pull requests that do. Absent from a line written before it was kept, and when the tick could not tell (`work-links.ts`). */
 export interface LineLinks {
@@ -105,6 +139,8 @@ export interface LineDecision {
   };
   /** The question's durable record: its identity, its framing, who receives its answer, and what was sent and done (`question-record.ts`); absent from a line written before it was kept. */
   questionRecord?: QuestionRecord;
+  /** Durable Inbox question/option-version/receiver/actor/submission/receipt metadata; absent in older version-1 snapshots. */
+  inbox?: InboxDecisionMetadata;
 }
 
 /** A park on a ledger the tick read, kept so the next tick can tell how it left (`park-events.ts`). */
@@ -387,6 +423,8 @@ export interface LineSession {
   drifting: string | null;
   /** Set when the session has waited past `blocked_after`: the tick's reason, verbatim. */
   waiting: string | null;
+  /** Governed per-round observations, missing-evidence gaps, change areas, and activity intervals; absent in older version-1 snapshots. */
+  workEvidence?: WorkEvidence;
   host?: string;
   hostName?: string;
 }
@@ -602,6 +640,10 @@ export interface LineReady {
   evidence?: LineMergeEvidence;
   /** When it converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
+  /** Governed Merge ranking evidence (priority, confirmed dependency holds, deduplicated high-risk lines, recheck hints); absent in older version-1 snapshots. */
+  mergeEvidence?: MergeRankingEvidence;
+  /** Governed per-round observations, gaps, change areas, and activity intervals; absent in older version-1 snapshots. */
+  workEvidence?: WorkEvidence;
   host?: string;
   hostName?: string;
 }
@@ -652,9 +694,11 @@ export interface LineHost {
   lastReportAt: string | null;
   health: "green" | "stale";
   /** What this host's reports leave out of the snapshot, and why: `work` while its lines carry no work evidence. Absent when they leave nothing out. */
-  gaps?: EvidenceGap[];
+  gaps?: LineEvidenceGap[];
   /** What its last report said of its slots; absent for a host that does not report it, and for a viewer who may not see the whole fleet. */
   capacity?: HostCapacity;
+  /** Machine load resources (owner scope only); absent in older snapshots or for non-owner viewers. */
+  resources?: HostHealthResources;
 }
 
 /** The line as one tick found it. */
@@ -718,6 +762,10 @@ export interface LineSnapshot {
   hosts?: LineHost[];
   /** The hub's own health report (present when sourced from a hub). */
   hubHealth?: HubHealth;
+  /** Viewer-scoped aggregate counts derived strictly from records visible to the viewer; absent in older snapshots. */
+  summary?: LineSummaryCounts;
+  /** Server-aggregated Health summary (stale-excluded capacity, deduplicated merges, pooled cycle-time median); absent in older snapshots. */
+  health?: DashboardHealthSummary;
 }
 
 /** Who settled a need that left the line: a person, the tick (a rule of the line), the steward (a record the tick applied), or no one (its facts changed). */
