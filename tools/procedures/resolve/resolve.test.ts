@@ -19,6 +19,10 @@ import {
   JUDGE_PROMPT_SOURCE,
 } from "./test-fixtures.ts";
 
+const allowCatalogSource = {
+  authorizeSource: () => ({ allowed: true as const }),
+};
+
 describe("resolveStudyProcedures and resolveCatalogProcedure", () => {
   test("equivalent inline and pinned examples produce identical executable settings with distinct origins", async () => {
     const fixture = createCatalogFixture({
@@ -80,7 +84,11 @@ describe("resolveStudyProcedures and resolveCatalogProcedure", () => {
         repository: CONSUMER_REPO,
         studyFile: study.studyFile,
         catalogs: [{ repository: CATALOG_REPO, gitDir: fixture.repo.gitDir }],
-        policy: { grants: host.sources, runnerConfined: true },
+        policy: {
+          grants: host.sources,
+          runnerConfined: true,
+          sourceAuthorization: allowCatalogSource,
+        },
       });
       expect(resolved.ok).toBe(true);
       if (!resolved.ok) return;
@@ -502,7 +510,11 @@ describe("resolveStudyProcedures and resolveCatalogProcedure", () => {
       const resolved = await resolveStudyProcedures({
         repository: CONSUMER_REPO,
         studyFile: study.studyFile,
-        policy: { grants: host.sources, runnerConfined: true },
+        policy: {
+          grants: host.sources,
+          runnerConfined: true,
+          sourceAuthorization: allowCatalogSource,
+        },
       });
       expect(resolved.ok).toBe(true);
       if (!resolved.ok) return;
@@ -549,7 +561,10 @@ describe("resolveStudyProcedures and resolveCatalogProcedure", () => {
         gitDir: fixture.repo.gitDir,
         with: { paths: ["services/**"] },
         overrides: { budget: { timeout: "5m" } },
-        policy: { grants: host.sources },
+        policy: {
+          grants: host.sources,
+          sourceAuthorization: allowCatalogSource,
+        },
       });
       expect(unconfined.ok).toBe(true);
       if (!unconfined.ok) return;
@@ -573,6 +588,7 @@ describe("resolveStudyProcedures and resolveCatalogProcedure", () => {
           grants: host.sources,
           runnerConfined: true,
           ceilings: { inputTokens: 4_000 },
+          sourceAuthorization: allowCatalogSource,
         },
       });
       expect(tightened.ok).toBe(true);
@@ -611,7 +627,11 @@ describe("resolveStudyProcedures and resolveCatalogProcedure", () => {
         gitDir: fixture.repo.gitDir,
         with: { paths: ["services/**"] },
         overrides: { budget: { timeout: "5m" } },
-        policy: { grants: host.sources, runnerConfined: true },
+        policy: {
+          grants: host.sources,
+          runnerConfined: true,
+          sourceAuthorization: allowCatalogSource,
+        },
       });
       expect(wrongProfile.ok).toBe(true);
       if (!wrongProfile.ok) return;

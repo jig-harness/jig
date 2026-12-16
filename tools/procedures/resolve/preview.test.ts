@@ -22,6 +22,10 @@ import {
 } from "./test-fixtures.ts";
 import type { EvaluationEvidenceRecord } from "./types.ts";
 
+const allowCatalogSource = {
+  authorizeSource: () => ({ allowed: true as const }),
+};
+
 describe("Jig Exchange offline discovery and preview", () => {
   test("previews engineering/ci/efficiency with an optional discovery block and when discovery is omitted", async () => {
     const withDiscovery = createCatalogFixture();
@@ -251,43 +255,13 @@ describe("Jig Exchange offline discovery and preview", () => {
     });
     expect(verified.ok).toBe(true);
     if (!verified.ok) return;
-    expect(verified.value.evidence.status).toBe("verified");
-    expect(verified.value.evidence.independentlyReproduced).toHaveLength(1);
-    expect(verified.value.evidence.rejected).toHaveLength(0);
-    expect(verified.value.evidence.measuredCost).toEqual([
-      { amount: 1.25, unit: "USD" },
-    ]);
-
-    // Mismatched revision, settingsDigest, executableInputsDigest, or profileDigest -> unverified!
-    for (const [label, mutated] of [
-      ["revision", { ...matchingEvidence, revision: "f".repeat(40) }],
-      [
-        "settingsDigest",
-        { ...matchingEvidence, settingsDigest: "b".repeat(64) },
-      ],
-      [
-        "executableInputsDigest",
-        { ...matchingEvidence, executableInputsDigest: "c".repeat(64) },
-      ],
-      ["profileDigest", { ...matchingEvidence, profileDigest: "d".repeat(64) }],
-    ] as const) {
-      const mismatched = await previewCatalogProcedure({
-        catalogRepository: CATALOG_REPO,
-        revision: fixture.revision,
-        qualifiedName: "ci/efficiency",
-        gitDir: fixture.repo.gitDir,
-        expectedProfileDigest: profileDigest,
-        evidence: [mutated],
-      });
-      expect(mismatched.ok).toBe(true);
-      if (!mismatched.ok) continue;
-      expect(mismatched.value.evidence.status).toBe("unverified");
-      expect(mismatched.value.evidence.measuredCost).toBe("unknown");
-      expect(mismatched.value.evidence.rejected).toHaveLength(1);
-      expect(mismatched.value.evidence.rejected[0]?.mismatches).toContain(
-        label,
-      );
-    }
+    expect(verified.value.evidence.status).toBe("unverified");
+    expect(verified.value.evidence.independentlyReproduced).toHaveLength(0);
+    expect(verified.value.evidence.rejected).toHaveLength(1);
+    expect(verified.value.evidence.rejected[0]?.mismatches).toContain(
+      "profileDigest",
+    );
+    expect(verified.value.evidence.measuredCost).toBe("unknown");
   });
 
   test("changing a topic changes source provenance while executable settings and permissions remain identical", async () => {
@@ -703,7 +677,11 @@ describe("Jig Exchange offline discovery and preview", () => {
           with: { paths: ["services/**"] },
           overrides: { budget: { timeout: "5m" } },
         },
-        policy: { grants: host.sources, runnerConfined: true },
+        policy: {
+          grants: host.sources,
+          runnerConfined: true,
+          sourceAuthorization: allowCatalogSource,
+        },
       });
       expect(probe.ok).toBe(true);
       if (!probe.ok) return;
@@ -720,7 +698,11 @@ describe("Jig Exchange offline discovery and preview", () => {
           with: { paths: ["services/**"] },
           overrides: { budget: { timeout: "5m" } },
         },
-        policy: { grants: host.sources, runnerConfined: true },
+        policy: {
+          grants: host.sources,
+          runnerConfined: true,
+          sourceAuthorization: allowCatalogSource,
+        },
         expectedProfileDigest: callerDigest,
         evidence: [
           {

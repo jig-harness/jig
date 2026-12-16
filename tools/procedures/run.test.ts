@@ -376,6 +376,7 @@ describe("a run", () => {
       case: "T",
       scope: "services/example",
       parameters: { paths: ["**"] },
+      selection: { source: "changes", paths: [] },
       manifest: "/case/manifest.json",
       evidence: {
         changed_paths: "/case/evidence/changed_paths.json",

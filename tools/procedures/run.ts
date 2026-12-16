@@ -91,12 +91,16 @@ export interface ProcedureInstance {
   repository: string;
   /** Everything it asks the host for. */
   access: readonly Access[];
+  /** The host-granted agent profile, if this procedure asks for a judge. */
+  profile?: string | null;
   /** The check's program first, then every file it imports. */
   program: readonly [StagedFile, ...StagedFile[]];
   /** What the judge is told, beside the response format. */
   instructions: StagedFile;
   /** The check's typed settings, handed to it as data. */
   parameters: Readonly<Record<string, unknown>>;
+  /** The paths selected for this invocation, handed to the check separately from parameters. */
+  selection?: { source: "changes"; paths: readonly string[] };
   /** Limits of its own, which may only lower the host's. */
   limits: Partial<Limits>;
 }
@@ -263,6 +267,9 @@ const requestOf = ({ instance }: RunInput): AuthorityRequest => ({
   repository: instance.repository,
   instance: instance.id,
   access: instance.access,
+  ...(typeof instance.profile === "string"
+    ? { profile: instance.profile }
+    : {}),
   limits: instance.limits,
 });
 
@@ -282,6 +289,7 @@ function runDigest(
     program: instance.program.map(recorded),
     instructions: recorded(instance.instructions),
     parameters: instance.parameters,
+    selection: instance.selection ?? null,
     cases: cases.map(({ manifest, digest }) => ({
       case: manifest.case,
       digest,
@@ -447,14 +455,15 @@ function caseFiles({ manifest, digest, contents }: CaseSnapshot): StagedFile[] {
 /** What a check is asked, as it reads it on standard input: the case, its settings, and where its files are. */
 function checkRequest(
   { manifest }: CaseSnapshot,
-  parameters: ProcedureInstance["parameters"],
+  instance: Pick<ProcedureInstance, "parameters" | "selection">,
 ): string {
   const at = (path: string) => `${INPUTS}/${path}`;
   return canonicalJson({
     version: 1,
     case: manifest.case,
     scope: manifest.scope,
-    parameters,
+    parameters: instance.parameters,
+    selection: instance.selection ?? { source: "changes", paths: [] },
     manifest: at(MANIFEST_FILE),
     evidence: Object.fromEntries(
       manifest.evidence.map(({ id }) => [id, at(evidenceFile(id))]),
@@ -488,7 +497,7 @@ async function checked(
   const ran = await runner.run({
     program: instance.program,
     inputs: caseFiles(snapshot),
-    request: checkRequest(snapshot, instance.parameters),
+    request: checkRequest(snapshot, instance),
     timeoutMs: prepared.limits.checkMs,
     signal,
   });

@@ -27,7 +27,14 @@ export function checkSourceAuthorization(
   policy: HostPolicy | undefined,
   location: string,
 ): ResolveOutcome<true> {
-  if (policy?.sourceAuthorization === undefined) return ok(true);
+  if (policy === undefined) return ok(true);
+  if (policy.sourceAuthorization === undefined) {
+    return resolveFailed(
+      "unauthorized",
+      `${location}: no host source authorization was supplied for ${repository}@${revision}`,
+      { field: "uses", location },
+    );
+  }
   const decision = policy.sourceAuthorization.authorizeSource(
     repository,
     revision,
@@ -322,12 +329,17 @@ export function toProcedureInstance(
     id: resolved.id,
     repository: resolved.repository,
     access: [...resolved.capabilities.granted.access],
+    profile: resolved.capabilities.granted.agentProfile,
     program: [
       { ...resolved.executableAssets.program[0] },
       ...resolved.executableAssets.program.slice(1).map((f) => ({ ...f })),
     ],
     instructions: { ...resolved.executableAssets.instructions },
     parameters,
+    selection: {
+      source: resolved.requested.executableSettings.selection.source,
+      paths: [...resolved.requested.executableSettings.selection.paths],
+    },
     limits:
       resolved.capabilities.granted.limits === null
         ? { ...resolved.capabilities.requested.limits }

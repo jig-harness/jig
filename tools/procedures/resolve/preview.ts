@@ -716,13 +716,13 @@ async function previewStandaloneBundle(
       grantedOutputs: [],
       missing: baseSettings.access.map((acc) => `access:${acc}`),
       denialReason: "preview only; host grants have not been applied",
-      profileDigest: input.expectedProfileDigest ?? null,
+      profileDigest: null,
     },
     evidence: matchEvaluationEvidence({
       revision: bundle.revision,
       settingsDigest,
       inputsDigest: executableInputsDigest,
-      profileDigest: input.expectedProfileDigest ?? null,
+      profileDigest: null,
       candidates: evidence,
     }),
     directory: {
