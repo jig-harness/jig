@@ -9,9 +9,12 @@ import { describe, expect, it } from "bun:test";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { buildLine } from "../lib/line.ts";
 import { withIncidents } from "../lib/line-anomalies.ts";
+import { unreadNeeds } from "../lib/line-unread.ts";
 import { continues } from "../lib/need-identity.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import type { Action } from "../lib/types.ts";
+import type { RepoLineInput } from "../lib/line.ts";
+import type { DrivenPr } from "../lib/types.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { input, NOTHING_STORED, record, report } from "./line-fixtures.ts";
 
@@ -170,8 +173,16 @@ describe("the line's anomaly classification", () => {
           signature: "followup-rapid-exit",
           count: 2,
           members: [
-            { target: "PR #101", since: "2026-11-03T16:00:00.000Z" },
-            { target: "PR #102", since: "2026-11-03T16:05:00.000Z" },
+            {
+              target: "PR #101",
+              since: "2026-11-03T16:00:00.000Z",
+              details: expect.objectContaining({ pr: 101 }),
+            },
+            {
+              target: "PR #102",
+              since: "2026-11-03T16:05:00.000Z",
+              details: expect.objectContaining({ pr: 102 }),
+            },
           ],
           firstSeen: "2026-11-03T16:00:00.000Z",
           lastSeen: "2026-11-03T16:05:00.000Z",
@@ -317,5 +328,44 @@ describe("incident folding", () => {
       { ...member, category: "anomaly", signature: "followup-died" },
     ])[0] as LineNeed;
     expect(continues(member, incident)).toBe(true);
+  });
+
+  it("keeps an unread incident member's own drive identity", () => {
+    const previous = withIncidents([
+      need({
+        target: "PR #1",
+        pr: 1,
+        stage: "rearm",
+        cause: "needs-person",
+        category: "anomaly",
+        signature: "followup-died",
+      }),
+      need({
+        target: "PR #2",
+        pr: 2,
+        url: "https://example.test/pr/2",
+        title: "second drive",
+        stage: "rearm",
+        cause: "needs-person",
+        category: "anomaly",
+        signature: "followup-died",
+      }),
+    ]);
+    const retained = unreadNeeds(
+      { slug: "example-org/web", quiet: [] },
+      {
+        drives: [{ number: 2, readFailed: true } as DrivenPr],
+      } as RepoLineInput,
+      previous,
+      [],
+    );
+    expect(retained).toEqual([
+      expect.objectContaining({
+        target: "PR #2",
+        pr: 2,
+        url: "https://example.test/pr/2",
+        title: "second drive",
+      }),
+    ]);
   });
 });

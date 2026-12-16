@@ -196,13 +196,27 @@ export type NeedCause =
 export type NeedCategory = "anomaly" | "decision";
 
 /** Anomalies of one repository sharing a cause, a stage and a signature, folded into one card. */
+export interface LineIncidentMember {
+  /** The member's identity on the line. */
+  target: string;
+  /** When this member first appeared. */
+  since: string;
+  /**
+   * The member's own fields, retained when an incident card is expanded
+   * after a partial read. Older snapshots have no details and use the
+   * incident representative as their compatible fallback.
+   */
+  details?: Omit<LineNeed, "incident" | "covers">;
+}
+
+/** Anomalies of one repository sharing a cause, a stage and a signature, folded into one card. */
 export interface LineIncident {
   /** The root cause's kebab-case name, as the need's `signature`. */
   signature: string;
   /** How many needs it folds. */
   count: number;
-  /** Every target it folds, the earliest first, each with when it began, which a member keeps across ticks. */
-  members: Array<{ target: string; since: string }>;
+  /** Every target it folds, the earliest first, with its own retained line fields. */
+  members: LineIncidentMember[];
   /** When the earliest and the latest of them began. */
   firstSeen: string;
   lastSeen: string;

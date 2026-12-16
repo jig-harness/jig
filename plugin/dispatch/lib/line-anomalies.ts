@@ -200,7 +200,10 @@ function incidentOf(members: readonly LineNeed[]): LineNeed {
   const incident: LineIncident = {
     signature: first.signature as string,
     count: sorted.length,
-    members: sorted.map((n) => ({ target: n.target, since: n.since })),
+    members: sorted.map((n) => {
+      const { incident: _, covers: __, ...details } = n;
+      return { target: n.target, since: n.since, details };
+    }),
     firstSeen: first.since,
     lastSeen: last.since,
   };

@@ -138,11 +138,9 @@ export function unreadNeeds(
   const previousMembers: LineNeed[] = previous.flatMap<LineNeed>((need) => {
     if (need.incident === undefined) return [need];
     const { incident: _, covers: __, ...member } = need;
-    return need.incident.members.map(({ target, since }) => ({
-      ...member,
-      target,
-      since,
-    }));
+    return need.incident.members.map(({ target, since, details }) =>
+      details === undefined ? { ...member, target, since } : details,
+    );
   });
   const unreadStalls = new Set(
     report.quiet
