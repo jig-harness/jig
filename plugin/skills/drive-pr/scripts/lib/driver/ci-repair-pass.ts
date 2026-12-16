@@ -13,7 +13,11 @@ import {
   ciRepairSkillSetting,
 } from "./../ci-repair-overlay.ts";
 import { ciRepairPassModel } from "../pass-model.ts";
+import { repairRound } from "./pass-round.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
+import type { RepairDispatch } from "./settings.ts";
+import type { ProviderTransportReset } from "../../../../../shared/outbound/provider-transport.ts";
+import { restartAfterTransportReset } from "./transport-restart.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
@@ -116,6 +120,43 @@ async function stoodDownForReview(
   return true;
 }
 
+type DispatchedRepair = Extract<RepairDispatch, { dispatched: true }>;
+
+/**
+ * The confirmed transient provider transport reset that `repair` failed
+ * solely on, or `null` when it succeeded, stopped on a provider wall, or
+ * has a takeover, mailbox directive or merged pull request ahead of it.
+ */
+function transportResetRestart(
+  repair: DispatchedRepair,
+): ProviderTransportReset | null {
+  if (
+    repair.code === 0 ||
+    repair.code === 5 ||
+    repair.providerWall != null ||
+    repair.postPassMailboxExit !== null ||
+    driverRuntime.compromised !== ""
+  )
+    return null;
+  return repair.providerTransportReset ?? null;
+}
+
+/** Restart a CI-repair pass after a confirmed transient provider transport reset. */
+async function restartChargedTransportReset(
+  reset: ProviderTransportReset,
+  context: DriveRoundContext,
+): Promise<number | "continue"> {
+  const decision = await restartAfterTransportReset(
+    reset,
+    await repairRound(context.pr),
+    context,
+    "CI-repair pass",
+  );
+  return decision.kind === "continue"
+    ? "continue"
+    : stopFinalCi("CI repair pass", decision.detail, "tool");
+}
+
 /**
  * Run the repair pass for `failing` and charge it once it dispatched: a
  * charge is committed only after `runRepairPass` confirms the dispatch, so no
@@ -149,6 +190,14 @@ export async function runChargedRepair(
   // the same head instead of falling through to diagnosis.
   if (repair.postPassStop !== undefined) return repair.postPassStop;
   if (await stoodDownForReview(context, head, repair)) return "continue";
+  // A CI-repair pass that failed solely on a confirmed transient provider
+  // transport reset is retried within its own durable budget, without
+  // charging the CI-repair budget or parking the account. A takeover, a
+  // mailbox directive, a merged pull request or a provider wall ahead of it
+  // keeps the existing precedence and falls through below.
+  const transportReset = transportResetRestart(repair);
+  if (transportReset !== null)
+    return restartChargedTransportReset(transportReset, context);
   context.ciRepairs += 1;
   const charges = chargeRepair(head, failing, attempts);
   const charged = `head ${head}: ${charges.map((charge) => `${charge}/${context.ciRepairBudget}`).join(", ")}`;

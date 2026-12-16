@@ -88,7 +88,7 @@ import {
   withTelemetryCut,
 } from "./ci-actions.ts";
 import { type ArbiterRuling, isOptionalRulings } from "./rulings.ts";
-import { isOptionalRetryCount } from "./deadline-retries.ts";
+import * as retries from "./deadline-retries.ts";
 import {
   isOptionalResolvedParks,
   redactedReceipt,
@@ -156,7 +156,7 @@ import {
   TAKEOVER_PAYLOAD_SHAPE,
 } from "../../../../../shared/records/forge-claim-shapes.ts";
 
-export interface Ledger extends circuit.LedgerCircuit {
+export interface Ledger extends circuit.LedgerCircuit, retries.RetryCounts {
   ledgerVersion: number;
   /** Monotonic: every write is one past the highest the writer has seen. */
   generation: number;
@@ -165,8 +165,6 @@ export interface Ledger extends circuit.LedgerCircuit {
   /** The passes on `attemptsHead`: the per-head budget a resume keeps. */
   attempts: number;
   attemptsHead: string;
-  /** The deadline restarts already spent, shared with a takeover. */
-  deadlineRetries: number;
   /** The rounds a re-arm added to the round budget, shared with a takeover; absent for none. */
   roundsGranted?: number;
   phase: string;
@@ -234,7 +232,7 @@ export function ledgerFromState(
     round: s.rounds,
     attempts: s.attempts,
     attemptsHead: s.attemptsHead,
-    deadlineRetries: s.deadlineRetries ?? 0,
+    ...retries.ledgerRetryCounts(s),
     ...(s.roundsGranted ? { roundsGranted: s.roundsGranted } : {}),
     ...circuit.circuitLedgerFields(s),
     phase: s.phase,
@@ -528,7 +526,8 @@ function ledgerFault(v: Record<string, unknown>): string {
     churnAckRound: () => isOptionalChurnAckRound(v.churnAckRound, v.round),
     roundEvidence: () =>
       isOptionalLedgerRoundEvidence(v.roundEvidence, v.round),
-    roundsGranted: () => isOptionalRetryCount(v.roundsGranted),
+    roundsGranted: () => retries.isOptionalRetryCount(v.roundsGranted),
+    transportRetries: () => retries.isOptionalRetryCount(v.transportRetries),
     driver: () => isLedgerDriver(v.driver),
   };
   return Object.entries(ledgerPayloadFields(v.ledgerVersion))
@@ -1052,7 +1051,7 @@ export function seedFromLedger(
     rounds: l.round,
     attempts: l.attempts,
     attemptsHead: l.attemptsHead,
-    deadlineRetries: l.deadlineRetries,
+    ...retries.seedRetryCounts(l),
     phase: l.phase === CONVERGED_CI_PHASE ? local.phase : l.phase,
     lastCountedHead: l.lastCountedHead,
     verifiedSha: l.verifiedSha,
