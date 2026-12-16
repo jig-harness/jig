@@ -170,6 +170,10 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
     ...times(3, FACT_KEY),
     "world_targets USING INDEX world_targets_scope (partition=? AND kind=?)",
   ]),
+  readLinearTargetsByKeys: sample({ keys: ["ENG-1"] }, [
+    ...times(2, FACT_KEY),
+    "world_targets USING INDEX world_targets_scope (partition=? AND kind=?)",
+  ]),
 };
 
 /** The plans of a trim of the windowed counts and of closed work. */

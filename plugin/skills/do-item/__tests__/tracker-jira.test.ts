@@ -534,9 +534,9 @@ describe("Jira adapter: filing and patching", () => {
     });
     expect(
       await under(issue({ key: "ENG-2", type: "Task" }), {
-        issue_tracker: { jira: { subtask_type: "Subtask" } },
+        issue_tracker: { jira: { subtask_type: "Sub-task" } },
       }),
-    ).toEqual({ name: "Subtask" });
+    ).toEqual({ name: "Sub-task" });
     await expect(
       under(issue({ key: "ENG-2", type: "Sub-task", subtask: true })),
     ).rejects.toThrow("sub-task");

@@ -343,7 +343,8 @@ still required", and otherwise refuses with the predicate's reason (exit `4`,
 or `1` when the forge's facts did not read). And it waits (exit `4`) until
 each reviewer `review.draft_skipping_reviewers` names has a check run on the
 head that started after the pull request was last marked Ready, so it never
-vouches for a head such a reviewer has not looked at since.
+vouches for a head such a reviewer has not looked at since. A drive waits for
+the same condition before it reports convergence.
 
 ## Deadlines
 

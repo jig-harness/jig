@@ -28,7 +28,11 @@ import type { DashboardHub } from "./dashboard-config.ts";
 import type { RowsAnswer, StateAnswer } from "./dashboard-contract.ts";
 import { healthQuery, hubHealthFigures } from "./dashboard-source.ts";
 import { type LogFilter, parseFilter } from "./dashboard-log.ts";
-import type { DashboardSource, ReceiptRecord } from "./dashboard-source.ts";
+import type {
+  ChangesAnswer,
+  DashboardSource,
+  ReceiptRecord,
+} from "./dashboard-source.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { type LogRow, OUTCOME_CLASSES } from "./log.ts";
 import { NOTICES_READ } from "./notices-read.ts";
@@ -84,6 +88,13 @@ interface FeedReceiptValue {
   exitStatus: number;
   release?: string;
   repos: unknown[];
+}
+
+interface FeedChangesValue {
+  reset: boolean;
+  cursor: string;
+  records: unknown[];
+  projections: HostRepoProjection[];
 }
 
 function readSecret(file: string | undefined): Outcome<string | null, string> {
@@ -151,6 +162,7 @@ async function callHubFeed<T>(
   op: string,
   params: Record<string, unknown>,
   viewer: string | null,
+  options?: { readonly timeoutMs?: number; readonly signal?: AbortSignal },
 ): Promise<Outcome<T, string>> {
   if (viewer === null)
     return failed(
@@ -174,11 +186,17 @@ async function callHubFeed<T>(
   };
   if (secret.value !== null) headers[FRONT_SECRET_HEADER] = secret.value;
 
+  const deadline = AbortSignal.timeout(options?.timeoutMs ?? FEED_TIMEOUT_MS);
+  const signal =
+    options?.signal === undefined
+      ? deadline
+      : AbortSignal.any([options.signal, deadline]);
+
   const init: RequestInit & { unix?: string } = {
     method: "POST",
     headers,
     body: JSON.stringify({ op, params }),
-    signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+    signal,
     ...(config.socket !== undefined ? { unix: config.socket } : {}),
   };
 
@@ -348,6 +366,31 @@ export function hubDashboardSource(
         plugin: pluginVersion ?? line?.plugin ?? null,
         schema: HUB_SCHEMA,
         line,
+        ...(snap.value.cursor ? { cursor: snap.value.cursor } : {}),
+      });
+    },
+
+    async waitForChange(since, waitMs, viewer, signal) {
+      const clamped = Math.max(0, Math.min(Math.floor(waitMs), 25_000));
+      const res = await callHubFeed<FeedChangesValue>(
+        config,
+        "changes",
+        { since, waitMs: clamped },
+        viewer,
+        {
+          timeoutMs: clamped + FEED_TIMEOUT_MS,
+          ...(signal === undefined ? {} : { signal }),
+        },
+      );
+      if (!res.ok) return res;
+      const changed =
+        res.value.reset ||
+        res.value.records.length > 0 ||
+        res.value.projections.length > 0;
+      return ok<ChangesAnswer>({
+        changed,
+        reset: res.value.reset,
+        cursor: res.value.cursor,
       });
     },
 

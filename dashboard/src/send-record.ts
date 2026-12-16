@@ -66,6 +66,24 @@ export function useSendState(key: string): SendState | null {
   );
 }
 
+/** Whether `decisionKey` has an unchecked uncertain send recorded for `login` (or any writer when `login` is null/empty). */
+export function isDecisionUncertain(
+  state: SendState | null,
+  login: string | null,
+  decisionKey: string,
+): boolean {
+  if (state === null || state === "sending") return false;
+  if (login !== null && login !== "") {
+    const entries = state.texts.get(uncertainKeyOf(login, decisionKey));
+    return entries !== undefined && entries.length > 0;
+  }
+  const suffix = `\n${decisionKey}`;
+  for (const [k, entries] of state.texts) {
+    if (k.endsWith(suffix) && entries.length > 0) return true;
+  }
+  return false;
+}
+
 /** Whether `answers` hold one this writer may already have posted to its decision, unchecked. */
 export function heldBack(
   state: SendState | null,

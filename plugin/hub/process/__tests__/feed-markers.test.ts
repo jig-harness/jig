@@ -227,6 +227,23 @@ const decision = (
 /** What is stamped by the hub, and so never in a report. */
 type Reported<T> = Omit<Full<T>, "host" | "hostName">;
 
+const worldState = {
+  observedAt: AT,
+  confirmedAt: AT,
+  state: "open",
+  stateType: "started",
+  head: "h7",
+  draft: false,
+  mergeable: true,
+  mergeStateStatus: "clean",
+  labels: ["jig:ready"],
+  held: false,
+  failingChecks: ["ci / test"],
+  pendingChecks: ["ci / lint"],
+  reviews: [{ author: "mia", state: "approved", commit: "h7" }],
+  assignees: ["mia"],
+};
+
 const need: Reported<LineNeed> = {
   cause: "needs-person",
   category: "anomaly",
@@ -272,6 +289,7 @@ const need: Reported<LineNeed> = {
           heldSince: AT,
           host: "host",
           hostName: "host name",
+          world: worldState,
         },
       },
     ],
@@ -302,6 +320,7 @@ const need: Reported<LineNeed> = {
   stuckRecord: "r-1",
   covers: ["#3"],
   heldSince: AT,
+  world: worldState,
 };
 
 const session: Reported<LineSession> = {
@@ -332,6 +351,7 @@ const session: Reported<LineSession> = {
   drifting: "late",
   waiting: "long",
   workEvidence,
+  world: worldState,
 };
 
 const queued: Reported<LineQueued> = {
@@ -359,6 +379,7 @@ const queued: Reported<LineQueued> = {
     text: "waits on #8",
   },
   footprint: "unknown",
+  world: worldState,
 } as unknown as Reported<LineQueued>;
 
 const priority = { value: "high", readAt: AT } as const;
@@ -402,6 +423,7 @@ const ready: Reported<LineReady> = {
   mergeEvidence,
   workEvidence,
   since: AT,
+  world: worldState,
 };
 
 const work: Reported<LineWork> = {
@@ -430,6 +452,7 @@ const work: Reported<LineWork> = {
   intervals: [{ kind: "active", from: AT, to: AT }],
   intervalsOmitted: false,
   gaps,
+  world: worldState,
 };
 
 const settled: Reported<LineSettled> = {
@@ -516,6 +539,7 @@ const repo: Omit<Reported<LineRepo>, "icon"> = {
   unobserved: true,
   triedAt: AT,
   trackerKept: { readAt: AT, runId: "run-0", reason: "no key" },
+  worldObservedAt: AT,
 } as unknown as Omit<Reported<LineRepo>, "icon">;
 
 const LINE = {
@@ -768,8 +792,17 @@ const PEOPLE = [
 ];
 const under = (path: string, fields: readonly string[]) =>
   fields.map((field) => path + field);
+const WORLD_POSTED = [
+  ".world.state",
+  ".world.labels[]",
+  ".world.failingChecks[]",
+  ".world.pendingChecks[]",
+  ".world.reviews[].author",
+  ".world.assignees[]",
+];
 const NEED = (path: string) => [
   `${path}.title`,
+  ...under(path, WORLD_POSTED),
   ...under(`${path}.decisions[0]`, [...DECISION, ...PEOPLE]),
   ...under(`${path}.decisions[1]`, PEOPLE),
 ];
@@ -779,9 +812,11 @@ const POSTED: Readonly<Record<string, readonly string[]>> = {
   line: [
     ...NEED(".needs[]"),
     ".sessions[].title",
+    ...under(".sessions[]", WORLD_POSTED),
     ".queue[].title",
     ".queue[].assignedBy",
     ".queue[].pickupHold.by",
+    ...under(".queue[]", WORLD_POSTED),
     ...under(".ready[]", [
       ".title",
       ".says",
@@ -790,7 +825,9 @@ const POSTED: Readonly<Record<string, readonly string[]>> = {
       ".failing[]",
       ".evidence.releases[].title",
       ".evidence.base.branch",
+      ...WORLD_POSTED,
     ]),
+    ...under(".work[]", WORLD_POSTED),
     ".parks[].key",
     ...under(".parks[].answers[]", ANSWER),
     ".settled[].title",

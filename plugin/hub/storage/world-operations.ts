@@ -57,6 +57,7 @@ import {
   clearUnseenRowsImpl,
   markRowDependentsImpl,
   readEmbeddedIssuesImpl,
+  readLinearTargetsByKeysImpl,
   readQueueRowsImpl,
 } from "./world-rows.ts";
 import {
@@ -641,6 +642,7 @@ export const WORLD_IMPLEMENTATIONS = [
   clearUnseenRowsImpl,
   markRowDependentsImpl,
   readEmbeddedIssuesImpl,
+  readLinearTargetsByKeysImpl,
   readQueueRowsImpl,
 ] as unknown as Implementation<unknown, unknown>[];
 

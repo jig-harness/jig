@@ -269,14 +269,17 @@ export async function captureIdentity(
 }
 
 let own: ProcessIdentity | undefined;
+let ownRetried = false;
 
 /**
- * This process's identity for a lock or a token: read once per process, with
- * an empty start time when the process table cannot be read, which leaves
- * the record usable and its reused pid untold.
+ * This process's identity for a lock or a token: read once per process,
+ * trying a failed read once more on the next call, with an empty start time
+ * when the process table cannot be read, which leaves the record usable and
+ * its reused pid untold.
  */
 export function ownIdentity(): ProcessIdentity {
-  if (own === undefined) {
+  if (own === undefined || (own.start === "" && !ownRetried)) {
+    if (own !== undefined) ownRetried = true;
     const row = processRow(process.pid);
     own = {
       ...thisHost(),

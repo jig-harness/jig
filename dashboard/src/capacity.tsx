@@ -12,20 +12,58 @@ import type { Clock } from "./view.ts";
 /** The comparison matrix's column labels, drawn once above the accounts; a phone reads them in each card's headings instead. */
 const COLUMNS = ["Account", "Slots", "Quota", "Spend", "Routing"] as const;
 
+function RestrictedCapacityView() {
+  return (
+    <div className="pCapacity" data-fleet-visibility="restricted">
+      <section
+        className="panel healthOwnerCard"
+        aria-labelledby="h-capacity-restricted"
+      >
+        <h2 id="h-capacity-restricted">Owner-scoped fleet capacity</h2>
+        <p className="sm mut">
+          Account quotas, worker utilization, and machine capacity telemetry are
+          restricted to the host owner. Your viewer grant shows outcomes and
+          status for your granted repositories only.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function isFleetRestricted(
+  fleetResourcesVisible: boolean,
+  capacity: CapacityRead,
+): boolean {
+  return (
+    !fleetResourcesVisible ||
+    (capacity.failure?.kind === "failed" &&
+      capacity.failure.code === "viewer-refused")
+  );
+}
+
 export function CapacityView({
   line,
   clock,
   capacity,
+  fleetResourcesVisible = line?.health?.fleetResourcesVisible !== false,
+  nestedUnderHealth = false,
 }: {
   line: LineSnapshot | null;
   clock: Clock;
   /** The capacity read the page already keeps current for this tab. */
   capacity: CapacityRead;
+  /** False when the viewer lacks owner/fleet visibility. */
+  fleetResourcesVisible?: boolean;
+  /** True when rendered beneath `RelayHealthPanel`'s primary `<h1>`. */
+  nestedUnderHealth?: boolean;
 }) {
+  if (isFleetRestricted(fleetResourcesVisible, capacity))
+    return <RestrictedCapacityView />;
+  const Heading = nestedUnderHealth ? "h2" : "h1";
   return (
-    <div className="pCapacity">
+    <div className="pCapacity" data-fleet-visibility="owner">
       <header className="capacityIntro">
-        <h1>Model configuration, quotas &amp; workers</h1>
+        <Heading>Model configuration, quotas &amp; workers</Heading>
         <a href="#capacity-usage">Jump to recent consumption</a>
       </header>
       {line === null || line.accounts.length === 0 ? null : (

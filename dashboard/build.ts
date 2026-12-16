@@ -24,6 +24,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { cli } from "../lib/cli.ts";
 import { Refused } from "./src/refused.tsx";
+import relayInboxHealthStyles from "./src/relay-inbox-health.css" with {
+  type: "text",
+};
 import relayShellStyles from "./src/relay-shell.css" with { type: "text" };
 import relayWorkMergeStyles from "./src/relay-work-merge.css" with {
   type: "text",
@@ -177,7 +180,7 @@ async function buildStyles(): Promise<string> {
   const built = await Bun.build({
     entrypoints: ["/virtual/dashboard.css"],
     files: {
-      "/virtual/dashboard.css": `${styles}\n${relayShellStyles}\n${relayWorkMergeStyles}`,
+      "/virtual/dashboard.css": `${styles}\n${relayShellStyles}\n${relayWorkMergeStyles}\n${relayInboxHealthStyles}`,
     },
     target: "browser",
     minify: true,

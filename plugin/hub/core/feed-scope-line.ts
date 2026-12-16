@@ -18,6 +18,8 @@ import type {
   LineSession,
   LineSettled,
   LineWork,
+  LineWorldReview,
+  LineWorldState,
   NeedCause,
   OverlapReason,
   QuestionRecord,
@@ -77,6 +79,25 @@ const LINKS = record<LineLinks>({
 
 const AREAS = listOf(record<LineArea>({ key: plain, highRisk: flag }));
 const PRIORITY = record({ value: plain, readAt: time });
+/** Live hub world state overlaid onto a granted repository's row: public forge/tracker facts only. */
+const WORLD_STATE = record<LineWorldState>({
+  observedAt: time,
+  confirmedAt: time,
+  state: posted,
+  stateType: plain,
+  head: plain,
+  draft: flag,
+  mergeable: flag,
+  mergeStateStatus: plain,
+  labels: listOf(posted),
+  held: flag,
+  failingChecks: listOf(posted),
+  pendingChecks: listOf(posted),
+  reviews: listOf(
+    record<LineWorldReview>({ author: posted, state: plain, commit: plain }),
+  ),
+  assignees: listOf(posted),
+});
 /** What is missing. Why can repeat what a failed read of the host's said. */
 const GAPS = listOf(record({ field: plain, reason: always(WITHHELD) }));
 /** A round's reasons are the drive's fixed words for what its ledger says. */
@@ -245,6 +266,7 @@ const NEED: Shapes<Omit<LineNeed, "decisions" | "question">> = {
   notified: always(null),
   workspaces: always([]),
   covers: listOf(item),
+  world: WORLD_STATE,
 };
 
 /** A need's own question can be the steward's or the dispatcher's, so it goes out only in the words of a decision that was posted. */
@@ -296,6 +318,7 @@ const SESSION: Shapes<LineSession> = {
   nudge: always(null),
   drifting: hidden,
   waiting: hidden,
+  world: WORLD_STATE,
 };
 
 const OVERLAP: Shape = (value, grant) => {
@@ -332,6 +355,7 @@ const QUEUED: Shapes<LineQueued> = {
   pickupHold: record({ by: posted, at: time }),
   launch: record({ outcome: plain, detail: always(WITHHELD) }),
   overlap: OVERLAP,
+  world: WORLD_STATE,
 };
 
 const EVIDENCE_OF_MERGE = record<LineMergeEvidence>({
@@ -377,6 +401,7 @@ const READY: Shapes<LineReady> = {
   unblocks: listOf(count),
   evidence: EVIDENCE_OF_MERGE,
   since: time,
+  world: WORLD_STATE,
 };
 
 const WORK: Shapes<LineWork> = {
@@ -405,6 +430,7 @@ const WORK: Shapes<LineWork> = {
   intervals: listOf(record({ kind: plain, from: time, to: time })),
   intervalsOmitted: flag,
   gaps: GAPS,
+  world: WORLD_STATE,
 };
 
 const CARRIED: Shapes<LineCarried> = {
@@ -552,6 +578,7 @@ const REPO: Shapes<Omit<LineRepo, "path">> = {
     runId: plain,
     reason: always(WITHHELD),
   }),
+  worldObservedAt: time,
 };
 
 /** The line of one granted repository, its rows about anything else left out. */

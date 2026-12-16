@@ -272,6 +272,7 @@ changes are marked **Breaking** and say what a consumer changes.
   for sharing one account's concurrency limit across hosts. These settings
   are still under design.
 - An experimental, advisory, read-only local study in [tools/pre-pr-simplification/](tools/pre-pr-simplification/README.md) ([design](design/pre-pr-simplification-study.md)) comparing ordinary semantic review against a pre-pull-request simplification challenge built on Jig's review-lens contract and an isolated fresh-reader comprehension check, linked from [M7](modules/M7-pr-lifecycle-review/README.md#help-the-next-person-take-responsibility-for-the-change). No review gate, maturity rule, audit criterion or merge policy changes.
+- Added the experimental, read-only [review finding cost study](tools/review-finding-cost/README.md) with a reproducible local example, separating reviewer spend, responding agent spend, observed human effort, and elapsed wait, reporting totals and cost per independently confirmed finding by severity, and replaying an advisory evidence requirement for actionable patches, linked from [M11](modules/M11-process-observability/README.md#measure-the-work-behind-a-review-finding) and [M8](modules/M8-learning-loop/README.md#count-the-work-a-review-creates).
 
 ### Changed
 
@@ -492,6 +493,63 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.441.0] - 2026-12-16
+
+A drive that marks a draft Ready now waits for the reviewers that skip drafts before it reports convergence.
+
+### Changed
+
+- `/jig:drive-pr` on a Ready pull request, including one it just marked Ready, waits until each reviewer named in `review.draft_skipping_reviewers` has run on the head since the last Ready mark, works what they post like any other round's findings, and only then exits `0` as converged. `DRIVE_PR_READY_REVIEW_WAIT` bounds the wait per head (default 1800 seconds; `0` stops on the first reviewer that has not reported). When it is spent the drive exits `4` (`READY_REVIEWERS_PENDING`), and a later re-arm waits again. A named reviewer that answers with a paused or skipped run ends the drive at once, also with exit `4` (`READY_REVIEWER_DECLINED`), so name only a reviewer that runs on every Ready head.
+
+### Fixed
+
+- A drive that marked a draft Ready no longer reports convergence before the reviewers named in `review.draft_skipping_reviewers` have looked at the head, and no longer asks you to run it again for their findings.
+- A named reviewer's review-body summary-only findings are read beside the configured reviewer's (for a reviewer whose built-in profile names a review-body format, today `coderabbitai`), and findings posted between the converged gate and the readiness check are read by gating once more (at most once per head).
+- A drive whose base-branch policy cannot be read no longer takes the reviewer list from the pull request's own checkout or an overlay: it uses the trusted list it last read for that pull request (kept across a failed policy refresh), else its user or environment configuration, and fails closed (exit `1`) when no trusted list names the reviewers.
+- A standalone status gate, summary enumeration and merge-ready announcement resolve the pull request's base-branch policy commit themselves, so `review.draft_skipping_reviewers` is read from the base branch in each rather than failing closed on a missing driver variable; the drive's summary enumeration also reads a named draft-skipping reviewer's review-body findings before its fast path reports none.
+
+## [0.440.1] - 2026-12-16
+
+### Fixed
+
+- On Jira, `validate-labels.ts --check-tracker` checked a child drafted before its parent was filed as if the parent would be a standard issue, even where the parent would be filed as a higher-level issue type such as an Epic (`issue_tracker.jira.issue_type`). The check then read a different create screen from the one the filing used. A draft now names the parent's type, `"parentPending": {"type": "<the parent's type>"}` (with the parent's own `"parent"` when it has one), and is checked under the issue type that parent will get; `"parentPending": true` is still accepted where it is enough, and otherwise the check asks for its type and own parent. A child whose issue type would not be below its parent's, such as an Epic under an Epic, is refused before anything is written, whether the parent is filed or not; a configured `issue_tracker.jira.subtask_type` must name a sub-task type, and a parent type whose hierarchy level the create metadata does not give is reported as unresolved.
+- The dashboard reader now retries a failed read of its own process start time once on its next read. A transient process-table failure at startup no longer leaves an access record that `jig dispatch dashboard --access` refuses as unverified.
+
+## [0.440.0] - 2026-12-16
+
+### Added
+
+- The hub source feed (`/feed`) overlays newer webhook-updated and reconciled world facts (`world_targets` and `world_facts`) onto host projections before serving snapshots or incremental changes, so hub-backed dispatch dashboards immediately clear merged or closed pull requests from the Merge tab and reflect live head pushes, check runs, reviews, labels, draft or mergeability transitions, and Linear issue updates without waiting for a dispatcher tick, strictly obeying `feed.grants` with no live forge or tracker calls.
+- `/feed` `changes` and the hub-backed dashboard's `GET /changes` support change-driven long-polling (`waitMs`) that wakes on hub `change_log` and host report advances so open dashboard tabs refresh promptly after webhooks apply. **Consumer action:** none.
+
+## [0.439.0] - 2026-12-16
+
+### Added
+
+- The dispatch dashboard's Inbox view binds decision cards and confirmation
+  guards to durable question IDs, option versions, target receivers,
+  authenticated actors, and recorded evidence, linking directly to related
+  Work items and forge or tracker targets while displaying browser send
+  submission and station receipt outcomes as distinct events.
+  **Consumer action:** none.
+- The dispatch dashboard's Health view shows deduplicated merges, pooled
+  cycle-time medians, stalled work counts, and session occupancy hours over
+  selectable 7-day and 14-day windows alongside host capacity and hub health,
+  excluding stale hosts from combined slot totals with explicit partial
+  coverage indicators and respecting owner-scoped visibility for machine and
+  fleet resources. **Consumer action:** none.
+
+### Fixed
+
+- Jig can now file an unsized review finding when the Jira create screen lacks
+  the size field. It still defaults to `small` where available and reports a
+  missing field when the finding specifies a size.
+- A served GitHub or Jira item whose assignment history holds no matching user assignment is no longer read again on every dispatch tick. The answer is kept with the item's update time and reported with the same reason until the item changes; a failed, rate-limited or malformed history read is still read again on the next tick. **Consumer action:** none.
+- Raised interactive control border contrast across Light and Dark themes in
+  the dispatch dashboard to meet WCAG 2.1 AA contrast thresholds and keep
+  focus rings clearly visible across Work, Merge, Inbox, and Health.
+  **Consumer action:** none.
 
 ## [0.438.0] - 2026-12-16
 
@@ -15810,7 +15868,11 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.438.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.441.0...HEAD
+[0.441.0]: https://github.com/jig-harness/jig/compare/v0.440.1...v0.441.0
+[0.440.1]: https://github.com/jig-harness/jig/compare/v0.440.0...v0.440.1
+[0.440.0]: https://github.com/jig-harness/jig/compare/v0.439.0...v0.440.0
+[0.439.0]: https://github.com/jig-harness/jig/compare/v0.438.0...v0.439.0
 [0.438.0]: https://github.com/jig-harness/jig/compare/v0.437.3...v0.438.0
 [0.437.3]: https://github.com/jig-harness/jig/compare/v0.437.2...v0.437.3
 [0.437.2]: https://github.com/jig-harness/jig/compare/v0.437.1...v0.437.2
