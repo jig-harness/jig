@@ -128,8 +128,8 @@ bun "<skill-dir>/scripts/epic-sweep.ts" --accept --input scope.json --proposal p
 The command checks the original proposal and the person's reply, rereads the
 epics and their children, and checks that the plan and roadmap headings have
 left the integration branch and that the remainder is represented by linked
-backlog issues. A rejecting verdict, or an invalid newest verdict that may
-hide one, blocks closure. For accepted epics that
+backlog issues. A rejecting verdict, an invalid newest verdict that may
+hide one, or an `ACCEPT-WITH-FOLLOWUPS` blocks closure. For accepted epics that
 meet these conditions, the command links and comments on the tails,
 transfers them, then records the waiver with the reply link before closing
 the epic. If the epic itself owes operator steps, the command records those

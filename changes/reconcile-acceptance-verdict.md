@@ -26,6 +26,8 @@ An epic whose sub-issues are all finished now closes only on a clean acceptance 
   `epic-sweep.ts --close-accepted`, not `tracker.ts transition <EPIC> done`,
   and read its comments into the reconciler's input as `/jig:do-item` Step 5a
   describes. **Detect:** `text:reconcile_parent_status`.
+- The sweep's `--accept` no longer closes an epic whose newest verdict is
+  `ACCEPT-WITH-FOLLOWUPS`; settle it with `--settle-followups` first.
 - `list_comments.ts` takes `--verified` and prints the tracker port's
   write-verified comment facts (author trust, edit time, link), the form the
   reconciler reads an epic's verdict and waiver from. The default output is
