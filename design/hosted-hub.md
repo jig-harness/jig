@@ -40,20 +40,11 @@ loopback as for a remote host.
 
 ## How it works
 
-```mermaid
-flowchart TD
-  F["Forge, trackers and build systems"] -->|Signed events or read-only polling| H
-  H["Hub · source facts, work history and scheduled tasks"]
-  H -->|Snapshot and changed rows| V["Browser or phone"]
-  V -->|Scoped reads and requests| H
-  M["Private agent tools"] -->|Same operations| H
-  H -->|Signed notifications| I["Approved integrations"]
-  D["Dispatcher on each host"] -->|Subscribe, claim and report| H
-  H -->|Changes and grants in replies| D
-  D -->|Work order| W["Isolated worker"]
-  W -->|Result or proposed change| D
-  D -->|Verify and publish| F
-```
+![The hub uses source updates to refresh the dashboard and offer tasks to dispatchers. Isolated workers propose changes. Only the trusted host publisher can apply them.](jig-hub.svg)
+
+The hub can also accept [requests from private tools](hub-interfaces.md#private-tools-and-work-requests)
+and send [signed notifications to approved integrations](hub-interfaces.md#triggering-a-workflow-elsewhere)
+while every dispatcher is offline.
 
 The [portable core](control-plane.md#the-portable-core-and-its-adapters)
 owns the rules behind every interface. Validate inputs at runtime and
