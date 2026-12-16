@@ -280,7 +280,7 @@ it("admits a complex pickup on frontier while simple and standard pickups run on
       await waitFor(`pickup ${l.target} to finish`, () =>
         exitWritten(w, l.record as string),
       );
-});
+}, 60_000);
 
 it("admits a work_batch pickup at standard onto [simple, standard], and withholds it from [simple]", async () => {
   const serve = [

@@ -8,6 +8,9 @@
  * (`provider-account.ts`, `machine-accounts.ts`). Nothing a repository
  * holds can widen it, and a repository's own `dispatch.allowed_providers`
  * narrows which of these accounts its passes may use (`provider-allow.ts`).
+ * An account may keep some slots free for `jig worker`
+ * (`accounts[].reserve_for_workers`), which dispatch admission leaves below
+ * its cap while it counts the leases workers already hold (`accounts.ts`).
  *
  * ```yaml
  * serve_defaults:          # a tracker namespace's repository for items no repository label places
@@ -23,6 +26,7 @@
  *     config_dir: /home/me/.claude-work
  *     identity: me@example.com
  *     max_per_account: 2
+ *     # reserve_for_workers: 2      # slots kept free for `jig worker`; none when left out
  *     # stages: [pickup, followup] # the launching stages it serves; every one when left out
  *     # stage_caps: {rearm: 1}     # the most slots one launching stage may hold; none when left out
  *     # tiers: [simple, standard]  # the pickup complexity tiers it serves; every one when left out
@@ -196,6 +200,8 @@ export interface MachineAccount {
   identity: string;
   /** Sessions the dispatcher may hold on it at once. */
   maxPerAccount: number;
+  /** Slots kept free for `jig worker` on the account (`accounts[].reserve_for_workers`): dispatch admits new launches only below `maxPerAccount - reserveForWorkers`. Absent when 0. */
+  reserveForWorkers?: number;
   /** The local file that supplied the cap, when it overrode the base. */
   maxPerAccountSource?: string;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */

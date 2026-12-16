@@ -14,6 +14,7 @@ import {
 } from "./needs-view.ts";
 import { type CardCommit, cardCommit, rowAnswer } from "./picking.ts";
 import { queueGroups, type QueueItemView } from "./queue-view.ts";
+import { relayWorkItems } from "./relay-model.ts";
 import type { ViewId } from "./search.ts";
 import { type Clock, type SlotView, slotView } from "./view.ts";
 
@@ -164,6 +165,7 @@ export function tabCounts(
   line: LineSnapshot | null,
   clock: Clock,
   logTotal: number | null,
+  workTotal = relayWorkItems(line).length,
 ): Partial<Record<ViewId, number>> {
   const queue =
     line === null
@@ -171,7 +173,7 @@ export function tabCounts(
       : queueGroups(line, clock).reduce((n, g) => n + g.items.length, 0);
   const running = line?.sessions.length ?? 0;
   return {
-    work: running + queue,
+    work: workTotal,
     merge: mergeCount(line),
     needs: needCount(line, clock.nowMs),
     running,

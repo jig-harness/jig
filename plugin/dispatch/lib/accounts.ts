@@ -6,14 +6,24 @@
  * (pending, alive, unknown), a takeover and the record it replaces counted
  * as one while both hold, and the live drivers on the host that no such
  * record accounts for (`host-drivers.ts`): one a pickup armed, or one
- * started by hand, which bills the account all the same. A new launch needs a free slot, a positive readable
+ * started by hand, which bills the account all the same. The active worker
+ * leases under the host's `workers/leases/` are counted too, read without
+ * being reaped (`shared/worker-leases.ts`), and an account may keep slots
+ * free for them (`accounts[].reserve_for_workers`): dispatch admits a new
+ * launch only while fewer slots than `max_per_account - reserve_for_workers`
+ * are held, and never while dispatch's own count and the worker leases
+ * together reach `max_per_account`. Leases that cannot be read close the
+ * account to new launches rather than admit past its capacity. A new launch
+ * needs a free slot, a positive readable
  * weight and no wall. Equal-weight eligible accounts take turns after the
  * most recent launch in that repository and stage. Unequal weights divide
  * launches using weighted-turn.ts. Launch records carry both forms of progress
  * between ticks; pruning saves each equal-weight cursor before removing its
  * record. A takeover uses the replaced record's account and slot,
- * while its weight remains positive and readable and no wall holds. With no
- * account available the action waits, naming every account's slots and weights.
+ * while its weight remains positive and readable and no wall holds; one that
+ * needs a fresh slot waits on the dispatch ceiling and the worker leases.
+ * With no account available the action waits, naming every account's slots
+ * and weights.
  *
  * An account that caps a stage's slots (`accounts[].stage_caps`,
  * `account-stage-caps.ts`) is closed to a new slot of that stage once the
@@ -45,12 +55,8 @@
  * account), and a launch record keeps what was judged, so its wrapper never
  * reads either again.
  *
- * Before a launch the tick resolves, with the drive's own resolver, the
- * identity the wrapper's environment yields for the admitted account
- * (`passEnvironment`), and compares it with the account's `identity`; a
- * mismatch, or an identity that does not resolve, starts nothing. A provider
- * account's environment declares its derived identity, which the resolver
- * reads before any credential, so its check needs no secret.
+ * The environment a pass runs in, and the identity it resolves to, are
+ * built and checked beside this admission (`pass-environment.ts`).
  *
  * A launch for a repository is admitted only on an account whose provider
  * the repository's allow list admits (`provider-allow.ts`); an account it
@@ -65,7 +71,8 @@
  * spend leaves room for the launch's reservation (`provider-spend.ts`),
  * checked after its wall and before its slots.
  */
-import { resolve } from "node:path";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { AccountWeights } from "./local-weights.ts";
 import {
   launchStage,
@@ -74,22 +81,20 @@ import {
 } from "./account-cursor.ts";
 import { weightedTurn } from "./weighted-turn.ts";
 import {
-  isMapping,
   sourceOf,
   userConfigPath,
   valueAt,
 } from "../../shared/config-layers.ts";
 import { layeredConfig } from "../../shared/consumer.ts";
-import { Defect } from "../../shared/errors.ts";
-import { run } from "../../shared/proc.ts";
+import { Defect, errnoCode, swallow } from "../../shared/errors.ts";
 import {
-  credentialVariables,
-  directoryVariables,
-  withAccountDirectory,
+  defaultWorkerStateRoot,
+  inspectWorkerLeaseFile,
+  workerLeasesDirectory,
+} from "../../shared/worker-leases.ts";
+import {
   type HarnessName,
   harnessNamed,
-  harnessOrDefault,
-  isSessionMarker,
 } from "../../shared/agent-harness/index.ts";
 import {
   isPassVendor,
@@ -99,12 +104,8 @@ import {
   codexPassArgsProblem,
   codexProfileRoutingArgProblem,
 } from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
-import {
-  holds,
-  type LaunchRecord,
-  type ReadRecord,
-  unrecordedWalls,
-} from "./launches.ts";
+import { holds, type LaunchRecord, type ReadRecord } from "./launches.ts";
+import { unrecordedWalls } from "./launch-exits.ts";
 import { accountOf } from "./account-of.ts";
 import type { HostDriver } from "./host-drivers.ts";
 import { heldByAccount } from "./slot-holds.ts";
@@ -116,11 +117,7 @@ import {
   zeroReplayStageBlock,
   zeroStageCapBlock,
 } from "./account-stage-caps.ts";
-export { holdingRecords, sharesSlot } from "./slot-holds.ts";
-import {
-  processEnvironment,
-  type ProcessSettings,
-} from "./runtime/process-environment.ts";
+export { holdingRecords } from "./slot-holds.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import type { ServedStage } from "./account-stages.ts";
 import {
@@ -140,7 +137,6 @@ import { outsideQuotaWall } from "./outside-quota.ts";
 import { accountWall, latestOf, type Wall } from "./walls.ts";
 import {
   interactiveProviderRefusal,
-  providerAllowedHosts,
   providerHold,
 } from "./provider-account.ts";
 import { isInteractive } from "./launch-kind.ts";
@@ -155,107 +151,19 @@ import {
   PROVIDER_NOT_ALLOWED,
   providerRefusal,
 } from "./provider-allow.ts";
-import {
-  type ProviderLaunch,
-  withoutRouting,
-  withoutVariables,
-  withProviderVariables,
-} from "./provider-environment.ts";
+import type { Env } from "./pass-environment.ts";
 
-type Env = Record<string, string | undefined>;
+// The environment a pass runs in, and the identity it resolves to, live in
+// `pass-environment.ts`; their callers read them from here.
+export {
+  checkIdentity,
+  type Env,
+  type IdentityCheck,
+  passEnvironment,
+  providerLaunchOf,
+  providerPassEnvironment,
+} from "./pass-environment.ts";
 
-/**
- * The environment a pass billed to `account` runs in: `base` with every
- * registered harness's credential variables (the ones the drive's resolver
- * reads before a configuration directory), directory variable and session
- * markers (`CLAUDECODE`, `CODEX_…`), the routing namespace
- * (`provider-environment.ts`: every vendor-prefixed endpoint, token and
- * switch, and Jig's own provider-launch variables) and `withheld`, the
- * credential command's variables of the configuration the caller read
- * (`credential_env`), removed whatever their letter case, and the account's
- * configuration directory set, so the drive's resolver and quota adapters
- * read that account and no other, the harness reaches its vendor's own
- * endpoint, and the session detects its own agent rather than the
- * wrapper's.
- */
-export function passEnvironment(
-  base: Env,
-  account: { vendor: HarnessName; configDir: string },
-  withheld: readonly string[],
-  phase: "bootstrap" | "stage" = "stage",
-): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(base))
-    if (value !== undefined) env[key] = value;
-  // Whatever the letter case: a mixed-case spelling reaches the pass as surely as the exact one.
-  withoutVariables(
-    env,
-    [
-      ...credentialVariables(),
-      ...directoryVariables(),
-      "CLAUDECODE",
-      ...withheld,
-    ],
-    ["CODEX_"],
-  );
-  withoutRouting(env);
-  for (const name of Object.keys(env))
-    if (isSessionMarker(name)) delete env[name];
-  const scoped = withAccountDirectory(
-    env,
-    harnessOrDefault(account.vendor),
-    account.configDir,
-    base,
-    phase,
-  );
-  // The harness may restore host anchors (`GH_CONFIG_DIR`…) from `base`; a name the credential command supplies never reaches the pass.
-  withoutVariables(scoped, [...withheld], []);
-  return scoped;
-}
-
-/**
- * The environment a pass billed to a provider account runs in: the one a
- * subscription account's pass starts from (`passEnvironment`), with every
- * other provider key removed and the account's own route added
- * (`withProviderVariables`): its credential, where one is given, its base
- * URL and its identity.
- */
-export function providerPassEnvironment(
-  base: Env,
-  account: { vendor: HarnessName; configDir: string },
-  launch: ProviderLaunch,
-  credential: string | null,
-  withheld: readonly string[],
-  headless = true,
-  endpointOverride?: string,
-): Record<string, string> {
-  return withProviderVariables(
-    passEnvironment(base, account, withheld),
-    launch,
-    credential,
-    headless,
-    endpointOverride,
-  );
-}
-
-/** What a provider account's launch adds to its environment; `undefined` for a subscription account. */
-export function providerLaunchOf(
-  account: Pick<MachineAccount, "identity" | "provider">,
-): ProviderLaunch | undefined {
-  const p = account.provider;
-  if (p === undefined) return undefined;
-  const hosts = providerAllowedHosts(p);
-  return {
-    harness: p.harness,
-    provider: p.provider,
-    baseUrl: p.baseUrl,
-    identity: account.identity,
-    ...(p.protocol === undefined ? {} : { protocol: p.protocol }),
-    ...(hosts.length === 0 ? {} : { allowedHosts: hosts }),
-    ...(p.model === undefined ? {} : { model: p.model }),
-    ...(p.contextWindow ? { contextWindow: p.contextWindow } : {}),
-  };
-}
 /** Whether this host opted in to Codex's bypass, with the extra words a Codex pass gets, and why not when it did not. */
 export type CodexOptIn =
   | { on: true; passArgs?: readonly string[] }
@@ -431,6 +339,82 @@ export interface Slots {
   wallUnrecorded: boolean;
   /** A pay-per-token provider account's day against its spend cap; `null` or absent for any other account. */
   spend?: SpendReading | null;
+  /** Active worker slot leases on the account, counted for admission; absent when none are active or the table read none. */
+  workerHeld?: number;
+  /** Why the host's active worker slot leases could not be read; the account admits no new launch until they read. */
+  workerLeasesUnread?: string;
+}
+
+/** The slots an account keeps free for `jig worker` (`accounts[].reserve_for_workers`). */
+export function reservedForWorkers(
+  account: Pick<MachineAccount, "reserveForWorkers">,
+): number {
+  return account.reserveForWorkers ?? 0;
+}
+
+/** The slots dispatch may fill on an account: `max_per_account` less the slots it keeps free for workers. */
+export function dispatchCap(
+  account: Pick<MachineAccount, "maxPerAccount" | "reserveForWorkers">,
+): number {
+  return Math.max(0, account.maxPerAccount - reservedForWorkers(account));
+}
+
+/** The active worker slot leases the table counted on an account. */
+export function workerSlotsHeld(slots: Pick<Slots, "workerHeld">): number {
+  return slots.workerHeld ?? 0;
+}
+
+function tallyWorkerLease(
+  dir: string,
+  name: string,
+  byAccount: Map<string, number>,
+): string | null {
+  const inspected = inspectWorkerLeaseFile(join(dir, name));
+  if (inspected.kind === "unreadable") {
+    swallow(new Error(inspected.reason), inspected.reason);
+    return inspected.reason.includes(
+      "is malformed or has an unsupported version",
+    )
+      ? `worker lease ${name} is malformed or has an unsupported version`
+      : `worker lease ${name} could not be read`;
+  }
+  if (inspected.kind === "active") {
+    const account = inspected.lease.account;
+    byAccount.set(account, (byAccount.get(account) ?? 0) + 1);
+  }
+  return null;
+}
+
+/**
+ * Count the active worker leases in `stateDir`'s leases directory, per
+ * account, without reaping or writing anything. No directory is none; one
+ * that cannot be read, or a lease that cannot be read, is `unreadable`, and
+ * the account admits no new launch until it reads.
+ */
+function workerSlotsOn(stateDir: string): {
+  byAccount: Map<string, number>;
+  unreadable?: string;
+} {
+  const byAccount = new Map<string, number>();
+  const dir = workerLeasesDirectory(stateDir);
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return { byAccount };
+    const msg = error instanceof Error ? error.message : String(error);
+    swallow(error, "the worker leases directory could not be read");
+    return {
+      byAccount,
+      unreadable: `worker leases directory could not be read: ${msg}`,
+    };
+  }
+  for (const name of entries) {
+    if (!name.endsWith(".json")) continue;
+    const unreadable = tallyWorkerLease(dir, name, byAccount);
+    if (unreadable !== null) return { byAccount: new Map(), unreadable };
+  }
+  return { byAccount };
 }
 
 /** The slots of the account a record bills; `undefined` when the machine file lists none. */
@@ -492,6 +476,14 @@ export function effectiveAccountWall(
   return latestOf(walls);
 }
 
+/**
+ * Each account's slots as a tick sees them, with the active worker leases
+ * counted beside them. `workerRoot` names the workers' state directory whose
+ * `leases/` are read: `null` reads none and an explicit path reads there.
+ * Absent, it reads the host's own only when `root` names no store either
+ * (the default dispatch store); a caller that named another store (a
+ * fixture) reads no leases unless it names their root.
+ */
 export function slotTable(
   accounts: MachineAccount[],
   records: ReadRecord[],
@@ -500,30 +492,48 @@ export function slotTable(
   weights?: AccountWeights,
   drivers: readonly HostDriver[] = [],
   wallBackoffMs = DEFAULT_WALL_BACKOFF_MS,
+  workerRoot?: string | null,
 ): Slots[] {
   const held = heldByAccount(accounts, records, drivers);
   const unrecorded = unrecordedAccounts(accounts, records, root);
-  return accounts.map((account) => ({
-    account,
-    held: held.get(account.name)?.held ?? 0,
-    heldByStage: held.get(account.name)?.heldByStage ?? {},
-    weight:
-      weights === undefined
-        ? { configured: 100, reason: "default 100; no local weights snapshot" }
-        : (weights.get(account.name) ?? {
-            configured: null,
-            reason: "account weight was not read",
-          }),
-    wall: effectiveAccountWall(account, nowMs, root, wallBackoffMs),
-    wallUnrecorded: unrecorded.has(account.name),
-    spend: spendOf(account, nowMs),
-  }));
+  const workers =
+    workerRoot === null || (workerRoot === undefined && root !== undefined)
+      ? { byAccount: new Map<string, number>() }
+      : workerSlotsOn(workerRoot ?? defaultWorkerStateRoot());
+  return accounts.map((account) => {
+    const workerHeld = workers.byAccount.get(account.name) ?? 0;
+    return {
+      account,
+      held: held.get(account.name)?.held ?? 0,
+      heldByStage: held.get(account.name)?.heldByStage ?? {},
+      weight:
+        weights === undefined
+          ? {
+              configured: 100,
+              reason: "default 100; no local weights snapshot",
+            }
+          : (weights.get(account.name) ?? {
+              configured: null,
+              reason: "account weight was not read",
+            }),
+      wall: effectiveAccountWall(account, nowMs, root, wallBackoffMs),
+      wallUnrecorded: unrecorded.has(account.name),
+      spend: spendOf(account, nowMs),
+      ...(workerHeld === 0 ? {} : { workerHeld }),
+      ...(workers.unreadable === undefined
+        ? {}
+        : { workerLeasesUnread: workers.unreadable }),
+    };
+  });
 }
 
 /**
  * Read every account's wall again, and the exits that ended on a wall that
  * was not recorded, as a wrapper may have written either since the table was
- * built. A closure once seen stays.
+ * built. A closure once seen stays. The active worker leases are read again
+ * too, as a worker may have acquired one since: `workerRoot` names the
+ * leases' state directory, the one the table read them from; `null`, or
+ * absent, refreshes none, a table that reads no leases.
  */
 export function refreshWalls(
   table: Slots[],
@@ -531,12 +541,17 @@ export function refreshWalls(
   nowMs: number,
   root?: string,
   wallBackoffMs = DEFAULT_WALL_BACKOFF_MS,
+  workerRoot?: string | null,
 ): void {
   const unrecorded = unrecordedAccounts(
     table.map((s) => s.account),
     records,
     root,
   );
+  const workers =
+    workerRoot === null || workerRoot === undefined
+      ? null
+      : workerSlotsOn(workerRoot);
   for (const slots of table) {
     slots.wall = effectiveAccountWall(
       slots.account,
@@ -546,6 +561,15 @@ export function refreshWalls(
     );
     slots.spend = spendOf(slots.account, nowMs);
     if (unrecorded.has(slots.account.name)) slots.wallUnrecorded = true;
+    if (workers === null) continue;
+    if (workers.unreadable !== undefined)
+      slots.workerLeasesUnread = workers.unreadable;
+    else {
+      delete slots.workerLeasesUnread;
+      const workerHeld = workers.byAccount.get(slots.account.name) ?? 0;
+      if (workerHeld === 0) delete slots.workerHeld;
+      else slots.workerHeld = workerHeld;
+    }
   }
 }
 
@@ -559,26 +583,55 @@ export function effectiveAccountWeight(
     slots.wall !== null ||
     slots.wallUnrecorded ||
     capRefusal(slots.spend) !== null ||
-    slots.held >= slots.account.maxPerAccount ||
+    slots.workerLeasesUnread !== undefined ||
+    slots.held >= dispatchCap(slots.account) ||
+    slots.held + workerSlotsHeld(slots) >= slots.account.maxPerAccount ||
     stageCapBlock(slots, stage) !== null
     ? 0
     : (slots.weight.configured ?? 0);
 }
 
+function describeAccountCapacity(s: Slots): string {
+  const cap = dispatchCap(s.account);
+  const reserved = reservedForWorkers(s.account);
+  const worker = workerSlotsHeld(s);
+  const capNoteText =
+    cap === s.account.maxPerAccount ? "" : ` of ${s.account.maxPerAccount}`;
+  const reserveText =
+    reserved === 0 ? "" : ` (${reserved} reserved for workers)`;
+  const workerText = worker === 0 ? "" : ` (${worker} held by workers)`;
+  return `${s.held}/${cap}${capNoteText}${reserveText}${workerText}`;
+}
+
+function describeAccountNotes(s: Slots, stage?: ServedStage): string {
+  const capped = capRefusal(s.spend);
+  const sourceNote =
+    s.account.maxPerAccountSource === undefined
+      ? ""
+      : ` (max_per_account from ${s.account.maxPerAccountSource})`;
+  const wallNote = s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`;
+  const unrecordedNote = s.wallUnrecorded ? " (wall not recorded)" : "";
+  const spendNote = capped === null ? capNote(s.spend) : ` (${capped})`;
+  const leaseNote =
+    s.workerLeasesUnread === undefined
+      ? ""
+      : ` (worker leases unreadable: ${s.workerLeasesUnread})`;
+  return `${sourceNote}${stageCapNote(s, stage)}${wallNote}${unrecordedNote}${spendNote}${leaseNote}`;
+}
+
+function describeOneSlot(s: Slots, launch: LaunchKind): string {
+  const passed = launchEligibilityRefusal(s.account, launch);
+  if (passed !== null) return `${s.account.name} (${passed})`;
+  const refused = accountRefusal(s.account, launch);
+  const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused, launch.stage)})`;
+  if (refused !== null) return `${weight} (${refused})`;
+  return `${weight}, ${describeAccountCapacity(s)}${describeAccountNotes(s, launch.stage)}`;
+}
+
 /** Every account's slots, in one line for a report, an account `launch` is never admitted on named so. */
 function describeSlots(table: Slots[], launch: LaunchKind): string {
   if (table.length === 0) return "the machine file lists no accounts";
-  return table
-    .map((s) => {
-      const passed = launchEligibilityRefusal(s.account, launch);
-      if (passed !== null) return `${s.account.name} (${passed})`;
-      const refused = accountRefusal(s.account, launch);
-      const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused, launch.stage)})`;
-      if (refused !== null) return `${weight} (${refused})`;
-      const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${stageCapNote(s, launch.stage)}${s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
-    })
-    .join(", ");
+  return table.map((s) => describeOneSlot(s, launch)).join(", ");
 }
 
 /** Why the account's launch weight closes admission; shared by new launches and pending replays. */
@@ -647,6 +700,17 @@ export function replaySlotBlock(
   return null;
 }
 
+function capacityBlock(slots: Slots): string | null {
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return zeroCap;
+  if (slots.workerLeasesUnread !== undefined)
+    return `worker leases could not be read, so no slot can be told free (${slots.workerLeasesUnread})`;
+  return slots.held >= dispatchCap(slots.account) ||
+    slots.held + workerSlotsHeld(slots) >= slots.account.maxPerAccount
+    ? "full"
+    : null;
+}
+
 /** Why an account cannot take `launch` now; `null` when it can. */
 function closed(slots: Slots, launch: LaunchKind): string | null {
   const passed = launchEligibilityRefusal(slots.account, launch);
@@ -658,20 +722,10 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wallUnrecorded)
     return "its wall was not recorded; it stays closed until that launch record is cleared";
   if (slots.wall !== null) return formatWallBlock(slots.wall);
-  const capped = capRefusal(slots.spend);
-  if (capped !== null) return capped;
-  return slotBlock(slots, launch.stage);
-}
-
-/** Why the account has no slot for a new launch of `stage`: a zero cap, a full account, or the stage's own cap; `null` when it has one. */
-function slotBlock(
-  slots: Slots,
-  stage: ServedStage | undefined,
-): string | null {
   return (
-    zeroCapBlock(slots) ??
-    (slots.held >= slots.account.maxPerAccount ? "full" : null) ??
-    stageCapBlock(slots, stage)
+    capRefusal(slots.spend) ??
+    capacityBlock(slots) ??
+    stageCapBlock(slots, launch.stage)
   );
 }
 
@@ -843,14 +897,21 @@ export function admitTakeover(
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
   const zeroCap = zeroCapBlock(slots) ?? zeroStageCapBlock(slots, "rearm");
   if (zeroCap !== null) return { waits: zeroCap };
-  if (
-    !holds(replaced.state) &&
-    (slots.held >= slots.account.maxPerAccount ||
-      stageFull(slots, "rearm") !== null)
-  )
-    return {
-      waits: `no free slot on ${describeSlots([slots], { ...launch, stage: "rearm" })}`,
-    };
+  // A takeover that keeps its replaced record's slot needs no free one.
+  if (!holds(replaced.state)) {
+    if (slots.workerLeasesUnread !== undefined)
+      return {
+        waits: `${slots.account.name}: worker leases could not be read, so no slot can be told free (${slots.workerLeasesUnread})`,
+      };
+    if (
+      slots.held >= dispatchCap(slots.account) ||
+      slots.held + workerSlotsHeld(slots) >= slots.account.maxPerAccount ||
+      stageFull(slots, "rearm") !== null
+    )
+      return {
+        waits: `no free slot on ${describeSlots([slots], { ...launch, stage: "rearm" })}`,
+      };
+  }
   return { admitted: slots };
 }
 
@@ -907,83 +968,4 @@ export function lastAccount(
     latest?.record.account ??
     null
   );
-}
-
-const RUN_TS = resolve(import.meta.dir, "../run.ts");
-const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
-
-export type IdentityCheck = { ok: true } | { ok: false; reason: string };
-
-/**
- * Resolve, with the drive's own resolver, the identity a pass billed to
- * `account` would run under, and compare it with the account's `identity`.
- * The resolver runs in a child given the bootstrap environment with the
- * account's identity and configuration directory. `withheld` names the
- * credential command's variables (`credential_env`) of the tick's configuration.
- */
-export async function checkIdentity(
-  account: MachineAccount,
-  timeoutSec: number,
-  settings: ProcessSettings | undefined,
-  withheld: readonly string[],
-): Promise<IdentityCheck> {
-  const vendor = account.vendor;
-  if (!isPassVendor(vendor))
-    return {
-      ok: false,
-      reason: `the drive documents no pass command for the vendor ${vendor}`,
-    };
-  const selected = { vendor, configDir: account.configDir };
-  const provider = providerLaunchOf(account);
-  const environment =
-    settings === undefined
-      ? passEnvironment(process.env, selected, withheld, "bootstrap")
-      : processEnvironment(
-          process.env,
-          settings,
-          selected,
-          undefined,
-          provider,
-        );
-  const done = await run(
-    [
-      process.execPath,
-      "--no-env-file",
-      `--config=${BUNFIG}`,
-      RUN_TS,
-      "identity",
-      vendor,
-    ],
-    {
-      timeoutSec,
-      env:
-        provider === undefined
-          ? environment
-          : withProviderVariables(environment, provider, null),
-    },
-  );
-  if (done.code !== 0)
-    return {
-      ok: false,
-      reason: `the identity resolver failed (exit ${done.code}): ${done.stderr.trim().slice(0, 200)}`,
-    };
-  let found: unknown;
-  try {
-    found = JSON.parse(done.stdout);
-  } catch {
-    found = null;
-  }
-  if (!isMapping(found))
-    return { ok: false, reason: "the identity resolver printed no answer" };
-  if (typeof found.account !== "string")
-    return {
-      ok: false,
-      reason: `${account.configDir} resolves to no identity (${String(found.reason ?? "no reason given")})`,
-    };
-  return found.account.toLowerCase() === account.identity.toLowerCase()
-    ? { ok: true }
-    : {
-        ok: false,
-        reason: `${account.configDir} resolves to ${found.account}, not ${account.identity}`,
-      };
 }

@@ -268,6 +268,9 @@ changes are marked **Breaking** and say what a consumer changes.
   and its [design](design/blind-reading-study.md) names the result
   that would justify a larger trial.
 - The glossary defines a blind reading and checking intent.
+- The glossary explains slot pools and slot leases in the proposed design
+  for sharing one account's concurrency limit across hosts. These settings
+  are still under design.
 
 ### Changed
 
@@ -488,6 +491,30 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.436.0] - 2026-12-16
+
+`jig dispatch` now leaves the slots an account reserves for `jig worker` free, and counts the worker leases already active before it admits a launch.
+
+### Added
+
+- `accounts[].reserve_for_workers`, and `accounts.<name>.reserve_for_workers` in `dispatch.local.yaml`, keeps that many slots free from dispatch admission. Active worker leases under the host's `workers/leases/` count against `max_per_account` even when no reservation is set, are read again before each launch decision, and the ones beyond an account's reserve count against the load factor's accounts gauge. See [CONFIGURATION.md](plugin/CONFIGURATION.md).
+
+### Fixed
+
+- A parallel `jig worker` burst no longer starves behind a dispatcher that filled every slot on a shared account: dispatch stops at `max_per_account - reserve_for_workers` and never launches past the account's total while worker leases are active.
+- `jig worker` counts the live drive processes on the host that no launch record accounts for, as dispatch does, so the two cannot together pass `max_per_account`.
+
+## [0.435.0] - 2026-12-16
+
+### Added
+
+- The dispatch dashboard’s Work view brings work from multiple dispatchers
+  into one searchable queue. Review rounds show gaps where comment or thread
+  counts are missing.
+- Merge suggests an order for ready pull requests and shows which holds a
+  merge could release. Preview a different first choice or move it first in
+  both Merge and Work until you reload the page.
 
 ## [0.434.0] - 2026-12-16
 
@@ -15710,7 +15737,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.434.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.436.0...HEAD
+[0.436.0]: https://github.com/jig-harness/jig/compare/v0.435.0...v0.436.0
+[0.435.0]: https://github.com/jig-harness/jig/compare/v0.434.0...v0.435.0
 [0.434.0]: https://github.com/jig-harness/jig/compare/v0.433.1...v0.434.0
 [0.433.1]: https://github.com/jig-harness/jig/compare/v0.433.0...v0.433.1
 [0.433.0]: https://github.com/jig-harness/jig/compare/v0.432.0...v0.433.0

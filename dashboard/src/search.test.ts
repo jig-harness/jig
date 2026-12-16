@@ -178,6 +178,14 @@ describe("what the page was opened with", () => {
     expect(relayTabOf("history")).toBeNull();
   });
 
+  it("reports invalid escape sequences in a Relay detail link", () => {
+    expect(hashRouteOf("#merge/%E0%A4%A")).toEqual({
+      view: "merge",
+      selected: null,
+      invalidDetail: true,
+    });
+  });
+
   it("opens on Merge while merge now holds anything, else on Inbox", () => {
     expect(openingView(2)).toBe("merge");
     expect(openingView(0)).toBe("needs");

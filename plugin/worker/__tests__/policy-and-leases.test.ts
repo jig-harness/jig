@@ -18,12 +18,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseMachineConfigText } from "../../dispatch/lib/machine-config.ts";
+import { dispatchCap } from "../../dispatch/lib/accounts.ts";
 import { writeRecord, type LaunchRecord } from "../../dispatch/lib/launches.ts";
 import { closeStateDb, statePath } from "../../dispatch/lib/state.ts";
 import { writeWall } from "../../dispatch/lib/walls.ts";
 import { lockIdentity, thisHost } from "../../shared/liveness.ts";
 import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
-import { leasesDir, readActiveLeases, tryAcquireLease } from "../leases.ts";
+import {
+  leasesDir,
+  readActiveLeases,
+  readDispatchSlots,
+  tryAcquireLease,
+} from "../leases.ts";
 import {
   evaluateRoleAdmission,
   readDefaultBranchAllowList,
@@ -551,5 +557,75 @@ describe("slot leases, state.sqlite coordination, and stale-lease recovery", () 
     );
     expect(readActiveLeases(stateDir, true).total).toBe(1);
     rmSync(join(lDir, "live-check.json"), { force: true });
+  });
+
+  test("counts a live host driver no launch record accounts for, as dispatch does", async () => {
+    const dir = makeTempDir();
+    const { machine } = makeMachine(dir);
+    const router = must(
+      machine.accounts.find((a) => a.name === "router"),
+      "router account",
+    );
+    const slots = await readDispatchSlots(
+      machine.accounts,
+      join(dir, "dispatch-state"),
+      {
+        ok: true,
+        value: [
+          {
+            clone: "clone",
+            pr: 1,
+            pid: process.pid,
+            host: "here",
+            worktree: null,
+            log: null,
+            since: currentIso(),
+            identity: router.identity,
+            vendor: router.vendor as "claude",
+          },
+        ],
+      },
+    );
+    expect(slots.unreadable).toBe(false);
+    expect(slots.heldByAccount.get(router.name)).toBe(1);
+  });
+
+  test("a worker burst takes the slots reserved for it at the dispatch ceiling", () => {
+    const stateDir = makeTempDir();
+    const account = {
+      name: "shared",
+      vendor: "claude",
+      configDir: join(stateDir, "shared"),
+      identity: "shared@example.invalid",
+      maxPerAccount: 4,
+      reserveForWorkers: 2,
+    };
+    // The reservation is what lowers dispatch's ceiling to two slots; with
+    // none reserved, a dispatcher that filled the account leaves the burst
+    // nothing, so the burst's outcome follows this number.
+    expect(dispatchCap(account)).toBe(2);
+    const { reserveForWorkers: _none, ...unreserved } = account;
+    expect(dispatchCap(unreserved)).toBe(4);
+    const dispatchHeld = new Map([[account.name, dispatchCap(account)]]);
+    const acquire = (briefId: string) =>
+      tryAcquireLease({
+        stateDir,
+        runId: "burst",
+        briefId,
+        role: "scout",
+        candidates: [account],
+        hostMaxConcurrency: 4,
+        roleMaxConcurrency: 4,
+        dispatchHeldByAccount: dispatchHeld,
+      });
+    const first = acquire("01-a");
+    expect(first.ok).toBe(true);
+    const second = acquire("02-b");
+    expect(second.ok).toBe(true);
+    const third = acquire("03-c");
+    expect(third.ok).toBe(false);
+    if (!third.ok) expect(third.reason).toContain("capacity");
+    if (first.ok) first.lease.release();
+    if (second.ok) second.lease.release();
   });
 });
