@@ -14,6 +14,15 @@ import {
   readSnapshotAt,
 } from "../../../../shared/autonomy.ts";
 
+const DRAFT_SKIPPERS_FIELD = "review.draft_skipping_reviewers";
+
+/** The lists the policy branches name, and why one of them could not be read. */
+export interface DraftSkippers {
+  apps: string[];
+  /** Why a policy branch's configuration did not read; `null` when each did. */
+  unreadable: string | null;
+}
+
 /**
  * `review.draft_skipping_reviewers`: the GitHub Apps whose reviewers skip
  * draft pull requests and must have run on a head after it was marked Ready
@@ -27,15 +36,30 @@ import {
  * section is not a mapping, throws.
  */
 export function draftSkippingReviewers(): string[] {
-  return draftSkippingReviewersFrom(false).apps;
+  const read = branchLists();
+  return read.unreadable === null ? read.apps : refuse(read.unreadable);
 }
 
-/** A policy snapshot that cannot be read, apart from a list that is malformed. */
-class UnreadablePolicyError extends DecodeError {}
+/**
+ * The reviewers a converged drive waits for: the same list, except that a
+ * branch that did not read is answered by what is known instead, and said in
+ * `unreadable`. `lastRead` is the list this drive last read whole; before it
+ * has read one, the configuration it runs under stands in. A branch that did
+ * read still counts, and a malformed list still throws.
+ */
+export function draftSkippingReviewersFor(
+  lastRead: readonly string[] | null,
+): DraftSkippers {
+  const read = branchLists();
+  if (read.unreadable === null) return read;
+  const known = lastRead ?? listIn(readConfig(), "the ");
+  return {
+    apps: [...new Set([...read.apps, ...known])],
+    unreadable: read.unreadable,
+  };
+}
 
-const DRAFT_SKIPPERS_FIELD = "review.draft_skipping_reviewers";
-
-function refuseDraftSkippers(message: string): never {
+function refuse(message: string): never {
   throw new DecodeError(
     configSource(DRAFT_SKIPPERS_FIELD),
     `$.${DRAFT_SKIPPERS_FIELD}`,
@@ -44,76 +68,55 @@ function refuseDraftSkippers(message: string): never {
 }
 
 /** The list inside configuration `values`, validated; `where` words a refusal. */
-function draftSkippersIn(values: Record<string, unknown>, where: string) {
+function listIn(values: Record<string, unknown>, where: string): string[] {
   const review = values.review;
   if (review === undefined || review === null) return [];
   if (typeof review !== "object" || Array.isArray(review))
-    return refuseDraftSkippers(`${where}review section must be a mapping`);
+    return refuse(`${where}review section must be a mapping`);
   const value = (review as Record<string, unknown>).draft_skipping_reviewers;
   if (value === undefined || value === null) return [];
   if (!isDistinctNameList(value))
-    return refuseDraftSkippers("must be a list of distinct GitHub App slugs");
+    return refuse("must be a list of distinct GitHub App slugs");
   return value;
 }
 
-function draftSkippersAtSnapshot(
-  snapshot: ReturnType<typeof readSnapshotAt>,
-  branch: string,
-): string[] {
-  if (snapshot.from !== "base")
-    throw new UnreadablePolicyError(
-      configSource(DRAFT_SKIPPERS_FIELD),
-      `$.${DRAFT_SKIPPERS_FIELD}`,
-      `the ${branch} branch's configuration cannot be read (${
-        snapshot.from === "unreadable" ? snapshot.reason : "no snapshot"
-      })`,
-    );
-  return draftSkippersIn(snapshot.values, `the ${branch} branch's `);
+/** The list at the commit `variable` names, or why its configuration did not read. */
+function listAt(
+  commit: string,
+  variable: string,
+  branch: "base" | "integration",
+): DraftSkippers {
+  const snapshot = readSnapshotAt(
+    commit,
+    variable,
+    branch,
+    process.env,
+    consumerRoot(process.cwd(), process.env),
+  );
+  if (snapshot.from === "base")
+    return {
+      apps: listIn(snapshot.values, `the ${branch} branch's `),
+      unreadable: null,
+    };
+  const why = snapshot.from === "unreadable" ? snapshot.reason : "no snapshot";
+  return {
+    apps: [],
+    unreadable: `the ${branch} branch's configuration cannot be read (${why})`,
+  };
 }
 
-/**
- * The list `draftSkippingReviewers` reads, and whether it came from the
- * running configuration instead. With `fallBack`, a base branch whose policy
- * cannot be read gives the list in the configuration the drive itself runs
- * under (every layer, the same validation); a malformed list still throws.
- */
-export function draftSkippingReviewersFrom(fallBack: boolean): {
-  apps: string[];
-  fromConfiguration: boolean;
-} {
-  try {
-    const root = consumerRoot(process.cwd(), process.env);
-    const base = draftSkippersAtSnapshot(
-      readSnapshotAt(
-        (process.env[POLICY_BASE_VARIABLE] ?? "").trim(),
-        POLICY_BASE_VARIABLE,
-        "base",
-        process.env,
-        root,
-      ),
-      "base",
-    );
-    const boundCommit = (process.env[POLICY_BOUND_VARIABLE] ?? "").trim();
-    if (boundCommit === "") return { apps: base, fromConfiguration: false };
-    const bound = draftSkippersAtSnapshot(
-      readSnapshotAt(
-        boundCommit,
-        POLICY_BOUND_VARIABLE,
-        "integration",
-        process.env,
-        root,
-      ),
-      "integration",
-    );
-    return {
-      apps: [...new Set([...bound, ...base])],
-      fromConfiguration: false,
-    };
-  } catch (error) {
-    if (!fallBack || !(error instanceof UnreadablePolicyError)) throw error;
-    return {
-      apps: draftSkippersIn(readConfig(), "the "),
-      fromConfiguration: true,
-    };
-  }
+function branchLists(): DraftSkippers {
+  const named = (variable: string) => (process.env[variable] ?? "").trim();
+  const base = listAt(
+    named(POLICY_BASE_VARIABLE),
+    POLICY_BASE_VARIABLE,
+    "base",
+  );
+  const boundCommit = named(POLICY_BOUND_VARIABLE);
+  if (boundCommit === "") return base;
+  const bound = listAt(boundCommit, POLICY_BOUND_VARIABLE, "integration");
+  return {
+    apps: [...new Set([...bound.apps, ...base.apps])],
+    unreadable: base.unreadable ?? bound.unreadable,
+  };
 }

@@ -209,7 +209,7 @@ export async function runDriverRounds({
     readyLeftToOtherDriver,
     readyFlippedToDraftBeforeRecord,
     finalCiWait,
-    readyReviewWait: null,
+    readyReviewers: { lastRead: null, unreadableSaid: false, wait: null },
     witnessWaits,
     releaseProofWaits,
     releaseProofKey,

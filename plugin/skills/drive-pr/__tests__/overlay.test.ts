@@ -366,7 +366,7 @@ describe("reviewer protocol", () => {
       [
         process.execPath,
         "-e",
-        `import { draftSkippingReviewers, draftSkippingReviewersFrom } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
+        `import { draftSkippingReviewers, draftSkippingReviewersFor } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
 try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e)); }`,
       ],
       { cwd: repo, env },
@@ -407,18 +407,38 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
     expect(skippers({ base: "review: []\n" })).toContain("must be a mapping");
   });
 
-  it("gives a drive its own configuration's list only when the base cannot be read", () => {
-    const checkout = "review:\n  draft_skipping_reviewers: [coderabbitai]\n";
-    const from = (commits: { base?: string }, own = checkout) =>
-      skippers(commits, {}, "draftSkippingReviewersFrom(true)", own);
-    expect(from({})).toBe('{"apps":["coderabbitai"],"fromConfiguration":true}');
-    expect(from({ base: "review: {}\n" })).toBe(
-      '{"apps":[],"fromConfiguration":false}',
+  it("answers a drive's unreadable base with the list it last read, else its own configuration", () => {
+    const list = (...apps: string[]) =>
+      `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
+    const read = (
+      commits: { base?: string; bound?: string },
+      lastRead: string[] | null,
+      own = list("own"),
+    ) =>
+      skippers(
+        commits,
+        {},
+        `draftSkippingReviewersFor(${JSON.stringify(lastRead)})`,
+        own,
+      );
+    // Readable: the base alone, whatever was read before or is checked out.
+    expect(read({ base: "review: {}\n" }, ["earlier"])).toBe(
+      '{"apps":[],"unreadable":null}',
     );
-    expect(
-      from({ base: "review:\n  draft_skipping_reviewers: [a, a]\n" }),
-    ).toContain("must be a list of distinct");
-    expect(from({}, "review:\n  draft_skipping_reviewers: [a, a]\n")).toContain(
+    // Unreadable: a checkout that names nobody cannot empty a list read before.
+    expect(read({}, ["earlier"], list())).toMatch(
+      /^\{"apps":\["earlier"\],"unreadable":"the base branch's configuration cannot be read/,
+    );
+    expect(read({}, null)).toContain('"apps":["own"]');
+    // A branch that did read still counts when the other does not.
+    const half = read({ bound: list("bound") }, null);
+    expect(half).toContain('"apps":["bound","own"]');
+    expect(half).toContain("the base branch's configuration cannot be read");
+    // A malformed list is never answered by another.
+    expect(read({ base: list("a", "a") }, ["earlier"])).toContain(
+      "must be a list of distinct",
+    );
+    expect(read({}, null, list("a", "a"))).toContain(
       "must be a list of distinct",
     );
   });

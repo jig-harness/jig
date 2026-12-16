@@ -9,51 +9,57 @@
  * the Ready mark the drive waits, once they have it gates one more time so
  * what they posted is read and worked like any other round's findings, and
  * only then reports convergence. The wait is bounded per head
- * (`DRIVE_PR_READY_REVIEW_WAIT`); its expiry is a distinct, retry-safe stop.
+ * (`DRIVE_PR_READY_REVIEW_WAIT`); its expiry is a distinct stop, as is a
+ * reviewer that answers it will not review the head, which no wait changes.
  */
 import { currentMs } from "../../../../../shared/time.ts";
 import { sleep } from "../cli.ts";
 import { draftSkippersRan } from "../announce-draft-skippers.ts";
-import { draftSkippingReviewersFrom } from "../overlay.ts";
-import type { DriveRoundContext, ReadyReviewWait } from "./round-context.ts";
+import { draftSkippingReviewersFor } from "../overlay.ts";
+import type { DriveRoundContext } from "./round-context.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { recordNotSettledStop } from "./not-settled-stop.ts";
+import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { FINAL_CI_POLL_SECONDS, readyReviewWaitSeconds } from "./settings.ts";
 import { sayWaiting } from "./wait-line.ts";
 import type { FinalCiSignals } from "../final-ci-wait.ts";
 
-/** Whether the wait on the current head has used up its bound. */
+interface Problem {
+  code: "not-yet" | "declined" | "unreadable";
+  reason: string;
+}
+
+/** Whether the wait under way has used up its bound. */
 export function readyReviewWaitSpent(context: DriveRoundContext): boolean {
-  const wait = context.readyReviewWait;
+  const { wait } = context.readyReviewers;
   return (
-    wait?.waited === true &&
-    currentMs() - wait.since >= readyReviewWaitSeconds() * 1000
+    wait !== null && currentMs() - wait.since >= readyReviewWaitSeconds() * 1000
   );
 }
 
 /**
- * The reviewers to wait for, or an exit code when the list is malformed. An
- * unreadable base policy falls back to the configuration the drive runs
- * under, said once on stderr when that names reviewers.
+ * The reviewers to wait for, or an exit code when the list is malformed. A
+ * base policy that does not read is answered by the list the drive last read,
+ * or by its own configuration before it has read one, and said once on stderr
+ * whatever that list holds: nobody to wait for must not pass for a policy
+ * that names nobody.
  */
 function namedReviewers(context: DriveRoundContext): string[] | number {
+  const known = context.readyReviewers;
   try {
-    const { apps, fromConfiguration } = draftSkippingReviewersFrom(true);
-    if (
-      fromConfiguration &&
-      apps.length > 0 &&
-      context.readyReviewWait?.fallbackSaid !== true
-    ) {
+    const { apps, unreadable } = draftSkippingReviewersFor(known.lastRead);
+    if (unreadable === null) {
+      known.lastRead = apps;
+      known.unreadableSaid = false;
+    } else if (!known.unreadableSaid) {
+      known.unreadableSaid = true;
+      const source =
+        known.lastRead === null
+          ? "this drive's own configuration"
+          : "the list it last read";
       console.error(
-        "the base branch's policy cannot be read, so the reviewers to wait for (review.draft_skipping_reviewers) come from this drive's own configuration",
+        `review.draft_skipping_reviewers: ${unreadable}; taking ${source}, which names ${apps.length === 0 ? "no reviewer to wait for" : apps.join(", ")}`,
       );
-      context.readyReviewWait = {
-        head: "",
-        since: 0,
-        waited: false,
-        ...context.readyReviewWait,
-        fallbackSaid: true,
-      };
     }
     return apps;
   } catch (error) {
@@ -65,89 +71,74 @@ function namedReviewers(context: DriveRoundContext): string[] | number {
   }
 }
 
-/** The wait for `head`: the running one, or a fresh one when the reviewers are pending anew. */
-function waitFor(context: DriveRoundContext, head: string): ReadyReviewWait {
-  const current = context.readyReviewWait;
-  if (current?.head === head && current.waited) return current;
-  context.readyReviewWait = {
-    head,
-    since: currentMs(),
-    waited: true,
-    fallbackSaid: current?.fallbackSaid === true,
-  };
-  return context.readyReviewWait;
-}
-
 /** The reviewers have run: gate once more if this drive waited, so their findings are read. */
 function reported(context: DriveRoundContext, head: string): "continue" | null {
-  const wait = context.readyReviewWait;
-  if (wait === null || !wait.waited) return null;
-  // Settled either way: a spent wait on an earlier head must not go on
-  // clearing the final-CI wait of this one.
-  wait.waited = false;
-  if (wait.head !== head) return null;
+  const { wait } = context.readyReviewers;
+  context.readyReviewers.wait = null;
+  if (wait?.head !== head) return null;
   console.error(
     "the reviewers that skip drafts have reported on this head; gating once more to read what they posted",
   );
   return "continue";
 }
 
+const FOUND: Record<Problem["code"], string> = {
+  "not-yet": "have not all reported on",
+  declined: "will not all review",
+  unreadable: "could not be read to have reported on",
+};
+
+/** What a person does about the stop, by what ended the wait. */
+function remedy(context: DriveRoundContext, problem: Problem): string {
+  const limit = readyReviewWaitSeconds();
+  if (problem.code === "declined")
+    return "Waiting brings no review: have the reviewer review this head, or remove it from review.draft_skipping_reviewers on the base branch, then re-arm.";
+  if (context.dryRun)
+    return `(dry-run) a drive waits up to ${limit} second(s) for them (DRIVE_PR_READY_REVIEW_WAIT).`;
+  return `Waited ${limit} second(s) (DRIVE_PR_READY_REVIEW_WAIT). Re-arm once they have reported, or remove a reviewer that does not run on Ready heads from review.draft_skipping_reviewers on the base branch.`;
+}
+
 function stopWaiting(
   context: DriveRoundContext,
   apps: readonly string[],
   head: string,
-  problem: { code: "not-yet" | "unreadable"; reason: string },
+  problem: Problem,
 ): number {
-  const limit = readyReviewWaitSeconds();
-  const found =
-    problem.code === "unreadable"
-      ? "could not be read to have reported"
-      : "have not reported";
+  context.readyReviewers.wait = null;
   console.error(
-    `review converged on PR #${context.pr}, but the reviewers that skip drafts (${apps.join(", ")}) ${found} on ${head}: ${problem.reason}.`,
+    `the review has no open work on PR #${context.pr}, but the reviewers that skip drafts (${apps.join(", ")}) ${FOUND[problem.code]} ${head}: ${problem.reason}.`,
   );
-  if (context.dryRun) {
-    const would = `a dry run does not wait; a drive waits up to ${limit} second(s)`;
-    console.error(`  (dry-run) ${would}`);
-    return stopNotSettled(problem.reason, would);
-  }
-  console.error(
-    `  Waited ${limit} second(s) (DRIVE_PR_READY_REVIEW_WAIT; 0 stops on the first missing report).`,
-  );
-  console.error(
-    "  Re-arm the drive once they have reported, or raise the wait. A reviewer that skips or pauses on Ready heads never reports:",
-  );
-  console.error(
-    "  remove it from review.draft_skipping_reviewers rather than wait for it.",
-  );
+  console.error(`  ${remedy(context, problem)}`);
   if (problem.code === "unreadable")
     return stopFinalCi(
-      "read the draft-skipping reviewers' evidence",
+      "read whether the reviewers that skip drafts have run",
       problem.reason,
       "read",
       true,
     );
-  return stopNotSettled(problem.reason, "the wait is spent");
-}
-
-function stopNotSettled(reason: string, why: string): number {
   recordNotSettledStop(
-    "READY_REVIEWERS_PENDING",
-    `the reviewers that skip drafts have not reported (${why}): ${reason}`,
+    problem.code === "declined"
+      ? "READY_REVIEWER_DECLINED"
+      : "READY_REVIEWERS_PENDING",
+    `the reviewers that skip drafts ${FOUND[problem.code]} the Ready head: ${problem.reason}`,
   );
-  return 4;
+  return DRIVE_EXIT.NOT_SETTLED;
 }
 
 async function pending(
   context: DriveRoundContext,
   apps: readonly string[],
   head: string,
-  problem: { code: "not-yet" | "unreadable"; reason: string },
+  problem: Problem,
   signals: FinalCiSignals | null,
 ): Promise<number | "continue"> {
-  if (context.dryRun) return stopWaiting(context, apps, head, problem);
-  const wait = waitFor(context, head);
-  if (currentMs() - wait.since >= readyReviewWaitSeconds() * 1000)
+  if (context.readyReviewers.wait?.head !== head)
+    context.readyReviewers.wait = { head, since: currentMs() };
+  if (
+    context.dryRun ||
+    problem.code === "declined" ||
+    readyReviewWaitSpent(context)
+  )
     return stopWaiting(context, apps, head, problem);
   sayWaiting(
     context,

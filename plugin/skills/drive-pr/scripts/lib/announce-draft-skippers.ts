@@ -1,7 +1,8 @@
 /**
- * Whether the reviewers that skip drafts have run on the announced head since
- * the pull request was last marked Ready for review: one gate of the
- * merge-ready announcement (`announce-merge-ready.ts`).
+ * Whether the reviewers that skip drafts have run on a head since the pull
+ * request was last marked Ready for review: one gate of the merge-ready
+ * announcement (`announce-merge-ready.ts`), and what a converged drive waits
+ * for (`driver/ready-reviewers.ts`).
  *
  * Marking a draft Ready is what summons a reviewer that skips drafts, so in
  * the seconds after it two stale shapes still read as settled: no check run
@@ -58,6 +59,40 @@ export function readyMarkedAt(
   return { readyAt: newest };
 }
 
+/** The check runs on a head that are `app`'s reviewer's, newest last. */
+function reviewerRuns(runs: readonly CheckRun[], app: string): CheckRun[] {
+  const profile = reviewerProfile(app);
+  const name =
+    profile === undefined ? null : checkPattern(profile.checkPattern);
+  return runs
+    .filter((r) => r.app === app && (name === null || name.test(r.name)))
+    .sort((a, b) => a.id - b.id);
+}
+
+const startedSince = (run: CheckRun, readyAt: string | null): boolean => {
+  if (readyAt === null) return true;
+  const started = parseMs(run.started ?? "");
+  return Number.isFinite(started) && started >= parseMs(readyAt);
+};
+
+/**
+ * Whether `app`'s reviewer answered the Ready pull request by saying it will
+ * not review the head: its newest run since `readyAt` completed as a pause or
+ * a skip other than the draft skip. Waiting longer brings no review.
+ */
+function draftSkipperDeclined(
+  runs: readonly CheckRun[],
+  app: string,
+  readyAt: string | null,
+): boolean {
+  const newest = reviewerRuns(runs, app).at(-1);
+  if (newest === undefined || newest.status !== "completed") return false;
+  const says = runTitleSays(newest.title);
+  return (
+    (says === "paused" || says === "skipped") && startedSince(newest, readyAt)
+  );
+}
+
 /**
  * Why `app`'s reviewer has not yet run on `head` since `readyAt`, from the
  * head's check runs; `null` when it has.
@@ -68,13 +103,7 @@ export function draftSkipperPending(
   head: string,
   readyAt: string | null,
 ): string | null {
-  const profile = reviewerProfile(app);
-  const name =
-    profile === undefined ? null : checkPattern(profile.checkPattern);
-  const newest = runs
-    .filter((r) => r.app === app && (name === null || name.test(r.name)))
-    .sort((a, b) => a.id - b.id)
-    .at(-1);
+  const newest = reviewerRuns(runs, app).at(-1);
   if (newest === undefined)
     return `${app} has no check run on ${head} yet, so it has not looked at this head`;
   const says = runTitleSays(newest.title);
@@ -90,9 +119,7 @@ export function draftSkipperPending(
     !["success", "neutral"].includes(newest.conclusion ?? "")
   )
     return `${app}'s newest check run on ${head} has not completed successfully (${newest.status}, ${newest.conclusion ?? "no conclusion"})`;
-  if (readyAt === null) return null;
-  const started = parseMs(newest.started ?? "");
-  return Number.isFinite(started) && started >= parseMs(readyAt)
+  return startedSince(newest, readyAt)
     ? null
     : `${app}'s newest check run on ${head} started ${newest.started ?? "at an unreadable time"}, before the pull request was marked Ready at ${readyAt}`;
 }
@@ -100,7 +127,8 @@ export function draftSkipperPending(
 /**
  * Whether every reviewer `review.draft_skipping_reviewers` names has run on
  * PR `pr`'s `head` since it was last marked Ready: `not-yet` names the first
- * that has not, `unreadable` the read that failed. No read when the field
+ * that has not, `declined` one that answered it will not review this head (a
+ * pause or a skip), `unreadable` the read that failed. No read when the field
  * names none.
  */
 export async function draftSkippersRan(
@@ -115,7 +143,7 @@ export async function draftSkippersRan(
      */
     readyExpected?: boolean;
   } = {},
-): Promise<Outcome<true, "not-yet" | "unreadable">> {
+): Promise<Outcome<true, "not-yet" | "declined" | "unreadable">> {
   const apps = options.apps ?? draftSkippingReviewers();
   if (apps.length === 0) return ok(true);
   const timeline = await readTimeline(pr);
@@ -135,11 +163,17 @@ export async function draftSkippersRan(
       "not-yet",
       `the pull request's timeline does not show it marked Ready yet, so ${apps.join(", ")} cannot have run since`,
     );
-  for (const app of apps) {
-    const pending = draftSkipperPending(runs, app, head, readyAt);
-    if (pending !== null) return failed("not-yet", pending);
-  }
-  return ok(true);
+  const pending = apps.flatMap((app) => {
+    const why = draftSkipperPending(runs, app, head, readyAt);
+    return why === null
+      ? []
+      : [{ why, declined: draftSkipperDeclined(runs, app, readyAt) }];
+  });
+  const declined = pending.find((p) => p.declined);
+  if (declined !== undefined) return failed("declined", declined.why);
+  return pending[0] === undefined
+    ? ok(true)
+    : failed("not-yet", pending[0].why);
 }
 
 /**
@@ -158,7 +192,7 @@ export async function withdrawIfSkippersPending(
   withdraw = true,
 ): Promise<{ pending: boolean; failed: boolean }> {
   const ran = await draftSkippersRan(pr, head);
-  if (ran.ok || ran.failure.code !== "not-yet")
+  if (ran.ok || ran.failure.code === "unreadable")
     return { pending: false, failed: false };
   if (!withdraw) return { pending: true, failed: false };
   const standing = await announcements(pr);

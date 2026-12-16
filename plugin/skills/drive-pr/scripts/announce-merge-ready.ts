@@ -148,7 +148,7 @@ async function skippersGate(
 ): Promise<{ rc: number; pending: boolean }> {
   const skippers = await draftSkippersRan(pr, head);
   if (skippers.ok) return { rc: 0, pending: false };
-  const notYet = skippers.failure.code === "not-yet";
+  const notYet = skippers.failure.code !== "unreadable";
   console.error(
     `announce-merge-ready: ${skippers.failure.reason} — refusing to announce${notYet ? "; re-run once it has run on the Ready pull request" : ""}`,
   );

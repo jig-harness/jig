@@ -119,6 +119,13 @@ export async function runConvergencePhase(
     // Before the CI hold is released: what the summoned reviewers post is
     // worked while the hold still stands.
     const stage = await awaitReadyReviewers(context, status, reviewedHead);
+    // Its forge reads take time too: the release below needs the lock still held.
+    if (driverRuntime.compromised !== "") {
+      console.error(
+        `drive.ts: the ${driverRuntime.compromised} lock was recovered by another driver — not releasing the CI hold after reading the reviewers.`,
+      );
+      return SINGLE_INSTANCE_LOCK_EXIT;
+    }
     if (stage !== null) return stage;
   }
   const releaseAndReadFinalCiResult = await releaseAndReadFinalCi(

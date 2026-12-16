@@ -190,7 +190,7 @@ export function reviewerEvidenceProblem(): string | null {
 
 export {
   draftSkippingReviewers,
-  draftSkippingReviewersFrom,
+  draftSkippingReviewersFor,
 } from "./draft-skippers-config.ts";
 
 /**
