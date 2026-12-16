@@ -231,10 +231,5 @@ export function relayWorkItems(
       .map((n) => needItem(n, forges)),
     ...line.queue.map((q) => queueItem(q, forges)),
   ];
-  const seen = new Set<string>();
-  return all.filter((item) => {
-    if (seen.has(item.id)) return false;
-    seen.add(item.id);
-    return true;
-  });
+  return all;
 }

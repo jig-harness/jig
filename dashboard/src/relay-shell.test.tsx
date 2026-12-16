@@ -172,4 +172,16 @@ describe("shared Relay work model and WorkRecordLink", () => {
       if (item.issueUrl !== null) expect(item.issueUrl).toMatch(/^https?:\/\//);
     }
   });
+
+  it("keeps distinct records that share a target", () => {
+    const need = line.needs[0];
+    if (need === undefined) throw new Error("partial fixture missing need");
+    const items = relayWorkItems({
+      ...line,
+      needs: [...line.needs, { ...need, cause: "account-credit" }],
+    });
+    expect(items.filter((item) => item.source === "need")).toHaveLength(
+      line.needs.length + 1,
+    );
+  });
 });

@@ -192,12 +192,17 @@ export function viewQuery(filter: LogFilter): string {
  * host's zone, which the server may not be running in. A time that already
  * names its offset goes as it is.
  */
-export function rowsQuery(filter: LogFilter, timeZone: string | null): string {
+export function rowsQuery(
+  filter: LogFilter,
+  timeZone: string | null,
+  host: string | null = null,
+): string {
   const pairs = filterPairs(filter).map(([name, value]): [string, string] => {
     if ((name !== "from" && name !== "to") || timeZone === null)
       return [name, value];
     return [name, instantOf(value, timeZone) ?? value];
   });
+  if (host !== null) pairs.push(["host", host]);
   return queryOf(pairs);
 }
 
@@ -349,7 +354,7 @@ export function useFilter(): [LogFilter, (patch: Partial<LogFilter>) => void] {
     history.replaceState(
       null,
       "",
-      `${location.pathname}${pageQuery(next, location.search)}`,
+      `${location.pathname}${pageQuery(next, location.search)}${location.hash}`,
     );
   }, []);
   return [filter, patch];

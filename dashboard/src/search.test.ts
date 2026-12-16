@@ -127,6 +127,12 @@ describe("what goes to the server", () => {
     expect(rowsQuery(filter, null)).toBe("window=7d&repo=example-org/web");
     expect(rowsQuery(filter, "UTC")).toBe("window=7d&repo=example-org/web");
   });
+
+  it("passes a selected host to the History read", () => {
+    expect(rowsQuery(NONE, "UTC", "host-pine")).toBe(
+      "window=today&host=host-pine",
+    );
+  });
 });
 
 describe("what the page was opened with", () => {
@@ -221,6 +227,12 @@ describe("one parameter changed in place", () => {
         "?token=t&view=queue&group-by=repo",
       ),
     ).toBe("?token=t&view=queue&group-by=repo&window=7d");
+  });
+
+  it("keeps a Relay hash route when the filter changes", () => {
+    expect(
+      `${pageQuery(applyPatch(NONE, { window: "7d" }), "?token=t")}#history`,
+    ).toBe("?token=t&window=7d#history");
   });
 
   it("reads the queue's grouping, what happens when it names none it knows", () => {

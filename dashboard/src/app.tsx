@@ -114,6 +114,7 @@ export function App() {
   const { theme, setTheme } = useTheme();
   const scheme = schemeOf(theme);
   const [filter, setFilter] = useFilter();
+  const [requestedHostScope, setHostScope] = useHostFilter();
   const [pollRows, setPollRows] = useState(false);
   useEffect(() => {
     const forget = () => {
@@ -130,11 +131,17 @@ export function App() {
     };
   }, []);
   const state = useStateRead(token);
+  const hosts = useMemo(
+    () => hostsOf(state.data?.answer.line ?? null),
+    [state.data?.answer.line],
+  );
+  const hostScope = resolveHostScope(requestedHostScope, hosts);
   const rows = useRowsRead(
     filter,
     token,
     state.data?.answer.timeZone ?? null,
     pollRows,
+    hostScope,
   );
   if (state.failure?.kind === "refused" || rows.failure?.kind === "refused")
     return (
@@ -154,11 +161,11 @@ export function App() {
       token={token}
       theme={theme}
       setTheme={setTheme}
-      filter={filter}
-      setFilter={setFilter}
+      history={{ filter, setFilter }}
       state={state}
       rows={rows}
       onHistoryTab={setPollRows}
+      onHostScope={setHostScope}
     />
   );
 }
@@ -243,11 +250,14 @@ function usePageTab(
   return result;
 }
 
-function useScopedView(state: Read<StateRead>, rows: Read<RowsAnswer>) {
+function useScopedView(
+  state: Read<StateRead>,
+  rows: Read<RowsAnswer>,
+  setHostScope: (scope: HostScope) => void,
+) {
   const rawView = useResolvedView(state, rows);
-  const [requestedHostScope, setHostScope] = useHostFilter();
   const hosts = useMemo(() => hostsOf(rawView.line), [rawView.line]);
-  const hostScope = resolveHostScope(requestedHostScope, hosts);
+  const hostScope = resolveHostScope(hostScopeOf(location.search), hosts);
   const filteredLine = useMemo(
     () => filterLineByHost(rawView.line, hostScope),
     [rawView.line, hostScope],
@@ -263,23 +273,31 @@ function Page({
   token,
   theme,
   setTheme,
-  filter,
-  setFilter,
+  history,
   state,
   rows,
   onHistoryTab,
+  onHostScope,
 }: {
   token: string;
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  filter: LogFilter;
-  setFilter: (patch: Partial<LogFilter>) => void;
+  history: {
+    filter: LogFilter;
+    setFilter: (patch: Partial<LogFilter>) => void;
+  };
   state: Read<StateRead>;
   rows: Read<RowsAnswer>;
   onHistoryTab: (active: boolean) => void;
+  onHostScope: (scope: HostScope) => void;
 }) {
+  const { filter, setFilter } = history;
   const [popupRoot, setPopupRoot] = useState<HTMLElement | null>(null);
-  const { view, hosts, hostScope, setHostScope } = useScopedView(state, rows);
+  const { view, hosts, hostScope, setHostScope } = useScopedView(
+    state,
+    rows,
+    onHostScope,
+  );
   const { line, clock } = view;
   const [tab, setTabNow] = usePageTab(view.answer !== null, line, onHistoryTab);
   const counts = tabCounts(line, clock, rows.data?.total ?? null);
