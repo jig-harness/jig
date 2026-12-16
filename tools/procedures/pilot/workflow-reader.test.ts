@@ -321,6 +321,30 @@ describe("workflow_scope", () => {
             "      - id: resolve\n        if: false\n",
           ),
       ],
+      [
+        "with its checkout at another ref",
+        (text) =>
+          text.replace(
+            "    steps:\n      - uses: actions/checkout@v7\n      - id: resolve",
+            "    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: main\n      - id: resolve",
+          ),
+      ],
+      [
+        "with a step changing the tree before it",
+        (text) =>
+          text.replace(
+            "    steps:\n      - uses: actions/checkout@v7\n      - id: resolve",
+            "    steps:\n      - uses: actions/checkout@v7\n      - run: git checkout main\n      - id: resolve",
+          ),
+      ],
+      [
+        "without its checkout",
+        (text) =>
+          text.replace(
+            "    steps:\n      - uses: actions/checkout@v7\n      - id: resolve",
+            "    steps:\n      - id: resolve",
+          ),
+      ],
     ];
     for (const [what, edit] of edits) {
       const facts = await under(edit, {
@@ -332,6 +356,15 @@ describe("workflow_scope", () => {
         ["unknown", "unknown"],
       ]);
     }
+    const setUp = await under(
+      (text) =>
+        text.replace(
+          "    steps:\n      - uses: actions/checkout@v7\n      - id: resolve",
+          "    steps:\n      - uses: actions/checkout@v7\n      - uses: jdx/mise-action@v5\n      - id: resolve",
+        ),
+      { "services/orders/main.ts": EDIT, "release/version.json": "{ }\n" },
+    );
+    expect(setUp.suites.map(({ state }) => state)).toEqual(["runs", "runs"]);
   });
 
   it("counts a step's explicit tests against the tests the gate set selects", async () => {
@@ -386,6 +419,56 @@ describe("workflow_scope", () => {
       job: "gate-set",
       because: "which tests the step runs",
     });
+  });
+
+  it("leaves the environment unknown where an earlier write may not happen", async () => {
+    const write = 'echo "JIG_GATES_SKIP_SEPARATE_SUITES=1" >> "$GITHUB_ENV"';
+    const step = (head: string) => (text: string) =>
+      text.replace(
+        "      - name: Run gate set",
+        `      - name: Export the environment\n${head}\n        run: |\n          ${write}\n      - name: Run gate set`,
+      );
+    const cases: [string, (text: string) => string, Record<string, unknown>][] =
+      [
+        [
+          "a step that is switched off",
+          step("        if: false"),
+          { suite: "browser", state: "runs", job: "gate-set" },
+        ],
+        [
+          "a step that runs on some legs",
+          step("        if: matrix.part == 'tests'"),
+          {
+            suite: "browser",
+            state: "unknown",
+            job: "gate-set",
+            because: "which tests the step runs",
+          },
+        ],
+        [
+          "a write inside a shell condition",
+          (text) =>
+            text.replace(
+              "      - name: Run gate set",
+              `      - name: Export the environment\n        run: |\n          if [ "$SKIP" = "1" ]; then\n            ${write}\n          fi\n      - name: Run gate set`,
+            ),
+          {
+            suite: "browser",
+            state: "unknown",
+            job: "gate-set",
+            because: "which tests the step runs",
+          },
+        ],
+      ];
+    for (const [what, edit, expected] of cases) {
+      const facts = await under((text) =>
+        edit(text)
+          .replace('          JIG_GATES_SKIP_SEPARATE_SUITES: "1"\n', "")
+          .replace(BROWSER_JOB, ""),
+      );
+      const browser = facts.suites.find(({ suite }) => suite === "browser");
+      expect([what, browser]).toEqual([what, expected]);
+    }
   });
 
   it("counts a step with a leg's condition as run only where every leg it needs meets it", async () => {

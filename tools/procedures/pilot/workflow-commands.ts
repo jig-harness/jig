@@ -230,10 +230,15 @@ const envLines = (lines: readonly string[]): [string, number][] =>
     line.includes("GITHUB_ENV") ? [[line, at]] : [],
   );
 
-/** The environment variables a step writes to GitHub's environment file; null when it writes some in a form not read here. */
+/** Shell control flow or a command that may leave a write out. */
+const CONDITIONAL =
+  /\b(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|function|trap)\b|&&|\|\|/;
+
+/** The environment variables a step writes to GitHub's environment file; null when it writes some in a form not read here or under a shell condition. */
 export function envWritten(script: string): Fields | null {
   if (!script.includes("GITHUB_ENV")) return {};
   const lines = linesOf(script);
+  if (lines.some((line) => CONDITIONAL.test(line))) return null;
   const found: Fields = {};
   for (const [line, at] of envLines(lines))
     if (!lineIn(line, lines, at, found)) return null;

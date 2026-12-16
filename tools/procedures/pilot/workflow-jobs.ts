@@ -109,13 +109,25 @@ function plainPlace(step: Fields, settings: Fields): boolean {
   return plainDirectory && plainShell;
 }
 
+const CHECKOUT = /^actions\/checkout@/;
+/** The checkout inputs that leave the merge commit and the files it holds as they are. */
+const PLAIN_CHECKOUT = new Set([
+  "fetch-depth",
+  "fetch-tags",
+  "persist-credentials",
+]);
+/** The set-up actions before the router that change no file and no commit. */
+const QUIET_SETUP = new Set(["jdx/mise-action"]);
+
 /** Whether a step runs the router's script unchanged for a pull request. */
 function routerScript(step: Fields): boolean {
   const lines = linesOf(String(step.run ?? "")).filter(
     (line) => !SET_LINE.test(line),
   );
-  const event = String(fieldsOf(step.env).EVENT ?? "");
+  const env = fieldsOf(step.env);
+  const event = String(env.EVENT ?? "");
   return (
+    Object.keys(env).length === 1 &&
     ROUTER_EVENT.test(event) &&
     lines.length === ROUTER_SCRIPT.length &&
     lines.every((line, at) => line === ROUTER_SCRIPT[at])
@@ -134,16 +146,74 @@ const routerOutputs = (outputs: Fields, id: string): boolean =>
   isOutput(outputs.areas, id, "areas") &&
   isOutput(outputs.matrix, id, "matrix");
 
-/** The step of `job` that has the router resolve a pull request's change and whose outputs the job passes on; null when none does. */
-function routerIn(job: Fields, run: Fields): string | null {
-  const outputs = fieldsOf(job.outputs);
-  const settings = { ...run, ...fieldsOf(fieldsOf(job.defaults).run) };
-  for (const step of stepsOf(job)) {
-    if (!routerStep(step, settings)) continue;
+/** Whether `env` settles no variable. */
+const noEnv = (env: unknown): boolean =>
+  env === undefined || (isRecord(env) && Object.keys(env).length === 0);
+
+/** Whether a step checks out the merge commit and its files as they are. */
+function plainCheckout(step: Fields, settings: Fields): boolean {
+  if (!CHECKOUT.test(String(step.uses ?? ""))) return false;
+  if (!plainPlace(step, settings)) return false;
+  if (readConditions(step.if).all.length > 0) return false;
+  if (step.with !== undefined && !isRecord(step.with)) return false;
+  return Object.keys(fieldsOf(step.with)).every((input) =>
+    PLAIN_CHECKOUT.has(input),
+  );
+}
+
+/** Whether a step before the router changes no file and no commit. */
+function quietBeforeRouter(step: Fields, settings: Fields): boolean {
+  if (step.uses === undefined) return false;
+  if (!plainPlace(step, settings)) return false;
+  if (readConditions(step.if).all.length > 0) return false;
+  const name = String(step.uses).split("@")[0] ?? "";
+  return QUIET_SETUP.has(name);
+}
+
+/** The index of the step that resolves the change and whose outputs `outputs` pass on; -1 when none does. */
+function routerIndex(
+  steps: readonly Fields[],
+  outputs: Fields,
+  settings: Fields,
+): number {
+  return steps.findIndex((step) => {
     const id = textOf(step.id) ?? "";
-    if (routerOutputs(outputs, id)) return id;
+    return routerStep(step, settings) && routerOutputs(outputs, id);
+  });
+}
+
+/** Whether the steps before the router leave its merge commit and files checked out. */
+function setupBeforeRouter(
+  steps: readonly Fields[],
+  settings: Fields,
+): boolean {
+  let checkouts = 0;
+  for (const step of steps) {
+    if (CHECKOUT.test(String(step.uses ?? ""))) {
+      if (checkouts > 0 || !plainCheckout(step, settings)) return false;
+      checkouts++;
+      continue;
+    }
+    if (!quietBeforeRouter(step, settings)) return false;
   }
-  return null;
+  return checkouts === 1;
+}
+
+/** The step of `job` that has the router resolve a pull request's change from a checkout of the merge commit, whose outputs the job passes on; null when none does. */
+function routerIn(
+  job: Fields,
+  { env, run }: Pick<Context, "env" | "run">,
+): string | null {
+  if (!noEnv(env) || !noEnv(job.env)) return null;
+  const steps = stepsOf(job);
+  const settings = { ...run, ...fieldsOf(fieldsOf(job.defaults).run) };
+  const outputs = fieldsOf(job.outputs);
+  const at = routerIndex(steps, outputs, settings);
+  if (at < 0) return null;
+  const step = steps[at] ?? {};
+  return setupBeforeRouter(steps.slice(0, at), settings)
+    ? (textOf(step.id) ?? "")
+    : null;
 }
 
 /** A workflow's jobs, and what holds for all of them. */
@@ -168,7 +238,7 @@ function legsFor(job: Fields, context: Context): Legs {
     typeof matrix === "string" ? matrix.trim() : "",
   )?.[1];
   return router !== undefined &&
-    routerIn(fieldsOf(context.jobs[router]), context.run) !== null
+    routerIn(fieldsOf(context.jobs[router]), context) !== null
     ? "routed"
     : legsOf(matrix);
 }
@@ -225,13 +295,18 @@ function stepRuns(
   });
 }
 
-/** What later steps know of GitHub's environment after `step`: the variables before, and those it writes. */
+/** What later steps know of GitHub's environment after `step`: the variables before, and those it writes when it is known to run. */
 function afterEnv(written: Fields | null, step: Fields): Fields | null {
   if (written === null) return null;
+  const conditions = readConditions(step.if).all;
+  if (conditions.some((one) => one.kind === "never")) return written;
+  const always = conditions.length === 0;
   if (step.uses !== undefined)
     return QUIET_ACTION.test(String(step.uses)) ? written : null;
   const more = envWritten(String(step.run ?? ""));
-  return more === null ? null : { ...written, ...more };
+  if (more === null) return null;
+  if (Object.keys(more).length === 0) return written;
+  return always ? { ...written, ...more } : null;
 }
 
 /** The steps of the job `id` that run tests or may, alike ones once. */
@@ -300,14 +375,13 @@ export function readWorkflow(text: string): Outcome<Workflow, "unavailable"> {
     return unavailable("not one this reader knows the form of");
   const ids = Object.keys(jobs);
   const run = fieldsOf(fieldsOf(document.defaults).run);
+  const base = { jobs, env: document.env, run };
   const routers = ids.filter(
-    (id) => routerIn(fieldsOf(jobs[id]), run) !== null,
+    (id) => routerIn(fieldsOf(jobs[id]), base) !== null,
   );
   const hold = holdOf(jobs[routers[0] ?? ""]);
   const context: Context = {
-    jobs,
-    env: document.env,
-    run,
+    ...base,
     isTrusted: trustIn(routers, hold),
   };
   const jobOf = (id: string): WorkflowJob => {
