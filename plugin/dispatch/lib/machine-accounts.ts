@@ -45,6 +45,7 @@ const ACCOUNT_KEYS = [
   "identity",
   "max_per_account",
   "stages",
+  "stage_caps",
   "tiers",
   "pass_timeout",
   "escalate_repairs",

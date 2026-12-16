@@ -174,7 +174,7 @@
 .fh-meter i.used {
 	background: var(--mint);
 }
-.fh-meter i:nth-child(7) {
+.fh-meter i.group-start {
 	margin-left: 5px;
 }
 .fh-report {

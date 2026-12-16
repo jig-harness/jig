@@ -336,7 +336,11 @@ pre-flight.
      [references/review-and-arm.md § Pre-PR code review gate](references/review-and-arm.md#pre-pr-code-review-gate).
    - Run `commit-prefix.ts` if `pull_requests.commit_prefix` is set, push the
      branch (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git push -u <remote> "<branch>"`),
-     never bypassing a failing pre-push hook, and open the PR with
+     under the seconds left before this session's deadline (at most 3600, keeping
+     time to record the result) in place of `3600` when its prompt states one,
+     starting no push whose pre-push hook may run the full gates once two thirds
+     of the deadline have passed unless it can finish before the deadline, never
+     bypassing a failing pre-push hook, and open the PR with
      `bun "${CLAUDE_SKILL_DIR}/scripts/pr-plan.ts" open --issue-json issue.json`. Include a mandatory
      `## Out-of-tree follow-ups` section (explicit `_None — merging this PR
      completes the issue._` if none; see

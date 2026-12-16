@@ -18,7 +18,7 @@ interface ScopedRotationCursor extends RotationCursor {
 export type RotationCursors = ReadonlyMap<string, RotationCursor>;
 
 /** The launching stage a record advances: a takeover is a re-arm. */
-export function launchStage(record: LaunchRecord): ServedStage {
+export function launchStage(record: Pick<LaunchRecord, "action">): ServedStage {
   return record.action === "takeover" ? "rearm" : record.action;
 }
 

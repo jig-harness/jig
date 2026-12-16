@@ -141,7 +141,10 @@ Every other read that cannot be completed holds the issue back rather than
 admitting it. An issue whose label list came back truncated is held back,
 because a solo-only flag could be on the part that was not read. An issue
 with no size, no type, or only context or area labels the
-configuration does not know is held back too, with a reason that says what to set. An issue with no priority is
+configuration does not know is held back too. When the issue's Jira edit
+screen does not offer the size field, work-batch skips the suggestion to set
+it. The issue still needs a batchable size to join.
+An issue with no priority is
 held back last and listed as a labelling gap: it is unranked, not the least
 urgent. The issue is not dropped without a word.
 

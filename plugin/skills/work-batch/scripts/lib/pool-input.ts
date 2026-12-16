@@ -7,7 +7,11 @@ import {
   type EpicRecognition,
   isEpic,
 } from "../../../../shared/tracker-labels.ts";
-import type { PoolIssue } from "../../../do-item/scripts/lib/tracker/port.ts";
+import {
+  type Facet,
+  FACETS,
+  type PoolIssue,
+} from "../../../do-item/scripts/lib/tracker/port.ts";
 import { Refusal } from "./errors.ts";
 import { parseMs } from "../../../../shared/time.ts";
 
@@ -15,6 +19,9 @@ const isText = (v: unknown): v is string => typeof v === "string";
 const isTextList = (v: unknown) => Array.isArray(v) && v.every(isText);
 const hasTexts = (v: unknown, keys: readonly string[]) =>
   isRecord(v) && keys.every((k) => isText(v[k]));
+
+const isFacetList = (v: unknown): v is Facet[] =>
+  Array.isArray(v) && v.every((f) => FACETS.includes(f as Facet));
 
 /** Each field of the pool form, with what it must be. Every one is required. */
 const POOL_FIELDS: ReadonlyArray<
@@ -52,6 +59,11 @@ function fieldProblem(issue: Record<string, unknown>): string | null {
     !isText(issue.nativeType)
   )
     return "nativeType must be a string or null when given";
+  if (
+    issue.unavailableFacets !== undefined &&
+    !isFacetList(issue.unavailableFacets)
+  )
+    return "unavailableFacets must be a list of facet names when given";
   const bad = POOL_FIELDS.find(([field, ok]) => !ok(issue[field]));
   return bad === undefined ? null : `${bad[0]} must be ${bad[2]}`;
 }
@@ -100,6 +112,9 @@ export function parsePoolIssues(
       // A reader of an earlier release wrote no facets: none of either.
       type: typeof issue.type === "string" ? issue.type : null,
       size: typeof issue.size === "string" ? issue.size : null,
+      ...(isFacetList(issue.unavailableFacets)
+        ? { unavailableFacets: issue.unavailableFacets }
+        : {}),
     };
   });
 }

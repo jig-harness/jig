@@ -187,10 +187,13 @@ make, use the entry's term instead.
 - **Invariant** — the tool-independent statement of a practice ("every
   committed generated file has a drift check"), as opposed to any particular
   tool that implements it.
+<a id="disposition"></a>
+
 - **Disposition** — a written behavioral default ("systematic over
   improvised", "no backward compatibility yet") paired with the explicit
   condition under which it flips (its *flip condition*). A disposition
-  without a flip condition becomes dogma.
+  without a flip condition becomes dogma. In the Procedures pilot's records it
+  means something else: a person's decision about one *finding*.
 - **Tool delta** — a runtime-specific instruction file (`CLAUDE.md`,
   `.cursorrules`, …) carrying only what is specific to that runtime, with the
   universal instruction file brought in by the runtime's import or native
@@ -1344,6 +1347,9 @@ make, use the entry's term instead.
   on failure; if the watcher itself stops, the report goes missing and the
   monitor raises the incident. Reporting only on failure would make a dead
   watcher look like a healthy quiet one.
+
+<a id="digest"></a>
+
 - **Digest (content digest)** — a hash of an artifact's exact bytes, such as
   the `sha256:…` that names a container image (`image@sha256:…`). Unlike a
   tag, which can be moved to other bytes, a digest always names the same
@@ -1501,6 +1507,25 @@ make, use the entry's term instead.
   fixed revision of a shared *procedure catalog*.
 - **Procedure catalog** — a proposed collection of named procedures,
   checks and instructions that a team maintains in its own repository.
+
+<a id="finding"></a>
+
+- **Finding (Procedures pilot)** — one cause that a check reported in one
+  repository. Seeing the same cause again updates it rather than adding
+  another.
+
+<a id="intervention"></a>
+
+- **Intervention** — in the proposed Procedures pilot, a merged change meant
+  to remove the cause of a *finding*, recorded with the goal it should meet.
+
+<a id="recheck"></a>
+
+- **Recheck** — in the proposed Procedures pilot, a later look, after an
+  *intervention*, at whether its cause is still there.
+
+<a id="judge"></a>
+
 - **Judge** — in the proposed Procedures pilot, a model that examines
   the same evidence as a check and can propose adding or dismissing a
   finding. An independent grader assesses the result.
@@ -1510,6 +1535,26 @@ make, use the entry's term instead.
 - **Jig Exchange** — a proposed directory for finding extensions, their
   authors, access requirements and evaluation results. A listing grants
   no permission to run an extension.
+
+- <a id="blind-reading"></a>**Blind reading** — an independent account of
+  what a pull request diff's observable behaviour does, written from only
+  the relevant diff and bounded code context. It is frozen before a
+  separate comparison sees the description, and excludes the title, commit
+  messages, issue text, prior reviews, check results and future fixes.
+  The comparison checks the description against it, grounding each
+  material discrepancy — an omitted side effect, scope creep or a claim of
+  unfinished behaviour — in evidence. It checks whether a description
+  matches the diff, not whether the change does what the issue asked
+  (*checking intent*), and adds to ordinary semantic review rather than
+  replacing it
+  ([M7](modules/M7-pr-lifecycle-review/README.md#checking-a-description-against-the-diff-a-study),
+  [the study](design/blind-reading-study.md)).
+- <a id="checking-intent"></a>**Checking intent** — asking whether a
+  change does what its issue and acceptance criteria asked, which an
+  intent-aware reviewer's issue context helps answer. Distinct from a
+  *blind reading*, which asks whether the description matches the diff's
+  observable behaviour; an accurate description can still be the wrong
+  change.
 
 - **Shadow reviewer** — an in-house automated PR reviewer that runs alongside
   commercial review bots in comment-only mode, so its quality can be measured

@@ -30,7 +30,7 @@ export type ExclusionReason =
   | { kind: "solo-area"; area: string; flags: string[] }
   | { kind: "urgent" }
   | { kind: "conflicting-size-labels"; sizes: string[] }
-  | { kind: "not-batchable-size"; size: string | null }
+  | { kind: "not-batchable-size"; size: string | null; unavailable?: true }
   | { kind: "conflicting-repo-labels"; repos: string[] }
   | { kind: "wrong-repo"; repo: string | null }
   | { kind: "conflicting-type-labels"; types: string[] }
@@ -198,7 +198,13 @@ const urgentReason: Check = (issue) =>
 const sizeReason: Check = (issue, policy) => {
   if (policy.facets)
     return batchableSizeOf(issue, policy) === null
-      ? { kind: "not-batchable-size", size: issue.size }
+      ? {
+          kind: "not-batchable-size",
+          size: issue.size,
+          ...(issue.unavailableFacets?.includes("size")
+            ? { unavailable: true as const }
+            : {}),
+        }
       : null;
   const sizeLabels = issue.labels.filter((l) => policy.knownSizes.includes(l));
   if (sizeLabels.length > 1)
@@ -419,9 +425,11 @@ const DESCRIBE: Describers = {
   "conflicting-size-labels": (r) =>
     `conflicting size labels (${codes(r.sizes)}); keep one and re-run`,
   "not-batchable-size": (r, policy) =>
-    r.size === null
-      ? noSizeLabel(policy)
-      : `size ${code(r.size)} is too large to batch`,
+    r.unavailable
+      ? "size is unavailable for this issue, so it cannot join a batch"
+      : r.size === null
+        ? noSizeLabel(policy)
+        : `size ${code(r.size)} is too large to batch`,
   "conflicting-repo-labels": (r) =>
     `conflicting repository labels (${codes(r.repos)}); keep one and re-run`,
   "wrong-repo": (r, policy) =>

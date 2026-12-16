@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { healthData, median } from "./healthData";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import Health from "./Health";
+import { capacitySlots, healthData, median } from "./healthData";
 
 test("the aggregate ignores stale capacity without losing the last known history", () => {
   const full = healthData("All", 7),
@@ -19,4 +22,36 @@ test("cycle time combines individual observations across hosts", () => {
     );
     expect(combined.series).toHaveLength(period);
   }
+});
+test("capacity slot gaps follow host boundaries", () => {
+  const gaps = (slots: number[]) =>
+    capacitySlots(
+      slots.map((n, i) => ({
+        host: (["Cedar", "Elm", "Pine"] as const)[i],
+        busy: 1,
+        slots: n,
+      })),
+    ).flatMap((slot, i) => (slot.groupStart ? [i] : []));
+  expect(gaps([2, 5, 1])).toEqual([2, 7]);
+  expect(gaps([8, 1])).toEqual([8]);
+  expect(gaps([9])).toEqual([]);
+
+  const rendered = (scope: "All" | "Elm") =>
+    [
+      ...renderToStaticMarkup(
+        createElement(Health, {
+          items: [],
+          scope,
+          setScope: () => undefined,
+          selected: undefined,
+          order: [],
+          setOrder: () => undefined,
+        }),
+      )
+        .split('<div class="fh-meter">')[1]
+        .split("</div>")[0]
+        .matchAll(/<i class="([^"]*)"/g),
+    ].flatMap((m, i) => (m[1].includes("group-start") ? [i] : []));
+  expect(rendered("All")).toEqual([healthData("Cedar", 7).slots ?? -1]);
+  expect(rendered("Elm")).toEqual([]);
 });

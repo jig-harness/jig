@@ -376,5 +376,8 @@ export function buildTelemetryRecord(input: {
     cache_read_tokens: brief.tokens.cache_read,
     output_tokens: brief.tokens.output,
     cost_micros: brief.cost_micros,
+    context_attached: brief.context_attached,
+    session_key_used: brief.session !== null,
+    session_reused: brief.session?.reused === true,
   };
 }

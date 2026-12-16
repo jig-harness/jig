@@ -310,3 +310,19 @@ for (const status of [403, 404] as const)
       "broader issue listing",
     );
   });
+
+test("Jira reports the metadata fallback even when the broader listing is empty", async () => {
+  const { t } = jira(
+    routes({
+      "GET issue/createmeta/ENG/issuetypes": new JiraApiError("Denied", {
+        status: 403,
+      }),
+      "POST search/jql": () => page(),
+    }),
+    { taxonomy, issue_tracker: { facets: nativeType } },
+  );
+  const read = await readReady(t);
+  expect(read.read).toBe(0);
+  expect(read.readWarnings).toHaveLength(1);
+  expect(read.readWarnings?.[0]).toContain("HTTP 403");
+});
