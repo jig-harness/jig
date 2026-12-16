@@ -122,3 +122,6 @@ PRIORITIES
 
 # an ordinary abbreviation for a vendor document, not a term of art
 FAQ
+
+# repository review-lens identifier prefix (`LENS-NNN`, defined under Review lens in GLOSSARY.md)
+LENS
