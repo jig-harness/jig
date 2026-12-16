@@ -448,6 +448,36 @@ describe("drive-status.ts terminal states", () => {
       expect(JSON.parse(drive.stdout).total).toBe(0);
     });
 
+    it("summary-findings.ts names a policy refusal, not unread reviewer reviews", () => {
+      const { dir } = writeFixture({ threads: [], reviewedSha: null });
+      const r = Bun.spawnSync(
+        scriptArgv(join(SCRIPTS, "summary-findings.ts"), "999", "--json"),
+        {
+          env: {
+            ...process.env,
+            PATH: `${binDir}${delimiter}${process.env.PATH}`,
+            DRIVE_PR_FIXTURES: dir,
+            ...noReviewerEnv(["example-review[bot]"]),
+            JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "",
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const out = { exitCode: r.exitCode, stdout: r.stdout.toString() };
+      expectSpawnExit(
+        { ...out, stderr: r.stderr.toString() },
+        1,
+        "the policy refusal fails closed",
+      );
+      const stderr = r.stderr.toString();
+      expect(stderr).toContain(
+        "review.draft_skipping_reviewers cannot be read",
+      );
+      expect(stderr).toContain("fails closed");
+      expect(stderr).not.toContain("cannot read example-review[bot]'s reviews");
+    });
+
     it("summary-findings.ts reads no PR comments for the drive when no reviewer is named", async () => {
       // A `gh` that always fails: any read of the PR's comments is an error.
       const failingBin = mkdtempSync(join(tmpdir(), "drive-no-gh-"));

@@ -65,7 +65,7 @@ import {
   reviewerLabel,
 } from "../overlay.ts";
 import { withObservedEvaluation } from "../gh-conditional.ts";
-import { summaryReport } from "../../summary-findings.ts";
+import { readSummaryReport } from "../../summary-findings.ts";
 import {
   checkRunListing,
   ciReportFor,
@@ -884,19 +884,20 @@ async function evaluateFresh(
   report.openThreadKeys = threads.map((t) => String(t.threadId)).sort();
   report.openThreadVersions = openThreadVersions(threads);
 
-  const summary = await summaryReport(
+  const summaryRead = await readSummaryReport(
     Number(ctx.pr),
     `${ctx.owner}/${ctx.repo}`,
     true,
     undefined,
     report.apiHead,
   );
-  if (summary === null) {
+  if (summaryRead.report === null) {
     return readFailure(
       report,
-      `cannot enumerate summary-only findings on #${ctx.pr}`,
+      `cannot enumerate summary-only findings on #${ctx.pr}: ${summaryRead.failure}`,
     );
   }
+  const summary = summaryRead.report;
   report.summaryTotal = summary.total;
   report.summaryIgnoredBacklogKeys = summary.ignoredBacklog
     .map((entry) => entry.fingerprint)

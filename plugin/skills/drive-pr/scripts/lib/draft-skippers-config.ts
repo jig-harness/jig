@@ -146,37 +146,57 @@ function listAt(
   };
 }
 
-/**
- * The list the last whole branch read in this process named, or `null`
- * before one read: what a reader with no driver context of its own — the
- * status gate's summary reader — answers an unreadable base with, before
- * the user and environment layers.
- */
-let lastWholeRead: string[] | null = null;
+/** The policy commits the environment names; either may be empty. */
+function policyCommits(): { base: string; bound: string } {
+  const named = (variable: string) => (process.env[variable] ?? "").trim();
+  return {
+    base: named(POLICY_BASE_VARIABLE),
+    bound: named(POLICY_BOUND_VARIABLE),
+  };
+}
 
-/** The list the last whole branch read in this process named, or `null`. */
+/**
+ * The cache key of a whole branch read: the repository root and the policy
+ * commits it reads. A process that serves more than one repository or pull
+ * request never answers one's unreadable base with another's list.
+ */
+function cacheKey(commits: { base: string; bound: string }): string {
+  return JSON.stringify([
+    consumerRoot(process.cwd(), process.env),
+    commits.base,
+    commits.bound,
+  ]);
+}
+
+/**
+ * The list the last whole branch read for this repository and these policy
+ * commits in this process named: what a reader with no driver context of its
+ * own — the status gate's summary reader — answers an unreadable base with,
+ * before the user and environment layers. `null` before one read, or when
+ * another repository or policy commit wrote the last one.
+ */
+const lastWholeRead = new Map<string, string[]>();
+
+/** The list the last whole branch read for this repository and policy commits named, or `null`. */
 export function lastReadDraftSkippingReviewers(): string[] | null {
-  return lastWholeRead;
+  return lastWholeRead.get(cacheKey(policyCommits())) ?? null;
 }
 
 function branchLists(): DraftSkippers {
-  const named = (variable: string) => (process.env[variable] ?? "").trim();
-  const base = listAt(
-    named(POLICY_BASE_VARIABLE),
-    POLICY_BASE_VARIABLE,
-    "base",
-  );
-  const boundCommit = named(POLICY_BOUND_VARIABLE);
-  if (boundCommit === "") {
-    if (base.unreadable === null) lastWholeRead = base.apps;
+  const commits = policyCommits();
+  const base = listAt(commits.base, POLICY_BASE_VARIABLE, "base");
+  if (commits.bound === "") {
+    if (base.unreadable === null)
+      lastWholeRead.set(cacheKey(commits), base.apps);
     return base;
   }
-  const bound = listAt(boundCommit, POLICY_BOUND_VARIABLE, "integration");
+  const bound = listAt(commits.bound, POLICY_BOUND_VARIABLE, "integration");
   const merged: DraftSkippers = {
     apps: [...new Set([...bound.apps, ...base.apps])],
     unreadable: base.unreadable ?? bound.unreadable,
     trusted: base.unreadable === null || bound.unreadable === null,
   };
-  if (merged.unreadable === null) lastWholeRead = merged.apps;
+  if (merged.unreadable === null)
+    lastWholeRead.set(cacheKey(commits), merged.apps);
   return merged;
 }

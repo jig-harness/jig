@@ -366,7 +366,8 @@ describe("reviewer protocol", () => {
       [
         process.execPath,
         "-e",
-        `import { draftSkippingReviewers, draftSkippingReviewersFor, lastReadDraftSkippingReviewers } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
+        `import { renameSync } from "node:fs";
+import { draftSkippingReviewers, draftSkippingReviewersFor, lastReadDraftSkippingReviewers } from ${JSON.stringify(join(import.meta.dir, "../scripts/lib/overlay.ts"))};
 try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e)); }`,
       ],
       { cwd: repo, env },
@@ -459,7 +460,7 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
     ).toContain("must be a list of distinct");
   });
 
-  it("answers an unreadable base with the list last read whole in this process", () => {
+  it("answers an unreadable base with the list last read whole for this repository and policy commits", () => {
     const list = (apps: string[]) =>
       `review:\n  draft_skipping_reviewers: [${apps.join(", ")}]\n`;
     const result = JSON.parse(
@@ -467,10 +468,19 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
         { base: list(["coderabbitai"]) },
         {},
         `(() => {
+          const cwd = process.cwd();
           const before = draftSkippingReviewersFor(lastReadDraftSkippingReviewers());
-          process.env.DRIVE_PR_POLICY_BASE = "";
+          renameSync(cwd + "/.git", cwd + "/.git-off");
           const after = draftSkippingReviewersFor(lastReadDraftSkippingReviewers());
-          return { before, after, last: lastReadDraftSkippingReviewers() };
+          const last = lastReadDraftSkippingReviewers();
+          renameSync(cwd + "/.git-off", cwd + "/.git");
+          const base = process.env.DRIVE_PR_POLICY_BASE;
+          process.env.DRIVE_PR_POLICY_BASE = "f".repeat(40);
+          const otherCommit = lastReadDraftSkippingReviewers();
+          process.env.DRIVE_PR_POLICY_BASE = base;
+          process.env.JIG_CONSUMER_ROOT = cwd + "-other";
+          const otherRoot = lastReadDraftSkippingReviewers();
+          return { before, after, last, otherCommit, otherRoot };
         })()`,
         list([]),
       ),
@@ -481,6 +491,8 @@ try { console.log(JSON.stringify(${read})); } catch (e) { console.log(String(e))
     expect(result.after.apps).toEqual(["coderabbitai"]);
     expect(result.after.trusted).toBe(true);
     expect(result.after.unreadable).toContain("cannot be read");
+    expect(result.otherCommit).toBeNull();
+    expect(result.otherRoot).toBeNull();
   });
 
   it("adds a stacked layer's list to the integration branch's, never removing from it", () => {

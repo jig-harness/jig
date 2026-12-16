@@ -755,29 +755,30 @@ function namedReviewBodyFormat(app: string): ReviewBodyFormat | undefined {
   return profile.bodyFormat;
 }
 
+type NamedReviewBodySources =
+  | { sources: ReviewBodySource[]; refusal: null }
+  | { sources: null; refusal: string };
+
 /**
  * The named draft-skipping reviewers apart from the configured reviewer
  * whose review bodies Jig supports reading: a reviewer Ready summons whose
  * summary-only findings the configured reviewer's gate would not read. An
- * unreadable base policy is answered by the list last read whole in this
- * process, or a trusted user or environment layer; when neither names the
- * reviewers it fails closed (`null`) rather than pass for a policy that
- * names nobody, since a named reviewer's review-body findings could then
- * go unread.
+ * unreadable base policy is answered by the list last read whole for this
+ * repository and policy commits, or a trusted user or environment layer;
+ * when neither names the reviewers it fails closed, returning the refusal
+ * rather than pass for a policy that names nobody, since a named
+ * reviewer's review-body findings could then go unread.
  */
-function namedReviewBodySources(): ReviewBodySource[] | null {
+function namedReviewBodySources(): NamedReviewBodySources {
   const configured = reviewerApp();
   const { apps, unreadable, trusted } = draftSkippingReviewersFor(
     lastReadDraftSkippingReviewers(),
   );
   if (!trusted) {
-    console.error(
-      `summary-findings: review.draft_skipping_reviewers cannot be read: ${unreadable}; no list has been read from the base branch and no user or environment layer names the reviewers to wait for.`,
-    );
-    console.error(
-      "  The list fails closed: a named reviewer's review-body findings cannot be ruled out.",
-    );
-    return null;
+    return {
+      sources: null,
+      refusal: `review.draft_skipping_reviewers cannot be read: ${unreadable}; no list has been read from the base branch for this repository and policy commits and no user or environment layer names the reviewers to wait for, so the summary reader fails closed (a named reviewer's review-body findings cannot be ruled out)`,
+    };
   }
   const out: ReviewBodySource[] = [];
   for (const app of apps) {
@@ -786,7 +787,7 @@ function namedReviewBodySources(): ReviewBodySource[] | null {
     if (format === undefined) continue;
     out.push({ app, format });
   }
-  return out;
+  return { sources: out, refusal: null };
 }
 
 /** Two summary reports' findings and totals as one, de-duplicated by fingerprint. */
@@ -867,29 +868,36 @@ async function stickySummaryReport(
   });
 }
 
+/** The summary report a read produced, or why it produced none. */
+export type SummaryReportRead =
+  | { report: SummaryReport; failure: null }
+  | { report: null; failure: string };
+
 /**
- * Read the normal summary-only finding report in this process. Callers inside
- * a status evaluation share its observed issue-comment and review reads with
- * the other evidence gathered for that evaluation. A named draft-skipping
- * reviewer whose review bodies Jig can read is read beside the configured
- * reviewer, and a review that cannot be read returns `null` (refusing
- * convergence) rather than converging over findings that were not read.
+ * Read the normal summary-only finding report in this process, keeping the
+ * reason a failure failed with. Callers inside a status evaluation share
+ * its observed issue-comment and review reads with the other evidence
+ * gathered for that evaluation. A named draft-skipping reviewer whose review
+ * bodies Jig can read is read beside the configured reviewer, and a review
+ * that cannot be read fails (refusing convergence) rather than converging
+ * over findings that were not read.
  */
-export async function summaryReport(
+export async function readSummaryReport(
   prNumber: number,
   repo: string,
   configuredReviewerOnly: boolean,
   comments?: IssueComment[],
   currentHead?: string,
-): Promise<SummaryReport | null> {
+): Promise<SummaryReportRead> {
+  const reviewsFailure = `cannot read ${reviewerApp()}[bot]'s reviews of #${prNumber}`;
   try {
     const named = namedReviewBodySources();
-    if (named === null) return null;
+    if (named.refusal !== null) return { report: null, failure: named.refusal };
     if (
       readsNoComments(configuredReviewerOnly, undefined) &&
-      named.length === 0
+      named.sources.length === 0
     )
-      return emptyReport(prNumber);
+      return { report: emptyReport(prNumber), failure: null };
 
     const issueComments =
       comments ?? (await issueCommentsFor(repo, prNumber, undefined));
@@ -911,8 +919,8 @@ export async function summaryReport(
         configuredReviewerOnly,
         currentHead,
       );
-    if (report === null) return null;
-    for (const source of named) {
+    if (report === null) return { report: null, failure: reviewsFailure };
+    for (const source of named.sources) {
       const extra = await reviewBodyReportFor(
         prNumber,
         repo,
@@ -920,16 +928,38 @@ export async function summaryReport(
         source.app,
         source.format,
       );
-      if (extra === null) return null;
+      if (extra === null) return { report: null, failure: reviewsFailure };
       report = mergeSummaryReports(report, extra);
     }
-    return report;
+    return { report, failure: null };
   } catch (error) {
     // This boundary is evidence only: an unreadable response or reviewer
     // payload must reach evaluate() as INDETERMINATE, not reject its promise.
     swallow(error, "summary finding evidence is indeterminate");
-    return null;
+    return { report: null, failure: reviewsFailure };
   }
+}
+
+/**
+ * Read the normal summary-only finding report in this process; `null` when
+ * it cannot be read (refusing convergence).
+ */
+export async function summaryReport(
+  prNumber: number,
+  repo: string,
+  configuredReviewerOnly: boolean,
+  comments?: IssueComment[],
+  currentHead?: string,
+): Promise<SummaryReport | null> {
+  return (
+    await readSummaryReport(
+      prNumber,
+      repo,
+      configuredReviewerOnly,
+      comments,
+      currentHead,
+    )
+  ).report;
 }
 
 function printAddressProbe(
@@ -1056,19 +1086,17 @@ export async function executeSummaryFindings(
     );
   }
 
-  const report = await summaryReport(
+  const summary = await readSummaryReport(
     prNumber,
     repo,
     configuredReviewerOnly,
     issueComments,
   );
-  if (report === null) {
-    printCliErr(
-      `summary-findings: cannot read ${reviewerApp()}[bot]'s reviews of #${prNumber}`,
-    );
+  if (summary.report === null) {
+    printCliErr(`summary-findings: ${summary.failure}`);
     return 1;
   }
-  printCliOut(formatJson(compactSummaryReport(report), pretty));
+  printCliOut(formatJson(compactSummaryReport(summary.report), pretty));
   return 0;
 }
 
