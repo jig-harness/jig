@@ -95,7 +95,7 @@ breaking implementation into tasks or freezing any interface.
   MCP tools, plugin, dispatcher, harness, worker, integration runtime
   and external adapters.
   Account for setup and revocation as well as normal operation. Name the
-  owner, caller, recipient, identity, permission, scope and point at
+  owner, caller, recipient, hub instance, identity, permission, scope and point at
   which each consequential action becomes authoritative.
 - Specify each request, response, event, acknowledgement and error.
   Describe how each message version maps to transports and routes,
@@ -165,6 +165,21 @@ and keep all application interfaces private. Where a sender needs a
 public path, expose only its registered `/webhooks/` route through the
 webhook tunnel.
 
+Bind every exchange to a [hub instance](hub-data.md#instance-boundaries).
+A trusted listener or registered integration route fixes the expected
+instance. Verify the caller and intended recipient against that
+instance's keys and policy. A header, host name or field supplied by
+a caller cannot select a different instance. Pass the verified context
+to storage and background jobs. Refuse missing or conflicting bindings.
+
+Bind credentials, enrollment, sessions, grants, signing and delegation
+to that identity. Include it in signed requests and replies. Scope
+feed subscriptions, cursors, idempotency keys and receipts to the same
+instance. Recheck the binding on reconnect, delivery and replay.
+Keep each external route and its verification secret specific to one
+instance. A client switching hubs must open a new session and cannot
+reuse the previous hub's cached answers or pending requests.
+
 | Caller and proof | Allowed scope |
 | --- | --- |
 | Viewer via a trusted private front or a verified human session on its own listener | Granted repositories and permitted host details. Protect browser requests that change state against [cross-site request forgery](../GLOSSARY.md#csrf). |
@@ -213,8 +228,8 @@ Being on the same machine confers no authority.
    at approval and again atomically with consuming the grant. Seal
    credentials to the approved temporary key.
 3. Require the credential and a fresh [signed request](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2)
-   on each enrolled request, including reconnects. Cover destination,
-   method, path, query, verified body digest, credential identifier,
+   on each enrolled request, including reconnects. Cover instance identity,
+   destination, method, path, query, verified body digest, credential identifier,
    incarnation, authority generation, recovery epoch, creation time, short
    expiry and a one-use nonce. Check the signature against the enrolled
    key. Reject stale or reused proofs before admitting work. Keep consumed

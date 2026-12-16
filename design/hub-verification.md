@@ -70,6 +70,7 @@ Refuse the operation where a required guarantee cannot be enforced.
 
 | Boundary | Rule to check | Deliberate fault the check must catch |
 | --- | --- | --- |
+| [Instance boundaries](hub-data.md#instance-boundaries) | Reads and effects stay within the authenticated instance and current grant. | Share an answer cache across hubs keyed only by caller and work ID. |
 | [Access](hub-interfaces.md#changing-access-across-partitions) | Admission requires the checked grant revision to equal the enabled revision in the deciding partition. Confirm revocation only after all affected partitions close. | Check only whether some grant is enabled. |
 | [Scheduling](hosted-hub.md#what-makes-work-eligible) | An older evaluation cannot publish eligibility or clear a newer pending generation. | Check the generation only when clearing pending. |
 | [Publication](hosted-hub.md#who-may-publish) | At most one attempt holds a shared source branch. Each permission admits at most one handoff for its bound operation. | Allow a rival after lease expiry while a send is unresolved. |
@@ -187,6 +188,27 @@ steps. Break the implementation guard independently and require replay
 to catch that fault. A checker crash or an empty trace cannot count as
 finding it. Keep reproducible cases in the ordinary Bun suite and
 check them against fresh model output in CI.
+
+### Checking storage adapters
+
+Extend the [storage contract tests](../plugin/hub/storage/__tests__/contract.ts)
+with the same inputs, races and failure points on each real engine.
+Replay the same model traces against each adapter and compare allowed
+outcomes, durable records, externally visible effects and refusals.
+Test migrations, interrupted transfers and recovery from backups.
+A proof assumes an atomic operation. Use independent connections and
+process failures to check that each database actually provides it.
+Apply these checks to the [stage 3a prototype](hub-data.md#database-design)
+for its selected operations. Require full coverage before supporting
+an adapter.
+
+Give two isolated instances identical local user, host, work and
+request IDs. Submit the same key in each and require separate receipts.
+Swap credentials, cursors, signed deliveries and backup images.
+Expect refusal without disclosure or effects. Revoke a grant with a
+read and a claim pending in one instance. The other must continue
+unaffected. Point both at the same real branch and verify only its
+[authorized coordinator](hosted-hub.md#who-may-publish) may admit a write.
 
 ## Which tests can go
 

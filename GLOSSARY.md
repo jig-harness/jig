@@ -3411,6 +3411,11 @@ make, use the entry's term instead.
   process with SQLite, first). Today a team can dispatch without one. See
   [the control plane](design/control-plane.md) and
   [the proposed hosted application](design/hosted-hub.md).
+- <a id="hub-instance"></a>**Hub instance** — one independently trusted
+  *hub* with a stable identity, its own keys, permissions and data.
+  A **deployment** is the infrastructure running it. Moving a hub to
+  another machine can preserve the instance. See the [proposed
+  boundary](design/hub-data.md#instance-boundaries).
 - <a id="managed-mode"></a>**Managed mode** — the proposed way to automate
   dispatch. One *hub* schedules the work. The host decides whether
   it can run each task. The host needs current authority to admit a new
@@ -3468,8 +3473,9 @@ make, use the entry's term instead.
 - <a id="port-and-adapter"></a>**Port and adapter (hub)** — a port is one small interface through which
   the *hub*'s *portable core* asks for something its platform provides,
   such as storage or a timer; an adapter implements every port for one
-  platform and runs the core there: a Bun process with SQLite (also a
-  container image), or Cloudflare Workers with Durable Objects.
+  platform and runs the core there. The Bun process uses SQLite and
+  can run in a container. [Other deployments](design/hub-data.md#database-design)
+  are under consideration.
   Unrelated to a *tracker adapter*.
 - **Portability gate** — the check `bun run gates` runs
   (`scripts/check-portability.ts`) that keeps the *hub*'s *portable core*
@@ -3657,16 +3663,16 @@ make, use the entry's term instead.
   from the host's other users and files. `jig install hub` builds the
   *hub*'s image locally from the installed plugin copy and never pushes it
   to a registry.
-- **Drizzle** — an object-relational mapper (ORM) for TypeScript: a
+- <a id="drizzle"></a>**Drizzle** — an object-relational mapper (ORM) for TypeScript: a
   library that declares database tables in code and builds typed queries
   against them, with drivers for SQLite, PostgreSQL and serverless
   databases, and `drizzle-kit`, its tool that writes migrations. The *hub*
   keeps its tables through it.
-- **Partition (hub)** — the unit the *hub*'s storage keeps apart and
-  changes atomically: one per repository, one per host, and one directory
-  of what the hub knows. Every row sits in exactly one, every key starts
-  with it, and no change spans two, so an adapter may keep each partition
-  in a store of its own.
+- <a id="hub-partition"></a>**Partition (hub)** — the unit of data a
+  *hub* can change atomically. Repository facts, host reports and the
+  directory have separate partitions. The [hosted proposal](design/hub-data.md#storage-and-retention)
+  keeps all coordinated work for one instance in a shared work partition.
+  Each operation runs in one partition, even if several share a database.
 - **In-flight read** — the row that lets one unit of the *hub*'s work at a
   time read a target (a pull request, an issue) through from its source: a
   unit takes it before reading, with a deadline 30 seconds away, and

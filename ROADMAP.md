@@ -258,7 +258,9 @@ Done when a repository that uses Jig and has no reviewer of its own adds the pub
 The [hosted hub proposal](design/hosted-hub.md) gives teams a choice.
 People run skills directly on their machines or use the hub for
 automation. The simplest setup runs the hub and a dispatcher together.
-A team can add more machines as it grows.
+A team can add more machines as it grows. One [hub instance](GLOSSARY.md#hub-instance)
+can serve many teams. The proposed [database design](design/hub-data.md#database-design)
+starts with embedded SQLite and prioritizes PostgreSQL after the switch.
 
 The [agent plugin](design/hosted-hub.md#what-each-installation-includes)
 would carry only the extensions each agent tool needs. Tools on the
@@ -325,8 +327,8 @@ shared private network. Private-network fronts keep working beside hub sign-in.
 GitHub OAuth comes first for teams without a separate identity directory,
 checking live repository write access directly. OpenID Connect
 ([OIDC](GLOSSARY.md#oidc)) follows for enterprise identity providers such as
-Okta, Microsoft Entra ID and Google Workspace. The hub stays portable across
-both its local process and serverless runtimes.
+Okta, Microsoft Entra ID and Google Workspace. The design keeps the hub
+portable for a possible future serverless deployment.
 
 Contributors enroll their own workstations after signing in, without waiting on
 an administrator. The hub verifies repository write access, limits each host's

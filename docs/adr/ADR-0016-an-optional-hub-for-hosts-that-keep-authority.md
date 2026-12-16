@@ -61,9 +61,10 @@ The [hosted application amendment](#2026-12-16--hosted-application-and-managed-m
 sets the target for automation. At cutover it replaces the rules below on
 independent dispatch, offline fallback, workflow ownership, dispatcher
 lifetime, release with the plugin and compatibility across versions.
-It also changes how the hub serves readers, receives observations and
-delivers notifications. The released installation stays in use until
-the coordinated outage.
+It also revises the storage design and adapter order below and in
+v1.9 and v1.10, and changes how the hub serves readers, receives
+observations and delivers notifications. The released installation
+stays in use until the coordinated outage.
 
 Jig adds an optional [shared control plane](../../GLOSSARY.md), the
 [hub](../../GLOSSARY.md), released with the `jig` plugin. A host enrolls
@@ -463,6 +464,31 @@ on the hub machine. A team can also use remote dispatchers. This gives
 every automated task one history and one authority, at the cost of
 pausing automation during outages.
 
+**One [hub instance](../../GLOSSARY.md#hub-instance) per deployment at cutover.**
+An instance belongs to a person or organization. Its stable identity
+defines the [trust boundary](../../design/hub-data.md#instance-boundaries)
+across teams, forge organizations and tracker workspaces. Bind operations
+to the authenticated instance before selecting storage. Keep keys, grants,
+queues, cursors, receipts and recovery state separate. Test two instances
+with identical local identifiers. Neither may act on the other's work.
+A shared target still requires one authority. A future service could route
+each instance to its own database. Hosting unrelated instances together
+requires a separate decision.
+
+**Share storage behavior across databases.** Use embedded SQLite at
+cutover. PostgreSQL for managed databases and larger teams is the first
+infrastructure priority afterward. The [database design](../../design/hub-data.md#database-design)
+covers both before implementation. Define one logical model and named,
+atomic changes through [`StoragePort`](../../plugin/hub/core/storage.ts).
+Give each dialect its own [Drizzle](../../GLOSSARY.md#drizzle) schema,
+operations and migrations. Keep the portability gate and register each
+table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify the same safety rules
+and replay the same cases against each implementation, including
+[contention](../../design/hub-data.md#benchmark-profiles) in one work
+partition per instance. Serverless deployment remains optional and
+requires its own design. Verify each driver's transaction and recovery
+behavior before sharing an implementation.
+
 **Release the hub independently of agent installations.** One
 [hub version](ADR-0004-change-notes-released-after-the-merge.md) covers the
 server, app, dispatcher and private integration runtime. Build the web
@@ -529,7 +555,7 @@ generation before allowing local publication. Uncertainty blocks action.
   pending, record eligibility, blockers, offers and the next deadline,
   and clear the pending flag. Discard a stale evaluation in full.
   Use one [work partition](../../design/hub-data.md#storage-and-retention)
-  per hub for coordinated work, replacing the [original partition
+  per instance for coordinated work, replacing the [original partition
   rule](#sized-for-50-hosts-partitioned) for those records.
   Keep source facts and host reports separate. Serialize
   stops, replacement and permission consumption with the attempt,

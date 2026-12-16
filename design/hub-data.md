@@ -165,10 +165,38 @@ later page is served, cancel the export to avoid mixing revisions. Bind pages to
 cancel on revocation. Exclude credentials, paths, prompts, diffs and
 comment bodies. A downloaded copy is under the recipient's control.
 
+## Instance boundaries
+
+A [hub instance](../GLOSSARY.md#hub-instance) belongs to one person or
+organization. One organization can include several teams, forge
+organizations and tracker workspaces. Access still depends on each
+grant. At cutover run one instance per deployment. Hosting unrelated
+customers together is outside this release.
+
+Assign a stable instance identity when provisioning the hub. Keep it
+across key rotation and authorized moves. Bind the database, backups,
+recovery log and signing keys to it. Resolve the [authenticated
+instance](hub-interfaces.md#who-can-do-what) to a trusted database
+connection before any operation. Check that the store belongs to
+that instance. Stop on mismatch. Never open a database named by a
+caller.
+
+Within that boundary scope accounts, work, queues, feeds, caches,
+integration deliveries, exports, resource budgets and retention.
+Include instance identity wherever data crosses stores, waits for a
+background job or shares a cache. Back up, restore and delete each
+instance independently, including archives and purge records. A backup
+cannot activate a second writer.
+
+This routing lets a future deployment use a separate database per
+instance without adding a `tenantId` column to every table. Sharing
+tables would require separate design and proof of row isolation.
+
 ## Storage and retention
 
 Keep high-volume source facts in their repository or tracker
-partitions, reports in their host partitions and grants in the directory.
+[partitions](../GLOSSARY.md#hub-partition), reports in their host
+partitions and grants in the directory.
 Keep all [coordinated work](hosted-hub.md#who-may-publish) for one hub
 in one work partition. Store eligibility, attempts, leases, stops,
 budgets, shared claims, branch reservations and effects there. Apply
@@ -256,6 +284,67 @@ sequence and replay entries. Loss of the only copy prevents automatic
 recovery. Keep execution paused pending independent
 proof of outstanding obligations and previous authority.
 
+## Database design
+
+During [stage 3a](hosted-hub.md#what-to-review-before-planning-delivery)
+design one logical schema with concrete physical designs for SQLite
+and PostgreSQL. For every operation record its reads, the rule
+it preserves and what must commit together. For each engine specify
+types, keys, constraints and indexes for those access paths. For
+example, finding the next due offer needs an ordered lookup. Excluding
+rival publishers needs a unique claim on the real source branch.
+Cover retention, aggregation, archive and deletion, isolation under
+concurrency, migrations, backup and restore.
+
+Keep the [storage port](../plugin/hub/core/storage.ts) shaped around
+operations such as claiming work or consuming a reservation. The core
+asks for the whole decision. Each adapter owns its [Drizzle](../GLOSSARY.md#drizzle)
+[table declarations](https://orm.drizzle.team/docs/sql-schema-declaration),
+queries and [transactions](https://orm.drizzle.team/docs/transactions).
+Keep generic row edits out of the port. Design for [SQLite's single
+writer](https://sqlite.org/isolation.html). For PostgreSQL specify
+[isolation](https://www.postgresql.org/docs/current/transaction-iso.html),
+locking and bounded retries for a known rollback. Both adapters must
+respect [recovery log order](#storage-and-retention). Persist the
+independent entry before the local commit. If either outcome is unknown,
+pause conflicting work and compare the log and store by instance,
+partition, sequence and operation identity. Reconcile a recorded
+operation once before continuing. Never infer failure from a timeout
+or reissue authority on recovery.
+
+Use a small PostgreSQL feasibility prototype in that review. Race two
+claims, a stop against admission and a grant narrowing against a writer.
+Interrupt a commit, then recover the receipt and reconcile the effect.
+Check these cases against the [same behavior](hub-verification.md#checking-storage-adapters)
+on SQLite. Record gaps before settling the design. Keep the prototype
+out of releases.
+
+Specify a drained transfer between engines. Fence the old store, copy
+the instance at a verified sequence and check keys, revisions, counts,
+pending work and unresolved effects against the independent log.
+Apply the [recovery rules](hosted-hub.md#changing-mode-and-recovering-authority)
+before activating the destination. A failed transfer stays paused.
+Returning to the original store requires the same checks.
+
+Assess these other options in stage 3a from their documented behavior.
+Record gaps and unknowns. Defer live trials until considering support,
+then require evidence from the actual driver, transaction boundaries,
+failure behavior, limits and recovery path.
+
+- Distinguish embedded [Turso Database and managed Turso Cloud](https://turso.tech/what-is-turso).
+  Assess local [write conflicts](https://docs.turso.tech/tursodb/concurrent-writes)
+  and remote commit uncertainty separately.
+- For Cloudflare D1, check whether a [transactional batch](https://developers.cloudflare.com/d1/worker-api/d1-database/)
+  can enforce the whole decision within [service limits](https://developers.cloudflare.com/d1/platform/limits/).
+  A condition matching no rows must leave no dependent writes.
+- For [SQLite-backed Durable Objects](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/),
+  check that each transaction fits within one object. Model one object per
+  partition, including one for all coordinated work.
+
+Serverless execution needs a later design for scheduling, runtime
+constraints and failure recovery. Database compatibility alone cannot
+establish that a deployment can run the service.
+
 ## Deployment and acceptance
 
 The standalone local harness runs `do-item` and `drive-pr` without a hub
@@ -269,14 +358,29 @@ isolated from sessions. A private installation can use a [polling integration](h
 with read-only source access and permission to submit observations alone.
 Webhook delivery requires a listener reachable by the sender.
 
-Keep the [storage interface](control-plane.md#storage) partitioned.
-PostgreSQL on demand needs its own schema, operations and migration tests.
-A possible Cloudflare Workers deployment uses one SQLite-backed Durable
-Object per partition and alarms for scheduled work. Keep one object for
-the hub's work partition and test its admission latency under contention.
-Neither alternative is assumed available. Require equivalent permission, replay, restore and
-load tests before claiming parity. Refuse features requiring local programs
-on a serverless adapter.
+Embedded SQLite is the default for personal and team deployments at
+cutover. Production PostgreSQL is the first infrastructure priority
+after cutover for larger organizations and teams with an existing
+managed database. Its production adapter is outside cutover acceptance.
+
+### Benchmark profiles
+
+Use these proposed workloads to find limits. They make no capacity
+claim. Only the existing Team target gates cutover.
+
+| Profile | Repositories | Open targets | Dispatchers |
+| --- | ---: | ---: | ---: |
+| Individual | 5 | 100 | 2 |
+| Team | 30 | 500 | 50 |
+| Organization | 300 | 5,000 | 200 |
+| Enterprise | 1,000 | 25,000 | 500 |
+
+Record hardware, database settings, data age and traffic mix. Vary
+burst size and concurrent claims. Compare unrelated work with many
+contenders for one branch. Identify where the shared work partition
+saturates. Measure admission latency, lock waits, backlog and feed lag,
+storage growth, pruning cost and recovery time. Include analytics
+when supported. Report failures and the first bottleneck for each run.
 
 ### Required at cutover
 

@@ -47,10 +47,9 @@ change-probe wake-up on the change feed
 and departed tracker issues
 ([#2438](https://github.com/jig-harness/jig/issues/2438)), and settling
 remaining integration permissions and scope
-([#2460](https://github.com/jig-harness/jig/issues/2460)). Later waves
-(claims, owner leases and silent-host notice; work offers; the chat bridge
-inside the hub; the Cloudflare adapter; and PostgreSQL on demand) are
-planned, with claims and owner leases next ([Build order](#build-order)).
+([#2460](https://github.com/jig-harness/jig/issues/2460)).
+The [build order](#build-order) covers claims, owner leases, silent-host
+notice, work offers and the chat bridge.
 It answers the conditions on which
 [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md#when-to-reopen)
 reopens, and its decision record is
@@ -68,6 +67,9 @@ authority, server placement and outage rules below at a single breaking
 cutover. The standalone harness remains. All automated dispatch then
 requires the hub. Its [tested package set](hub-interfaces.md#one-definition-for-each-message)
 replaces the version overlap described in the original proposal.
+Its [database design](hub-data.md#database-design) also sets the
+storage priorities. The Cloudflare examples below describe one possible
+deployment, pending a separate serverless design.
 
 ## How it works
 
@@ -134,23 +136,20 @@ The adapters designed so far are:
   always-on host that already dispatches, in that container under an OS
   user of its own ([Apart from the sessions](#apart-from-the-sessions-on-a-shared-machine)),
   or on a small server or a team's machine.
-- **A serverless adapter**, planned after the claims and owner-leases wave:
-  Cloudflare Workers, with the hub's state in Durable Objects' SQLite
-  storage, one object per partition
-  ([The size it is built for](#the-size-it-is-built-for)), and its
-  scheduled work on alarms and cron triggers. It serves a team with no
-  always-on machine of its own; until it is built,
-  [`scripts/check-portability.ts`](../scripts/check-portability.ts) and
-  single-partition Drizzle SQLite discipline hold the core's portability
-  throughout
-  ([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)).
-  It is one implementation of a serverless adapter; another platform is
-  another adapter, with no change to the core.
+- **A possible serverless adapter** would run the core on Cloudflare
+  Workers with alarms and cron triggers. Using one Durable Object per
+  partition would put all [coordinated work](hub-data.md#storage-and-retention)
+  for an instance in one object. Check contention there before choosing
+  this layout. Keep [the portability gate](../scripts/check-portability.ts)
+  for the core and its shared storage code throughout.
 
 Whatever the adapter, the hub opens no connection to a host: hosts call
 it, and it calls the forge and the tracker. A host enrolls in at most one
-hub. One hub serves one person or one organization; hubs do not talk to
-each other.
+hub. One [hub instance](../GLOSSARY.md#hub-instance) serves one person
+or organization. The same owner can connect many teams, forge organizations
+and tracker workspaces, each with its own grants. Unrelated owners use
+separate instances. A matching repository name or user ID carries no
+rights across that [boundary](hub-data.md#instance-boundaries).
 
 The hub is the only resident service the hub level adds. The dispatcher
 keeps no process running on any host
@@ -168,7 +167,7 @@ it:
 
 | Measure | Target | Proven by |
 | --- | --- | --- |
-| Enrolled hosts | about 50 | about 5 in real use in the first wave; 50 simulated hosts in the claims wave's load test on the process adapter, repeated on the Cloudflare adapter's partitions when that adapter is built |
+| Enrolled hosts | about 50 | about 5 in real use in the first wave, then 50 simulated hosts in the claims wave's load test on the process adapter |
 | Repositories served | about 30 | the same load test |
 | Open pull requests and tracker items | about 500 | the same load test, and the sweep's own timings in use |
 | Webhook deliveries | about 10,000 a day, in bursts of up to 20 a second for a minute after a push to a pull request with a large check matrix | a replay of recorded deliveries at that rate |
@@ -181,10 +180,12 @@ snapshot within 300 milliseconds at the 95th.
 
 The [hosted design](hub-data.md#storage-and-retention) keeps source
 facts and host reports partitioned but moves coordinated work to one
-partition per hub. Its placement takes precedence over the original
-arrangement below for claims, leases and workflow decisions.
+partition per instance. Its placement takes precedence over the original
+arrangement below for claims, leases and workflow decisions. Test the
+[workloads](hub-data.md#benchmark-profiles) with competing admissions
+and renewals in that same partition.
 
-**Its state is partitioned, so no one object serializes every host.**
+**The original layout keeps each host's reports separate.**
 Every table's key starts with its partition:
 
 - **A repository partition** per served repository holds that repository's
@@ -219,7 +220,7 @@ holds the host protocol, webhook intake, the world view, the
 reconciliation sweep, claims and leases, offers and the source feed. What
 differs between platforms sits behind a port:
 
-| Port | What the core asks of it | Process adapter | Cloudflare adapter |
+| Port | What the core asks of it | Process adapter | Possible Cloudflare adapter |
 | --- | --- | --- | --- |
 | Storage | Named operations on the hub's tables, each change atomic within one partition ([Storage](#storage)) | SQLite through `bun:sqlite` | Durable Objects' SQLite storage, one object per partition |
 | Serving | A request in, a response out, with the caller's credential or the webhook's signature headers | Bun's HTTP server | The Worker's `fetch` handler |
@@ -258,45 +259,39 @@ These rules keep the core portable:
 
 ### Storage
 
-- **One schema, through Drizzle.** The hub's tables are declared once with
-  [Drizzle](../GLOSSARY.md), an object-relational mapper (ORM) for
-  TypeScript, in its SQLite dialect, and the storage port's operations are
-  written with Drizzle's query builder, or as SQL through its `sql`
-  template where that reads more plainly. Drizzle's drivers for
-  `bun:sqlite`, Durable Object SQLite and D1 run the same schema and the
-  same operations, so the process adapter and the Cloudflare adapter share
-  one implementation of the port. Migrations are SQL files that
-  `drizzle-kit` generates from the schema and that are checked in; each
-  adapter applies them when the hub starts, and how they reach the
-  platform is the adapter's. The process adapter reads the checked-in
-  files with Drizzle's `bun:sqlite` migrator. A Worker cannot read files,
-  so the Cloudflare adapter bundles the journal and the SQL as strings for
-  the Durable Object migrator, which each object runs when it starts. The
-  core's bundle holds no migrator that reads the filesystem.
-- **SQLite's SQL, written freely.** The operations use what SQLite, and so
-  D1 and Durable Object SQLite, offer, JSON functions included
-  (`json_extract` and `json_each` filter and index a stored body, so a
-  query reads only the rows a grant or a repository selects). Times are
-  stored as integers of milliseconds. Every named operation has an index
-  that serves it, and the contract suite asserts the query plan uses it.
-- **PostgreSQL is built on demand, and accepts rework.** When a team needs
-  a managed database, a PostgreSQL adapter adds a schema module in
-  Drizzle's PostgreSQL dialect and its own implementation of the storage
-  port's operations, rewriting what SQLite's SQL does differently; both
-  implementations then pass one contract suite for the port. Nothing is
-  constrained for it before then.
-- **Drizzle is vendored**, and plain SQL behind the storage port replaces
-  it if the bundle's upkeep (its upgrades, each waiting out the
-  supply-chain cooldown) comes to cost more than it saves. Code that runs
-  from the plugin depends on Bun's built-ins and code vendored beside it
-  ([ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md)). The
-  hub imports Drizzle from a bundle Jig builds from the pinned package,
-  unminified and compared byte for byte by a test, with its licence and
-  its line in NOTICE, as Optique is. The container image and the
-  Cloudflare adapter's build import that same bundle, so every adapter
-  runs one copy at one version. `drizzle-kit` is a development dependency
-  only: it writes the migrations and never ships. Both packages are pinned
-  exactly and wait out the supply-chain cooldown like every other.
+The portable core calls [`StoragePort`](../plugin/hub/core/storage.ts)
+by operation name with typed inputs and results. Each change commits
+atomically within one partition. Put its guard in the operation. For
+example, consuming permission must check the attempt and grant revision
+in the same transaction that records the possible send. A rejected
+condition must leave every dependent change unapplied.
+
+Today the [process adapter](../plugin/hub/process/) uses `bun:sqlite`.
+The [storage implementation](../plugin/hub/storage/) uses the SQLite
+dialect of [Drizzle](../GLOSSARY.md#drizzle), a library for declaring tables
+and building queries. It can use SQLite functions such as `json_extract`
+and `json_each`. The [contract suite](../plugin/hub/storage/__tests__/contract.ts)
+checks the indexes each operation uses. The plugin vendors the pinned
+bundle under [ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md).
+The development tool `drizzle-kit` generates migrations that the
+repository keeps and the process adapter applies at startup.
+
+The [database review in stage 3a](hub-data.md#database-design) follows the
+full protocol review and runs alongside the dashboard review. Design one
+logical model with separate SQLite and PostgreSQL schemas, indexes,
+queries and migrations. Specify how to transfer data between them.
+Prototype the hardest atomic operations on PostgreSQL, including
+competing attempts to consume a permission. Check both dialects against
+the same [models and replay cases](hub-verification.md#checking-storage-adapters).
+Cut over on embedded SQLite. PostgreSQL for managed services and larger
+teams is the first infrastructure priority afterward.
+
+Evaluate [D1's managed transactional batches](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch),
+[SQLite within a Durable Object](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)
+and [embedded Turso Database and managed Turso Cloud](https://docs.turso.tech/introduction)
+separately in that review. Check how each enforces conditional changes
+and recovers from interrupted writes. Require its own evidence of
+conformance before claiming support.
 
 ### Concurrency and failures
 
@@ -325,10 +320,9 @@ and the hub read alike:
   conditional statement (a lease granted only `WHERE` it is free or
   lapsed, an acknowledgement moved only `WHERE` the revision is higher), or
   a batch of statements prepared before the first is sent and committed
-  together through the storage port's atomic batch: a synchronous
-  transaction on `bun:sqlite` and Durable Object SQLite, a
-  transaction on PostgreSQL. The decision sits in the statement's
-  condition, never in code between a read and a write.
+  together through the storage port's atomic batch. The current adapter
+  uses a synchronous `bun:sqlite` transaction. No caller decides whether
+  to write from the result of a separate read.
 - **One read of a target at a time.** A unit that must read a target
   through first takes the target's in-flight row, a conditional insert
   with a deadline of 30 seconds. A unit that finds the row held waits for
@@ -380,9 +374,9 @@ it refuses a hub that does not answer: it reads for itself. The
 signature does not depend on the network path or on a certificate
 authority, so it holds behind a tunnel, a private network's name service
 or a platform's edge alike. HTTPS still carries every call; the pin is what
-says the far end is the enrolled hub. A hub whose key changes (a rebuilt
-database, a recovery after compromise) is a new hub to its hosts, each of
-which enrolls again.
+says the far end is the enrolled hub. A key change requires fresh
+enrollment. The [hosted instance identity](hub-data.md#instance-boundaries)
+persists across authorized key rotations.
 
 **What the hub says is never the last word before a write.** Every fact
 that gates a write a host makes (a forge claim, a launch, a label change,
@@ -449,6 +443,10 @@ On a machine of its own the container is optional; the separate user and
 the file modes are not.
 
 ### What it keeps, and what stays with the hosts
+
+The original recovery rules below apply before cutover. The hosted
+hub must preserve [workflow and authority records](hub-data.md#storage-and-retention)
+across a restore or stay paused.
 
 - **A host keeps authority over what it did.** Its launch records, its
   sessions, its outcome log and its walls stay on the host; drive ledgers
@@ -1587,22 +1585,17 @@ separates the hub and dispatcher release from the local harness and
 agent plugin. Package locations below refer to the earlier layout.
 
 `jig hub` is `plugin/hub/`, registered in `plugin/jig.ts` beside `dispatch`,
-`gc`, `ask` and `send`, and released with the plugin, so a host and its
-hub agree on the protocol by version, within the window
-[The host protocol](#the-host-protocol) states. The core is `plugin/hub/core/`, the
-one directory the portability gate covers, and each adapter is a directory
-of its own under `plugin/hub/`, the process adapter's `plugin/hub/process/`. `jig install hub` installs the
+`gc`, `ask` and `send`, and released with the plugin. The portability
+gate covers `plugin/hub/core/` and `plugin/hub/storage/`. The process
+adapter lives in `plugin/hub/process/`. `jig install hub` installs the
 process adapter's `jig hub serve` as a resident job, restarted when it
 fails and when the installed copy changes, the way the dispatch
 dashboard's reader is installed; the container image is built from the
-same release. The Cloudflare adapter's source ships with the plugin too,
-so a team deploys the version its hosts run, with the platform's own
-deployment tool and its own account. The hub's own settings are in a file
+same release. The hub's own settings are in a file
 of its own where it runs (its address, its database, its forge and tracker
 identities and webhook secrets, its identity key, the viewer grants, the
 collector and external monitor it reports to when set, the people it
-notifies), readable by the hub's user alone; on the Cloudflare adapter the
-secrets are the platform's encrypted secrets instead. A host names its hub
+notifies), readable by the hub's user alone. A host names its hub
 in its machine file (`hub.url`) with the identity fingerprint it pinned,
 and keeps the credentials `jig hub join` gave it in its state folder.
 
@@ -1618,9 +1611,8 @@ hosts announce ([Owner duties](#owner-duties)). The routine work:
   above and install it on the served repositories; create the tracker
   application; set up the tunnel's path rule; on a shared machine, the
   hub's OS user and container. `jig doctor hub` checks each.
-- **Upgrades before the proposed cutover**: the hub is upgraded with the plugin, before its hosts,
-  through `jig install hub` on the process adapter and the platform's
-  deployment tool on the Cloudflare adapter.
+- **Upgrades before the proposed cutover** use `jig install hub` on the
+  process adapter. The hub upgrades with the plugin before its hosts.
 - **Backups**: `jig hub backup`, daily by default, of the part that cannot
   be rebuilt.
 - **Rotation**: the webhook secrets and the App's private key once a year,
@@ -1697,7 +1689,7 @@ repositories through one hub:
 
 Built next on the portable core (`plugin/hub/core/`) and partitioned
 Drizzle SQLite storage (`plugin/hub/storage/`), run by the process adapter
-(`jig hub serve`) ahead of the Cloudflare adapter
+(`jig hub serve`)
 ([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)).
 Every step stays inside
 [`scripts/check-portability.ts`](../scripts/check-portability.ts) and
@@ -1758,11 +1750,11 @@ passes; and the 50-host load test meets its targets on the process adapter.
 - **Chat bridge inside the hub:** run the chat bridge
   ([chat.md](chat.md)) inside the hub, recording its webhook choice in
   [ADR-0022](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md).
-- **Cloudflare Workers + Durable Objects adapter:** portable core on
-  Workers and Durable Object SQLite, stating monthly cost from its load
-  test before building.
-- **PostgreSQL adapter:** Drizzle PostgreSQL schema and storage
-  implementation on demand.
+- **PostgreSQL storage** comes first among infrastructure changes after
+  the hosted hub cutover. Use the [database review](hub-data.md#database-design)
+  to check feasibility before delivery planning.
+- **Serverless deployment** remains an option for a separate design
+  covering storage, runtime, recovery, load and cost.
 
 Future work kept as separate designs (not bundled into the claims and
 owner-leases wave):
@@ -1792,9 +1784,10 @@ owner-leases wave):
 - **Cancelling or steering a host's session from the hub.** A session is
   the host's; the hub's notices go to people, and `jig send` stays the way
   a person steers.
-- **More than one node.** One hub per person or organization, partitioned
-  as [The size it is built for](#the-size-it-is-built-for) says, carries the
-  size Jig is built for; a hub that outgrows one is a decision of its own.
+- **Hosting unrelated owners together.** At cutover each deployment
+  serves one [instance](hub-data.md#instance-boundaries). A later service
+  could route authenticated requests to a database per instance. Scaling
+  one instance beyond a single node is a separate decision.
 - **A hub's own sign-in for people (separate item).** The core control-plane
   waves rely on a private-network front; optional hub-native human sign-in
   (GitHub OAuth and OIDC), host self-enrollment, contributor-only mode and

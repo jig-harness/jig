@@ -38,6 +38,12 @@ Supervise the dispatcher separately under its own operating system user,
 with private state and credentials. Use the same enrollment checks over
 loopback as for a remote host.
 
+The first release runs one [hub instance](../GLOSSARY.md#hub-instance)
+per deployment. One instance can serve a person or an organization
+with many teams. It keeps its identity when it moves. Start with
+[embedded SQLite](hub-data.md#deployment-and-acceptance). Production
+PostgreSQL is the first infrastructure priority after cutover.
+
 ## What each installation includes
 
 Today [one installer and version](control-plane.md#where-it-lives) keep
@@ -329,7 +335,13 @@ Only an owner-authorized removal after a drained transfer to a higher
 generation restores local publication. A reverted policy, missing local
 enrollment or uncertain history cannot do so.
 
-Initially each hub keeps one [work partition](hub-data.md#storage-and-retention)
+[Instance boundaries](hub-data.md#instance-boundaries) separate data,
+but they cannot make two writers safe on the same real source.
+Require one coordinator for interfering assignments, tracker items and
+source branches across instances. Refuse overlapping authority or a
+transfer without a verified drain and exclusion of the previous writer.
+
+Initially each instance keeps one [work partition](hub-data.md#storage-and-retention)
 for all coordinated assignments. Keep eligibility, attempts, leases,
 stops, retry budgets and publication rights there. Give a shared tracker
 item one claim and a source repository and branch one writer, even
@@ -563,18 +575,18 @@ paused.
 
 ## What to review before planning delivery
 
-After architecture review, hold a dedicated
+After the architecture review in stage 1, use stage 2 for a dedicated
 [session to design and review the full protocol](hub-interfaces.md#reviewing-the-complete-protocol).
 Settle both directions of every operation, its payloads, permissions,
 failures and recovery, and how to verify agreement between participants.
 
 Then conduct two focused reviews in parallel.
 
-- **Design the database schema.** Map each operation to its reads,
-  writes and transaction boundaries. Check the [storage and retention
-  rules](hub-data.md#storage-and-retention) against concrete keys,
-  indexes, migrations and restore examples.
-- **Review the dashboard app.** Walk through the [approved prototype](prototypes/relay-dashboard/README.md)
+- **Stage 3a — [Database design](hub-data.md#database-design).** Map
+  one logical schema to SQLite and PostgreSQL. Review the hardest
+  operations with a small PostgreSQL feasibility prototype. Assess
+  deployment alternatives and define the [benchmark profiles](hub-data.md#benchmark-profiles).
+- **Stage 3b — Dashboard app review.** Walk through the [approved prototype](prototypes/relay-dashboard/README.md)
   on desktop and phone against the [live inventory](hub-data.md#the-live-inventory).
   Revisit Work, Merge, Inbox and Health against the [review scorecard](prototypes/relay-dashboard.scorecard.md).
   Map each view and interaction to its [REST operation](hub-interfaces.md#http-and-reconnects)

@@ -753,7 +753,10 @@ Done when a repository that uses Jig and has no reviewer of its own adds the pub
 The [hosted hub proposal](hosted-hub.md) connects this item with the
 dispatcher (33) and dashboard (42). At a coordinated cutover it would
 replace independent dispatch and the dashboard and outage rules below.
-Implementation planning for the proposal follows design review.
+The [design reviews](hosted-hub.md#what-to-review-before-planning-delivery)
+consider both database engines before implementation planning. Use
+SQLite at cutover. Production PostgreSQL is the first infrastructure
+priority afterwards. Serverless deployment requires a separate design.
 
 Every host that dispatches reads the forge and the tracker by itself, so
 hosts that dispatch for one team or one person spend one credential's
@@ -765,19 +768,14 @@ with several machines has a dashboard per machine.
 the decision. What it will build: the hub, a portable core that reaches
 storage, request serving, scheduling, outbound calls and observability only
 through small ports, with no subprocess, no Bun- or Node-only module and no
-local file in it, which a gate holds; its state partitioned per repository
-and per host, sized for about 50 hosts, 30 repositories, 500 open items
-and 10,000 deliveries a day; a process adapter first (`jig hub serve` in
-`plugin/hub/`, Bun with SQLite, in a container under its own OS user on a
-machine that runs sessions) and a Cloudflare adapter planned after the
-claims and owner-leases wave (Workers with one Durable Object per
-partition, alarms and cron triggers); storage
-through Drizzle in SQLite's SQL, JSON functions included, with a
-PostgreSQL adapter built, with rework, when a team needs it; errors as
-`Outcome` values with a defect boundary per unit of work (ADR-0012 kept);
-an observability port with M11's typed events, wired metrics, a health
-answer and the dashboard, an OTLP collector and an external heartbeat as
-optional settings checked when set (an exception to M11's external-monitor invariant that the hosts' own need on an unreachable hub stands in for). Enrolled hosts call it
+local file in it, which a gate holds. The existing target is about
+50 hosts, 30 repositories, 500 open items and 10,000 deliveries a day.
+The process adapter (`jig hub serve` in `plugin/hub/`) runs Bun with
+Drizzle and SQLite in a container under its own operating system user.
+Errors are `Outcome` values with a defect boundary per unit of work
+(ADR-0012 kept). The observability port has M11's typed events, wired
+metrics, a health answer and the dashboard. The OTLP collector and
+external heartbeat are optional settings checked when set (an exception to M11's external-monitor invariant that the hosts' own need on an unreachable hub stands in for). Enrolled hosts call it
 over HTTPS and it calls no host; enrollment is by device grant, with a
 credential per host; a host protocol of `hello`, `changes`, `read` with a
 `notOlderThan` bound, `report`, `health`, claims with leases and, last,
@@ -815,18 +813,15 @@ and scope tails ([#3090](https://github.com/jig-harness/jig/issues/3090),
 [#1899](https://github.com/jig-harness/jig/issues/1899),
 [#2438](https://github.com/jig-harness/jig/issues/2438),
 [#2460](https://github.com/jig-harness/jig/issues/2460)) open. Next is the
-claims and owner-leases wave on the process adapter ahead of the Cloudflare
-adapter
+claims and owner-leases wave on the process adapter
 ([ADR-0016 v1.9](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-14--reorder-claims-and-owner-leases-ahead-of-the-cloudflare-adapter-v19)),
 proceeding in parallel with first-wave acceptance: the `records.shared`
 factory and pickup work keys (seams 1 and 3), partitioned hub claims and
 renewable leases with 6-minute startup/restore quarantine, hub-fronted
 `SharedRecords` with batched renewal, silent-host detection
-and notice, and the 50-host load test. Later waves, each planned when the
-one before is in use: work offers, the chat bridge inside the hub, the
-Cloudflare Workers and Durable Objects adapter (portability held throughout
-by `scripts/check-portability.ts` and single-partition Drizzle SQLite), and
-the PostgreSQL adapter on demand.
+and notice, and the 50-host load test. Later work includes work offers
+and the chat bridge inside the hub. See [database design](hub-data.md#database-design)
+for adapter choices and timing.
 
 Done when, for the first wave, on about 5 hosts dispatching the same
 repositories through one hub, the hub's GitHub spend over 7 days, per
