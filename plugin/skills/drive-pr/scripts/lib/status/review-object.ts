@@ -26,7 +26,10 @@
  */
 import { isRecord } from "../../../../../shared/guards.ts";
 import { readArrayPages } from "../paged-read.ts";
-import { runTitleSays } from "../../../../../shared/reviewer-profiles.ts";
+import {
+  runTitleSays,
+  saysGaveUp,
+} from "../../../../../shared/reviewer-profiles.ts";
 import type { CheckRun } from "./evidence.ts";
 import { hubCopy } from "./hub-copy.ts";
 import { parseMs } from "../../../../../shared/time.ts";
@@ -212,15 +215,59 @@ function runAfterReview(
   return { state: "witnessed", source: "review-check-run" };
 }
 
-/** A neutral check can explicitly say the reviewer ended without a review. */
+/** A title saying the run ended without its review, under which the summary says why. */
+const FAILURE_TITLE =
+  /\bdid not complete\b|\bincomplete\b|\bfail(?:ed|ure)?\b|\berror\b/i;
+
+/** A title naming no failure, such as `No error found`, which is not a failure title. */
+const NO_FAILURE_TITLE =
+  /\b(?:no|zero|without|0)\s+(?:[a-z-]+\s+){0,2}(?:errors?|fail(?:ed|ure)?|incomplete)\b/i;
+
+/** Whether `title` says the run failed, not that it found no error. */
+function failureTitle(title: string): boolean {
+  return FAILURE_TITLE.test(title) && !NO_FAILURE_TITLE.test(title);
+}
+
+/**
+ * Whether `run`'s title says the reviewer gave up on its head, or its title
+ * says the review failed and its summary says it gave up. A summary under
+ * any other title is a review's own text, which may quote the words.
+ */
+export function reviewerGaveUp(run: CheckRun | null): boolean {
+  if (run?.status !== "completed") return false;
+  return (
+    saysGaveUp(run.title) ||
+    (failureTitle(run.title) &&
+      (run.summaryGaveUp === true || saysGaveUp(run.summary ?? "")))
+  );
+}
+
+/** What the evaluation's report carries of the reviewer's check run. */
+export function reviewerRunFields(run: CheckRun) {
+  return {
+    reviewerPresent: true as const,
+    reviewerStatus: run.status,
+    reviewerConclusion: run.conclusion ?? "",
+    reviewerGaveUp: reviewerGaveUp(run),
+  };
+}
+
+/**
+ * A neutral check can explicitly say the reviewer ended without a review:
+ * its title says the review did not complete, or its title or summary says
+ * it will not retry.
+ */
 export function incompleteReviewReason(
   run: CheckRun | null,
   head: string,
   label: string,
 ): string | null {
-  return run?.status === "completed" &&
-    run.conclusion === "neutral" &&
-    run.title.trim() === "Review did not complete"
-    ? `${label} check-run on ${head} reads "${run.title}" and there is no review of this head`
-    : null;
+  if (run?.status !== "completed" || run.conclusion !== "neutral") return null;
+  const gaveUp = reviewerGaveUp(run);
+  if (!/^review did not complete\b/i.test(run.title.trim()) && !gaveUp)
+    return null;
+  const said = `${label} check-run on ${head} reads "${run.title}"`;
+  return gaveUp
+    ? `${said}, says it will not retry, and there is no review of this head: a re-arm on this head stops the same way, so have the reviewer review it again (re-run its check, which sends GitHub's rerequest action) or push a new head`
+    : `${said} and there is no review of this head`;
 }

@@ -55,6 +55,41 @@ export function evidenceProblem(
   return null;
 }
 
+/**
+ * Words a reviewer's check uses to say it gave up on the head: it will not
+ * review it again unless someone asks it to (a re-run of the check) or a new
+ * head arrives.
+ */
+const GAVE_UP =
+  /\bwill not (?:be )?retr(?:y|ied)\b|\bwon['\u2019]t (?:be )?retr(?:y|ied)\b|\bpermanent[ _-]failure\b|\bretr(?:y|ies)(?: budget)? (?:is |are )?(?:exhausted|spent)\b/i;
+
+/** Whether text says the reviewer gave up on the head. */
+export function saysGaveUp(text: string): boolean {
+  return GAVE_UP.test(text);
+}
+
+/** The most of a check run's output summary an observation keeps; `summaryGaveUp` reads the whole summary first. */
+export const CHECK_SUMMARY_LIMIT = 2000;
+
+/**
+ * A check run's output summary, at most `CHECK_SUMMARY_LIMIT` characters,
+ * and whether the whole summary before the cut says the reviewer gave up.
+ */
+export function checkRunSummaryOf(output: unknown): {
+  summary?: string;
+  summaryGaveUp?: true;
+} {
+  const summary =
+    typeof output === "object" && output !== null
+      ? (output as Record<string, unknown>).summary
+      : undefined;
+  if (typeof summary !== "string" || summary.trim() === "") return {};
+  return {
+    summary: summary.slice(0, CHECK_SUMMARY_LIMIT),
+    ...(saysGaveUp(summary) ? { summaryGaveUp: true as const } : {}),
+  };
+}
+
 export type RunTitleSays = "paused" | "draft-skip" | "skipped" | null;
 
 /** What a review-object check-run title says it did. */
