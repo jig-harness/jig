@@ -125,7 +125,7 @@ function baselineProblems(
   if (blank(goal.baseline.unit)) problems.push("the baseline names no unit");
   if (!validWindow(goal.baseline.window))
     problems.push("the baseline window does not end after it starts");
-  else if (goal.baseline.window.toMs > intervention.atMs)
+  else if (goal.baseline.window.toMs >= intervention.atMs)
     problems.push("the baseline window does not end before the intervention");
 }
 
@@ -145,8 +145,10 @@ function comparisonProblems(
     );
   if (!validWindow(goal.comparisonWindow))
     problems.push("the comparison window does not end after it starts");
-  else if (goal.comparisonWindow.fromMs < intervention.atMs)
-    problems.push("the comparison window starts before the intervention");
+  else if (goal.comparisonWindow.fromMs <= intervention.atMs)
+    problems.push(
+      "the comparison window does not start after the intervention",
+    );
   if (
     !Number.isFinite(goal.dueDateMs) ||
     (validWindow(goal.comparisonWindow) &&

@@ -72,7 +72,7 @@ carries them into the issue, and the pull request names the same goal. The
 post-merge [follow-up](../GLOSSARY.md#post-merge-stage) hands it on without
 waiting for the result: it records the obligation as owed and links the
 intervention once to the Procedures
-[outcome record](../GLOSSARY.md#outcome-record), then ends as a normal
+[outcome record](procedures.md#findings-and-follow-up), then ends as a normal
 [follow-up arm](../GLOSSARY.md#follow-up-arm). Normal delivery closure —
 tracker state, the epic rollup, deferred findings, out-of-tree work,
 temporary scaffolding and the next step — stays separate from the
@@ -94,8 +94,8 @@ one of:
 - **inconclusive** when the outcome stays within tolerance of the
   baseline, or when the admission windows prevent a verdict.
 
-A repeat observation that names a closed finding reopens that finding as a
-recurrence. It records no second intervention and triggers no fix of its
+A live repeat observation that names a closed finding reopens that finding
+as a recurrence. It records no second intervention and triggers no fix of its
 own; only the finding is reopened. Historical replay appears in the
 report but never settles a live obligation: a goal observed only by a
 historical replay stays pending before its due date and overdue after it,

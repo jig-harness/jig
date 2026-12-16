@@ -169,7 +169,7 @@ const USAGE = `usage: bun tools/outcome-check/study.ts (--handoff <file> | --sce
   --json              print the study as JSON`;
 
 const CONFIG = {
-  allowPositionals: true,
+  allowPositionals: false,
   options: {
     handoff: { type: "string" },
     scenario: { type: "string" },

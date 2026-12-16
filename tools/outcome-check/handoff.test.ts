@@ -122,7 +122,29 @@ describe("checkCapture windows", () => {
           }),
         }),
       ).problems,
-    ).toContain("the comparison window starts before the intervention");
+    ).toContain("the comparison window does not start after the intervention");
+    expect(
+      checkCapture(
+        handoff({
+          goal: goal({
+            baseline: {
+              value: 0.62,
+              unit: "share",
+              window: { fromMs: 10 * HOUR, toMs: 100 * HOUR },
+            },
+          }),
+        }),
+      ).problems,
+    ).toContain("the baseline window does not end before the intervention");
+    expect(
+      checkCapture(
+        handoff({
+          goal: goal({
+            comparisonWindow: { fromMs: 100 * HOUR, toMs: 300 * HOUR },
+          }),
+        }),
+      ).problems,
+    ).toContain("the comparison window does not start after the intervention");
   });
 
   it("requires a due date and conditions for reconsidering the decision", () => {

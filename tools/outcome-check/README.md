@@ -121,7 +121,7 @@ may be ISO 8601 strings or milliseconds since the epoch. It names either a
 
 A record that owes no outcome check replaces `goal` with
 `"noCheckOwed": { "reason": "internal refactor with no observable product effect" }`.
-A `finding` and `"recurrence": true` on an observation mark a repeat
+A `finding` and `"recurrence": true` on a live observation mark a repeat
 observation; a closed finding it names is reopened without triggering a
 fix. An observation with `"source": "historical-replay"` is reported but
 never settles a live obligation. `delivery` may be omitted; when present,
@@ -146,8 +146,8 @@ denominator, or any other incomparable window, prevents a verdict.
 - **Reopened findings**: a closed finding a repeat observation names,
   with no fix triggered.
 - **The reviewer's recommendation**: retain, revisit or revert from an
-  independent reviewer who is not the goal's owner; no automatic reversal
-  follows.
+  independent reviewer who is not the goal's owner and names the evidence
+  they read (free text, at least one); no automatic reversal follows.
 
 ## Layout
 

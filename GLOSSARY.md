@@ -3772,7 +3772,7 @@ make, use the entry's term instead.
   conflict share, validation waits and the same completed-work
   denominator. It is pending before its due date, overdue after it
   without a live observation, improved, regressed or inconclusive; a
-  historical replay never settles a live obligation and a repeat
+  historical replay never settles a live obligation and a live repeat
   observation reopens a finding without triggering its own fix. It is
   recorded once in a procedure's outcome record, kept separate from
   normal delivery closure and from live verification, which says what the
