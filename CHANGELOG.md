@@ -489,6 +489,44 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.434.0] - 2026-12-16
+
+An epic whose sub-issues are all finished now closes only on a clean acceptance verdict.
+
+### Changed
+
+- The parent-status decision (`reconcile_parent_status.ts`) reads an epic's
+  acceptance before it proposes `done`. A clean `ACCEPT`, or a recorded
+  waiver where no review judged the epic, allows the move, still capped by
+  `manual-ops` and `do_item.post_merge_state`. A newest `REJECT` or invalid
+  verdict, and an epic with no verdict and no waiver, return the new
+  `acceptance_required` verdict, which names `/jig:accept-epic` and leaves the
+  epic open; a waiver never overrides a `REJECT` or an invalid verdict.
+  Comments that could not be read keep the epic open too, and the reason says
+  to read them again. An
+  `ACCEPT-WITH-FOLLOWUPS` returns the new `followups_required` verdict, which
+  names `epic-sweep.ts --settle-followups` and a fresh `/jig:accept-epic`.
+  Ordinary parents keep their rules; where the supplied answers do not say
+  whether the parent is an epic (the native transport), the script reads it
+  from the parent's labels and native type, and holds the parent open when
+  epics are told by type and no type was read. The tails' reason now names
+  `/jig:accept-epic` instead of a skill that does not exist.
+  **Consumer action:** advised at instructions. Close an epic through
+  `epic-sweep.ts --close-accepted`, not `tracker.ts transition <EPIC> done`,
+  and read its comments into the reconciler's input as `/jig:do-item` Step 5a
+  describes. **Detect:** `text:reconcile_parent_status`.
+- The sweep's `--accept` closes only an epic no review judged. Close one with
+  an `ACCEPT` verdict through `--close-accepted`, and settle an
+  `ACCEPT-WITH-FOLLOWUPS` with `--settle-followups` first.
+- `list_comments.ts` takes `--verified` and prints the tracker port's
+  write-verified comment facts (author trust, edit time, link), the form the
+  reconciler reads an epic's verdict and waiver from. The default output is
+  unchanged.
+- `/jig:do-item` Step 5a and `/jig:followup` close an epic only through
+  `epic-sweep.ts --close-accepted` on a person's confirmation, or the sweep's
+  `--accept` for a recorded waiver. On the native transport, which supplies no
+  verified comments, an epic stays open.
+
 ## [0.433.1] - 2026-12-16
 
 ### Fixed
@@ -15672,7 +15710,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.433.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.434.0...HEAD
+[0.434.0]: https://github.com/jig-harness/jig/compare/v0.433.1...v0.434.0
 [0.433.1]: https://github.com/jig-harness/jig/compare/v0.433.0...v0.433.1
 [0.433.0]: https://github.com/jig-harness/jig/compare/v0.432.0...v0.433.0
 [0.432.0]: https://github.com/jig-harness/jig/compare/v0.431.0...v0.432.0
