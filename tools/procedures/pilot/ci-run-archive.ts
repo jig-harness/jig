@@ -251,16 +251,24 @@ function legFault(
     : `missing:jobs.${job}.legs`;
 }
 
+/**
+ * Whether a record is of a job that was skipped as a whole. GitHub makes no
+ * legs of one, and shows it once, with the expressions of its name as they are
+ * written or left empty. A skipped record under the name of a leg is that leg's.
+ */
+const isWholeSkip = ({ name, conclusion }: Fields, parts: readonly string[]) =>
+  conclusion === "skipped" &&
+  String(name).replace(/\$\{\{[\s\S]*?\}\}/g, "") === parts.join("");
+
 /** What is wrong with the records of one job; null when they are all it has to have. */
 function jobFault(
   job: string,
-  { legs }: ExpectedJob,
+  { legs, parts }: ExpectedJob,
   records: Fields[],
 ): string | null {
   const [first, ...others] = records;
   if (first === undefined) return `missing:jobs.${job}`;
-  // GitHub makes no legs of a job that it skips as a whole.
-  const isOne = legs === "one" || first.conclusion === "skipped";
+  const isOne = legs === "one" || isWholeSkip(first, parts);
   if (isOne && others.length === 0) return null;
   return legs === "one"
     ? `several:jobs.${job}`

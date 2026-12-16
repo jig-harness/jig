@@ -67,6 +67,7 @@ function frozen(
   name: string,
   comparison: Comparison,
   map: readonly MappedSetting[] = MAP,
+  under: SanitizePolicy = policy,
 ): Promise<CaseSnapshot> {
   const readers = [
     changedPathsReader,
@@ -74,7 +75,7 @@ function frozen(
     settingBehaviorReader(runner(), map),
   ];
   return pilotCase(name, comparison, pilot, readers, {
-    policy,
+    policy: under,
     scope: "machine settings",
   });
 }
@@ -299,6 +300,60 @@ describe("the check through the contract", () => {
       const stale = entry({ every: "`4h`; how long after" });
       expect(await causes("corrected", stale, {})).toEqual([]);
       expect(await causes("broken", {}, stale)).toEqual(["stale-default"]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a value the policy names, across the place where a text is cut", () => {
+  const VALUE = "build-host-17.internal.example";
+  /** Every start of the value that is long enough to know it by. */
+  const parts = Array.from({ length: VALUE.length - 5 }, (_, at) =>
+    VALUE.slice(0, at + 6),
+  );
+  const exact = () => ({ ...policy, exact: [...policy.exact, VALUE] });
+  const said = (before: number) =>
+    JSON.stringify(`${"x".repeat(before)} ${VALUE}`);
+
+  confinedTest(
+    "leaves no part of itself in a gap",
+    async () => {
+      // Before the first cut a line had, and before the one a gap has.
+      for (const before of [85, 95, 110, 125, 135]) {
+        const head = {
+          [READER]: `throw new Error(${said(before)});\n`,
+        };
+        const snapshot = await frozen(
+          `cut-${before}`,
+          change({}, head),
+          MAP.slice(1, 2),
+          exact(),
+        );
+        const kept = JSON.stringify([
+          snapshot.manifest,
+          ...snapshot.contents.values(),
+        ]);
+        expect(kept).toContain("did not load: xxx");
+        expect(parts.filter((part) => kept.includes(part))).toEqual([]);
+      }
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "makes no case when the reader's refusal holds it",
+    async () => {
+      const refusing = READER_SOURCE.replace(
+        "const { enabled",
+        `if (section?.every === "7h") return refusal(${said(140)});\n  const { enabled`,
+      );
+      const made = frozen(
+        "cut-refusal",
+        change({}, { [READER]: refusing }),
+        MAP.slice(1, 2),
+        exact(),
+      );
+      await expect(made).rejects.toThrow("unsafe-evidence");
     },
     TIMEOUT,
   );

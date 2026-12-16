@@ -318,12 +318,18 @@ describe("an option that is accepted", () => {
     ]);
   });
 
-  test("and dropped, though a default is stated as if it worked, is one", () => {
+  test("and dropped, where the entry states a default and no effect, is a question", () => {
     const reference = entry({ default: literal("1h"), effect: "not-stated" });
     const documented = run("documented default", {}, null, { value: "1h" });
     const code = dropped({ runs: [...dropped().runs, documented] });
     expect(causes(reference, code)).toEqual([
-      ["ignored-option", "undocumented-ignored-option"],
+      ["question", "unsaid-ignored-option"],
+    ]);
+  });
+
+  test("and has an effect, where the wording may say it is ignored, is a question", () => {
+    expect(causes(entry({ ignored: "unclear" }), behavior())).toEqual([
+      ["question", "unclear-effective-option"],
     ]);
   });
 
@@ -394,6 +400,22 @@ test("a claim stays within what a report may hold, with both sides in it", () =>
   expect(claim).toContain("ccc");
   expect(claim).toContain("With the setting left out");
   expect(claim).toContain("aaa");
+});
+
+test("a file that is no JSON is told by its fault's class, and none of its text", () => {
+  const directory = scratch("defaults-check");
+  const path = join(directory, "facts.json");
+  writeFileSync(path, "private_word");
+  const evidence = { configuration_reference: path, setting_behavior: path };
+  const ran = Bun.spawnSync([process.execPath, CHECK], {
+    cwd: directory,
+    stdin: Buffer.from(JSON.stringify({ version: 1, case: "D", evidence })),
+  });
+  const [stdout, stderr] = [ran.stdout.toString(), ran.stderr.toString()];
+  expectSpawnExit({ exitCode: ran.exitCode, stdout, stderr }, 0);
+  expect(stderr).toBe(
+    "configuration_reference is no JSON file (SyntaxError)\n",
+  );
 });
 
 test("evidence that cannot be read ends the check as a fault, not as a case that lacks something", () => {

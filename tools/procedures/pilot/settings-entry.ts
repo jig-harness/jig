@@ -175,7 +175,10 @@ const anyOf = (...words: string[]) => new RegExp(words.join("|"), "i");
 /** Words of something that has no effect. They are many, since a missed one would turn an accurate entry into a contradiction. */
 const WITHOUT_EFFECT = anyOf(
   String.raw`\bignor(?:e|es|ed|ing)\b`,
-  String.raw`\b(?:no|any|without) (?:effect|meaning|use)\b`,
+  String.raw`\b(?:no|any|without) (?:effect|meaning|use|difference|influence|purpose)\b`,
+  String.raw`\b(?:makes|changes|sets|controls|affects) nothing\b`,
+  String.raw`\b(?:never|not|\w+n't) takes? (?:any )?effect\b`,
+  String.raw`\b(?:and|then|is) (?:dropped|discarded|disregarded)\b`,
   String.raw`\bdo(?:es)? nothing\b|\bno-op\b|\binert\b`,
   // "a file that does not read" tells of a failure.
   String.raw`\b(?<!\b(?:do|does|did|cannot be|could) )(?:not|never|nothing|un)[ -]?(?:read|reads|used|uses)\b`,
@@ -192,9 +195,11 @@ const RETIRED = anyOf(
 );
 
 /** What may follow "accepted": no verb that gives the words a subject of their own, as in "read failures are logged". */
-const TAKEN = String.raw`(?:read|accepted|parsed|taken|deprecated|retired)(?: (?:as|with|for|by|from)\b(?:(?!\b(?:is|are|was|were)\b).)*)?`;
+const TAKEN = String.raw`(?:read|accepted|parsed|taken|deprecated|retired)(?: (?:as|with|for)\b(?:(?!\b(?:is|are|was|were)\b).)*)?`;
+/** What stands for the setting's own name in a statement. */
+const NAMED = "the setting itself";
 /** The names a sentence can give the setting it is about. */
-const IT = `(?:it|this|the (?:setting|option|value))`;
+const IT = `(?:${NAMED}|it|this|(?:the|this) (?:setting|option|value))`;
 /** A whole clause that says it of the setting: "and ignored", "it has no effect", "accepted with any value and ignored". */
 const STATES_IGNORED = new RegExp(
   `^(?:and |but )?(?:${IT} )?(?:is |has )?(?:still |now )?(?:${TAKEN} (?:and|but) )?(?:then )?(?:ignored|no effect|unused|not used)$`,
@@ -202,7 +207,7 @@ const STATES_IGNORED = new RegExp(
 );
 /** A clause with the setting as its subject, named or left out: "still read as a duration". */
 const ABOUT_IT = new RegExp(
-  String.raw`^(?:and |but )?(?:${IT} (?:is|has|can|may|stays|remains|still|now)\b.*|(?:still |now )?${TAKEN})$`,
+  `^(?:and |but )?(?:${IT} )?(?:is |has been |stays |remains )?(?:still |now )?${TAKEN}$`,
   "i",
 );
 /** A clause that hangs on the one before it. */
@@ -221,9 +226,29 @@ const ANOTHER =
 const ONLY_DEFAULT =
   /^(?:defaults? to )?(?:none|unset|absent|not set|true|false|x{3,}|-?\d+(?:\.\d+)?)(?: by default)?$/i;
 
+const DOES =
+  "(?:turns|enables|disables|runs|starts|stops|limits|caps|bounds|sets|chooses|selects|decides|controls|allows|lets|makes|keeps|sends|adds|shows|writes|names|gives)";
 /** What a setting does, by the words such a clause opens with. */
 const DESCRIBES = new RegExp(
-  String.raw`^(?:${IT} )?(?:how|whether|which|what|who|where|the (?:most|least|fewest|longest|shortest|largest|smallest)|turns|enables|disables|runs|starts|stops|limits|caps|bounds|sets|chooses|selects|decides|controls|allows|lets|makes|keeps|sends|adds|shows|writes|names|gives)\b`,
+  String.raw`^(?:${IT} )?(?:how|whether|which|what|who|where|the (?:most|least|fewest|longest|shortest|largest|smallest)|${DOES})\b`,
+  "i",
+);
+/** A clause that opens like one of those and denies it: "sets nothing". */
+const DENIES = new RegExp(
+  String.raw`^(?:${IT} )?${DOES} (?:\w+ly |almost )?(?:no|nothing|none)\b|\b(?:makes no difference|(?:changes|sets|controls|affects) nothing)\b`,
+  "i",
+);
+/** Words that bring in something beside the setting, which a later "it" can mean. */
+const BESIDE =
+  /x{3,}|\b(?:can|may|also|too|same|other|another|older|files?|keys?|names?|values?|entry|entries|repositor(?:y|ies))\b/i;
+/** Words for one more place a setting can stand in, where alone it may be ignored. */
+const ELSEWHERE = /\b(?:also|too|there|elsewhere|repositor(?:y|ies))\b/i;
+/** Whether a clause limits what its sentence says to a case or a place. */
+const limits = (clause: string): boolean =>
+  CONDITION.test(clause) || ELSEWHERE.test(clause);
+/** A statement that says of the setting that it is retired, and nothing more. */
+const ONLY_RETIRED = new RegExp(
+  String.raw`^(?:${IT} (?:is|was) )?(?:now )?(?:deprecated|retired|obsolete|legacy)(?: (?:since|in) [\w.]+)?$`,
   "i",
 );
 
@@ -241,11 +266,33 @@ function clausesOf(statement: string): string[] {
 const ofAnother = (statement: string): boolean =>
   !PERHAPS_IT.test(statement) && ANOTHER.test(clausesOf(statement)[0] ?? "");
 
-/** Whether one statement says, with the setting as its subject and under no condition, that it is ignored. */
+/** Whether a clause says what the setting does. */
+const describes = (clause: string): boolean =>
+  DESCRIBES.test(clause) && !DENIES.test(clause);
+
+/**
+ * Whether a statement leaves "it" in the ones after it to mean the setting:
+ * a default alone, a word for retired, or one clause on what the setting does
+ * that brings in nothing else.
+ */
+function keepsSubject(statement: string): boolean {
+  const [clause, ...more] = clausesOf(statement);
+  if (clause === undefined) return true;
+  return (
+    more.length === 0 &&
+    (ONLY_RETIRED.test(clause) || (describes(clause) && !BESIDE.test(clause)))
+  );
+}
+
+/** Whether a statement opens with the setting's own name. */
+const namesIt = (statement: string): boolean =>
+  (clausesOf(statement)[0] ?? "").toLowerCase().startsWith(NAMED);
+
+/** Whether one statement says, with the setting as its subject and in every case and place, that it is ignored. */
 function statesIgnored(statement: string): boolean {
   const clauses = clausesOf(statement);
   const at = clauses.findIndex((clause) => STATES_IGNORED.test(clause));
-  if (at < 0 || clauses.some((clause) => CONDITION.test(clause))) return false;
+  if (at < 0 || clauses.some(limits)) return false;
   const opens = at === 0 || ABOUT_IT.test(clauses[0] ?? "");
   const others = clauses.filter((_, place) => place !== at && place > 0);
   return (
@@ -254,24 +301,29 @@ function statesIgnored(statement: string): boolean {
   );
 }
 
-/** The statements of a row beside the setting's name, which `name` in it stands for. Code in them can end none. */
+/** The statements of a row beside its first cell, with `name` in them as NAMED. Code in them can end none. */
 function statementsOf({ cells }: Row, name: string): string[] {
   const text = cells
     .slice(1)
     .join(". ")
     .replace(CODE, (span, _ticks, code: string) =>
-      code.trim() === name ? "the setting" : "x".repeat(span.length),
+      code.trim() === name ? NAMED : "x".repeat(span.length),
     );
   return text.split(/(?<=[.!?])\s+|;\s*/).filter((said) => said !== "");
 }
 
-/** Whether the row says that the setting it names is ignored. */
+/**
+ * Whether the row says that the setting it names is ignored. A pronoun, or no
+ * subject at all, means the setting only while nothing else was brought in
+ * before it. What is left open is `unclear`, which the check asks about.
+ */
 function ignoredIn(row: Row, name: string): ReferenceEntry["ignored"] {
   const statements = statementsOf(row, name);
   const alone = codeIn(row.cells[0] ?? "").length === 1;
-  // After a statement on something else, "it is ignored" can mean that.
   const states = (said: string, at: number) =>
-    alone && statesIgnored(said) && !ofAnother(statements[at - 1] ?? "");
+    alone &&
+    statesIgnored(said) &&
+    (namesIt(said) || statements.slice(0, at).every(keepsSubject));
   if (statements.some(states)) return "stated";
   const hints = statements.some(
     (said) =>
@@ -282,9 +334,7 @@ function ignoredIn(row: Row, name: string): ReferenceEntry["ignored"] {
 
 /** Whether the row says what the setting does. */
 const effectIn = (row: Row, name: string): ReferenceEntry["effect"] =>
-  statementsOf(row, name).some((said) =>
-    DESCRIBES.test(clausesOf(said)[0] ?? ""),
-  )
+  statementsOf(row, name).some((said) => describes(clausesOf(said)[0] ?? ""))
     ? "stated"
     : "not-stated";
 

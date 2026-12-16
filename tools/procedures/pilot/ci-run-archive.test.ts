@@ -262,9 +262,38 @@ describe("recordedRun", () => {
       because: ["unreadable:jobs.gate-set.legs"],
     });
     record.jobs.splice(0, 1);
-    Object.assign(record.jobs[0] ?? {}, { conclusion: "skipped" });
-    expect(recordedRun(archive, expected)).toMatchObject({
-      state: "recorded",
+    const skippedAs = (name: string) => {
+      Object.assign(record.jobs[0] ?? {}, { name, conclusion: "skipped" });
+      return recordedRun(archive, expected);
+    };
+    for (const whole of [
+      "gates (linux, )",
+      `gates (linux, \${{ matrix.part }})`,
+    ])
+      expect(skippedAs(whole)).toMatchObject({ state: "recorded" });
+    expect(skippedAs("gates (linux, tests 1/1)")).toEqual({
+      state: "unknown",
+      because: ["unreadable:jobs.gate-set.legs"],
+    });
+  });
+
+  it("takes a skipped record for the whole job only under the job's own name", () => {
+    const skipped = (name: string) =>
+      edited(({ jobs }) => {
+        jobs.splice(0, 2, {
+          ...jobs[0],
+          name,
+          conclusion: "skipped",
+        });
+      });
+    for (const whole of [
+      "gates (linux, )",
+      `gates (linux, \${{ matrix.part }})`,
+    ])
+      expect(skipped(whole)).toMatchObject({ state: "recorded" });
+    expect(skipped("gates (linux, checks)")).toEqual({
+      state: "unknown",
+      because: ["missing:jobs.gate-set.legs"],
     });
   });
 

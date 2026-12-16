@@ -29,6 +29,8 @@ export interface Suite {
   because: string | null;
   /** Every job that runs it, or may. */
   jobs: string[];
+  /** Those of them that are known to run it. */
+  runBy: string[];
 }
 
 /** One job that the archived run of this change skipped in all its legs. */
@@ -164,14 +166,18 @@ const readCause = (read: Reading, value: unknown): Cause => {
 };
 
 const readSuite = (read: Reading, value: unknown): Suite => {
-  const { suite, state, job, because, also } = read.fields(value);
+  const { suite, state, job, because, also, may } = read.fields(value);
   const named = job === undefined ? null : read.text(job);
+  const nearest = named === null ? [] : [named];
+  const others = read.texts(optional(also));
+  const comesTo = read.oneOf(state, STATES);
   return {
     suite: read.text(suite),
-    state: read.oneOf(state, STATES),
+    state: comesTo,
     job: named,
     because: because === undefined ? null : read.text(because),
-    jobs: [...(named === null ? [] : [named]), ...read.texts(optional(also))],
+    jobs: [...nearest, ...others, ...read.texts(optional(may))],
+    runBy: [...(comesTo === "runs" ? nearest : []), ...others],
   };
 };
 

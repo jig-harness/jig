@@ -39,7 +39,7 @@ export interface TestStep {
 export interface WorkflowJob {
   /** Its display name as it is written; null when it has none of its own. */
   name: string | null;
-  /** Whether it has a matrix. */
+  /** Whether it has a matrix, or a strategy that may give it one. */
   matrix: boolean;
   legs: Legs;
   /** The jobs it waits for. */
@@ -88,11 +88,18 @@ interface Context {
   isTrusted: Trust;
 }
 
-function legsFor({ strategy }: Fields, jobs: Fields): Legs {
-  const { matrix } = fieldsOf(strategy);
+/** Whether a job's whole strategy is an expression, so that nothing here says what its matrix is. */
+const isComputed = ({ strategy }: Fields): boolean =>
+  textOf(strategy) !== null && !isRecord(strategy);
+
+function legsFor(job: Fields, jobs: Fields): Legs {
+  if (isComputed(job)) return null;
+  const { matrix } = fieldsOf(job.strategy);
   const from = /^\$\{\{\s*fromJSON\(needs\.([\w-]+)\.outputs\.matrix\)\s*\}\}$/;
-  const job = from.exec(typeof matrix === "string" ? matrix.trim() : "")?.[1];
-  return isRouter(jobs[job ?? ""]) ? "routed" : legsOf(matrix);
+  const router = from.exec(
+    typeof matrix === "string" ? matrix.trim() : "",
+  )?.[1];
+  return isRouter(jobs[router ?? ""]) ? "routed" : legsOf(matrix);
 }
 
 /** What has to hold for the job `id` to run, with what the jobs it needs wait for. */
@@ -215,7 +222,7 @@ export function readWorkflow(text: string): Outcome<Workflow, "unavailable"> {
     const job = fieldsOf(jobs[id]);
     return {
       name: textOf(job.name),
-      matrix: fieldsOf(job.strategy).matrix !== undefined,
+      matrix: isComputed(job) || fieldsOf(job.strategy).matrix !== undefined,
       legs: legsFor(job, jobs),
       needs: needsOf(job),
     };

@@ -7,17 +7,19 @@
  * own, with nothing around it that a shell could leave it out for. Only the
  * command forms listed here count as running none. Every other step may run
  * any test, and is said to be unknown, since a suite called unrun by mistake
- * is as wrong as one called run.
+ * is as wrong as one called run. The one exception is a job that never fetches
+ * the repository's files (`holdsNoFiles`): a command in it that is not known
+ * here has no tests to run.
  */
 import type { Leg, Legs } from "./workflow-legs.ts";
 
 /** What one step runs of the tests. */
 export type Runs =
-  /** The gate set over the legs the router chose. */
-  | { of: "routed-gates"; withSeparate: boolean }
+  /** The gate set over the legs the router chose, with the separate suites or without; null when an expression decides that. */
+  | { of: "routed-gates"; withSeparate: boolean | null }
   /** The gate set over every test, whatever the router chose. */
-  | { of: "every-gate"; withSeparate: boolean }
-  /** The tests under these paths, each leg the share that its value under `shard` names; null when every leg runs all of them. */
+  | { of: "every-gate"; withSeparate: boolean | null }
+  /** The tests these arguments name, as they are written: a path with `./`, and without it any text of a test file's path. Each leg the share that its value under `shard` names; null when every leg runs all of them. */
   | { of: "paths"; paths: string[]; shard: string | null }
   /** Nobody can tell, for this reason. */
   | { of: "unknown"; because: string };
@@ -68,9 +70,15 @@ const isSingle = (legs: Legs): boolean =>
   legs.length === 1 &&
   Object.keys(legs[0] ?? {}).length === 0;
 
+/** Whether a gate set with `env` runs the separate suites too; null when an expression decides it. */
+function runsSeparate(env: Fields): boolean | null {
+  const skips = String(env[SKIPS_SEPARATE] ?? "");
+  return skips.includes("${{") ? null : skips !== "1";
+}
+
 /** Which legs a gate set runs. */
 function gateSet({ env, legs }: Script): Runs {
-  const withSeparate = String(env[SKIPS_SEPARATE] ?? "") !== "1";
+  const withSeparate = runsSeparate(env);
   const told = Object.entries(LEG_VARIABLES).map(([name, key]) =>
     env[name] === undefined
       ? "unset"
@@ -101,13 +109,13 @@ function shardKey(args: string, legs: Legs): string | null | undefined {
     : undefined;
 }
 
-/** What `bun run test` runs with `args`: the paths it names, as the repository writes them. */
+/** What `bun run test` runs with `args`: the tests they name. */
 function namedTests(args: string, legs: Legs): Runs {
   const shard = shardKey(args, legs);
   if (shard === undefined) return UNTOLD;
-  const words = args.replace(SHARD, " ").split(/\s+/).filter(Boolean);
-  const paths = words.map((word) => word.replace(/^\.\//, ""));
-  return paths.length > 0 && paths.every((path) => /^\.?\w[\w./-]*$/.test(path))
+  const paths = args.replace(SHARD, " ").split(/\s+/).filter(Boolean);
+  return paths.length > 0 &&
+    paths.every((path) => /^(?:\.\/)?\.?\w[\w./-]*$/.test(path))
     ? { of: "paths", paths, shard }
     : UNTOLD;
 }

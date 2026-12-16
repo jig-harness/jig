@@ -79,8 +79,12 @@ export function runsFor(
   };
 }
 
-/** The most characters of a text the answer holds. */
-const MOST_WORDS = 200;
+/**
+ * The most characters of a text the answer holds: a line of the probe's, which
+ * has a bound of its own, and the words it puts before one. A longer text is
+ * refused and none is cut here, since the snapshot clears it only later.
+ */
+const MOST_WORDS = 2_000;
 
 const isWords = (value: unknown): value is string =>
   typeof value === "string" &&

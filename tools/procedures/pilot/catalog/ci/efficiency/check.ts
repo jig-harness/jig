@@ -4,10 +4,14 @@
  * standard input and the evidence from the files the request names, prints one
  * version 1 response, and reaches nothing else.
  *
- * Evidence of a form it does not know makes the answer incomplete. Standard
- * error then names the file of it that did not fit. It also names each
- * selected suite of which the evidence does not settle whether it runs, so a
- * report without a finding is not read as saying that every suite does.
+ * Evidence of a form it does not know makes the answer incomplete, and
+ * standard error names the file of it that did not fit.
+ *
+ * A selected suite of which the evidence does not settle whether it runs
+ * yields no finding, so a report without one does not say that every suite
+ * does. The `workflow_scope` evidence names such a suite, and the judge is told
+ * to look there. Standard error names it too, for somebody who runs this by
+ * hand: a run keeps nothing of what an accepted check prints there.
  */
 import { readEvidence } from "./evidence.ts";
 import { findingsOf, openSuites } from "./findings.ts";

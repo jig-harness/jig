@@ -6,6 +6,8 @@ import { describe, expect, it } from "bun:test";
 import { REPOSITORY } from "../test-host.ts";
 import type { Comparison } from "../test-repo.ts";
 import {
+  CATALOG,
+  CATALOG_TEXT,
   factsOf,
   readChange,
   routedChange,
@@ -331,6 +333,111 @@ describe("workflow_scope", () => {
     expect(away.suites[0]).toMatchObject({ state: "unknown" });
   });
 
+  it("matches an argument without ./ against the paths of the suite's test files, as Bun does", async () => {
+    const dir = "apps/skills/browser/";
+    const files = {
+      [CATALOG]: CATALOG_TEXT.replace("browser/**", `${dir}**`).replace(
+        "./browser/",
+        `./${dir}`,
+      ),
+      [`${dir}page.test.ts`]: "export {};\n",
+      [`${dir}unit/tab.test.ts`]: "export {};\n",
+    };
+    const state = async (argument: string) => {
+      const text = WORKFLOW_TEXT.replace("./browser/", argument);
+      const facts = await scope(
+        routedChange(
+          { [`${dir}page.ts`]: EDIT },
+          { ...files, [WORKFLOW]: text },
+        ),
+      );
+      return facts.suites.find(({ suite }) => suite === "browser")?.state;
+    };
+    for (const all of [
+      `./${dir}`,
+      "./apps",
+      dir,
+      "browser/",
+      "skills/brow",
+      ".test.ts",
+    ])
+      expect([all, await state(all)]).toEqual([all, "runs"]);
+    for (const part of ["page", "unit/", `${dir}page.test.ts`, `./${dir}unit/`])
+      expect([part, await state(part)]).toEqual([part, "unknown"]);
+    for (const none of ["./browser/", "./apps/skills/brow", "website/"])
+      expect([none, await state(none)]).toEqual([none, "no-job"]);
+  });
+
+  it("cannot tell whether a gate set holds a separate suite where an expression decides what it leaves out", async () => {
+    const gates = (variable: string) => (text: string) =>
+      text
+        .replace('JIG_GATES_SKIP_SEPARATE_SUITES: "1"', () => variable)
+        .replace(BROWSER_JOB, "");
+    const facts = await under(
+      gates(`JIG_GATES_SKIP_SEPARATE_SUITES: \${{ vars.SKIP }}`),
+    );
+    expect(facts.suites).toEqual([
+      { suite: "gate-set", state: "runs", job: "gate-set" },
+      {
+        suite: "browser",
+        state: "unknown",
+        job: "gate-set",
+        because: "whether the step leaves separate suites out",
+      },
+    ]);
+    const single = await under((text) =>
+      gates(`JIG_GATES_PART: \${{ vars.PART }}`)(text)
+        .replace(/ {4}strategy:\n {6}matrix: [^\n]*fromJSON[^\n]*\n/, "")
+        .replace(
+          / {10}JIG_GATES_(?:PART: \$\{\{ matrix|TEST_\w+:)[^\n]*\n/g,
+          "",
+        ),
+    );
+    expect(single.suites.map(({ state }) => state)).toEqual([
+      "unknown",
+      "unknown",
+    ]);
+  });
+
+  it("does not know the legs of a job whose whole strategy is an expression", async () => {
+    const computed = (step: string) => (text: string) =>
+      text
+        .replace(
+          "strategy:\n      matrix:\n        shard: [1, 2]",
+          () => `strategy: \${{ fromJSON(vars.STRATEGY) }}`,
+        )
+        .replace(BROWSER_STEP, () => step);
+    const part =
+      "- if: matrix.shard == '1'\n        run: bun run test ./browser/";
+    expect((await under(computed(part))).suites[1]).toMatchObject({
+      state: "unknown",
+      because: "leg:shard=1",
+    });
+    const change = routedChange(EVERYTHING, {
+      [WORKFLOW]: computed(BROWSER_STEP)(WORKFLOW_TEXT),
+    });
+    const archive = archiveOf(change, [["browser suite (linux, 1/2)"]]);
+    const result = await readChange(workflowScopeReader({ archive }), change);
+    expect((factsOf(result) as Facts).execution).toMatchObject({
+      because: expect.arrayContaining(["unreadable:jobs.browser-suite.legs"]),
+    });
+    const unnamed = routedChange(EVERYTHING, {
+      [WORKFLOW]: computed(BROWSER_STEP)(WORKFLOW_TEXT).replace(
+        /\n {4}name: browser suite[^\n]*/,
+        "",
+      ),
+    });
+    const legs = await readChange(
+      workflowScopeReader({
+        archive: archiveOf(unnamed, [["browser-suite (1)"]]),
+      }),
+      unnamed,
+    );
+    expect((factsOf(legs) as Facts).execution).toMatchObject({
+      because: expect.arrayContaining(["unreadable:jobs.browser-suite.legs"]),
+    });
+  });
+
   it("cannot tell that no job runs a suite beside a step it does not know", async () => {
     for (const step of [
       "- run: bash scripts/browser-suite.sh",
@@ -360,7 +467,7 @@ describe("workflow_scope", () => {
       state: "unknown",
       job: "other",
       because: "a job or step this reader cannot follow",
-      also: ["browser-suite"],
+      may: ["browser-suite"],
     });
     // One that does not run for the change leaves nothing open.
     const idle = await withStep(
@@ -399,11 +506,25 @@ describe("workflow_scope", () => {
     });
   });
 
-  it("names every other job that runs a suite, or may", async () => {
+  it("names every other job that runs a suite, and apart from them those that may", async () => {
     const twice = await under((text) =>
       text.replace(
         "\n  gates:\n",
-        "\n  again:\n    steps:\n      - run: bun run test ./browser/\n  gates:\n",
+        `
+  again:
+    steps:
+      - run: bun run test ./browser/
+  perhaps:
+    steps:
+      - uses: actions/checkout@v7
+      - run: just browser
+  idle:
+    if: false
+    steps:
+      - uses: actions/checkout@v7
+      - run: just browser
+  gates:
+`,
       ),
     );
     expect(twice.suites[1]).toEqual({
@@ -411,6 +532,7 @@ describe("workflow_scope", () => {
       state: "runs",
       job: "browser-suite",
       also: ["again"],
+      may: ["perhaps"],
     });
   });
 
@@ -584,6 +706,14 @@ describe("the execution", () => {
       [name, "skipped"] as [string, string],
     ];
     expect(await executed(skipped)).toMatchObject({ state: "recorded" });
+  });
+
+  it("stays unknown for one skipped leg of a job whose others are missing", async () => {
+    const one: [string, string?][] = [...without(ONE), [ONE, "skipped"]];
+    expect(await executed(one.filter(([name]) => name !== TWO))).toMatchObject({
+      state: "unknown",
+      because: ["missing:jobs.browser-suite.legs"],
+    });
   });
 
   const wrong: [string, [string, string?][], string][] = [

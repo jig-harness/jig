@@ -8,8 +8,8 @@
  * - **A suite that is selected and not run.** The plan asks for it, and no
  *   job of the workflow runs it for this change.
  *
- * A suite of which the evidence does not settle that is no finding. The check
- * names it beside its report (`openSuites`).
+ * A suite of which the evidence does not settle that is no finding
+ * (`openSuites`). The `workflow_scope` evidence holds what is known of it.
  *
  * Every other whole run has its reason in the evidence and is no finding.
  * Each claim says what is so and leaves what to do to the recommendation, so
@@ -242,17 +242,17 @@ function skippedVerdict(skipped: SkippedJob[]): Verdict {
   return { why: `the archived run of this change skipped ${which} ${jobs}` };
 }
 
-/** What the evidence says of a selected suite. */
+/** What the evidence says of a selected suite. A job that only may run it settles nothing once those that do run it were skipped. */
 function verdictOn(suite: Suite, { workflow, skippedJobs }: Evidence): Verdict {
   if (suite.state === "no-job") return { why: `no job of ${workflow} runs it` };
   if (suite.state === "skipped") return { why: stopOf(suite) };
-  const skipped = suite.jobs.map((name) =>
-    skippedJobs.find(({ job }) => job === name),
+  const skipped = skippedJobs.filter(({ job }) => suite.jobs.includes(job));
+  if (skipped.length > 0 && skipped.length === suite.jobs.length)
+    return skippedVerdict(skipped);
+  const isRun = suite.runBy.some((name) =>
+    skipped.every(({ job }) => job !== name),
   );
-  const all = skipped.filter((one) => one !== undefined);
-  if (all.length > 0 && all.length === skipped.length)
-    return skippedVerdict(all);
-  return suite.state === "unknown" ? "open" : "run";
+  return isRun ? "run" : "open";
 }
 
 /** The selected suites of which the evidence does not settle whether they run. */

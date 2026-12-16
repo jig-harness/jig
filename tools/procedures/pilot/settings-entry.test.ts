@@ -151,10 +151,52 @@ describe("whether the text says the setting is ignored", () => {
     ["`1h`; how often. A failed look is logged, and ignored.", "not-stated"],
     ["`1h`; how often; a failed look is logged, and ignored", "not-stated"],
     ["`1h`; a review that fails is logged, and ignored", "not-stated"],
+    ["`1h`; `review.x` is still read, and ignored", "stated"],
+    ["`1h`; blank lines count. `review.x` is ignored", "stated"],
+    ["none; deprecated. It is ignored", "stated"],
+    ["none; retired since 2.0; ignored", "stated"],
+    ["`1h`; how often a review looks for work. It is ignored", "stated"],
+    ["`1h`; turns reviews on; this setting is ignored", "stated"],
+    ["`1h`; makes no difference", "unclear"],
+    ["`1h`; accepted and dropped", "unclear"],
+    ["`1h`; never takes effect", "unclear"],
   ];
   test.each(said)("%p", (cell, expected) => {
     const entry = readEntry(table(`| \`review.x\` | ${cell} |`), "review.x");
     expect(entry.ignored).toBe(expected as never);
+  });
+
+  /** Sentences that can give "it" another meaning than the setting. */
+  const between = [
+    "A repository can carry the same key; it is ignored.",
+    "A repository can hold it too; it is ignored.",
+    "Older files use `interval`; it is ignored.",
+    "The same key in a repository's file is accepted. It is ignored.",
+    "An unknown value is logged. It is then ignored.",
+    "A draft blocks a review. It is ignored.",
+    "`interval` was its old name. It is ignored.",
+    "A time zone may follow. It is read and ignored.",
+    "A file may also give `interval`, the old name. This is ignored.",
+    "Drafts count too. This is ignored, because a draft has no review.",
+    "Superseded names are accepted; it is ignored.",
+    "Superseded by `interval`; it is ignored.",
+    "A repository can carry this setting too. The setting is ignored.",
+    "Names the key `interval` too; it is ignored.",
+    "Whether a file can carry the same key; it is ignored.",
+    "It can stand in a repository's file too, and is ignored.",
+    "The value may be a number; the value is ignored.",
+    "Seconds are accepted; ignored.",
+    "Accepted from a repository's file, and ignored.",
+    "See the guide. Ignored.",
+    "Accepted for a repository too, and ignored.",
+    "`review.x` is read from a repository's file, and ignored.",
+    "Whether a repository is read; it is ignored.",
+    "How long a value is kept; it is ignored.",
+  ];
+  test.each(between)("%p after its meaning is unclear", (said) => {
+    const cell = `\`6h\`; how long after a review the next is due. ${said}`;
+    const entry = readEntry(table(`| \`review.x\` | ${cell} |`), "review.x");
+    expect(entry).toMatchObject({ ignored: "unclear", effect: "stated" });
   });
 });
 
@@ -167,6 +209,11 @@ describe("whether the text describes an effect", () => {
     ["none", "not-stated"],
     ["none; a positive duration", "not-stated"],
     ["none; values are durations", "not-stated"],
+    ["none; how long to wait when no review is due", "stated"],
+    ["none; makes no difference", "not-stated"],
+    ["none; sets nothing", "not-stated"],
+    ["none; it controls nothing at all", "not-stated"],
+    ["none; whether it is set changes nothing", "not-stated"],
   ];
   test.each(said)("%p", (cell, expected) => {
     const entry = readEntry(table(`| \`review.x\` | ${cell} |`), "review.x");
@@ -201,4 +248,7 @@ test("rows in the form this repository writes them are read", () => {
     stated: { kind: "none" },
     ignored: "stated",
   });
+  const retired =
+    "| Setting | Default | Meaning |\n|---|---|---|\n| `dispatch.epic_width` | retired | Accepted with any value and ignored. The dispatch receipt points to `dispatch.overlap` |";
+  expect(readEntry(retired, "dispatch.epic_width").ignored).toBe("stated");
 });

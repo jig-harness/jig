@@ -210,15 +210,36 @@ function selectedSuites({ matrix, areas, catalog }: Routing): Suite[] {
   ];
 }
 
-/** Whether one of `paths` holds the directory `dir`; null when they only reach into it. */
-function covers(paths: string[], dir: string): Holds {
-  if (paths.some((path) => dir.startsWith(path))) return true;
-  return paths.some((path) => path.startsWith(dir)) ? null : false;
+/** Whether a path written with `./` holds the directory `dir`; null when it only reaches into it. */
+function holdsDir(path: string, dir: string): Holds {
+  if (dir.startsWith(path.endsWith("/") ? path : `${path}/`)) return true;
+  return path.startsWith(dir) ? null : false;
 }
 
-/** Whether `paths` hold every one of `dirs`; null when they hold a part of them. */
-function coversAll(paths: string[], dirs: string[]): Holds {
-  const covered = dirs.map((dir) => covers(paths, dir));
+/** Whether `text`, an argument without `./`, is in the path of every test file below `dir`, as Bun looks for it; null when it is in that of some. */
+function isInTests(text: string, dir: string, tests: string[]): Holds {
+  if (dir.includes(text)) return true;
+  const found = tests
+    .filter((test) => test.startsWith(dir))
+    .map((test) => test.includes(text));
+  if (!found.includes(true)) return false;
+  return found.includes(false) ? null : true;
+}
+
+/** Whether the arguments `paths` of a test command name all tests below `dir`; null when they name a part of them. */
+function covers(paths: string[], dir: string, tests: string[]): Holds {
+  const held = paths.map((path) =>
+    path.startsWith("./")
+      ? holdsDir(path.slice(2), dir)
+      : isInTests(path, dir, tests),
+  );
+  if (held.includes(true)) return true;
+  return held.includes(null) ? null : false;
+}
+
+/** Whether `paths` name the tests of every one of `dirs`; null when they name a part of them. */
+function coversAll(paths: string[], dirs: string[], tests: string[]): Holds {
+  const covered = dirs.map((dir) => covers(paths, dir, tests));
   if (covered.every((one) => one === true)) return true;
   return covered.every((one) => one === false) ? false : null;
 }
@@ -231,13 +252,11 @@ function runsSuite(
 ): Holds {
   if (runs.of === "unknown") return null;
   if (runs.of === "paths")
-    return dirs === null ? false : coversAll(runs.paths, dirs);
+    return dirs === null ? false : coversAll(runs.paths, dirs, routing.tests);
+  if (dirs === null) return true;
   // The gate set holds a separate suite only where it runs everything and leaves none out.
-  return (
-    dirs === null ||
-    (runs.withSeparate &&
-      (runs.of === "every-gate" || runsWholeSuite(routing.matrix)))
-  );
+  const isWhole = runs.of === "every-gate" || runsWholeSuite(routing.matrix);
+  return isWhole && runs.withSeparate;
 }
 
 /** What comes of one suite in an ordinary run. */
@@ -246,8 +265,10 @@ interface SuiteState {
   state: "runs" | "skipped" | "no-job" | "unknown";
   job?: string;
   because?: string;
-  /** The other jobs that run it too, or may. */
+  /** The other jobs that run it too. */
   also?: string[];
+  /** The other jobs that may, or that would if their conditions held. */
+  may?: string[];
 }
 
 /** How near a state is to the suite having run: the nearest of several steps counts. */
@@ -257,6 +278,14 @@ const NEARNESS: SuiteState["state"][] = [
   "skipped",
   "no-job",
 ];
+
+/** Why nobody can tell whether a step with `runs` runs all of a suite. */
+function openReason(runs: TestStep["runs"]): string {
+  if (runs.of === "unknown") return runs.because;
+  return runs.of === "paths"
+    ? "a part of the suite"
+    : "whether the step leaves separate suites out";
+}
 
 /** What comes of `suite` in `step`; null when the step does not run it. A step that may run any test says nothing of one when it does not run for the change. */
 function inStep(
@@ -274,12 +303,7 @@ function inStep(
       ? null
       : { ...said, state: "skipped", because: stops[1] };
   if (whole === null)
-    return {
-      ...said,
-      state: "unknown",
-      because:
-        step.runs.of === "unknown" ? step.runs.because : "a part of the suite",
-    };
+    return { ...said, state: "unknown", because: openReason(step.runs) };
   const open = waits.find(([one]) => one === null);
   return open === undefined
     ? { ...said, state: "runs" }
@@ -292,6 +316,22 @@ const FILTERED: Partial<Record<Filter, Pick<SuiteState, "state" | "because">>> =
     "no-path": { state: "skipped", because: "paths" },
     unknown: { state: "unknown", because: "the event's filters" },
   };
+
+/** The jobs of `states` beside the nearest one, those that run the suite apart from the rest. */
+function otherJobs(
+  states: SuiteState[],
+  nearest: SuiteState,
+): Pick<SuiteState, "also" | "may"> {
+  const jobsOf = (some: SuiteState[]) =>
+    new Set(some.flatMap(({ job }) => job ?? []));
+  const also = jobsOf(states.filter(({ state }) => state === "runs"));
+  const may = jobsOf(states).difference(also);
+  for (const jobs of [also, may]) jobs.delete(nearest.job ?? "");
+  return {
+    ...(also.size === 0 ? {} : { also: [...also] }),
+    ...(may.size === 0 ? {} : { may: [...may] }),
+  };
+}
 
 function stateOf(
   suite: Suite,
@@ -307,13 +347,7 @@ function stateOf(
     .sort((a, b) => NEARNESS.indexOf(a.state) - NEARNESS.indexOf(b.state));
   const [nearest] = states;
   if (nearest === undefined) return { suite: suite.suite, state: "no-job" };
-  const jobs = new Set(
-    workflow.steps
-      .filter((step) => runsSuite(step, suite, routing) !== false)
-      .map(({ job }) => job)
-      .filter((job) => job !== nearest.job),
-  );
-  return jobs.size === 0 ? nearest : { ...nearest, also: [...jobs] };
+  return { ...nearest, ...otherJobs(states, nearest) };
 }
 
 /** What a step runs, as the evidence names it. */
@@ -324,7 +358,7 @@ function suiteNames({ runs }: TestStep): string[] {
     case "every-gate":
       return ["every-test"];
     case "paths":
-      return runs.paths;
+      return runs.paths.map((path) => path.replace(/^\.\//, ""));
     case "unknown":
       return ["unknown"];
   }

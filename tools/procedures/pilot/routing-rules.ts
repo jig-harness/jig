@@ -9,7 +9,12 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import {
+  type Failure,
+  failed,
+  ok,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
 import { sha256 } from "../canonical.ts";
 import type { History } from "../history.ts";
 
@@ -75,20 +80,34 @@ function selectAlike(
   return then === now || (listed(then) && listed(now));
 }
 
+/** Why the installed edition of a rule file cannot stand in for the head's. */
+interface Fault {
+  what: string;
+  /** What kept the file from being read; null when it was read. */
+  failure: Failure | null;
+}
+
 /** How the edition of `path` at the head keeps the installed one from standing in for it; null when it does not. */
 async function ruleFault(
   history: History,
   path: Edition["path"],
   alike: readonly Edition[],
-): Promise<string | null> {
+): Promise<Fault | null> {
   const then = await history.readFile("head", path, MOST_RULE_BYTES);
-  if (!then.ok)
-    return `${path} ${then.failure.code === "not-found" ? "is missing" : "is unreadable"}`;
-  if (then.value.truncated) return `${path} is too large`;
+  if (!then.ok) {
+    const { failure } = then;
+    const why =
+      failure.code === "not-found"
+        ? "is missing"
+        : `is unreadable: ${failure.reason}`;
+    return { what: `${path} ${why}`, failure };
+  }
+  if (then.value.truncated)
+    return { what: `${path} is too large`, failure: null };
   const now = sha256(readFileSync(join(ROOT, path)));
   return selectAlike(path, sha256(then.value.bytes), now, alike)
     ? null
-    : `${path} differs`;
+    : { what: `${path} differs`, failure: null };
 }
 
 /** Nothing when the installed routing code selects as the head's does, or which rule files say it may not. */
@@ -96,16 +115,17 @@ export async function sameRules(
   history: History,
   alike: readonly Edition[] = ALIKE,
 ): Promise<Outcome<null, "other-rules">> {
-  const faults: string[] = [];
+  const faults: Fault[] = [];
   for (const path of RULE_FILES) {
     const fault = await ruleFault(history, path, alike);
     if (fault !== null) faults.push(fault);
   }
   const [first, ...more] = faults;
   if (first === undefined) return ok(null);
-  const others = more.length === 0 ? "" : ` and ${more.length} more`;
+  const others = more.length === 0 ? "" : `, and ${more.length} more`;
   return failed(
     "other-rules",
-    `the routing rules at the head are not the installed ones: ${first}${others}`,
+    `the routing rules at the head are not the installed ones: ${first.what}${others}`,
+    faults.find(({ failure }) => failure !== null)?.failure ?? undefined,
   );
 }

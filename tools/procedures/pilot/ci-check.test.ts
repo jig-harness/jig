@@ -361,14 +361,18 @@ describe("a selected suite", () => {
     return (
       over: Facts,
       browser: Facts,
-      { areas = { success: 1 }, again }: { areas?: Facts; again?: Facts } = {},
+      {
+        areas = { success: 1 },
+        again,
+        as = "also",
+      }: { areas?: Facts; again?: Facts; as?: "also" | "may" } = {},
     ) => ({
       ...facts,
       workflow_scope: {
         ...scope,
         suites: scope.suites.map((suite) =>
           suite.suite === "browser" && again !== undefined
-            ? { ...suite, also: ["again"] }
+            ? { ...suite, [as]: ["again"] }
             : suite,
         ),
         execution: {
@@ -410,6 +414,21 @@ describe("a selected suite", () => {
       recorded({}, { skipped: 1 }, { again: { skipped: 1 } }),
     );
     expect(both).toHaveLength(1);
+    expect(both[0]?.claim).toContain("browser-suite, again");
+  });
+
+  it("is not known to have run where the job that runs it was skipped and another only may", async () => {
+    const recorded = await recordedCase();
+    const ran = { again: { success: 1 }, as: "may" as const };
+    expect(await runOn(recorded({}, { skipped: 1 }, ran))).toEqual({
+      answer: { status: "complete", findings: [] },
+      said: "the evidence does not settle whether these suites ran or would run: browser",
+    });
+    expect((await runOn(recorded({}, { success: 2 }, ran))).said).toBe("");
+    const none = { again: { skipped: 1 }, as: "may" as const };
+    const { findings: both } = await answerTo(
+      recorded({}, { skipped: 1 }, none),
+    );
     expect(both[0]?.claim).toContain("browser-suite, again");
   });
 

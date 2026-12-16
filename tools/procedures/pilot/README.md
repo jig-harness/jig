@@ -41,12 +41,14 @@ the two editions and listed both.
 names every reason that would be enough alone for a whole run, so a file that
 every test loads is not hidden behind a missing owner. A condition, a command
 or a step of the workflow that the reader does not understand leaves its suite
-`unknown`.
+`unknown`. The exception is a command in a job that never fetches the
+repository's files: it has no test to run.
 
 A run counts as having happened only with its archived records: the event,
 the base and head of the pull request, the merge that was tested, the workflow
-with its revision, and one result for every expected job and matrix leg, all
-from one attempt of one run and all matching the change.
+with its revision, and one result for every expected job and for each part a
+job is split into (a matrix leg), all from one attempt of one run and all
+matching the change.
 `ci-run-archive.ts` gives their form and the rules for a match. The host
 collects them, and nothing here fetches one. Without them, or with one that does not
 match, the execution is unknown. What a smaller selection would have saved, and
@@ -72,7 +74,7 @@ check does not say that it does.
 | --- | --- |
 | The reference and the code agree | No finding |
 | They disagree | A finding of kind `default` or `ignored-option` |
-| The wording is open, or an effect was looked for and not seen | A finding of kind `question`, for a person |
+| The wording is open, two forms of a default may or may not amount to the same, or a value is passed on and nothing shows its effect | A finding of kind `question`, for a person |
 | A piece is missing or could not be observed | The case is incomplete |
 
 ## Limits worth knowing
@@ -82,11 +84,13 @@ check does not say that it does.
   pairs, so a study needs more settings in the map or ends with a request for
   more evidence.
 - **A large change does not fit in one request.** A change of more than about a
-  hundred files can be over the protocol's limit. It is reported as too large.
+  hundred files can be over the protocol's limit, and so can a smaller one with
+  many findings. It is reported as too large.
 - **Past code is believed about itself.** The sandbox confines it, but code
   written to lie about what it did cannot be told from code that did it.
 - **A file that code reads beside itself is not there.** A reader of a setting
-  that looks for one is a gap. A module it imports is not checked for that.
+  that asks for its own place is a gap. A module it imports is not checked for
+  that, and neither is a path relative to the working directory.
 - **The reference is read by a few fixed rules.** A default has to be the first
   clause of its table cell. Anything else is a question, not a contradiction.
 

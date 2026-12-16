@@ -33,7 +33,20 @@ describe("a tick's status", () => {
     );
   });
 
-  test.each(["failed-to-run", "failed", "held", "budget", "new-status"])(
+  test("that is missing after a review ran is thrown", async () => {
+    await expect(observe(async () => true, {}, "/nowhere")).rejects.toThrow(
+      "the review ran and left no status",
+    );
+  });
+
+  test.each([
+    "failed-to-run",
+    "failed",
+    "held",
+    "budget",
+    "none",
+    "new-status",
+  ])(
     "%p says nothing of the setting, and is thrown with its reason",
     async (status) => {
       await expect(

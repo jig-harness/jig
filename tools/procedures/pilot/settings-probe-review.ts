@@ -26,7 +26,7 @@ type ReviewPrepared = (
 ) => Promise<boolean>;
 
 /** What the schedule can decide. Any other end, such as a review that failed or a lock another holds, says nothing of the setting. */
-const DECISIONS = new Set(["reviewed", "reused", "not-due", "none"]);
+const DECISIONS = new Set(["reviewed", "reused", "not-due"]);
 
 /** Thrown for a tick that ended without a decision of the schedule. */
 class NoDecision extends Error {}
@@ -50,7 +50,11 @@ export async function observe(
     };
     const machine = { progressReview: settings };
     const ran = await reviewPrepared([prepared], machine, nowMs, () => nowMs);
-    const { status, reason } = report.progressReview ?? { status: "none" };
+    if (report.progressReview === undefined) {
+      if (ran) throw new NoDecision("the review ran and left no status");
+      return "no review";
+    }
+    const { status, reason } = report.progressReview;
     if (!DECISIONS.has(status))
       throw new NoDecision(
         `the review ended as ${status}: ${reason ?? "no reason given"}`,

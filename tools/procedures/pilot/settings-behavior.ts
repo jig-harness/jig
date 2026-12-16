@@ -71,7 +71,8 @@ const staged = (path: string, bytes: Uint8Array): StagedFile => ({
 /** A program file of this host's own. */
 function trusted(path: string, at: string): StagedFile {
   const read = attempt("unreadable", "a probe program", () => readFileSync(at));
-  if (!read.ok) throw new Defect(read.failure.reason);
+  if (!read.ok)
+    throw new Defect(read.failure.reason, { cause: read.failure.cause });
   return staged(path, read.value);
 }
 

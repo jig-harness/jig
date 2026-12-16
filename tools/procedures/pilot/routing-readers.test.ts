@@ -307,7 +307,7 @@ describe("a selection that cannot be reconstructed", () => {
       [CATALOG]: CATALOG_TEXT.replace(/^profiles:[\s\S]*?(?=areas:)/, ""),
     });
     const gap =
-      "the change-area catalog at the head names validation profiles and defines none";
+      "the change-area catalog at the head defines no validation profiles";
     expect(await gaps(undefinedProfiles)).toEqual([
       ["unavailable", gap],
       ["unavailable", gap],
@@ -346,8 +346,33 @@ describe("a selection that cannot be reconstructed", () => {
     const edited = routedChange({ [rule]: EDIT, [RULE_FILES[6]]: EDIT });
     expect((await gaps(edited))[0]).toEqual([
       "unavailable",
-      `${lead}${rule} differs and 1 more`,
+      `${lead}${rule} differs, and 1 more`,
     ]);
+  });
+
+  it("says why a rule file could not be read, with the first failure as the cause", async () => {
+    const change = routedChange({ "services/orders/main.ts": EDIT });
+    const failure = {
+      code: "unreadable" as const,
+      reason: "a file at the head could not be read",
+    };
+    const rules = await withHistory(change, (history) =>
+      sameRules({
+        ...history,
+        readFile: async (revision, path, most) =>
+          path === RULE_FILES[0]
+            ? history.readFile(revision, path, most)
+            : { ok: false, failure },
+      }),
+    );
+    expect(rules).toEqual({
+      ok: false,
+      failure: {
+        code: "other-rules",
+        reason: `the routing rules at the head are not the installed ones: ${RULE_FILES[1]} is unreadable: ${failure.reason}, and 5 more`,
+        cause: failure,
+      },
+    });
   });
 
   it("is available for another edition only where both are known to select alike", async () => {
@@ -462,7 +487,7 @@ describe("a selection that cannot be reconstructed", () => {
     const change = { repo, base: repo.commit("one"), head: repo.commit("two") };
     expect((await gaps(change))[0]).toEqual([
       "unavailable",
-      `the routing rules at the head are not the installed ones: ${RULE_FILES[0]} is missing and 6 more`,
+      `the routing rules at the head are not the installed ones: ${RULE_FILES[0]} is missing, and 6 more`,
     ]);
   });
 });

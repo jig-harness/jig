@@ -90,6 +90,8 @@ export interface Routing {
   narrowed(tests: string[]): Matrix;
   /** The areas CI picks its other jobs by, each separate suite that is owed among them. */
   areas: string[];
+  /** Every test file a run of the whole repository would load. */
+  tests: string[];
   /** The test files every leg of a whole run shares, the separate suites left out. */
   everyTest: number;
   /** What the dependency walk could not read; null when it read everything. */
@@ -128,9 +130,9 @@ async function readCatalog(history: History): Promise<Reading<Document>> {
     );
   }
   const catalog = parsed.value as Document;
-  // The rules hold an area's profile against the ones a catalog defines, and accept any name in one that defines none.
+  // A selection is a list of profiles. The rules accept any name for one, or none, in a catalog that defines none.
   return catalog.profiles === undefined
-    ? unavailable(`${what} names validation profiles and defines none`)
+    ? unavailable(`${what} defines no validation profiles`)
     : ok(catalog);
 }
 
@@ -206,6 +208,7 @@ function route(
     ...plan,
     profiles: plan.profiles.filter((profile) => profile !== deepest),
   };
+  const tests = runnableTests(tracked, code.read);
   const separate = separateSuites(catalog).map((glob) => glob.slice(0, -2));
   return {
     catalog,
@@ -220,7 +223,8 @@ function route(
     narrowed: (tests) =>
       ciMatrix(shallow, names, catalog, count, { tests, everyRun: [] }),
     areas: ciAreas(resolution.areas, plan, catalog, reach, matrix),
-    everyTest: runnableTests(tracked, code.read).filter(
+    tests,
+    everyTest: tests.filter(
       (test) => !separate.some((dir) => test.startsWith(dir)),
     ).length,
     gap: code.gap(),

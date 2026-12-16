@@ -74,6 +74,11 @@ describe("a module that is asked itself", () => {
     "import.meta.path",
     "import.meta.file",
     "import.meta.filename",
+    'import.meta.resolve("./default.txt")',
+    'import.meta["dir"]',
+    "(({ dir }) => dir)(import.meta)",
+    '__dirname + "/default.txt"',
+    "__filename",
     "await import(name)",
     'await import("./" + name)',
     "require(name)",
@@ -82,6 +87,13 @@ describe("a module that is asked itself", () => {
     const sources = { "src/a.ts": `export const a = ${source};` };
     expect(await found(sources, "src/a.ts")).toBe(
       "src/a.ts finds a file by its own place or a computed name, which is not there in the run",
+    );
+  });
+
+  test("is refused with the parser's first line when it cannot be parsed", async () => {
+    const sources = { "src/a.ts": "const a = 1;\na = 2;\nexport { a };" };
+    expect(await found(sources, "src/a.ts")).toBe(
+      'src/a.ts could not be parsed: Cannot assign to "a" because it is a constant',
     );
   });
 

@@ -373,8 +373,8 @@ function unseenFinding({ file }: Entry, observed: Observation): Finding {
 
 /**
  * What the entry should say of a setting that the code reads and drops. It is
- * contradicted only when it leads its reader to expect an effect, by naming
- * one or by a default stated as if it worked, and has no word against that.
+ * contradicted only when it describes an effect and has no word against that.
+ * A default it states is no effect.
  */
 function droppedFinding(entry: Entry, observed: Observation): Finding {
   const { setting, file } = entry;
@@ -386,7 +386,7 @@ function droppedFinding(entry: Entry, observed: Observation): Finding {
       claim: `${dropped} The entry in ${file} has words of something ignored, retired or without effect, and they do not settle that this setting is.`,
       recommendation: `Does the entry mean that ${setting} itself is ignored? If so, it could say that in one clause.`,
     };
-  return entry.described || entry.default.kind === "literal"
+  return entry.described
     ? {
         kind: "ignored-option",
         cause: "undocumented-ignored-option",
@@ -427,6 +427,32 @@ function effectiveFinding(
       };
 }
 
+/** What to ask about words that may say a setting is ignored, when its value goes on. */
+function unclearFinding(
+  { setting, file }: Entry,
+  observed: Observation,
+): Finding {
+  const { reader, consumer } = observed;
+  const seen =
+    consumer === null
+      ? `${reader} passes it on, and nothing here shows whether it has an effect`
+      : `${consumer} then differs: ${behaviorsOf(observed).join(" / ")}`;
+  return {
+    kind: "question",
+    cause: "unclear-effective-option",
+    claim: `The entry of ${setting} in ${file} has words of something ignored, retired or without effect, and they do not settle what they are about. With other values of it ${seen}.`,
+    recommendation: `Are those words about ${setting} itself? If not, the entry could name what they are about.`,
+  };
+}
+
+/** What is wrong with the entry's words on a setting whose value has an effect or goes on. */
+function takenFinding(entry: Entry, observed: Observation): Finding | null {
+  if (entry.ignored === "not-stated") return null;
+  return entry.ignored === "stated"
+    ? effectiveFinding(entry, observed)
+    : unclearFinding(entry, observed);
+}
+
 /** What is wrong when the entry does not plainly say that a setting without a seen effect is ignored. */
 const unsaidFinding = (entry: Entry, observed: Observation): Finding =>
   observed.passesOn.length === 0
@@ -437,14 +463,11 @@ const unsaidFinding = (entry: Entry, observed: Observation): Finding =>
 function findingsOn(entry: Entry, observed: Observation): Finding[] {
   const byDefault = defaultFinding(entry, observed);
   const ignored = hadNoEffect(observed);
-  const stated = entry.ignored === "stated";
   // An entry that is right about this needs no default beside it.
-  if (ignored && stated) return [];
+  if (ignored && entry.ignored === "stated") return [];
   const byEffect = ignored
     ? unsaidFinding(entry, observed)
-    : stated
-      ? effectiveFinding(entry, observed)
-      : null;
+    : takenFinding(entry, observed);
   return [byDefault, byEffect].filter((finding) => finding !== null);
 }
 
@@ -491,13 +514,17 @@ function examine(request: Fields): object[] {
   }));
 }
 
+/** Why an answer is incomplete. Of a cause only its class is told, since its message can quote the evidence. */
+const whyIncomplete = ({ message, cause }: Incomplete): string =>
+  cause instanceof Error ? `${message} (${cause.name})` : message;
+
 /** The answer's status and findings. Why it is incomplete goes to standard error, for whoever runs the study. */
 function answerTo(request: Fields): { status: string; findings: object[] } {
   try {
     return { status: "complete", findings: examine(request) };
   } catch (error) {
     if (!(error instanceof Incomplete)) throw error;
-    console.error(error.message);
+    console.error(whyIncomplete(error));
     return { status: "incomplete", findings: [] };
   }
 }

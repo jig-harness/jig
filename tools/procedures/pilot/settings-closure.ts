@@ -10,7 +10,9 @@
  * another value than it would have had, so a module that is asked itself is
  * refused when its text does either. The modules it imports are not held to
  * that, since many do so in functions the run never calls: what such a module
- * finds missing can go unseen.
+ * finds missing can go unseen. The same is true of a path relative to the
+ * working directory, in any module: the run starts in an empty directory, and
+ * a text that is such a path looks like any other.
  */
 import {
   attempt,
@@ -49,17 +51,17 @@ function scanned(bytes: Uint8Array): Uint8Array {
   return end < 0 ? new Uint8Array() : bytes.subarray(end);
 }
 
-/** A place of the module's own, or a load by anything but one fixed text. */
+/** A place of the module's own, or a load by anything but one fixed text. Of `import.meta` only `main` tells no place. */
 const BY_PLACE =
-  /\bimport\.meta\.(?:dir|dirname|url|path|file|filename)\b|\b(?:import|require)\((?!\s*(?:"[^"]*"|'[^']*')\s*[,)])/;
+  /\bimport\.meta\b(?!\.main\b)|\b__(?:dir|file)name\b|\b(?:import|require)\((?!\s*(?:"[^"]*"|'[^']*')\s*[,)])/;
 
 /** Why a module that is asked itself cannot be; `null` when it can. Its comments and types do not count. */
 function byPlace(path: string, bytes: Uint8Array): string | null {
   const loader = path.endsWith("x") ? "tsx" : "ts";
-  const text = attempt("unreadable", "", () =>
+  const text = attempt("unreadable", `${path} could not be parsed`, () =>
     new Bun.Transpiler({ loader, target: "bun" }).transformSync(scanned(bytes)),
   );
-  if (!text.ok) return `${path} could not be parsed`;
+  if (!text.ok) return text.failure.reason.replace(/\n[\s\S]*/, "");
   return BY_PLACE.test(text.value)
     ? `${path} finds a file by its own place or a computed name, which is not there in the run`
     : null;

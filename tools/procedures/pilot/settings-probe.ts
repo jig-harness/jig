@@ -19,6 +19,10 @@
  * written to deceive can lie about its own result, and nothing here rules
  * that out. This observes code that was written to work. The host also reads
  * the whole answer as untrusted data.
+ *
+ * What that code says is handed over as whole lines. Only the host knows the
+ * values that may not leave, and a line cut here could end inside one, where
+ * the host no longer finds it.
  */
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -76,7 +80,13 @@ type Observe = (
 
 const STAGED = join(import.meta.dir, "..");
 const SCRATCH = "/scratch";
-const MOST_WORDS = 160;
+/** The most characters of one line. A longer one is left out, never cut. */
+const MOST_LINE = 1_000;
+const TOO_LONG = "a line too long or without an end";
+/** How much of what a run writes to standard error is kept, which is more than one line may have. */
+const MOST_WRITTEN = 16 * 1_024;
+/** How long a pipe of a run that has ended may stay open: a process it started can hold it for ever. */
+const PIPE_MS = 1_000;
 /** How deep a value that is passed on may nest. */
 const MOST_LEVELS = 50;
 /** The argument of a process that makes one run. */
@@ -88,16 +98,21 @@ const { parse, stringify } = JSON;
 const textOf = (said: unknown): string =>
   said instanceof Error ? said.message : String(said ?? "");
 
-/** The first line of what was thrown or said, cut short. */
-const words = (said: unknown): string =>
-  textOf(said)
+/** The first line of what was thrown or said. */
+function words(said: unknown): string {
+  const line = textOf(said)
     .trim()
     .replace(/\n[\s\S]*/, "")
-    .replace(/\p{Cc}+/gu, " ")
-    .slice(0, MOST_WORDS) || "no words";
+    .replace(/\p{Cc}+/gu, " ");
+  return line.length > MOST_LINE ? TOO_LONG : line || "no words";
+}
 
 /** Why a setting cannot be observed. */
 class Problem extends Error {}
+
+/** A problem's words, which are lines already, or the first line of anything else. */
+const problemIn = (error: unknown): string =>
+  error instanceof Problem ? error.message : words(error);
 
 /** What `step` gives, with what it throws as a problem that says where. */
 async function during<T>(where: string, step: () => T): Promise<Awaited<T>> {
@@ -132,7 +147,7 @@ function isPlain(value: object): value is Record<string, unknown> {
 
 /** The end for a value JSON would drop, or write as another one. */
 function unfaithful(reader: string, path: readonly string[]): never {
-  const place = path.length === 0 ? "" : `at ${path.join(".").slice(0, 60)} `;
+  const place = path.length === 0 ? "" : `at ${words(path.join("."))} `;
   throw new Problem(
     `${reader} passes on a value ${place}that JSON cannot hold`,
   );
@@ -230,25 +245,71 @@ async function oneRun(): Promise<void> {
   try {
     result = { run: await runOf(request) };
   } catch (error) {
-    result = { problem: words(error) };
+    result = { problem: problemIn(error) };
   }
   await Bun.write(Bun.stdout, `\n${request.mark}${stringify(result)}\n`);
+}
+
+/**
+ * Read `output` until it ends, `enough` is in it, or the process that had it
+ * has been `gone` for a while. Then it is let go of, so this process can end
+ * whatever still holds the other side. `whole` says whether it ended by itself.
+ */
+async function readPipe(
+  output: ReadableStream<Uint8Array>,
+  gone: Promise<unknown>,
+  add: (text: string) => "more" | "enough",
+): Promise<{ whole: boolean }> {
+  const reader = output.getReader();
+  const decoder = new TextDecoder();
+  let whole = true;
+  const letGo = async () => {
+    whole = false;
+    await reader.cancel();
+  };
+  void gone.then(() => setTimeout(letGo, PIPE_MS).unref());
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { whole };
+    if (add(decoder.decode(value, { stream: true })) === "enough")
+      await letGo();
+  }
 }
 
 /** The text after `mark` on the first line that has it, as soon as that line is whole; `null` when the output ends without one. */
 async function marked(
   output: ReadableStream<Uint8Array>,
+  gone: Promise<unknown>,
   mark: string,
 ): Promise<string | null> {
-  const decoder = new TextDecoder();
   let printed = "";
-  for await (const bytes of output) {
-    printed += decoder.decode(bytes, { stream: true });
+  let found: string | null = null;
+  await readPipe(output, gone, (text) => {
+    printed += text;
     const at = printed.indexOf(`\n${mark}`) + 1;
     const end = at === 0 ? -1 : printed.indexOf("\n", at);
-    if (end >= 0) return printed.slice(at + mark.length, end);
-  }
-  return null;
+    if (end < 0) return "more";
+    found = printed.slice(at + mark.length, end);
+    return "enough";
+  });
+  return found;
+}
+
+/** The whole lines that `output` begins with, or that its first one has no end. All of it is read, so nobody who writes to it has to wait. */
+async function linesOf(
+  output: ReadableStream<Uint8Array>,
+  gone: Promise<unknown>,
+): Promise<string> {
+  let written = "";
+  let all = true;
+  const { whole } = await readPipe(output, gone, (text) => {
+    all &&= written.length < MOST_WRITTEN;
+    if (all) written += text;
+    return "more";
+  });
+  if (whole && all) return written;
+  const lines = written.slice(0, written.lastIndexOf("\n") + 1);
+  return lines.trim() === "" && written.trim() !== "" ? TOO_LONG : lines;
 }
 
 let runs = 0;
@@ -279,21 +340,25 @@ async function run(
       stderr: "pipe",
     },
   );
-  const said = new Response(child.stderr).text();
-  const answer = await marked(child.stdout, mark);
+  const said = linesOf(child.stderr, child.exited);
+  const answer = await marked(child.stdout, child.exited, mark);
   if (answer !== null) child.kill("SIGKILL");
   const status = await child.exited;
-  rmSync(directory, { recursive: true, force: true });
+  await during("a run's directory could not be cleared", () =>
+    rmSync(directory, { recursive: true, force: true }),
+  );
   if (answer === null)
     throw new Problem(
       `a run ended without an answer (status ${status}): ${words(await said)}`,
     );
-  const result: RunResult = parse(answer);
+  const result: RunResult = await during("a run's answer is not JSON", () =>
+    parse(answer),
+  );
   if ("problem" in result) throw new Problem(result.problem);
   return result.run;
 }
 
-/** Every run of a setting, one after another: they share one processor, so more at once gain nothing. */
+/** Every run of a setting, one after another: they share one processor, so more at once gain nothing. Only a `Problem` is the setting's own. */
 async function resultOf(setting: ProbedSetting): Promise<ProbeResult> {
   const { name, sections } = setting;
   try {
@@ -301,7 +366,8 @@ async function resultOf(setting: ProbedSetting): Promise<ProbeResult> {
     for (const section of sections) made.push(await run(setting, section));
     return { name, runs: made };
   } catch (error) {
-    return { name, problem: words(error) };
+    if (!(error instanceof Problem)) throw error;
+    return { name, problem: error.message };
   }
 }
 

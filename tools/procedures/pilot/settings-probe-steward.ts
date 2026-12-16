@@ -7,6 +7,12 @@
  * setting alone decides whether the records are looked at. There are none.
  */
 
+/** What the stage leaves in the report once it has looked at the records. */
+const CHECKED = "previous records checked";
+
+/** Thrown for a stage that shows nothing of the setting. */
+class NoAnswer extends Error {}
+
 interface Report {
   steward?: { status: string };
 }
@@ -33,5 +39,12 @@ export async function observe(
   await applyStewardRecords(state, {
     opened: { owner: true, stages, repo, report },
   });
-  return `steward stage: ${report.steward?.status ?? "does nothing"}`;
+  const status = report.steward?.status;
+  if (status === CHECKED) return `steward stage: ${status}`;
+  if (status !== undefined)
+    throw new NoAnswer(`the steward stage ended as ${status}`);
+  const { enabled }: { enabled?: unknown } = Object(settings);
+  if (enabled === true)
+    throw new NoAnswer("the steward stage is on and gave no answer");
+  return "steward stage: does nothing";
 }

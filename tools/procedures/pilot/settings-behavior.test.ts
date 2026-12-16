@@ -281,6 +281,96 @@ ${READER_SOURCE}`;
   );
 });
 
+describe("what a run leaves behind", () => {
+  /** Starts a process that outlives its run and holds both of its pipes. */
+  const HOLDS = `Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"] }).unref();\n`;
+  const every = (source: string) =>
+    observe(runner(), reads(source), {}, MAP.slice(1, 2));
+
+  confinedTest(
+    "a process that holds its pipes open delays nothing once it has answered",
+    async () => {
+      const started = performance.now();
+      const result = await every(READER_SOURCE + HOLDS);
+      expect(seen(result)).toEqual([["review.every", "everyMs"]]);
+      expect(performance.now() - started).toBeLessThan(30_000);
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "nor when it ended without an answer, and what it wrote is kept",
+    async () => {
+      const started = performance.now();
+      const source = `${HOLDS}console.error("error: stopped on purpose");\nprocess.exit(3);\n${READER_SOURCE}`;
+      expect(seen(await every(source))).toBe(
+        "review.every: a run ended without an answer (status 3): error: stopped on purpose",
+      );
+      expect(performance.now() - started).toBeLessThan(30_000);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("what the code of the past says", () => {
+  confinedTest(
+    "is left out when its line never ended",
+    async () => {
+      const source = `import { writeSync } from "node:fs";
+Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"] }).unref();
+writeSync(2, "a-value-the-ho");
+process.exit(3);
+${READER_SOURCE}`;
+      const result = await observe(runner(), reads(source));
+      expect(seen(result)).toBe(
+        "review.enabled, review.every, review.cadence: a run ended without an answer (status 3): a line too long or without an end",
+      );
+    },
+    TIMEOUT,
+  );
+
+  const thrown = (text: string) =>
+    reads(`throw new Error(${JSON.stringify(text)});\n`);
+  const LOAD = "repo/src/lib/review-config.ts did not load: ";
+
+  confinedTest(
+    "is handed over as a whole line, since a cut could leave a part of a secret",
+    async () => {
+      const line = `${"x".repeat(150)} a-value-the-host-names`;
+      expect(seen(await observe(runner(), thrown(`${line}\nmore`)))).toBe(
+        `review.enabled, review.every, review.cadence: ${LOAD}${line}`,
+      );
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "is left out when the line is longer than any is shown",
+    async () => {
+      const line = "a-value-the-host-names ".repeat(60);
+      expect(seen(await observe(runner(), thrown(line)))).toBe(
+        `review.enabled, review.every, review.cadence: ${LOAD}a line too long or without an end`,
+      );
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "includes the names of its fields, which are not cut either",
+    async () => {
+      const field = `${"f".repeat(50)}-a-value-the-host-names`;
+      const source = READER_SOURCE.replace(
+        'owner: "host"',
+        `${JSON.stringify(field)}: () => 1`,
+      );
+      expect(seen(await observe(runner(), reads(source)))).toBe(
+        `review.enabled, review.every, review.cadence: reviewSettings passes on a value at ${field} that JSON cannot hold`,
+      );
+    },
+    TIMEOUT,
+  );
+});
+
 describe("what JSON cannot hold as it is", () => {
   const values = [
     'new Set(["on"])',
@@ -481,7 +571,10 @@ describe("the runner", () => {
     ["acceptance that is no flag", answer(five({ ...run, accepted: "yes" }))],
     ["a refusal without words", answer(five(refused(null)))],
     ["a blank refusal", answer(five(refused(" ")))],
-    ["a refusal over 200 characters", answer(five(refused("x".repeat(201))))],
+    [
+      "a refusal longer than the probe gives one",
+      answer(five(refused("x".repeat(2_001)))),
+    ],
     ["a refusal with a control character", answer(five(refused("a\u001b[2J")))],
     ["behaviour nobody asked for", answer(five({ ...run, behavior: "x" }))],
     [
