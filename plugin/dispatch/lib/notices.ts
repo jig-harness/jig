@@ -432,7 +432,9 @@ export function stopNotice(slug: string, pr: DrivenPr): Notice {
         `${slug} PR #${pr.number} reviewer failed on ${pr.evidence.reviewerFailureHead}`,
         [
           `PR #${pr.number} (${pr.title}): ${pr.why}.`,
-          "Restore the reviewer and request a review of this commit. The dispatcher re-arms when that review appears or the head changes.",
+          pr.evidence.reviewerGaveUp === true
+            ? "The reviewer will not retry by itself: re-run its check on this commit (GitHub's Re-run sends it the rerequest action) or push a new commit. The dispatcher re-arms when that review appears or the head changes."
+            : "Restore the reviewer and request a review of this commit. The dispatcher re-arms when that review appears or the head changes.",
           pr.url,
         ],
       ),

@@ -1077,6 +1077,7 @@ async function main(
             present: report.reviewerPresent,
             status: report.reviewerStatus,
             conclusion: report.reviewerConclusion,
+            gaveUp: report.reviewerGaveUp,
             reviewedSha: report.reviewedSha,
             reviewedShaSource: report.reviewedShaSource,
           },

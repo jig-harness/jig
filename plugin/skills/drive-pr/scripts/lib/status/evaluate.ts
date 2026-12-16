@@ -97,6 +97,7 @@ import {
   incompleteReviewReason,
   judgeReviewObject,
   latestReviewBy,
+  reviewerGaveUp,
 } from "./review-object.ts";
 import { missingReviewerVerdict } from "./comment-draft-skip.ts";
 import { strandedRunNote } from "./stranded-run.ts";
@@ -685,6 +686,7 @@ async function evaluateFresh(
     report.reviewerPresent = true;
     report.reviewerStatus = reviewer.status;
     report.reviewerConclusion = reviewer.conclusion ?? "";
+    report.reviewerGaveUp = reviewerGaveUp(reviewer);
   }
 
   // Set only by the stranded-check-run bypass below, and appended to whichever

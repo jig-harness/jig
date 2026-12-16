@@ -251,12 +251,12 @@
       "driveStatusExit": 7,
       "driveExit": 7,
       "endsDrive": true,
-      "meaning": "The reviewer's check failed or says the review did not complete. The drive stops. The dispatcher can retry a neutral check that reports an incomplete review and escalate repeated stops on that head.",
+      "meaning": "The reviewer's check failed or says the review did not complete, including a neutral check whose title or summary says it will not retry. The drive stops on the first read, without polling. The dispatcher can retry a neutral check that reports an incomplete review and escalate repeated stops on that head; it escalates a check that says it will not retry at once.",
       "stop": "stopped: the posting reviewer's check reported a failure",
       "cause": "tool-failed",
       "nextOwner": "person",
       "nextAct": "Investigate",
-      "nextStep": "Look at the reviewer's failed check, then re-arm the drive."
+      "nextStep": "Look at the reviewer's failed check and have it review the head again (re-run the check) or push a new commit, then re-arm the drive."
     },
     {
       "name": "HITL_PARKED",

@@ -1354,7 +1354,7 @@
       "options": "rearm, inspect, hold",
       "option": null,
       "reversible": null,
-      "meaning": "A drive that stopped or a takeover that could not read its holder. An unanswered liveness read offers investigation and hold, with a recovery command for once the read succeeds. Other stops offer rearm and hold."
+      "meaning": "A drive that stopped or a takeover that could not read its holder. An unanswered liveness read offers investigation and hold, with a recovery command for once the read succeeds. A stop on the reviewer's skip or failed check offers investigation and hold, naming the new review or new head a re-arm needs first. Other stops offer rearm and hold."
     },
     {
       "kind": "station-key",

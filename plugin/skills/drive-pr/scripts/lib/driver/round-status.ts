@@ -142,6 +142,9 @@ export async function readRoundStatus(
           ...(typeof app === "string" && /^[a-z0-9-]+$/i.test(app)
             ? { reviewerApp: app }
             : {}),
+          ...(reviewer?.gaveUp === true
+            ? { reviewerGaveUp: true as const }
+            : {}),
         }
       : null;
 

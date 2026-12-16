@@ -32,6 +32,8 @@ export interface Fixture {
     check_suite?: { id: number };
     /** The run's `output.title`; default `No findings`. */
     title?: string;
+    /** The run's `output.summary`; absent by default. */
+    summary?: string;
   }>;
   /** Pull-request reviews (`pulls/{n}/reviews`), as the forge lists them. */
   reviews?: Array<{

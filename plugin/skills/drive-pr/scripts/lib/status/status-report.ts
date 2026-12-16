@@ -32,6 +32,8 @@ export interface StatusReport extends CiReport {
   checkProgress?: string;
   reviewerStatus: string;
   reviewerConclusion: string;
+  /** Whether the reviewer's check on the head says it will not retry (`reviewerGaveUp`). */
+  reviewerGaveUp: boolean;
   reviewedSha: string;
   reviewedShaSource: string;
   /** The work counts start EMPTY ("not measured", JSON null). Zero is a
@@ -165,6 +167,7 @@ export function emptyReport(): StatusReport {
     reviewerPresent: false,
     reviewerStatus: "",
     reviewerConclusion: "",
+    reviewerGaveUp: false,
     reviewedSha: "",
     reviewedShaSource: "",
     threadsOpen: null,

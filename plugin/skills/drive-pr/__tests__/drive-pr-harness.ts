@@ -959,7 +959,10 @@ export function writeFixture(
       ].map((c, i) => ({
         ...c,
         head_sha: head,
-        output: { title: c.title ?? "No findings" },
+        output: {
+          title: c.title ?? "No findings",
+          ...(c.summary === undefined ? {} : { summary: c.summary }),
+        },
         app: { slug: c.app },
         // DESCENDING: GitHub lists check-runs newest-first and the newest carries
         // the HIGHEST id, which is what the reduction orders by.

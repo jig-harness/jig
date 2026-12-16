@@ -212,15 +212,36 @@ function runAfterReview(
   return { state: "witnessed", source: "review-check-run" };
 }
 
-/** A neutral check can explicitly say the reviewer ended without a review. */
+/**
+ * Words a reviewer's check uses to say it gave up on the head: it will not
+ * review it again unless someone asks it to (a re-run of the check) or a new
+ * head arrives.
+ */
+const GAVE_UP =
+  /\bwill not (?:be )?retr(?:y|ied)\b|\bwon['\u2019]t (?:be )?retr(?:y|ied)\b|\bpermanent[ _-]failure\b|\bretr(?:y|ies)(?: budget)? (?:is |are )?(?:exhausted|spent)\b/i;
+
+/** Whether `run`'s title or summary says the reviewer gave up on its head. */
+export function reviewerGaveUp(run: CheckRun | null): boolean {
+  if (run?.status !== "completed") return false;
+  return GAVE_UP.test(run.title) || GAVE_UP.test(run.summary ?? "");
+}
+
+/**
+ * A neutral check can explicitly say the reviewer ended without a review:
+ * its title says the review did not complete, or its title or summary says
+ * it will not retry.
+ */
 export function incompleteReviewReason(
   run: CheckRun | null,
   head: string,
   label: string,
 ): string | null {
-  return run?.status === "completed" &&
-    run.conclusion === "neutral" &&
-    run.title.trim() === "Review did not complete"
-    ? `${label} check-run on ${head} reads "${run.title}" and there is no review of this head`
-    : null;
+  if (run?.status !== "completed" || run.conclusion !== "neutral") return null;
+  const gaveUp = reviewerGaveUp(run);
+  if (!/^review did not complete\b/i.test(run.title.trim()) && !gaveUp)
+    return null;
+  const said = `${label} check-run on ${head} reads "${run.title}"`;
+  return gaveUp
+    ? `${said}, says it will not retry, and there is no review of this head: a re-arm on this head stops the same way, so have the reviewer review it again (re-run its check, which sends GitHub's rerequest action) or push a new head`
+    : `${said} and there is no review of this head`;
 }

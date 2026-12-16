@@ -1,4 +1,8 @@
-/** Re-arm a reviewer failure below the per-head threshold, and hold it after. */
+/**
+ * Re-arm a reviewer failure below the per-head threshold, and hold it after.
+ * A failure whose check said the reviewer will not retry is held at once: a
+ * re-arm on the same head reads the same check and stops the same way.
+ */
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
@@ -133,6 +137,8 @@ type Stop = {
   head: string;
   app?: string;
   count: number;
+  /** The newest stop on the head recorded that the reviewer will not retry. */
+  gaveUp: boolean;
 };
 
 /** Old exit-7 stops have no witnessed head and keep their original disposition. */
@@ -179,7 +185,12 @@ function witnessedStop(ledger: Ledger): Stop | null {
       event.reviewerHead === head &&
       event.reviewerApp === app,
   ).length;
-  return { head, count, ...(app === undefined ? {} : { app }) };
+  return {
+    head,
+    count,
+    gaveUp: witness.reviewerGaveUp === true,
+    ...(app === undefined ? {} : { app }),
+  };
 }
 
 /** Observe the same witness the drive expects on this head. */
@@ -294,7 +305,7 @@ export async function reviewerFailureDisposition(
     };
   if (head !== stop.head)
     return rearm(`the pull request has a new head since ${label} failed`);
-  if (stop.count < policy.threshold)
+  if (stop.count < policy.threshold && !stop.gaveUp)
     return rearm(
       `${label} failed on ${head} (${stop.count} of ${policy.threshold} stops before escalation)`,
     );
@@ -313,11 +324,14 @@ export async function reviewerFailureDisposition(
   return {
     classified: {
       class: "needs-person",
-      why: `${label} failed ${stop.count} times on ${head}; waiting for a review of that head or for the head to change`,
+      why: stop.gaveUp
+        ? `${label} failed on ${head} and said it will not retry, so a re-arm on that head would stop the same way; waiting for a review of that head (re-run its check) or for the head to change`
+        : `${label} failed ${stop.count} times on ${head}; waiting for a review of that head or for the head to change`,
     },
     evidence: {
       reviewerFailureHead: head,
       reviewerFailureApp: label,
+      ...(stop.gaveUp ? { reviewerGaveUp: true } : {}),
       ...(recovery.ok ? {} : { reviewerRecoveryRead: recovery.failure.reason }),
     },
   };
