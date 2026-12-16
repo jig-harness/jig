@@ -202,6 +202,33 @@ changes are marked **Breaking** and say what a consumer changes.
   medians, read a stretch the record cannot speak for as unknown rather than
   empty, and bound what the record did not see. The glossary defines a
   start limit, a censored wait and lost readiness.
+- [M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)
+  has a worked example of finding rework that persists across runs, each of
+  which stays inside its own limits: compare windows of delivery evidence
+  against limits declared first, count shares of changes with their
+  denominators and coverage, keep unfinished and unknown work in, compare
+  like for like against the workload mix, warn only on a persistent change,
+  and never read a missing signal as recovery. One finding has one origin and
+  one owner, a linked repair is rechecked instead of counted, and a person
+  decides to stop and to resume.
+- [M12](modules/M12-parallel-agent-ergonomics/README.md) connects its
+  conflict analysis to that comparison: a hotspot says where conflicts
+  gather, the comparison says whether they persist, and the recorded cause
+  becomes the finding's origin.
+- [M8](modules/M8-learning-loop/README.md#a-cause-that-returns) says how a
+  cause that returns is handled: an independent check of the finding, a
+  person's approval of any change to rules, the same comparison as the
+  recheck, and a reopened finding on a return.
+- The glossary defines [recurring rework](GLOSSARY.md#recurring-rework),
+  [opposing edits](GLOSSARY.md#opposing-edits) and
+  [workload mix](GLOSSARY.md#workload-mix). An experimental, read-only
+  replay of a line's delivery evidence
+  ([tools/recurring-rework/](tools/recurring-rework/README.md)) runs the
+  comparison; nothing collects the evidence yet, no pause is automatic and no
+  maturity level asks for it.
+- M1 and M8 show how to compare the same changes with and without a gate,
+  hook or review lens, record what retirement would lose and revisit the
+  decision when the work or tools change.
 
 ### Changed
 
@@ -422,6 +449,14 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.430.1] - 2026-12-16
+
+### Fixed
+
+- Guarded drive passes can send review replies through `gh api graphql --input -`.
+  The guard checks the query in the JSON request and still blocks direct
+  merges, auto-merge mutations, unreadable requests and file-backed queries.
 
 ## [0.430.0] - 2026-12-16
 
@@ -15480,7 +15515,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.430.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.430.1...HEAD
+[0.430.1]: https://github.com/jig-harness/jig/compare/v0.430.0...v0.430.1
 [0.430.0]: https://github.com/jig-harness/jig/compare/v0.429.3...v0.430.0
 [0.429.3]: https://github.com/jig-harness/jig/compare/v0.429.2...v0.429.3
 [0.429.2]: https://github.com/jig-harness/jig/compare/v0.429.1...v0.429.2
