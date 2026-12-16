@@ -80,6 +80,8 @@ jobs:
       matrix: \${{ steps.resolve.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - id: resolve
         env:
           EVENT: \${{ github.event_name }}

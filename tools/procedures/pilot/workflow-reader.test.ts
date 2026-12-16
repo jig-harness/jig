@@ -325,15 +325,36 @@ describe("workflow_scope", () => {
         "with its checkout at another ref",
         (text) =>
           text.replace(
+            "    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - id: resolve",
+            "    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n          ref: main\n      - id: resolve",
+          ),
+      ],
+      [
+        "with the default checkout",
+        (text) =>
+          text.replace(
+            "    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - id: resolve",
             "    steps:\n      - uses: actions/checkout@v7\n      - id: resolve",
-            "    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: main\n      - id: resolve",
+          ),
+      ],
+      [
+        "with a shallow checkout",
+        (text) =>
+          text.replace("          fetch-depth: 0", "          fetch-depth: 1"),
+      ],
+      [
+        "with a checkout whose depth is unknown",
+        (text) =>
+          text.replace(
+            "          fetch-depth: 0",
+            `          fetch-depth: \${{ vars.DEPTH }}`,
           ),
       ],
       [
         "with a step changing the tree before it",
         (text) =>
           text.replace(
-            "    steps:\n      - uses: actions/checkout@v7\n      - id: resolve",
+            "    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - id: resolve",
             "    steps:\n      - uses: actions/checkout@v7\n      - run: git checkout main\n      - id: resolve",
           ),
       ],
@@ -341,7 +362,7 @@ describe("workflow_scope", () => {
         "without its checkout",
         (text) =>
           text.replace(
-            "    steps:\n      - uses: actions/checkout@v7\n      - id: resolve",
+            "    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - id: resolve",
             "    steps:\n      - id: resolve",
           ),
       ],
@@ -356,11 +377,17 @@ describe("workflow_scope", () => {
         ["unknown", "unknown"],
       ]);
     }
+    const parent = await under(
+      (text) =>
+        text.replace("          fetch-depth: 0", "          fetch-depth: 2"),
+      { "services/orders/main.ts": EDIT, "release/version.json": "{ }\n" },
+    );
+    expect(parent.suites.map(({ state }) => state)).toEqual(["runs", "runs"]);
     const setUp = await under(
       (text) =>
         text.replace(
-          "    steps:\n      - uses: actions/checkout@v7\n      - id: resolve",
-          "    steps:\n      - uses: actions/checkout@v7\n      - uses: jdx/mise-action@v5\n      - id: resolve",
+          "    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - id: resolve",
+          "    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: jdx/mise-action@v5\n      - id: resolve",
         ),
       { "services/orders/main.ts": EDIT, "release/version.json": "{ }\n" },
     );

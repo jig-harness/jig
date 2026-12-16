@@ -150,14 +150,25 @@ const routerOutputs = (outputs: Fields, id: string): boolean =>
 const noEnv = (env: unknown): boolean =>
   env === undefined || (isRecord(env) && Object.keys(env).length === 0);
 
-/** Whether a step checks out the merge commit and its files as they are. */
+/** Whether a checkout's `fetch-depth` fetches the first parent of the merge commit, which the router reads; `actions/checkout` fetches only the commit itself by default. */
+function fetchesParent(inputs: Fields): boolean {
+  const depth = inputs["fetch-depth"];
+  const text = typeof depth === "number" ? String(depth) : depth;
+  if (typeof text !== "string" || !/^\d+$/.test(text.trim())) return false;
+  const count = Number(text);
+  return count === 0 || count >= 2;
+}
+
+/** Whether a step checks out the merge commit, its first parent and its files as they are. */
 function plainCheckout(step: Fields, settings: Fields): boolean {
   if (!CHECKOUT.test(String(step.uses ?? ""))) return false;
   if (!plainPlace(step, settings)) return false;
   if (readConditions(step.if).all.length > 0) return false;
   if (step.with !== undefined && !isRecord(step.with)) return false;
-  return Object.keys(fieldsOf(step.with)).every((input) =>
-    PLAIN_CHECKOUT.has(input),
+  const inputs = fieldsOf(step.with);
+  return (
+    fetchesParent(inputs) &&
+    Object.keys(inputs).every((input) => PLAIN_CHECKOUT.has(input))
   );
 }
 
