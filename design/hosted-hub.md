@@ -104,7 +104,12 @@ edit releases only the plugin. Operator migrations stay separate from
 [consumer plugin reconciliation](../docs/adr/ADR-0017-a-repository-records-the-jig-version-it-reconciled.md).
 
 After the [one cutover](#changing-mode-and-recovering-authority), upgrade
-and roll back compatible releases independently. Negotiate supported
+and roll back compatible releases independently. Promotion publishes a
+compatibility floor for the plugin--harness pair and refuses a marketplace
+update that would leave an installed host outside it. An update either retains
+one compatible harness, or pins the old plugin and installs the compatible pair
+as one transition; it never strands local skills between independent releases.
+Negotiate supported
 operations across the [60-day window](hub-interfaces.md#one-definition-for-each-message).
 The hub release lists compatible package versions and content digests.
 Reuse unchanged dispatcher and integration packages. A new dashboard
@@ -155,8 +160,10 @@ and [division of authority](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-
    Work row linked to its issue. A tracker priority change moves the row.
    The last session report still shows its own age. The browser applies
    each revision across Work, Merge, Inbox and Health together.
-2. **Check.** The configured `jig:ready` or `jig:converged` label brings
-   the card into view immediately as a candidate. It says **Checking**
+2. **Check.** Every in-scope open pull request discovered through the facts
+   route is a candidate, whether or not it has a label. The configured
+   `jig:ready` or `jig:converged` label can prioritize its refresh and brings
+   the card into view immediately. It says **Checking**
    while evidence is missing. Only the [shared readiness rule](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
    can place it in a ready lane, including through the facts route without
    a drive. `converged` describes a drive. `ready` can still mean approval
@@ -203,9 +210,12 @@ no upstream call.
 
 In the hub's portable core, a deterministic evaluator consumes source changes,
 requests, results and due deadlines. Index dependent work by issue, pull
-request, branch, decision and run. Mark affected targets pending with
-their newest revision. Combine repeated hints, preserve distinct requests
-and decisions, and clear pending only if no newer revision arrived.
+request, branch, decision and run. Every trigger increments the target's
+hub-owned pending generation, including a tracker change or deadline that
+does not change the pull request's source revision. An evaluation records the
+generation it observed and may clear pending only when that same generation is
+still current. Combine repeated hints, preserve distinct requests and
+decisions.
 Persist eligibility, blockers and next check time in the responsible
 partition. Recover pending evaluations on restart.
 
@@ -216,7 +226,12 @@ conflicting policy leaves affected tasks waiting. Recheck it at use.
 Apply dependencies, holds, stops, retry budgets and
 [overlap rules](overlap-aware-admission.md) before ranking eligible
 tasks by declared priority and age. Share turns across repositories.
-A newly free slot triggers selection from this inventory.
+A newly free slot triggers selection from this inventory. Managed triggers
+also create and address the repository-scoped duties formerly reached by the
+dispatcher tick: steward and `jig send` work, epic acceptance, notices and
+board writes each have a durable target, identity and authorization check.
+The cutover retires only the timer-based discovery path, not those duties;
+local unmanaged work keeps its existing direct path.
 
 | One task | Stable identity within its source |
 | --- | --- |
@@ -284,14 +299,21 @@ Every entry point, including a fresh clone, reads the operator's protected
 default-branch policy by stable forge and repository identifiers. For
 managed work it binds the repository to one pinned hub identity and
 [authority generation](../GLOSSARY.md#authority-generation). A successful
-source read confirming no binding permits local work. A missing enrollment,
-restored host, unreadable policy or conflicting generation cannot remove
-a binding. Refuse automated actions until the discrepancy is resolved.
+source read confirming an authoritative unmanaged record permits local work.
+That record is either a repository never enrolled, or a durable,
+owner-authorized removal record created only after the same drained transfer
+and higher authority generation required for reversing managed mode. A missing
+enrollment, restored host, unreadable policy or conflicting generation cannot
+remove a binding. Refuse automated actions until the discrepancy is resolved.
 
 The hub serializes attempts by work identifier and grants at most one
 writer per source repository and branch, including across pull requests.
-Conflicting tasks wait. Keep a single authority for each branch. If a
-fork or shared branch would cross independent authorities, refuse
+The source repository's partition owns that branch reservation, and permission
+consumption checks it in the same transaction as the grant. Thus two pull
+requests in different destination repositories still contend for one shared
+source branch; an uncertain earlier send retains the reservation until it is
+reconciled. Conflicting tasks wait. Keep a single authority for each branch.
+If a fork or shared branch would cross independent authorities, refuse
 automated publication. Require a live [owner lease](../GLOSSARY.md#owner-lease)
 as well for repository owner duties.
 
@@ -321,6 +343,11 @@ comments, labels and tracker updates.
    [enabled grant revision](hub-interfaces.md#changing-access-across-partitions)
    inside that same transaction. Record **possibly
    started** or **possibly sent** durably before releasing the operation.
+   Consumption is irrevocable admission for that one handoff: the adapter may
+   consume only at a fence that immediately hands bytes or starts the process.
+   A revocation, stop or lost contact after consumption cannot retract that
+   first effect; it blocks later effects and requires reconciliation. If the
+   adapter cannot make that fence atomic, it must not consume permission.
    Bind permission to this exact operation and expire it no later than
    the lease or evidence deadline. Suspension before handoff invalidates
    unused permission. Resumption requires fresh admission. Require the
@@ -410,21 +437,32 @@ paused.
   three mebibytes including hooks and launchers. Set a size limit only
   after testing the working package.
   Release a hub-only change and confirm the plugin and harness retain
-  their versions and exact bytes. Repeat in the other direction.
+  their versions and exact bytes. Repeat in the other direction. Start from
+  an already installed compatible host, promote only the plugin through the
+  marketplace channel, and require either a still-compatible harness or the
+  pin-and-pair transition before any local skill or managed claim runs.
 - Replay the example with no dispatchers through the conflict. Resume a
   phone after cursor expiry. Expect the same cards as a fresh browser,
-  no old merge command and no host required for discovery.
+  no old merge command and no host required for discovery. Include a
+  facts-route pull request with neither `ready` nor `converged` and verify
+  that it is refreshed and checked.
 - Deliver one answer during a burst of checks. Crash on either side of
   cursor advancement. Expect one effect, zero discovery ticks and no
   scan of unaffected repositories. Measure source delay, hub processing,
   page update and time to eligible launch separately.
-- Pause a writer after reservation. Revoke its permission and resume.
-  Expect no send. Lose a reply after an actual send and restore an older
+- Pause a writer after reservation, and again after permission consumption but
+  before the adapter handoff. Revoke its permission and resume. Expect no send
+  in the first case; in the second, expect either the fenced handoff or a
+  recorded refusal, never an unfenced later send. Lose a reply after an actual
+  send and restore an older
   backup. Require reconciliation before reassignment. A gap in the
   restored history must prevent any grant.
 - Open a fresh clone of a managed repository without enrollment. Refuse
-  a direct write. Route an issue to two repositories. Require either an
-  explicit split with one shared claim or a visible hold.
+  a direct write. After a policy revert, require the durable removal record
+  before local work; keep a binding present and require refusal. Route an issue
+  to two repositories. Require either an explicit split with one shared claim
+  or a visible hold. Race two destination repositories that share one source
+  branch and require one source-partition writer reservation.
 
 ## Left out
 

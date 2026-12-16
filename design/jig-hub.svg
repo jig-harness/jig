@@ -108,24 +108,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </style>
         <defs>
       <style>#jig-hub-root { color: #f4f9ff; font-family: Manrope, "Segoe UI", Arial, sans-serif; }
-      #jig-hub-root .diagram-container { width: 100%;
-      overflow-x: auto; }
       #jig-hub-root .heading { font-size: 44px; font-weight: 650; letter-spacing: -.045em; word-spacing: .045em; }
       #jig-hub-root .topic { font-size: 22px; font-weight: 650; letter-spacing: -.03em; word-spacing: .04em; }
       #jig-hub-root .caption { font-size: 16px; font-weight: 500; fill: #a9bdce; }
       #jig-hub-root .technical { font: 500 12px "SFMono-Regular", Consolas, "Liberation Mono", monospace; letter-spacing: .075em; }
       #jig-hub-root .symbol { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-      #jig-hub-root article { display: none; }
-      @media screen and (max-width: 900px) {
-#jig-hub-root article { display: block; width: min(86%, 34rem); margin: 1.5rem auto 3rem; }
-      #jig-hub-root article h1 { margin: 0 0 .75rem; font-size: 1.625rem; line-height: 1.2; letter-spacing: -.035em; }
-      #jig-hub-root article h2 { font-size: 1.125rem; margin: 1.5rem 0 .375rem; letter-spacing: -.02em; }
-      #jig-hub-root article p { color: #a9bdce; line-height: 1.6; margin: 0; font-weight: 500; }
-      #jig-hub-root article strong { font-weight: 650; color: #81ffe0; }
-}
-      @media print {
-#jig-hub-root .diagram-container { overflow-x: visible; }
-}</style>
+</style>
           <marker id="jig-hub-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
             <path d="M1 1L5 3.5L1 6" fill="none" stroke="#a9bdce" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.25"/>
           </marker>

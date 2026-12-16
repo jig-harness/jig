@@ -77,10 +77,8 @@ Keep deadlines, cancellation, byte limits, signature checks and governed
 requests around the typed calls. Verify signed bytes before parsing or
 transforming them. Keep framework imports outside the core.
 
-An isolated [Bun](../GLOSSARY.md) trial with release candidates exercised
-a held viewer request, a separate host submission, client type errors and
-rejected inputs. The browser bundle only compiled. Release verification
-needs pinned, licensed, reproducible builds, an installed server without
+The framework choice remains provisional until release verification provides
+a pinned, reproducible trial. That verification needs an installed server without
 the plugin or checkout, a real browser reconnect, isolation
 between listeners, signed error responses and slow-client load tests.
 
@@ -162,11 +160,13 @@ Being on the same machine confers no authority.
 3. Require the credential and a fresh [signed request](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2)
    on each enrolled request, including reconnects. Cover destination,
    method, path, query, verified body digest, credential identifier,
-   incarnation, creation time, short
+   incarnation, authority generation or recovery epoch, creation time, short
    expiry and a one-use nonce. Check the signature against the enrolled
    key. Reject stale or reused proofs before admitting work. Keep consumed
-   nonces through expiry across restarts. A retry uses a fresh proof and
-   the original message ID.
+   nonces through expiry across restarts and restores. Restore either preserves
+   the nonce-consumption state independently of the restored database or
+   advances the recovery epoch; in either case it rejects every pre-restore
+   proof. A retry uses a fresh proof and the original message ID.
 4. Keep the [90-day lifetime and final 14-day rotation window](../plugin/hub/core/host-wire.ts).
    Refresh only with current proof and verified scope. Stage a single
    replacement, invalidate its predecessor on first use and never extend
@@ -185,7 +185,8 @@ Return only an acknowledgement. Leave any newer enrollment untouched.
 
 Test a key substitution at redemption, replay after restart and revocation
 during a held poll. Expect no grant, duplicate action or protected reply,
-including after restoring an older backup.
+including after restoring an older backup. Exercise reads and credential
+operations with a still-unexpired pre-restore proof and require refusal.
 
 ### Changing access across partitions
 
@@ -218,10 +219,12 @@ on a private endpoint over the same operations. A caller asking why a pull
 request is blocked gets its revision, failed checks, unresolved threads
 and pending decision. In [managed mode](../GLOSSARY.md#managed-mode), an
 authorized retry from MCP or the hosted dashboard names the work, expected
-revision and [idempotency key](../GLOSSARY.md#idempotency-key). Store the
-request once per caller and key, reject changed inputs and return a durable
-request ID for progress lookup. Refuse stale revisions. Recheck authority
-and eligibility before acting.
+revision and [idempotency key](../GLOSSARY.md#idempotency-key). First check
+current access, then look up the caller and key and verify the original request
+digest. An exact duplicate returns its original durable request ID even when
+the work has since advanced; apply the expected-revision precondition only to
+a new key. Reject changed inputs and return a durable request ID for progress
+lookup. Recheck authority and eligibility before acting.
 
 The host prepares a [work order](../GLOSSARY.md#work-order) after admission.
 It binds one work ID and numbered attempt to the
@@ -304,7 +307,12 @@ or to a person's accounts.
    at the source. For a merge use the source instance, repository and
    pull request identifiers and merge commit. A poll and a webhook
    reporting that merge create one delivery even with different message IDs.
-2. Sign the destination, timestamp, stable delivery ID and exact payload
+2. Resolve the approved destination through the governed transport immediately
+   before every send and status check. Bind that connection to the approved
+   DNS result and egress policy; reject loopback, link-local, metadata and
+   unauthorized private addresses, including after a redirect or DNS rebinding.
+   A private receiver needs an explicit isolated egress authorization.
+   Sign the destination, timestamp, stable delivery ID and exact payload
    with the hub's integration key. Use [governed transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md)
    for sends and status checks. Reserve budget, enforce deadlines and
    retry limits, classify failures and record costs. A receipt acknowledges

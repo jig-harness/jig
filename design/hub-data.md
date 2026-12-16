@@ -46,8 +46,9 @@ and label its spend “through last report”. Keep counting any costs
 reported independently, such as a hosted review. Opening a page spends
 no upstream reads. Replaying host reports cannot reopen closed work.
 
-In Merge, show candidates with the configured ready or converged label
-as **Checking** until the [shared readiness rule](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
+In Merge, show every in-scope open pull request as a candidate. The configured
+ready or converged labels can prioritize its refresh; candidates appear as
+**Checking** until the [shared readiness rule](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
 places them. Bind comparisons to both commits. A change to either
 invalidates dependent evidence and clears the command, including while
 the forge recomputes mergeability. Recheck affected comparisons centrally.
@@ -148,7 +149,9 @@ from private host measures, including usage, release and capacity.
 Never expose a hidden contribution by subtracting visible counts from a
 fleet total. Offer a paged, versioned [JSON Lines](../GLOSSARY.md)
 download of the selection with definitions, units, window, coverage, approximation and
-source revisions. Bind pages to a fixed observation cutoff and
+source revisions. Bind the whole export to a retained immutable revision set
+and a fixed observation cutoff; if that view is pruned or corrected before a
+later page is served, cancel the export rather than mixing revisions. Bind pages to a
 [grant revision](../GLOSSARY.md#grant-revision). Recheck each page and
 cancel on revocation. Exclude credentials, paths, prompts, diffs and
 comment bodies. A downloaded copy is under the recipient's control.
@@ -202,14 +205,20 @@ Protect pending and uncertain writes, stops, retry limits, requests,
 grants, receipts and delivery identities independently of chart and feed
 expiry. For each authority partition, use the [authorization ledger's
 write order](hub-enterprise-auth.md#sessions-cookies-csrf-logout-and-revocation).
-Serialize changes. Append each next sequence number and enough data to
-replay its decision to durable storage independent of the hub and its
-backups. Only after confirmation apply it locally, record the sequence
+Serialize changes. Append each next sequence number and a minimal replay record
+(authority partition, action identity and digest, decision, required source and
+grant revisions, lifecycle state, and only opaque references to sensitive
+evidence) to durable storage independent of the hub and its backups. Keep
+sensitive evidence in its own access-controlled store. Only after confirmation apply it locally, record the sequence
 and acknowledge or release the action. An uncertain append or failed
 local commit blocks further effects until reconciled.
 
 Back up authoritative records separately from derived views. Retain the
-log needed by the oldest supported backup. On restart or restore, verify
+log needed by the oldest supported backup and purge each replay record and its
+independent backups once its replay obligation ends, using durable purge
+markers that propagate to every copy. A purge may remove sensitive evidence
+while retaining the minimum non-sensitive settlement record needed to block or
+reconcile an unresolved effect. On restart or restore, verify
 each partition against the independent sequence and replay every missing
 entry in order, applying each once. Remain paused on gaps, an unknown
 latest sequence or evidence of rollback. Advancing the generation alone
@@ -257,6 +266,9 @@ Replay one billing receipt after reconnect. Retry costs in the example
 must remain six dollars. A corrected charge changes the total once.
 Narrow the grant during export and check that neither the next page nor
 an older summary discloses the removed repository.
+Start a multi-page export, then correct or prune a contributing row after its
+first page. Require later pages to use the pinned revision set or cancel the
+export; revocation and deletion must still invalidate it.
 
 The detailed measurement schema, chart designs, retention sizing and
 statistical validation belong to a later data design. These comparisons
