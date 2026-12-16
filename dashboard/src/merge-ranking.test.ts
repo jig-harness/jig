@@ -215,3 +215,29 @@ test("a newer same-head observation from another host supersedes the older readi
   expect(impact.recheck.map((row) => row.pr)).toEqual([1201]);
   expect(impact.sharedFiles).toEqual([]);
 });
+
+test("a peer without merge evidence remains in the recheck preview", () => {
+  const [pick] = rankedMerge(line);
+  if (!pick) throw new Defect("Missing candidate");
+  const { mergeEvidence: _mergeEvidence, ...legacy } = follower;
+  const impact = mergeImpact({ ...line, ready: [lead, legacy] }, pick);
+  expect(impact.recheck.map((row) => row.pr)).toEqual([1199]);
+});
+
+test("a scoped ranking is withheld when a newer observation changes its weights", () => {
+  const newer = {
+    ...lead,
+    host: "pine",
+    mergeEvidence: {
+      ...evidence(lead),
+      issuePriority: "low" as const,
+      observedAt: "2026-11-03T16:46:00.000Z",
+    },
+  };
+  const state = mergeReadiness({ ...line, ready: [lead] }, [], {
+    ...line,
+    ready: [lead, newer],
+  });
+  expect(state.line?.ready).toEqual([]);
+  expect(state.rechecks[0]?.reason).toContain("Current reports differ");
+});

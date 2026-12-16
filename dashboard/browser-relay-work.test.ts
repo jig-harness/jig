@@ -234,6 +234,11 @@ browserIt(
       await page.getByRole("button", { name: "Move first" }).click();
       expect(await first()).toBe(lease);
       await openView(page, "Work");
+      const workTitles = () =>
+        work.locator(".relayWorkTitle").allTextContents();
+      expect((await workTitles()).indexOf(lease)).toBeLessThan(
+        (await workTitles()).indexOf(price),
+      );
       await work.getByRole("link", { name: lease }).click();
       await detail.getByRole("link", { name: /Pick 1/ }).waitFor();
       expect(await detail.textContent()).toContain("Pick 1");

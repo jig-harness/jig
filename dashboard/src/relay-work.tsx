@@ -18,6 +18,7 @@ import { WorkIntervals } from "./work-runs.tsx";
 import {
   intervalDuration,
   isWorkSort,
+  prioritizeMergeWork,
   roundCount,
   visibleWork,
   WORK_SORTS,
@@ -349,7 +350,10 @@ export function RelayWorkPanel({
   const [sort, setSort] = useState<WorkSort>("priority");
   const repos = [...new Set(items.map((item) => item.repo))].sort();
   const repo = repos.includes(repository) ? repository : "";
-  const rows = visibleWork(items, { query, repo, sort }, clock.nowMs);
+  const rows = prioritizeMergeWork(
+    visibleWork(items, { query, repo, sort }, clock.nowMs),
+    mergeOrder.map((candidate) => candidate.key),
+  );
   const { item, opened } = relaySelection(
     rows,
     selected,

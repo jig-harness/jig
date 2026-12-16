@@ -92,12 +92,12 @@ function recordRevision(
 
 /** Match readiness as well as the revisions so a newer change of lane or target invalidates an older card. */
 function readinessOf(ready: LineReady): string {
+  const { observedAt: _observedAt, ...ranking } = ready.mergeEvidence ?? {};
   return JSON.stringify([
     ready.head,
     ready.lane,
     ready.command !== null,
-    ready.mergeEvidence?.baseBranch ?? null,
-    ready.mergeEvidence?.baseHead ?? null,
+    ranking,
   ]);
 }
 
@@ -300,8 +300,15 @@ export function mergeImpact(
   for (const ready of line?.ready ?? []) {
     if (
       ready.pr === chosen.pr ||
-      ready.repo.toLowerCase() !== chosen.repo.toLowerCase() ||
-      ready.mergeEvidence?.baseBranch !== evidence.baseBranch ||
+      ready.repo.toLowerCase() !== chosen.repo.toLowerCase()
+    )
+      continue;
+    if (ready.mergeEvidence === undefined) {
+      peers.set(ready.pr, ready);
+      continue;
+    }
+    if (
+      ready.mergeEvidence.baseBranch !== evidence.baseBranch ||
       ready.mergeEvidence.head !== ready.head ||
       readiness.get(mergeKey(ready.repo, ready.pr))?.revision !==
         readinessOf(ready)

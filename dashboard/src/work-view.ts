@@ -81,6 +81,27 @@ export function visibleWork(
   );
 }
 
+/** Keep matching Work rows in the local Merge order without reshuffling other work. */
+export function prioritizeMergeWork(
+  rows: readonly RelayWorkItem[],
+  mergeOrder: readonly string[],
+): RelayWorkItem[] {
+  const positions = new Map(mergeOrder.map((key, index) => [key, index]));
+  const keyOf = (item: RelayWorkItem) =>
+    item.prNumber === null
+      ? null
+      : `${item.repo.toLowerCase()}#${item.prNumber}`;
+  return [...rows].sort((a, b) => {
+    const left = keyOf(a);
+    const right = keyOf(b);
+    if (left === null || right === null) return 0;
+    const leftPosition = positions.get(left);
+    const rightPosition = positions.get(right);
+    if (leftPosition === undefined || rightPosition === undefined) return 0;
+    return leftPosition - rightPosition;
+  });
+}
+
 /** Only explicit stall observations enter the stall sort. */
 function stalledDuration(item: RelayWorkItem, nowMs: number): number | null {
   const since = observationMs(item.stalledSince);
