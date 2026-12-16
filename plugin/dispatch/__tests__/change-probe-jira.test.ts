@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { setFallbackCounts } from "../../shared/outbound/fallback-share.ts";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callerForChild } from "../../shared/outbound/ledger.ts";
@@ -67,6 +67,8 @@ const savedIssue = {
             statusCategory: { key: "indeterminate" },
           },
           issuetype: { name: "Task" },
+          created: "2026-02-01T10:00:00Z",
+          updated: "2026-02-01T10:00:00Z",
         },
       },
       children: [],
@@ -171,28 +173,37 @@ describe("the Jira change probe", () => {
     expect(
       snapshotOf(
         savedSnapshot({ ...savedIssue, state: { id: "open", name: "Open" } }),
+        "jira",
       ),
     ).toBeNull();
     expect(
-      snapshotOf(savedSnapshot({ ...savedIssue, assignee: {} })),
+      snapshotOf(savedSnapshot({ ...savedIssue, assignee: {} }), "jira"),
     ).toBeNull();
     expect(
-      snapshotOf(savedSnapshot(savedIssue, [{ issue: "APP-8", state: null }])),
+      snapshotOf(
+        savedSnapshot(savedIssue, [{ issue: "APP-8", state: null }]),
+        "jira",
+      ),
     ).toBeNull();
     expect(
       snapshotOf(
         savedSnapshot(savedIssue, [
           { issue: "APP-8", type: "blocked_by", state: "started" },
         ]),
+        "jira",
       ),
     ).not.toBeNull();
     expect(
       snapshotOf(
         savedSnapshot({ ...savedIssue, nativeRow: { identifier: "APP-7" } }),
+        "jira",
       ),
     ).toBeNull();
     expect(
-      snapshotOf(savedSnapshot({ ...savedIssue, nativeRow: undefined })),
+      snapshotOf(
+        savedSnapshot({ ...savedIssue, nativeRow: undefined }),
+        "jira",
+      ),
     ).not.toBeNull();
     expect(
       snapshotOf(
@@ -203,8 +214,134 @@ describe("the Jira change probe", () => {
             value: { issue: {}, children: [null] },
           },
         }),
+        "jira",
       ),
     ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: { identifier: "APP-7", value: {} },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: { identifier: "APP-7", value: {} },
+        }),
+        "github",
+      ),
+    ).not.toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            ...savedIssue.nativeRow,
+            value: {
+              ...savedIssue.nativeRow.value,
+              issue: {
+                ...savedIssue.nativeRow.value.issue,
+                fields: {
+                  ...savedIssue.nativeRow.value.issue.fields,
+                  status: { id: "open", name: "Open" },
+                },
+              },
+            },
+          },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            ...savedIssue.nativeRow,
+            value: {
+              ...savedIssue.nativeRow.value,
+              issue: {
+                ...savedIssue.nativeRow.value.issue,
+                fields: {
+                  ...savedIssue.nativeRow.value.issue.fields,
+                  updated: "not a timestamp",
+                },
+              },
+            },
+          },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            ...savedIssue.nativeRow,
+            value: {
+              ...savedIssue.nativeRow.value,
+              children: [
+                {
+                  key: "APP-8",
+                  fields: {
+                    parent: { key: "APP-7" },
+                    status: {
+                      name: "Open",
+                      statusCategory: { key: "indeterminate" },
+                    },
+                    issuetype: { name: "Task" },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        "jira",
+      ),
+    ).not.toBeNull();
+  });
+
+  it("retains only unreadable repository paths, not ones removed from the configuration", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, scope } = fake(dir);
+      const state = () =>
+        JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as {
+          scopes: Record<string, { checkedAt: number; paths?: string[] }>;
+        };
+      const [app, documentation] = scope.paths as [string, string];
+      await probeJira(machine, true, deps);
+      expect(state().scopes[scope.id]?.paths).toEqual([app, documentation]);
+
+      // A repository that only failed to read keeps its path and older cursor.
+      deps.scopes = async () =>
+        ok({ scopes: [{ ...scope, paths: [app] }], dropped: [documentation] });
+      const before = state().scopes[scope.id]?.checkedAt;
+      clock.now += 5 * MINUTE;
+      await probeJira(machine, true, deps);
+      expect(state().scopes[scope.id]).toMatchObject({
+        checkedAt: before,
+        paths: [app, documentation],
+      });
+
+      // Once it reads again its cursor advances over both repositories.
+      deps.scopes = async () => ok({ scopes: [scope], dropped: [] });
+      clock.now += 5 * MINUTE;
+      await probeJira(machine, true, deps);
+      expect(state().scopes[scope.id]?.paths).toEqual([app, documentation]);
+      expect(state().scopes[scope.id]?.checkedAt).toBeGreaterThan(before ?? 0);
+
+      // Removing a repository from the configuration stops retaining its path.
+      deps.scopes = async () =>
+        ok({ scopes: [{ ...scope, paths: [app] }], dropped: [] });
+      clock.now += 5 * MINUTE;
+      await probeJira(machine, true, deps);
+      expect(state().scopes[scope.id]?.paths).toEqual([app]);
+    });
   });
 
   it("uses one existence search for each scope and wakes it for a comment, assignment or transition", async () => {

@@ -54,18 +54,18 @@ function legacyQuotaAlreadyMigrated(
   current: BudgetRecord | null,
   prior: BudgetRecord,
 ): boolean {
+  if (current === null || !coversLegacyHold(current, prior)) return false;
   // An expired legacy window can no longer constrain a new identity. Avoid a
   // no-op write on every owner lookup after an upgrade left that row behind.
-  if (
-    !activeWindow(prior.complexity) &&
-    (current?.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0)
-  )
-    return true;
   return (
-    (current?.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0) &&
-    (current?.complexity.remaining ?? Infinity) <=
+    !activeWindow(prior.complexity) ||
+    (current.complexity.remaining ?? Infinity) <=
       (prior.complexity.remaining ?? Infinity)
   );
+}
+
+function coversLegacyHold(current: BudgetRecord, prior: BudgetRecord): boolean {
+  return (current.limitedUntil ?? 0) >= (prior.limitedUntil ?? 0);
 }
 
 /** Keep a legacy hold while old and new plugin processes overlap during an upgrade. */

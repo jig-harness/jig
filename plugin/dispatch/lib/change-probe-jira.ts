@@ -369,6 +369,7 @@ async function readScopes(
   now: number,
   apply: boolean,
   deps: JiraProbeDeps,
+  dropped: readonly string[],
 ): Promise<{ reports: ScopeReport[]; woke: boolean }> {
   const reports: ScopeReport[] = [];
   const wakes: Promise<boolean>[] = [];
@@ -380,9 +381,10 @@ async function readScopes(
     const result = await probeScope(scope, previous, now, deps);
     // A repository can be temporarily unreadable while another repository
     // shares its scope. Keep its older cursor and paths until it returns, so
-    // advancing the readable repository cannot skip its recovery window.
+    // advancing the readable repository cannot skip its recovery window. A
+    // repository removed from the configuration is not unreadable and drops.
     const droppedPaths = savedPaths.filter(
-      (path) => !scope.paths.includes(path),
+      (path) => dropped.includes(path) && !scope.paths.includes(path),
     );
     if (droppedPaths.length > 0) {
       result.state.checkedAt = Math.min(
@@ -444,7 +446,14 @@ async function finishScopes(
     nextScope: kept?.nextScope ?? 0,
     scopes: keptDroppedScopes(kept, dropped),
   };
-  const { reports, woke } = await readScopes(scopes, next, now, apply, deps);
+  const { reports, woke } = await readScopes(
+    scopes,
+    next,
+    now,
+    apply,
+    deps,
+    dropped,
+  );
   const unkept = apply ? keepState(dir, next, woke) : undefined;
   return {
     ...report,

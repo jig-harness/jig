@@ -69,6 +69,7 @@ import {
 } from "./lib/probe-config.ts";
 import {
   type HubProbeDeps,
+  type HubProbeReport,
   type HubProbeService,
   liveHubProbe,
   probeHub,
@@ -380,31 +381,60 @@ async function linearProbeMain(
     : 0;
 }
 
-function formatJira(report: JiraProbeReport): string {
-  if (report.status !== "probed") {
-    const lines = [
-      `Jira probe: ${report.status}${report.reason === undefined ? "" : ` (${report.reason})`}${report.next === undefined ? "" : `, floor ${report.floorSeconds}s, next at ${report.next}`}`,
-    ];
-    for (const path of report.dropped ?? [])
-      lines.push(
-        `  the saved Jira scope for ${path} is invalid, so its repository waits for the sweep until a tick records it again`,
-      );
-    return lines.join("\n");
-  }
-  const lines = report.scopes.flatMap((scope) => [
-    `  ${scope.project}: ${scope.status}, ${scope.calls} answered search(es), estimated ${scope.estimatedPoints} Jira points, hourly quota ${scope.hourlyAllowance ?? "unobserved"}${scope.remaining == null ? "" : `, ${scope.remaining} remaining`}${scope.quotaResetsAt == null ? "" : `, resets at ${scope.quotaResetsAt}`}${scope.until === undefined ? "" : `, retry after ${scope.until}`}${scope.reason === undefined ? "" : ` (${scope.reason})`}`,
-    ...(scope.status === "changed"
+function formatJiraScope(scope: JiraProbeReport["scopes"][number]): string[] {
+  const remaining =
+    scope.remaining == null ? "" : `, ${scope.remaining} remaining`;
+  const reset =
+    scope.quotaResetsAt == null ? "" : `, resets at ${scope.quotaResetsAt}`;
+  const until = scope.until === undefined ? "" : `, retry after ${scope.until}`;
+  const reason = scope.reason === undefined ? "" : ` (${scope.reason})`;
+  const wakes =
+    scope.status === "changed"
       ? scope.paths.map(
           (path) =>
             `    ${path}: ${scope.wakes?.[path] ?? "would be woken (no --apply)"}`,
         )
-      : []),
-  ]);
-  if (report.reason !== undefined) lines.unshift(`  ${report.reason}`);
-  for (const path of report.dropped ?? [])
-    lines.push(
+      : [];
+  return [
+    `  ${scope.project}: ${scope.status}, ${scope.calls} answered search(es), estimated ${scope.estimatedPoints} Jira points, hourly quota ${scope.hourlyAllowance ?? "unobserved"}${remaining}${reset}${until}${reason}`,
+    ...wakes,
+  ];
+}
+
+function jiraDroppedLines(dropped: readonly string[] | undefined): string[] {
+  return (dropped ?? []).map(
+    (path) =>
       `  the saved Jira scope for ${path} is invalid, so its repository waits for the sweep until a tick records it again`,
-    );
+  );
+}
+
+function formatJiraStatus(
+  status: JiraProbeReport["status"],
+  reason?: string,
+  next?: string,
+  floorSeconds?: number,
+): string {
+  const detail = reason === undefined ? "" : ` (${reason})`;
+  const floor =
+    next === undefined ? "" : `, floor ${floorSeconds}s, next at ${next}`;
+  return `Jira probe: ${status}${detail}${floor}`;
+}
+
+function formatJira(report: JiraProbeReport): string {
+  const dropped = jiraDroppedLines(report.dropped);
+  if (report.status !== "probed")
+    return [
+      formatJiraStatus(
+        report.status,
+        report.reason,
+        report.next,
+        report.floorSeconds,
+      ),
+      ...dropped,
+    ].join("\n");
+  const lines = report.scopes.flatMap(formatJiraScope);
+  if (report.reason !== undefined) lines.unshift(`  ${report.reason}`);
+  lines.push(...dropped);
   if (report.unkept !== undefined) lines.push(`  ${report.unkept}`);
   return [`Jira probe: ${report.scopes.length} scope(s)`, ...lines].join("\n");
 }
@@ -498,6 +528,59 @@ function readsJira(options: ProbeOptions, machine: MachineConfig): boolean {
   return options.jira === true || jiraProbeMs(machine) !== null;
 }
 
+function logOwnerRenewal(report: { ownerRenewal?: string }): void {
+  if (report.ownerRenewal !== undefined)
+    console.error(
+      `jig dispatch probe: owner lease renewal failed: ${report.ownerRenewal}`,
+    );
+}
+
+function hubProbeUnavailable(
+  machine: MachineConfig,
+  report: Extract<HubProbeReport, { status: "unavailable" }>,
+): null {
+  useFallbackCountsFor(machine, true);
+  console.error(
+    `jig dispatch probe: the hub did not answer (${report.reason}), so this probe uses its own service`,
+  );
+  for (const line of keptLines(report))
+    console.error(`jig dispatch probe: ${line.trim()}`);
+  return null;
+}
+
+async function hubJiraPreview(
+  options: ProbeOptions,
+  machine: MachineConfig,
+  jira: () => Promise<JiraProbeReport>,
+): Promise<JiraProbeReport | null> {
+  if (options.apply || options.service !== undefined) return null;
+  return jiraDryRun(machine, jira);
+}
+
+function printHubProbe(
+  options: ProbeOptions,
+  report: Exclude<HubProbeReport, { status: "unavailable" }>,
+  tracker: JiraProbeReport | null,
+): void {
+  if (options.json) {
+    console.log(
+      formatJson(tracker === null ? report : { ...report, jira: tracker }),
+    );
+    return;
+  }
+  console.log(formatHubProbe(report));
+  if (tracker !== null) console.log(formatJira(tracker));
+}
+
+function hubProbeResult(
+  report: HubProbeReport,
+  tracker: JiraProbeReport | null,
+): number {
+  if (report.status === "probed" && report.unkept !== undefined)
+    return PROBE_UNKEPT_EXIT;
+  return tracker === null ? 0 : jiraProbeExit(tracker);
+}
+
 /** Print the feed's result. A missing result leaves this job to its own service. */
 async function hubProbeMain(
   options: ProbeOptions,
@@ -517,34 +600,12 @@ async function hubProbeMain(
     hubProbeService(options),
   );
   if (report === null) return null;
-  if (report.ownerRenewal !== undefined)
-    console.error(
-      `jig dispatch probe: owner lease renewal failed: ${report.ownerRenewal}`,
-    );
-  if (report.status === "unavailable") {
-    useFallbackCountsFor(machine, true);
-    console.error(
-      `jig dispatch probe: the hub did not answer (${report.reason}), so this probe uses its own service`,
-    );
-    for (const line of keptLines(report))
-      console.error(`jig dispatch probe: ${line.trim()}`);
-    return null;
-  }
-  const tracker =
-    options.apply || options.service !== undefined
-      ? null
-      : await jiraDryRun(machine, jira);
-  if (options.json)
-    console.log(
-      formatJson(tracker === null ? report : { ...report, jira: tracker }),
-    );
-  else {
-    console.log(formatHubProbe(report));
-    if (tracker !== null) console.log(formatJira(tracker));
-  }
-  if (report.status === "probed" && report.unkept !== undefined)
-    return PROBE_UNKEPT_EXIT;
-  return tracker === null ? 0 : jiraProbeExit(tracker);
+  logOwnerRenewal(report);
+  if (report.status === "unavailable")
+    return hubProbeUnavailable(machine, report);
+  const tracker = await hubJiraPreview(options, machine, jira);
+  printHubProbe(options, report, tracker);
+  return hubProbeResult(report, tracker);
 }
 
 /** Print the forge probe and any Jira preview requested alongside it. */

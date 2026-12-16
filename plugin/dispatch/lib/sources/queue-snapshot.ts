@@ -1,5 +1,6 @@
 /** The queue reading a tick keeps between runs, validated before it serves again. */
 import { isRecord, isString, isStringArray } from "../../../shared/guards.ts";
+import { parseMs } from "../../../shared/time.ts";
 import { RELATION_TYPES } from "../../../skills/do-item/scripts/lib/tracker/relation-port.ts";
 import type { DispatchRawIssue } from "../../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
 import type {
@@ -35,12 +36,12 @@ export interface Snapshot {
   itemFacts?: Record<string, Record<string, unknown>>;
 }
 
-function poolIssue(value: unknown): value is PoolIssue {
+function poolIssue(value: unknown, adapter?: string): value is PoolIssue {
   return (
     isRecord(value) &&
     validIssueCore(value) &&
     validIssueOptions(value) &&
-    (value.nativeRow === undefined || nativeRow(value.nativeRow))
+    (value.nativeRow === undefined || nativeRow(value.nativeRow, adapter))
   );
 }
 
@@ -115,18 +116,26 @@ function validIssueOptions(value: Record<string, unknown>): boolean {
 }
 
 /** Native carriers retain their adapter-owned payload for later projection. */
-function nativeRow(value: unknown): value is DispatchRawIssue {
+function nativeRow(
+  value: unknown,
+  adapter?: string,
+): value is DispatchRawIssue {
   return (
-    nativeRowCore(value) && nativeRowRelations(value) && nativeRowParent(value)
+    nativeRowCore(value, adapter) &&
+    nativeRowRelations(value) &&
+    nativeRowParent(value, adapter)
   );
 }
 
-function nativeRowCore(value: unknown): value is Record<string, unknown> {
+function nativeRowCore(
+  value: unknown,
+  adapter?: string,
+): value is Record<string, unknown> {
   return (
     isRecord(value) &&
     isString(value.identifier) &&
     isRecord(value.value) &&
-    validNativePayload(value.value)
+    validNativePayload(value.value, adapter)
   );
 }
 
@@ -136,27 +145,66 @@ function nativeRowCore(value: unknown): value is Record<string, unknown> {
  * children, so reject an incomplete carrier before an offline read can serve
  * it. This deliberately does not impose Jira's wrapper on other adapters.
  */
-function validNativePayload(value: Record<string, unknown>): boolean {
-  const jiraCarrier = "issue" in value || "children" in value;
+function validNativePayload(
+  value: Record<string, unknown>,
+  adapter?: string,
+): boolean {
+  if (adapter !== undefined && adapter !== "jira") return true;
+  const jiraCarrier =
+    adapter === "jira" || "issue" in value || "children" in value;
   if (!jiraCarrier) return true;
   return (
-    jiraIssue(value.issue) &&
+    jiraDispatchIssue(value.issue) &&
     Array.isArray(value.children) &&
-    value.children.every(jiraIssue)
+    value.children.every(jiraDispatchChild)
   );
 }
 
-function jiraIssue(value: unknown): boolean {
+function jiraDispatchIssue(value: unknown): boolean {
+  return (
+    jiraIssueCore(value) &&
+    isString(value.fields.summary) &&
+    jiraTimestamp(value.fields.created) &&
+    jiraTimestamp(value.fields.updated)
+  );
+}
+
+/** Child search requests only its parent, state, type and resolution fields. */
+function jiraDispatchChild(value: unknown): boolean {
+  return (
+    jiraIssueCore(value) &&
+    isRecord(value.fields.parent) &&
+    isString(value.fields.parent.key)
+  );
+}
+
+function jiraTimestamp(value: unknown): boolean {
+  return (
+    isString(value) &&
+    Number.isFinite(parseMs(value.replace(/([+-]\d\d)(\d\d)$/, "$1:$2")))
+  );
+}
+
+function jiraIssueCore(
+  value: unknown,
+): value is Record<string, unknown> & { fields: Record<string, unknown> } {
   return (
     isRecord(value) &&
     isString(value.key) &&
     isRecord(value.fields) &&
-    isString(value.fields.summary) &&
-    isRecord(value.fields.status) &&
-    isString(value.fields.status.id) &&
-    isString(value.fields.status.name) &&
+    jiraStatus(value.fields.status) &&
     isRecord(value.fields.issuetype) &&
     isString(value.fields.issuetype.name)
+  );
+}
+
+function jiraStatus(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.name) &&
+    isRecord(value.statusCategory) &&
+    isString(value.statusCategory.key) &&
+    ["new", "indeterminate", "done"].includes(value.statusCategory.key)
   );
 }
 
@@ -169,13 +217,16 @@ function nativeRowRelations(value: Record<string, unknown>): boolean {
   );
 }
 
-function nativeRowParent(value: Record<string, unknown>): boolean {
+function nativeRowParent(
+  value: Record<string, unknown>,
+  adapter?: string,
+): boolean {
   const { parent } = value;
   return (
     parent === undefined ||
     parent === null ||
     (isRecord(parent) &&
-      nativeRow(parent.issue) &&
+      nativeRow(parent.issue, adapter) &&
       isString(parent.description) &&
       (parent.parent === null || isString(parent.parent)))
   );
@@ -191,27 +242,34 @@ function queueRelation(value: unknown): boolean {
   );
 }
 
-function queueParent(value: unknown): value is QueueParent {
+function queueParent(value: unknown, adapter?: string): value is QueueParent {
   return (
     isRecord(value) &&
-    poolIssue(value.issue) &&
+    poolIssue(value.issue, adapter) &&
     isString(value.description) &&
     (value.parent === null || isString(value.parent))
   );
 }
 
-function heldIssue(value: unknown): value is HeldIssue {
-  if (!isRecord(value) || !poolIssue(value.issue)) return false;
-  const { relations, parent } = value;
-  if (
-    relations !== null &&
-    relations !== undefined &&
-    (!Array.isArray(relations) || !relations.every(queueRelation))
-  )
-    return false;
-  if (parent !== null && parent !== undefined && !queueParent(parent))
-    return false;
-  return true;
+function heldIssue(value: unknown, adapter?: string): value is HeldIssue {
+  return (
+    isRecord(value) &&
+    poolIssue(value.issue, adapter) &&
+    validHeldRelations(value.relations) &&
+    validHeldParent(value.parent, adapter)
+  );
+}
+
+function validHeldRelations(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    (Array.isArray(value) && value.every(queueRelation))
+  );
+}
+
+function validHeldParent(value: unknown, adapter?: string): boolean {
+  return value === null || value === undefined || queueParent(value, adapter);
 }
 
 const optional = (value: unknown, valid: (value: unknown) => boolean) =>
@@ -238,12 +296,12 @@ const numberMap = (value: unknown): boolean =>
 const factsMap = (value: unknown): boolean =>
   isRecord(value) && Object.values(value).every(isRecord);
 
-function poolEntry(value: unknown): boolean {
-  return value === null || poolIssue(value);
+function poolEntry(value: unknown, adapter?: string): boolean {
+  return value === null || poolIssue(value, adapter);
 }
 
 /** The saved reading, or `null` for one that does not hold the shape the queue reads. */
-export function snapshotOf(value: unknown): Snapshot | null {
+export function snapshotOf(value: unknown, adapter?: string): Snapshot | null {
   if (!isRecord(value)) return null;
   const s = value;
   return s.version === 1 &&
@@ -253,11 +311,11 @@ export function snapshotOf(value: unknown): Snapshot | null {
     Number.isFinite(s.fullAt) &&
     isString(s.since) &&
     Array.isArray(s.open) &&
-    s.open.every(heldIssue) &&
+    s.open.every((held) => heldIssue(held, adapter)) &&
     Array.isArray(s.progress) &&
-    s.progress.every(poolIssue) &&
+    s.progress.every((issue) => poolIssue(issue, adapter)) &&
     isRecord(s.pool) &&
-    Object.values(s.pool).every(poolEntry) &&
+    Object.values(s.pool).every((entry) => poolEntry(entry, adapter)) &&
     optional(s.watermarks, stringMap) &&
     optional(s.boundaryRows, rowsMap) &&
     optional(

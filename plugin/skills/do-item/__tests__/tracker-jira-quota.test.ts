@@ -107,13 +107,20 @@ describe("the Jira transport's budget record", () => {
       const store = sqliteBudgetStore();
       const legacy = credentialKey("jira", "app quota");
       const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
+      const resetAt = currentMs() + 100000;
       store.update(legacy, () => ({
         requests: { limit: null, remaining: null, resetAt: null },
-        complexity: { limit: 100, remaining: 0, resetAt: currentMs() + 100000 },
+        complexity: { limit: 100, remaining: 0, resetAt },
         limitedUntil: null, why: null, observedAt: 0,
       }));
       jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
-      console.log(JSON.stringify(store.read(keys.app)?.complexity));
+      const migrated = store.read(keys.app)?.complexity;
+      console.log(JSON.stringify({
+        limit: migrated?.limit,
+        remaining: migrated?.remaining,
+        preserved: migrated?.resetAt === resetAt,
+        active: (migrated?.resetAt ?? 0) > currentMs(),
+      }));
     `;
     try {
       const run = Bun.spawnSync([process.execPath, "-e", script], {
@@ -122,10 +129,56 @@ describe("the Jira transport's budget record", () => {
         stderr: "pipe",
       });
       expectSpawnExit(run, 0, "spent legacy global window is migrated");
-      expect(JSON.parse(run.stdout.toString())).toMatchObject({
+      expect(JSON.parse(run.stdout.toString())).toEqual({
         limit: 100,
         remaining: 0,
-        resetAt: expect.any(Number),
+        preserved: true,
+        active: true,
+      });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates an expired legacy global window when the new identity has no record", () => {
+    const home = mkdtempSync(join(tmpdir(), "jira-legacy-expired-"));
+    const quota = join(import.meta.dir, "../scripts/lib/tracker/jira/quota.ts");
+    const budget = join(import.meta.dir, "../../../shared/outbound/budget.ts");
+    const time = join(import.meta.dir, "../../../shared/time.ts");
+    const script = `
+      const { credentialKey, sqliteBudgetStore } = await import(${JSON.stringify(budget)});
+      const { currentMs } = await import(${JSON.stringify(time)});
+      const { jiraBudgetKeys, jiraQuotaOwner } = await import(${JSON.stringify(quota)});
+      const store = sqliteBudgetStore();
+      const legacy = credentialKey("jira", "app quota");
+      const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
+      const resetAt = currentMs() - 1000;
+      store.update(legacy, () => ({
+        requests: { limit: null, remaining: null, resetAt: null },
+        complexity: { limit: 100, remaining: 0, resetAt },
+        limitedUntil: null, why: null, observedAt: 0,
+      }));
+      jiraQuotaOwner("https://example.atlassian.net", "Bearer token");
+      const migrated = store.read(keys.app);
+      console.log(JSON.stringify(migrated === null
+        ? null
+        : {
+            limit: migrated.complexity.limit,
+            remaining: migrated.complexity.remaining,
+            preserved: migrated.complexity.resetAt === resetAt,
+          }));
+    `;
+    try {
+      const run = Bun.spawnSync([process.execPath, "-e", script], {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(run, 0, "expired legacy global window is migrated");
+      expect(JSON.parse(run.stdout.toString())).toEqual({
+        limit: 100,
+        remaining: 0,
+        preserved: true,
       });
     } finally {
       rmSync(home, { recursive: true, force: true });

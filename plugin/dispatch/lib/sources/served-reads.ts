@@ -689,7 +689,7 @@ export function cachedNativeProbeKeysResult(
   const fingerprint = `${instance}|#${nativeQueueConfigKey(credential)}`;
   const value = cache.get(queueCacheKey(adapter, team, identity, fingerprint));
   if (value === null || value === undefined) return ok([]);
-  const snapshot = snapshotOf(value);
+  const snapshot = snapshotOf(value, adapter);
   return snapshot === null
     ? failed(
         "unreadable",
@@ -715,7 +715,7 @@ function savedProbe(
     identity,
     configIdentity(tracker),
   );
-  const snapshot = snapshotOf(cache.get<unknown>(key));
+  const snapshot = snapshotOf(cache.get<unknown>(key), tracker.adapter);
   return snapshot === null
     ? null
     : {
@@ -745,7 +745,7 @@ async function openView(
     identity,
     configIdentity(tracker),
   );
-  const previous = snapshotOf(cache.get<unknown>(key));
+  const previous = snapshotOf(cache.get<unknown>(key), tracker.adapter);
   const kept = previous?.shape === shape ? previous : null;
   const save = (s: Snapshot) =>
     cache.set(key, { ...s, ...(shape === undefined ? {} : { shape }) });
