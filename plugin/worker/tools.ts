@@ -12,11 +12,11 @@ import { opencode } from "../shared/agent-harness/opencode.ts";
 import { isMapping } from "../shared/config-layers.ts";
 import { swallow } from "../shared/errors.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
-import type { PassUsage } from "../shared/outbound/provider-cost.ts";
 import {
   deadlineLineMs,
   type DeadlineSubject,
 } from "../shared/session-deadline.ts";
+import { currentMs } from "../shared/time.ts";
 import { defaultModeForRole, type WorkerMode } from "./types.ts";
 
 /** Canonical read-only tool allowlist for `--mode ro`. */
@@ -196,6 +196,8 @@ export interface WorkerPromptInput {
   profile?: string | undefined;
   /** Soft turn budget the harness enforces on this brief; unset or `null` means none. */
   maxTurns?: number | null | undefined;
+  /** Whether the launch passes `maxTurns` to the harness as a hard cap. */
+  turnCapEnforced?: boolean;
 }
 
 /** The deadline line's words for a worker brief. */
@@ -224,6 +226,26 @@ function workerModeRule(
 }
 
 /**
+ * The line stating the turn budget, or null without one. A hard cutoff is
+ * named only where the launch enforces the cap, and the citation form is
+ * left to a brief profile when one applies.
+ */
+function turnBudgetLine(input: WorkerPromptInput): string | null {
+  const turns = input.maxTurns;
+  if (typeof turns !== "number" || !Number.isSafeInteger(turns) || turns <= 0)
+    return null;
+  const findings =
+    input.profile === undefined
+      ? "your structured findings with file:line citations"
+      : "your structured findings";
+  const advice =
+    input.turnCapEnforced === true
+      ? `wrap up as turns run low and send ${findings} before the turn cap or deadline cuts the session off`
+      : `aim to wrap up within it and send ${findings}`;
+  return `This worker runs under a soft turn budget of ${turns} agentic turn${turns === 1 ? "" : "s"}: ${advice}.`;
+}
+
+/**
  * Build the one-shot worker prompt.
  * Roles are routing keys only: no persona and no role-specific system prompt.
  * The preamble states the contract (one shot, mode limits, cite `file:line`,
@@ -245,12 +267,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     input.startedMs,
     WORKER_DEADLINE,
   );
-  const turnBudget =
-    typeof input.maxTurns === "number" &&
-    Number.isSafeInteger(input.maxTurns) &&
-    input.maxTurns > 0
-      ? `This worker runs under a soft turn budget of ${input.maxTurns} agentic turn${input.maxTurns === 1 ? "" : "s"}: wrap up as turns run low and send your structured findings with file:line citations before the turn cap or deadline cuts the session off.`
-      : null;
+  const turnBudget = turnBudgetLine(input);
   return [
     "This is a one-shot run: nobody will answer a follow-up.",
     modeRule,
@@ -294,6 +311,50 @@ export function promptProblem(prompt: string): string | null {
   return bytes > MAX_PROMPT_BYTES
     ? `the rendered prompt is ${bytes} bytes, more than one process argument carries (${MAX_PROMPT_BYTES})`
     : null;
+}
+
+/**
+ * Why a brief rendered with the longest selected profile cannot be one process
+ * argument, or null. Rendering each brief before any of them starts keeps an
+ * over-limit prompt a usage error rather than a failed launch. No account is
+ * chosen yet, so whether a read-only worker gets a shell is unknown: both
+ * wordings are rendered and each must fit.
+ */
+export function promptBudgetProblem(params: {
+  briefs: ReadonlyArray<{ path: string; text: string }>;
+  profiles: ReadonlyMap<string, string>;
+  mode: WorkerMode;
+  tools: readonly string[] | null;
+  timeoutMs: number;
+  maxTurns: number | null;
+}): string | null {
+  let profile: string | undefined;
+  for (const guidance of params.profiles.values())
+    if (
+      profile === undefined ||
+      Buffer.byteLength(guidance) > Buffer.byteLength(profile)
+    )
+      profile = guidance;
+  const startedMs = currentMs();
+  for (const brief of params.briefs) {
+    for (const readOnlyShell of [false, true]) {
+      const prompt = buildWorkerPrompt({
+        mode: params.mode,
+        tools: params.tools,
+        readOnlyShell,
+        timeoutMs: params.timeoutMs,
+        startedMs,
+        briefText: brief.text,
+        ...(profile === undefined ? {} : { profile }),
+        maxTurns: params.maxTurns,
+        // The longer of the two turn-budget wordings must fit.
+        turnCapEnforced: true,
+      });
+      const problem = promptProblem(prompt);
+      if (problem !== null) return `--brief ${brief.path}: ${problem}`;
+    }
+  }
+  return null;
 }
 
 const BLOCKED_HEADER =
@@ -353,146 +414,6 @@ export function extractCitedPaths(text: string): string[] {
     if (found.length >= MAX_CITED_PATHS) break;
   }
   return found;
-}
-
-export interface ClaudeJsonParsed {
-  result: string;
-  isError: boolean;
-  subtype: string | null;
-  numTurns: number | null;
-  usage: PassUsage | null;
-  errors: string[];
-}
-
-function nonNegNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? value
-    : null;
-}
-
-function parseClaudeUsage(
-  raw: Record<string, unknown>,
-  costUsd: number | null,
-): PassUsage | null {
-  if (!isMapping(raw.usage)) return null;
-  const input = nonNegNumber(raw.usage.input_tokens);
-  const output = nonNegNumber(raw.usage.output_tokens);
-  if (input === null || output === null) return null;
-  const cacheWrite = nonNegNumber(raw.usage.cache_creation_input_tokens);
-  const cacheRead = nonNegNumber(raw.usage.cache_read_input_tokens);
-  const tokenSplit =
-    cacheWrite !== null && cacheRead !== null
-      ? { tokens: { input, cacheWrite, cacheRead, output } }
-      : {};
-  return {
-    inputTokens: input + (cacheWrite ?? 0) + (cacheRead ?? 0),
-    outputTokens: output,
-    model: typeof raw.model === "string" ? raw.model : null,
-    costUsd,
-    ...tokenSplit,
-  };
-}
-
-/** The text blocks of one Claude Code stream-json `assistant` event, or `""`. */
-function claudeAssistantText(raw: Record<string, unknown>): string {
-  const message = isMapping(raw.message) ? raw.message : null;
-  if (message === null || !Array.isArray(message.content)) return "";
-  const parts: string[] = [];
-  for (const block of message.content) {
-    if (!isMapping(block) || block.type !== "text") continue;
-    if (typeof block.text === "string" && block.text.trim() !== "")
-      parts.push(block.text);
-  }
-  return parts.join("");
-}
-
-function claudeErrorList(raw: Record<string, unknown>): string[] {
-  if (!Array.isArray(raw.errors)) return [];
-  return raw.errors.filter(
-    (error): error is string => typeof error === "string" && error !== "",
-  );
-}
-
-function claudeResultParsed(
-  event: Record<string, unknown>,
-  lastAssistant: string | null,
-): ClaudeJsonParsed {
-  const result =
-    typeof event.result === "string" && event.result !== ""
-      ? event.result
-      : (lastAssistant ?? "");
-  return {
-    result,
-    isError: event.is_error === true,
-    subtype: typeof event.subtype === "string" ? event.subtype : null,
-    numTurns: nonNegNumber(event.num_turns),
-    usage: parseClaudeUsage(event, nonNegNumber(event.total_cost_usd)),
-    errors: claudeErrorList(event),
-  };
-}
-
-function parseClaudeEvents(
-  events: readonly Record<string, unknown>[],
-): ClaudeJsonParsed | null {
-  let lastResult: Record<string, unknown> | null = null;
-  let lastAssistant: string | null = null;
-  for (const event of events) {
-    if (event.type === "assistant") {
-      const text = claudeAssistantText(event);
-      if (text !== "") lastAssistant = text;
-    } else if (event.type === "result" || event.type === undefined) {
-      lastResult = event;
-    }
-  }
-  if (lastResult !== null) return claudeResultParsed(lastResult, lastAssistant);
-  if (lastAssistant === null) return null;
-  return {
-    result: lastAssistant,
-    isError: false,
-    subtype: null,
-    numTurns: null,
-    usage: null,
-    errors: [],
-  };
-}
-
-function parseJsonLine(line: string): Record<string, unknown> | null {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    return isMapping(parsed) ? parsed : null;
-  } catch (error) {
-    swallow(error, "stdout line did not parse as Claude JSON");
-    return null;
-  }
-}
-
-/** The failure detail a Claude result reports, preferring its `errors` list. */
-export function claudeFailureDetail(
-  parsed: ClaudeJsonParsed | null,
-): string | null {
-  if (parsed?.isError !== true) return null;
-  const errors = parsed.errors.join("; ");
-  return errors !== "" ? errors : parsed.result || parsed.subtype || "error";
-}
-
-/** Parse Claude Code `--output-format json` or `stream-json` NDJSON into text, error flag, turns, usage and errors. */
-export function parseClaudeJsonOutput(stdout: string): ClaudeJsonParsed | null {
-  const trimmed = stdout.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const whole: unknown = JSON.parse(trimmed);
-    if (isMapping(whole)) return parseClaudeEvents([whole]);
-  } catch (error) {
-    swallow(error, "stdout is not one Claude JSON object; reading events");
-  }
-  const events: Record<string, unknown>[] = [];
-  for (const line of trimmed.split("\n")) {
-    const event = parseJsonLine(line);
-    if (event !== null) events.push(event);
-  }
-  return parseClaudeEvents(events);
 }
 
 type OpenCodeEvent =

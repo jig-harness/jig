@@ -159,7 +159,7 @@ case "$FAKE_MODE" in
     printf '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":3,"result":"other error in a.ts:1"}'
     ;;
   no-subtype-at-cap)
-    printf '{"type":"result","is_error":true,"num_turns":3,"result":"cap stop in a.ts:1"}'
+    printf '{"type":"result","is_error":true,"num_turns":3,"terminal_reason":"max_turns","result":"cap stop in a.ts:1"}'
     ;;
   long-partial)
     printf '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"result":"'

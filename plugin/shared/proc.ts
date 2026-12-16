@@ -243,6 +243,11 @@ export interface RunOptions {
   stderr?: "pipe" | "inherit" | "ignore";
   /** Redact stderr while it is captured, before its bounded tail is retained. */
   redactStderr?: (text: string, final?: boolean) => string;
+  /**
+   * Whether a complete stdout line is retained. A rejected line is neither
+   * captured nor counted against the buffer cap.
+   */
+  keepStdoutLine?: (line: string) => boolean;
   /** 'inherit' streams output through (converge.ts's pass command). */
   stdout?: "pipe" | "inherit" | "ignore";
   /** 'inherit' hands the child this process's stdin (the pass command again). */

@@ -28,6 +28,8 @@ import { removePatchWorktree } from "./tree.ts";
 import type { RefusalCode, WorkerBriefResult, WorkerMode } from "./types.ts";
 
 export interface WorkerRunContext {
+  /** The turn budget known so far: the flag, then the admitted role's. */
+  maxTurns: number | null | undefined;
   runId: string;
   runDir: string;
   inboxDir: string;
@@ -64,6 +66,7 @@ export function makeUnspawnedBriefResult(params: {
   wallMs: number;
   treeClean: boolean | null;
   parentSession: string | null;
+  maxTurns: number | null;
   error: string;
 }): WorkerBriefResult {
   return {
@@ -89,7 +92,7 @@ export function makeUnspawnedBriefResult(params: {
     tokens: { input: null, cache_write: null, cache_read: null, output: null },
     cost_micros: null,
     num_turns: null,
-    max_turns: null,
+    max_turns: params.maxTurns,
     hit_turn_cap: false,
     cited_paths: [],
     parent_session: params.parentSession,
@@ -119,6 +122,7 @@ function buildCapacityRefusalEntry(
       wallMs: Math.max(0, currentMs() - ctx.runStartMs),
       treeClean: ctx.mode === "inplace" ? null : true,
       parentSession: ctx.parentSession,
+      maxTurns: ctx.maxTurns ?? null,
       error: reason,
     }),
     account: null,

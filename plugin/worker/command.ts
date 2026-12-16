@@ -50,7 +50,7 @@ const runSubcommand = command(
     ),
     maxTurns: optional(
       option("--max-turns", string({ metavar: "N" }), {
-        description: message`Soft turn budget per brief (positive whole number); the worker wraps up and reports findings before reaching it.`,
+        description: message`Soft turn budget per brief (positive whole number); the worker is asked to wrap up and report findings within it.`,
       }),
     ),
     dir: optional(

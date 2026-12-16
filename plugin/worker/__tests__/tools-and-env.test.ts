@@ -29,6 +29,7 @@ import { executeBrief } from "../execute.ts";
 import { leasesDir } from "../leases.ts";
 import { KEEP_MARKER, reapExpiredRuns } from "../reaper.ts";
 import { deriveBriefId } from "../runner.ts";
+import { parseClaudeJsonOutput } from "../claude-stream.ts";
 import {
   buildHarnessCommand,
   buildOpenCodePolicy,
@@ -39,7 +40,6 @@ import {
   hasReadOnlyShell,
   openCodePolicyFor,
   parseBlockedResponse,
-  parseClaudeJsonOutput,
   parseOpenCodeOutput,
   promptProblem,
   MAX_PROMPT_BYTES,

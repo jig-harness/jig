@@ -2514,16 +2514,19 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   briefs, overriding `workers.roles.<role>.max_turns` and
   `workers.default_max_turns` from the [machine file](CONFIGURATION.md#host-workers).
   It is passed to harnesses with a native turn cap (Claude Code
-  `--max-turns`) and stated after the brief so the worker wraps up and sends
-  its structured findings with `file:line` citations before the cap cuts the
-  session off. Each brief's manifest and telemetry entry records `max_turns`
-  (or `null` when unset) and `hit_turn_cap`; a brief that hits the cap is
-  recorded as `status: timeout` with its wrap-up answer kept in
-  `outbox/<id>.md` and its cited paths extracted from that answer.
+  `--max-turns`) and stated after the brief, asking the worker to wrap up and
+  send its structured findings; nothing guarantees it does so before the cap.
+  Each brief's manifest and telemetry entry records `max_turns` (the budget
+  known when the receipt was written, or `null`) and `hit_turn_cap`; a brief
+  that hits the cap is recorded as `status: timeout`. Answer text that reached
+  the worker runner before a cap or timeout is kept in `outbox/<id>.md`, with
+  its cited paths extracted from that answer. A Claude brief that exits
+  without a terminal result is recorded as `failed`.
 
 Hosts can add [brief profiles](CONFIGURATION.md#host-workers) by role or
 model family. By default, workers must cite `file:line` for repository claims.
-When a profile applies, it sets the citation rules. The shared preamble
+When a profile applies, it sets the citation rules, and
+the turn budget line asks for none of its own. The shared preamble
 states the mode limits and a single `BLOCKED: <question>` line when the brief
 is too ambiguous to act on. After the brief, a soft turn budget line (when
 set) states the turn budget and asks for the wrap-up, then one line states

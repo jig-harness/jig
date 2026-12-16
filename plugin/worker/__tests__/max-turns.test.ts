@@ -26,10 +26,10 @@ import {
   type WorkerManifest,
   type WorkerTelemetryRecord,
 } from "../types.ts";
+import { parseClaudeJsonOutput } from "../claude-stream.ts";
 import {
   buildHarnessCommand,
   buildWorkerPrompt,
-  parseClaudeJsonOutput,
   WORKER_BRIEF_END,
 } from "../tools.ts";
 import {
@@ -233,10 +233,63 @@ workers:
       "workers.roles.scout.max_turns must be a positive whole number",
     );
   });
+
+  test("a local null unsets the machine file's value", () => {
+    if (process.platform === "win32") return;
+    const dir = mkdtempSync(join(homedir(), ".jig-turns-null-"));
+    tempDirs.push(dir);
+    const machineFile = join(dir, "dispatch.yaml");
+    const localFile = join(dir, "dispatch.local.yaml");
+    writeFileSync(
+      machineFile,
+      `${baseAccountsYaml(dir)}
+workers:
+  default_max_turns: 5
+  roles:
+    scout:
+      account: router
+      max_turns: 7
+`,
+    );
+
+    // A surviving default applies to the role.
+    writeFileSync(
+      localFile,
+      `workers:
+  roles:
+    scout:
+      max_turns: null
+`,
+    );
+    chmodSync(localFile, 0o600);
+    const roleUnset = readMachineConfig(machineFile);
+    expect(roleUnset.ok).toBe(true);
+    if (!roleUnset.ok || roleUnset.value === null) return;
+    expect(roleUnset.value.workers?.roles.scout?.maxTurns).toBeUndefined();
+    expect(roleUnset.value.workers?.defaultMaxTurns).toBe(5);
+
+    writeFileSync(
+      localFile,
+      `workers:
+  default_max_turns: null
+`,
+    );
+    chmodSync(localFile, 0o600);
+    const defaultUnset = readMachineConfig(machineFile);
+    expect(defaultUnset.ok).toBe(true);
+    if (!defaultUnset.ok || defaultUnset.value === null) return;
+    expect(defaultUnset.value.workers?.defaultMaxTurns).toBeUndefined();
+    expect(defaultUnset.value.workers?.roles.scout?.maxTurns).toBe(7);
+  });
 });
 
 describe("prompt turn budget and harness argv", () => {
-  function promptWith(maxTurns?: number | null): string {
+  function promptWith(
+    maxTurns?: number | null,
+    extra: { turnCapEnforced?: boolean; profile?: string } = {
+      turnCapEnforced: true,
+    },
+  ): string {
     return buildWorkerPrompt({
       mode: "ro",
       tools: ["Read", "Grep", "Glob"],
@@ -245,6 +298,7 @@ describe("prompt turn budget and harness argv", () => {
       startedMs: 1_770_000_000_000,
       briefText: "Find where foo is defined.",
       ...(maxTurns === undefined ? {} : { maxTurns }),
+      ...extra,
     });
   }
 
@@ -275,6 +329,14 @@ describe("prompt turn budget and harness argv", () => {
     expect(lines.at(-1)).toStartWith("This worker runs under a deadline of");
 
     expect(promptWith(1)).toContain("soft turn budget of 1 agentic turn:");
+  });
+
+  test("names no cutoff without an enforced cap and leaves citations to a profile", () => {
+    const advisory = promptWith(3, {});
+    expect(advisory).toContain("aim to wrap up within it");
+    expect(advisory).not.toContain("turn cap");
+    const profiled = promptWith(3, { profile: "Cite as [path]." });
+    expect(profiled).not.toContain("file:line");
   });
 
   test("keeps the shared prefix through END OF BRIEF identical", () => {
@@ -391,6 +453,9 @@ describe("Claude stream-json parsing", () => {
     );
     expect(parsed).toEqual({
       result: "partial a.ts:1",
+      completed: false,
+      resultText: null,
+      terminalReason: null,
       isError: false,
       subtype: null,
       numTurns: null,
@@ -398,7 +463,7 @@ describe("Claude stream-json parsing", () => {
       errors: [],
     });
     expect(parseClaudeJsonOutput("")).toBeNull();
-    expect(parseClaudeJsonOutput(line({ type: "system" }))).toBeNull();
+    expect(parseClaudeJsonOutput("{}")).toBeNull();
   });
 
   test("reads a failure event's errors array", () => {
@@ -741,8 +806,8 @@ describe("max-turns CLI and integration", () => {
     );
     expect(result.status).toBe("failed");
     const outbox = readFileSync(result.outbox_md, "utf8");
-    expect(outbox).toContain("TAILMARKER a.ts:1");
-    expect(outbox.length).toBeGreaterThan(1500);
+    const answer = outbox.slice(outbox.indexOf("\n---\n\n") + 6).trimEnd();
+    expect(answer).toBe(`${"0".repeat(1500)}TAILMARKER a.ts:1`);
     expect(result.cited_paths).toEqual(["a.ts"]);
   });
 

@@ -40,8 +40,7 @@ import {
 import { KEEP_MARKER, reapExpiredRuns } from "./reaper.ts";
 import { appendWorkerTelemetry, buildTelemetryRecord } from "./telemetry.ts";
 import {
-  buildWorkerPrompt,
-  promptProblem,
+  promptBudgetProblem,
   resolveWorkerMode,
   resolveWorkerTools,
 } from "./tools.ts";
@@ -439,6 +438,7 @@ function unspawnedBriefs(params: {
       wallMs: params.wallMs,
       treeClean: params.treeClean,
       parentSession: params.ctx.parentSession,
+      maxTurns: params.ctx.maxTurns ?? null,
       error: params.error,
     }),
   );
@@ -824,45 +824,6 @@ function finalizeRunManifest(params: {
 }
 
 /**
- * Why a brief rendered with the longest selected profile cannot be one process
- * argument, or null. Rendering each brief before any of them starts keeps an
- * over-limit prompt a usage error rather than a failed launch. No account is
- * chosen yet, so whether a read-only worker gets a shell is unknown: both
- * wordings are rendered and each must fit.
- */
-function promptBudgetProblem(params: {
-  briefs: ReadonlyArray<{ path: string; text: string }>;
-  profiles: ReadonlyMap<string, string>;
-  mode: WorkerMode;
-  tools: readonly string[] | null;
-  timeoutMs: number;
-  maxTurns: number | null;
-}): string | null {
-  let profile: string | undefined;
-  for (const guidance of params.profiles.values())
-    if (profile === undefined || guidance.length > profile.length)
-      profile = guidance;
-  const startedMs = currentMs();
-  for (const brief of params.briefs) {
-    for (const readOnlyShell of [false, true]) {
-      const prompt = buildWorkerPrompt({
-        mode: params.mode,
-        tools: params.tools,
-        readOnlyShell,
-        timeoutMs: params.timeoutMs,
-        startedMs,
-        briefText: brief.text,
-        ...(profile === undefined ? {} : { profile }),
-        maxTurns: params.maxTurns,
-      });
-      const problem = promptProblem(prompt);
-      if (problem !== null) return `--brief ${brief.path}: ${problem}`;
-    }
-  }
-  return null;
-}
-
-/**
  * Execute `jig worker run`: validate CLI flags, check default-branch policy
  * and account admission, stage inbox/outbox outside the repo, execute briefs
  * with bounded concurrency and process-group teardown, verify `tree_clean`,
@@ -914,6 +875,7 @@ export async function runWorkerCommand(
       keep: options.keep === true,
       parentSession: parentSessionOf(baseEnv, options.parentSession),
       reworkTag: options.tag ?? null,
+      maxTurns: cliMaxTurns,
       briefIds: briefPaths.map((path, index) => deriveBriefId(index, path)),
       briefPaths,
     };
@@ -924,6 +886,7 @@ export async function runWorkerCommand(
     const { plan } = admitted;
     const { repoRoot, repo } = plan.repoContext;
     const effectiveMaxTurns = cliMaxTurns ?? plan.maxTurns;
+    ctx.maxTurns = effectiveMaxTurns;
     const briefs = briefPaths.map((src) => ({
       path: src,
       text: readFileSync(src, "utf8"),

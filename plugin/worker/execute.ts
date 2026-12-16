@@ -7,6 +7,11 @@
  * commit, and tears down reservations/worktrees/forwarders/leases
  * unconditionally in `finally`.
  */
+import { answerText, classifyWorkerOutput } from "./classify.ts";
+import {
+  keepClaudeStreamLine,
+  parseClaudeJsonOutput,
+} from "./claude-stream.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { providerLaunchOf } from "../dispatch/lib/accounts.ts";
@@ -43,13 +48,9 @@ import {
 import {
   buildHarnessCommand,
   buildWorkerPrompt,
-  claudeFailureDetail,
   deadlinePrefix,
   extractCitedPaths,
   hasReadOnlyShell,
-  type OpenCodeParsed,
-  parseBlockedResponse,
-  parseClaudeJsonOutput,
   parseOpenCodeOutput,
 } from "./tools.ts";
 import {
@@ -286,181 +287,6 @@ function tryReserveWorkerSpend(
   };
 }
 
-function extractReadableOutput(
-  vendor: string,
-  stdout: string,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-): string {
-  if (vendor === claudeCode.name)
-    return claudeParsed !== null ? claudeParsed.result : stdout.trim();
-  if (vendor === opencode.name) return openCodeParsed?.text ?? stdout;
-  return stdout;
-}
-
-interface ClassifiedWorkerOutput {
-  status: WorkerStatus;
-  error: string | null;
-  question: string | null;
-  outboxBody: string;
-  hitTurnCap: boolean;
-}
-
-function classifyTimeoutOutput(
-  readable: string,
-  stderrTail: string,
-  timeoutMs: number,
-  aborted: boolean,
-  secrets: readonly string[],
-  hitTurnCap: boolean,
-  maxTurns: number | null,
-): ClassifiedWorkerOutput {
-  const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
-  const capped = hitTurnCap;
-  const error = aborted
-    ? "worker interrupted by parent signal"
-    : capped
-      ? `worker hit its turn cap${maxTurns === null ? "" : ` (${maxTurns} turns)`}; the harness stopped the session`
-      : `no answer within ${timeoutSec}s; worker process group was stopped`;
-  const partial = redactWorkerText(readable || stderrTail, secrets).trim();
-  const outboxBody =
-    partial !== ""
-      ? `Worker timed out: ${error}\n\n---\n\n${partial}`
-      : `Worker timed out: ${error}`;
-  return {
-    status: "timeout",
-    error,
-    question: null,
-    outboxBody,
-    hitTurnCap: capped,
-  };
-}
-
-function failureDetailSource(
-  ran: Awaited<ReturnType<typeof run>>,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-): string {
-  const claude = claudeFailureDetail(claudeParsed);
-  if (claude !== null) return claude;
-  if (openCodeParsed?.isError === true)
-    return openCodeParsed.errors.join("; ") || ran.stderrTail;
-  return ran.stderrTail || ran.stderr.trim().split("\n").slice(-3).join(" ");
-}
-
-function classifyFailedOutput(
-  vendor: string,
-  ran: Awaited<ReturnType<typeof run>>,
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>,
-  openCodeParsed: OpenCodeParsed | null,
-  readable: string,
-  secrets: readonly string[],
-): ClassifiedWorkerOutput {
-  const detail = redactWorkerText(
-    failureDetailSource(ran, claudeParsed, openCodeParsed),
-    secrets,
-  ).slice(0, 1500);
-  let error: string;
-  if (ran.spawnFailed) {
-    error = `could not start ${vendor}: ${detail}`;
-  } else if (ran.bufferExceeded) {
-    error = `${vendor} was killed for exceeding the output buffer limit${detail !== "" ? `: ${detail}` : ""}`;
-  } else {
-    error = `${vendor} exited ${ran.code}${detail !== "" ? `: ${detail}` : ""}`;
-  }
-  const partial = redactWorkerText(readable, secrets).trim();
-  const outboxBody =
-    partial !== "" && !error.includes(partial)
-      ? `Worker failed: ${error}\n\n---\n\n${partial}`
-      : `Worker failed: ${error}`;
-  return {
-    status: "failed",
-    error,
-    question: null,
-    outboxBody,
-    hitTurnCap: false,
-  };
-}
-
-function classifyWorkerOutput(params: {
-  vendor: string;
-  ran: Awaited<ReturnType<typeof run>>;
-  claudeParsed: ReturnType<typeof parseClaudeJsonOutput>;
-  openCodeParsed: OpenCodeParsed | null;
-  timeoutMs: number;
-  abortSignal: AbortSignal;
-  secrets: readonly string[];
-  maxTurns: number | null;
-}): ClassifiedWorkerOutput {
-  const {
-    vendor,
-    ran,
-    claudeParsed,
-    openCodeParsed,
-    timeoutMs,
-    abortSignal,
-    secrets,
-    maxTurns,
-  } = params;
-  const readable = extractReadableOutput(
-    vendor,
-    ran.stdout,
-    claudeParsed,
-    openCodeParsed,
-  );
-  const hitTurnCap =
-    claudeParsed !== null &&
-    (claudeParsed.subtype === "error_max_turns" ||
-      (claudeParsed.subtype === null &&
-        claudeParsed.isError &&
-        maxTurns !== null &&
-        (claudeParsed.numTurns ?? 0) >= maxTurns));
-  if (ran.timedOut || abortSignal.aborted || hitTurnCap) {
-    return classifyTimeoutOutput(
-      readable,
-      ran.stderrTail,
-      timeoutMs,
-      abortSignal.aborted,
-      secrets,
-      hitTurnCap,
-      maxTurns,
-    );
-  }
-  if (
-    ran.spawnFailed ||
-    ran.bufferExceeded ||
-    ran.code !== 0 ||
-    claudeParsed?.isError === true ||
-    openCodeParsed?.isError === true
-  ) {
-    return classifyFailedOutput(
-      vendor,
-      ran,
-      claudeParsed,
-      openCodeParsed,
-      readable,
-      secrets,
-    );
-  }
-  const text = redactWorkerText(readable, secrets);
-  const blocked = parseBlockedResponse(text);
-  return blocked !== null
-    ? {
-        status: "blocked",
-        error: null,
-        question: blocked,
-        outboxBody: text,
-        hitTurnCap: false,
-      }
-    : {
-        status: "ok",
-        error: null,
-        question: null,
-        outboxBody: text,
-        hitTurnCap: false,
-      };
-}
-
 async function exportBriefPatchIfNeeded(params: {
   mode: WorkerMode;
   worktree: EphemeralWorktree | null;
@@ -600,6 +426,8 @@ async function spawnAndCollectBrief(params: {
     briefText: input.briefText,
     profile: input.profile,
     maxTurns: input.maxTurns,
+    turnCapEnforced:
+      account.vendor === claudeCode.name && claudeCode.capabilities.turnCap,
   });
   const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
   const argv = promptInArgv
@@ -613,6 +441,9 @@ async function spawnAndCollectBrief(params: {
     timeoutSec: timeoutMs / 1000,
     signal: abortSignal,
     reapGroup: true,
+    ...(account.vendor === claudeCode.name
+      ? { keepStdoutLine: keepClaudeStreamLine }
+      : {}),
     redactStderr: (chunk, final) => {
       const took = stderrRedactor.take(Buffer.from(chunk)).text;
       return final === true ? took + stderrRedactor.finish().text : took;
@@ -646,7 +477,13 @@ async function spawnAndCollectBrief(params: {
     secrets,
     maxTurns: input.maxTurns,
   });
-  const citedPaths = extractCitedPaths(classified.outboxBody);
+  // Citations come from the answer alone, never from failure diagnostics.
+  const citedPaths = extractCitedPaths(
+    redactWorkerText(
+      answerText(account.vendor, ran.stdout, claudeParsed, openCodeParsed),
+      secrets,
+    ),
+  );
   const patched = await exportBriefPatchIfNeeded({
     mode,
     worktree,

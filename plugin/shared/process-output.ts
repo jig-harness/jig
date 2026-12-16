@@ -65,6 +65,8 @@ interface OutputOptions {
    * empty final chunk when the child closes.
    */
   redactStderr?: (text: string, final?: boolean) => string;
+  /** Whether a complete stdout line is retained; see `RunOptions`. */
+  keepStdoutLine?: (line: string) => boolean;
   maxBufferBytes?: number;
   onOutput?: (stream: "stdout" | "stderr", text: string) => void;
   onInheritedOutput?: (stream: "stdout" | "stderr", bytes: Buffer) => void;
@@ -152,6 +154,46 @@ export function captureRun(
   return { timers, output };
 }
 
+/**
+ * Hold stdout until each line completes and pass on the lines `keep` accepts.
+ * A line longer than `limit` is passed through unfiltered, so the caller's
+ * buffer bound still ends a child that never completes one.
+ */
+function lineFilter(keep: (line: string) => boolean, limit: number) {
+  let pending = "";
+  let held = 0;
+  /** Whether the current line already passed the bound and is flowing. */
+  let flowing = false;
+  const complete = (end: string): string => {
+    const line = pending + end;
+    const kept = flowing || keep(line) ? line : "";
+    pending = "";
+    held = 0;
+    flowing = false;
+    return kept;
+  };
+  const hold = (rest: string): string => {
+    if (flowing) return rest;
+    pending += rest;
+    held += Buffer.byteLength(rest);
+    if (held <= limit) return "";
+    const over = pending;
+    pending = "";
+    held = 0;
+    flowing = true;
+    return over;
+  };
+  return (chunk: string, final = false): string => {
+    const lines = chunk.split("\n");
+    const rest = lines.pop() ?? "";
+    let out = "";
+    for (const line of lines) out += complete(`${line}\n`);
+    out += hold(rest);
+    if (final && pending !== "") out += complete("");
+    return out;
+  };
+}
+
 function captureProcessOutput(
   child: ChildProcess,
   options: OutputOptions,
@@ -164,10 +206,21 @@ function captureProcessOutput(
   let received = 0;
   let bufferExceeded = false;
   const inspectAccounting = accountingOutput();
-  const redact = (stream: "stdout" | "stderr", text: string, final = false) =>
-    stream === "stderr" && options.redactStderr !== undefined
-      ? options.redactStderr(text, final)
-      : text;
+  const filterStdout =
+    options.keepStdoutLine === undefined
+      ? undefined
+      : lineFilter(
+          options.keepStdoutLine,
+          options.maxBufferBytes ?? MAX_BUFFER_BYTES,
+        );
+  const redact = (
+    stream: "stdout" | "stderr",
+    text: string,
+    final: boolean,
+  ) => {
+    if (stream === "stdout") return filterStdout?.(text, final) ?? text;
+    return options.redactStderr?.(text, final) ?? text;
+  };
   const overflow = (): void => {
     if (bufferExceeded || cancellation.timedOut()) return;
     bufferExceeded = true;
@@ -206,8 +259,13 @@ function captureProcessOutput(
     text: string,
     final = false,
   ): void => {
-    const incoming = Buffer.byteLength(text);
+    const raw = Buffer.byteLength(text);
     text = redact(stream, text, final);
+    // Discarded stdout lines are not output the bound has to hold.
+    const incoming =
+      stream === "stdout" && filterStdout !== undefined
+        ? Buffer.byteLength(text)
+        : raw;
     if (stream === "stderr") inspectAccounting(text);
     // Ignored output never contributes to captured diagnostics or their budget.
     // Keep only enough overlap to recognize a marker split across chunks.
@@ -243,8 +301,8 @@ function captureProcessOutput(
   closeObservedOutput(child, observed, hasCapturedOutput, cancellation.timers);
   return {
     finish() {
-      if (options.redactStderr === undefined) return;
-      receive("stderr", "", true);
+      if (filterStdout !== undefined) receive("stdout", "", true);
+      if (options.redactStderr !== undefined) receive("stderr", "", true);
     },
     get stdout() {
       return stdout;

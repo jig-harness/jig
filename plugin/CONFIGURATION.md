@@ -3038,7 +3038,7 @@ Unknown keys anywhere under `workers` are refused.
 | --- | --- | --- |
 | `max_concurrency` | `4` | Positive whole number: host-wide concurrent worker cap across all roles. |
 | `default_timeout` | `240s` | Positive duration (`s`, `m`, `h` or `d`, at most `24d`): default per-brief hard timeout, short enough for a worker to return before a parent's cache expires. |
-| `default_max_turns` | none | Positive whole number: default soft turn budget per brief, passed to harnesses that support a native turn cap and stated in the worker prompt. `--max-turns` overrides it; `null` clears a local override. |
+| `default_max_turns` | none | Optional positive whole number. Sets the default soft turn budget per brief, which Jig states in the prompt and passes to harnesses with a native turn cap. A role value overrides this default, and `--max-turns` overrides both. A local `null` unsets the machine file’s default. |
 | `ttl` | `24h` | Positive duration (`s`, `m`, `h` or `d`, at most `24d`): time to live for completed run directories under `~/.local/state/jig/workers/<run-id>/` before automatic reaping (runs created with `--keep` or holding a live lease are preserved). |
 | `roles.<role>.account` / `accounts` | — | Required (mutually exclusive): one account name or a non-empty list of distinct account names from `accounts[]`, tried in preference order. |
 | `roles.<role>.model` | account default | Optional model identifier. For provider accounts that declare `models`, must appear in every candidate account's `models` list (and match the provider prefix for harnesses that require `<provider>/<model>`). |
