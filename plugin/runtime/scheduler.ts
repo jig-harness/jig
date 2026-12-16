@@ -333,7 +333,9 @@ export function managedEnvironment(spec: JobSpec): Set<string> {
  * What the installed job holds beyond `managedEnvironment` and the variables
  * `--env` captured, which a reinstall keeps: read from a launchd job only,
  * since a systemd job keeps a person's variables in drop-ins a reinstall
- * leaves alone.
+ * leaves alone. A newly created Jira probe job has no installed plist of its
+ * own, so it carries the kept variables of the installed dispatch job
+ * (`dev.jig.dispatch.plist`); its own plist still wins when it exists.
  */
 function carriedFromInstalled(
   scheduler: Scheduler,
@@ -342,12 +344,18 @@ function carriedFromInstalled(
   if (scheduler !== "launchd") return {};
   const managed = managedEnvironment(spec);
   for (const name of Object.keys(spec.capturedEnv ?? {})) managed.add(name);
-  const path = join(jobDirectory("launchd"), `${spec.label}.plist`);
+  const dir = jobDirectory("launchd");
+  const path = join(dir, `${spec.label}.plist`);
+  // A newly created Jira probe job has no plist of its own to carry from.
+  const installed =
+    spec.label === "dev.jig.dispatch-probe-jira" && !existsSync(path)
+      ? join(dir, "dev.jig.dispatch.plist")
+      : path;
   // Bytes, not text: the reader refuses a job that is not UTF-8.
-  const carried = carriedEnvironment(readOptionalBytes(path), managed);
+  const carried = carriedEnvironment(readOptionalBytes(installed), managed);
   if (!carried.ok)
     throw new GcError(
-      `The installed job ${path} cannot be kept: ${carried.failure.reason}`,
+      `The installed job ${installed} cannot be kept: ${carried.failure.reason}`,
     );
   return carried.value;
 }

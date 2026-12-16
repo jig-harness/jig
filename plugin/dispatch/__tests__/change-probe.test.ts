@@ -648,6 +648,57 @@ describe("the change probe in the budget", () => {
     ]);
   });
 
+  it("leaves Jira out of a dry run that names only the forge service", async () => {
+    const w = world();
+    const config: MachineConfig = { ...machine(), probeExplicit: ["jira"] };
+    let jiraReads = 0;
+    const jiraDeps = {
+      dir: join(w.dir, "jira"),
+      clock: w.clock,
+      scopes: async () => {
+        jiraReads++;
+        return failed("unreadable", "Jira is unavailable");
+      },
+    };
+    const output: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((line: string) => {
+      output.push(line);
+    });
+    const deps = {
+      clock: w.clock,
+      forge: w.probeForge,
+      dir: w.dir,
+      wake: async () => ok("woken"),
+    };
+    try {
+      const forgeOnly = await probeMain(
+        { apply: false, json: false, service: "forge" },
+        config,
+        deps,
+        {},
+        {},
+        jiraDeps,
+      );
+      expect(forgeOnly).toBe(0);
+      expect(jiraReads).toBe(0);
+      expect(output.join("\n")).not.toContain("Jira probe");
+      output.length = 0;
+      const defaultRun = await probeMain(
+        { apply: false, json: false },
+        config,
+        deps,
+        {},
+        {},
+        jiraDeps,
+      );
+      expect(jiraReads).toBe(1);
+      expect(defaultRun).toBe(1);
+      expect(output.join("\n")).toContain("Jira probe: unreadable");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("wakes only the checkouts named by the hub, without calling the forge or tracker", async () => {
     const h = hubWorld();
     expect(await Promise.all([h.run(), h.run({ service: "linear" })])).toEqual([

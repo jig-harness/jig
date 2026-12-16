@@ -9,7 +9,9 @@
  * service when the feed fails. The feed carries forge and Linear changes,
  * so a Jira probe always runs its own, with the host's divided share.
  * Without `--apply` the command says which
- * repositories it would wake and writes nothing. With it, it wakes each
+ * repositories it would wake and writes nothing; when no `--service` is
+ * named it also previews Jira's changes on hosts with Jira scopes, while
+ * `--service forge` runs only the forge probe. With it, it wakes each
  * changed repository's tick and keeps what it saw for the next probe: the
  * probe's own timer runs it once a minute (`install.ts`).
  *
@@ -391,6 +393,10 @@ function formatJira(report: JiraProbeReport): string {
       : []),
   ]);
   if (report.reason !== undefined) lines.unshift(`  ${report.reason}`);
+  for (const path of report.dropped ?? [])
+    lines.push(
+      `  the saved Jira scope for ${path} is invalid, so its repository waits for the sweep until a tick records it again`,
+    );
   if (report.unkept !== undefined) lines.push(`  ${report.unkept}`);
   return [`Jira probe: ${report.scopes.length} scope(s)`, ...lines].join("\n");
 }
@@ -477,7 +483,8 @@ function hubProbeService(options: ProbeOptions): HubProbeService {
  * Whether this job may read Jira, the one service the feed never carries.
  * Its answer is always the host's own, so it spends the divided share of
  * the hosts' budget whether or not the hub answers — a dry run's preview
- * reads it beside the forge's, and `--jira` reads it as its whole job.
+ * reads it beside the forge's when no `--service` is named, and `--jira`
+ * reads it as its whole job.
  */
 function readsJira(options: ProbeOptions, machine: MachineConfig): boolean {
   return options.jira === true || jiraProbeMs(machine) !== null;
@@ -527,7 +534,10 @@ async function forgeProbeMain(
   deps: Partial<ProbeDeps>,
   jira: () => Promise<JiraProbeReport>,
 ): Promise<number> {
-  const tracker = options.apply ? null : await jiraDryRun(machine, jira);
+  const tracker =
+    options.apply || options.service !== undefined
+      ? null
+      : await jiraDryRun(machine, jira);
   const result = await probe(machine, options.apply, {
     forge: githubProbeForge,
     wake: wakeHere,

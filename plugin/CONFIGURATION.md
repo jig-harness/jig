@@ -3544,7 +3544,11 @@ depends on the scheduler.
   files are readable by the host's user alone (mode `0600`). A later
   `jig install dispatch --yes` keeps every variable the installed job holds
   that the install does not write itself, whether `--env` put it there or a
-  person added it to the job's `EnvironmentVariables`; `--env` with the same
+  person added it to the job's `EnvironmentVariables`; a newly installed
+  Jira probe job that has no job file of its own yet keeps the variables
+  held by the installed dispatch job (`dev.jig.dispatch.plist`), while the
+  Jira probe job's own file wins for its own variables
+  once it exists; `--env` with the same
   name replaces the kept value; to drop a kept variable, delete it from the
   job's file (`~/Library/LaunchAgents/dev.jig.dispatch.plist`, and
   `dev.jig.dispatch-probe.plist`, `dev.jig.dispatch-probe-jira.plist`, `dev.jig.dispatch-probe-linear.plist` and

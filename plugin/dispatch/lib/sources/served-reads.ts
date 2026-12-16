@@ -42,6 +42,12 @@ import type { FacetBound } from "./tracker-facets.ts";
 import { failureText } from "../text.ts";
 import { nativeQueueConfigKey, nativeSharedView } from "./native-view.ts";
 import {
+  snapshotOf,
+  watched,
+  type HeldIssue,
+  type Snapshot,
+} from "./queue-snapshot.ts";
+import {
   isRateLimited,
   type TrackerRateLimited,
 } from "../../../shared/outbound/budget.ts";
@@ -50,7 +56,6 @@ import {
   type CanonicalState,
   type PoolIssue,
   type QueueParent,
-  type QueueRelation,
   type Tracker,
   workingStates,
   isWorkingIssue,
@@ -66,32 +71,7 @@ const SKEW_MS = 60_000;
 
 export const SERVED_OPEN_STATES = ["triage", "backlog", "todo"] as const;
 
-/** An assigned issue as the queue read holds it; `parent` is `undefined` when the read did not carry it. */
-export interface HeldIssue {
-  issue: PoolIssue;
-  relations: QueueRelation[] | null;
-  parent: QueueParent | null | undefined;
-}
-
-interface Snapshot {
-  version: 1;
-  watermarks?: Readonly<Record<string, string>> | undefined;
-  boundaryRows?: Readonly<Record<string, ReadonlyArray<string>>> | undefined;
-  membershipAt?: number;
-  /** Metadata invalidations that happened since the last full reading. */
-  revisions?: Record<string, number>;
-  shape?: string;
-  /** When the queue was last read whole or in part (the tick's clock). */
-  readAt: number;
-  /** When the reading was last taken whole. */
-  fullAt: number;
-  /** The probe's watermark: changes after it count. */
-  since: string;
-  open: HeldIssue[];
-  progress: PoolIssue[];
-  pool: Record<string, PoolIssue | null>;
-  itemFacts?: Record<string, Record<string, unknown>>;
-}
+export type { HeldIssue };
 
 /** How the view was made, for the receipt and the tests. */
 export type ViewSource = "kept" | "unchanged" | "changed" | "full" | "offline";
@@ -144,36 +124,6 @@ export type ServedViews = Map<string, Promise<ServedView>> & {
   /** The whole tick's bound, independent of a caller's facet-read allowance. */
   readonly bound?: FacetBound;
 };
-
-function snapshotOf(value: unknown): Snapshot | null {
-  if (typeof value !== "object" || value === null) return null;
-  const s = value as Partial<Snapshot>;
-  return s.version === 1 &&
-    typeof s.readAt === "number" &&
-    typeof s.fullAt === "number" &&
-    typeof s.since === "string" &&
-    Array.isArray(s.open) &&
-    Array.isArray(s.progress) &&
-    typeof s.pool === "object" &&
-    s.pool !== null
-    ? (s as Snapshot)
-    : null;
-}
-
-/** The keys a reading depended on: what the probe watches. */
-function watched(s: Snapshot): string[] {
-  const keys = new Set<string>([
-    ...Object.keys(s.pool),
-    ...Object.keys(s.itemFacts ?? {}),
-  ]);
-  for (const h of s.open) {
-    keys.add(h.issue.identifier);
-    for (const r of h.relations ?? []) keys.add(r.issue);
-    if (h.parent) keys.add(h.parent.issue.identifier);
-  }
-  for (const p of s.progress) keys.add(p.identifier);
-  return [...keys];
-}
 
 /**
  * The states the queue read asks for beyond the open ones: the tracker's

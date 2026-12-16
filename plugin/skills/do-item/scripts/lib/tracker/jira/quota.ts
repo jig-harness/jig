@@ -21,18 +21,41 @@ export function jiraBudgetKey(base: string, header: string): string {
   return credentialKey("jira", `${base} ${header}`);
 }
 
+/** The identity a Jira Authorization header names for the global app pool, or `null` when it names none. */
+function headerAppIdentity(header: string): string | null {
+  const basic = /^Basic\s+(\S+)$/i.exec(header);
+  if (basic !== null) {
+    const decoded = Buffer.from(basic[1] ?? "", "base64").toString("utf8");
+    const colon = decoded.indexOf(":");
+    return colon > 0 ? `basic:${decoded.slice(0, colon).toLowerCase()}` : null;
+  }
+  const bearer = /^Bearer\s+(\S+)$/i.exec(header);
+  return bearer?.[1] === undefined ? null : `bearer:${bearer[1]}`;
+}
+
 interface JiraBudgetKeys {
   credential: string;
   app: string;
 }
 
-export function jiraBudgetKeys(base: string, header: string): JiraBudgetKeys {
+export function jiraBudgetKeys(
+  base: string,
+  header: string,
+  appIdentity?: string | null,
+): JiraBudgetKeys {
+  const identity =
+    appIdentity === undefined ? headerAppIdentity(header) : appIdentity;
   return {
     credential: jiraBudgetKey(base, header),
-    // Jira does not expose a stable app id with every credential. Until it
-    // does, one conservative host-wide pool is safer than treating a token
-    // rotation as a fresh global-app allowance.
-    app: credentialKey("jira", "app quota"),
+    // Jira exposes no stable app id with every credential: share the
+    // global app-quota pool across sites for the identity the credential
+    // names (a Basic account's email, a token command's words, a Bearer
+    // token), keep independent credentials apart, and fall back to one
+    // conservative host-wide pool only when it names none.
+    app: credentialKey(
+      "jira",
+      identity === null ? "app quota" : `app quota ${identity}`,
+    ),
   };
 }
 
@@ -54,9 +77,13 @@ function activeQuotaOwner(
   return keys.credential;
 }
 
-/** A tenant pool belongs to its site. An app pool belongs to the credential across sites. */
-export function jiraQuotaOwner(base: string, header: string): string {
-  return activeQuotaOwner(jiraBudgetKeys(base, header));
+/** A tenant pool belongs to its site. An app pool belongs to the credential's identity across sites. */
+export function jiraQuotaOwner(
+  base: string,
+  header: string,
+  appIdentity?: string | null,
+): string {
+  return activeQuotaOwner(jiraBudgetKeys(base, header, appIdentity));
 }
 
 /** Read the last advertised hourly quota, including after its latest reset. */

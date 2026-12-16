@@ -17,10 +17,12 @@ import {
   type JiraProbeDeps,
 } from "../lib/change-probe-jira.ts";
 import {
+  hasJiraProbeScope,
   jiraProbeScopes,
   rememberJiraRepository,
   type JiraProbeScope,
 } from "../lib/jira-probe-scopes.ts";
+import { cachedNativeProbeKeysResult } from "../lib/sources/served-reads.ts";
 import {
   parseMachineConfigText,
   type MachineConfig,
@@ -93,7 +95,7 @@ function fake(dir: string): {
       ...liveJiraProbe,
       dir,
       clock: { now: () => clock.now },
-      scopes: async () => ok([scope]),
+      scopes: async () => ok({ scopes: [scope], dropped: [] }),
       wake: async (path) => {
         wakes.push(path);
         return ok("woken");
@@ -371,7 +373,7 @@ serve:
       deps.scopes = async () => {
         const found = await jiraProbeScopes(configured.value, cache, env);
         if (!found.ok) throw new Error(found.failure.reason);
-        const scopes = found.value;
+        const scopes = found.value.scopes;
         expect(scopes).toHaveLength(1);
         expect(scopes[0]).toMatchObject({
           identities: ["served"],
@@ -379,16 +381,127 @@ serve:
           paths: scope.paths,
           keys: ["APP-7"],
         });
-        return ok(
-          scopes.map((found) => ({
+        return ok({
+          scopes: scopes.map((found) => ({
             ...found,
             transport: scope.transport,
           })),
-        );
+          dropped: found.value.dropped,
+        });
       };
       const report = await probeJira(configured.value, true, deps);
       expect(report.scopes[0]?.status).toBe("unchanged");
       expect(JSON.stringify(cache.get(saved))).toBe(before);
+    });
+  });
+
+  it("rejects a saved snapshot with a malformed open entry as unreadable", () => {
+    const entries = new Map<string, unknown>();
+    const cache: PickupReads = {
+      get: <T>(key: string) => (entries.get(key) as T | undefined) ?? null,
+      set: (key, value) => {
+        entries.set(key, value);
+      },
+    };
+    const site = "https://example.atlassian.net";
+    const header = `Basic ${Buffer.from("operator@example.com:mock-token").toString("base64")}`;
+    const credential = credentialKey("jira", header);
+    entries.set(`jira:APP:queue:served:${site}|#native-v1:${credential}`, {
+      version: 1,
+      readAt: 1000,
+      fullAt: 1000,
+      since: isoFromMs(0),
+      open: [{ issue: {} }],
+      progress: [],
+      pool: {},
+    });
+    const found = cachedNativeProbeKeysResult(
+      "jira",
+      site,
+      "APP",
+      credential,
+      "served",
+      cache,
+    );
+    expect(found.ok).toBe(false);
+    if (!found.ok)
+      expect(found.failure.reason).toContain(
+        "the saved jira queue for served is invalid",
+      );
+  });
+
+  it("skips and reports a corrupt saved repository scope while probing a valid one", async () => {
+    await fixture(async (dir) => {
+      const valid = "/repos/app";
+      const corrupt = "/repos/corrupt";
+      const configured = parseMachineConfigText(
+        `repositories:
+  - path: ${valid}
+    stages: [pickup]
+  - path: ${corrupt}
+    stages: [rearm]
+serve:
+  - name: Example
+    forge: []
+    tracker: { jira: served }
+`,
+        "test.yaml",
+      );
+      if (!configured.ok) throw new Error(configured.failure.reason);
+      const site = "https://example.atlassian.net";
+      const section = readSection(
+        `issue_tracker: { adapter: jira, team: APP, jira: { site: ${site} } }`,
+        "main:.config/jig.yaml",
+      );
+      if (!section.ok) throw new Error(section.failure.reason);
+      const entries = new Map<string, unknown>();
+      const cache: PickupReads = {
+        get: <T>(key: string) => (entries.get(key) as T | undefined) ?? null,
+        set: (key, value) => {
+          entries.set(key, value);
+        },
+      };
+      rememberJiraRepository(
+        {
+          ...section.value,
+          repo: { path: valid, slug: "test/app", defaultBranch: "main" },
+        },
+        cache,
+      );
+      cache.set(`jira-probe-repository:${corrupt}`, {
+        site,
+        apiBase: null,
+        project: 7,
+        identity: null,
+      });
+      const env = {
+        JIRA_EMAIL: "operator@example.com",
+        JIRA_API_TOKEN: "mock-token",
+      };
+      const discovered = hasJiraProbeScope(configured.value);
+      expect(discovered).toEqual(ok(true));
+      const found = await jiraProbeScopes(configured.value, cache, env);
+      expect(found.ok).toBe(true);
+      if (!found.ok) return;
+      expect(found.value.dropped).toEqual([corrupt]);
+      expect(found.value.scopes).toHaveLength(1);
+      expect(found.value.scopes[0]).toMatchObject({
+        paths: [valid],
+        project: "APP",
+        identities: ["served"],
+      });
+      const report = await probeJira(configured.value, false, {
+        ...liveJiraProbe,
+        dir,
+        clock: { now: () => BEGIN },
+        scopes: async () => found,
+        search: async () => false,
+        wake: async () => ok("woken"),
+        allowance: () => null,
+      });
+      expect(report.dropped).toEqual([corrupt]);
+      expect(report.scopes).toHaveLength(1);
+      expect(report.scopes[0]?.paths).toEqual([valid]);
     });
   });
 });

@@ -24,7 +24,10 @@ import {
   observedJiraQuota,
 } from "../../skills/do-item/scripts/lib/tracker/jira/quota.ts";
 import type { JiraProbeScope } from "./jira-probe-scopes.ts";
-import { jiraProbeScopes } from "./jira-probe-scopes.ts";
+import {
+  jiraProbeScopes,
+  type JiraProbeScopesResult,
+} from "./jira-probe-scopes.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { stateRoot } from "../receipts.ts";
 import { jiraProbeMs, JIRA_DEFAULT_PROBE_MS } from "./probe-config.ts";
@@ -170,6 +173,8 @@ export interface JiraProbeReport {
   next?: string;
   reason?: string;
   unkept?: string;
+  /** Saved repository scopes that did not read, so their repositories are not probed. */
+  dropped?: string[];
 }
 
 export interface JiraProbeDeps {
@@ -177,7 +182,7 @@ export interface JiraProbeDeps {
   dir?: string;
   scopes(
     machine: MachineConfig,
-  ): Promise<Outcome<JiraProbeScope[], "unreadable">>;
+  ): Promise<Outcome<JiraProbeScopesResult, "unreadable">>;
   search(scope: JiraProbeScope, query: JiraChangeQuery): Promise<boolean>;
   wake(path: string, reason: string): Promise<Outcome<string, "failed">>;
   allowance: ReadAllowance;
@@ -395,8 +400,14 @@ async function runJiraProbe(
   const loaded = await deps.scopes(machine);
   if (!loaded.ok)
     return { ...report, status: "unreadable", reason: loaded.failure.reason };
-  if (loaded.value.length === 0) return { ...report, status: "probed" };
-  const scopes = prepareScopes(loaded.value, kept, now);
+  const { scopes: discovered, dropped } = loaded.value;
+  if (discovered.length === 0)
+    return {
+      ...report,
+      status: "probed",
+      ...(dropped.length === 0 ? {} : { dropped }),
+    };
+  const scopes = prepareScopes(discovered, kept, now);
   if (apply && kept !== null) {
     const waiting = floorWait(
       scopes,
@@ -419,6 +430,7 @@ async function runJiraProbe(
     ...report,
     status: "probed",
     scopes: reports,
+    ...(dropped.length === 0 ? {} : { dropped }),
     ...(unkept === undefined ? {} : { unkept }),
   };
 }

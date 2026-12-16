@@ -4,6 +4,7 @@ import { swallow } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
+  jiraAppIdentity,
   jiraAuthorization,
   resolveJiraCredential,
 } from "../../skills/do-item/scripts/lib/tracker/jira/credential.ts";
@@ -99,35 +100,40 @@ export interface JiraProbeScope {
   transport: JiraTransport;
 }
 
+/** The Jira probe's scopes, and the saved repository scopes that did not read. */
+export interface JiraProbeScopesResult {
+  scopes: JiraProbeScope[];
+  /** The saved repository scopes that did not read, by repository path. */
+  dropped: string[];
+}
+
+interface SavedRepository {
+  path: string;
+  stages: MachineConfig["repositories"][number]["stages"];
+  scope: RepositoryScope;
+}
+
 function fetchRepositories(
   machine: MachineConfig,
   cache: ScopeCache,
 ): Outcome<
-  {
-    path: string;
-    stages: MachineConfig["repositories"][number]["stages"];
-    scope: RepositoryScope;
-  }[],
+  { repositories: SavedRepository[]; dropped: string[] },
   "unreadable"
 > {
-  const repositories: {
-    path: string;
-    stages: MachineConfig["repositories"][number]["stages"];
-    scope: RepositoryScope;
-  }[] = [];
+  const repositories: SavedRepository[] = [];
+  const dropped: string[] = [];
   for (const { path, stages } of machine.repositories) {
     if (stages.length === 0) continue;
     const cached = cache.get(cacheKey(path));
     if (cached === null || cached === undefined) continue;
     const scope = repositoryScope(cached);
-    if (scope === null)
-      return failed(
-        "unreadable",
-        `the saved Jira scope for ${path} is invalid`,
-      );
+    if (scope === null) {
+      dropped.push(path);
+      continue;
+    }
     repositories.push({ path, stages, scope });
   }
-  return ok(repositories);
+  return ok({ repositories, dropped });
 }
 
 function readCache<T>(
@@ -167,7 +173,7 @@ export function hasJiraProbeScope(
   const read = readCache((cache) => fetchRepositories(machine, cache));
   if (!read.ok) return read;
   if (!read.value.ok) return read.value;
-  return ok(read.value.value.length > 0);
+  return ok(read.value.value.repositories.length > 0);
 }
 
 /** Resolve one credential for the host's Jira transport, then gather every repository and watched key of each scope. */
@@ -175,15 +181,15 @@ export async function jiraProbeScopes(
   machine: MachineConfig,
   cache?: ScopeCache,
   env = process.env,
-): Promise<Outcome<JiraProbeScope[], "unreadable">> {
+): Promise<Outcome<JiraProbeScopesResult, "unreadable">> {
   const readRepos =
     cache === undefined
       ? readCache((db) => fetchRepositories(machine, db))
       : ok(fetchRepositories(machine, cache));
   if (!readRepos.ok) return readRepos;
   if (!readRepos.value.ok) return readRepos.value;
-  const repos = readRepos.value.value;
-  if (repos.length === 0) return ok([]);
+  const { repositories: repos, dropped } = readRepos.value.value;
+  if (repos.length === 0) return ok({ scopes: [], dropped });
   const selected = resolveJiraCredential(env);
   if (!selected.ok)
     return failed("unreadable", selected.failure.reason, selected.failure);
@@ -193,8 +199,17 @@ export async function jiraProbeScopes(
     return failed("unreadable", header.failure.reason, header.failure);
   const connect = (base: string) =>
     jiraTransportWithCredential(base, selected.value, authorization);
+  const appIdentity = jiraAppIdentity(selected.value);
   const combine = (db: ScopeCache) =>
-    combineScopes(machine, repos, header.value, connect, db);
+    combineScopes(
+      machine,
+      repos,
+      dropped,
+      header.value,
+      appIdentity,
+      connect,
+      db,
+    );
   const combined =
     cache === undefined
       ? readCache(combine)
@@ -207,15 +222,13 @@ export async function jiraProbeScopes(
 
 function combineScopes(
   machine: MachineConfig,
-  repos: {
-    path: string;
-    stages: MachineConfig["repositories"][number]["stages"];
-    scope: RepositoryScope;
-  }[],
+  repos: SavedRepository[],
+  dropped: string[],
   header: string,
+  appIdentity: string | null,
   connect: (base: string) => JiraTransport,
   cache: ScopeCache,
-): Outcome<JiraProbeScope[], "unreadable"> {
+): Outcome<JiraProbeScopesResult, "unreadable"> {
   const credential = credentialKey("jira", header);
   const people = (machine.serve ?? []).flatMap(({ tracker }) =>
     tracker.jira === undefined ? [] : [tracker.jira],
@@ -235,7 +248,7 @@ function combineScopes(
       id,
       project,
       get owner() {
-        return jiraQuotaOwner(base, header);
+        return jiraQuotaOwner(base, header, appIdentity);
       },
       paths: [],
       identities: [],
@@ -268,9 +281,10 @@ function combineScopes(
     ];
     scopes.set(id, combined);
   }
-  return ok(
-    [...scopes.values()].filter(
+  return ok({
+    scopes: [...scopes.values()].filter(
       ({ identities, keys }) => identities.length > 0 || keys.length > 0,
     ),
-  );
+    dropped,
+  });
 }

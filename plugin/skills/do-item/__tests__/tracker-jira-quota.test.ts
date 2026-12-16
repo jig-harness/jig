@@ -101,6 +101,71 @@ describe("the Jira transport's budget record", () => {
     expect((second as TrackerRateLimited).resetAt).toBe(heldUntil);
     expect(calls).toBe(1);
   });
+
+  it("separates independent Jira credentials in the global app pool", async () => {
+    const base = "https://example.atlassian.net";
+    const store = memoryBudgetStore();
+    const governor = budgetGovernor(store);
+    const calls: string[] = [];
+    const fetchImpl = Object.assign(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        const header = new Headers(init?.headers).get("Authorization") ?? "";
+        calls.push(header);
+        if (header === "Bearer first-token")
+          return new Response("{}", {
+            status: 429,
+            headers: {
+              "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+              RateLimit: '"global-app-quota";r=0;t=120',
+              "Retry-After": "120",
+              "RateLimit-Reason": "jira-quota-global-based",
+            },
+          });
+        return Response.json(
+          { issues: [] },
+          {
+            headers: {
+              "RateLimit-Policy": '"global-app-quota";q=65000;w=3600',
+              RateLimit: '"global-app-quota";r=65000;t=3500',
+            },
+          },
+        );
+      },
+      { preconnect: () => undefined },
+    );
+    const search = {
+      method: "POST",
+      path: "search/jql",
+      probe: true,
+    } as const;
+    const first = httpTransport(
+      base,
+      jiraAuthorization({ kind: "bearer", token: "first-token" }),
+      fetchImpl,
+      governor,
+    );
+    const refused = await first(search).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(TrackerRateLimited);
+    const second = httpTransport(
+      base,
+      jiraAuthorization({ kind: "bearer", token: "second-token" }),
+      fetchImpl,
+      governor,
+    );
+    expect(await second(search)).toEqual({ issues: [] });
+    expect(calls).toEqual(["Bearer first-token", "Bearer second-token"]);
+  });
+
+  it("shares the global app pool across sites for one Basic account across token rotations", () => {
+    const first = `Basic ${Buffer.from("operator@example.com:first-token").toString("base64")}`;
+    const rotated = `Basic ${Buffer.from("operator@example.com:second-token").toString("base64")}`;
+    const other = `Basic ${Buffer.from("other@example.com:third-token").toString("base64")}`;
+    const app = jiraBudgetKeys("https://one.atlassian.net", first).app;
+    expect(jiraBudgetKeys("https://two.atlassian.net", rotated).app).toBe(app);
+    expect(jiraBudgetKeys("https://two.atlassian.net", other).app).not.toBe(
+      app,
+    );
+  });
 });
 
 function runPool(policy: "global" | "tenant"): {

@@ -42,6 +42,23 @@ export type JiraCredential =
   | { kind: "bearer"; token: string }
   | { kind: "command"; argv: string[] };
 
+/**
+ * The identity Jira's global app-quota pool is shared by across sites: a
+ * Basic account's email (stable across token rotations), a token command's
+ * words (stable across the tokens it prints), or a Bearer token. `null`
+ * when the credential offers no identity.
+ */
+export function jiraAppIdentity(credential: JiraCredential): string | null {
+  switch (credential.kind) {
+    case "basic":
+      return `basic:${credential.email.toLowerCase()}`;
+    case "bearer":
+      return `bearer:${credential.token}`;
+    case "command":
+      return `command:${JSON.stringify(credential.argv)}`;
+  }
+}
+
 export type CredentialCode =
   | "no-credential"
   | "bearer-token"
@@ -103,6 +120,8 @@ export interface JiraLease {
 export interface JiraAuthorization {
   lease: (signal?: AbortSignal) => Promise<JiraLease>;
   header: (signal?: AbortSignal) => Promise<Outcome<string, CredentialCode>>;
+  /** The app-pool identity of the credential across sites, or `null` when it offers none. */
+  readonly appIdentity?: string | null;
 }
 
 /** What a run of the token command left: its exit, output and deadline. */
@@ -157,8 +176,10 @@ export function jiraAuthorization(
     // once for the process, not once for each tracker.
     const key = JSON.stringify(credential.argv);
     const known = SHARED.get(key);
-    const shared =
-      known ?? commandAuthorization(credential.argv, runToken, timeoutMs);
+    const shared = known ?? {
+      ...commandAuthorization(credential.argv, runToken, timeoutMs),
+      appIdentity: jiraAppIdentity(credential),
+    };
     // Re-inserting keeps the map in order of use.
     SHARED.delete(key);
     SHARED.set(key, shared);
@@ -182,7 +203,11 @@ export function jiraAuthorization(
       // A fixed credential has no renewal to settle.
     },
   };
-  return { lease: async () => lease, header: async () => lease.header };
+  return {
+    lease: async () => lease,
+    header: async () => lease.header,
+    appIdentity: jiraAppIdentity(credential),
+  };
 }
 
 /** The last line of the command's error output, bounded, for its failure. */
