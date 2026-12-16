@@ -159,7 +159,7 @@ async function expectFrame(
         .backgroundColor,
   );
   expect(background).toBe(
-    theme === "dark" ? "rgb(26, 23, 19)" : "rgb(249, 246, 241)",
+    theme === "dark" ? "rgb(8, 17, 28)" : "rgb(244, 248, 250)",
   );
   expect(await page.locator(".tick").isVisible()).toBe(true);
   expect(await bottomOf(page, ".tick")).toBeLessThan(viewport.height);
@@ -258,8 +258,12 @@ describe("every scenario, at each width and in each theme", () => {
 
 /** The label of the tab the page is on, without its count. */
 async function currentTab(page: Page): Promise<string> {
-  const tab = page.locator('.viewTab[aria-current="page"]');
-  return (await tab.evaluate((a) => a.firstChild?.textContent ?? "")).trim();
+  const sub = page.locator('.relaySubTab[aria-current="page"]');
+  const tab =
+    (await sub.count()) > 0
+      ? sub.first()
+      : page.locator('.viewTab[aria-current="page"]').first();
+  return ((await tab.locator(".viewTabLabel").textContent()) ?? "").trim();
 }
 
 describe("the view a page opens on", () => {
@@ -276,7 +280,7 @@ describe("the view a page opens on", () => {
       try {
         await shows(page, ".pNeeds");
         await settled(page);
-        expect(await currentTab(page)).toBe("Needs you");
+        expect(await currentTab(page)).toBe("Inbox");
         // What needs you runs past the fold by design: its heading and first rows must stand above it.
         expect(await bottomOf(page, ".pNeeds .need")).toBeLessThanOrEqual(900);
         expect(await page.locator(".pNeeds .need").count()).toBeGreaterThan(5);
@@ -302,7 +306,7 @@ describe("the view a page opens on", () => {
       );
       try {
         await shows(page, ".answer");
-        expect(await currentTab(page)).toBe("Needs you");
+        expect(await currentTab(page)).toBe("Inbox");
         expect(await page.locator(".answer .facetOldest").count()).toBe(0);
         expect(await page.locator(".pNeeds").count()).toBe(0);
       } finally {
@@ -357,7 +361,7 @@ describe("the view a page opens on", () => {
         expect(await currentTab(page)).toBe("Queue");
         await page.goto(`${server.url}&view=now`);
         await shows(page, ".pNeeds");
-        expect(await currentTab(page)).toBe("Needs you");
+        expect(await currentTab(page)).toBe("Inbox");
       } finally {
         await context.close();
       }
@@ -385,16 +389,15 @@ describe("the tabs' counts", () => {
           ),
         );
         const tabs = await page
-          .locator(".viewTab")
+          .locator(".relayBar .viewTab")
           .evaluateAll((all) =>
             all.map((a) => a.textContent?.replace(/\s+/g, " ").trim()),
           );
         expect(tabs).toEqual([
+          "Work",
           "Merge4, 4 ready to merge",
-          "Needs you8, 8 need you",
-          "Running4, 4 sessions",
-          "Capacity",
-          "Queue4, 4 coming",
+          "Inbox8, 8 need you",
+          "Health",
           "History8, 8 rows in the window",
           "Help",
         ]);

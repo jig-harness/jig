@@ -1,15 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import {
   applyPatch,
+  hashRouteOf,
   type LogFilter,
+  openingView,
   pageQuery,
   queueGroupingOf,
   readFilter,
+  relayTabOf,
   rowsQuery,
   tokenOf,
-  viewOf,
-  openingView,
   VIEWS,
+  viewOf,
   viewQuery,
   withParam,
 } from "./search.ts";
@@ -143,18 +145,41 @@ describe("what the page was opened with", () => {
     expect(viewOf("")).toBeNull();
   });
 
-  it("reads the old Now as Needs you", () => {
+  it("reads the old Now and Relay aliases as their canonical views", () => {
     expect(viewOf("?view=now")).toBe("needs");
+    expect(viewOf("?view=inbox")).toBe("needs");
+    expect(viewOf("?view=health")).toBe("capacity");
+    expect(viewOf("?view=work")).toBe("work");
   });
 
-  it("opens on Merge while merge now holds anything, else on Needs you", () => {
+  it("reads Relay hash routes without breaking query views", () => {
+    expect(hashRouteOf("#work/79")).toEqual({ view: "work", selected: "79" });
+    expect(hashRouteOf("#merge/88")).toEqual({ view: "merge", selected: "88" });
+    expect(hashRouteOf("#inbox/46")).toEqual({ view: "needs", selected: "46" });
+    expect(hashRouteOf("#health")).toEqual({
+      view: "capacity",
+      selected: null,
+    });
+    expect(hashRouteOf("#h-keys")).toEqual({ view: null, selected: null });
+    expect(viewOf("", "#inbox/46")).toBe("needs");
+    expect(viewOf("?view=history", "#work")).toBe("history");
+    expect(relayTabOf("work")).toBe("work");
+    expect(relayTabOf("running")).toBe("work");
+    expect(relayTabOf("queue")).toBe("work");
+    expect(relayTabOf("merge")).toBe("merge");
+    expect(relayTabOf("needs")).toBe("inbox");
+    expect(relayTabOf("capacity")).toBe("health");
+    expect(relayTabOf("history")).toBeNull();
+  });
+
+  it("opens on Merge while merge now holds anything, else on Inbox", () => {
     expect(openingView(2)).toBe("merge");
     expect(openingView(0)).toBe("needs");
   });
 
   it("gives every view but Help a key after g, each its own", () => {
     const keys = VIEWS.flatMap((v) => (v.key === null ? [] : [v.key]));
-    expect(keys).toEqual(["m", "n", "r", "c", "q", "h"]);
+    expect(keys).toEqual(["w", "m", "n", "r", "c", "q", "h"]);
     expect(new Set(keys).size).toBe(keys.length);
   });
 });

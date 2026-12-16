@@ -47,8 +47,8 @@ export const KEYS: ReadonlyArray<{ keys: string[]; does: string }> = [
     does: "copy the card's command: the pinned merge command, the need's answers as one comment, or its jig ask line; a pick that asks for authorization or cannot be undone copies on the second c",
   },
   {
-    keys: ["g m", "g n", "g r", "g c", "g q", "g h"],
-    does: "go to Merge, Needs you, Running, Capacity, Queue or History",
+    keys: ["g w", "g m", "g n", "g r", "g c", "g q", "g h"],
+    does: "go to Work, Merge, Inbox, Running, Health, Queue or History",
   },
   { keys: ["/"], does: "filter the view" },
   { keys: ["?"], does: "list the keys" },
@@ -95,6 +95,7 @@ interface KeyPress {
 
 /** The view `g` and then `key` goes to; `null` for a key no view takes. */
 function viewAfterG(key: string): ViewId | null {
+  if (key === "i") return "needs";
   return VIEWS.find((v) => v.key === key)?.id ?? null;
 }
 

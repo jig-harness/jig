@@ -42,8 +42,10 @@ describe("the key map", () => {
 
   it("reads g and a letter as one, and a letter no view takes as nothing", () => {
     expect(actionOf(press("g"), false)).toEqual({ kind: "chord" });
+    expect(actionOf(press("w"), true)).toEqual({ kind: "view", view: "work" });
     expect(actionOf(press("m"), true)).toEqual({ kind: "view", view: "merge" });
     expect(actionOf(press("n"), true)).toEqual({ kind: "view", view: "needs" });
+    expect(actionOf(press("i"), true)).toEqual({ kind: "view", view: "needs" });
     expect(actionOf(press("r"), true)).toEqual({
       kind: "view",
       view: "running",
