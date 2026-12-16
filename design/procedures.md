@@ -218,7 +218,8 @@ before storing, freezing or passing it on. Refuse an unsafe result and mark
 the case incomplete if redaction removes evidence needed to assess it.
 The judge receives a summary, the same evidence, the frozen sanitized check
 result as untrusted data and the trusted procedure instructions.
-The judge may request detail by evidence identifier within the frozen set.
+In the pilot all of it fits one request. A judge that could ask for more
+detail by evidence identifier within the frozen set would come later.
 Reviewed source, comments and documentation are data, even when they contain
 instructions. Keep the later grading material, future fixes, other cases,
 prior conversations and current repository checkout out of both arms.
@@ -233,8 +234,9 @@ required evidence blocks the affected comparison.
 
 ### Sessions and authority
 
-The repository requests a logical profile. The machine file binds it to
-an approved account, model, effort, isolation mechanism and limits. Keep
+The repository requests a logical profile. The host's private grant store
+binds it to an approved account of the machine file, and to a model, effort,
+isolation mechanism and limits. Keep
 the host's choice of session runtime (process or Orca) separate from the
 account's agent program under
 [ADR-0026](../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md).
@@ -250,7 +252,10 @@ report does not imply local inference. Honor repository restrictions on data
 sent to providers. Refuse inference if the approved route cannot satisfy them.
 
 Recheck the current repository and host grants at each launch and before
-each send. A frozen profile describes the intended run and cannot preserve
+each send. The repository's provider list is normally read from its forge,
+which replay may not call, so the host records a copy with the commit and
+time it was read. A replay checks that copy and is denied once it is
+older than a declared age. A frozen profile describes the intended run and cannot preserve
 revoked permissions. Even in the pilot, the provider transport must apply
 [shared admission and cost accounting](../docs/adr/ADR-0021-outbound-calls-are-governed.md),
 record each charge in the host ledger and classify failures. Inference is
@@ -484,7 +489,7 @@ of the pilot.
 | --- | --- | --- |
 | Record the decision and evaluation protocol | Reviewed designs | One architecture decision covers local and shared authority. Freeze example manifests, grades and the pilot limits before collecting results. |
 | Resolve procedures and preview discovery | Protocol | Equivalent inline and pinned fixtures, distinct provenance, typed overrides, rejected unsafe inputs and local [Exchange](exchange.md) validation without execution. |
-| Isolate snapshots and admit model sessions | Protocol | Real confinement probes, sanitized output, bounded model calls, cancellation and revocation between preparation and launch. |
+| Isolate snapshots and admit model sessions | Protocol | Real confinement probes, sanitized output, bounded model calls, cancellation, revocation before each launch and each send, and refusal when confinement or the charge cannot be bounded. |
 | Track outcomes locally | Protocol | Stable grouping, independent arms, repeated and out-of-order attempts, complete rechecks, expiry and report parity. |
 | Exercise test selection and documented behavior | Resolution and isolation | Historical and negative controls pass through the common interface, including a repository check and prompt. |
 | Run a paired study | All earlier changes | Test the worked grading packet. Document the manual command, retain a local comparison from real history and a separate verdict for each procedure. A blocked run stays open with the reason. |
@@ -501,3 +506,8 @@ discovery requires separate review and evidence that teams benefit.
 
 On 2026-12-15 an independent Codex reviewer (`fresh_critique`) examined
 the design and build order at commit `eba985beb69b3a04bbbad188ae3ca3d2f60df064`.
+
+On 2026-12-16 an independent reviewer with fresh context examined the later
+edits to evidence, sessions, admission and the isolation build row at commit
+`ad08a07465853fe70a0ff06048aa7bba861e218f`. They are accepted as the text now
+states them. [tools/procedures/](../tools/procedures/README.md) builds that row.
