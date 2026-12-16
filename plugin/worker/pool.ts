@@ -346,12 +346,19 @@ export async function runBriefPool(params: {
         ? { ok: false, reason: attempt.reason }
         : "retry";
     }
-    const verified = await verifyLeaseAgainstDispatch(attempt.lease);
-    if (verified.kind === "stop") return { ok: false, reason: verified.reason };
-    if (verified.kind === "retry") return "retry";
-    // Increment inFlight and track lease synchronously before yielding so
-    // sibling slot loops see an in-flight worker instead of racing to refuse.
+    // Cleanup owns the lease before the verify yields, so an interrupt releases it.
     activeLeases.add(attempt.lease);
+    const verified = await verifyLeaseAgainstDispatch(attempt.lease);
+    if (verified.kind !== "ok" || abortController.signal.aborted) {
+      activeLeases.delete(attempt.lease);
+      attempt.lease.release();
+      if (verified.kind === "stop")
+        return { ok: false, reason: verified.reason };
+      // An interrupted run leaves the retry to `acquireSlot`, which refuses it.
+      return "retry";
+    }
+    // Increment inFlight synchronously after the verify so sibling slot loops
+    // see an in-flight worker instead of racing to refuse.
     inFlight++;
     return { ok: true, lease: attempt.lease };
   };
