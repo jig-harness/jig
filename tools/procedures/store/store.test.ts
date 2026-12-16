@@ -5,9 +5,16 @@
  */
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
 import { findingId } from "./identity.ts";
@@ -53,7 +60,7 @@ async function run(
   home: string,
   extra: Record<string, string> = {},
 ) {
-  const proc = Bun.spawn(["bun", CLI, ...args], {
+  const proc = Bun.spawn([process.execPath, CLI, ...args], {
     env: { ...process.env, JIG_HOME: home, ...extra },
     stdout: "pipe",
     stderr: "pipe",
@@ -102,11 +109,12 @@ describe("report files", () => {
     expect(markdown).toContain("Pipes \\| and \\*stars\\*");
     for (const row of json.findings)
       expect(markdown).toContain(row.id.slice(0, 11));
-    expect(statSync(files.value.paths.json).mode & 0o777).toBe(0o600);
-    expect(statSync(store.directory).mode & 0o777).toBe(0o700);
-    expect(statSync(join(store.directory, "state.sqlite")).mode & 0o777).toBe(
-      0o600,
-    );
+    exceptOnWindows("Windows keeps access in lists, not in the mode", () => {
+      const mode = (path: string) => statSync(path).mode & 0o777;
+      expect(mode(files.value.paths.json)).toBe(0o600);
+      expect(mode(store.directory)).toBe(0o700);
+      expect(mode(join(store.directory, "state.sqlite"))).toBe(0o600);
+    });
     store.close();
   });
 });
@@ -280,7 +288,7 @@ describe("interruption", () => {
       console.log("ready");
       await new Promise(() => {});
     `;
-    const child = Bun.spawn(["bun", "-e", script], {
+    const child = Bun.spawn([process.execPath, "-e", script], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -309,7 +317,7 @@ describe("interruption", () => {
       console.log(JSON.stringify(made));
       await new Promise(() => {});
     `;
-    const child = Bun.spawn(["bun", "-e", script], {
+    const child = Bun.spawn([process.execPath, "-e", script], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -429,7 +437,7 @@ describe("command", () => {
 
   it("refuses a home inside a working tree with its code", async () => {
     const tree = scratch();
-    Bun.spawnSync(["mkdir", join(tree, ".git")]);
+    mkdirSync(join(tree, ".git"));
     const result = await run(
       ["report", "--repository", REPOSITORY],
       join(tree, "home"),

@@ -68,7 +68,7 @@ stored as UTC milliseconds.
 | --- | --- |
 | `study` | Protocol reference and digest, source revisions, per-instance definition, asset, settings, input and profile digests, the ordered cases (instance, case, cohort, basis, base, head, head commit time, snapshot digest, manifest inputs with coverage and gap) and exclusions with reasons. The id is the digest of the content without `sealedAt`; the first seal time stands. |
 | `bundle` | Sanitized snapshot or excerpt text, keyed by study and digest. The digest is verified on write and on read. |
-| `reservation` | Written before anything is sent. Study, instance, case, arm (`check` or `judge`), attempt number, start time and the reserved charge in whole micro-USD. Number 1 is the first scheduled attempt whatever the arrival order. |
+| `reservation` | Written before anything is sent. Study, instance, case, arm (`check` or `judge`), attempt number, start time and the reserved charge in whole millionths of a US dollar (`reservedMicroUsd`). Number 1 is the first scheduled attempt whatever the arrival order. |
 | `settlement` | Once per reserved attempt: `complete` or `incomplete` with a reason, finish time, elapsed milliseconds, charge (null while unresolved) and the arm's report in the protocol's shape. A judge also carries the digest of the check report it was given. |
 | `reconciliation` | The provider's usage for a reserved attempt, once. It stands over the settlement's own charge, whichever arrived first. |
 | `disposition` | A finding, the observation it is about, `accepted`, `rejected` or `deferred`, the reason, the date and the condition for revisiting. |
