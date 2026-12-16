@@ -8,7 +8,13 @@
     "activeIncarnation": "inc-20261216-02",
     "serverTimeMs": 1765900140000,
     "complete": true,
-    "nextPageToken": null,
+    "page": {
+      "limit": 200,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 140,
+      "totalEstimate": 1
+    },
     "activeLeases": [],
     "ownerLeases": [],
     "pendingReservations": [],

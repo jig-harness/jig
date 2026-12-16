@@ -291,12 +291,12 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher ↔ Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · host's full authorized scope snapshot (used on cold start, `410 cursor-expired` or `host.batch` `reset: true`)
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch` + current `grantRevision`
-- **Preconditions:** Optional `pageToken` and bounded `limit` (`1..200`)
-- **State transition / Durable decision point:** Paged consistent read of active offers, stopped targets and grant metadata across the host's authorized scope, returning `host.resync` with `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, `complete` (`boolean`), `nextPageToken` (nullable), `completionCursor` (non-null only when `complete === true`, pinned to the snapshot's starting `streamSeq` so no event emitted during paging is missed), `activeOffers[]` and `stoppedTargets[]`
+- **Preconditions:** Optional HMAC-bound `pageCursor` (keyset paging only; `offset` forbidden) and bounded `limit` (`1..200`)
+- **State transition / Durable decision point:** Paged consistent read of active offers, stopped targets and grant metadata across the host's authorized scope, returning `host.resync` (with optional Layer 2 `meta`) carrying `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, `complete` (`boolean`), `page` (`pageInfo: { limit, nextCursor, hasMore, watermarkRevision, totalEstimate }`), `completionCursor` (non-null only when `complete === true`, pinned to the snapshot's starting `streamSeq` so no event emitted during paging is missed), `activeOffers[]` and `stoppedTargets[]`
 - **Allowed effects:** Rebuilds dispatcher's local pending state cleanly and establishes a valid `cursor` for `OP-HOST-01` (`host.feed`)
 - **Transport / Route & Proof:** `POST /v1/resync` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`host.resync`)
-- **Limits, Timeouts & Retries:** Max 200 items/page, 1 MiB response; 5s deadline; safe idempotent retry; if `grantRevision` changes mid-resync, fails with `403 grant-stale` so host restarts from page 1
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `grant-stale`, `stale-recovery-epoch`, `incarnation-fenced`, `quarantine-active`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Limits, Timeouts & Retries:** Max 200 items/page, 1 MiB response; 5s deadline; safe idempotent retry; if `grantRevision` changes mid-resync, fails with `403 grant-changed` / `403 grant-stale` so host restarts from page 1
+- **Coded failure modes:** `invalid-request`, `cursor-invalid`, `signature-invalid`, `credential-revoked`, `grant-stale`, `grant-changed`, `stale-recovery-epoch`, `incarnation-fenced`, `quarantine-active`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 ### `OP-HOST-20` — `host.held-state` (`v: 1`)
 
@@ -305,12 +305,12 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · all leases, unconsumed reservations and unresolved effects (`possibly-started`, `running`, `possibly-sent`, `escalated`) held by this `hostId` (including fenced prior incarnations)
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
-- **Preconditions:** Called on startup / crash recovery (allowed during `quarantine-active`) and whenever the local admission journal detects uncertain state; optional `includePriorIncarnations`, `pageToken`, and `limit` (`1..200`)
-- **State transition / Durable decision point:** Paged read-only lookup across work partition returning `host.held-state` with `hostId`, `activeIncarnation`, `serverTimeMs`, `complete`, `nextPageToken` (nullable), `activeLeases[]`, `ownerLeases[]`, `pendingReservations[]` (carrying typed `target`), and `uncertainEffects[]` (`reservationId`, `invocationId`, `workId`, `attempt`, `effectKind`, typed `target`, `incarnation`, `state`, `admittedAtMs`)
+- **Preconditions:** Called on startup / crash recovery (allowed during `quarantine-active`) and whenever the local admission journal detects uncertain state; optional `includePriorIncarnations`, `pageCursor`, and `limit` (`1..200`)
+- **State transition / Durable decision point:** Paged read-only lookup across work partition returning `host.held-state` (with optional Layer 2 `meta`) carrying `hostId`, `activeIncarnation`, `serverTimeMs`, `complete`, `page` (`pageInfo: { limit, nextCursor, hasMore, watermarkRevision, totalEstimate }`), `activeLeases[]`, `ownerLeases[]`, `pendingReservations[]` (carrying typed `target`), and `uncertainEffects[]` (`reservationId`, `invocationId`, `workId`, `attempt`, `effectKind`, typed `target`, `incarnation`, `state`, `admittedAtMs`)
 - **Allowed effects:** Enables a crashed/restarted host to discover and settle every held reservation (`OP-EFF-08`), launch/write effect (`OP-EFF-04`) or uncertain external write (`OP-EFF-09`) so no exclusivity lock is ever orphaned
 - **Transport / Route & Proof:** `POST /v1/held-state` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`host.held-state`)
-- **Limits, Timeouts & Retries:** Max 200 entries per collection per page (paginated via `pageToken`/`nextPageToken`), 1 MiB body; 5s deadline; safe idempotent retry; allowed during `quarantine-active`
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `stale-recovery-epoch`, `incarnation-fenced`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Limits, Timeouts & Retries:** Max 200 entries per collection per page (paginated via `pageCursor`/`page.nextCursor`), 1 MiB body; 5s deadline; safe idempotent retry; allowed during `quarantine-active`
+- **Coded failure modes:** `invalid-request`, `cursor-invalid`, `signature-invalid`, `credential-revoked`, `stale-recovery-epoch`, `incarnation-fenced`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 ### `OP-HOST-21` — `work.decline` (`v: 1`)
 

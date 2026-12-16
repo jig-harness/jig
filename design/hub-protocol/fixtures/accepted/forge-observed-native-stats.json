@@ -1,0 +1,37 @@
+{
+  "kind": "forge.observed",
+  "v": 1,
+  "id": "fo-stats-1",
+  "payload": {
+    "idempotencyKey": "frg:acme/app:7:85",
+    "observations": [
+      {
+        "sourceInstanceId": "github:acme",
+        "repo": "acme/app",
+        "prNumber": 7,
+        "sourceRevision": 85,
+        "observedAtMs": 1765900560000,
+        "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+        "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "mergeableState": "clean",
+        "unresolvedThreadCount": 1,
+        "title": "Fix rebase race in dispatch queue",
+        "url": "https://github.com/acme/app/pull/7",
+        "author": "alice",
+        "requestedReviewers": ["bob", "carol"],
+        "isDraft": false,
+        "commentCount": 5,
+        "additions": 142,
+        "deletions": 38,
+        "changedFiles": 6,
+        "pullLabels": ["jig:driving", "Area: Hub"],
+        "requiredChecksPassed": true,
+        "actorAttribution": {
+          "sourceSystem": "github",
+          "externalActorId": "gh-u-1",
+          "principalId": "usr-alice"
+        }
+      }
+    ]
+  }
+}

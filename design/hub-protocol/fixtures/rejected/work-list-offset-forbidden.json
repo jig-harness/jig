@@ -1,0 +1,9 @@
+{
+  "kind": "work.list",
+  "v": 1,
+  "id": "wl-bad-offset",
+  "payload": {
+    "limit": 50,
+    "offset": 20
+  }
+}

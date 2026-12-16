@@ -783,6 +783,86 @@
         "const"
       ],
       "expectedInstancePath": "/payload/confirmedDeletions/0/visibilityVerified"
+    },
+    {
+      "path": "accepted/error-with-tracing-meta.json",
+      "schemaRef": "common.schema.json#/$defs/errorEnvelope",
+      "expect": "accept",
+      "description": "Coded grant-changed error envelope carrying standardized tracing meta block"
+    },
+    {
+      "path": "accepted/work-list-request-filtered.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListRequest",
+      "expect": "accept",
+      "description": "work.list typed query with sort, epic, workflow/drive/blocker/readiness, assignee, label, titleContains and Cmd-K query filters"
+    },
+    {
+      "path": "accepted/work-list-reply-paged-m2m.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListReply",
+      "expect": "accept",
+      "description": "PagedCollection work.list reply with meta, pageInfo, many-to-many linkedIssues/linkedPulls, epic graph, native PR stats and first-class driveState"
+    },
+    {
+      "path": "accepted/tracker-observed-epic-graph.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "accept",
+      "description": "tracker.observed carrying epicId, parentIssueId, blockedBy dependencies, workflowState, closedAtMs and exact issueLabels"
+    },
+    {
+      "path": "accepted/forge-observed-native-stats.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "forge.observed carrying native PR stats (additions, deletions, changedFiles, commentCount, isDraft, requestedReviewers, pullLabels)"
+    },
+    {
+      "path": "rejected/work-list-offset-forbidden.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListRequest",
+      "expect": "reject",
+      "description": "Rejects forbidden offset pagination on work.list",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/work-list-title-contains-oversized.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListRequest",
+      "expect": "reject",
+      "description": "Rejects filter.titleContains exceeding 128-character bound",
+      "expectedKeywords": [
+        "maxLength"
+      ],
+      "expectedInstancePath": "/payload/filter/titleContains"
+    },
+    {
+      "path": "rejected/reply-meta-unknown-field.json",
+      "schemaRef": "common.schema.json#/$defs/errorEnvelope",
+      "expect": "reject",
+      "description": "Rejects unknown property inside closed reply meta object",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/meta"
+    },
+    {
+      "path": "rejected/work-list-invalid-drive-state.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListRequest",
+      "expect": "reject",
+      "description": "Rejects invalid driveStates enum value on work.list filter",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/payload/filter/driveStates/0"
+    },
+    {
+      "path": "rejected/work-list-label-filter-exceeds-20.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListRequest",
+      "expect": "reject",
+      "description": "Rejects issueLabels.any exceeding 20-item bound",
+      "expectedKeywords": [
+        "maxItems"
+      ],
+      "expectedInstancePath": "/payload/filter/issueLabels/any"
     }
   ]
 }

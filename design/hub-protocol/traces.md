@@ -692,7 +692,13 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
     "activeIncarnation": "inc-20261216-02",
     "serverTimeMs": 1765900140000,
     "complete": true,
-    "nextPageToken": null,
+    "page": {
+      "limit": 200,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 140,
+      "totalEstimate": 1
+    },
     "activeLeases": [],
     "ownerLeases": [],
     "pendingReservations": [],
@@ -850,6 +856,13 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
   "v": 1,
   "id": "vh-rep-01",
   "replyTo": "vh-req-01",
+  "meta": {
+    "serverTimeMs": 1765900500000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "00f067aa0ba902b7",
+    "requestId": "vh-req-01",
+    "retryMs": null
+  },
   "payload": {
     "instanceId": "hub-prod-eu1",
     "principalId": "usr-bob",

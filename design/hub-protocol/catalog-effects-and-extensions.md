@@ -372,7 +372,7 @@ are explicitly deferred past cutover.
 - **Hub instance / Subject:** Authorized analytics comparison window or paged JSON Lines export
 - **Permission:** Active viewer grant applied **before** joins, totals, filter choices, charts and export; excludes credentials, local paths, prompts, diffs and comment bodies
 - **Preconditions:** Export pins an immutable `revisionSetId`, fixed `observationCutoffAtMs` and `grantRevision`
-- **State transition / Durable decision point:** Serves pages against the pinned revision set and rechecks `grantRevision` on every page; cancels immediately (`403 grant-stale` or `409 stale-revision`) if the grant narrows/revokes or any contributing row is pruned/corrected mid-export
+- **State transition / Durable decision point:** Serves `PagedCollection<T>` pages (`items[]` + `page: { limit, nextCursor, hasMore, watermarkRevision, totalEstimate }`; no `offset`) against the pinned revision set and rechecks `(grantRevision, scopeDigest)` on every page; cancels immediately (`403 grant-changed` / `403 grant-stale` or `409 stale-revision`) if the grant narrows/revokes or any contributing row is pruned/corrected mid-export
 - **Allowed effects:** Returns versioned comparison tables or paged JSON Lines download with definitions, units, window, coverage and source revisions
 - **Transport / Route & Proof:** `POST /feed/analytics/query` and `POST /feed/analytics/export` on `feed`/`auth`
 - **Limits, Timeouts & Retries:** Bounded page size (max 1000 rows/page, 2 MiB); 10s deadline; dedicated non-critical lane behind live renewals and webhooks
@@ -396,8 +396,9 @@ are explicitly deferred past cutover.
     effective `"scoped"` view is strictly `teamSubtree(viewer) ∩ readRepositories(viewer)`—
     exposing team member work statuses, activity timelines and aggregated
     metrics without exposing raw personal workstation `machine` paths, local
-    handles, or execution/takeover rights (preserving `ADR-0028` and the
-    `work.read` vs `work.operate` capability split).
+    handles, or execution/takeover/dispatch rights (preserving `ADR-0028` and
+    the `work.read` vs `work.operate` capability split; read-only managers never
+    receive `work.operate` or any future hub-mediated `work.dispatch` right).
   - **Live membership vs point-in-time historical attribution:** Live dashboards
     filter by current team subtree membership and trigger coarse `reset: true`
     via `scopeDigest` + opaque monotonic `grantRevision` when membership or

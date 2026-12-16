@@ -28,8 +28,14 @@
             "owner.duty"
           ]
         },
-        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "workspaceDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "workspaceDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
         }
@@ -47,11 +53,21 @@
         "bindingAuthorityGeneration"
       ],
       "properties": {
-        "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
-        "branch": { "$ref": "common.schema.json#/$defs/branchName" },
-        "expectedHeadSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
-        "expectedNewHeadSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
-        "patchDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "branch": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "expectedHeadSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "expectedNewHeadSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "patchDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
         }
@@ -70,12 +86,24 @@
         "bindingAuthorityGeneration"
       ],
       "properties": {
-        "action": { "const": "pr-open" },
-        "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
-        "baseBranch": { "$ref": "common.schema.json#/$defs/branchName" },
-        "headBranch": { "$ref": "common.schema.json#/$defs/branchName" },
-        "titleDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
-        "bodyDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
+        "action": {
+          "const": "pr-open"
+        },
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "baseBranch": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "headBranch": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "titleDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "bodyDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
         }
@@ -103,20 +131,36 @@
             "rerun-checks"
           ]
         },
-        "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
-        "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 },
-        "bodyDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "prNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999999
+        },
+        "bodyDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
         },
-        "threadId": { "$ref": "common.schema.json#/$defs/subjectId" },
-        "threadRevision": { "$ref": "common.schema.json#/$defs/posSeq" }
+        "threadId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "threadRevision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        }
       }
     },
     "forgeWriteTarget": {
       "oneOf": [
-        { "$ref": "#/$defs/forgePrOpenTarget" },
-        { "$ref": "#/$defs/forgePrWriteTarget" }
+        {
+          "$ref": "#/$defs/forgePrOpenTarget"
+        },
+        {
+          "$ref": "#/$defs/forgePrWriteTarget"
+        }
       ]
     },
     "trackerWriteTarget": {
@@ -130,8 +174,12 @@
         "bindingAuthorityGeneration"
       ],
       "properties": {
-        "sourceInstanceId": { "$ref": "common.schema.json#/$defs/subjectId" },
-        "itemId": { "$ref": "common.schema.json#/$defs/subjectId" },
+        "sourceInstanceId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "itemId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
         "action": {
           "type": "string",
           "enum": [
@@ -141,7 +189,9 @@
             "create-followup"
           ]
         },
-        "bodyDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
+        "bodyDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
         }
@@ -159,10 +209,20 @@
         "bindingAuthorityGeneration"
       ],
       "properties": {
-        "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
-        "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 },
-        "expectedHeadSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
-        "baseSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "prNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999999
+        },
+        "expectedHeadSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
         "mergeMethod": {
           "type": "string",
           "enum": ["squash", "merge", "rebase"]
@@ -174,12 +234,24 @@
     },
     "effectTarget": {
       "oneOf": [
-        { "$ref": "#/$defs/launchTarget" },
-        { "$ref": "#/$defs/gitPushTarget" },
-        { "$ref": "#/$defs/forgePrOpenTarget" },
-        { "$ref": "#/$defs/forgePrWriteTarget" },
-        { "$ref": "#/$defs/trackerWriteTarget" },
-        { "$ref": "#/$defs/prMergeTarget" }
+        {
+          "$ref": "#/$defs/launchTarget"
+        },
+        {
+          "$ref": "#/$defs/gitPushTarget"
+        },
+        {
+          "$ref": "#/$defs/forgePrOpenTarget"
+        },
+        {
+          "$ref": "#/$defs/forgePrWriteTarget"
+        },
+        {
+          "$ref": "#/$defs/trackerWriteTarget"
+        },
+        {
+          "$ref": "#/$defs/prMergeTarget"
+        }
       ]
     },
     "effectReserveRequest": {
@@ -187,9 +259,15 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
-        "kind": { "const": "effect.reserve" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.reserve"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
         "payload": {
           "oneOf": [
             {
@@ -210,22 +288,36 @@
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
-                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-                "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-                "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
                 "expectedEvidenceRevision": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "effectKind": { "const": "launch" },
+                "effectKind": {
+                  "const": "launch"
+                },
                 "effectDigest": {
                   "$ref": "common.schema.json#/$defs/sha256Digest"
                 },
-                "ownerLeaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
                 "ownerGeneration": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "target": { "$ref": "#/$defs/launchTarget" }
+                "target": {
+                  "$ref": "#/$defs/launchTarget"
+                }
               }
             },
             {
@@ -246,22 +338,36 @@
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
-                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-                "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-                "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
                 "expectedEvidenceRevision": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "effectKind": { "const": "git.push" },
+                "effectKind": {
+                  "const": "git.push"
+                },
                 "effectDigest": {
                   "$ref": "common.schema.json#/$defs/sha256Digest"
                 },
-                "ownerLeaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
                 "ownerGeneration": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "target": { "$ref": "#/$defs/gitPushTarget" }
+                "target": {
+                  "$ref": "#/$defs/gitPushTarget"
+                }
               }
             },
             {
@@ -282,22 +388,36 @@
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
-                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-                "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-                "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
                 "expectedEvidenceRevision": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "effectKind": { "const": "forge.write" },
+                "effectKind": {
+                  "const": "forge.write"
+                },
                 "effectDigest": {
                   "$ref": "common.schema.json#/$defs/sha256Digest"
                 },
-                "ownerLeaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
                 "ownerGeneration": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "target": { "$ref": "#/$defs/forgeWriteTarget" }
+                "target": {
+                  "$ref": "#/$defs/forgeWriteTarget"
+                }
               }
             },
             {
@@ -318,22 +438,36 @@
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
-                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-                "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-                "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
                 "expectedEvidenceRevision": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "effectKind": { "const": "tracker.write" },
+                "effectKind": {
+                  "const": "tracker.write"
+                },
                 "effectDigest": {
                   "$ref": "common.schema.json#/$defs/sha256Digest"
                 },
-                "ownerLeaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
                 "ownerGeneration": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "target": { "$ref": "#/$defs/trackerWriteTarget" }
+                "target": {
+                  "$ref": "#/$defs/trackerWriteTarget"
+                }
               }
             },
             {
@@ -354,22 +488,36 @@
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
-                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-                "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-                "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
                 "expectedEvidenceRevision": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "effectKind": { "const": "pr.merge" },
+                "effectKind": {
+                  "const": "pr.merge"
+                },
                 "effectDigest": {
                   "$ref": "common.schema.json#/$defs/sha256Digest"
                 },
-                "ownerLeaseId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
                 "ownerGeneration": {
                   "$ref": "common.schema.json#/$defs/posSeq"
                 },
-                "target": { "$ref": "#/$defs/prMergeTarget" }
+                "target": {
+                  "$ref": "#/$defs/prMergeTarget"
+                }
               }
             }
           ]
@@ -381,10 +529,21 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
-        "kind": { "const": "effect.reserved" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
-        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.reserved"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -398,15 +557,27 @@
             "serverTimeMs"
           ],
           "properties": {
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "effectKind": { "$ref": "#/$defs/effectKind" },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "effectKind": {
+              "$ref": "#/$defs/effectKind"
+            },
             "effectDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
-            "expiresAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
-            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "expiresAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "serverTimeMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       }
@@ -416,9 +587,15 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
-        "kind": { "const": "effect.consume" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.consume"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -432,18 +609,36 @@
             "invocationId"
           ],
           "properties": {
-            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "leaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "leaseId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "grantRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
             "expectedEvidenceRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "patchDigest": { "$ref": "common.schema.json#/$defs/sha256Digest" },
-            "ownerLeaseId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "ownerGeneration": { "$ref": "common.schema.json#/$defs/posSeq" }
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "patchDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "ownerLeaseId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "ownerGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
           }
         }
       }
@@ -453,10 +648,21 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
-        "kind": { "const": "effect.admitted" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
-        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.admitted"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -475,20 +681,36 @@
             "evidenceDeadlineAtMs"
           ],
           "properties": {
-            "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "effectKind": { "$ref": "#/$defs/effectKind" },
+            "instanceId": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "effectKind": {
+              "$ref": "#/$defs/effectKind"
+            },
             "effectDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
-            "hostId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "incarnation": { "$ref": "common.schema.json#/$defs/idToken" },
+            "hostId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "incarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
             "authorityGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
-            "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "admittedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "grantRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "admittedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
             "receiptExpiresAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             },
@@ -504,10 +726,21 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
-        "kind": { "const": "effect.refused" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
-        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.refused"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -519,17 +752,27 @@
             "code"
           ],
           "properties": {
-            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
             "expectedEvidenceRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
             "currentEvidenceRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
-            "code": { "$ref": "common.schema.json#/$defs/errorCode" },
-            "currentHeadSha": { "$ref": "common.schema.json#/$defs/gitSha40" }
+            "code": {
+              "$ref": "common.schema.json#/$defs/errorCode"
+            },
+            "currentHeadSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            }
           }
         }
       }
@@ -539,9 +782,15 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
-        "kind": { "const": "effect.abandon" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.abandon"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -553,10 +802,18 @@
             "reason"
           ],
           "properties": {
-            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
             "reason": {
               "type": "string",
               "enum": [
@@ -575,17 +832,32 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
-        "kind": { "const": "effect.abandoned" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
-        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.abandoned"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
           "required": ["reservationId", "abandonedAtMs"],
           "properties": {
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "abandonedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "abandonedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       }
@@ -595,9 +867,15 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
-        "kind": { "const": "effect.status" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.status"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
         "payload": {
           "oneOf": [
             {
@@ -605,7 +883,9 @@
               "additionalProperties": false,
               "required": ["reservationId"],
               "properties": {
-                "reservationId": { "$ref": "common.schema.json#/$defs/hex128" }
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                }
               }
             },
             {
@@ -627,10 +907,21 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
-        "kind": { "const": "effect.status" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
-        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.status"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -644,11 +935,21 @@
             "serverTimeMs"
           ],
           "properties": {
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "attempt": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "effectKind": { "$ref": "#/$defs/effectKind" },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "effectKind": {
+              "$ref": "#/$defs/effectKind"
+            },
             "state": {
               "type": "string",
               "enum": [
@@ -665,12 +966,18 @@
                 "operator-resolved"
               ]
             },
-            "exclusivityHeld": { "type": "boolean" },
-            "admittedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+            "exclusivityHeld": {
+              "type": "boolean"
+            },
+            "admittedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
             "evidenceDeadlineAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             },
-            "serverTimeMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "serverTimeMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       }
@@ -682,11 +989,15 @@
           "additionalProperties": false,
           "required": ["kind", "observedCommitSha", "observedAtMs"],
           "properties": {
-            "kind": { "const": "git-push-applied" },
+            "kind": {
+              "const": "git-push-applied"
+            },
             "observedCommitSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
             },
-            "observedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "observedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         },
         {
@@ -694,9 +1005,15 @@
           "additionalProperties": false,
           "required": ["kind", "forgeRecordId", "observedAtMs"],
           "properties": {
-            "kind": { "const": "forge-write-applied" },
-            "forgeRecordId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "observedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "kind": {
+              "const": "forge-write-applied"
+            },
+            "forgeRecordId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "observedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         },
         {
@@ -704,9 +1021,15 @@
           "additionalProperties": false,
           "required": ["kind", "trackerRevision", "observedAtMs"],
           "properties": {
-            "kind": { "const": "tracker-write-applied" },
-            "trackerRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
-            "observedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "kind": {
+              "const": "tracker-write-applied"
+            },
+            "trackerRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "observedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         },
         {
@@ -719,10 +1042,18 @@
             "observedAtMs"
           ],
           "properties": {
-            "kind": { "const": "pr-merge-applied" },
-            "mergeCommitSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
-            "mergedHeadSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
-            "observedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "kind": {
+              "const": "pr-merge-applied"
+            },
+            "mergeCommitSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "mergedHeadSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "observedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         },
         {
@@ -730,9 +1061,15 @@
           "additionalProperties": false,
           "required": ["kind", "workerRunId", "startedAtMs"],
           "properties": {
-            "kind": { "const": "launch-started" },
-            "workerRunId": { "$ref": "common.schema.json#/$defs/idToken" },
-            "startedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "kind": {
+              "const": "launch-started"
+            },
+            "workerRunId": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "startedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         },
         {
@@ -746,11 +1083,23 @@
             "exitedAtMs"
           ],
           "properties": {
-            "kind": { "const": "launch-exited" },
-            "workerRunId": { "$ref": "common.schema.json#/$defs/idToken" },
-            "exitCode": { "type": "integer", "minimum": 0, "maximum": 255 },
-            "zeroLiveProcesses": { "const": true },
-            "exitedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "kind": {
+              "const": "launch-exited"
+            },
+            "workerRunId": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "exitCode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "zeroLiveProcesses": {
+              "const": true
+            },
+            "exitedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       ]
@@ -769,10 +1118,22 @@
             "launch-spawn-failed"
           ]
         },
-        "httpStatus": { "type": "integer", "minimum": 400, "maximum": 499 },
-        "observedHeadSha": { "$ref": "common.schema.json#/$defs/gitSha40" },
-        "refusedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
-        "reason": { "type": "string", "minLength": 1, "maxLength": 256 }
+        "httpStatus": {
+          "type": "integer",
+          "minimum": 400,
+          "maximum": 499
+        },
+        "observedHeadSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "refusedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
       }
     },
     "localBurnAttestation": {
@@ -791,18 +1152,36 @@
         "signature"
       ],
       "properties": {
-        "kind": { "const": "local-burn-attestation" },
-        "instanceId": { "$ref": "common.schema.json#/$defs/idToken" },
-        "hostId": { "$ref": "common.schema.json#/$defs/hex128" },
-        "incarnation": { "$ref": "common.schema.json#/$defs/idToken" },
-        "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-        "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-        "journalSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+        "kind": {
+          "const": "local-burn-attestation"
+        },
+        "instanceId": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "hostId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "incarnation": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "reservationId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "invocationId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "journalSeq": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
         "journalPrevDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
         },
-        "burnedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
-        "signature": { "$ref": "common.schema.json#/$defs/base64UrlToken" }
+        "burnedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "signature": {
+          "$ref": "common.schema.json#/$defs/base64UrlToken"
+        }
       }
     },
     "runtimeFenceProof": {
@@ -820,11 +1199,21 @@
         "checkedAtMs"
       ],
       "properties": {
-        "kind": { "const": "runtime-fence" },
-        "previousIncarnation": { "$ref": "common.schema.json#/$defs/idToken" },
-        "currentIncarnation": { "$ref": "common.schema.json#/$defs/idToken" },
-        "workerRunId": { "$ref": "common.schema.json#/$defs/idToken" },
-        "runtimeHandleId": { "$ref": "common.schema.json#/$defs/subjectId" },
+        "kind": {
+          "const": "runtime-fence"
+        },
+        "previousIncarnation": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "currentIncarnation": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "workerRunId": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "runtimeHandleId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
         "fenceKind": {
           "type": "string",
           "enum": [
@@ -833,11 +1222,17 @@
             "process-group-terminated"
           ]
         },
-        "observedProcesses": { "type": "integer", "minimum": 0, "maximum": 0 },
+        "observedProcesses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 0
+        },
         "terminalExitObservedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         },
-        "checkedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+        "checkedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        }
       }
     },
     "destinationFencedProof": {
@@ -850,7 +1245,9 @@
         "hubVerificationDigest"
       ],
       "properties": {
-        "kind": { "const": "destination-fenced-guarantee" },
+        "kind": {
+          "const": "destination-fenced-guarantee"
+        },
         "fenceKind": {
           "type": "string",
           "enum": [
@@ -859,7 +1256,9 @@
             "branch-deleted-and-protected"
           ]
         },
-        "hubVerifiedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" },
+        "hubVerifiedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
         "hubVerificationDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
         }
@@ -870,9 +1269,15 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
-        "kind": { "const": "effect.reconcile" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.reconcile"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
         "payload": {
           "oneOf": [
             {
@@ -889,10 +1294,18 @@
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
-                "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "resolution": { "const": "confirmed-applied" },
-                "appliedProof": { "$ref": "#/$defs/appliedProof" }
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "confirmed-applied"
+                },
+                "appliedProof": {
+                  "$ref": "#/$defs/appliedProof"
+                }
               }
             },
             {
@@ -909,10 +1322,18 @@
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
-                "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "resolution": { "const": "definite-refusal" },
-                "refusalProof": { "$ref": "#/$defs/refusalProof" }
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "definite-refusal"
+                },
+                "refusalProof": {
+                  "$ref": "#/$defs/refusalProof"
+                }
               }
             },
             {
@@ -929,14 +1350,26 @@
                 "idempotencyKey": {
                   "$ref": "common.schema.json#/$defs/subjectId"
                 },
-                "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-                "resolution": { "const": "confirmed-absent" },
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "confirmed-absent"
+                },
                 "absenceEvidence": {
                   "oneOf": [
-                    { "$ref": "#/$defs/localBurnAttestation" },
-                    { "$ref": "#/$defs/runtimeFenceProof" },
-                    { "$ref": "#/$defs/destinationFencedProof" }
+                    {
+                      "$ref": "#/$defs/localBurnAttestation"
+                    },
+                    {
+                      "$ref": "#/$defs/runtimeFenceProof"
+                    },
+                    {
+                      "$ref": "#/$defs/destinationFencedProof"
+                    }
                   ]
                 }
               }
@@ -950,10 +1383,21 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
-        "kind": { "const": "effect.reconciled" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
-        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.reconciled"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -965,8 +1409,12 @@
             "recordedAtMs"
           ],
           "properties": {
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
             "state": {
               "type": "string",
               "enum": [
@@ -977,8 +1425,12 @@
                 "confirmed-absent"
               ]
             },
-            "exclusivityReleased": { "type": "boolean" },
-            "recordedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "exclusivityReleased": {
+              "type": "boolean"
+            },
+            "recordedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       }
@@ -988,9 +1440,15 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
-        "kind": { "const": "effect.escalate" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.escalate"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -1003,9 +1461,15 @@
             "escalatedAtMs"
           ],
           "properties": {
-            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
             "reason": {
               "type": "string",
               "enum": [
@@ -1020,7 +1484,9 @@
               "minLength": 1,
               "maxLength": 512
             },
-            "escalatedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "escalatedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       }
@@ -1030,10 +1496,21 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "replyTo", "payload"],
       "properties": {
-        "kind": { "const": "effect.escalated" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
-        "replyTo": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "effect.escalated"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -1045,11 +1522,21 @@
             "recordedAtMs"
           ],
           "properties": {
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "inboxItemId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "exclusivityHeld": { "const": true },
-            "recordedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "inboxItemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "exclusivityHeld": {
+              "const": true
+            },
+            "recordedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       }
@@ -1059,9 +1546,15 @@
       "additionalProperties": false,
       "required": ["kind", "v", "id", "payload"],
       "properties": {
-        "kind": { "const": "admin.effect.resolve" },
-        "v": { "const": 1 },
-        "id": { "$ref": "common.schema.json#/$defs/idToken" },
+        "kind": {
+          "const": "admin.effect.resolve"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
         "payload": {
           "type": "object",
           "additionalProperties": false,
@@ -1079,12 +1572,25 @@
             "resolvedAtMs"
           ],
           "properties": {
-            "idempotencyKey": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "reservationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "invocationId": { "$ref": "common.schema.json#/$defs/hex128" },
-            "resolution": { "const": "operator-resolved" },
-            "operatorId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "decision": { "type": "string", "enum": ["applied", "absent"] },
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "resolution": {
+              "const": "operator-resolved"
+            },
+            "operatorId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "decision": {
+              "type": "string",
+              "enum": ["applied", "absent"]
+            },
             "senderExclusionProof": {
               "type": "string",
               "minLength": 1,
@@ -1100,8 +1606,14 @@
               "minLength": 1,
               "maxLength": 512
             },
-            "reason": { "type": "string", "minLength": 1, "maxLength": 512 },
-            "resolvedAtMs": { "$ref": "common.schema.json#/$defs/epochMs" }
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "resolvedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
           }
         }
       }

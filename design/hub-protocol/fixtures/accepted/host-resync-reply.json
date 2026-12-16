@@ -8,7 +8,13 @@
     "grantExpiresAtMs": 1765910000000,
     "serverTimeMs": 1765900005000,
     "complete": true,
-    "nextPageToken": null,
+    "page": {
+      "limit": 200,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 906,
+      "totalEstimate": 0
+    },
     "completionCursor": "cur_host_resync_done",
     "activeOffers": [],
     "stoppedTargets": [

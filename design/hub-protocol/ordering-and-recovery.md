@@ -482,6 +482,27 @@ flowchart TD
   directory first, then enable it in affected partitions. Reject out-of-order
   updates; incomplete changes stay closed and resume from durable progress.
 
+## Keyset paging watermarks and recent-done retention
+
+- **HMAC-bound keyset cursors (`PagedCollection<T>`):** Every paginated read
+  (`work.list`, paged `viewer.snapshot`, `host.resync`, `host.held-state`,
+  future `analytics.export`) pins a `watermarkRevision` in its `page` block and
+  binds `page.nextCursor` via HMAC over `(instanceId, audience, principal,
+  grantRevision, scopeDigest, queryDigest, watermarkRevision)`. Changing
+  `filter` or `sort` between pages fails closed with `400 cursor-invalid`;
+  changing the effective grant fails closed with `403 grant-changed` (or
+  `403 grant-stale`). `offset` pagination is never accepted. Every `sort` list
+  terminates in a deterministic tie-breaker on the stable entity identifier
+  (`workId` on `work.list`) so keyset pages never skip or duplicate rows.
+- **Recent-done retention window:** Completed and cancelled tracker items
+  (`workflowState` in `"done" | "cancelled"` with non-null `closedAtMs`) remain
+  retained in the hub's active queryable view for a bounded recent-done
+  retention window (default **14 days** from `closedAtMs`), allowing Epic
+  Progress (`filter.includeRecentlyDone: true` and `filter.closedAfterMs`) to
+  display full epic completion alongside in-progress and queued children while
+  keeping active query indexes bounded. Older closed items age out of the hot
+  work view while preserving raw historical analytics evidence.
+
 ## Pending-record cutover migration
 
 Cutover from the legacy plugin/dispatcher to the hosted hub is one coordinated

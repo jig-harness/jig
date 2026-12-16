@@ -34,6 +34,7 @@ definitions and verified accepted and rejected message fixtures. It refines
 | [ordering-and-recovery.md](ordering-and-recovery.md) | Identifier taxonomy, serialized write-ahead recovery log, canonical digests, attempt/effect state machines, incarnation restart, restore fence and per-store cutover migration |
 | [traces.md](traces.md) | Annotated, schema-verified end-to-end transition traces for conflict repair, lost launch/push admission replies, definite post-handoff refusal, viewer invalidation, hub restore and signed post-revocation leave |
 | [verification-matrix.md](verification-matrix.md) | Per-operation risk classification, design-time vs implementation-time obligations, cross-operation Quint/Lean obligations and unverified assumptions |
+| [dashboard-ux-inputs.md](dashboard-ux-inputs.md) | Stage 3b handoff document mapping Relay dashboard screens, `Cmd-K` lookup, Epic Progress, faceting, native pull request indicators and cutover parity gaps to the Stage 2 protocol |
 | [typebox-blueprint.md](typebox-blueprint.md) | Complete portable TypeBox schema definitions ready for `packages/protocol` (design-only; adds no dependency) |
 | `schemas/*.schema.json` | Complete strict Draft 2020-12 JSON Schemas derived 1-to-1 from the blueprint |
 | `fixtures/accepted/` and `fixtures/rejected/` | Concrete valid and hostile message fixtures checked against `schemas/*.schema.json` and `traces.md` by [`tools/design/verify-hub-protocol.ts`](../../tools/design/verify-hub-protocol.ts) |
@@ -102,6 +103,7 @@ Required singleton request headers on enrolled `/v1/*` calls:
 | `Content-Digest` | `sha-256=:<base64>:` (`RFC 9530`) | Exact `SHA-256` digest of the raw request body bytes (before JSON parsing) |
 | `Signature-Input` | `RFC 9421` Structured Field Dictionary (`RFC 8941`, member `jig=(...)`) | Declares covered components, `created`, `expires`, `nonce`, `keyid` and `alg="ed25519"` |
 | `Signature` | `RFC 9421` Structured Field Dictionary (`RFC 8941`, member `jig=:<base64>:`) | Ed25519 signature over the `RFC 9421` signature base computed with the enrolled [host signing key](../../GLOSSARY.md#host-signing-key) |
+| `traceparent` | Optional `W3C` Trace Context (`00-<32-hex-traceId>-<16-hex-spanId>-<2-hex-flags>`) | Distributed trace correlation header carried on `host`, `feed` and `auth` HTTP requests and replies; pairs with Layer 2 `meta.traceId` and `meta.spanId` |
 
 Exact `RFC 9421` covered components required on every enrolled `/v1/*` request
 (10 covered components + 3 signed timing/replay parameters + `keyid`/`alg`):
@@ -230,7 +232,14 @@ work-order frame uses one closed top-level JSON envelope:
   "v": 1,
   "id": "msg-01J9Z4K7Q8M2N3P4R5S6T7U8V9",
   "replyTo": "optional-request-id-on-replies-only",
-  "payload": {}
+  "payload": {},
+  "meta": {
+    "serverTimeMs": 1765900002000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "00f067aa0ba902b7",
+    "requestId": "req-01J9Z4K7Q8",
+    "retryMs": null
+  }
 }
 ```
 
@@ -241,6 +250,7 @@ work-order frame uses one closed top-level JSON envelope:
 | `id` | String, `^[A-Za-z0-9._-]{1,128}$` | Stable logical message identifier chosen by the sender; reused unchanged across retries of the same logical message |
 | `replyTo` | Optional string, `^[A-Za-z0-9._-]{1,128}$` | Present on direct replies and coded error responses to correlate the answered request `id`; omitted on requests and unsolicited feed events; never `null` |
 | `payload` | Closed JSON object (`additionalProperties: false`) | Operation-specific fields for `(kind, v)`; contains no duplicated Layer 1 request headers |
+| `meta` | Optional closed JSON object (`additionalProperties: false`) on replies and errors only | Standardized tracing and clock envelope: `{ serverTimeMs, traceId, spanId?, requestId?, retryMs? }` where `traceId` is a 32-char lowercase hex `W3C` trace identifier, `spanId` is a 16-char lowercase hex span identifier, `requestId` is an optional correlation token, and `retryMs` is a non-negative integer duration or `null`. Pairs with Layer 1 `traceparent` across CLI `--json`, MCP, Dashboard, Hub, Dispatcher, Worker and Publisher logs. On `/v1/*` replies, `meta` sits inside the signed response body so `retryMs` and `serverTimeMs` are cryptographically covered by `X-Jig-Signature`. |
 
 Error responses use `kind: "error"`, `v: 1` (with `replyTo` set to the request
 `id` whenever the request envelope parsed far enough to provide one), and
@@ -468,6 +478,35 @@ scope:
    `idempotencyKey` with a different digest fails closed with `409 key-reused`.
    Revoking a caller's access blocks even replay and receipt lookup (`401` /
    `403`).
+6. **Standard `PagedCollection<T>` and typed collection queries.** Every
+   paginated collection response (`work.list`, paged `viewer.snapshot` views,
+   `host.resync`, `host.held-state`, future `analytics.export`) uses one closed
+   `pageInfo` object (`{ limit, nextCursor, hasMore, watermarkRevision,
+   totalEstimate }`, where `nextCursor` is a nullable HMAC-bound opaque keyset
+   cursor and `totalEstimate` is a nullable non-negative integer) paired with
+   its items array (`items[]` on pure collection replies such as `work.list`).
+   - **No `offset` pagination:** `offset` is strictly forbidden on every
+     collection request (`additionalProperties: false` rejects it with
+     `400 invalid-request`).
+   - **HMAC keyset cursor binding:** `nextCursor` is authenticated with an HMAC
+     covering `(instanceId, audience, principal, grantRevision, scopeDigest,
+     queryDigest, watermarkRevision)`. Changing `filter` or `sort` between
+     pages fails closed with `400 cursor-invalid`; narrowing or revoking the
+     caller's grant fails closed with `403 grant-changed` (or `403 grant-stale`).
+   - **Typed collection query inputs:** Requests accept optional `limit`
+     (`1..200`, operation-specific default such as `50`), optional `pageCursor`,
+     optional `sort` (array of 1–4 `{ field, direction: "asc" | "desc" }`
+     entries using a closed per-operation field enum with a documented
+     deterministic tie-breaker on the stable entity identifier so keyset paging
+     never skips or duplicates rows), and an optional closed per-operation
+     `filter` object (`additionalProperties: false`). Inside `filter`, plural
+     arrays express logical membership (`IN`) combined by logical conjunction
+     (`AND`) across distinct fields, range bounds use uniform suffixes
+     (`*AfterMs`, `*BeforeMs`, `*Min`, `*Max`), and arbitrary user query trees
+     or regular expressions are forbidden.
+   - **Scope-first evaluation:** Every filter, join, total estimate and sort
+     evaluates strictly inside the caller's `(grantRevision, scopeDigest)`
+     boundary before returning any row or count.
 6. **Cancellation and deadlines.** Every operation runs inside a bounded unit
    of work carrying one deadline and cancellation signal
    ([hub-reliability.md § Bound the whole operation](../hub-reliability.md#bound-the-whole-operation)).
@@ -507,6 +546,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `invalid-request` | `400` | No | No | Malformed JSON, duplicate security header, unknown field, `snake_case` field, nesting > 16, missing required field, invalid timestamp or bound violation (all boundaries) |
 | `digest-mismatch` | `400` | No | No | `Content-Digest` header does not match `SHA-256` of raw request bytes (`host`) |
 | `invalid-cursor` | `400` | No (reset snapshot) | No | Malformed, tampered or wrong-audience/wrong-instance feed cursor (`feed`, `auth`, `host`) |
+| `cursor-invalid` | `400` | Restart from page 1 | No | Keyset `pageCursor` failed HMAC verification or mismatched `queryDigest` (`filter`/`sort` changed between pages) (`feed`, `auth`, `host`) |
 | `unauthorized` | `401` | No | No | Missing, expired or invalid session cookie, scoped bearer token, front secret or source webhook signature (all listeners) |
 | `signature-invalid` | `401` | No | No | `RFC 9421` request signature, `JoinGrant` signature or burn-attestation signature failed verification (`host`) |
 | `signature-expired` | `401` | Re-sign once with fresh clock | No | `RFC 9421` `created`/`expires` window invalid or outside allowed ±30s clock skew (`host`) |
@@ -518,6 +558,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `instance-mismatch` | `403` | No | No | `X-Jig-Instance-Id`, cursor or receipt bound to a different hub instance (`host`, `feed`, `auth`) |
 | `outside-scope` | `403` | No | No | Requested repository, source instance, namespace, host or capability (`work.operate`, human-only `work.release`) is outside caller's active grant (all boundaries) |
 | `grant-stale` | `403` | Refresh grant / re-evaluate | No | Supplied `grantRevision` is older than or mismatched with the partition's enabled revision (`host`, `feed`, `auth`) |
+| `grant-changed` | `403` | Reload scope and restart from page 1 | No | Effective `(grantRevision, scopeDigest)` changed between paged keyset cursor requests (`feed`, `auth`, `host`) |
 | `owner-ineligible` | `403` | No | No | Host is not authorized (`ownerEligible: false`) to hold an owner lease or execute owner duties (`host`) |
 | `authority-unverified` | `403` | No | No | Protected forge/tracker mode history missing, disputed, or bound to a different hub instance or `authorityGeneration` (`host`, local harness) |
 | `effect-forbidden` | `403` | No | No | Requested `effectKind` or target is barred by policy, work stop, human hold or delegated-merge exclusions (`host`, local harness) |

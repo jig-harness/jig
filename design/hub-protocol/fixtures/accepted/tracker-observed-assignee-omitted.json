@@ -11,7 +11,8 @@
         "sourceRevision": 15,
         "observedAtMs": 1765900000000,
         "state": "in-progress",
-        "labels": [
+        "workflowState": "in-progress",
+        "issueLabels": [
           "ready"
         ],
         "actorAttribution": {
