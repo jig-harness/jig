@@ -410,8 +410,8 @@ function tallyFor(
   for (const c of complete) {
     if (!filter(c)) continue;
     const keys = perCase.get(c.id);
-    if (keys === undefined) continue;
     tally.pairedCases += 1;
+    if (keys === undefined) continue;
     for (const arms of keys.values()) tallyArms(tally, arms);
   }
   return tally;
@@ -432,6 +432,8 @@ export interface Grading {
     entries: number;
     missing: number;
     duplicates: number;
+    missingIds: string[];
+    duplicateIds: string[];
     confirmed: number;
     refuted: number;
     unknown: number;
@@ -603,6 +605,8 @@ function verdictCountsOf(
     entries: packet.entries.length,
     missing: verdict.missing.length,
     duplicates: verdict.duplicates.length,
+    missingIds: [...verdict.missing],
+    duplicateIds: [...verdict.duplicates],
     confirmed: 0,
     refuted: 0,
     unknown: 0,
@@ -748,9 +752,13 @@ function unknownReason(ordinary: Tally, known: Tally): string | null {
     ordinary.refutedAccount +
     known.refutedOrdinary +
     known.refutedAccount;
-  const unknowns = ordinary.unknown + known.unknown;
-  if (unknowns > confirmed || unknowns > refuted) {
-    return `unknown verdicts outnumber a decisive verdict (${unknowns} unknowns against ${confirmed} confirmed and ${refuted} refuted)`;
+  const unknowns =
+    ordinary.unknownOrdinary +
+    ordinary.unknownAccount +
+    known.unknownOrdinary +
+    known.unknownAccount;
+  if (unknowns > confirmed + refuted) {
+    return `unknown verdicts outnumber the decisive verdicts (${unknowns} unknowns against ${confirmed + refuted} decisive)`;
   }
   return null;
 }

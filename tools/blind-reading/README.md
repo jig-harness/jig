@@ -30,6 +30,11 @@ check [intent](../../GLOSSARY.md#checking-intent).
 # Prepare the frozen sample's blind packets for a blind reader, as JSON.
 bun tools/blind-reading/study.ts --cases cases.jsonl --packets
 
+# Print the unlabeled shuffled grading packet for an independent grader.
+bun tools/blind-reading/study.ts \
+  --cases cases.jsonl --accounts accounts.jsonl --claims claims.jsonl \
+  --grading-packet
+
 # A demonstration on synthetic cases: caught, false-alarm or withheld.
 bun tools/blind-reading/study.ts --scenario caught
 
@@ -49,8 +54,9 @@ A study has three local steps, and the tool runs the second and third:
    after the account is frozen; the packet's `id` binds the account to the
    reader's input.
 3. An independent grader reads the shuffled packet the tool would build from
-   those claims. The tool shuffles, strips arm and known-example labels, and
-   maps verdicts back to the arms only after grading.
+   those claims, printed with `--grading-packet`. The tool shuffles, strips
+   arm and known-example labels, and maps verdicts back to the arms only
+   after grading.
 
 The tool never calls a model. Any usage error prints the full option list.
 
@@ -63,6 +69,7 @@ The tool never calls a model. Any usage error prints the full option list.
 | `--attempts <file>` | | Each run's attempt, one JSON object per line; the first per case and stage settles completeness, and every attempt counts cost and latency |
 | `--limits <file>` | | The predeclared limits, as one JSON object |
 | `--packets` | | Print the frozen sample's blind packets and exit |
+| `--grading-packet` | | Print the unlabeled shuffled grading packet and exit |
 | `--scenario <name>` | | A demonstration instead of files: `caught`, `false-alarm` or `withheld` |
 | `--context-lines <n>` | 10 | Context lines added on each side of a hunk, within the byte budget |
 | `--context-bytes <n>` | 40000 | The most bytes of code context a packet may carry |

@@ -67,6 +67,10 @@ describe("study.ts", () => {
       "a later edited description is never substituted",
     );
     expect(result.out).toContain(
+      "Description edited later (never substituted) (1)",
+    );
+    expect(result.out).toContain("Missing verdicts (1)");
+    expect(result.out).toContain(
       "Incomplete pairs (excluded from paired counts) (1)",
     );
     expect(result.out).toContain("Outcome   withhold judgement");
@@ -139,6 +143,77 @@ describe("study.ts", () => {
     expect(parsed.packets).toHaveLength(1);
     expect(parsed.packets[0]?.id).toHaveLength(64);
     expect(parsed.packets[0]?.diff).toContain("src/orders.ts");
+  });
+
+  it("prints the unlabeled shuffled grading packet for the grader", () => {
+    const dir = directory();
+    const rawCases = [rawCase({ number: 1 })];
+    const rawClaims = [
+      rawClaim(1, "ordinary", "accurate-summary", "Adds a guard."),
+      rawClaim(1, "account", "accurate-summary", "Adds a guard."),
+    ];
+    const sample = selectSample(rawCases);
+    const cases = new Map(sample.cases.map((c) => [c.id, c]));
+    const packets = new Map(sample.cases.map((c) => [c.id, blindPacket(c)]));
+    const packet = packets.get(idOf(1));
+    if (packet === undefined) throw new Error("no packet");
+    const accounts = readAccounts(
+      [
+        {
+          case: idOf(1),
+          packet: packet.id,
+          frozenAt: FROZEN_AT,
+          text: "Observable behaviour of the diff.",
+        },
+      ],
+      cases,
+      packets,
+    );
+    readClaims(rawClaims, cases, packets, accounts.accounts);
+    const files = {
+      cases: join(dir, "cases.jsonl"),
+      accounts: join(dir, "accounts.jsonl"),
+      claims: join(dir, "claims.jsonl"),
+    };
+    writeFileSync(files.cases, lines(rawCases));
+    writeFileSync(
+      files.accounts,
+      lines([
+        {
+          case: idOf(1),
+          packet: packet.id,
+          frozenAt: FROZEN_AT,
+          text: "Observable behaviour of the diff.",
+        },
+      ]),
+    );
+    writeFileSync(files.claims, lines(rawClaims));
+    const result = run(
+      "--cases",
+      files.cases,
+      "--accounts",
+      files.accounts,
+      "--claims",
+      files.claims,
+      "--grading-packet",
+    );
+    expectSpawnExit(result, 0, "grading packet");
+    const parsed = JSON.parse(result.out) as {
+      seed: number;
+      entries: Record<string, unknown>[];
+    };
+    expect(Object.keys(parsed).sort()).toEqual(["entries", "seed"]);
+    expect(parsed.seed).toBe(1);
+    expect(parsed.entries).toHaveLength(1);
+    expect(Object.keys(parsed.entries[0] ?? {}).sort()).toEqual([
+      "case",
+      "claim",
+      "class",
+      "evidence",
+      "id",
+    ]);
+    expect(result.out).not.toContain("owners");
+    expect(result.out).not.toContain('"arm"');
   });
 
   it("runs an observation from files end to end", () => {
@@ -272,6 +347,11 @@ describe("study.ts", () => {
       run("--scenario", "caught", "--cases", cases),
       2,
       "combined",
+    );
+    expectSpawnExit(
+      run("--scenario", "caught", "--grading-packet"),
+      2,
+      "combined grading packet",
     );
   });
 

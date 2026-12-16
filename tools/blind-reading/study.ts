@@ -34,7 +34,7 @@ import {
   buildScenario,
   isScenarioName,
 } from "./scenarios.ts";
-import { gradingPacket } from "./shuffle.ts";
+import { graderPacket, gradingPacket } from "./shuffle.ts";
 
 const USAGE = `usage: bun tools/blind-reading/study.ts (--cases <file> --accounts <file> --claims <file> --verdicts <file> --attempts <file> --limits <file> | --scenario ${SCENARIOS.join("|")} | --cases <file> --packets) [options]
   --cases <file>          frozen historical candidates, one JSON object per line:
@@ -50,6 +50,7 @@ const USAGE = `usage: bun tools/blind-reading/study.ts (--cases <file> --account
   --limits <file>         predeclared limits, as JSON:
                           {"minCompleteSample","maxCost","maxLatencyMs","tolerableFalseAlarms","tolerableValidLost","minConfirmedAdditions"}
   --packets               print the frozen sample's blind packets and exit
+  --grading-packet        print the unlabeled shuffled grading packet and exit
   --scenario <name>       a demonstration on synthetic cases instead of files
   --context-lines <n>     context lines added on each side of a hunk (default 10)
   --context-bytes <n>     the most bytes of code context a packet carries (default 40000)
@@ -66,6 +67,7 @@ const CONFIG = {
     attempts: { type: "string" },
     limits: { type: "string" },
     packets: { type: "boolean" },
+    "grading-packet": { type: "boolean" },
     scenario: { type: "string" },
     "context-lines": { type: "string" },
     "context-bytes": { type: "string" },
@@ -244,10 +246,54 @@ function printPackets(sample: Sample, options: PacketOptions): number {
   return 0;
 }
 
-function runScenario(values: Values): number {
-  if (values.cases !== undefined) {
-    usage("--scenario and --cases cannot be combined");
+function rejectScenarioOptions(values: Values): void {
+  const conflicts: [string, unknown][] = [
+    ["cases", values.cases],
+    ["accounts", values.accounts],
+    ["claims", values.claims],
+    ["verdicts", values.verdicts],
+    ["attempts", values.attempts],
+    ["limits", values.limits],
+    ["packets", values.packets === true ? true : undefined],
+    ["grading-packet", values["grading-packet"] === true ? true : undefined],
+  ];
+  for (const [flag, value] of conflicts) {
+    if (value !== undefined) {
+      usage(`--scenario and --${flag} cannot be combined`);
+    }
   }
+}
+
+function printGradingPacket(
+  values: Values,
+  options: PacketOptions,
+  seed: number,
+): number {
+  const casesFile = fileValue("cases", values.cases);
+  const accountsFile = fileValue("accounts", values.accounts);
+  const claimsFile = fileValue("claims", values.claims);
+  const sample = selectSample(jsonLines(casesFile, "cases"));
+  const cases = inventory(sample.cases);
+  const packets = new Map<string, BlindPacket>();
+  for (const c of sample.cases) packets.set(c.id, blindPacket(c, options));
+  const accounts = readAccounts(
+    jsonLines(accountsFile, "accounts"),
+    cases,
+    packets,
+  );
+  const claims = readClaims(
+    jsonLines(claimsFile, "claims"),
+    cases,
+    packets,
+    accounts.accounts,
+  );
+  const packet = gradingPacket(claims, seed);
+  process.stdout.write(`${JSON.stringify(graderPacket(packet), null, 2)}\n`);
+  return 0;
+}
+
+function runScenario(values: Values): number {
+  rejectScenarioOptions(values);
   const name = values.scenario ?? "";
   if (!isScenarioName(name)) {
     usage(`--scenario must be one of ${SCENARIOS.join(", ")}: ${name}`);
@@ -263,6 +309,9 @@ function runCli(): number {
   }
   const { options, seed } = optionValues(values);
   if (values.scenario !== undefined) return runScenario(values);
+  if (values["grading-packet"] === true) {
+    return printGradingPacket(values, options, seed);
+  }
   const casesFile = fileValue("cases", values.cases);
   const rawCases = jsonLines(casesFile, "cases");
   const sample = selectSample(rawCases);

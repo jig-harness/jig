@@ -27,11 +27,19 @@ export interface ClaimOwner {
   known: boolean;
 }
 
-export interface GradingPacket {
+export interface GraderPacket {
   seed: number;
   entries: GradingEntry[];
+}
+
+export interface GradingPacket extends GraderPacket {
   /** Which arms raised each entry, by the entry's id. */
   owners: Map<string, ClaimOwner[]>;
+}
+
+/** The packet an independent grader reads: entries and seed only, no arm map. */
+export function graderPacket(packet: GradingPacket): GraderPacket {
+  return { seed: packet.seed, entries: packet.entries };
 }
 
 /** A deterministic generator, so the same seed shuffles the same way. */

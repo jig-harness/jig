@@ -60,8 +60,9 @@ A study states these before it reads a figure, and its report keeps them:
 - **Criteria for withholding judgement.** Withhold when the complete sample
   falls below its minimum, the shared grading did not finish (no first
   grading attempt or a failed one), total cost or latency exceeds its
-  predeclared limit, or unknown verdicts outnumber confirmed or refuted
-  claims. A negative result is a result: when the criteria for acting do
+  predeclared limit, or unknown verdicts outnumber the decisive verdicts
+  (confirmed and refuted together). A negative result is a result: when the
+  criteria for acting do
   not hold and judgement is not withheld, record it and leave ordinary
   review alone.
 - **Evidence gaps, time and cost.** The report lists every case left out

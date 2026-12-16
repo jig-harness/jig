@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { gradingPacket } from "./shuffle.ts";
+import { graderPacket, gradingPacket } from "./shuffle.ts";
 import { freeze, rawCase } from "./test-cases.ts";
 
 describe("shuffle.ts", () => {
@@ -73,6 +73,27 @@ describe("shuffle.ts", () => {
       "src/orders.ts:2",
       "src/orders.ts:3",
     ]);
+  });
+
+  it("hands the grader entries and seed without the owners map", () => {
+    const frozen = freeze(
+      [rawCase({ number: 1 })],
+      { "example/orders#1": "Observable behaviour." },
+      [
+        {
+          case: "example/orders#1",
+          arm: "account",
+          class: "scope-creep",
+          claim: "Rewrites the view.",
+          evidence: ["src/orders.ts:2"],
+          comparedAt: "2026-11-02T12:00:00Z",
+        },
+      ],
+    );
+    const grader = graderPacket(frozen.packet);
+    expect(Object.keys(grader).sort()).toEqual(["entries", "seed"]);
+    expect("owners" in grader).toBe(false);
+    expect(grader.entries).toEqual(frozen.packet.entries);
   });
 
   it("keeps a claim from only one arm on one owner", () => {

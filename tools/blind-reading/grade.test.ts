@@ -537,6 +537,141 @@ describe("grade.ts", () => {
     expect(graded.outcome.outcome).toBe("act");
   });
 
+  it("does not withhold when unknown verdicts match the decisive total", () => {
+    const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "omitted-side-effect",
+        claim: "Confirmed one.",
+        evidence: [EVIDENCE],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "scope-creep",
+        claim: "Confirmed two.",
+        evidence: [EVIDENCE],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "accurate-summary",
+        claim: "Unknown one.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "accurate-summary",
+        claim: "Unknown two.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+    ]);
+    const graded = gradeStudy(
+      frozen.sample,
+      frozen.accounts,
+      frozen.claims,
+      frozen.packet,
+      verdictsFor(frozen.packet, {
+        "Confirmed one.": "confirmed",
+        "Confirmed two.": "confirmed",
+        "Unknown one.": "unknown",
+        "Unknown two.": "unknown",
+      }),
+      asAttempts(claimsFor([1])),
+      { ...LIMITS, minCompleteSample: 1, minConfirmedAdditions: 1 },
+    );
+    expect(graded.grading.ordinary.confirmedAdditions).toBe(2);
+    expect(graded.outcome.outcome).toBe("act");
+  });
+
+  it("counts complete paired cases that raised no claims", () => {
+    const frozen = freeze(
+      [rawCase({ number: 1 }), rawCase({ number: 2 })],
+      { [idOf(1)]: "Account one.", [idOf(2)]: "Account two." },
+      [
+        {
+          case: idOf(1),
+          arm: "account",
+          class: "omitted-side-effect",
+          claim: "One addition.",
+          evidence: [EVIDENCE],
+          comparedAt: "2026-11-02T12:00:00Z",
+        },
+      ],
+    );
+    const graded = gradeStudy(
+      frozen.sample,
+      frozen.accounts,
+      frozen.claims,
+      frozen.packet,
+      verdictsFor(frozen.packet, { "One addition.": "confirmed" }),
+      asAttempts(claimsFor([1, 2])),
+      { ...LIMITS, minConfirmedAdditions: 1 },
+    );
+    expect(graded.grading.ordinary.pairedCases).toBe(2);
+    expect(graded.grading.ordinary.claims).toBe(1);
+    expect(graded.outcome.outcome).toBe("act");
+  });
+
+  it("reports missing and duplicate verdict ids", () => {
+    const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "accurate-summary",
+        claim: "One.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "accurate-summary",
+        claim: "Two.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+      {
+        case: idOf(1),
+        arm: "account",
+        class: "accurate-summary",
+        claim: "Three.",
+        evidence: [],
+        comparedAt: "2026-11-02T12:00:00Z",
+      },
+    ]);
+    const byClaim = new Map(
+      frozen.packet.entries.map((entry) => [entry.claim, entry.id]),
+    );
+    const one = byClaim.get("One.");
+    const two = byClaim.get("Two.");
+    const missing = byClaim.get("Three.");
+    if (one === undefined || two === undefined || missing === undefined) {
+      throw new Error("missing entries");
+    }
+    const graded = gradeStudy(
+      frozen.sample,
+      frozen.accounts,
+      frozen.claims,
+      frozen.packet,
+      [
+        { id: one, verdict: "confirmed", evidence: ["case:grader"] },
+        { id: two, verdict: "confirmed", evidence: ["case:grader"] },
+        { id: two, verdict: "confirmed", evidence: ["case:grader"] },
+      ],
+      asAttempts(claimsFor([1])),
+      { ...LIMITS, minCompleteSample: 1 },
+    );
+    expect(graded.grading.verdicts.missingIds).toEqual([missing]);
+    expect(graded.grading.verdicts.duplicateIds).toEqual([two]);
+  });
+
   it("withholds when unknown verdicts outnumber decisive ones", () => {
     const frozen = freeze([rawCase({ number: 1 })], { [idOf(1)]: "Account." }, [
       {

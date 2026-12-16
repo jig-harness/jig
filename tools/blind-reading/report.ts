@@ -83,6 +83,10 @@ export function reportText(input: ReportInput): string {
       ),
       "Missing evidence",
     ),
+    ...listLimited(
+      input.sample.editedLater,
+      "Description edited later (never substituted)",
+    ),
   );
   const missingContext = input.packets.flatMap((packet) =>
     packet.missing.map((note) => `${packet.case}: ${note}`),
@@ -92,6 +96,14 @@ export function reportText(input: ReportInput): string {
     ...listLimited(missingContext, "Packets with missing context"),
     ...listLimited(input.accountProblems, "Account problems"),
     `Grading    ${plural(input.gradingPacket.entries.length, "shuffled claim", "shuffled claims")} without arm labels (seed ${input.gradingPacket.seed}); ${count(input.graded.grading.verdicts.missing)} missing verdicts, ${count(input.graded.grading.verdicts.duplicates)} duplicate verdicts; ${count(input.graded.grading.verdicts.confirmed)} confirmed, ${count(input.graded.grading.verdicts.refuted)} refuted, ${count(input.graded.grading.verdicts.unknown)} unknown`,
+    ...listLimited(
+      input.graded.grading.verdicts.missingIds,
+      "Missing verdicts",
+    ),
+    ...listLimited(
+      input.graded.grading.verdicts.duplicateIds,
+      "Duplicate verdicts",
+    ),
     `Sample     ${count(input.graded.size.complete)} complete of ${count(input.graded.size.frozen)} matched (${count(input.graded.size.ordinaryComplete)} ordinary, ${count(input.graded.size.knownComplete)} known examples); ${count(input.graded.size.incomplete.length)} incomplete; ${count(input.graded.size.attemptsOnExcluded)} attempts on excluded cases`,
     "Sample by change size (complete cases only)",
   );
@@ -125,8 +137,10 @@ export function reportText(input: ReportInput): string {
       `  ${stage}: ${plural(entry.attempts, "attempt", "attempts")} (${entry.failed} failed), ${entry.latencyMs} ms, cost ${costText(entry.cost)}`,
     );
   }
+  const limits = input.graded.checks.limits;
   lines.push(
-    `Limits    minimum complete sample ${input.graded.checks.limits.minCompleteSample} (${input.graded.checks.sampleMet ? "met" : "not met"}); ${plural(input.accounts.size, "frozen account", "frozen accounts")}`,
+    `Limits    minimum complete sample ${limits.minCompleteSample} (${input.graded.checks.sampleMet ? "met" : "not met"}); ${plural(input.accounts.size, "frozen account", "frozen accounts")}`,
+    `Criteria  maximum cost ${costText(limits.maxCost)}; maximum latency ${limits.maxLatencyMs} ms; tolerable false alarms ${limits.tolerableFalseAlarms} introduced; tolerable valid findings lost ${limits.tolerableValidLost}; minimum confirmed additions ${limits.minConfirmedAdditions}`,
     ...tallyLines("Ordinary cases", input.graded.grading.ordinary),
     ...tallyLines(
       "Known examples (separate, never pooled)",
@@ -158,10 +172,6 @@ function outcomeTitle(outcome: "act" | "leave-alone" | "withhold"): string {
 
 /** The study as JSON: no maps, and every evidence gap listed. */
 export function reportJson(input: ReportInput): Record<string, unknown> {
-  const owners: Record<string, unknown[]> = {};
-  for (const [id, list] of input.gradingPacket.owners) {
-    owners[id] = list;
-  }
   return {
     kind: input.kind,
     label: input.label,
@@ -191,7 +201,6 @@ export function reportJson(input: ReportInput): Record<string, unknown> {
     gradingPacket: {
       seed: input.gradingPacket.seed,
       entries: input.gradingPacket.entries,
-      owners,
     },
     graded: input.graded,
     attempts: input.attempts.map((attempt) => ({ ...attempt })),
