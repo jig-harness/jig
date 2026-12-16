@@ -230,7 +230,13 @@ per-ecosystem wiring lives in [mappings.md](mappings.md).
     [`reflect`](../../plugin/skills/reflect/README.md) skill's `hotspots`
     operation enters each measured hotspot into the reflection store as a
     finding whose class is its cause, so a cause that recurs across files
-    escalates to one tracker issue.
+    escalates to one tracker issue. A hotspot says where conflicts gather;
+    it does not say whether they persist. The comparison in
+    [M11 § Rework across runs](../M11-process-observability/README.md#rework-across-runs-a-worked-example)
+    says whether conflicts, undone edits and human interventions stay worse
+    than a baseline across windows, and the recorded conflict cause becomes
+    the origin of its finding. That comparison is advisory and experimental;
+    it changes no hotspot threshold.
 
 11. **Repository visual icon** — when a person runs agents across several
     repositories at once in a multi-repository workspace or watches them in a

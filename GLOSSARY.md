@@ -848,6 +848,24 @@ make, use the entry's term instead.
   pull requests merge, usually because it keeps in one place something every
   change adds to (a count, a list, a version). Measuring the conflicts
   finds it; moving that fact out of the shared place removes it.
+- <a id="recurring-rework"></a>**Recurring rework** — the same work redone
+  across many runs while each run stays inside its own limits: the same
+  changes conflict again, one change undoes another, or a person steps in
+  more often. Only a comparison of windows of evidence shows it
+  ([M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)).
+- <a id="opposing-edits"></a>**Opposing edits** — a later change that undoes
+  an earlier one at the same path: it removes the lines the earlier change
+  added and puts back the lines it removed, each by at least a declared share
+  (where the earlier change only added, or only removed, that one side
+  decides). Replacing the lines with other lines is no undo, and two changes
+  touching the same file is only overlap. A revert someone states, and a person
+  correcting their own change, are kept apart from an undo between different
+  owners.
+- <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
+  (features, documentation, fixes) a window holds. A window with more of a
+  kind that always conflicts more shows a higher share without any change in
+  how each kind fares, so a comparison reweights each kind by the baseline's
+  mix before it calls anything worse.
 - <a id="merge-replay"></a>**Merge replay** — merging the two parents of a past merge commit again,
   without a working tree (`git merge-tree`), to see what conflicted then and
   why. Jig's conflict report replays every merge in a range of time and gives
