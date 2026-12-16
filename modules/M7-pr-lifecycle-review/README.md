@@ -253,6 +253,13 @@ mechanism. Check which guarantees would change, including what happens
 after a failure. A useful simplification request shows a smaller alternative
 and explains why it preserves those guarantees. Where the complexity is
 necessary, [explain how the parts work together](../M4-docs-governance/#explain-how-a-mechanism-works-where-people-change-it).
+An experimental, advisory local study
+([tools/pre-pr-simplification/](../../tools/pre-pr-simplification/README.md),
+[design](../../design/pre-pr-simplification-study.md)) compares this
+simplification challenge (using the review lens contract) with ordinary review
+and checks whether a fresh reader — without the author's narrative or prior
+reviewer conclusions — can explain ownership, the critical state transition and
+failure recovery from the artifact and its local explanation alone.
 
 For a change that is hard to navigate, give reviewers a starting point.
 Separate mechanical edits from behaviour changes, point to the riskiest
@@ -530,3 +537,10 @@ and [decision](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
   [its design](../../design/blind-reading-study.md)) and on M8's measurement
   of marginal value. Until a result supports it, the practice stays
   advisory, and no maturity level asks for it.
+- **Pre-pull-request simplification and comprehension checks.** Challenging
+  redundant state or avoidable abstractions via the review lens contract and
+  testing fresh-reader comprehension wait on the local study
+  ([tools/pre-pr-simplification/](../../tools/pre-pr-simplification/README.md),
+  [its design](../../design/pre-pr-simplification-study.md)) and measured human
+  comprehension. Until a study clears its trial criteria, the practice stays
+  advisory, and no maturity level or audit criterion asks for it.

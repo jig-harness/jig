@@ -27,7 +27,7 @@ import { resolveActor } from "../scripts/lib/state/actor";
 import { freshState } from "../scripts/lib/state/schema";
 import { worktreeLockName } from "../scripts/lib/state/store";
 import { readState, writeState } from "./state-rows.ts";
-import type { Fixture } from "./drive-pr-fixture-shape.ts";
+import { checkRunOutput, type Fixture } from "./drive-pr-fixture-shape.ts";
 export type { Fixture } from "./drive-pr-fixture-shape.ts";
 // Imported, never restated: every fixture age below is derived from the
 // production floor, so raising it cannot silently leave a probe sitting
@@ -959,7 +959,7 @@ export function writeFixture(
       ].map((c, i) => ({
         ...c,
         head_sha: head,
-        output: { title: c.title ?? "No findings" },
+        output: checkRunOutput(c),
         app: { slug: c.app },
         // DESCENDING: GitHub lists check-runs newest-first and the newest carries
         // the HIGHEST id, which is what the reduction orders by.

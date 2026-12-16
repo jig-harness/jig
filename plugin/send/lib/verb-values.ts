@@ -48,7 +48,7 @@ export const SEND_VERBS = {
     person: true,
     args: "",
     meaning:
-      "Ask for a stopped drive to be re-armed in its existing working tree: a request bound to that stop and the rearm command label that the dispatcher reads",
+      "Ask for a stopped drive to be re-armed by binding the request to that stop and adding the rearm command label",
   },
   "withdraw-rearm": {
     stations: ["drive"],

@@ -132,6 +132,16 @@ export function unreadNeeds(
   previous: readonly LineNeed[],
   current: readonly LineNeed[],
 ): LineNeed[] {
+  // An incident card carries several independently readable targets. Expand a
+  // retained card before comparing it with this tick, so a failed read of one
+  // member neither drops that member nor preserves a duplicate of a fresh one.
+  const previousMembers: LineNeed[] = previous.flatMap<LineNeed>((need) => {
+    if (need.incident === undefined) return [need];
+    const { incident: _, covers: __, ...member } = need;
+    return need.incident.members.map(({ target, since, details }) =>
+      details === undefined ? { ...member, target, since } : details,
+    );
+  });
   const unreadStalls = new Set(
     report.quiet
       .filter((q) => q.class === "claimed-unread")
@@ -148,7 +158,7 @@ export function unreadNeeds(
   const freshTargets = new Set(
     current.map((need) => `${need.stage}:${need.target}`),
   );
-  return previous.filter((need) => {
+  return previousMembers.filter((need) => {
     if (
       need.repo !== report.slug ||
       freshTargets.has(`${need.stage}:${need.target}`)

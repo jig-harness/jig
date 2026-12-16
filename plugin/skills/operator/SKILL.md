@@ -272,7 +272,7 @@ are not proof that full CI passed.
 | release a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> release --dry-run` |
 | drive a pull request that has no drive yet | `jig send drive@<owner>/<name> <PR> drive --dry-run` |
 | retry an initial arm held at the current head | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
-| re-arm a stopped drive in its existing tree | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
+| re-arm a stopped drive | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | answer a parked question in their own words | `jig send drive@<owner>/<name> <PR> answer <key> '<their words>' --dry-run` |
 | approve a parked question (take its recommendation) | `jig send drive@<owner>/<name> <PR> answer <key> --approve --dry-run` |
 | choose one option of a parked question | `jig send drive@<owner>/<name> <PR> answer <key> --choose '<option>' --dry-run` |

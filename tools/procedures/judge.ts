@@ -77,6 +77,8 @@ export interface JudgeSession {
   check: FrozenCheck;
   /** The digest the attempt is stored under, when it binds more than the snapshot. */
   attempt?: string;
+  /** The selection that makes this attempt distinct from another run of the same case. */
+  selection?: string;
 }
 
 export interface JudgeDeps {
@@ -495,6 +497,7 @@ export async function runJudge(
       limits,
       worstMicros,
     },
+    session.selection,
   );
   if (!reserved.ok)
     return failed(beginReason(reserved.failure.code), reserved.failure.reason);

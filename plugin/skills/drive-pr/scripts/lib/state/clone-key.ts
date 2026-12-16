@@ -28,7 +28,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fail } from "../cli.ts";
+import { ExitError, fail, writeCliStderr } from "../cli.ts";
 import {
   createExclusiveDurable,
   ExclusiveDurabilityUnconfirmed,
@@ -69,6 +69,20 @@ export const CLONE_ID_FILE = "drive-pr-clone-id";
 const CLONE_ID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+/**
+ * `fail` for an identity that exists and cannot be used. The exit's message is
+ * the diagnosis, so a caller that turns the exit into a failure value reports
+ * what is wrong with the file.
+ */
+function refuseIdentity(diagnosis: string, ...guidance: string[]): never {
+  try {
+    writeCliStderr([diagnosis, ...guidance, ""].join("\n"));
+  } catch {
+    // Standard error is unusable; the exit still carries the diagnosis.
+  }
+  throw new ExitError(2, diagnosis);
+}
+
 function readCloneId(path: string): string | null {
   let text: string;
   try {
@@ -81,10 +95,8 @@ function readCloneId(path: string): string | null {
     // already has an identity: its caller (the post fence) would then read the
     // clone as never driven, missing an active lease.
     if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-    fail(
-      2,
-      `drive-state.ts: could not read the clone identity at ${path}.`,
-      `${e instanceof Error ? e.message : String(e)}`,
+    refuseIdentity(
+      `drive-state.ts: could not read the clone identity at ${path}: ${e instanceof Error ? e.message : String(e)}`,
       "Treating this as a fresh, unminted identity would silently resolve a",
       "DIFFERENT state directory and risk missing this clone's actual",
       "in-progress state. Fix the underlying read failure; a relocated root",
@@ -92,8 +104,7 @@ function readCloneId(path: string): string | null {
     );
   }
   if (text === "") {
-    fail(
-      2,
+    refuseIdentity(
       `drive-state.ts: the clone identity at ${path} is empty.`,
       "Expected a UUID minted by randomUUID(); found a zero-byte file — a",
       "truncated write, never a value this module itself ever persists.",
@@ -107,8 +118,7 @@ function readCloneId(path: string): string | null {
     );
   }
   if (!CLONE_ID_RE.test(text)) {
-    fail(
-      2,
+    refuseIdentity(
       `drive-state.ts: the clone identity at ${path} is corrupted.`,
       `Expected a UUID minted by randomUUID(); found: ${JSON.stringify(text.slice(0, 80))}`,
       "Treating this as a fresh, unminted identity would silently resolve a",
