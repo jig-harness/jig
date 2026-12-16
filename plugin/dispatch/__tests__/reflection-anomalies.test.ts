@@ -15,6 +15,7 @@ import {
   type RepoReflection,
   routeRecurrences,
 } from "../lib/reflection-route.ts";
+import { recordableAnomalies } from "../lib/reflection-anomalies.ts";
 import { closeStateDb } from "../lib/state.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
@@ -108,6 +109,49 @@ function route(
 }
 
 describe("anomalies recorded in the reflection store", () => {
+  it("aggregates one signature's evidence and attributes host faults through an enabled route", () => {
+    const anomalies = recordableAnomalies(
+      [
+        { ...INCIDENT, cause: "followup-failed" },
+        {
+          ...INCIDENT,
+          cause: "needs-person",
+          target: "PR #104",
+          incident: {
+            ...INCIDENT.incident!,
+            members: [
+              { target: "PR #104", since: "2026-11-04T11:30:00.000Z" },
+              { target: "PR #105", since: "2026-11-04T11:45:00.000Z" },
+            ],
+            count: 2,
+            firstSeen: "2026-11-04T11:30:00.000Z",
+            lastSeen: "2026-11-04T11:45:00.000Z",
+          },
+        },
+        need({
+          repo: "host",
+          target: "tracker",
+          category: "anomaly",
+          signature: "tracker-unreachable",
+        }),
+      ],
+      REPO,
+    );
+    expect(anomalies).toHaveLength(2);
+    expect(anomalies[0]?.incident?.count).toBe(5);
+    expect(anomalies[0]?.incident?.members.map((m) => m.target)).toEqual([
+      "PR #101",
+      "PR #102",
+      "PR #103",
+      "PR #104",
+      "PR #105",
+    ]);
+    expect(anomalies[1]).toMatchObject({
+      repo: "host",
+      signature: "tracker-unreachable",
+    });
+  });
+
   it("records a repeated incident once, with its signature, count, targets and times, and nothing of a need's own words", async () => {
     const f = fixture();
     const report = await route(f, WEDNESDAY, [INCIDENT]);

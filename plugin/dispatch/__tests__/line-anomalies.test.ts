@@ -9,6 +9,7 @@ import { describe, expect, it } from "bun:test";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { buildLine } from "../lib/line.ts";
 import { withIncidents } from "../lib/line-anomalies.ts";
+import { continues } from "../lib/need-leaves.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import type { Action } from "../lib/types.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
@@ -307,5 +308,14 @@ describe("incident folding", () => {
       need({ cause: "state-storage", target: "PR #2", decisions: [decision] }),
     ]);
     expect(needs.map((n) => n.category)).toEqual(["decision", "decision"]);
+  });
+
+  it("continues an individual member when a later incident covers it", () => {
+    const member = need({ target: "PR #2" });
+    const incident = withIncidents([
+      need({ category: "anomaly", signature: "followup-died" }),
+      { ...member, category: "anomaly", signature: "followup-died" },
+    ])[0] as LineNeed;
+    expect(continues(member, incident)).toBe(true);
   });
 });

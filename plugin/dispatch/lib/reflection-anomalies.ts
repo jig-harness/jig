@@ -32,14 +32,48 @@ export function recordableAnomalies(
   needs: readonly LineNeed[],
   slug: string,
 ): AnomalyNeed[] {
-  return needs.filter(
+  const selected = needs.filter(
     (n): n is AnomalyNeed =>
-      n.repo === slug &&
+      (n.repo === slug || n.repo === "host") &&
       n.category === "anomaly" &&
       typeof n.signature === "string" &&
       ((n.incident?.count ?? 1) >= INCIDENT_AT_LEAST ||
-        TERMINAL_SIGNATURES.has(n.signature)),
+        TERMINAL_SIGNATURES.has(n.signature) ||
+        n.repo === "host"),
   );
+  const grouped = new Map<string, AnomalyNeed[]>();
+  for (const need of selected) {
+    const key = `${need.stage}\u0000${need.signature}`;
+    const group = grouped.get(key);
+    if (group === undefined) grouped.set(key, [need]);
+    else group.push(need);
+  }
+  return [...grouped.values()].map((members) => {
+    if (members.length === 1) return members[0] as AnomalyNeed;
+    const first = [...members].sort((a, b) =>
+      a.since.localeCompare(b.since),
+    )[0] as AnomalyNeed;
+    const incidents = members.flatMap(
+      (need) =>
+        need.incident?.members ?? [{ target: need.target, since: need.since }],
+    );
+    const ordered = [...incidents].sort((a, b) =>
+      a.since.localeCompare(b.since),
+    );
+    return {
+      ...first,
+      covers: ordered
+        .map((member) => member.target)
+        .filter((target) => target !== first.target),
+      incident: {
+        signature: first.signature,
+        count: ordered.length,
+        members: ordered,
+        firstSeen: (ordered[0] as { since: string }).since,
+        lastSeen: (ordered.at(-1) as { since: string }).since,
+      },
+    };
+  });
 }
 
 /** The finding's id: the repository, the stage, the signature and the week. */

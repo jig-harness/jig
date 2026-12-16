@@ -990,8 +990,8 @@ and the need says so.
 carries a `category`: `anomaly` when the dispatcher can name a mechanical
 root for it from its own records, `decision` otherwise. An anomaly carries a
 `signature`, a kebab-case name of that root: a stage's launch that died,
-crashed, failed at startup, could not record its result or ended within a
-minute with no result (`followup-rapid-exit`, `rearm-died`,
+crashed, failed at startup, could not record its result or ended unsuccessfully
+within a minute with no result (`followup-rapid-exit`, `rearm-died`,
 `pickup-startup`); a re-arm that ended without moving its ledger
 (`rearm-ended-unmoved`); a drive stopped on a reviewer that failed
 (`reviewer-failed`) or skipped its head (`drive-review-skipped`), on a wait
@@ -1000,6 +1000,9 @@ past its re-drives (`drive-ci-infra-persisted`,
 `drive-check-runs-unreadable`, `drive-worktree-unclean`,
 `drive-held-by-other-worktree`); and the host's own faults (an unreachable
 tracker, failing calls, its state storage), whose signature is their cause.
+When a repository has reflection enabled, its route records a host fault too;
+the finding remains attributable to that repository's configured reflection
+store while naming the host fault in its evidence.
 A need that asks a question, carries a decision a pass framed, or is a park
 is always a decision, whatever its records say; the choice the tick frames
 for a stop it cannot settle itself (run it again, or hide the card) leaves

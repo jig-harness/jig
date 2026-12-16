@@ -229,7 +229,9 @@ export function withIncidents(needs: readonly LineNeed[]): LineNeed[] {
     )
       continue;
     const key = keyOf(need);
-    groups.set(key, [...(groups.get(key) ?? []), need]);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [need]);
+    else group.push(need);
   }
   const folded = new Set<string>();
   return all.flatMap((need) => {
