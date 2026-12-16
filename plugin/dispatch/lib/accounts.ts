@@ -117,7 +117,7 @@ import {
   zeroReplayStageBlock,
   zeroStageCapBlock,
 } from "./account-stage-caps.ts";
-export { holdingRecords, sharesSlot } from "./slot-holds.ts";
+export { holdingRecords } from "./slot-holds.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import type { ServedStage } from "./account-stages.ts";
 import {

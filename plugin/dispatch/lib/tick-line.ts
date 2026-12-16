@@ -26,7 +26,6 @@ import type {
   LineDriver,
   LineNeed,
   LineSnapshot,
-  LineUsage,
 } from "./dashboard-contract.ts";
 import type { DependencyHoldRef } from "./dashboard-relay-contract.ts";
 import {
@@ -78,10 +77,9 @@ import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
 import { raisedProbes } from "./probe-intervals.ts";
 import { accountHarness } from "./machine-accounts.ts";
-import type { MachineAccount, MachineConfig } from "./machine-config.ts";
+import type { MachineConfig } from "./machine-config.ts";
 import { lineSpendCap } from "./provider-spend.ts";
-import { lineUsage } from "./usage-windows.ts";
-import { swallow } from "../../shared/errors.ts";
+import { usagePart } from "./usage-windows.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { inTransaction, stateDb } from "./state.ts";
 import { insertRow } from "./log.ts";
@@ -401,21 +399,6 @@ export function accountsOf(
     };
   });
   return accounts;
-}
-
-/** An account's usage windows as last read, for a plan whose windows are read; nothing otherwise. */
-function usagePart(
-  account: MachineAccount,
-  nowMs: number,
-  root?: string,
-): { usage: LineUsage } | Record<never, never> {
-  try {
-    const usage = lineUsage(account, root, nowMs);
-    return usage === null ? {} : { usage };
-  } catch (error) {
-    swallow(error, `the usage windows of ${account.name} were not read`);
-    return {};
-  }
 }
 
 /** The line's drivers, or why they could not be read; nothing for a tick that did not read them. */

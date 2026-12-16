@@ -469,3 +469,18 @@ export function usageSummary(
       : `; last read failed at ${reading.failure.at} (${reading.failure.code}: ${reading.failure.reason})`;
   return `${read}${failure}`;
 }
+
+/** An account's usage windows as last read, for a plan whose windows are read; nothing otherwise. */
+export function usagePart(
+  account: MachineAccount,
+  nowMs: number,
+  root?: string,
+): { usage: LineUsage } | Record<never, never> {
+  try {
+    const usage = lineUsage(account, root, nowMs);
+    return usage === null ? {} : { usage };
+  } catch (error) {
+    swallow(error, `the usage windows of ${account.name} were not read`);
+    return {};
+  }
+}
