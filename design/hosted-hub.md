@@ -248,8 +248,8 @@ local unmanaged work keeps its existing direct path.
 | Repair continuous integration ([CI](../GLOSSARY.md)) | Pull request, head, provider, run and run attempt |
 | Follow up | Pull request and actual merge commit |
 
-Qualify pull requests by forge and repository. For a pickup use a
-single tracker partition for that assignment across repositories.
+Qualify pull requests by forge and repository. Keep one authority for
+a tracker assignment across repositories.
 [Several repository labels](../plugin/dispatch/lib/sources/served-repo.ts)
 can match one item. Hold ambiguous routing for a person. Explicitly
 requested work in several repositories creates distinct tasks under
@@ -323,16 +323,19 @@ Only an owner-authorized removal after a drained transfer to a higher
 generation restores local publication. A reverted policy, missing local
 enrollment or uncertain history cannot do so.
 
-The hub serializes attempts by work identifier and grants at most one
-writer per source repository and branch, including across pull requests.
-The source repository's partition owns that branch reservation, and permission
-consumption checks it in the same transaction as the grant. Thus two pull
-requests in different destination repositories still contend for one shared
-source branch. An uncertain earlier send retains the reservation until it is
-reconciled. Conflicting tasks wait. Keep a single authority for each branch.
-If a fork or shared branch would cross independent authorities, refuse
-automated publication. Require a live [owner lease](../GLOSSARY.md#owner-lease)
-as well for repository owner duties.
+Initially each hub keeps one [work partition](hub-data.md#storage-and-retention)
+for all coordinated assignments. Keep eligibility, attempts, leases,
+stops, retry budgets and publication rights there. Give a shared tracker
+item one claim and a source repository and branch one writer, even
+across pull requests in different destination repositories.
+
+Serialize replacement, stop and admission there. The transaction
+consuming permission checks the current attempt and every interfering
+reservation, including the source branch and any shared item. An
+uncertain send keeps those reservations. Require a live [owner lease](../GLOSSARY.md#owner-lease)
+for owner duties. Hold an operation if its controlling state spans
+authorities. Any future split requires a drained transfer that keeps
+each such decision in one partition.
 
 The host isolates write credentials from workers. Only its trusted
 publisher may apply their proposed changes. Restrict automation at
@@ -459,7 +462,12 @@ outside the backup cycle and record the mode change. Only after these
 checks may the operator publish the smaller plugin and release the
 tested packages. Replace cache launchers with the installed harness.
 Verify the manifest, register hosts afresh and rebuild snapshots
-before enabling automation.
+before enabling automation. Pin each participating tool to the tested
+release until its existing channel carries the approved digest, even
+through the stable promotion delay. Refuse the switch if a tool
+cannot stay pinned. Reject queued
+updates, promotions and rollbacks that cross package layouts. Resume
+automatic updates only where those rules can be enforced.
 
 Use no parallel release channels, protocol overlap or fallback to
 independent dispatch. Reversing the switch requires another drained
@@ -485,10 +493,11 @@ paused.
 
 ## What would prove it works
 
-- Leave an automatic updater active on a participating machine or one earlier writer unfenced.
+- Leave an automatic updater active on a participating machine or
+  one earlier writer unfenced.
   Expect publication to wait. After migration verify no timer can
-  invoke a cached dispatcher. Approve a
-  remote host from a server-only installation, then leave from that
+  invoke a cached dispatcher. Approve a remote host from a server-only
+  installation, then leave from that
   host without server code. Give the plugin and dispatcher disjoint
   harness requirements and expect no claim.
 - [Test installed copies](../tools/plugin/plugin.test.ts) outside the
@@ -504,6 +513,8 @@ paused.
   their versions and exact bytes. Repeat in the other direction.
   Replace just the plugin with untested bytes, even while offline.
   Expect no invocation or claim and a clear reinstall instruction.
+  Replay a queued promotion of the full plugin after cutover and
+  verify the smaller package remains installed.
 - Replay the example with no dispatchers through the conflict. Resume a
   phone after cursor expiry. Expect the same cards as a fresh browser,
   no old merge command and no host required for discovery. Include a
@@ -528,7 +539,9 @@ paused.
   Allow a never-enrolled repository with verified empty history. Route an issue
   to two repositories. Require either an explicit split with one shared claim
   or a visible hold. Race two destination repositories that share one source
-  branch and require one source-partition writer reservation.
+  branch and require one writer. Stop the destination attempt after
+  reservation but before consumption. Verify refusal even when the
+  source head is unchanged. Repeat with a shared tracker assignment.
 
 ## Left out
 
@@ -545,4 +558,6 @@ The architecture reviewer examined the revised design, including
 registration and reliability, at `e985e886e365e469a349481667fbf0324c2591e2`.
 An independent Codex reviewer examined installation, release and
 upgrade boundaries at `348c9ec16bdc81f81a4f547c7c16f29941c8e672`.
+Independent Codex reviewers examined the cutover, authority boundaries
+and verification approach at `ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.
 Implementation planning remains outside this review.

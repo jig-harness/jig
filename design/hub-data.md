@@ -158,11 +158,15 @@ comment bodies. A downloaded copy is under the recipient's control.
 
 ## Storage and retention
 
-Keep repository facts and pull request workflows in their repository
-partition, shared assignments in their tracker partition, host reports
-in their host partition and access grants in the directory. Enforce
-[grant revisions](hub-interfaces.md#changing-access-across-partitions)
-in each affected partition.
+Keep high-volume source facts in their repository or tracker
+partitions, reports in their host partitions and grants in the directory.
+Keep all [coordinated work](hosted-hub.md#who-may-publish) for one hub
+in one work partition. Store eligibility, attempts, leases, stops,
+budgets, shared claims, branch reservations and effects there. Apply
+source changes to that partition as ordered, replayable inputs.
+Enforce [grant revisions](hub-interfaces.md#changing-access-across-partitions)
+locally in every affected partition.
+
 Commit a change and the local record of what to refresh together.
 Background jobs consume these records in bounded batches, checkpoint
 progress and merge authorized results across partitions. Bound concurrent
@@ -205,13 +209,21 @@ Protect pending and uncertain writes, stops, retry limits, requests,
 grants, receipts and delivery identities independently of chart and feed
 expiry. For each authority partition, use the [authorization ledger's
 write order](hub-enterprise-auth.md#sessions-cookies-csrf-logout-and-revocation).
-Serialize changes. Append each next sequence number and a minimal replay record
-(authority partition, action identity and digest, decision, required source and
-grant revisions, lifecycle state, and only opaque references to sensitive
-evidence) to durable storage independent of the hub and its backups. Keep
-sensitive evidence in its own access-controlled store. Only after confirmation apply it locally, record the sequence
-and acknowledge or release the action. An uncertain append or failed
-local commit blocks further effects until reconciled.
+Serialize changes. Before acknowledging a transition or releasing an
+effect, persist the next sequence number and a versioned change record
+sufficient to reconstruct its complete effect on state. Include the
+partition, operation identity, expected prior revision and new values
+or explicit removals. A narrowing must specify the surviving grants.
+A pending retry needs its arguments, caller, key, revision, receipt
+and remaining budget.
+
+Use independent durable storage outside the hub backup set. If a
+record refers to a payload, first persist that immutable payload
+independently, restrict access and verify its digest. Omit unrelated
+personal data. A digest alone cannot restore the change. After the
+append is confirmed, commit the state and sequence locally before
+acknowledging. An uncertain append or failed local commit blocks
+further effects until reconciled.
 
 Back up authoritative records separately from derived views. Retain the
 log needed by the oldest supported backup and purge each replay record and its
@@ -220,8 +232,9 @@ markers that propagate to every copy. A purge may remove sensitive evidence
 while retaining the minimum non-sensitive settlement record needed to block or
 reconcile an unresolved effect. On restart or restore, verify
 each partition against the independent sequence and replay every missing
-entry in order, applying each once. Remain paused on gaps, an unknown
-latest sequence or evidence of rollback. Advancing the generation alone
+entry in order, applying each once. Remain paused on a gap, unknown
+latest sequence, missing or corrupt payload, unsupported record version
+or evidence of rollback. Advancing the generation alone
 cannot recover a lost stop or possibly sent write. On restore invalidate
 cursors, advance the [signed recovery epoch](hub-interfaces.md#registering-a-dispatcher)
 outside the restore set, apply subsequent deletions and revocations,
@@ -250,8 +263,9 @@ Webhook delivery requires a listener reachable by the sender.
 Keep the [storage interface](control-plane.md#storage) partitioned.
 PostgreSQL on demand needs its own schema, operations and migration tests.
 A possible Cloudflare Workers deployment uses one SQLite-backed Durable
-Object per partition and alarms for scheduled work. Neither alternative
-is assumed available. Require equivalent permission, replay, restore and
+Object per partition and alarms for scheduled work. Keep one object for
+the hub's work partition and test its admission latency under contention.
+Neither alternative is assumed available. Require equivalent permission, replay, restore and
 load tests before claiming parity. Refuse features requiring local programs
 on a serverless adapter.
 
@@ -272,6 +286,11 @@ Start a multi-page export, then correct or prune a contributing row after its
 first page. Require later pages to use the pinned revision set or cancel the
 export; revocation and deletion must still invalidate it.
 
+Restore a backup taken before an access narrowing and an accepted
+retry. Verify the removed scope stays denied, one pending request
+returns the original receipt and the budget remains debited once.
+Remove its independent payload and repeat. Recovery must stay paused.
+
 The detailed measurement schema, chart designs, retention sizing and
 statistical validation belong to a later data design. These comparisons
 inform experiments. They grant no authority to change routing or retire
@@ -283,3 +302,5 @@ On 2026-12-16 an independent Codex reviewer examined the data and
 integration contracts at `dd1c23b6ae8711755080ae4415d1893c2b1bfd05`.
 An independent Codex architecture reviewer examined the recovery
 contract at `e985e886e365e469a349481667fbf0324c2591e2`.
+An independent Codex reviewer examined partitioning and replay at
+`ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.

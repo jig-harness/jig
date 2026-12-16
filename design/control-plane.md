@@ -179,6 +179,11 @@ milliseconds at the 95th percentile, acknowledges a webhook delivery within
 1 second at the 99th (GitHub waits 10 seconds), and serves a dashboard's
 snapshot within 300 milliseconds at the 95th.
 
+The [hosted design](hub-data.md#storage-and-retention) keeps source
+facts and host reports partitioned but moves coordinated work to one
+partition per hub. Its placement takes precedence over the original
+arrangement below for claims, leases and workflow decisions.
+
 **Its state is partitioned, so no one object serializes every host.**
 Every table's key starts with its partition:
 

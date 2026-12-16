@@ -208,6 +208,15 @@ verify that work has drained and old credentials can no longer authorize
 effects. Confirm this against running processes and access at the
 sources. Counting marketplace installations cannot establish exclusion.
 
+Use the existing channels. Pin each participating tool to the tested
+release until its channel points at the approved digest. This includes
+the [72-hour promotion delay](ADR-0002-the-plugin-is-its-directory.md)
+on `stable`. Refuse the switch if the pin cannot be held. After cutover
+reject any promotion, rollback or delayed job that would restore the
+old layout, even with an ordinary rollback override. Check at the point
+of updating the channel. Resume automatic updates only on a verified
+channel with these safeguards in force.
+
 Request a version bump in a change note for each affected product.
 Trace [shared build inputs](ADR-0001-bun-typescript-toolchain.md) through
 the [generated contracts](ADR-0020-protocol-chapters-are-generated-and-gated.md)

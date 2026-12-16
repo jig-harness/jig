@@ -205,7 +205,7 @@ unexpired. Reject both even though neither nonce has been seen.
 
 Follow the [proposed pool membership rule](hub-slot-pools.md#one-transaction-per-pool) for every
 grant. Keep the approved scope and revision in the directory and an
-enabled revision in each affected repository, tracker, host and pool
+enabled revision in each affected partition, including the hub's work
 partition. Compare the local enabled revision in the same transaction
 that grants work, renews a lease or [consumes permission](hosted-hub.md#who-may-publish).
 
@@ -405,3 +405,5 @@ On 2026-12-16 an independent Codex reviewer examined the data and
 integration contracts at `dd1c23b6ae8711755080ae4415d1893c2b1bfd05`.
 An independent Codex architecture reviewer examined the revised
 design, including enrollment, at `e985e886e365e469a349481667fbf0324c2591e2`.
+An independent Codex reviewer examined the CLI, shared contracts and
+restore checks at `ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.

@@ -148,6 +148,9 @@ bunx --package @informalsystems/quint@0.35.0 quint verify hubRevocation.qnt \
 
 </details>
 
+The example illustrates the race. Its safe model disables the sixth
+step, so a sequence of states alone cannot replay the refused request.
+
 For a push, model permission consumption, receipt delivery, the durable
 local record preventing reuse, transport handoff and outcome separately.
 No database transaction spans the hub and a remote process. Lose the
@@ -158,15 +161,24 @@ and no second push, even after lease expiry. Keep the block until the
 [source and sender evidence](hub-reliability.md#when-to-call-again)
 settles the attempt. A missing log entry must keep recovery paused.
 
-Have the checker emit the ordered steps and states. Replay accepted
-paths and the inputs from minimized counterexamples through real
-TypeScript handlers, SQLite and separate processes. Control time, crashes
-and the external peer. Compare each decision, stored state and observed
-effect with the safe model. Reject unknown or skipped steps. Break the
-implementation guard independently and require the replay to fail for
-that reason. A checker crash or an empty trace cannot count as finding
-the fault. Keep reproducible cases in the ordinary Bun suite and check
-them against fresh model output in CI.
+For implementation replay, capture an ordered list of attempted actions
+with stable identifiers, arguments and controlled inputs such as time,
+delivery order, random choices and crash points. Include refused calls
+that leave state unchanged. Feed those inputs back through the safe
+model to compute the expected decision, next state and effects at every
+step. Model refusal explicitly. An unexplained disabled action or
+unchanged state cannot stand in for refusal. Use a faulty model's
+counterexample only to supply inputs. When both Quint and Lean cover
+the rule, execute the same cases against the proved transition and
+block on disagreement.
+
+Replay those inputs through the real TypeScript handlers, SQLite and
+separate processes with a controlled external peer. Compare each reply,
+stored state and effect to the safe model. Reject unknown or skipped
+steps. Break the implementation guard independently and require replay
+to catch that fault. A checker crash or an empty trace cannot count as
+finding it. Keep reproducible cases in the ordinary Bun suite and
+check them against fresh model output in CI.
 
 ## Which tests can go
 
@@ -175,6 +187,12 @@ pure decision. Map each retired assertion to the theorem and a replay
 that exercises the production branch. Show that the same deliberate
 [mutation](../GLOSSARY.md) still fails. Keep any case with distinct
 coverage and preserve every required gate and regression guarantee.
+
+Before retirement, extend the [compiled proof check](../tools/formal/check-formal.ts)
+beyond `sorryAx`. Record the expected theorem type, allowed assumptions
+and dependencies with each property. Check the type during compilation,
+reject unapproved axioms in compiled dependencies and require review
+for any change to these obligations.
 
 Keep negative tests for malformed or oversized input, wrong signatures,
 expired access, stale revisions and corrupt records. Check that rejection
@@ -198,7 +216,14 @@ in `turbo.json`. Run `generate` before each consumer's `typecheck` and
 of shipped packages.
 
 Combine package dependencies, the rule index and
-[Jig's change areas](../.config/change-areas.yaml). Run their union.
+[Jig's change areas](../.config/change-areas.yaml). Take the union
+of mappings and dependencies at the base and candidate revisions,
+including old paths on moves and deletions. The required `gates` check
+must reconcile required, selected and completed evidence. A removed
+obligation needs a replacement or a justified retirement. An unexplained
+omission fails even if the full candidate suite passes. Test this by
+moving a handler and dropping its proof mapping.
+
 When scope is uncertain, run everything. Compare selection with full
 runs on the same commits. Compare clean and cached artifacts byte for
 byte. Record missed tasks, elapsed time with cold and warm caches and
@@ -221,3 +246,9 @@ nightly and on release candidates. Require passing release evidence
 for the exact candidate. Record source commit, tool and input digests,
 bounds, checks and selected package digests. Promote only the
 [immutable bytes that passed](../docs/adr/ADR-0004-change-notes-released-after-the-merge.md).
+
+## Review
+
+On 2026-12-16 independent Codex reviewers examined proof and replay,
+the build checks and cutover comparisons at
+`ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.

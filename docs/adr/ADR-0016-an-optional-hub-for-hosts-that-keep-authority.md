@@ -528,9 +528,15 @@ generation before allowing local publication. Uncertainty blocks action.
   In one transaction require the observed generation to be current and
   pending, record eligibility, blockers, offers and the next deadline,
   and clear the pending flag. Discard a stale evaluation in full.
-  Keep pull request work in its repository partition. Give each tracker
-  assignment one authority in a tracker partition even if several
-  repositories match. Preserve host reports as received. Lease
+  Use one [work partition](../../design/hub-data.md#storage-and-retention)
+  per hub for coordinated work, replacing the [original partition
+  rule](#sized-for-50-hosts-partitioned) for those records.
+  Keep source facts and host reports separate. Serialize
+  stops, replacement and permission consumption with the attempt,
+  lease, source branch writer and shared tracker claim in that
+  partition. Hold effects that would require independent authorities.
+  Require a drained transfer before any split. Preserve reports as
+  received. Lease
   expiry alone proves nothing about a process or an external write.
   A [resident dispatcher](ADR-0013-records-not-a-daemon.md) calls out
   for work. The host chooses accounts, keeps execution credentials and
@@ -581,7 +587,9 @@ them before switching. Block on missing evidence. Snapshot the settled state, ex
 writers and advance the [authority generation](../../GLOSSARY.md#authority-generation)
 outside the backup cycle. Keep independently anchored
 [replay evidence](../../design/hub-data.md#storage-and-retention) before
-acknowledging consequential changes. Block recovery on a gap.
+acknowledging consequential changes. Require the versioned state
+change or a verified, independently retained immutable payload.
+Block recovery on a gap or missing payload.
 Install the [tested set](ADR-0004-change-notes-released-after-the-merge.md)
 together. Require a fresh handshake and snapshot before resuming.
 Any recovery that transfers authority requires the same drain,
