@@ -1032,6 +1032,7 @@ and fixes its call. What the script settles, and what the model decides:
 | [explain](skills/explain/SKILL.md) | the sheet's rendering (`skills/explain/scripts/explainer-sheet/`) | what the explanation says and which sources it cites |
 | [red-team](skills/red-team/README.md) | the plan of personas, a fresh agent process per persona where the runtime has no subagents, checking what each reported, and the one report (`skills/red-team/scripts/red-team.ts`) | each persona's reading and findings |
 | [plan-epic](skills/plan-epic/README.md) | the read of the epic and its relations to the end, the lint, the priorities from one rule, the changeset and its approval digest, the writes in a fixed order with each target read again before it is written, and the rendered section (`skills/plan-epic/scripts/`) | which children are obsolete or duplicates, which order between two children is real, the lanes and the one-line intent, and showing the rows that need approval to a person |
+| [accept-epic](skills/accept-epic/README.md) | the read of the epic and every child to the end (a partial list is refused), the census, the child watermark, the description hash, the fetched integration commit, the status-page entries an epic names and whether they are still on that commit, the operator checks it owes, refusing a verdict those facts contradict or a reviewed snapshot that went stale, and the verdict comment with its `epic-acceptance-meta` envelope and last-line marker (`skills/accept-epic/scripts/`); the closure a person confirms afterwards, re-read and bound to the confirmation (`skills/do-item/scripts/epic-sweep.ts --close-accepted`, `--settle-followups`) | whether each acceptance criterion is met by what merged, which leftovers are follow-ups rather than missing scope, the verdict, and the gap sub-issues a rejection proposes for a person to approve |
 | [work-batch](skills/work-batch/README.md) | the proposed batch: solo-only issues and issues another person holds left out, the point budget filled in rank order (`skills/work-batch/scripts/candidates.ts`); each issue's claim (`skills/do-item/scripts/tracker.ts claim`) | whether the issues form one coherent change, and the change itself |
 | [design-brief-builder](skills/design-brief-builder/SKILL.md) | the returned bundle's landing and its browser check (`skills/design-brief-builder/scripts/handback.ts`, `browser.ts`) | the brief, and how the returned design is merged against the repository's fixes |
 | [operator](skills/operator/SKILL.md) | what each answer reads and each request is checked against and writes: `jig ask` and `jig send` (`ask/cli.ts`, `send/cli.ts`) | which address and verb a person's sentence means, how the answer reads in sentences, and whether the person said to send |
@@ -1100,6 +1101,18 @@ stops a model. A team that runs passes unattended should know which:
   session to change both the state and the data used to check it is an
   accepted risk. Revisit it if the state writer or verification data can
   be protected from the pass.
+- **Closing an epic on its verdict.** `/jig:accept-epic` posts a verdict
+  and never closes the epic, moves a tail or files an issue; a person
+  confirms closure with a reply whose last line binds the scope input, the
+  verdict comment and what the closure moves, and `epic-sweep.ts
+  --close-accepted` closes only a clean `ACCEPT` re-read from the tracker and
+  the integration branch (`--settle-followups` settles an
+  `ACCEPT-WITH-FOLLOWUPS` and never closes). Where an unattended pass shares
+  the person's tracker login, it can post that confirmation itself: the
+  confirmation is process evidence, and that a pass never posts one is a rule
+  of its instructions. Revisit this when a pass has a credential that cannot
+  write as the person or closure reads an attested human confirmation a pass
+  cannot create.
 - **Sending a person's command.** `jig send` refuses a person's commands
   in a session the line started (`JIG_LAUNCH`), but in a person's own
   session it cannot tell their yes from the model's: that the operator

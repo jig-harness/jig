@@ -83,6 +83,7 @@ a comment on the pull request, and with the line running
 restarts the drive.
 
 - **Skills:** [`file-issue`](plugin/skills/file-issue/README.md),
+  [`accept-epic`](plugin/skills/accept-epic/README.md),
   [`do-item`](plugin/skills/do-item/SKILL.md),
   [`work-batch`](plugin/skills/work-batch/README.md),
   [`drive-pr`](plugin/skills/drive-pr/README.md),

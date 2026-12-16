@@ -384,6 +384,8 @@ export interface DriveState extends CircuitBreakerState {
    * the reviewer's own round ceiling (`pruneRoundPaths`'s own header).
    */
   roundPaths: RoundPaths[];
+  /** Per-round review/CI/conflict observations mirrored on the drive ledger (`ledger-round-evidence.ts`); absent until recorded. */
+  roundEvidence?: import("./ledger-round-evidence.ts").LedgerRoundObservation[];
   /**
    * The round the structural-churn brake last parked at (`churn.ts`): the
    * round evidence at or before it is consumed, so the brake fires again only

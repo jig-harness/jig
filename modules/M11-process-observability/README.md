@@ -124,6 +124,25 @@ inspect; tracker reconciliation is the explicit write boundary. The
 
 The model as a copyable narrative is [`templates/TELEMETRY.md`](templates/TELEMETRY.md).
 
+## Measure the work behind a review finding
+
+Follow a claim from its first appearance through investigation and resolution.
+Count it once across rounds, including a later correction or rejection.
+Keep the independent verdict on its validity separate from what the author
+did. An author may defer a real defect or accept an unnecessary edit.
+
+For a comparable set of changes, report the cost of running the reviewer,
+agent work spent checking and repairing findings, and observed human effort
+separately. Include investigations of false alarms. For each measure, divide
+the total only by distinct confirmed defects in the same changes with that
+measure completely observed. Compare reviewers only on changes measured for
+both. If the sets cannot be matched, a measure is incomplete, or no defect was
+confirmed, report only the observed totals. Show unresolved claims, missing
+measurements and the share of changes covered alongside each result. Leave
+unobserved effort unknown.
+Elapsed time between comments measures delay. It cannot tell you how long
+someone spent investigating.
+
 ## Merge conflicts: share and coverage
 
 Parallel work's conflict rate measures pull requests, rather than how many
@@ -158,6 +177,55 @@ incomplete populations.
 The [`drive-pr` scoreboard](../../plugin/skills/drive-pr/README.md) is the
 runnable form; [M12](../M12-parallel-agent-ergonomics/README.md) owns the
 practice of acting on recurring conflict paths.
+
+## Counting waits without dropping open work
+
+A measure of waiting (for a review, a person's answer, a merge) errs in the
+direction that flatters. Count only the waits that ended inside a window,
+and the longest waits drop out, because they are still open; so does every
+wait that began before the window. A window with a stuck queue then reads
+as a quick one. Count waits so that open work stays in:
+
+- **Keep both edges.** A wait already open when the window starts counts
+  from the window's start, and one still open when it ends counts to its
+  end, marked open. Report the oldest outstanding wait beside the median of
+  the ended ones, and arrivals and clearances a day over the window and its
+  most recent part, so a growing queue shows as growing.
+- **Unknown is not empty.** A record speaks only for the stretches it was
+  written in. A gap in its writer's heartbeat, a stretch written before the
+  writer recorded waits at all, and a stretch in which its reads were
+  failing are each unknown. Report coverage, the share of the window
+  observed, first, and never read an unobserved stretch as a queue with
+  nothing in it.
+- **Bound what was not seen.** A wait first seen at the end of an
+  unobserved stretch began somewhere inside it, and one seen in the first
+  record of all may have begun any time before. Count each as a
+  [censored wait](../../GLOSSARY.md#censored-wait) with the bound the record
+  gives, never as starting when it was first seen.
+- **Keep two series where the record is incomplete.** One counts the waits
+  the record shows; the other adds each wait it allows but does not show:
+  work that ended with no sign of having waited, or a wait whose end no
+  record shows. Where the record is observed, the true queue lies between
+  them, and only a conclusion both support stands, as the
+  [merge-conflict share](#merge-conflicts-share-and-coverage) is bounded by
+  counting its unknown pull requests both ways.
+- **Time an end by the record that shows it.** When only a later event
+  implies a wait's end (a merge known from the follow-up that came after
+  it), the end lies before that event; say so beside the figure.
+- **Keep who must act apart.** Waits a person clears (an answer, an
+  approval, a merge by hand) are the review queue. Waits that clear by
+  themselves (a delegated merge, a check, a serialized hold) are reported
+  beside it, not in it, so the automation's progress does not hide a
+  person's backlog.
+
+The [dispatch board](../../design/dispatch-board.md#what-waiting-cost)
+designs [ready episodes](../../GLOSSARY.md) so that a ready pull request's
+wait is recorded rather than inferred. An experimental, read-only study
+([tools/review-capacity/](../../tools/review-capacity/README.md)) counts the
+waits in a [dispatcher](../../GLOSSARY.md)'s
+[outcome log](../../GLOSSARY.md) this way, and
+[M12](../M12-parallel-agent-ergonomics/README.md#limiting-starts-at-the-slowest-stage-a-worked-example)
+uses the count to decide whether to limit new starts.
 
 ## Heartbeat: a stopped schedule is stale, never green
 

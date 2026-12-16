@@ -24,6 +24,7 @@ import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import { serveDashboard } from "./dashboard.ts";
 import type { ActSettings } from "./lib/dashboard-acts.ts";
 import type { DashboardHub } from "./lib/dashboard-config.ts";
+import type { ViewerScope } from "./lib/dashboard-viewer-scope.ts";
 import { parseListen, type Listen } from "./lib/listen.ts";
 import { existingStateDb } from "./lib/state.ts";
 import { stateRoot } from "./receipts.ts";
@@ -82,9 +83,10 @@ export function readerSettings(
   socket: string | null = null,
   acts: ActSettings | null = null,
   hub: DashboardHub | null = null,
+  viewerGrants: readonly ViewerScope[] | null = null,
 ): string {
-  // The socket, acts and hub join the fingerprint only when set, so a host
-  // without them keeps the fingerprint its running reader recorded.
+  // The socket, acts, hub and viewer grants join the fingerprint only when set,
+  // so a host without them keeps the fingerprint its running reader recorded.
   return createHash("sha256")
     .update(
       JSON.stringify({
@@ -94,6 +96,7 @@ export function readerSettings(
         ...(socket === null ? {} : { socket }),
         ...(acts === null ? {} : { acts }),
         ...(hub === null ? {} : { hub }),
+        ...(viewerGrants === null ? {} : { viewerGrants }),
       }),
     )
     .digest("hex");
@@ -187,6 +190,9 @@ function servedAs(
     ...(options.socket == null ? {} : { socket: options.socket }),
     ...(options.acts == null ? {} : { acts: options.acts }),
     ...(options.hub == null ? {} : { hub: options.hub }),
+    ...(options.viewerGrants == null
+      ? {}
+      : { viewerGrants: options.viewerGrants }),
     ...(options.dataRoot === undefined ? {} : { root: options.dataRoot }),
     ...(options.requireToken
       ? {}
@@ -205,6 +211,8 @@ export async function keepDashboard(options: {
   acts?: ActSettings | null;
   /** Optional hub feed source (`dashboard.hub`); `null` or absent for local SQLite. */
   hub?: DashboardHub | null;
+  /** Server-side viewer grants (`dashboard.grants`); `null` or absent for the owner view. */
+  viewerGrants?: readonly ViewerScope[] | null;
   /** The `jig.ts` this reader runs, recorded so a status can compare it with the installed copy. */
   entry?: string;
   root?: string;
@@ -221,6 +229,7 @@ export async function keepDashboard(options: {
     options.socket ?? null,
     options.acts ?? null,
     options.hub ?? null,
+    options.viewerGrants ?? null,
   );
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const marker = reportGeneration(root);

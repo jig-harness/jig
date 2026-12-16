@@ -37,18 +37,48 @@ Define migration of existing identities before changing normalization rules.
 ### Evidence handling
 
 Logs and test output can carry credentials and personal data. Evidence
-passes a sanitizer before it is stored, given to a model or written to a
-tracker, so the reconciler never holds unsanitized output. What the sanitizer
-removes is the consumer's, but a sanitizer is required: without one, triage
-fails visibly rather than storing raw output. Store bounded excerpts and links
-to the CI run's own logs, which keep that provider's access control and
-retention, rather than copies of whole logs. Excerpts stay in that store:
-issues and comments carry the classification, the fingerprint and links to
-the stored evidence and the CI run, never excerpts, because a tracker copy
-outlives the evidence's expiry. Each stored observation records
-when it expires, and a scheduled pass deletes expired evidence from durable
-state while keeping the fingerprint, issue ID, streak and breaker state the
-lifecycle needs. The retention period is a consumer value.
+passes the required consumer-defined sanitizer — redaction patterns or a
+default-branch script — before it is stored, given to a model or written to a
+tracker, so the reconciler never holds output that has not passed through
+it. Missing, unreadable-on-default-branch, or runtime-failing configuration
+fails triage visibly rather than storing raw output. A successful run does not
+prove output is secret-free: it can miss a secret the consumer's patterns or
+script do not match. Store bounded excerpts and a link to the CI run's own
+logs, which keep that provider's access control and retention, rather than
+copies of whole logs. Excerpts stay in that store: issues and comments carry
+the classification, the fingerprint, evidence record IDs, the CI run link,
+and evidence-derived text that passes through the sanitizer, never excerpts.
+Each stored observation
+records when it expires. On expiry
+the stored excerpt goes while its evidence record ID and the CI run link
+stay. Each host's own scheduled job removes or redacts expired evidence in
+its local durable state (stored observations, launch and decision records);
+for launch records it re-reports the redacted records through its outbox, so
+the hub's retained host report copy
+([How long it keeps things](control-plane.md#how-long-it-keeps-things)) and
+`hub_feed_projections` fold are recomputed; the dashboard and `jig ask` read
+those records and store no copy. Each host's own scheduled expiry job removes
+or redacts evidence-derived tracker text that its passes or reconciler posted
+under that host's tracker identity through journaled and fenced `Tracker`
+operations (adding a comment edit to the shared interface), reserving each
+edit or deletion durably before calling the tracker; the owner-leased
+reconciler does the same for text it posted, and evidence-derived text from
+an identity no host owns is flagged as a conflict or a need for a person
+rather than overwritten. Redaction preserves a decision record's schema,
+option IDs and answer binding so readers still read it as that decision, and
+leaves the fingerprint, classification, canonical issue ID, evidence record
+ID, CI run link, and durable streak and breaker state the lifecycle needs.
+The outcome log
+(`plugin/RECORDS.md` `log`) and its monthly `dispatch-outcome-log` JSONL
+copies are never removed or redacted, so nothing evidence-derived enters
+them. They carry no log excerpts or hypothesis ledgers. Their `ended` rows
+keep the `closing-report/v1` fields the closing report store retains
+(conclusion, cause, next step, question, decision, gate failure and writer)
+beside closed outcome codes, launch record IDs, target links and reason text,
+but those fields are written without evidence-derived text: an `uncertain`
+outcome's hypothesis ledger appears in the row only as the ID of the
+decision record that expiry redacts. The retention period is a consumer
+value.
 
 ### Durable per-cause state
 
@@ -133,14 +163,17 @@ other causes progressing when their independent state can be handled safely.
   plugin skill if skills run it, or an M11 reference if they do not.
 - Reuse the shared tracker interface and its Linear adapter
   ([above](#tracker-interface-and-retry-safety)); add only the operation
-  support needed for verified retries and creator checks. Test duplicate
+  support needed for verified retries and creator checks, and the comment
+  edit that expiry of evidence-derived tracker text needs (the interface has
+  `deleteComment` but no edit), each with conformance tests. Test duplicate
   observations, concurrent first failures, a fingerprint copied onto an issue
   the reconciler did not create, a stale owner's tracker write landing after
   a replacement took the lock, ambiguous create/comment timeouts, crashes, out-of-order
   recovery, partial evidence, independent causes, N = 1, suppression,
   recovery followed by recurrence, a planted secret that reaches neither the
-  state, the model input nor the tracker, and expired evidence deleted with no
-  excerpt left in the tracker. Prove
+  state, the model input nor the tracker, and expired local evidence deleted
+  or redacted with no excerpt left in the tracker and expired
+  evidence-derived tracker text removed or redacted by its poster. Prove
   the tests fail before trusting them.
 - Wire evidence-only collection and separate triage in a consumer, with its
   labels, ownership and threshold policy. Observe a persistent failure and a
@@ -151,6 +184,8 @@ other causes progressing when their independent state can be handled safely.
 
 Repairing the product, approving intended changes and provider-specific
 browser classification remain outside this reconciler. The retention period
-and the sanitizer's rules are consumer values; the sanitizing and deletion
-steps [above](#evidence-handling) are part of the reconciler. The heartbeat still detects schedules that stop;
-absence of a result is never scheduled-failure recovery.
+and the sanitizer's rules are consumer values. The sanitizing step and the
+reconciler's own removal or redaction of the text it posted are part of the
+reconciler; expiry of everything else is each host's scheduled job
+([above](#evidence-handling)). The heartbeat still detects schedules that
+stop; absence of a result is never scheduled-failure recovery.

@@ -382,6 +382,17 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/plan-epic/"
 
+  accept-epic:
+    title: "accept-epic skill"
+    category: skill
+    paths: ["plugin/skills/accept-epic/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/accept-epic/"
+
   docs-skill:
     title: "docs skill"
     category: skill

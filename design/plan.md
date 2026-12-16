@@ -907,17 +907,38 @@ pull request per step:
   `scripts/check-portability.ts` and single-partition Drizzle SQLite.
 - **Shared cause fingerprint and fail-closed sanitizer**: versioned
   normalization (`plugin/shared/remediation-fingerprint.ts`) stripping run IDs,
-  SHAs, timestamps and transient IDs, plus a fail-closed consumer sanitizer
-  (`plugin/shared/remediation-sanitizer.ts`) so raw or unsanitized output never
-  reaches durable state, model prompts or tracker comments, and stored
-  evidence is deleted on its consumer-selected expiry.
-- **Owner-leased M11 canonical-issue reconciler** (after `#3219`): read
-  `ci.watch_workflows` strictly from the repository's default branch, confirm
-  failed runs on the forge at use, run `plugin/shared/ci-infra.ts` with at most
-  one capped rerun on verified infrastructure faults, keep one creator-verified
-  canonical tracker issue per cause with flood-breaker suppression after `N`
-  consecutive failures, close automatically on a complete passing run that
-  covers the failing job, and suspend on hub outage or lapsed owner lease.
+  SHAs, timestamps and transient IDs, plus a required consumer-defined
+  sanitizer (`plugin/shared/remediation-sanitizer.ts`; redaction patterns or a
+  default-branch script) that can miss secrets and fails visibly when missing,
+  unreadable on the default branch or failing, so output that has not passed
+  through it never reaches durable state, model prompts or tracker text.
+  Stored observations record consumer-selected expiry; the outcome log is
+  never redacted and so never carries evidence-derived text (rules in
+  [scheduled-failure-reconciliation.md § Evidence handling](scheduled-failure-reconciliation.md#evidence-handling)).
+- **Owner-leased M11 canonical-issue reconciler and expiry jobs** (after
+  `#3219`): read `ci.watch_workflows` strictly from the repository's default
+  branch, confirm failed runs on the forge at use, run
+  `plugin/shared/ci-infra.ts` with at most one capped rerun on verified
+  infrastructure faults, keep one creator-verified canonical tracker issue per
+  cause with flood-breaker suppression after `N` consecutive failures, close
+  automatically on a complete passing run that covers the failing job, and
+  suspend on hub outage or lapsed owner lease. Add each host's own scheduled
+  expiry job, which removes or redacts expired evidence in its local durable
+  state (stored observations, launch and decision records); for launch records
+  it re-reports the redacted records through its outbox so the hub's retained
+  host report copy and `hub_feed_projections` fold are recomputed, while the
+  dashboard and `jig ask` read those records and store no copy. The same host
+  job removes or redacts evidence-derived tracker text its passes or
+  reconciler posted under that host's tracker identity (canonical issue
+  summary, hypothesis ledger, framed card) through journaled, fenced `Tracker`
+  operations (adding a comment edit to the shared interface), reserving each
+  edit or deletion before calling the tracker; the owner-leased reconciler
+  does the same for text it posted, and text from an identity no host owns is
+  flagged as a conflict or need for a person rather than overwritten.
+  Redaction preserves a decision record's schema, option IDs and answer
+  binding, and expiry keeps the evidence record ID, CI run link, fingerprint,
+  classification, canonical issue binding, and durable streak and breaker
+  state.
 - **Bounded investigation pickup** (after `#3217`, `#3218` and `#240`): claim
   the canonical issue through hub-fronted `SharedRecords` and the tracker
   fence, inspect bounded redacted logs via `parse-ci-log.ts` and
@@ -927,7 +948,8 @@ pull request per step:
   merges), `ops-or-env` (no pull request; `parked-decision/v1` `Do` card on
   `pickup@owner/name#KEY` with manual steps, never mutating operations),
   `flake` (evidence plus capped rerun and flake-rate escalation), or
-  `uncertain` (sanitized hypothesis ledger framed as `Investigate`).
+  `uncertain` (evidence-derived hypothesis ledger framed as `Investigate`,
+  removed or redacted when its evidence expires).
 - **Host-health read-only ops framing** (after `#3220`): turn silent-host and
   host-health hub telemetry into deduplicated framed `Do` or `Investigate` ops
   cards naming affected hosts, unfinished follow-ups and local recovery
@@ -935,13 +957,22 @@ pull request per step:
 
 Done when a watched non-PR workflow failure wakes an enrolled owner host
 through the hub's `changes` feed without adding App permissions or storing raw
-logs on the hub, a missing or failing sanitizer fails visibly without leaking
-output and expired stored evidence is deleted on schedule, the reconciler
-maintains one canonical issue per cause across recurrences and closes it on a
-complete passing run that covers the failing job, a claimed investigation
-pickup terminates cleanly in each closed exit outcome with draft-only
-pull requests and framed `Do`/`Investigate` cards, and silent-host telemetry
-produces a framed ops card without remote host access.
+logs on the hub, and a missing, unreadable or failing consumer-defined
+sanitizer fails visibly without leaking output. Expiry removes or redacts
+stored observations and launch and decision records on each host and
+re-reports redacted launch records so the hub's report copy and
+`hub_feed_projections` fold are recomputed. Each host's own expiry job
+removes or redacts evidence-derived tracker text its passes or reconciler
+posted under that host's tracker identity, the owner-leased reconciler does
+the same for text it posted, and unknown-identity text is flagged for a
+person. The evidence record ID and CI run link stay when evidence expires,
+and the outcome log and its JSONL copies are never redacted and carry no
+evidence-derived text. The reconciler maintains one canonical issue per cause
+across recurrences and closes it on a complete passing run that covers the
+failing job, a claimed investigation pickup terminates cleanly in each closed
+exit outcome with draft-only pull requests and framed `Do`/`Investigate`
+cards, and silent-host telemetry produces a framed ops card without remote
+host access.
 
 ### 63. Enterprise hub authentication and per-contributor dispatch
 
