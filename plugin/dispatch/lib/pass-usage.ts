@@ -95,13 +95,18 @@ export interface PassUsageRow {
   delegatedRole: string | null;
 }
 
-/** How a pass ended. */
+/**
+ * How a pass ended. The wrapper stops a pass at its deadline the way it
+ * stops one for a forwarded signal, so a pass stopped at its deadline is
+ * marked interrupted too: the deadline decides, so a report can tell a pass
+ * that ran out its `pass_timeout` from one the host stopped.
+ */
 export function passOutcome(
   ran: Pick<Ran, "code"> &
     Partial<Pick<Ran, "signal" | "timedOut" | "interrupted">>,
 ): PassOutcome {
-  if (ran.interrupted === true) return "interrupted";
   if (ran.timedOut === true) return "timed-out";
+  if (ran.interrupted === true) return "interrupted";
   if (ran.code === 0) return "succeeded";
   return ran.code === null && ran.signal != null ? "signalled" : "failed";
 }
