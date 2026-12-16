@@ -120,7 +120,12 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)
   (epic scope),
   [ADR-0024](docs/adr/ADR-0024-epic-children-are-admitted-in-parallel.md)
-  (parallel epic children), and
+  (parallel epic children),
+  [ADR-0011](docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md),
+  [ADR-0013](docs/adr/ADR-0013-records-not-a-daemon.md),
+  [ADR-0014](docs/adr/ADR-0014-addresses-are-derived-and-requests-are-records.md)
+  and [ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
+  (dispatch, requests and hub authority), and
   [ADR-0032](docs/adr/ADR-0032-procedure-permissions.md) (procedure permissions).
 - **HITL (human-in-the-loop) decisions**: publishing/visibility, licence,
   deleting seed material, and anything touching the origin-reference boundary —

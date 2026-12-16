@@ -750,6 +750,11 @@ Done when a repository that uses Jig and has no reviewer of its own adds the pub
 
 ### 49. The hub: a shared control plane for many dispatchers
 
+The [hosted hub proposal](hosted-hub.md) connects this item with the
+dispatcher (33) and dashboard (42). At a coordinated cutover it would
+replace independent dispatch and the dashboard and outage rules below.
+Implementation planning for the proposal follows design review.
+
 Every host that dispatches reads the forge and the tracker by itself, so
 hosts that dispatch for one team or one person spend one credential's
 limits several times over. One repository's pickups are dispatched from

@@ -63,6 +63,12 @@ item 42), the addresses that `jig ask` and `jig send` derive
 ([Addresses chapter](../plugin/protocol/addresses.md)), and the governed transports for
 outbound calls ([outbound-calls.md](outbound-calls.md), item 55).
 
+The [hosted hub proposal](hosted-hub.md) replaces the levels, scheduling,
+authority, server placement and outage rules below at a single breaking
+cutover. The standalone harness remains. All automated dispatch then
+requires the hub. Its [protocol transition](hub-interfaces.md) takes
+precedence over the usual version overlap for that cutover.
+
 ## How it works
 
 ### Levels of use, each whole without the next
@@ -1496,6 +1502,10 @@ strategy the built-ins lack can be added without changing them.
 
 ### One view of every host
 
+This is the earlier arrangement for a dashboard that consumes the source feed.
+The [hosted application](hosted-hub.md) reads the hub's own inventory
+directly and can also show work no host has reported.
+
 The hub serves the source feed, so a dashboard that names the hub as its
 source shows every enrolled host's work, each fact stamped with its host,
 and its Needs you covers them all, with the hub's own health beside them.
@@ -1514,9 +1524,8 @@ a private-network front, as it reaches a host's page today
 ([dispatch-dashboard.md § A front on a private network](dispatch-dashboard.md#a-front-on-a-private-network)),
 and sees every host at once. Neither the page nor `/feed` is ever
 published through the webhook tunnel. The views API between a page and
-its own server does not change. This is the dispatch dashboard's only way
-to show several hosts: a person with several machines runs a hub in its
-smallest form, on the host that already dispatches.
+its own server does not change. A person with several machines can run a
+hub in its smallest form on the host that already dispatches.
 
 People sign in to the hub's page through that front, which names the
 viewer, and see the repositories its grants give them. A viewer's grant is

@@ -1,0 +1,211 @@
+# What the hub can show and what a team can learn
+
+**What problem this solves.** A pull request opens while every execution
+host is asleep. A person should see it as soon as the source reports it.
+Later the team wants to know why small changes took all week, which
+checks helped and what the work cost.
+
+This chapter of the [hosted hub proposal](hosted-hub.md) describes the
+live dashboard and the evidence behind comparisons. Today the
+[hub](../plugin/hub/README.md) already keeps source facts, but its
+[dashboard reader](../plugin/hub/core/feed-world-load.ts) looks up
+targets named in host reports. The proposed page starts with the sources.
+
+## The live inventory
+
+Keep a current row for each in-scope item and pull request. Key it by
+source instance, repository or tracker namespace, kind and stable source
+identifier. Keep names and numbers as aliases. Record explicit links
+between items and pull requests, including who supplied each link.
+Allow several on either side. An ambiguous branch name leaves rows
+separate.
+
+| Who knows | What the page can show |
+| --- | --- |
+| Tracker | Title, state, priority, assignee, estimate, dependencies and source update time |
+| Forge | Open, draft, closed or merged, labels, head and base commits, checks, reviews, conversation count, unresolved threads, files, additions and deletions |
+| Drive records | Review rounds, verified commit, stops and gaps in the history |
+| Hub in [managed mode](../GLOSSARY.md#managed-mode) | Eligible or waiting work, reasons, decisions, attempts and acknowledged results |
+| Execution host | Session, occupied slots, progress, usage and last report time |
+
+Keep source revision, source update time, hub observation time and latest
+successful confirmation per fact family. A check delivery cannot refresh
+reviews. Reject older revisions. When order is uncertain, request one
+[governed read](outbound-calls.md) and mark the disputed fact unknown.
+Show the age and extent of incomplete inventories. Delete only on explicit
+removal or complete reconciliation of the same scope.
+
+Work shows the source state beside the execution state. For an offline
+host, show when it last reported, exclude its slots from current capacity
+and label its spend “through last report”. Keep counting any costs
+reported independently, such as a hosted review. Opening a page spends
+no upstream reads. Replaying host reports cannot reopen closed work.
+
+In Merge, show candidates with the configured ready or converged label
+as **Checking** until the [shared readiness rule](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
+places them. Bind comparisons to both commits. A change to either
+invalidates dependent evidence and clears the command, including while
+the forge recomputes mergeability. Recheck affected comparisons centrally.
+A confirmed conflict leaves Merge and updates Work in the same
+[viewer feed](../GLOSSARY.md#viewer-feed) batch. A phone resuming after
+a missed base change must clear stale actions before showing fresh data.
+
+## Measurement and comparison
+
+At pickup, preserve the original forecast of elapsed time, effort and
+cost for the item or change, including the source, revision, time, units
+and any range. Capture type, area, size, expected complexity and the
+[routing rules](agent-routing.md) in force.
+Keep subsequent estimates as revisions. A default routing tier cannot
+supply a missing estimate. Compare points within their own scale and
+numeric forecasts only against observations in the same units. Show
+actual scope changes, touched areas, files and review rounds alongside
+the original classification.
+
+Join the [work order](../GLOSSARY.md#work-order), attempt and
+[authority generation](../GLOSSARY.md#authority-generation) to the
+host's launch and any child runs. Preserve each attempt's actual model,
+effort setting, harness, procedure version, start, end and outcome.
+Key observations by source and stable event identifier. A newer revision
+replaces the prior contribution. Count each provider charge once across
+reporters, even on replay. Count an actual retry even if it failed.
+Count a merge once per repository and pull request. A shared launch counts
+once overall and stays unallocated across affected items unless its
+parts are measured independently.
+
+| Question | Measurement |
+| --- | --- |
+| Where did time go? | Measure pickup to confirmed merge. Plot active intervals and waits for checks, capacity and people on separate tracks. Count concurrent slot hours separately from elapsed time. Clip waits to the window and flag open ends. Report outstanding age, arrivals, completions and observation gaps. |
+| What did it cost? | Report [pass usage](../plugin/dispatch/lib/pass-usage.ts) to the hub before local pruning. Separate metered charges, rate-based estimates with price version, subscription tokens, reservations and missing bills. Keep outbound request quotas separate. Exclude child tokens already in parent totals and [overlapping worker records](../plugin/dispatch/lib/capacity-workers.ts) from additional charges. |
+| What did verification buy? | Show runs, retries, independently confirmed findings by severity, false alarms, unresolved claims, reverts and defects confirmed after merge with their observation window. A resolved thread establishes disposition alone. |
+
+Follow [M11](../modules/M11-process-observability/README.md#measure-the-work-behind-a-review-finding)
+and the [review finding cost study](review-finding-cost-study.md)
+([#3427](https://github.com/jig-harness/jig/pull/3427)). The study uses
+locally assembled evidence. Where supplied, join repeated findings by
+change and normalized cause. Keep reviewer spend, responding agent
+investigation and repair, observed human effort and elapsed wait distinct.
+Withhold cost per confirmed finding for incomplete measurements, unmatched
+changes or zero confirmations. Show observed totals, sample sizes and
+coverage. Keep simulations and controls separate.
+
+## Seeing where the work went
+
+In **Health**, align daily charts of merges, oldest wait, metered spend
+by stage and confirmed defects. Shade gaps and show counts under each
+point. For cost per merge, divide the complete spend on a set of merged
+changes by their distinct count. Show costs of open and abandoned work
+beside it. Withhold the ratio if costs are missing or no changes merged.
+Compare equal windows side by side. Filter by repository, area, work type, size,
+complexity, procedure, version or model where permitted. Show raw changes
+beside rates weighted to the baseline's [workload mix](../GLOSSARY.md#workload-mix).
+Keep open and unknown cases visible. Withhold comparisons when groups
+cannot be matched. Never average daily medians.
+
+Select an interval to plot estimates against actuals with a diagonal
+for equal values, or distributions per size for categories. Select a
+point to open its timeline in Work with the change, review evidence and
+cost of each attempt. Offer a table with units and text labels that
+supports the same selections by keyboard or touch. A phone loads the
+selected detail on demand.
+
+**Worked example.** Of 12 small changes estimated at two hours each,
+eight merged within two hours, two took six hours and two remain open.
+The chart shows 8 of 10 completed on time with two outstanding. Both
+late changes spent four hours waiting for the same check. Their
+timelines show one paid retry each at three dollars. Human effort remains
+unknown. Inspect the failed checks and missing test setup before proposing
+a shared fixture and an earlier verification step. Compare matched changes
+after the trial for waiting time, retry spend and defects confirmed after
+merge. A shorter wait alone cannot establish that the check preserved quality.
+
+Apply [viewer grants](hub-interfaces.md#who-can-do-what) **before**
+joins, totals, filter choices, charts and export. Keep public facts apart
+from private host measures, including usage, release and capacity.
+Never expose a hidden contribution by subtracting visible counts from a
+fleet total. Offer a paged, versioned [JSON Lines](../GLOSSARY.md)
+download of the selection with definitions, units, window, coverage, approximation and
+source revisions. Bind pages to a fixed observation cutoff and
+[grant revision](../GLOSSARY.md#grant-revision). Recheck each page and
+cancel on revocation. Exclude credentials, paths, prompts, diffs and
+comment bodies. A downloaded copy is under the recipient's control.
+
+## Storage and retention
+
+Keep repository facts and workflow records in their repository partition,
+host reports in their host partition and grants in the directory.
+Commit a change and the local record of what to refresh together.
+Background jobs consume these records in bounded batches, checkpoint
+progress and merge authorized results across partitions. Bound concurrent
+queries and reserve capacity for webhook acknowledgements, renewals and
+live reads. Show how far each chart has caught up.
+
+Keep [existing source limits](control-plane.md#how-long-it-keeps-things)
+and separate short-lived operational telemetry from trend data. Proposed
+limits for **new numeric observations** run from the end of each period.
+
+| Keep for | Detail available |
+| --- | --- |
+| 28 days | Individual measurements with restricted evidence links, exact pooled distributions and corrections |
+| 400 days | Daily totals, denominators, missing counts and histograms, which count samples in fixed ranges |
+| 24 months | Monthly summaries with the same units, definitions and range boundaries |
+
+Use whole days and months in Coordinated Universal Time. Record late
+events against the period in which they occurred. Publish each summary
+before pruning its inputs or mark a gap if the job missed expiry.
+Read one resolution per interval. Merge compatible range counts
+and display the range containing a percentile once samples expire. Never
+infer exact values or offer filters lost with detail. Group separately
+by permission boundary so a narrower grant can exclude whole groups.
+Rebuild affected periods on correction or deletion. Where evidence has
+expired, withdraw affected summaries until a verified replacement arrives.
+Propagate withdrawal through monthly totals, caches and exports in progress.
+Replay must respect expiry and purge markers. Keep deletion records
+outside the restore set for as long as a backup could revive the data.
+
+Protect pending and uncertain writes, stops, retry limits, requests and
+receipts independently of chart and feed expiry. Back up authoritative
+managed records separately from derived views. On restore invalidate
+cursors, apply subsequent deletions and revocations, rebuild from retained
+evidence and mark missing intervals. Follow the [recovery rules](hosted-hub.md#changing-mode-and-recovering-authority).
+Quarantine grants for at least six minutes, reconcile external effects
+and advance the durable authority generation.
+
+## Deployment and acceptance
+
+The standalone local harness runs `do-item` and `drive-pr` without a hub
+for unmanaged work. At [cutover](hosted-hub.md#changing-mode-and-recovering-authority),
+mark the start of measurement coverage and leave earlier gaps visible.
+Managed automation starts with a hub and one attached dispatcher on the
+same machine. More hosts can attach later. Run the [Bun](../GLOSSARY.md)
+hub with SQLite in a container under a separate operating system user,
+isolated from sessions. A private installation can use a [polling integration](hub-interfaces.md#external-sources-and-chat)
+with read-only source access and permission to submit observations alone.
+Webhook delivery requires a listener reachable by the sender.
+
+Keep the [storage interface](control-plane.md#storage) partitioned.
+PostgreSQL on demand needs its own schema, operations and migration tests.
+A possible Cloudflare Workers deployment uses one SQLite-backed Durable
+Object per partition and alarms for scheduled work. Neither alternative
+is assumed available. Require equivalent permission, replay, restore and
+load tests before claiming parity. Refuse features requiring local programs
+on a serverless adapter.
+
+At the [target load](control-plane.md#the-size-it-is-built-for), exercise
+50 hosts, 30 repositories, 500 open targets, 10,000 deliveries per day
+and bursts of 20 per second for a minute. Add ten live pages, usage reports,
+export and pruning together. With [30-second holds](hub-interfaces.md#http-and-reconnects)
+even idle clients average two requests a second before renewals.
+Check the 95th percentile for snapshots (300 milliseconds) and host reads
+(500 milliseconds), and the 99th for webhook acknowledgements (one second).
+Measure source delay separately from time between applying a change and
+painting it. Track upstream calls, storage growth and telemetry cost.
+Replay one billing receipt after reconnect. Retry costs in the example
+must remain six dollars. A corrected charge changes the total once.
+Narrow the grant during export and check that neither the next page nor
+an older summary discloses the removed repository.
+
+The detailed measurement schema, chart designs, retention sizing and
+statistical validation belong to a later data design. These comparisons
+inform experiments. They grant no authority to change routing or retire
+checks.

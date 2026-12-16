@@ -43,6 +43,10 @@ Orca is its first session runtime
 ([ADR-0011](docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)),
 with others through the same interface.
 
+The [hosted hub proposal](design/hosted-hub.md) would replace the timer.
+The dispatcher would wait for work from the hub and decide what its
+machine can run.
+
 ### 56. The epic planner: every epic planned, and its plan kept current
 
 `/jig:plan-epic` reads an epic and its children on GitHub Issues, Linear or
@@ -176,6 +180,10 @@ person made it. The first stage puts each pull request's status on the dispatch
 dashboard a team already runs. A person decides on the rest once that stage
 is in use.
 
+The [hosted dashboard proposal](design/hub-data.md) would move the page
+to the hub. A new pull request could then appear on a phone even with
+every dispatcher offline.
+
 ### 34. Jig in the Orca ecosystem
 
 [Orca](https://www.onorca.dev) is one of the workspace runtimes Jig's
@@ -247,22 +255,19 @@ Done when a repository that uses Jig and has no reviewer of its own adds the pub
 
 ### 49. The hub: one control plane for many dispatchers
 
-A team or a person who runs the dispatcher on several machines can add one
-service that every host calls, the [hub](GLOSSARY.md). The forge and the
-tracker tell it of each change through their webhooks, and an hourly check
-catches anything they missed. So the hosts stop reading for themselves, and
-rate limits are spent once, where something changed or a fact has gone stale. Each host
-waits to be told where something moved, rather than asking about every repository every
-minute. Its claims let
-several hosts pick up one repository's work, and it tells a person when a
-host stops. It shows every host's work and its own health on one
-dashboard, phone included. Later it offers work to whichever host has a
-free slot, in an order each team can set. The hub runs where the team
-chooses: as a process or a container on its own machine, with only its
-webhook address public, or on a serverless platform (Cloudflare first).
-A host can dispatch with its own credentials without enrolling. During a
-hub outage, enrolled hosts keep driving, picking up work and reading
-directly. Owner duties wait for verified permission.
+The [hosted hub proposal](design/hosted-hub.md) gives teams a choice.
+People run skills directly on their machines or use the hub for
+automation. The simplest setup runs the hub and a dispatcher together.
+A team can add more machines as it grows.
+
+The hub learns of changes from the forge and tracker and checks for
+anything it missed. A private installation can read those changes on
+a schedule. The hub shows what needs attention and offers work to
+machines with room to run it. Each machine keeps its own credentials.
+
+The switch requires a planned outage. It retires independent dispatch.
+If the hub goes offline, new automated starts and writes pause until
+the machines can verify their permission again.
 
 ### 54. The line in a team's chat
 

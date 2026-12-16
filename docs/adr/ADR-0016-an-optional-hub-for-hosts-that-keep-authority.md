@@ -2,10 +2,10 @@
 title: "ADR-0016: An optional hub serves hosts that keep authority"
 type: adr
 status: amended
-description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) with a Cloudflare adapter planned after the claims and owner-leases wave, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; its first wave is built after the week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; optional hub-native human sign-in behind a portable HumanAuthPort (GitHub OAuth first, OIDC second) coexists with private-network fronts and enables IdP-verified host self-enrollment, contributor-only dispatcher mode and host-owner-scoped /feed visibility; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
+description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.10"
-last_updated: 2026-12-15
+version: "1.11"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -56,6 +56,13 @@ than one host, is what the pre-wave measurement was taken to answer; the
 decision below was taken with that measurement as the gate to building.
 
 ## Decision
+
+The [hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111)
+sets the target for automation. At cutover it replaces the rules below on
+independent dispatch, offline fallback, workflow ownership and dispatcher
+lifetime. It also changes how the hub serves readers, receives observations
+and delivers notifications. Existing installations retain the earlier
+behavior until they upgrade.
 
 Jig adds an optional [shared control plane](../../GLOSSARY.md), the
 [hub](../../GLOSSARY.md), released with the `jig` plugin. A host enrolls
@@ -443,6 +450,86 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-16 · Hosted application and managed mode (v1.11)
+
+**Keep the hub optional for manual work. Require it for automation.**
+A person can run the local harness (`do-item`, `drive-pr` and other skills)
+directly. In [managed mode](../../GLOSSARY.md#managed-mode) one hub
+schedules work for at least one dispatcher. The default installation
+[attaches one dispatcher](ADR-0011-the-dispatcher-targets-orca-first.md)
+on the hub machine. A team can also use remote dispatchers. This gives
+every automated task one history and one authority, at the cost of
+pausing automation during outages.
+
+A new pull request must appear while every dispatcher is offline. The
+[hosted hub](../../design/hosted-hub.md) may serve the dashboard and its
+web API directly from a [stored inventory](../../design/hub-data.md).
+The hub may maintain derived views and deliver changes and removals to
+authorized viewers. Host reports describe execution and retain their own
+age. The forge and tracker remain authoritative for their facts.
+
+Expose a webhook route only to senders that need one. A fully private
+deployment can rely on a separate [polling integration](../../design/hub-interfaces.md#external-sources-and-chat).
+It calls out with read-only source access and can submit observations
+only for its assigned namespace. It has no execution or approval rights.
+
+The hub may send signed [webhook notifications](../../design/hub-interfaces.md)
+to explicitly registered destinations under its own service identity
+through [governed transport](ADR-0021-outbound-calls-are-governed.md),
+independently of dispatchers. An external receiver authorizes its own
+actions and uses its own credentials for any tracker update. This grants
+no right to impersonate a person, write to the forge or tracker from
+the hub, or run a [local procedure](ADR-0032-procedure-permissions.md).
+
+**Managed work has one publication path.** A local command targeting
+managed work must use the same checks as a dispatched task.
+
+- The hub owns [requests](ADR-0014-addresses-are-derived-and-requests-are-records.md),
+  task eligibility, attempts, leases, retry limits, stops and outcomes in
+  the repository partition. It preserves host reports as received. Lease
+  expiry alone proves nothing about a process or an external write.
+  A [resident dispatcher](ADR-0013-records-not-a-daemon.md) calls out
+  for work. The host chooses accounts, keeps execution credentials and
+  enforces local policy, capacity and checks at the source. A shared
+  [slot lease](../../GLOSSARY.md#slot-lease) can limit capacity only.
+  [Delegated merge](ADR-0030-delegate-merges-at-the-certified-head.md)
+  remains the dispatcher's alone under its existing policy.
+- Require current authority for every managed launch and write, including
+  a live [owner lease](../../GLOSSARY.md#owner-lease) for owner duties.
+  Pause these actions on loss of contact or incompatible versions.
+  Block reassignment while an earlier write could still take effect.
+- Use a trusted publisher that rejects superseded attempts. Disable
+  bypasses before switching. A check followed by an unrestricted push
+  leaves a race. GitHub's expected head check for a merge does not verify
+  a Jig attempt. Keep external claims and pull request ledger checkpoints
+  until every writer uses the publisher and every reader understands the
+  replacement. Only then may machine coordination move entirely to the hub.
+  Keep people's decisions and the evidence required for review on their
+  existing paths.
+
+**Make one [coordinated cutover](../../design/hosted-hub.md#changing-mode-and-recovering-authority).**
+Retire independent dispatch and the enrolled dispatcher's offline
+fallback together. Disable new launches, drain active work and undo
+offline owner releases while peers can acknowledge revocation. Stop
+previous timers and launchers. Reconcile external claims, ledger
+checkpoints and outstanding effects, then snapshot the settled state. Exclude old
+writers and advance the [authority generation](../../GLOSSARY.md#authority-generation)
+outside the backup cycle. Upgrade hub, dispatchers and dashboard together.
+Require a fresh handshake and snapshot before resuming. Rollback requires
+the same coordinated drain, reconciliation and a higher generation.
+Refuse it if earlier software cannot safely represent the work.
+
+Waive the [60-day compatibility window](../../design/hub-interfaces.md#one-definition-for-each-message)
+only for this cutover. Subsequent releases negotiate capabilities and
+support peers released within 60 days in either direction. Serve a new
+incompatible path alongside the previous one for 60 days.
+
+Test a disconnected writer resuming after reassignment, a restored
+database, and a lost reply after a successful write. Verify that delayed
+host reports cannot overwrite newer source facts. At cutover replace the
+independent fallback test in Extraction with one proving an outage stops
+managed launches and writes while local work outside that scope can continue.
 
 ### 2026-12-15 · Hub-native human sign-in, self-enrollment, contributor mode and host-owner feed scope (v1.10)
 

@@ -3384,9 +3384,35 @@ make, use the entry's term instead.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
 - **Hub** — Jig's *shared control plane*: one service that enrolled hosts
   call, a *portable core* run by an *adapter* (`jig hub serve`, a Bun
-  process with SQLite, first). Optional: a host that never enrolls, or
-  whose hub does not answer, dispatches alone. See
-  [design/control-plane.md](design/control-plane.md).
+  process with SQLite, first). Today a team can dispatch without one. See
+  [the control plane](design/control-plane.md) and
+  [the proposed hosted application](design/hosted-hub.md).
+- <a id="managed-mode"></a>**Managed mode** — the proposed way to automate
+  dispatch. One *hub* schedules the work. The host decides whether
+  it can run each task. Coordinated starts and writes pause when the host
+  cannot verify its authority. See [the hosted hub](design/hosted-hub.md).
+- <a id="attached-dispatcher"></a>**Attached dispatcher** — a dispatcher
+  installed alongside the [proposed hosted hub](design/hosted-hub.md)
+  on one machine. It runs under a separate account and follows the same
+  rules as a remote execution host.
+- <a id="authority-generation"></a>**Authority generation** — the increasing
+  number that identifies which coordinator may schedule a repository's
+  work in the [hosted hub proposal](design/hosted-hub.md). A handover or
+  restore must exclude attempts from earlier generations.
+- <a id="work-order"></a>**Work order** — the bounded inputs a host gives a
+  worker for one task in [managed mode](design/hosted-hub.md). The work
+  identifier stays the same across retries. An **attempt** identifies one
+  grant to run it and report a result.
+- <a id="idempotency-key"></a>**Idempotency key** — a stable identifier for
+  one intended request or effect. A receiver can recognize a retry and
+  return the recorded result without repeating the action.
+- <a id="viewer-feed"></a>**Viewer feed** — the [hosted dashboard's](design/hosted-hub.md)
+  proposed stream of changed rows and removals a viewer may see. Each
+  batch updates the affected views together.
+- <a id="elysia-and-eden-treaty"></a>**Elysia and Eden Treaty** — a web
+  framework and a client that derives TypeScript types from the server's
+  routes. The [proposed hub interfaces](design/hub-interfaces.md) use them
+  at the web boundary.
 - <a id="hub-enrollment"></a>**Hub enrollment** — the process of registering a
   dispatcher host with a *hub*. A hub administrator approves which repositories
   and tracker queues the host may access. The host saves the hub's verified
