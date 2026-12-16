@@ -6,6 +6,7 @@ import {
 } from "../../do-item/__tests__/jira-facet-fixtures.ts";
 import {
   type Call,
+  type Overlay,
   issue,
   jira,
   page,
@@ -17,7 +18,7 @@ import { fileDeferred } from "../scripts/file-deferred.ts";
 import { withDeferredEntry } from "../scripts/lib/deferred-section.ts";
 import { fakeForge, PR_URL } from "./deferred-forge.ts";
 
-async function file(hasSize: boolean, size?: string) {
+async function file(hasSize: boolean, size?: string, stores: Overlay = STORES) {
   let fields: Record<string, unknown> = {};
   const live = () =>
     issue({
@@ -53,7 +54,7 @@ async function file(hasSize: boolean, size?: string) {
       "POST search/jql": () => (fields.description ? page(live()) : page()),
       "GET issue/ENG-1/editmeta": { fields: { summary: {} } },
     }),
-    STORES,
+    stores,
   );
   const forge = fakeForge(
     withDeferredEntry("", {
@@ -86,6 +87,27 @@ async function file(hasSize: boolean, size?: string) {
 
 test("a deferred bug settles without trying to repair a default size absent from its create screen", async () => {
   const { result, fields, calls } = await file(false);
+  expect(result.why).toBeNull();
+  expect(result.filed).toMatchObject([{ key: "ENG-1" }]);
+  expect(fields).not.toHaveProperty("customfield_10050");
+  expect(writes(calls)).toEqual(["POST issue"]);
+});
+
+test("an unavailable screen omits a default absent from the configured size vocabulary", async () => {
+  const stores: Overlay = {
+    ...STORES,
+    issue_tracker: {
+      facets: {
+        type: { store: "native", values: { feature: "Story" } },
+        size: {
+          store: "field",
+          field: "Size",
+          values: { xs: "XS", medium: "M", large: "L", xl: "XL" },
+        },
+      },
+    },
+  };
+  const { result, fields, calls } = await file(false, undefined, stores);
   expect(result.why).toBeNull();
   expect(result.filed).toMatchObject([{ key: "ENG-1" }]);
   expect(fields).not.toHaveProperty("customfield_10050");

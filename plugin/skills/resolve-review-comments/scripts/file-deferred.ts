@@ -156,12 +156,17 @@ function facetValue(slot: FacetSlot, recorded: string): string | null {
  * The facets an entry is filed with, or why a person files it: its type,
  * the priority its severity maps to, and its size (else `small`). A facet the
  * repository has no store for is left out, as the write would refuse it.
+ * Where the tracker can tell which fields a screen holds (`screened`), a
+ * default size the repository lacks is not refused here: the batch writer
+ * omits it where the screen has no size field, and the write refuses it
+ * where the screen has one.
  * Without the repository's facets (no tracker to file with) only the
  * recorded fields are checked.
  */
 export function entryFacets(
   entry: DeferredEntry,
   facets: Facets | null,
+  screened = false,
 ): Pick<NewIssue, "type" | "priority" | "size"> | { why: string } {
   if (entry.type === undefined || entry.severity === undefined)
     return {
@@ -182,6 +187,15 @@ export function entryFacets(
     const slot = facets[facet];
     if (!usable(slot)) continue;
     const value = facetValue(slot, recorded);
+    if (
+      value === null &&
+      screened &&
+      facet === "size" &&
+      entry.size === undefined
+    ) {
+      out.size = DEFAULT_SIZE;
+      continue;
+    }
     if (value === null)
       return {
         why: `its ${facet} '${recorded}' is no ${facet} of this repository (${slot.values.join(", ")})`,
@@ -531,7 +545,10 @@ export async function fileDeferred(
     forPerson: [],
     why: null,
   };
-  const plan = planner(forge, pr, opts);
+  const plan = planner(forge, pr, {
+    ...opts,
+    screened: tracker?.unavailableFacets !== undefined,
+  });
   const open = await fileable(
     deferredEntries(body),
     tracker,
@@ -589,6 +606,7 @@ function planner(
     taxonomy?: Taxonomy | null;
     reviewVocabulary?: RecordedVocabulary;
     catalog?: () => CatalogSource;
+    screened: boolean;
   },
 ): (entry: DeferredEntry) => Promise<Plan | { why: string }> {
   const taxonomy = opts.taxonomy ?? null;
@@ -601,7 +619,7 @@ function planner(
   return async (entry) => {
     const recorded = recordedEntryError(entry, opts.reviewVocabulary);
     if (recorded !== null) return { why: recorded };
-    const facets = entryFacets(entry, opts.facets);
+    const facets = entryFacets(entry, opts.facets, opts.screened);
     if ("why" in facets) return facets;
     let file: FindingFile = { none: "it is a summary finding" };
     const entryType = facets.type ?? entry.type;
