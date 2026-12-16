@@ -12,6 +12,7 @@
  * branch (`--missing-priority`): the workspace's own configuration, which
  * nobody reviewed, never decides it.
  */
+import { type BatchScreenAllowance, batchIssue, readPool } from "./gaps.ts";
 import type {
   PoolIssue,
   Tracker,
@@ -85,23 +86,43 @@ export function leavesFixedBatch(reason: ExclusionReason): boolean {
   );
 }
 
+/** The issues beside the seed: the fixed members where named, else its pool. */
+export function readSeedPool(
+  tracker: Tracker,
+  fixed: ReadonlySet<string> | undefined,
+  read: {
+    key: string;
+    poolLabels: string[];
+    policy: BatchPolicy;
+    warnings: string[];
+    allowance: BatchScreenAllowance;
+  },
+): Promise<{ issues: PoolIssue[]; sizeGaps: PoolIssue[] }> {
+  const { key, poolLabels, policy, warnings, allowance } = read;
+  return fixed === undefined
+    ? readPool(tracker, poolLabels, policy, warnings, allowance)
+    : readFixedPool(tracker, fixed, key, warnings, policy, allowance);
+}
+
 /** The named members other than `seed`, each read from the tracker. */
-export async function readFixedMembers(
+async function readFixedPool(
   tracker: Tracker,
   fixed: ReadonlySet<string>,
   seed: string,
   warnings: string[],
-): Promise<PoolIssue[]> {
+  policy: BatchPolicy,
+  allowance: BatchScreenAllowance,
+): Promise<{ issues: PoolIssue[]; sizeGaps: PoolIssue[] }> {
   const members: PoolIssue[] = [];
   for (const key of fixed) {
     if (key === seed) continue;
-    const member = await tracker.poolIssue(key);
+    const member = await batchIssue(tracker, policy, key, allowance);
     if (member === null) warnings.push(`fixed member ${key} was not found`);
     else if (member.identifier !== key)
       warnings.push(`fixed member ${key} came back as ${member.identifier}`);
     else members.push(member);
   }
-  return members;
+  return { issues: members, sizeGaps: [] };
 }
 
 /**
