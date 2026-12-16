@@ -34,7 +34,20 @@ import { isFailureCause } from "./failure-notices.ts";
 import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
 import { groupItems } from "./release-groups.ts";
-import { boardUnread, readyOf, storedDrive } from "./line-ready.ts";
+import {
+  boardUnread,
+  type ReadyEvidenceContext,
+  readyEvidenceContext,
+  readyOf,
+  storedDrive,
+  withReadyMergeEvidence,
+} from "./line-ready.ts";
+import { withNeedInboxMetadata } from "./dashboard-inbox.ts";
+import { summarizeLine } from "./dashboard-viewer-scope.ts";
+import type { AreaRule, FileLineStat } from "./dashboard-work-evidence.ts";
+import { sessionEvidenceOf } from "./line-session-evidence.ts";
+import type { DependencyHoldRef } from "./dashboard-relay-contract.ts";
+import type { LedgerRoundObservation } from "../../skills/drive-pr/scripts/lib/state/ledger-round-evidence.ts";
 import {
   broughtNothing,
   unreadNeeds,
@@ -78,6 +91,16 @@ export interface RepoLineInput {
   icon?: string;
   /** What links its open pull requests to its items; `null` when the tick could not tell. */
   links?: WorkLinks | null;
+  /** Governed change-area rules loaded from the default branch catalog, when read. */
+  areaRules?: readonly AreaRule[] | null;
+  /** Governed per-PR changed file line stats, when read. */
+  prFiles?: ReadonlyMap<number, readonly FileLineStat[]>;
+  /** Governed tracker issue priorities keyed by item key, when read. */
+  issuePriorities?: ReadonlyMap<string, string | number | null>;
+  /** Confirmed downstream dependency holds released by merging a PR (distinct from serialized `unblocks` and host-local pickup holds). */
+  dependencyHolds?: ReadonlyMap<number, readonly DependencyHoldRef[]>;
+  /** Governed per-round observations mirrored on drive ledgers, keyed by PR number. */
+  prRoundEvidence?: ReadonlyMap<number, readonly LedgerRoundObservation[]>;
 }
 
 /** A nudge and a notice as the state database holds them. */
@@ -472,7 +495,7 @@ function needOf(
     action.notice === undefined
       ? undefined
       : view.stored.notified.get(action.notice.key);
-  return {
+  return withNeedInboxMetadata({
     cause: action.cause,
     act,
     stage: stageOfNeed(action),
@@ -510,7 +533,7 @@ function needOf(
         : text(action.evidence, "record"),
     ...coveredItems(action.evidence),
     ...heldSinceOf(action),
-  };
+  });
 }
 
 function needsOf(
@@ -723,6 +746,7 @@ function sessionOf(
   read: ReadRecord,
   view: RepoView | undefined,
   clock: UnclaimedClock | undefined,
+  nowIso: string,
 ): LineSession | null {
   const { record, state } = read;
   if (
@@ -732,7 +756,18 @@ function sessionOf(
   )
     return null;
   const target = targetOf(record);
-  const evidence = view?.drive(record.pr)?.evidence ?? {};
+  const drive = view?.drive(record.pr);
+  const evidence = drive?.evidence ?? {};
+  const agent = agentOf(read, view);
+  const ledger = ledgerOf(evidence);
+  const drifting = reasonOf(view, record.id, "drifting");
+  const waiting = reasonOf(view, record.id, "waiting");
+  const workEvidence = sessionEvidenceOf(read, view, nowIso, {
+    agent,
+    ledger,
+    drifting,
+    waiting,
+  });
   return {
     record: record.id,
     account: record.account,
@@ -751,15 +786,16 @@ function sessionOf(
     launch: state.kind,
     launchReason: state.kind === "unknown" ? state.reason : null,
     stuck: stuckWhy(read, clock),
-    agent: agentOf(read, view),
-    ...ledgerOf(evidence),
+    agent,
+    ...ledger,
     samples: record.samples ?? [],
     passTimeoutSec: record.passTimeoutSec ?? null,
     workspace: record.workspace?.path ?? null,
     replaces: record.replaces,
     ...wallOf(record, view),
-    drifting: reasonOf(view, record.id, "drifting"),
-    waiting: reasonOf(view, record.id, "waiting"),
+    drifting,
+    waiting,
+    ...(workEvidence === undefined ? {} : { workEvidence }),
   };
 }
 
@@ -808,7 +844,21 @@ export function buildLine(input: LineInput): LineSnapshot {
     parseMs(input.finishedAt) - parseMs(input.startedAt),
   );
   const recentTicksMs = [...input.recentTicksMs, tookMs].slice(-RECENT_TICKS);
-  return {
+  const readyContextByRepo = new Map<string, ReadyEvidenceContext>();
+  for (const view of views)
+    readyContextByRepo.set(
+      view.slug,
+      readyEvidenceContext(
+        view.input,
+        view.report.board?.cards,
+        input.finishedAt,
+      ),
+    );
+  const linkedReady = readyOf(input.reports).map((r) => ({
+    ...r,
+    ...bySlug.get(r.repo)?.linksOf(r.pr, null),
+  }));
+  const line: LineSnapshot = {
     version: 1,
     runId: input.runId,
     startedAt: input.startedAt,
@@ -845,6 +895,7 @@ export function buildLine(input: LineInput): LineSnapshot {
                 unclaimedAfterMs: input.machine.unclaimedAfterMs,
                 sessions,
               },
+          input.finishedAt,
         );
       })
       .filter((s): s is LineSession => s !== null),
@@ -900,12 +951,10 @@ export function buildLine(input: LineInput): LineSnapshot {
           ),
     ),
     queue: views.flatMap(queueOf),
-    ready: readyOf(input.reports).map((r) => ({
-      ...r,
-      ...bySlug.get(r.repo)?.linksOf(r.pr, null),
-    })),
+    ready: withReadyMergeEvidence(linkedReady, readyContextByRepo),
     repos: input.reports.map((r) =>
       repoOf(r, input.machine, input.inputs.get(r.path)),
     ),
   };
+  return { ...line, summary: summarizeLine(line) };
 }

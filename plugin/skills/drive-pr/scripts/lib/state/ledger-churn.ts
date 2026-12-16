@@ -10,6 +10,12 @@ import {
   ROUND_PATHS_WINDOW,
   type RoundPaths,
 } from "./round-paths.ts";
+import {
+  OLDER_ROUND_EVIDENCE_CUT,
+  ROUND_EVIDENCE_CUT,
+  ROUND_EVIDENCE_WINDOW,
+  type LedgerRoundObservation,
+} from "./ledger-round-evidence.ts";
 
 /** What `cut` names when the size cut drops round-path history. */
 export const ROUND_PATHS_CUT = "the round paths";
@@ -20,17 +26,39 @@ export function hasRoundPathsCut(cut: readonly string[]): boolean {
   return cut.some((c) => c === ROUND_PATHS_CUT || c === OLDER_ROUND_PATHS_CUT);
 }
 
+/** Whether `cut` records that round evidence was dropped. */
+export function isRoundEvidenceCut(c: string): boolean {
+  return c === ROUND_EVIDENCE_CUT || c === OLDER_ROUND_EVIDENCE_CUT;
+}
+
+/** Whether `cut` names round-path or round-evidence history dropped for size. */
+export function isRoundHistoryCut(c: string): boolean {
+  return (
+    c === ROUND_PATHS_CUT ||
+    c === OLDER_ROUND_PATHS_CUT ||
+    isRoundEvidenceCut(c)
+  );
+}
+
 /** The brake's bounded evidence and acknowledgment as the ledger carries them. */
 export function ledgerChurnFields(s: {
   roundPaths: readonly RoundPaths[];
   churnAckRound?: number;
-}): { roundPaths?: RoundPaths[]; churnAckRound?: number } {
+  roundEvidence?: readonly LedgerRoundObservation[];
+}): {
+  roundPaths?: RoundPaths[];
+  churnAckRound?: number;
+  roundEvidence?: LedgerRoundObservation[];
+} {
   const roundPaths = s.roundPaths.slice(-ROUND_PATHS_WINDOW);
   return {
     ...(roundPaths.length === 0 ? {} : { roundPaths }),
     ...(s.churnAckRound === undefined
       ? {}
       : { churnAckRound: s.churnAckRound }),
+    ...(s.roundEvidence === undefined
+      ? {}
+      : { roundEvidence: s.roundEvidence.slice(-ROUND_EVIDENCE_WINDOW) }),
   };
 }
 
@@ -127,38 +155,73 @@ function seededEvidenceLost(opts: {
  * and clears when the ledger rewound or carried round-path state without an
  * acknowledgment.
  */
+function seededRoundPaths(
+  local: RoundPaths[],
+  ledger: { roundPaths?: RoundPaths[] },
+  rewound: boolean,
+  hasLedgerPaths: boolean,
+): RoundPaths[] {
+  if (hasLedgerPaths) return ledger.roundPaths ?? [];
+  return rewound ? [] : local;
+}
+
+function seededChurnAckRound(
+  local: number | undefined,
+  ledger: number | undefined,
+  rewound: boolean,
+  hasLedgerPaths: boolean,
+): number | undefined {
+  if (ledger !== undefined) return ledger;
+  return rewound || hasLedgerPaths ? undefined : local;
+}
+
+function seededRoundEvidence(
+  local: readonly LedgerRoundObservation[] | undefined,
+  ledger: readonly LedgerRoundObservation[] | undefined,
+  cut: readonly string[],
+  rewound: boolean,
+): LedgerRoundObservation[] | undefined {
+  if (ledger !== undefined) return [...ledger];
+  if (rewound || cut.some(isRoundEvidenceCut)) return [];
+  return local === undefined ? undefined : [...local];
+}
+
 export function seedChurnFields(
   local: {
     rounds: number;
     roundPaths: RoundPaths[];
     churnAckRound?: number;
     churnEvidenceLost?: boolean;
+    roundEvidence?: readonly LedgerRoundObservation[];
   },
   ledger: {
     round: number;
     roundPaths?: RoundPaths[];
     churnAckRound?: number;
     cut: readonly string[];
+    roundEvidence?: readonly LedgerRoundObservation[];
   },
 ): {
   roundPaths: RoundPaths[];
   churnAckRound?: number;
   churnEvidenceLost?: boolean;
+  roundEvidence?: LedgerRoundObservation[];
 } {
   const rewound = ledger.round < local.rounds;
   const pathsCut = hasRoundPathsCut(ledger.cut);
   const hasLedgerPaths = ledger.roundPaths !== undefined || pathsCut;
-  const roundPaths = hasLedgerPaths
-    ? (ledger.roundPaths ?? [])
-    : rewound
-      ? []
-      : local.roundPaths;
-  const churnAckRound =
-    ledger.churnAckRound !== undefined
-      ? ledger.churnAckRound
-      : rewound || hasLedgerPaths
-        ? undefined
-        : local.churnAckRound;
+  const roundPaths = seededRoundPaths(
+    local.roundPaths,
+    ledger,
+    rewound,
+    hasLedgerPaths,
+  );
+  const churnAckRound = seededChurnAckRound(
+    local.churnAckRound,
+    ledger.churnAckRound,
+    rewound,
+    hasLedgerPaths,
+  );
   const lost = seededEvidenceLost({
     pathsCut,
     hasLedgerPaths,
@@ -168,9 +231,16 @@ export function seedChurnFields(
     ack: churnAckRound ?? 0,
     localLost: local.churnEvidenceLost === true,
   });
+  const roundEvidence = seededRoundEvidence(
+    local.roundEvidence,
+    ledger.roundEvidence,
+    ledger.cut,
+    rewound,
+  );
   return {
     roundPaths,
     ...(churnAckRound === undefined ? {} : { churnAckRound }),
     ...(lost ? { churnEvidenceLost: true } : {}),
+    ...(roundEvidence === undefined ? {} : { roundEvidence }),
   };
 }

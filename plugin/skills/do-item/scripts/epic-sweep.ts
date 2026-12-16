@@ -5,22 +5,27 @@
  */
 
 import { formatJson } from "../../../shared/json-out.ts";
-import { consumerRoot, remoteName } from "../../../shared/consumer.ts";
-import { git, type RunResult } from "../../../shared/proc.ts";
-import { baseBranch } from "../../drive-pr/scripts/lib/overlay.ts";
+import { consumerRoot } from "../../../shared/consumer.ts";
 import { classifyChildState } from "./get_issue.ts";
 import { failingAsError, parseArgs, runEntry } from "./lib/cli.ts";
 import {
   acceptedRows,
   assessEpic,
-  containsEntry,
   createProposal,
   EpicSweepError,
   readScopes,
   verifyApprovedScope,
   type ReadEntry,
   type ScopeAssessment,
+  type StatusEntry,
 } from "./lib/epic-sweep-plan.ts";
+import { epicKeyOf } from "./lib/epic-acceptance.ts";
+import { closeAccepted, settleFollowups } from "./lib/epic-sweep-accepted.ts";
+import {
+  fetchIntegrationHead,
+  entriesAt,
+  integrationEntries,
+} from "./lib/epic-sweep-branch.ts";
 import {
   listSweepEpics,
   prepareSweepTracker,
@@ -39,78 +44,18 @@ import { issueKeysOf } from "./lib/tracker/keys.ts";
 import { statesForType } from "./lib/tracker/jira/state-maps.ts";
 
 const USAGE =
-  "Usage: epic-sweep.ts --propose --input <file> | --accept --input <file> --proposal <file> --reply <comment-url>";
+  "Usage: epic-sweep.ts --propose --input <file> | --accept --input <file> --proposal <file> --reply <comment-url> | --close-accepted --epic <key> --input <file> [--reply <comment-url>] | --settle-followups --epic <key> --input <file> [--reply <comment-url>]";
 
-function checkedGit(result: RunResult, purpose: string): string {
-  if (result.code !== 0) {
-    throw new EpicSweepError(
-      `${purpose} (git exit ${result.code}): ${result.stderr.trim() || result.stdout.trim()}`,
-    );
-  }
-  return result.stdout;
-}
+const VERDICT_MODES = ["close-accepted", "settle-followups"] as const;
 
 async function committedEntries(
   root: string,
   scopes: ScopeAssessment[],
 ): Promise<ReadEntry> {
-  const paths = new Set(
-    scopes.flatMap(({ plan, roadmap }) =>
-      [plan, roadmap].flatMap((entry) => (entry ? [entry.path] : [])),
-    ),
+  const entries = scopes.flatMap(({ plan, roadmap }) =>
+    [plan, roadmap].flatMap((entry) => (entry ? [entry] : [])),
   );
-  const documents = new Map<string, string>();
-  if (paths.size) {
-    const remote = remoteName(root);
-    const branch = await baseBranch(root);
-    if (!branch)
-      throw new EpicSweepError(
-        "Cannot identify the repository's integration branch",
-      );
-    const ref = `refs/heads/${branch}`;
-    const tracking = `refs/remotes/${remote}/${branch}`;
-    const options = { cwd: root, timeoutSec: 60 };
-    checkedGit(
-      await git(["check-ref-format", ref], options),
-      `Invalid integration ref ${ref}`,
-    );
-    checkedGit(
-      await git(
-        ["fetch", "--no-tags", "--", remote, `${ref}:${tracking}`],
-        options,
-      ),
-      `Cannot refresh ${remote}/${branch}`,
-    );
-    const commit = checkedGit(
-      await git(["rev-parse", "--verify", `${tracking}^{commit}`], options),
-      `Cannot read ${tracking}`,
-    ).trim();
-    for (const path of paths) {
-      // `ls-tree` answers an absent path with empty output, where `cat-file`
-      // would die on object-name resolution (exit 128), like a real failure.
-      const listed = checkedGit(
-        await git(
-          ["ls-tree", "-z", "--name-only", commit, "--", path],
-          options,
-        ),
-        `Cannot establish whether ${path} exists on ${remote}/${branch}`,
-      );
-      if (!listed.split("\0").includes(path)) continue;
-      const contents = checkedGit(
-        await git(["show", `${commit}:${path}`], options),
-        `Cannot read ${path} on ${remote}/${branch}`,
-      );
-      documents.set(path, contents);
-    }
-  }
-  return async ({ path, heading }) => {
-    const document = documents.get(path);
-    // A path confirmed absent at the fetched integration commit is an absent
-    // entry, not an unreadable document. `cat-file` above separates that
-    // result from failures to establish the path's state.
-    if (document === undefined) return false;
-    return containsEntry(document, heading);
-  };
+  return (await integrationEntries(root, entries)).readEntry;
 }
 
 async function readJson(path: string): Promise<unknown> {
@@ -239,10 +184,81 @@ async function accept(
   return 0;
 }
 
+/** The values each mode needs and refuses. */
+const MODE_VALUES: Record<string, { need: string[]; forbid: string[] }> = {
+  propose: { need: ["input"], forbid: ["proposal", "reply", "epic"] },
+  accept: { need: ["input", "proposal", "reply"], forbid: ["epic"] },
+  "close-accepted": { need: ["input", "epic"], forbid: ["proposal"] },
+  "settle-followups": { need: ["input", "epic"], forbid: ["proposal"] },
+};
+
+/** The usage is valid for the one mode named. */
+function validUsage(mode: string, values: Map<string, string>): boolean {
+  const rule = MODE_VALUES[mode];
+  if (rule === undefined) return false;
+  return (
+    rule.need.every((name) => values.has(name)) &&
+    rule.forbid.every((name) => !values.has(name))
+  );
+}
+
+function contextFor(
+  config: Config,
+  root: string,
+  scopes: Map<string, ScopeAssessment>,
+): Context {
+  return {
+    config,
+    root,
+    tracker: openTracker(config, root),
+    vocabulary: {
+      labels: config.labels,
+      states: config.states,
+      statesByType: config.adapter === "jira" ? config.jira.statesByType : {},
+    },
+    scopes,
+  };
+}
+
+/** The epic's key as the tracker writes it, and its entry in the scope input. */
+function scopeOf(context: Context, epicKey: string) {
+  const normalized = epicKeyOf(issueKeysOf(context.config), epicKey);
+  const scope = context.scopes.get(normalized.toUpperCase());
+  if (scope === undefined)
+    throw new EpicSweepError(`Missing scope assessment for ${normalized}`);
+  return { normalized, scope };
+}
+
+async function verdictMode(
+  context: Context,
+  mode: (typeof VERDICT_MODES)[number],
+  epicKey: string,
+  replyUrl: string | undefined,
+): Promise<number> {
+  const { config, root, tracker, vocabulary } = context;
+  const { normalized, scope } = scopeOf(context, epicKey);
+  const accepted = {
+    tracker,
+    vocabulary,
+    personChecks: config.personChecks,
+    scope,
+    integration: async (entries: readonly StatusEntry[]) => {
+      const commit = await fetchIntegrationHead(root);
+      return { commit, readEntry: await entriesAt(root, commit, entries) };
+    },
+  };
+  const result =
+    mode === "close-accepted"
+      ? await closeAccepted(accepted, normalized, replyUrl)
+      : await settleFollowups(accepted, normalized, replyUrl);
+  console.log(formatJson(result));
+  return 0;
+}
+
 async function main(): Promise<number> {
   const parsed = parseArgs(process.argv.slice(2), {
-    flags: ["propose", "accept"],
-    values: ["input", "proposal", "reply"],
+    flags: ["propose", "accept", ...VERDICT_MODES],
+    values: ["input", "proposal", "reply", "epic"],
     noPositional: true,
     usage: USAGE,
   });
@@ -251,34 +267,25 @@ async function main(): Promise<number> {
     return 2;
   }
   const { flags, values } = parsed.args;
-  const input = values.get("input");
-  const proposal = values.get("proposal");
-  const replyUrl = values.get("reply");
-  const proposing = flags.has("propose");
-  if (
-    !input ||
-    flags.size !== 1 ||
-    (proposing ? Boolean(proposal || replyUrl) : !proposal || !replyUrl)
-  ) {
+  const [mode] = [...flags];
+  if (flags.size !== 1 || mode === undefined || !validUsage(mode, values)) {
     console.error(USAGE);
     return 2;
   }
+  const input = values.get("input") as string;
+  const replyUrl = values.get("reply");
 
   return failingAsError(false, async () => {
     const config = ownTrackerConfig();
-    const root = consumerRoot();
-    const context: Context = {
+    const context = contextFor(
       config,
-      root,
-      tracker: openTracker(config, root),
-      vocabulary: {
-        labels: config.labels,
-        states: config.states,
-        statesByType: config.adapter === "jira" ? config.jira.statesByType : {},
-      },
-      scopes: readScopes(await readJson(input)),
-    };
-    if (proposing) return propose(context);
+      consumerRoot(),
+      readScopes(await readJson(input)),
+    );
+    if (mode === "propose") return propose(context);
+    if (mode === "close-accepted" || mode === "settle-followups")
+      return verdictMode(context, mode, values.get("epic") as string, replyUrl);
+    const proposal = values.get("proposal");
     if (!proposal || !replyUrl) return 2;
     return accept(context, proposal, replyUrl);
   });

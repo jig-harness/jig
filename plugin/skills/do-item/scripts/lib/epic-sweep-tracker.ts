@@ -123,11 +123,8 @@ function precedingProposals(
   return preceding.sort((left, right) => left.effectiveAt - right.effectiveAt);
 }
 
-/** Resolve the actual tracker reply, never the caller's transcription of it. */
-export async function readSweepReply(
-  tracker: CommentTracker,
-  replyUrl: string,
-) {
+/** The trusted person's reply a comment URL names, with the comments around it. */
+async function readTrustedReply(tracker: CommentTracker, replyUrl: string) {
   const url = URL.parse(replyUrl);
   const key =
     url?.protocol === "https:" && !url.username && !url.password
@@ -141,6 +138,15 @@ export async function readSweepReply(
   const reply = comments.find((comment) => comment.url === url.href);
   if (reply === undefined || !trustedReply(reply))
     throw invalid("the comment URL must name a trusted person's tracker reply");
+  return { key, reply, comments };
+}
+
+/** Resolve the actual tracker reply, never the caller's transcription of it. */
+export async function readSweepReply(
+  tracker: CommentTracker,
+  replyUrl: string,
+) {
+  const { reply, comments } = await readTrustedReply(tracker, replyUrl);
   // An edited answer is new authorization at its edit time. A proposal
   // edited after that authorization could now describe a different sweep.
   const acceptance = commentTimes(reply);
@@ -160,6 +166,45 @@ export async function readSweepReply(
     body: reply.body,
     precedingBodies: preceding.map(({ body }) => body),
   };
+}
+
+/**
+ * Verify a person's confirmation of a verdict-backed closure: an unedited
+ * reply by a trusted person on the epic itself, posted after the verdict
+ * comment, whose last line is exactly the confirmation line that binds the
+ * scope input, the verdict and what the closure moves. Under a shared login
+ * this is process evidence, not proof of a person (plan item 40).
+ */
+export async function readClosureConfirmation(
+  tracker: CommentTracker,
+  replyUrl: string,
+  expected: {
+    epic: string;
+    verdict: { url?: string | undefined; createdAt: string };
+    line: string;
+  },
+): Promise<CommentFact> {
+  const { key, reply } = await readTrustedReply(tracker, replyUrl);
+  if (key !== expected.epic)
+    throw invalid(`the confirmation must be a reply on ${expected.epic}`);
+  if (reply.url === expected.verdict.url)
+    throw invalid("the confirmation must be a reply, not the verdict comment");
+  if (reply.editedAt !== undefined && reply.editedAt !== null)
+    throw invalid("the confirmation was edited; post a fresh one");
+  const posted = parseMs(reply.createdAt);
+  const verdictAt = parseMs(expected.verdict.createdAt);
+  if (
+    !Number.isFinite(posted) ||
+    !Number.isFinite(verdictAt) ||
+    posted <= verdictAt
+  )
+    throw invalid("the confirmation must be posted after the verdict comment");
+  const last = reply.body.trimEnd().split("\n").at(-1)?.trim();
+  if (last !== expected.line)
+    throw invalid(
+      `the confirmation's last line must be exactly: ${expected.line}`,
+    );
+  return reply;
 }
 
 function localKey(tracker: Pick<Tracker, "adapter" | "team">, key: string) {
@@ -235,6 +280,13 @@ interface SweepTrackerInput {
   operatorSteps: readonly string[];
   replyUrl: string;
   classifyTail?: (child: Issue) => "person" | "ordinary" | null;
+  /**
+   * False settles the tails and operator steps and leaves the epic open
+   * (`--settle-followups`); the default closes it under a waiver.
+   */
+  close?: boolean;
+  /** A further check of the epic's comments before each write phase; throws to refuse. */
+  authorize?: (comments: CommentFact[]) => void;
 }
 
 type SweepTracker = RemainderTracker &
@@ -255,7 +307,11 @@ function epicRef(epic: Issue): string {
   return epic.url === null ? epic.identifier : `<${epic.url}>`;
 }
 
-async function assertAuthorized(tracker: SweepTracker, key: string) {
+async function assertAuthorized(
+  tracker: SweepTracker,
+  key: string,
+  authorize?: (comments: CommentFact[]) => void,
+) {
   const { comments } = await tracker.issueComments(key);
   const verdict = newestEpicVerdict(comments, key);
   if (verdict === "REJECT")
@@ -268,6 +324,7 @@ async function assertAuthorized(tracker: SweepTracker, key: string) {
       "invalid",
       `${key} has an invalid newest acceptance verdict`,
     );
+  authorize?.(comments);
   return comments;
 }
 
@@ -525,20 +582,50 @@ export async function prepareSweepTracker(
     throw refuse(
       `${key} is the standing issue_tracker.person_checks destination`,
     );
-  if (tracker.stateName("done", input.epic.nativeType) === null)
+  const closing = input.close !== false;
+  if (closing && tracker.stateName("done", input.epic.nativeType) === null)
     throw refuse(`${key} has no configured done state`);
-  await assertAuthorized(tracker, key);
+  await assertAuthorized(tracker, key, input.authorize);
   const tails = approvedTails(input);
   const destination = await readDestination(tracker, input, tails);
   const moves = await planMoves(tracker, input, tails, destination);
   const plan: SweepPlan = { tracker, input, key, tails, destination, moves };
 
   return async () => {
-    if ((await assertEpicUnchanged(plan)) === "done") return;
-    await assertAuthorized(tracker, key);
+    if ((await assertEpicUnchanged(plan)) === "done") {
+      if (closing) return;
+      throw refuse(`${key} closed before its follow-ups were settled`);
+    }
+    await assertAuthorized(tracker, key, input.authorize);
     await assertDestinationOpen(plan);
     await postOperatorSteps(plan);
     for (const move of moves) await applyMove(plan, move);
-    await closeEpic(plan);
+    if (closing) await closeEpic(plan);
   };
+}
+
+/**
+ * Close an epic on a confirmed clean `ACCEPT`: record where it was confirmed,
+ * move it to done and read the state back. The caller re-reads every
+ * closure prerequisite immediately before.
+ */
+export async function closeAcceptedEpic(
+  tracker: Pick<
+    Tracker,
+    "issueComments" | "postComment" | "transition" | "getIssue"
+  >,
+  input: { key: string; verdictUrl: string; replyUrl: string },
+): Promise<void> {
+  const note = `Epic closed on the accepted verdict <${input.verdictUrl}>, confirmed in <${input.replyUrl}>.`;
+  const { comments } = await tracker.issueComments(input.key);
+  if (
+    !comments.some((comment) => comment.trusted && comment.body.trim() === note)
+  )
+    await tracker.postComment(input.key, note);
+  await tracker.transition(input.key, "done");
+  if ((await tracker.getIssue(input.key))?.state.type !== "completed")
+    throw new TrackerRequestError(
+      "unresolved",
+      `${input.key} did not reach its done state`,
+    );
 }
