@@ -14,9 +14,13 @@ release: patch
   repository's plan and the skill's workflow require, in the foreground,
   the failing checks alone rerun between them, and a clean `failed` with a
   `gates-failed` diagnosis once the retries make no progress. A pre-push
-  hook's full run counts toward the two, and the final push keeps one of
-  them: a successful hook run satisfies the validation it pushed for, so a
-  recovered validation can still push and open the pull request. A fixed
+  hook's full run counts toward the two, never as the validation itself:
+  a validation required before a commit or review still runs in full
+  before it, with the hook run spending at most one of its runs. The
+  final push's hook runs after those validations, so it is neither one of
+  their runs nor a substitute for one, and the pass makes the final push
+  once a required validation has passed even after both runs are spent,
+  so a recovered validation can still push and open the pull request. A fixed
   batch's per-member staged validation and its final whole-batch
   validation are required runs, never retries. Each run, targeted check
   and push whose pre-push hook may run the full gates has a timeout that

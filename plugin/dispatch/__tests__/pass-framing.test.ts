@@ -168,20 +168,25 @@ describe("a pickup's validation retries", () => {
       expect(line).toContain(
         "where the pre-push hook runs the full gates and both runs are spent",
       );
-      // The final push's hook is accounted for in the two-run allowance, and
-      // its successful run satisfies the validation it pushed for, so the
-      // successful recovery path still pushes and opens the pull request.
+      // A required validation runs before its commit or review; a hook run
+      // before it spends one of its two runs but never satisfies it, so the
+      // direct full run is still permitted. The final push's hook runs after
+      // those validations, spends none of their runs and substitutes for
+      // none, so the recovery path still pushes and opens the pull request.
       expect(line).toContain(
-        "When the final push's pre-push hook will run the full gates, one of that validation's two runs is its hook's",
+        "A validation required before a commit or the pre-PR review runs and passes before it, and no pre-push hook run can satisfy it",
       );
       expect(line).toContain(
-        "run the full gate command yourself at most once before that push, and not at all once a hook run of the full gates has spent one",
+        "a hook run before it counts as one of its two runs, and the full gate command itself still runs for it when the hook has spent one",
       );
       expect(line).toContain(
-        "a successful hook run of the full gates satisfies the validation it pushed for",
+        "The final push's pre-push hook runs after those validations: it is neither one of their runs nor a substitute for one",
       );
       expect(line).toContain(
-        "start the second full run for that validation — your own, or the hook run of a push whose hook runs the full gates — only once those pass",
+        "once a required validation has passed, the pass still makes the final push even after both runs are spent",
+      );
+      expect(line).toContain(
+        "start the second full run for that validation only once those pass",
       );
       // Where a repository requires validation before every push, that wins.
       expect(line).toContain(

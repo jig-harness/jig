@@ -310,12 +310,15 @@ describe("hook-running commands carry a deadline", () => {
       expect(text).toContain("in place of `3600`");
       expect(text).toContain("two thirds of the deadline have passed");
     }
-    // The final push's hook counts toward the two full runs, and its
-    // successful run satisfies the validation it pushed for.
+    // A hook run before a required validation counts as one of its two runs
+    // but never satisfies it; the final push's hook runs after those
+    // validations and is neither one of their runs nor a substitute for one.
     const bound = doc("skills/do-item/references/dispatched-passes.md");
-    expect(bound).toContain("one of that validation's two runs is its hook's");
     expect(bound).toContain(
-      "a successful hook run of the full gates satisfies the validation it pushed for",
+      "a hook run before it counts as one of its two runs, and the full gate command itself still runs for it when the hook has spent one",
+    );
+    expect(bound).toContain(
+      "The final push's pre-push hook runs after those validations: it is neither one of their runs nor a substitute for one",
     );
   });
 });
