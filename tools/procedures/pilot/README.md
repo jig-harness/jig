@@ -96,6 +96,8 @@ check does not say that it does.
   Most real entries add a condition or an example that the rules do not read.
   The check then asks about an option that is ignored, also where a person
   would call it a contradiction. The judge, who sees the words, may say so.
+  Words of the kind "retired" or "ignored" in the heading or the paragraphs
+  around a table have the same result, and the evidence quotes the row alone.
 - **Silence is no proof of good wording.** Words the rules do not know, on a
   setting that works, give no finding.
 

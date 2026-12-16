@@ -280,6 +280,11 @@ describe("whether the entry says more than the rules read", () => {
     ["`1h`; how often a review looks for work in future releases", true],
     ["`1h`; how often the old scheduler looks for work", true],
     ["none; `6h`", true],
+    ["`1h`; how often a review looks for work before `2.4`", true],
+    ["none; how often a review runs rather than every `6h`", true],
+    ["`1h`; how often a review looks for work `(ignored)`", true],
+    ["`1h`; how often a review runs under the previous scheduler", true],
+    ["none; how often a review runs on top of the regular schedule", true],
     ["none; how long a review waits in place of the usual interval", true],
     ["none; how long a review waits, or 6 hours", true],
     ["none; how long a review waits (`6h` without it)", true],
@@ -333,6 +338,34 @@ describe("a row with words beside its default and meaning", () => {
     ],
   ])("%p says more for %p", (header, row, ignored) => {
     expect(rowOf(header, row)).toMatchObject({ ignored, more: true });
+  });
+
+  test("a second name or word in code beside the name is more", () => {
+    const row = `\`review.x\` \`deprecated\` | ${plain}`;
+    expect(rowOf("Setting | Default", row).more).toBe(true);
+  });
+
+  test.each([
+    ["Setting | Default on hub hosts", "`review.x` | `4h`"],
+    ["Setting | Default in 3.0", "`review.x` | `4h`"],
+    ["Setting | Default", "`review.x` (hub hosts) | `4h`"],
+  ])("a default for a case, %p with %p, is ambiguous", (header, row) => {
+    expect(rowOf(header, row).default).toMatchObject({ kind: "ambiguous" });
+  });
+
+  test.each([
+    ["### Retired settings\n\nThey are listed here.\n\n", ""],
+    ["### Reviews\n\nA file may hold these.\nThey are ignored.\n\n", ""],
+    ["### Reviews\n\n", "\nSince 2.0 `review.x` is read and ignored.\n"],
+  ])("words around its table, %p and %p, are more", (before, after) => {
+    const rows = `| Setting | Default |\n|---|---|\n| \`review.x\` | ${plain} |\n`;
+    expect(readEntry(rows, "review.x").more).toBe(false);
+    expect(readEntry(`${before}${rows}${after}`, "review.x")).toMatchObject({
+      ignored: "not-stated",
+      more: true,
+    });
+    const apart = `## Retired\n\nOld ones.\n\n## Reviews\n\n${rows}\n## Ignored\n`;
+    expect(readEntry(apart, "review.x").more).toBe(false);
   });
 
   test("a column for a case makes no statement of every case", () => {

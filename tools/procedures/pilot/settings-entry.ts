@@ -48,6 +48,8 @@ interface Row {
   text: string;
   header: string[];
   cells: string[];
+  /** What stands around the table: the heading it is under, and the paragraphs right before and after it. */
+  around: string;
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
@@ -82,15 +84,42 @@ function proseLines(markdown: string): string[] {
   });
 }
 
+/** The paragraph of `lines` that ends, or for a `step` of 1 starts, next to the line `at`; a heading is none. */
+function paragraphAt(lines: string[], at: number, step: 1 | -1): string {
+  const said: string[] = [];
+  let next = at + step;
+  while (lines[next]?.trim() === "") next += step;
+  for (; /^\s*[^\s#|]/.test(lines[next] ?? ""); next += step)
+    said.push(lines[next] ?? "");
+  return (step === 1 ? said : said.reverse()).join(" ");
+}
+
+/** What stands around the table whose header is the line `at`. */
+function aroundTable(lines: string[], at: number): string {
+  const isRow = (line: string) => line.trimStart().startsWith("|");
+  const length = lines.slice(at).findIndex((line) => !isRow(line));
+  const last = length < 0 ? lines.length - 1 : at + length - 1;
+  const heading = lines.slice(0, at).findLast((line) => /^#+ /.test(line));
+  return [
+    heading ?? "",
+    paragraphAt(lines, at, -1),
+    paragraphAt(lines, last, 1),
+  ].join(" ");
+}
+
 /** Every row of every table, in order. */
 function rowsOf(markdown: string): Row[] {
   const lines = proseLines(markdown);
+  let around = "";
   const rows: Row[] = [];
   let header: string[] | null = null;
   for (const [at, text] of lines.entries()) {
     if (!text.trimStart().startsWith("|")) header = null;
-    else if (DELIMITER.test(text.trim())) header = cellsOf(lines[at - 1] ?? "");
-    else if (header !== null) rows.push({ text, header, cells: cellsOf(text) });
+    else if (DELIMITER.test(text.trim())) {
+      header = cellsOf(lines[at - 1] ?? "");
+      around = aroundTable(lines, at - 1);
+    } else if (header !== null)
+      rows.push({ text, header, cells: cellsOf(text), around });
   }
   return rows;
 }
@@ -169,6 +198,14 @@ function statedIn(
 const DEFAULT_AGAIN =
   /\b(?:defaults?|fall(?:s|ing)? back|left out|leaving \w+ out|omitted|omitting|unset|absent|not set)\b/i;
 
+/** A title of the default's column that limits it to no case. */
+const DEFAULT_TITLE =
+  /^(?:default(?: value)?(?: ?(?:\/|and) ?\w+)?|when absent)$/i;
+
+/** Whether a row's first cell holds names and nothing else. */
+const isBareKey = (cells: string[]): boolean =>
+  /^(?:\s*,|\s*\/|\s+and\b|\s)*$/.test((cells[0] ?? "").replace(CODE, ""));
+
 /** The default the one row that names the setting states. */
 function defaultIn({ header, cells }: Row, name: string): DocumentedDefault {
   const columns = header.flatMap((title, at) =>
@@ -181,9 +218,12 @@ function defaultIn({ header, cells }: Row, name: string): DocumentedDefault {
   const cell = cells[column] ?? "";
   const stated = statedIn(cell, names.indexOf(name), names.length);
   const rest = withoutCode(cell).slice(firstClause(cell).length);
-  return stated.kind === "literal" && DEFAULT_AGAIN.test(rest)
-    ? ambiguous("it speaks of a default again after its first clause")
-    : stated;
+  if (stated.kind !== "literal") return stated;
+  if (DEFAULT_AGAIN.test(rest))
+    return ambiguous("it speaks of a default again after its first clause");
+  return DEFAULT_TITLE.test(header[column] ?? "") && isBareKey(cells)
+    ? stated
+    : ambiguous("its column or its name has words that can limit the default");
 }
 
 const anyOf = (...words: string[]) => new RegExp(words.join("|"), "i");
@@ -299,9 +339,11 @@ function keepsSubject(statement: string): boolean {
 
 /** A clause on what a setting does, in the plainest form: "how often a review looks for work". */
 const PLAIN_EFFECT = /^(?:how (?:often|long|many|much|old)|whether) [a-z ]+$/i;
+/** A code span as `statementsOf` leaves it: nobody read what it holds. */
+const CODE_SPAN = /x{3,}/;
 /** Words that can limit, deny or date such a clause, or give a value in it. */
 const QUALIFIES =
-  /\b(?:but|which|that|without|unless|if|when|while|until|except|otherwise|instead|or|no|not|none|never|nothing|used|once|will|would|later|planned|reserved|yet|default|left|omitted|unset|absent|only|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|half|hourly|daily|weekly|nightly|\w*(?:second|minute|hour|day|week|month)s?|\w+ed|was|were|should|would|meant|formerly|previously|old|older|new|newer|future|upcoming|releases?|versions?|usual|built|place|overrides?)\b/i;
+  /\b(?:but|which|that|without|unless|if|when|while|until|except|otherwise|instead|or|no|not|none|never|nothing|used|once|will|would|later|planned|reserved|yet|default|left|omitted|unset|absent|only|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|half|hourly|daily|weekly|nightly|\w*(?:second|minute|hour|day|week|month)s?|\w+ed|was|were|should|would|meant|formerly|previously|previous|former|earlier|before|rather|has to|is to|on top|addition|beyond|beside|lieu|old|older|new|newer|future|upcoming|releases?|versions?|usual|built|place|overrides?)\b/i;
 /** A clause that says the setting is ignored, with nothing that limits it. */
 const PLAIN_IGNORED = new RegExp(
   `^(?:and )?(?:${IT} )?(?:is |has )?(?:(?:still |now )?(?:read|accepted|parsed)(?: with any value| as an? [a-z]+)? (?:and|but) )?(?:ignored|no effect|unused|not used)$`,
@@ -318,7 +360,10 @@ function isRead(statement: string, at: number): boolean {
   const read = at === 0 ? clausesOf(statement) : allClausesOf(statement);
   const [clause, ...more] = read;
   if (clause === undefined) return true;
-  const isPlain = PLAIN_EFFECT.test(clause) && !QUALIFIES.test(clause);
+  const isPlain =
+    PLAIN_EFFECT.test(clause) &&
+    !QUALIFIES.test(clause) &&
+    !CODE_SPAN.test(clause);
   return more.length === 0 && (isPlain || PLAIN_IGNORED.test(clause));
 }
 
@@ -353,7 +398,7 @@ function statementsOf({ cells }: Row, name: string): string[] {
 /** The titles of columns that add no condition or remark of their own. */
 const PLAIN_TITLES = [
   /^(?:setting|key|field|option|name)s?$/i,
-  /^(?:default(?: ?(?:\/|and) ?meaning)?|when absent)$/i,
+  DEFAULT_TITLE,
   /^(?:meaning|description|purpose|what it does)$/i,
 ];
 
@@ -361,11 +406,14 @@ const PLAIN_TITLES = [
 const asideOf = ({ header, cells }: Row): string =>
   [header[0] ?? "", (cells[0] ?? "").replace(CODE, " ")].join(" ");
 
-/** Whether a row has words on the setting only in its default and its meaning. */
-const isPlainRow = ({ header, cells }: Row): boolean =>
+/** Whether a row has words on the setting only in its default and its meaning, under a heading and beside paragraphs that speak of nothing ignored or retired. */
+const isPlainRow = ({ header, cells, around }: Row): boolean =>
   cells.length <= header.length &&
   header.every((title, at) => PLAIN_TITLES[at]?.test(title)) &&
-  /^[\s,/]*$/.test((cells[0] ?? "").replace(CODE, ""));
+  codeIn(cells[0] ?? "").length === 1 &&
+  isBareKey(cells) &&
+  !RETIRED.test(around) &&
+  !WITHOUT_EFFECT.test(around);
 
 /**
  * Whether the row says that the setting it names is ignored. A pronoun, or no

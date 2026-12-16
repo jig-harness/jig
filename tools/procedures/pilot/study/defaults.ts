@@ -379,7 +379,7 @@ function unseenFinding({ file }: Entry, observed: Observation): Finding {
   return {
     kind: "question",
     cause: "no-effect-seen",
-    claim: `${reader} accepts ${acceptedValues(observed)} for ${setting} and passes it on as ${passesOn.join(", ")}, and ${consumer} did the same each time. ${file} does not plainly say that it is ignored.`,
+    claim: `${reader} accepts ${acceptedValues(observed)} for ${setting} and passes it on as ${passesOn.join(", ")}, and ${consumer} did the same each time. Its entry in ${file} does not plainly say that it is ignored.`,
     recommendation: `Does ${setting} have an effect anywhere else? If not, the entry should say that it is ignored.`,
   };
 }
@@ -410,7 +410,7 @@ function droppedFinding(entry: Entry, observed: Observation): Finding {
     ? {
         kind: "ignored-option",
         cause: "undocumented-ignored-option",
-        claim: `${dropped} ${file} does not say that it is ignored.`,
+        claim: `${dropped} Its entry in ${file} does not say that it is ignored.`,
         recommendation: `Say in the entry that ${setting} is accepted and ignored, or give it the effect the entry describes.`,
       }
     : {

@@ -314,7 +314,7 @@ describe("an option that is accepted", () => {
       { kind: "ignored-option", cause: "undocumented-ignored-option" },
     ]);
     expect(answer.findings[0]?.claim).toBe(
-      'src/config.ts reviewSettings accepts "90m" and "7h" for review.enabled and passes on the same settings as without it. docs/SETTINGS.md does not say that it is ignored.',
+      'src/config.ts reviewSettings accepts "90m" and "7h" for review.enabled and passes on the same settings as without it. Its entry in docs/SETTINGS.md does not say that it is ignored.',
     );
   });
 
