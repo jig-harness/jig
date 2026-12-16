@@ -884,7 +884,7 @@ to merge, and `/jig ask` on the pull request answers with `jig ask`'s card;
 and, through a hub, an answer clicked in the chat is read by the host's
 re-arm as the linked person's.
 
-### 62. Event-driven reactive remediation: watched workflow failures to draft fix or framed runbook
+### 62. Event-driven reactive remediation: [watched workflow](../GLOSSARY.md#watched-workflow) failures to draft fix or framed runbook
 
 Periodic verification workflows, runtime canaries and branch-health CI builds
 fail silently or create duplicate noise on every recurrence, waiting on a
