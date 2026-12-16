@@ -348,7 +348,9 @@ export function RelayWorkPanel({
   const [query, setQuery] = useState("");
   const [repository, setRepository] = useState("");
   const [sort, setSort] = useState<WorkSort>("priority");
-  const repos = [...new Set(items.map((item) => item.repo))].sort();
+  const repos = [...new Set(items.map((item) => item.repo))].sort((a, b) =>
+    a.localeCompare(b, "en"),
+  );
   const repo = repos.includes(repository) ? repository : "";
   const rows = prioritizeMergeWork(
     visibleWork(items, { query, repo, sort }, clock.nowMs),
