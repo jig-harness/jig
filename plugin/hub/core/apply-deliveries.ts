@@ -379,6 +379,7 @@ async function reviewCommentWrites(
   payload: Payload | null,
   fact: FactWrite | null,
   head: string | null,
+  observedAt: number,
 ): Promise<Outcome<readonly TargetWrite[]>> {
   const held = await ports.storage.run(context, partition, readWorldTargets, {
     targets: pulls,
@@ -410,7 +411,11 @@ async function reviewCommentWrites(
                 {
                   fact: "reviewCommentsHeld",
                   value: false,
-                  version: fact.version,
+                  // The delivery is evidence we observed after the snapshot
+                  // that supplied the held marker, regardless of GitHub's
+                  // source timestamp. Ordering by receipt keeps that snapshot
+                  // from restoring a complete marker over this invalidation.
+                  version: observedAt,
                 },
               ],
             }
@@ -472,6 +477,7 @@ function pullDeliveryWrites(
   partition: string,
   event: string,
   delivered: ReturnType<typeof deliveredPullFacts>,
+  observedAt: number,
 ): Promise<Outcome<readonly TargetWrite[]>> | Outcome<readonly TargetWrite[]> {
   const { payload, pulls, fact, head, receivedAt } = delivered;
   if (event === "issue_comment")
@@ -493,6 +499,7 @@ function pullDeliveryWrites(
       payload,
       fact,
       head,
+      observedAt,
     );
   if (event === "pull_request_review_thread")
     return threadWrites(ports, context, partition, pulls, fact, head);
@@ -512,7 +519,7 @@ async function applyGitHub(
   const delivered = deliveredPullFacts(delivery);
   const { fact, head } = delivered;
   if (delivered.pulls.length > 0)
-    return pullDeliveryWrites(ports, context, partition, event, delivered);
+    return pullDeliveryWrites(ports, context, partition, event, delivered, now);
   if (issueEvent && !reread) return ok([]);
   const location = parsePartition(partition);
   if (!location.ok || location.value.kind !== "repository") return ok([]);

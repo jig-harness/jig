@@ -459,8 +459,11 @@ test("pull_request_review_comment replies and edits apply directly when reviewCo
   await send(
     "created",
     reviewComment(201, {
-      updated_at: isoFromMs(ports.clock.now()),
-      created_at: isoFromMs(ports.clock.now()),
+      // GitHub can timestamp the source comment before the complete marker
+      // from a read that was already under way. Receipt time must still
+      // invalidate that marker.
+      updated_at: isoFromMs(t0),
+      created_at: isoFromMs(t0),
       body: "new root comment",
     }),
     "rc-root",

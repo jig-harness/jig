@@ -119,6 +119,24 @@ describe("servedParkThreads", () => {
     ]);
   });
 
+  it("serves an intact thread when another deleted-root group is incomplete", () => {
+    const held = pullCopy(7, true, {
+      reviewCommentsHeld: true,
+      threadInventory: "inv",
+      "thread:PRRT_intact": { resolved: false, rootCommentId: 101 },
+      "thread:PRRT_deleted": { resolved: false, rootCommentId: 202 },
+      "reviewComment:101": reviewComment(101),
+      "reviewComment:202": reviewComment(202, { inReplyToId: 201 }),
+    });
+    const threads = servedParkThreads(new Map([[7, held]])).get(7);
+    expect(threads?.get("PRRT_intact")?.comments.map((c) => c.body)).toEqual([
+      "body 101",
+    ]);
+    expect(threads?.get("PRRT_deleted")?.comments.map((c) => c.body)).toEqual([
+      "body 202",
+    ]);
+  });
+
   it("omits a thread holding a non-bot comment whose association in the hub's copy is untrusted", () => {
     const held = pullCopy(7, true, {
       reviewCommentsHeld: true,

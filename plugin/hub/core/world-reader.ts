@@ -758,7 +758,7 @@ export function worldReader(
       keepReviewComments,
       MAX_TARGET_FACTS,
       replaces,
-      now,
+      reading.startedAt,
       keepNewest,
     );
     if (!reviewed.ok) return reviewed;
