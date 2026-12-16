@@ -24,7 +24,12 @@ import { closeStateDb, statePath } from "../../dispatch/lib/state.ts";
 import { writeWall } from "../../dispatch/lib/walls.ts";
 import { lockIdentity, thisHost } from "../../shared/liveness.ts";
 import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
-import { leasesDir, readActiveLeases, tryAcquireLease } from "../leases.ts";
+import {
+  leasesDir,
+  readActiveLeases,
+  readDispatchSlots,
+  tryAcquireLease,
+} from "../leases.ts";
 import {
   evaluateRoleAdmission,
   readDefaultBranchAllowList,
@@ -552,6 +557,37 @@ describe("slot leases, state.sqlite coordination, and stale-lease recovery", () 
     );
     expect(readActiveLeases(stateDir, true).total).toBe(1);
     rmSync(join(lDir, "live-check.json"), { force: true });
+  });
+
+  test("counts a live host driver no launch record accounts for, as dispatch does", async () => {
+    const dir = makeTempDir();
+    const { machine } = makeMachine(dir);
+    const router = must(
+      machine.accounts.find((a) => a.name === "router"),
+      "router account",
+    );
+    const slots = await readDispatchSlots(
+      machine.accounts,
+      join(dir, "dispatch-state"),
+      {
+        ok: true,
+        value: [
+          {
+            clone: "clone",
+            pr: 1,
+            pid: process.pid,
+            host: "here",
+            worktree: null,
+            log: null,
+            since: currentIso(),
+            identity: router.identity,
+            vendor: router.vendor as "claude",
+          },
+        ],
+      },
+    );
+    expect(slots.unreadable).toBe(false);
+    expect(slots.heldByAccount.get(router.name)).toBe(1);
   });
 
   test("a worker burst takes the slots reserved for it at the dispatch ceiling", () => {

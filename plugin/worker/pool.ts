@@ -206,7 +206,10 @@ export async function runBriefPool(params: {
   const removeWorktree = createWorktreeRemover(repoRoot, activeWorktrees);
 
   const waiters: Array<() => void> = [];
+  // Counts releases, so one that lands while a claim is being verified is seen before waiting.
+  let releases = 0;
   const notifySlotReleased = () => {
+    releases++;
     while (waiters.length > 0) waiters.shift()?.();
   };
 
@@ -297,11 +300,16 @@ export async function runBriefPool(params: {
           "dispatcher state.sqlite became unreadable while acquiring slot",
       };
     }
+    const leases = readActiveLeases(ctx.stateDir);
+    if (leases.unreadable !== undefined) {
+      lease.release();
+      return { kind: "stop", reason: leases.unreadable };
+    }
     const mine = lease.record.account;
     const limit = plan.admittedAccounts.find((a) => a.name === mine);
     const used =
       (verified.heldByAccount.get(mine) ?? 0) +
-      (readActiveLeases(ctx.stateDir).byAccount.get(mine) ?? 0);
+      (leases.byAccount.get(mine) ?? 0);
     if (limit === undefined || used <= limit.maxPerAccount)
       return { kind: "ok" };
     lease.release();
@@ -350,9 +358,10 @@ export async function runBriefPool(params: {
 
   const acquireSlot = async (briefId: string): Promise<SlotClaim> => {
     while (!abortController.signal.aborted) {
+      const seen = releases;
       const step = await tryAcquireOnce(briefId);
       if (step !== "retry") return step;
-      await waitForSlotRelease();
+      if (releases === seen) await waitForSlotRelease();
     }
     return { ok: false, reason: "run interrupted before brief started" };
   };

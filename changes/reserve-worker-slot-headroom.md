@@ -11,3 +11,4 @@ release: minor
 ### Fixed
 
 - A parallel `jig worker` burst no longer starves behind a dispatcher that filled every slot on a shared account: dispatch stops at `max_per_account - reserve_for_workers` and never launches past the account's total while worker leases are active.
+- `jig worker` counts the live drive processes on the host that no launch record accounts for, as dispatch does, so the two cannot together pass `max_per_account`.

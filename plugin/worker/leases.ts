@@ -5,6 +5,7 @@
  *   inspected read-only by `shared/worker-leases.ts` (also what the dispatcher
  *   counts), so crashed workers never leak slots while foreign or unverifiable
  *   leases stay counted (fail closed).
+ * - Counts the live host drivers no launch record accounts for, as dispatch does.
  * - Reads active dispatcher launches from `state.sqlite` in read-only mode
  *   (`readOnlyStateDb`) so `jig worker` coordinates against live `jig dispatch`
  *   launches without ever creating or migrating `state.sqlite`.
@@ -21,14 +22,20 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { accountOf } from "../dispatch/lib/account-of.ts";
-import { holdingRecords, sharesSlot } from "../dispatch/lib/accounts.ts";
+import {
+  driversOf,
+  type HostDrivers,
+  readHostDrivers,
+} from "../dispatch/lib/host-drivers.ts";
 import { type ReadRecord, readLaunches } from "../dispatch/lib/launches.ts";
 import { launchExitRows } from "../dispatch/lib/launch-exits.ts";
 import type { MachineAccount } from "../dispatch/lib/machine-config.ts";
+import { heldByAccount } from "../dispatch/lib/slot-holds.ts";
 import { readOnlyStateDb } from "../dispatch/lib/state.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { isMapping } from "../shared/config-layers.ts";
 import { errnoCode, swallow } from "../shared/errors.ts";
+import { ok } from "../shared/outcome.ts";
 import { tryFileLockSync } from "../shared/file-lock.ts";
 import {
   type HostIdentity,
@@ -259,20 +266,19 @@ function readEndedUnrecordedWallIds(
   return { ids: found };
 }
 
+/** The slots dispatch counts as held: its records' and the live drivers' no record accounts for. */
 function tallyDispatchRecords(
   accounts: MachineAccount[],
-  records: readonly ReadRecord[],
+  records: ReadRecord[],
+  drivers: HostDrivers,
   endedUnrecordedIds: ReadonlySet<string>,
 ): Pick<DispatchSlotSnapshot, "heldByAccount" | "unrecordedWallAccounts"> {
-  const heldByAccount = new Map<string, number>();
+  const held = new Map(
+    [...heldByAccount(accounts, records, driversOf(drivers))].map(
+      ([name, slots]) => [name, slots.held],
+    ),
+  );
   const unrecordedWallAccounts = new Set<string>();
-  const holding = holdingRecords(records);
-  for (const record of holding.values()) {
-    if (sharesSlot(accounts, holding, record)) continue;
-    const name = accountOf(accounts, record);
-    if (name !== null)
-      heldByAccount.set(name, (heldByAccount.get(name) ?? 0) + 1);
-  }
   for (const r of records) {
     const endedUnrecorded = endedUnrecordedIds.has(r.record.id);
     const unknownUnrecorded =
@@ -281,22 +287,35 @@ function tallyDispatchRecords(
     const name = accountOf(accounts, r.record);
     if (name !== null) unrecordedWallAccounts.add(name);
   }
-  return { heldByAccount, unrecordedWallAccounts };
+  return { heldByAccount: held, unrecordedWallAccounts };
 }
 
 /**
  * Read active dispatcher launches from `state.sqlite` in read-only mode
  * (never creating or migrating `state.sqlite`). Fails closed on unreadable
- * database state or unreadable launch rows.
+ * database state, launch rows or host drivers. The host's drivers are read
+ * only for the host's own dispatch store: a caller naming another (a fixture)
+ * counts none unless it passes them.
  */
 export async function readDispatchSlots(
   accounts: MachineAccount[],
   dispatchRoot = dispatchStateRoot(),
+  drivers: HostDrivers = dispatchRoot === dispatchStateRoot()
+    ? readHostDrivers()
+    : ok([]),
 ): Promise<DispatchSlotSnapshot> {
   const empty = {
     heldByAccount: new Map<string, number>(),
     unrecordedWallAccounts: new Set<string>(),
   };
+  if (!drivers.ok) {
+    swallow(new Error(drivers.failure.reason), drivers.failure.reason);
+    return {
+      ...empty,
+      unreadable: true,
+      unreadableReason: drivers.failure.reason,
+    };
+  }
   const opened = readOnlyStateDb(dispatchRoot);
   if (!opened.ok) {
     swallow(
@@ -309,7 +328,11 @@ export async function readDispatchSlots(
       unreadableReason: opened.failure.reason,
     };
   }
-  if (opened.value === null) return { ...empty, unreadable: false };
+  if (opened.value === null)
+    return {
+      ...tallyDispatchRecords(accounts, [], drivers, new Set()),
+      unreadable: false,
+    };
   const handle = opened.value;
   try {
     const read = await readLaunches(dispatchRoot, thisHost(), handle.db);
@@ -329,7 +352,12 @@ export async function readDispatchSlots(
         unreadableReason: endedUnrecorded.unreadable,
       };
     return {
-      ...tallyDispatchRecords(accounts, read.records, endedUnrecorded.ids),
+      ...tallyDispatchRecords(
+        accounts,
+        read.records,
+        drivers,
+        endedUnrecorded.ids,
+      ),
       unreadable: false,
     };
   } catch (error) {
