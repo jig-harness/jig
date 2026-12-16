@@ -20,6 +20,7 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalDrivenBranch(s.drivenBranch),
     isOptionalTakeovers(s.takeovers),
     isOptionalRetryCount(s.deadlineRetries),
+    isOptionalRetryCount(s.transportRetries),
     isOptionalRetryCount(s.roundsGranted),
     isOptionalCircuit(s),
     isOptionalDecisions(s.decisions),

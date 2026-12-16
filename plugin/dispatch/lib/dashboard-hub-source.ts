@@ -360,6 +360,7 @@ export function hubDashboardSource(
           fromMs: filter.fromMs,
           toMs: filter.toMs,
           ...(filter.repo === undefined ? {} : { repo: filter.repo }),
+          ...(params.get("host") === null ? {} : { host: params.get("host") }),
         },
         viewer,
       );

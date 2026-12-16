@@ -17,7 +17,7 @@ const { browserIt, requireBrowser, served } = await browserSuite();
 /** The card views by their tabs' labels, the letter after g that goes to each, and what a `?view=` names. */
 const VIEWS = [
   { label: "Merge", key: "m", id: "merge" },
-  { label: "Needs you", key: "n", id: "needs" },
+  { label: "Inbox", key: "n", id: "needs" },
   { label: "Running", key: "r", id: "running" },
   { label: "Queue", key: "q", id: "queue" },
   { label: "History", key: "h", id: "history" },
@@ -48,8 +48,12 @@ async function openOn(view: string): Promise<Watched> {
 }
 
 async function currentTab(page: Page): Promise<string> {
-  const tab = page.locator('.viewTab[aria-current="page"]');
-  return (await tab.evaluate((a) => a.firstChild?.textContent ?? "")).trim();
+  const sub = page.locator('.relaySubTab[aria-current="page"]');
+  const tab =
+    (await sub.count()) > 0
+      ? sub.first()
+      : page.locator('.viewTab[aria-current="page"]').first();
+  return ((await tab.locator(".viewTabLabel").textContent()) ?? "").trim();
 }
 
 /** The card focus is on, by its key; `null` when focus is on none. */
@@ -453,8 +457,8 @@ describe("the keys on every view", () => {
         await page.keyboard.press("g");
         await page.keyboard.press("n");
         await until(
-          "g n went to Needs you",
-          async () => (await currentTab(page)) === "Needs you",
+          "g n went to Inbox",
+          async () => (await currentTab(page)) === "Inbox",
         );
         await page.keyboard.press("?");
         await until(
@@ -591,7 +595,7 @@ describe("the keys on every view", () => {
         await box.focus();
         await page.keyboard.type("jk gm c?");
         expect(await box.inputValue()).toBe("jk gm c?");
-        expect(await currentTab(page)).toBe("Needs you");
+        expect(await currentTab(page)).toBe("Inbox");
       } finally {
         await context.close();
       }

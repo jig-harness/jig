@@ -35,6 +35,8 @@ export interface WorkerRoleConfig {
   timeoutMs?: number;
   /** Optional per-role concurrent worker cap; inherits `workers.maxConcurrency` when absent. */
   maxConcurrency?: number;
+  /** Optional per-role soft turn budget; inherits `workers.defaultMaxTurns` when absent. */
+  maxTurns?: number;
 }
 
 export interface WorkersSettings {
@@ -42,6 +44,8 @@ export interface WorkersSettings {
   maxConcurrency: number;
   /** Default per-brief timeout in milliseconds (`workers.default_timeout`). */
   defaultTimeoutMs: number;
+  /** Default soft turn budget per brief (`workers.default_max_turns`); unset means no turn budget. */
+  defaultMaxTurns?: number;
   /** Auto-reap TTL for completed run directories in milliseconds (`workers.ttl`). */
   ttlMs: number;
   /** Configured worker roles (`workers.roles.<role>`). */
@@ -59,6 +63,7 @@ export const WORKERS_DEFAULTS = {
 export const WORKERS_KEYS = [
   "max_concurrency",
   "default_timeout",
+  "default_max_turns",
   "ttl",
   "roles",
   "model_families",
@@ -72,6 +77,7 @@ export const WORKER_ROLE_KEYS = [
   "effort",
   "timeout",
   "max_concurrency",
+  "max_turns",
 ];
 
 const ROLE_NAME = /^[a-z][a-z0-9_-]*$/;
@@ -86,7 +92,7 @@ function optionalRoleDuration(
     : duration(value, where);
 }
 
-function optionalRoleCap(
+function optionalPositiveCount(
   value: unknown,
   where: string,
 ): Checked<number | undefined> {
@@ -243,11 +249,13 @@ function parseRole(
   if (!prompt.ok) return prompt;
   const timeoutMs = optionalRoleDuration(value.timeout, `${where}.timeout`);
   if (!timeoutMs.ok) return timeoutMs;
-  const maxConcurrency = optionalRoleCap(
+  const maxConcurrency = optionalPositiveCount(
     value.max_concurrency,
     `${where}.max_concurrency`,
   );
   if (!maxConcurrency.ok) return maxConcurrency;
+  const maxTurns = optionalPositiveCount(value.max_turns, `${where}.max_turns`);
+  if (!maxTurns.ok) return maxTurns;
   return ok({
     accounts: candidates.value.map((account) => account.name),
     ...prompt.value,
@@ -255,6 +263,7 @@ function parseRole(
     ...(maxConcurrency.value === undefined
       ? {}
       : { maxConcurrency: maxConcurrency.value }),
+    ...(maxTurns.value === undefined ? {} : { maxTurns: maxTurns.value }),
   });
 }
 
@@ -342,6 +351,11 @@ export function workersSettings(
     WORKERS_DEFAULTS.defaultTimeoutMs,
   );
   if (!defaultTimeoutMs.ok) return defaultTimeoutMs;
+  const defaultMaxTurns = optionalPositiveCount(
+    value.default_max_turns,
+    "workers.default_max_turns",
+  );
+  if (!defaultMaxTurns.ok) return defaultMaxTurns;
   const ttlMs = optionalDuration(
     value.ttl,
     "workers.ttl",
@@ -356,6 +370,9 @@ export function workersSettings(
     maxConcurrency: maxConcurrency.value,
     defaultTimeoutMs: defaultTimeoutMs.value,
     ttlMs: ttlMs.value,
+    ...(defaultMaxTurns.value === undefined
+      ? {}
+      : { defaultMaxTurns: defaultMaxTurns.value }),
     roles: roles.value,
     ...(profiles.value === undefined ? {} : { modelProfiles: profiles.value }),
   });

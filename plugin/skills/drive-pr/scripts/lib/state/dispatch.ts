@@ -20,7 +20,7 @@ import { admitAndFenceStore } from "./admit.ts";
 import { claimAdvisoryRepair } from "./advisory-repair.ts";
 import { type Args, parseArgs, usage } from "./args.ts";
 import { parkChurn } from "./churn-park.ts";
-import { deadlineRetries } from "./deadline-retries.ts";
+import { deadlineRetries, transportRetries } from "./deadline-retries.ts";
 import * as decisions from "./decisions.ts";
 import { recordEvent } from "./events.ts";
 import { framedPark } from "./framed-park.ts";
@@ -261,6 +261,10 @@ const COMMANDS = new Map<string, CommandHandler>([
   [
     "deadline-retries",
     async (store, _pr, a) => deadlineRetries(store, a.phaseName),
+  ],
+  [
+    "transport-retries",
+    async (store, _pr, a) => transportRetries(store, a.phaseName),
   ],
   [
     "grant-rounds",

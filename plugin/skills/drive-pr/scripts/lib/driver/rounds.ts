@@ -25,7 +25,7 @@ import type { DriveRoundContext } from "./round-context.ts";
 
 import { runRoundIteration } from "./round-step.ts";
 
-import { clearDeadlineRetries, prReadsClosed } from "./restart.ts";
+import { clearPassRetries, prReadsClosed } from "./restart.ts";
 
 import type { CircuitLimits } from "./circuit-breaker.ts";
 import { ledgerRenewal } from "./ledger.ts";
@@ -57,6 +57,8 @@ interface DriverRoundOptions {
   markReadyPolicy: MarkReady;
   /** `drive.pass_deadline_retries`, resolved before the locks were taken. */
   deadlineRetryBudget: number;
+  /** `drive.pass_transport_retries`, resolved before the locks were taken. */
+  transportRetryBudget: number;
   /** What the first pass is told: a takeover, the answers a re-arm read, the stop it was armed after. */
   firstPassNotice: string;
   settleWorktree?: boolean;
@@ -83,6 +85,7 @@ export async function runDriverRounds({
   probeFlags,
   markReadyPolicy,
   deadlineRetryBudget,
+  transportRetryBudget,
   firstPassNotice,
   settleWorktree = false,
   escalateConflicts = false,
@@ -234,6 +237,7 @@ export async function runDriverRounds({
     ...(circuit === undefined ? {} : { circuit }),
     budgetAtLimit: false,
     deadlineRetryBudget,
+    transportRetryBudget,
     stallExtraRound: false,
     stallNarrative: null,
     passNotice: "",
@@ -272,5 +276,5 @@ export async function runDriverRounds({
 async function endDrive(pr: string, stage: number): Promise<number> {
   if (stage !== 0 && stage !== 5) return stage;
   if (stage === 5 && !(await prReadsClosed(pr))) return stage;
-  return (await clearDeadlineRetries(pr)) ? stage : 1;
+  return (await clearPassRetries(pr)) ? stage : 1;
 }
