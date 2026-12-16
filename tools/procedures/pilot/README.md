@@ -93,6 +93,9 @@ check does not say that it does.
   that, and neither is a path relative to the working directory.
 - **The reference is read by a few fixed rules.** A default has to be the first
   clause of its table cell. Anything else is a question, not a contradiction.
+  Most real entries add a condition or an example that the rules do not read.
+  The check then asks about an option that is ignored, also where a person
+  would call it a contradiction. The judge, who sees the words, may say so.
 
 ## Files
 

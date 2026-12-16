@@ -25,7 +25,7 @@ interface Entry {
   ignored: "stated" | "not-stated" | "unclear";
   /** Whether the entry says what the setting does. */
   described: boolean;
-  /** Whether it says more than its default and that effect. */
+  /** Whether it says more than its default, that effect and that it is ignored, in plain words. */
   more: boolean;
 }
 
@@ -468,7 +468,9 @@ function unclearFinding(
 /** What is wrong with the entry's words on a setting whose value has an effect or goes on. */
 function takenFinding(entry: Entry, observed: Observation): Finding | null {
   if (entry.ignored === "not-stated") return null;
-  return entry.ignored === "stated"
+  // Words beside that statement can limit it to a case.
+  const isPlain = !entry.more || observed.consumer === null;
+  return entry.ignored === "stated" && isPlain
     ? effectiveFinding(entry, observed)
     : unclearFinding(entry, observed);
 }

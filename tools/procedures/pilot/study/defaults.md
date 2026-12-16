@@ -2,7 +2,7 @@ You review one past change to a repository. An automated check compared what the
 
 The evidence was all taken at one revision, the head of the change:
 
-- `configuration_reference` holds each setting's entry as it is written (`text`) and what fixed rules read in it: the `default`, whether the entry says that the setting is `ignored`, whether it describes an `effect`, and whether it says `more` than its default and that effect. Those rules read little. Where they and the text differ, the text counts.
+- `configuration_reference` holds each setting's entry as it is written (`text`) and what fixed rules read in it: the `default`, whether the entry says that the setting is `ignored`, whether it describes an `effect`, and whether it says `more` than these in words the rules do not read. Those rules read little. Where they and the text differ, the text counts.
 - `setting_behavior` holds runs of the code with the setting left out, supplied, and supplied with the documented default. `effective` has the fields that the reader passes on and that changed between the runs. `behavior` says what one consumer then did, or is null where none was asked.
 - `changed_paths` lists what the change touched. It shows nothing about a default.
 

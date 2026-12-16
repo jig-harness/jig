@@ -35,10 +35,10 @@ export interface ReferenceEntry {
   /** Whether the text says what the setting does, such as "how often a pass starts". */
   effect: "stated" | "not-stated";
   /**
-   * Whether the entry holds anything beside its default and plain words on
-   * what the setting does: another value, a fallback, a remark. These rules
-   * do not know what such words mean, so a check that contradicts an entry
-   * for what it leaves out has to ask instead.
+   * Whether the entry holds anything beside its default, plain words on what
+   * the setting does and plain words that it is ignored: another value, a
+   * fallback, a condition, a remark. These rules do not know what such words
+   * mean, so a check that would contradict the entry has to ask instead.
    */
   more: boolean;
 }
@@ -165,6 +165,10 @@ function statedIn(
   return literalOf(value);
 }
 
+/** Words that speak of a default once more, after the clause that gives it. */
+const DEFAULT_AGAIN =
+  /\b(?:defaults?|fall(?:s|ing)? back|left out|leaving \w+ out|omitted|omitting|unset|absent|not set)\b/i;
+
 /** The default the one row that names the setting states. */
 function defaultIn({ header, cells }: Row, name: string): DocumentedDefault {
   const columns = header.flatMap((title, at) =>
@@ -174,7 +178,12 @@ function defaultIn({ header, cells }: Row, name: string): DocumentedDefault {
   if (column === undefined || columns.length > 1)
     return ambiguous("its table has no single column for defaults");
   const names = codeIn(cells[0] ?? "");
-  return statedIn(cells[column] ?? "", names.indexOf(name), names.length);
+  const cell = cells[column] ?? "";
+  const stated = statedIn(cell, names.indexOf(name), names.length);
+  const rest = withoutCode(cell).slice(firstClause(cell).length);
+  return stated.kind === "literal" && DEFAULT_AGAIN.test(rest)
+    ? ambiguous("it speaks of a default again after its first clause")
+    : stated;
 }
 
 const anyOf = (...words: string[]) => new RegExp(words.join("|"), "i");
@@ -225,7 +234,7 @@ const CONDITION =
 
 /** A word that can mean the setting or what it holds. */
 const PERHAPS_IT =
-  /\b(?:it|this|these|setting|option|values?|key|entry|default|duration|interval|number|text|flag|time|amount|anything|everything)\b/i;
+  /\b(?:it|this|these|such|here|(?:setting|option|value|key|default|duration|interval|cadence|override|number|text|flag|time|amount)s?|entry|entries|anything|everything)\b/i;
 /** An opening with a subject of its own: "unknown units", "a look that fails is", "errors are". */
 const ANOTHER =
   /^(?:(?:unknown|invalid|blank|empty|failed|bad|broken|missing|extra|duplicate|unsupported|malformed|other) (?!and\b|or\b)\w|(?:an?|any|every|each|all|some) [^,:]*\b(?:is|are|was|were|gets?)\b|(?:\w+ )?\w+s (?:is|are|was|were)\b)/i;
@@ -282,11 +291,28 @@ function keepsSubject(statement: string): boolean {
   return more.length === 0 && ONLY_RETIRED.test(clause);
 }
 
-/** Whether a statement is read in full: a default, and plain words on what the setting does, with no value among them. */
-const isRead = (statement: string): boolean =>
-  clausesOf(statement).every(
-    (clause) => describes(clause) && !/x{3,}|\d/.test(clause),
-  );
+/** A clause on what a setting does, in the plainest form: "how often a review looks for work". */
+const PLAIN_EFFECT = /^(?:how (?:often|long|many|much|old)|whether) [a-z ]+$/i;
+/** Words that can limit, deny or date such a clause, or give a value in it. */
+const QUALIFIES =
+  /\b(?:but|which|that|without|unless|if|when|while|until|except|otherwise|instead|or|no|not|none|never|nothing|used|once|will|would|later|planned|reserved|yet|default|left|omitted|unset|absent|only|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|half|hourly|daily|weekly|nightly|\w*(?:second|minute|hour|day|week|month)s?)\b/i;
+/** A clause that says the setting is ignored, with nothing that limits it. */
+const PLAIN_IGNORED = new RegExp(
+  `^(?:and )?(?:${IT} )?(?:is |has )?(?:(?:still |now )?(?:read|accepted|parsed)(?: with any value| as an? [a-z]+)? (?:and|but) )?(?:ignored|no effect|unused|not used)$`,
+  "i",
+);
+
+/**
+ * Whether a statement is read in full: a default, or one clause of two plain
+ * forms. Any other wording counts as unread, also where its sense seems clear,
+ * since what is taken as read can turn an entry into a contradiction.
+ */
+function isRead(statement: string): boolean {
+  const [clause, ...more] = clausesOf(statement);
+  if (clause === undefined) return true;
+  const isPlain = PLAIN_EFFECT.test(clause) && !QUALIFIES.test(clause);
+  return more.length === 0 && (isPlain || PLAIN_IGNORED.test(clause));
+}
 
 /** Whether a statement opens with the setting's own name. */
 const namesIt = (statement: string): boolean =>

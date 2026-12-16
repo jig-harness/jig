@@ -381,6 +381,13 @@ describe("an option that is accepted", () => {
     ]);
   });
 
+  test("and has an effect, though the entry says it is ignored beside words that may limit that, is a question", () => {
+    const reference = entry({ ignored: "stated", more: true });
+    expect(causes(reference, behavior())).toEqual([
+      ["question", "unclear-effective-option"],
+    ]);
+  });
+
   test("and passed on with no consumer probed is never said to take effect", () => {
     const unprobed = (one: Run): Run => ({ ...one, behavior: null });
     const code = behavior({
