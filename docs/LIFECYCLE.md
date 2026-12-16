@@ -34,6 +34,12 @@ at each stage, is
 | ops drain | `/jig:followup`, whose out-of-tree arm files each step a person takes with its owner, and whose Jig arms file what the website, the status pages and the consumer repositories owe; Jig keeps no separate ledger of out-of-tree work | every out-of-tree action the merge owed, done or filed with its owner | [followup](../plugin/skills/followup/README.md) |
 | epic close | `/jig:accept-epic` records the acceptance verdict once the epic's sub-issues are settled; a person confirms closure of an accepted epic through do-item's epic sweep (`plugin/skills/do-item/scripts/epic-sweep.ts`), after settling any follow-ups it names and a fresh verdict | an epic closed on an accepted verdict, its tails handed off | [accept-epic](../plugin/skills/accept-epic/README.md), [epic sweep](../plugin/skills/do-item/references/epic-sweep.md), [M9](../modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict) |
 
+Handing a measurable delivery goal to a later outcome check, recorded once
+in the Procedures outcome record, is proposed and not built: `/jig:followup`
+records no delivery goal today. Under the proposal, normal delivery closure
+does not wait for that measurement, which may take weeks
+([the outcome check study](../design/outcome-check-study.md)).
+
 Skills outside the loop: they serve any stage, or keep the scaffolding true
 between loops.
 

@@ -34,6 +34,9 @@ also open and remove worktree workspaces by hand. `protocol/` generates the
 [Jig Protocol](../GLOSSARY.md)'s chapters in `plugin/protocol/` from the
 code's own tables and checks them
 ([Protocol maintainer reference](protocol/README.md)).
+[outcome-check/](outcome-check/README.md) is an experimental, read-only
+study of one delivery goal's handoff to a later outcome check.
+
 [review-capacity/](review-capacity/README.md) is an experimental, read-only
 study of a dispatcher's outcome log: whether holding new pickups while a
 person's review queue is deep would have helped.

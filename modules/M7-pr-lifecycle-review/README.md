@@ -222,7 +222,14 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
      evidence of unlanded work or an active operational problem remains owed.
    - **Live verification**: owed only when the change has a runtime surface,
      has reached an environment and is not already covered by CI. Anything
-     else is not owed, and says which condition it fails.
+     else is not owed, and says which condition it fails. It reports what
+     the deployed environment did at the merge; it is not a later outcome
+     measurement. A [delivery goal](../../GLOSSARY.md#delivery-goal) is
+     measured over its comparison window after delivery closes, so the
+     follow-up neither waits for the result nor keeps the pull request
+     open. Handing the goal once to the Procedures outcome record is
+     proposed and not built
+     ([the outcome check study](../../design/outcome-check-study.md)).
    - **Next step**: picked with a bias toward closure. Finish a nearly-done
      epic first; otherwise clear the operations that can be cleared;
      otherwise take a batch of small items

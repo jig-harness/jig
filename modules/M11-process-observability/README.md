@@ -580,6 +580,13 @@ and M11 owns the emission, registry and dashboard side.
 
 ### Left out by design
 
+- **Product outcome checks.** Whether a change improved its intended product
+  signal is a later measurement of a
+  [delivery goal](../../GLOSSARY.md#delivery-goal), recorded in a
+  [Procedures outcome record](../../design/procedures.md#findings-and-follow-up)
+  and read over a comparison window after delivery closes. It is not a
+  process metric or event, so M11 stays focused on delivery metrics
+  ([the outcome check study](../../design/outcome-check-study.md)).
 - **A dashboard product and threshold values.** The specific charts, layout,
   backend wiring, metric thresholds and alert values belong to each
   repository. The module provides the mechanism (typed events, a wired
