@@ -368,6 +368,9 @@ function answeredOf(
             answer: acted.answer,
             option: acted.option,
             author: acted.author,
+            ...(acted.authenticatedBy === undefined
+              ? {}
+              : { authenticatedBy: acted.authenticatedBy }),
             outcome: acted.outcome,
             detail: acted.detail,
           },

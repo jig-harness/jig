@@ -66,6 +66,7 @@ import {
 } from "./sources/bounded.ts";
 import type { RepoTarget } from "./types.ts";
 import { currentMs } from "../../shared/time.ts";
+import { SIZE_FIELDS, sizeOf } from "./pull-size.ts";
 
 /** The most pull requests a page asks for; the forge reports each page's point cost in `rateLimit`. */
 export const PAGE = 50;
@@ -94,7 +95,7 @@ const COMMENTS = `comments(first: ${ITEMS}) {
         }`;
 
 /** Fields shared by the open listing and a pull request read on its own. */
-const PULL_FIELDS = `number url title body headRefName isCrossRepository createdAt headRefOid baseRefName baseRefOid mergeable isDraft updatedAt
+const PULL_FIELDS = `number url title body headRefName isCrossRepository createdAt headRefOid baseRefName baseRefOid mergeable isDraft updatedAt ${SIZE_FIELDS.join(" ")}
         author { __typename login }
         assignees(first: ${ASSIGNEES}) { pageInfo { hasNextPage } nodes { login } }
         labels(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { name } }
@@ -533,6 +534,7 @@ export function listedPullRequest(
       ? { isCrossRepository: node.isCrossRepository }
       : {}),
     ...(author === null ? {} : { author }),
+    ...sizeOf(node),
     ...assigneesOf(node),
     ...rollupOf(node),
     ...unresolvedOf(node),

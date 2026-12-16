@@ -15,6 +15,7 @@ import {
   foldHubSnapshot,
   type HostRepoProjection,
 } from "../../hub/core/feed-fold.ts";
+import type { ViewerRepositories } from "../../hub/core/feed-grants.ts";
 import type { HealthReport } from "../../hub/core/health.ts";
 import {
   FRONT_SECRET_HEADER,
@@ -25,6 +26,7 @@ import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { HUB_SCHEMA } from "../../shared/records/registry-hub.ts";
 import type { DashboardHub } from "./dashboard-config.ts";
 import type { RowsAnswer, StateAnswer } from "./dashboard-contract.ts";
+import { healthQuery, hubHealthFigures } from "./dashboard-source.ts";
 import { type LogFilter, parseFilter } from "./dashboard-log.ts";
 import type { DashboardSource, ReceiptRecord } from "./dashboard-source.ts";
 import { hostTimeZone } from "./host-time.ts";
@@ -47,19 +49,28 @@ interface FeedSnapshotValue {
   at: number;
   foldVersion: number;
   cursor: string;
-  viewer?: {
-    id: string;
-    repositories: "all" | readonly string[];
-  };
   hosts: FeedHostInfo[];
   projections: HostRepoProjection[];
   health: HealthReport;
+  /** Whose grant filtered the answer; absent from a hub that does not say. */
+  viewer?: { id: string; repositories: ViewerRepositories };
 }
 
 interface FeedLogRowsValue {
+  /** Whose grant filtered the rows; absent from a hub that does not say, which withholds nothing from them. */
+  viewer?: { id: string; repositories: ViewerRepositories };
   rows: LogRow[];
   total: number;
   truncated: boolean;
+}
+
+interface FeedCapacityValue {
+  viewer?: { id: string; repositories: ViewerRepositories };
+  hosts: Array<
+    FeedHostInfo & {
+      capacity?: import("./line-evidence-contract.ts").HostCapacity;
+    }
+  >;
 }
 
 interface FeedReceiptValue {
@@ -258,7 +269,8 @@ function buildRowsAnswer(
   for (const row of allRows) {
     repos.add(row.repo);
     stages.add(row.stage);
-    if (row.account !== null) accounts.add(row.account);
+    // A row whose account this viewer may not read names none.
+    if (row.account) accounts.add(row.account);
     const bucket = rowBucket(row);
     buckets.add(bucket);
     if (row.kind === "ended") {
@@ -367,6 +379,12 @@ export function hubDashboardSource(
         viewer,
       );
       if (!res.ok) return res;
+      const reader = res.value.viewer;
+      if (reader === undefined || reader.repositories !== "all")
+        return failed(
+          "scoreboard-refused",
+          "the scoreboard compares the Jig releases the hosts ran, so only a viewer granted `all` reads it",
+        );
       return ok(
         scoreboardOf(
           res.value.rows,
@@ -376,6 +394,51 @@ export function hubDashboardSource(
           null,
           res.value.truncated,
         ),
+      );
+    },
+
+    async health(params, nowMs, viewer) {
+      const query = healthQuery(params, nowMs, tz);
+      const host = params.get("host")?.trim() || null;
+      const capacity = await callHubFeed<FeedCapacityValue>(
+        config,
+        "host.capacity",
+        host === null ? {} : { host },
+        viewer,
+      );
+      if (!capacity.ok) return capacity;
+      const { hosts, viewer: reader } = capacity.value;
+      const log = await callHubFeed<FeedLogRowsValue>(
+        config,
+        "log.rows",
+        {
+          fromMs: query.fromMs,
+          toMs: query.toMs,
+          ...(host === null ? {} : { host }),
+        },
+        viewer,
+      );
+      if (!log.ok) return log;
+      return ok(
+        hubHealthFigures({
+          query,
+          rows: log.value.rows,
+          truncated: log.value.truncated,
+          hosts: hosts
+            .filter((entry) => host === null || entry.host === host)
+            .map((entry) => ({
+              host: entry.host,
+              name: entry.name,
+              health: entry.health,
+              ...(entry.capacity == null ? {} : { capacity: entry.capacity }),
+              lastReportAt:
+                entry.lastReportAt === null
+                  ? null
+                  : isoFromMs(entry.lastReportAt),
+            })),
+          host,
+          fleet: reader !== undefined && reader.repositories === "all",
+        }),
       );
     },
 
