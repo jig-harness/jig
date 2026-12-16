@@ -43,13 +43,41 @@ export interface ChangedPath {
   from?: string;
 }
 
+/** One name in a commit's tree, and what stands there. */
+export interface ListedFile {
+  path: string;
+  kind: "file" | "link" | "submodule";
+}
+
+/** One path's whole content, or why a read of many has none of it. */
+export type FileContent = Outcome<
+  Uint8Array,
+  "not-found" | "unreadable" | "too-large"
+>;
+
+/** The most bytes a read of many files takes: for one file, and for all of them. */
+export interface MostBytes {
+  each: number;
+  together: number;
+}
+
 export interface History {
   readonly base: string;
   readonly head: string;
+  /** The identifiers of the two commits' trees: two commits with one tree hold the same files. */
+  readonly trees: { readonly base: string; readonly head: string };
   /** The version of the git that answers, such as `2.53.0`. */
   readonly gitVersion: string;
   /** Every path that differs between the two commits, in the order of their names' bytes. */
   changedPaths(): Promise<Outcome<ChangedPath[], "unreadable">>;
+  /**
+   * Every name the commit's tree holds, in the order of their bytes. With one
+   * that is not valid UTF-8, or more than are kept, there is no list: one
+   * that lacks a name reads like a whole one.
+   */
+  listFiles(
+    revision: "base" | "head",
+  ): Promise<Outcome<ListedFile[], "unreadable">>;
   /**
    * The first `maxBytes` of the regular file at `path`, a repository-relative
    * name taken as it is written. A link, a directory or a submodule there is
@@ -66,6 +94,17 @@ export interface History {
       "unreadable" | "not-found"
     >
   >;
+  /**
+   * The whole content of each of `paths`, read through one git command. Every
+   * path has an answer: a file over `most.each` bytes is `too-large`, and the
+   * rest is as `readFile` has it. Nothing is read when they are over
+   * `most.together`.
+   */
+  readFiles(
+    revision: "base" | "head",
+    paths: readonly string[],
+    most: MostBytes,
+  ): Promise<Outcome<ReadonlyMap<string, FileContent>, "unreadable">>;
   /**
    * The first time git itself failed an answer (past its deadline, with an
    * error, for want of an object); null while it has not. That says nothing
@@ -279,17 +318,22 @@ async function changedPaths(
     : ok(changes);
 }
 
+/** The tree of a commit a caller may name, whatever it passes. */
+const treeOf = ({ trees }: Source, revision: "base" | "head"): string =>
+  revision === "head" ? trees.head : trees.base;
+
 /** What the tree of `revision` holds at `path`. */
 async function entryAt(
-  { git, trees, unreadable, gitFailed }: Source,
+  source: Source,
   revision: "base" | "head",
   path: string,
 ): Promise<Outcome<Entry | null, "unreadable">> {
+  const { git, unreadable, gitFailed } = source;
   const listed = await git([
     "--literal-pathspecs",
     "ls-tree",
     "-z",
-    revision === "head" ? trees.head : trees.base,
+    treeOf(source, revision),
     "--",
     path,
   ]);
@@ -353,6 +397,181 @@ async function readFile(
         `a file at the ${revision} could not be read`,
         got.failure,
       );
+}
+
+/** A name in a tree with the object it stands for, and a file's size, which git does not know of one this clone lacks. */
+interface TreeEntry extends ListedFile {
+  id: string;
+  size: number | null;
+}
+
+/** One entry of a recursive listing: its mode, kind, object, size (padded, and `-` for a submodule) and name. */
+const LISTED_ENTRY =
+  /^(\d{6}) (?:blob|commit) ([0-9a-f]+) +(\d+|-|BAD)\t([\s\S]+)$/;
+
+function parseEntry(listed: string): TreeEntry | null {
+  const [, mode = "", id = "", size = "", path] =
+    LISTED_ENTRY.exec(listed) ?? [];
+  if (path === undefined) return null;
+  const kind = { "160000": "submodule", "120000": "link" } as const;
+  return {
+    path,
+    kind: kind[mode as keyof typeof kind] ?? "file",
+    id,
+    size: /^\d/.test(size) ? Number(size) : null,
+  };
+}
+
+/** Every entry of the tree of `revision`, its directories walked. */
+async function treeEntries(
+  source: Source,
+  revision: "base" | "head",
+): Promise<Outcome<TreeEntry[], "unreadable">> {
+  const { git, unreadable, gitFailed } = source;
+  const what = `the list of files at the ${revision}`;
+  const tree = treeOf(source, revision);
+  const got = await git(["ls-tree", "-r", "-l", "-z", tree]);
+  if (!got.ok) return gitFailed(`${what} could not be read`, got.failure);
+  if (got.value.more) return unreadable(`${what} is too long`);
+  const listed = exactText(got.value.bytes);
+  if (listed === null)
+    return unreadable(`a path at the ${revision} is not valid UTF-8`);
+  const entries = listed.split("\0").slice(0, -1).map(parseEntry);
+  const known = entries.filter((entry) => entry !== null);
+  return known.length === entries.length
+    ? ok(known)
+    : gitFailed(`${what} has another form`);
+}
+
+async function listFiles(
+  source: Source,
+  revision: "base" | "head",
+): ReturnType<History["listFiles"]> {
+  const entries = await treeEntries(source, revision);
+  return entries.ok
+    ? ok(entries.value.map(({ path, kind }) => ({ path, kind })))
+    : entries;
+}
+
+/** Whether the tree holds something at `path` that is no regular file: a link, a submodule or what is inside one, or a directory. */
+const isNoFile = (path: string, entries: readonly TreeEntry[]): boolean =>
+  entries.some(
+    (entry) =>
+      entry.path === path ||
+      entry.path.startsWith(`${path}/`) ||
+      (entry.kind === "submodule" && path.startsWith(`${entry.path}/`)),
+  );
+
+/** The contents git wrote for `files`, in their order, by identifier; null when it wrote anything else. */
+function parseContents(
+  written: Uint8Array,
+  files: ReadonlyMap<string, number>,
+): Map<string, Uint8Array> | null {
+  const bytes = Buffer.from(
+    written.buffer,
+    written.byteOffset,
+    written.byteLength,
+  );
+  const contents = new Map<string, Uint8Array>();
+  let at = 0;
+  for (const [id, size] of files) {
+    const start = bytes.indexOf("\n", at) + 1;
+    if (bytes.toString("latin1", at, start) !== `${id} blob ${size}\n`)
+      return null;
+    contents.set(id, bytes.subarray(start, start + size));
+    // A line feed of git's own ends each content.
+    at = start + size + 1;
+  }
+  return at === bytes.length ? contents : null;
+}
+
+/** The content of each of `files` (identifiers with their sizes), through one command whose whole output is known to fit. */
+async function readContents(
+  { git, gitFailed }: Source,
+  revision: "base" | "head",
+  files: ReadonlyMap<string, number>,
+): Promise<Outcome<Map<string, Uint8Array>, "unreadable">> {
+  if (files.size === 0) return ok(new Map());
+  const heads = [...files].map(([id, size]) => `${id} blob ${size}\n`);
+  const sizes = [...files.values()].reduce((sum, size) => sum + size + 1, 0);
+  const got = await git(["cat-file", "--batch", "--buffer"], {
+    input: [...files.keys(), ""].join("\n"),
+    mostBytes: heads.join("").length + sizes,
+  });
+  const contents = got.ok ? parseContents(got.value.bytes, files) : null;
+  return contents === null
+    ? gitFailed(
+        `a file at the ${revision} could not be read`,
+        got.ok ? undefined : got.failure,
+      )
+    : ok(contents);
+}
+
+const wholeBytes = (most: number): boolean =>
+  Number.isSafeInteger(most) && most >= 0;
+
+/** What a read of many files says of a path it has no content for. */
+function withoutContent(
+  path: string,
+  entries: readonly TreeEntry[],
+  { unreadable }: Source,
+  revision: "base" | "head",
+): FileContent {
+  return isNoFile(path, entries)
+    ? unreadable(`a path at the ${revision} is no regular file`)
+    : failed("not-found", `no such file at the ${revision}`);
+}
+
+/** The contents to read for `files`, sizes by identifier: those small enough, which have to fit together. */
+function sizesOf(
+  files: readonly TreeEntry[],
+  most: MostBytes,
+  { gitFailed, unreadable }: Source,
+  revision: "base" | "head",
+): Outcome<Map<string, number>, "unreadable"> {
+  const sizes = new Map<string, number>();
+  for (const { id, size } of files) {
+    if (size === null)
+      return gitFailed(`a file at the ${revision} could not be read`);
+    if (size <= most.each) sizes.set(id, size);
+  }
+  const together = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+  return together <= most.together
+    ? ok(sizes)
+    : unreadable(`the files asked for at the ${revision} are too large`);
+}
+
+async function readFiles(
+  source: Source,
+  revision: "base" | "head",
+  paths: readonly string[],
+  most: MostBytes,
+): ReturnType<History["readFiles"]> {
+  if (!wholeBytes(most.each) || !wholeBytes(most.together))
+    throw new Defect("files are read up to a whole number of bytes");
+  const listed = await treeEntries(source, revision);
+  if (!listed.ok) return listed;
+  const entries = listed.value;
+  const files = new Map(
+    entries
+      .filter(({ kind }) => kind === "file")
+      .map((entry) => [entry.path, entry]),
+  );
+  const wanted = paths.flatMap((path) => files.get(path) ?? []);
+  const sizes = sizesOf(wanted, most, source, revision);
+  if (!sizes.ok) return sizes;
+  const contents = await readContents(source, revision, sizes.value);
+  if (!contents.ok) return contents;
+  const answer = (path: string): FileContent => {
+    const file = files.get(path);
+    if (file === undefined)
+      return withoutContent(path, entries, source, revision);
+    const bytes = contents.value.get(file.id);
+    return bytes === undefined
+      ? failed("too-large", `a file at the ${revision} is too large`)
+      : ok(bytes);
+  };
+  return ok(new Map(paths.map((path) => [path, answer(path)])));
 }
 
 /** Whether the two identifiers can name a commit and its parent at all; says what is wrong when not. */
@@ -508,10 +727,14 @@ export async function openHistory(input: {
   return ok({
     base,
     head,
+    trees: Object.freeze({ ...trees }),
     gitVersion,
     changedPaths: () => changedPaths(source),
+    listFiles: (revision) => listFiles(source, revision),
     readFile: (revision, path, maxBytes) =>
       readFile(source, revision, path, maxBytes),
+    readFiles: (revision, paths, most) =>
+      readFiles(source, revision, paths, most),
     gitFailure: () => broken,
     close,
   });

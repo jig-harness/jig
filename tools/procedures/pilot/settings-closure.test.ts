@@ -1,0 +1,127 @@
+/** Which modules a historical module is given to load, and which it is refused for. */
+import { describe, expect, test } from "bun:test";
+import { failed, ok } from "../../../plugin/shared/outcome.ts";
+import { type Files, modulesFor } from "./settings-closure.ts";
+
+/** A head that holds `sources`, read no further than it is asked to. */
+function head(sources: Record<string, string>): Files {
+  return {
+    readFile: async (revision, path, maxBytes) => {
+      const source = revision === "head" ? sources[path] : undefined;
+      if (source === undefined) return failed("not-found", `no ${path}`);
+      const bytes = new TextEncoder().encode(source);
+      return ok({
+        bytes: bytes.subarray(0, maxBytes),
+        truncated: bytes.length > maxBytes,
+      });
+    },
+  };
+}
+
+/** The paths found for `entries`, or why there are none. */
+async function found(
+  sources: Record<string, string>,
+  ...entries: string[]
+): Promise<string[] | string> {
+  const modules = await modulesFor(head(sources), entries);
+  return modules.ok ? [...modules.value.keys()] : modules.failure.reason;
+}
+
+const COMMENT = `// ${"x".repeat(1024 * 1024)}\n`;
+
+describe("the modules of a historical module", () => {
+  test("are it and all it reaches, each once and in the order of their names", async () => {
+    const sources = {
+      "src/z.ts": 'import { b } from "./b.ts"; import { a } from "./lib/a.ts";',
+      "src/b.ts": 'export { a as b } from "./lib/a.ts";',
+      "src/lib/a.ts": 'import * as z from "../z.ts"; export const a = z;',
+      "src/unused.ts": "export const unused = 1;",
+    };
+    const all = ["src/b.ts", "src/lib/a.ts", "src/z.ts"];
+    expect(await found(sources, "src/z.ts")).toEqual(all);
+    expect(await found(sources, "src/z.ts", "src/b.ts")).toEqual(all);
+  });
+
+  test("leave out what is imported as a type alone, and what the runtime has built in", async () => {
+    const sources = {
+      "src/a.ts":
+        'import type { T } from "./gone.ts"; import { type U, c } from "./c.ts"; import { join } from "node:path"; export const a = join(c);',
+      "src/c.ts": 'import { Database } from "bun:sqlite"; export const c = "";',
+    };
+    expect(await found(sources, "src/a.ts")).toEqual(["src/a.ts", "src/c.ts"]);
+  });
+
+  test("include what a script with an interpreter line imports, and keep that line", async () => {
+    const script = '#!/usr/bin/env bun\nimport { b } from "./b.ts";\nb();\n';
+    const sources = {
+      "src/a.ts": script,
+      "src/b.ts": "#!/usr/bin/env bun",
+    };
+    const modules = await modulesFor(head(sources), ["src/a.ts"]);
+    if (!modules.ok) throw modules.failure;
+    expect([...modules.value.keys()]).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(new TextDecoder().decode(modules.value.get("src/a.ts"))).toBe(
+      script,
+    );
+  });
+});
+
+describe("no module is given when", () => {
+  test("one imports a package, which is named with its importer", async () => {
+    const sources = {
+      "src/a.ts": 'import "./b.ts";',
+      "src/b.ts": 'import { parse } from "some-parser"; parse("");',
+    };
+    const reason = await found(sources, "src/a.ts");
+    expect(reason).toContain("some-parser");
+    expect(reason).toContain("src/b.ts");
+  });
+
+  test("one is not there, which is named", async () => {
+    expect(await found({ "src/a.ts": 'import "./b.ts";' }, "src/a.ts")).toBe(
+      "src/b.ts is not there at the head",
+    );
+  });
+
+  test("one cannot be read, for the reason the history gives", async () => {
+    const history: Files = {
+      readFile: async () => failed("unreadable", "src/a.ts is a link"),
+    };
+    expect(await modulesFor(history, ["src/a.ts"])).toMatchObject({
+      ok: false,
+      failure: { code: "unavailable", reason: "src/a.ts is a link" },
+    });
+  });
+
+  test("one is longer than a module is read", async () => {
+    const sources = { "src/a.ts": COMMENT.repeat(3) };
+    expect(await found(sources, "src/a.ts")).toBe(
+      "src/a.ts is too long to run",
+    );
+  });
+
+  test("they are too many", async () => {
+    const sources = Object.fromEntries(
+      Array.from({ length: 2_000 }, (_, at) => [`src/m${at}.ts`, ""]),
+    );
+    const entries = Object.keys(sources);
+    expect(await found(sources, ...entries)).toHaveLength(2_000);
+    const one = {
+      "src/a.ts": entries
+        .map((path) => `import "./${path.slice(4)}";`)
+        .join(""),
+    };
+    expect(await found({ ...sources, ...one }, "src/a.ts")).toBe(
+      "its code needs over 2000 modules",
+    );
+  });
+
+  test("they are too large together", async () => {
+    const sources = Object.fromEntries(
+      Array.from({ length: 33 }, (_, at) => [`src/m${at}.ts`, COMMENT]),
+    );
+    expect(await found(sources, ...Object.keys(sources))).toBe(
+      "its code is over 33554432 bytes",
+    );
+  });
+});

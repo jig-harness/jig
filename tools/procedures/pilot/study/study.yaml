@@ -1,0 +1,31 @@
+# The pilot's two procedures, as a trusted study selects them. The catalog is
+# pinned to a full commit. The zeros stand for it until a catalog repository is
+# made from ../catalog, so no resolution succeeds by accident.
+procedures:
+  catalogs:
+    engineering:
+      repository: example/maintenance
+      revision: "0000000000000000000000000000000000000000"
+  enabled:
+    - id: service-tests
+      uses: engineering/ci/efficiency
+      with:
+        paths: ["**"]
+      overrides:
+        budget:
+          timeout: 5m
+    - id: machine-defaults
+      definition:
+        version: 1
+        name: docs/defaults
+        requires: { procedure_api: 1 }
+        triggers: [manual]
+        selection: { source: changes, paths: ["plugin/**"] }
+        context: [changed_paths, configuration_reference, setting_behavior]
+        check: { program: defaults.ts, runtime: bun }
+        agent: { profile: investigator, instructions: defaults.md }
+        # A request, not a grant: the host decides on both.
+        access: [snapshot.read, judge.send]
+        budget: { timeout: 5m }
+        outputs: [local]
+        outcomes: { metric: claim_matches_behavior }

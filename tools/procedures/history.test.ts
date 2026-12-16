@@ -13,13 +13,19 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { spawnSync } from "../../plugin/shared/guarded-git-spawn.ts";
-import { type ChangedPath, type History, openHistory } from "./history.ts";
+import {
+  type ChangedPath,
+  type History,
+  type ListedFile,
+  openHistory,
+} from "./history.ts";
 import {
   type Comparison,
   comparison,
   GIT_ENV,
   gitIn,
   scratch,
+  type ScratchRepo,
   scratchRepo,
 } from "./test-repo.ts";
 
@@ -371,8 +377,196 @@ describe("readFile", () => {
       "gitFailure",
       "gitVersion",
       "head",
+      "listFiles",
       "readFile",
+      "readFiles",
+      "trees",
     ]);
+    history.close();
+  });
+});
+
+/** A commit on `parent` whose tree is exactly `entries`, as `git mktree` takes them. */
+function commitOf(
+  repo: ScratchRepo,
+  parent: string,
+  entries: string | Uint8Array,
+): string {
+  const tree = gitIn(repo.dir, ["mktree", "-z"], entries);
+  return repo.git("commit-tree", tree, "-p", parent, "-m", "two");
+}
+
+describe("listFiles", () => {
+  it("lists every name of either commit in byte order, saying which is no file", async () => {
+    const repo = scratchRepo();
+    repo.write("b/deep/file.ts", "x\n");
+    repo.write('a "quoted"\tname', "y\n");
+    const base = repo.commit("one");
+    const blob = repo.git("rev-parse", "HEAD:b/deep/file.ts");
+    repo.git("update-index", "--add", "--cacheinfo", `160000,${base},module`);
+    repo.git("update-index", "--add", "--cacheinfo", `120000,${blob},link`);
+    repo.git("update-index", "--add", "--cacheinfo", `100755,${blob},run`);
+    const head = repo.git(
+      "commit-tree",
+      repo.git("write-tree"),
+      "-p",
+      base,
+      "-m",
+      "two",
+    );
+    const history = await open(repo.gitDir, { base, head });
+    const files: ListedFile[] = [
+      { path: 'a "quoted"\tname', kind: "file" },
+      { path: "b/deep/file.ts", kind: "file" },
+    ];
+    expect(await history.listFiles("base")).toEqual({ ok: true, value: files });
+    expect(await history.listFiles("head")).toEqual({
+      ok: true,
+      value: [
+        ...files,
+        { path: "link", kind: "link" },
+        { path: "module", kind: "submodule" },
+        { path: "run", kind: "file" },
+      ],
+    });
+    expect(history.trees).toEqual({
+      base: repo.git("rev-parse", `${base}^{tree}`),
+      head: repo.git("rev-parse", `${head}^{tree}`),
+    });
+    history.close();
+  });
+
+  it("gives no list where a name is not valid UTF-8, or the list is cut", async () => {
+    const repo = scratchRepo();
+    repo.write("a.txt", "a\n");
+    const base = repo.commit("one");
+    const blob = repo.git("rev-parse", "HEAD:a.txt");
+    const odd = Buffer.concat([
+      Buffer.from(`100644 blob ${blob}\tb`),
+      Buffer.from([0xff, 0x00]),
+    ]);
+    const many = Array.from(
+      { length: 65_537 },
+      (_, i) => `100644 blob ${blob}\t${String(i).padStart(253, "f")}\0`,
+    );
+    for (const [entries, reason] of [
+      [odd, "example/app: a path at the head is not valid UTF-8"],
+      [many.join(""), "example/app: the list of files at the head is too long"],
+    ] as const) {
+      const head = commitOf(repo, base, entries);
+      const history = await open(repo.gitDir, { base, head });
+      expect(await history.listFiles("head")).toMatchObject({
+        ok: false,
+        failure: { code: "unreadable", reason },
+      });
+      expect(history.gitFailure()).toBeNull();
+      history.close();
+    }
+  });
+});
+
+describe("readFiles", () => {
+  const most = { each: 10_000, together: 100_000 };
+
+  it("reads many files at once, each whole and under its own name", async () => {
+    const repo = scratchRepo();
+    const bytes = new Uint8Array(3000).map((_, i) => i % 256);
+    repo.write("data", bytes);
+    repo.write("same/data", bytes);
+    repo.write("empty", "");
+    repo.write("odd\nname", "x\n");
+    const base = repo.commit("one");
+    repo.write("data", "later\n");
+    const head = repo.commit("two");
+    const history = await open(repo.gitDir, { base, head });
+    const names = ["odd\nname", "data", "same/data", "empty"];
+    const got = await history.readFiles("base", names, most);
+    expect(got.ok && [...got.value]).toEqual([
+      ["odd\nname", { ok: true, value: Buffer.from("x\n") }],
+      ["data", { ok: true, value: Buffer.from(bytes) }],
+      ["same/data", { ok: true, value: Buffer.from(bytes) }],
+      ["empty", { ok: true, value: Buffer.from("") }],
+    ]);
+    const later = await history.readFiles("head", ["data"], most);
+    expect(later.ok && later.value.get("data")).toEqual({
+      ok: true,
+      value: Buffer.from("later\n"),
+    });
+    const none = await history.readFiles("head", [], most);
+    expect(none.ok && none.value.size).toBe(0);
+    history.close();
+  });
+
+  it("answers for every path, and says why one has no content", async () => {
+    const repo = scratchRepo();
+    repo.write("dir/file", "small\n");
+    repo.write("large", "x".repeat(101));
+    const base = repo.commit("one");
+    const blob = repo.git("rev-parse", "HEAD:dir/file");
+    repo.git("update-index", "--add", "--cacheinfo", `160000,${base},module`);
+    repo.git("update-index", "--add", "--cacheinfo", `120000,${blob},link`);
+    const tree = repo.git("write-tree");
+    const head = repo.git("commit-tree", tree, "-p", base, "-m", "two");
+    const history = await open(repo.gitDir, { base, head });
+    const names = ["dir/file", "large", "link", "module", "module/x", "dir"];
+    const got = await history.readFiles("head", [...names, "none"], {
+      each: 100,
+      together: 100,
+    });
+    if (!got.ok) throw new Error(got.failure.reason);
+    const codes = [...got.value].map(([path, content]) => [
+      path,
+      content.ok ? "read" : content.failure.code,
+    ]);
+    expect(codes).toEqual([
+      ["dir/file", "read"],
+      ["large", "too-large"],
+      ["link", "unreadable"],
+      ["module", "unreadable"],
+      ["module/x", "unreadable"],
+      ["dir", "unreadable"],
+      ["none", "not-found"],
+    ]);
+    expect(history.gitFailure()).toBeNull();
+    history.close();
+  });
+
+  it("reads none where they are too many bytes together", async () => {
+    const repo = scratchRepo();
+    repo.write("a", "a".repeat(60));
+    repo.write("b", "b".repeat(60));
+    const base = repo.commit("one");
+    const head = repo.commit("two");
+    const history = await open(repo.gitDir, { base, head });
+    expect(
+      await history.readFiles("head", ["a", "b"], { each: 60, together: 119 }),
+    ).toMatchObject({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason: "example/app: the files asked for at the head are too large",
+      },
+    });
+    expect(history.gitFailure()).toBeNull();
+    await expect(
+      history.readFiles("head", [], { each: 1, together: -1 }),
+    ).rejects.toThrow("a whole number of bytes");
+    history.close();
+  });
+
+  it("is git's own failure where a partial clone lacks a file", async () => {
+    const { repo, base, head } = comparison();
+    repo.git("config", "uploadpack.allowFilter", "true");
+    const parent = scratch("procedures-partial-bulk");
+    const from = `file://${repo.dir}`;
+    gitIn(parent, ["clone", "-q", "--bare", "--filter=blob:none", from, "p"]);
+    const history = await open(join(parent, "p"), { base, head });
+    const reason = "example/app: a file at the head could not be read";
+    expect(await history.readFiles("head", ["kept.txt"], most)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable", reason },
+    });
+    expect(history.gitFailure()).toMatchObject({ reason });
     history.close();
   });
 });
