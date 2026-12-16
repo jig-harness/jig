@@ -84,7 +84,11 @@ function buildCostPerConfirmed(
   sharedMissingCount = 0,
 ): CostPerConfirmed {
   const missingCount = totalCount - measuredCount;
-  if (missingCount > 0 || sharedMissingCount > 0) {
+  if (
+    missingCount > 0 ||
+    sharedMissingCount > 0 ||
+    sharedExcludedEventCount > 0
+  ) {
     return {
       observedTotal,
       denominator,
@@ -288,7 +292,9 @@ export function computeSampleMetrics(
     c.findings.every((f) => f.independentStatus !== "ungraded");
   const hasCompleteSpend = (c: TracedChange) =>
     c.reviewerRuns.every((r) => r.spendUsd !== null) &&
-    c.uniqueEvents.every((e) => e.respondingAgentSpendUsd !== null);
+    c.uniqueEvents.every((e) => e.respondingAgentSpendUsd !== null) &&
+    c.missingEvents.length === 0 &&
+    c.findings.every((finding) => finding.missingEvents.length === 0);
 
   return {
     sampleLabel,

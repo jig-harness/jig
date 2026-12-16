@@ -276,14 +276,17 @@ function buildUnnecessaryChangesBucket(
     if (item.event.kind !== "fix" && item.event.kind !== "revert-or-undo") {
       continue;
     }
+    const role = classifyBucketEvent(item, wholeUnnecessaryKeys);
+    if (role === "boundary") {
+      boundary.push(item);
+      continue;
+    }
     if (item.event.kind === "revert-or-undo" || item.event.unnecessaryChange) {
       exclusive.push(item);
       for (const key of item.linkedFindingKeys) touchedFindingKeys.add(key);
       continue;
     }
-    const role = classifyBucketEvent(item, wholeUnnecessaryKeys);
     if (role === "exclusive") exclusive.push(item);
-    else if (role === "boundary") boundary.push(item);
   }
   return finishBucket(touchedFindingKeys.size, exclusive, boundary);
 }

@@ -21,7 +21,7 @@ and
 
 ## Reproducible local example
 
-Run the bundled local example to reproduce a complete observation report with
+Run the bundled synthetic local example to reproduce a complete demonstration report with
 ordinary changes, reraises, moved anchors, repeated evidence, a shared fix, a
 disputed claim, unobserved human effort beside a two-hour wait, a missing
 verification event, and separate positive and negative controls:
@@ -29,6 +29,7 @@ verification event, and separate positive and negative controls:
 ```sh
 bun tools/review-finding-cost/study.ts \
   --evidence tools/review-finding-cost/examples/evidence.json \
+  --evidence-kind synthetic \
   --protocol tools/review-finding-cost/examples/protocol.json
 ```
 
@@ -55,12 +56,12 @@ first line that it runs on synthetic data and observes no real repository.
 Exit codes: `0` with the report; `2` on a usage error, an unreadable file, or
 an invalid evidence or protocol file (naming every field at fault).
 
-| Option | Default | What it sets |
-| --- | --- | --- |
-| `--evidence <file>` | | A `review-finding-cost-evidence/v1` JSON file (an observation) |
-| `--scenario <name>` | | A synthetic demonstration (`proof-gap-savings`, `severe-loss`, `zero-confirmations`, `incomplete-evidence`, `complex-lifecycle`) |
-| `--protocol <file>` | `DEFAULT_PROTOCOL` | Replace every predeclared protocol threshold as a whole |
-| `--json` | off | Print the structured JSON report |
+| Option              | Default            | What it sets                                                                                                                     |
+| ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `--evidence <file>` |                    | A `review-finding-cost-evidence/v1` JSON file (an observation)                                                                   |
+| `--scenario <name>` |                    | A synthetic demonstration (`proof-gap-savings`, `severe-loss`, `zero-confirmations`, `incomplete-evidence`, `complex-lifecycle`) |
+| `--protocol <file>` | `DEFAULT_PROTOCOL` | Replace every predeclared protocol threshold as a whole                                                                          |
+| `--json`            | off                | Print the structured JSON report                                                                                                 |
 
 ## How the report accounts for findings and cost
 
@@ -106,17 +107,17 @@ Every threshold is declared before scoring in [protocol.ts](protocol.ts) (or
 replaced whole via `--protocol`). The report prints a 12-character SHA-256
 digest of the canonical protocol so post-hoc threshold edits are visible.
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `decisionOwner` | `the repository's review maintainer` | Who decides whether to run a wider trial |
-| `minGradedSample` | `4` | Minimum graded ordinary changes before judging |
-| `minCoverage` | `0.8` | Minimum share of ordinary changes with complete spend and grading |
-| `maxUnresolvedShare` | `0.25` | Maximum share of ordinary findings that may remain unresolved or disputed |
-| `severeLevels` | `["critical", "high"]` | Severities counted as verified severe defects |
-| `maxSevereFindingsLost` | `0` | Maximum verified severe findings tolerated as lost from actionable patches |
-| `maxValidFindingsLost` | `0` | Maximum total confirmed findings tolerated as lost from actionable patches |
-| `minAvoidableSpendShare` | `0.2` | Minimum conservative share of observed responding spend avoided to justify a trial |
-| `minProofGapPatches` | `2` | Minimum observed proof-gap actionable patches needed to evaluate the rule |
+| Setting                  | Default                              | Meaning                                                                            |
+| ------------------------ | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `decisionOwner`          | `the repository's review maintainer` | Who decides whether to run a wider trial                                           |
+| `minGradedSample`        | `4`                                  | Minimum graded ordinary changes before judging                                     |
+| `minCoverage`            | `0.8`                                | Minimum share of ordinary changes with complete spend and grading                  |
+| `maxUnresolvedShare`     | `0.25`                               | Maximum share of ordinary findings that may remain unresolved or disputed          |
+| `severeLevels`           | `["critical", "high"]`               | Severities counted as verified severe defects                                      |
+| `maxSevereFindingsLost`  | `0`                                  | Maximum verified severe findings tolerated as lost from actionable patches         |
+| `maxValidFindingsLost`   | `0`                                  | Maximum total confirmed findings tolerated as lost from actionable patches         |
+| `minAvoidableSpendShare` | `0.2`                                | Minimum conservative share of observed responding spend avoided to justify a trial |
+| `minProofGapPatches`     | `2`                                  | Minimum observed proof-gap actionable patches needed to evaluate the rule          |
 
 ## What this cannot claim
 
@@ -130,19 +131,19 @@ digest of the canonical protocol so post-hoc threshold edits are visible.
 
 ## Layout
 
-| File | Role |
-| --- | --- |
-| `protocol.ts` | Predeclared thresholds, validation, and canonical SHA-256 digest |
-| `evidence.ts` | Strict `review-finding-cost-evidence/v1` schema and boundary validator |
-| `trace.ts` | Lifecycle tracer by change, revision, and stable cause; deduplication and missing-event detection |
-| `costs.ts` | Separated reviewer spend, responding agent spend, observed human effort, and elapsed wait accounting |
-| `metrics.ts` | Totals, cost per independently confirmed finding by severity, and disposition/verdict cross-tab |
-| `replay.ts` | Counterfactual advisory replay (proof gap stays a question; actionable patch requires proof) |
-| `decision.ts` | Trial-justification verdict (`justify-wider-trial`, `leave-unchanged`, `withhold`) and control checks |
-| `report.ts` | Structured JSON and plain-text Markdown report renderer |
+| File           | Role                                                                                                      |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| `protocol.ts`  | Predeclared thresholds, validation, and canonical SHA-256 digest                                          |
+| `evidence.ts`  | Strict `review-finding-cost-evidence/v1` schema and boundary validator                                    |
+| `trace.ts`     | Lifecycle tracer by change, revision, and stable cause; deduplication and missing-event detection         |
+| `costs.ts`     | Separated reviewer spend, responding agent spend, observed human effort, and elapsed wait accounting      |
+| `metrics.ts`   | Totals, cost per independently confirmed finding by severity, and disposition/verdict cross-tab           |
+| `replay.ts`    | Counterfactual advisory replay (proof gap stays a question; actionable patch requires proof)              |
+| `decision.ts`  | Trial-justification verdict (`justify-wider-trial`, `leave-unchanged`, `withhold`) and control checks     |
+| `report.ts`    | Structured JSON and plain-text Markdown report renderer                                                   |
 | `scenarios.ts` | Synthetic demonstrations covering controls, zero confirmations, incomplete data, and lifecycle edge cases |
-| `study.ts` | Read-only command-line entry point |
-| `examples/` | Bounded local example dataset and protocol for direct reproduction |
+| `study.ts`     | Read-only command-line entry point                                                                        |
+| `examples/`    | Bounded local example dataset and protocol for direct reproduction                                        |
 
 Run the tests from the repository root with `bun test tools/review-finding-cost`.
 

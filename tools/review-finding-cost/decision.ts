@@ -86,12 +86,19 @@ function checkNegativeControl(
   const nullEffortCount = change.uniqueEvents.filter(
     (e) => e.humanEffortMinutes === null,
   ).length;
+  const proofGapPatchCount = outcomes.filter(
+    (o) => o.hadProofGap && o.proposedActionablePatch,
+  ).length;
   const changeCosts = accountCosts([change]);
   const wallTimeLeak =
     nullEffortCount > 0 &&
     changeCosts.total.observedHumanEffortMinutes.missingCount < nullEffortCount;
   const passed =
-    confirmedCount === 0 && leakedProofGapPatches === 0 && !wallTimeLeak;
+    confirmedCount === 0 &&
+    proofGapPatchCount > 0 &&
+    leakedProofGapPatches === 0 &&
+    nullEffortCount > 0 &&
+    !wallTimeLeak;
   const demotedCount = outcomes.filter(
     (o) => o.advisoryAction === "demoted-to-question",
   ).length;
@@ -181,13 +188,35 @@ function buildObservedCriteria(
       basis: "observed",
     },
   ];
-  if (controls.length > 0) {
+  const positiveControls = controls.filter(
+    (control) => control.sample === "control-positive",
+  );
+  const negativeControls = controls.filter(
+    (control) => control.sample === "control-negative",
+  );
+  if (
+    controls.length > 0 ||
+    positiveControls.length > 0 ||
+    negativeControls.length > 0
+  ) {
     const failedCount = controls.filter((c) => !c.passed).length;
+    const bothClassesPresent =
+      positiveControls.length > 0 && negativeControls.length > 0;
     criteria.push({
       name: "Positive and negative controls",
-      threshold: "all controls pass",
-      observedOrSimulated: `${controls.length - failedCount}/${controls.length} controls passed`,
-      status: failedCount === 0 ? "pass" : "withheld",
+      threshold:
+        "at least one positive and negative control; all controls pass",
+      observedOrSimulated: `${controls.length - failedCount}/${controls.length} controls passed (${positiveControls.length} positive, ${negativeControls.length} negative)`,
+      status: bothClassesPresent && failedCount === 0 ? "pass" : "withheld",
+      basis: "control",
+    });
+  } else {
+    criteria.push({
+      name: "Positive and negative controls",
+      threshold:
+        "at least one positive and negative control; all controls pass",
+      observedOrSimulated: "0/0 controls passed (0 positive, 0 negative)",
+      status: "withheld",
       basis: "control",
     });
   }

@@ -192,7 +192,10 @@ function buildOutcomes(allFindings: TracedFinding[], severeSet: Set<Severity>) {
     ) {
       preventedKeys.add(finding.key);
     }
-    if (classification === "confirmed-demoted-valid-lost") {
+    if (
+      classification === "confirmed-demoted-valid-lost" ||
+      classification === "confirmed-harmful-patch-avoided"
+    ) {
       validLostBySeverity[finding.severity]++;
       if (severeSet.has(finding.severity)) severeValidFindingsLost++;
     }
@@ -306,6 +309,7 @@ function accumulateAvoidable(
   const perFindingHuman = new Map<string, number | null>();
   const perFindingShared = new Map<string, string[]>();
 
+  const countedExtraRounds = new Set<string>();
   for (const { event, keys } of eventLinks) {
     if (!AVOIDABLE_EVENT_KINDS.has(event.kind)) continue;
     const role = classifyPreventedEvent(keys, preventedKeys);
@@ -315,8 +319,12 @@ function accumulateAvoidable(
     addRangeValue(agent, event.respondingAgentSpendUsd, isExclusive);
     addRangeValue(human, event.humanEffortMinutes, isExclusive);
     if (event.kind === "extra-round") {
-      extraRounds.high++;
-      if (isExclusive) extraRounds.low++;
+      const roundKey = `${event.revision}:${event.round}`;
+      if (!countedExtraRounds.has(roundKey)) {
+        countedExtraRounds.add(roundKey);
+        extraRounds.high++;
+        if (isExclusive) extraRounds.low++;
+      }
     }
     recordFindingAttribution(
       event,
@@ -411,9 +419,10 @@ export function replayAdvisoryAlternative(
       disputedOrUnknownPatchesDemoted: outcomes.filter(
         (o) => o.classification === "disputed-or-unknown-patch-demoted",
       ).length,
-      validFindingsLost: outcomes.filter(
-        (o) => o.classification === "confirmed-demoted-valid-lost",
-      ).length,
+      validFindingsLost: Object.values(validLostBySeverity).reduce(
+        (total, count) => total + count,
+        0,
+      ),
       severeValidFindingsLost,
       validFindingsLostBySeverity: validLostBySeverity,
       avoidableRespondingAgentSpendUsd: agent,

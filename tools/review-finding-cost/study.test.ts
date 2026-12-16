@@ -81,30 +81,34 @@ describe("review-finding-cost CLI and reproducible local example", () => {
     const textRun = runCli([
       "--evidence",
       EXAMPLE_EVIDENCE,
+      "--evidence-kind",
+      "synthetic",
       "--protocol",
       EXAMPLE_PROTOCOL,
     ]);
     expectSpawnExit(textRun, 0, "example text run");
     const stdout = textRun.stdout.toString();
-    expect(stdout).toContain("OBSERVATION REPORT");
+    expect(stdout).toContain("DEMONSTRATION ON SYNTHETIC DATA");
     expect(stdout).toContain("reraises merged: 1");
     expect(stdout).toContain("moved anchors: 1");
     expect(stdout).toContain("repeated evidence deduplicated: 1");
     expect(stdout).toContain("shared fixes: 1");
-    expect(stdout).toContain("justify-wider-trial");
+    expect(stdout).toContain("withhold");
     expect(stdout).toContain("[PASS] CTRL-POS-1");
     expect(stdout).toContain("[PASS] CTRL-NEG-1");
 
     const jsonRun = runCli([
       "--evidence",
       EXAMPLE_EVIDENCE,
+      "--evidence-kind",
+      "synthetic",
       "--protocol",
       EXAMPLE_PROTOCOL,
       "--json",
     ]);
     expectSpawnExit(jsonRun, 0, "example json run");
     const parsed = JSON.parse(jsonRun.stdout.toString()) as StudyReport;
-    expect(parsed.source.kind).toBe("observation");
+    expect(parsed.source.kind).toBe("demonstration");
     expect(parsed.trace.ordinaryChanges).toBe(4);
     expect(parsed.trace.controlChanges).toBe(2);
     expect(parsed.ordinary.metrics.confirmedFindings).toBe(4);
@@ -114,7 +118,7 @@ describe("review-finding-cost CLI and reproducible local example", () => {
     expect(
       parsed.ordinary.advisoryReplay.simulatedEffects.validFindingsLost,
     ).toBe(0);
-    expect(parsed.decision.outcome).toBe("justify-wider-trial");
+    expect(parsed.decision.outcome).toBe("withhold");
   });
 
   test("runs --scenario zero-confirmations cleanly and exits 2 on invalid arguments", () => {
