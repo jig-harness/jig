@@ -95,6 +95,8 @@ export interface DriveRoundContext {
   budgetAtLimit: boolean;
   /** `drive.pass_deadline_retries`, read once at the start of the drive. */
   deadlineRetryBudget: number;
+  /** `drive.pass_transport_retries`, read once at the start of the drive. */
+  transportRetryBudget: number;
   /** The stall stop already granted its one extra round in this streak. */
   stallExtraRound: boolean;
   /** The handoff narrative as it stood when that extra round was granted: what its pass adds is what the stop prints. */

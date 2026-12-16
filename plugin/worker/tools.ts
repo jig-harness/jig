@@ -12,11 +12,11 @@ import { opencode } from "../shared/agent-harness/opencode.ts";
 import { isMapping } from "../shared/config-layers.ts";
 import { swallow } from "../shared/errors.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
-import type { PassUsage } from "../shared/outbound/provider-cost.ts";
 import {
   deadlineLineMs,
   type DeadlineSubject,
 } from "../shared/session-deadline.ts";
+import { currentMs } from "../shared/time.ts";
 import { defaultModeForRole, type WorkerMode } from "./types.ts";
 
 /** Canonical read-only tool allowlist for `--mode ro`. */
@@ -194,6 +194,10 @@ export interface WorkerPromptInput {
   startedMs: number;
   briefText: string;
   profile?: string | undefined;
+  /** Soft turn budget the harness enforces on this brief; unset or `null` means none. */
+  maxTurns?: number | null | undefined;
+  /** Whether the launch passes `maxTurns` to the harness as a hard cap. */
+  turnCapEnforced?: boolean;
 }
 
 /** The deadline line's words for a worker brief. */
@@ -222,6 +226,26 @@ function workerModeRule(
 }
 
 /**
+ * The line stating the turn budget, or null without one. A hard cutoff is
+ * named only where the launch enforces the cap, and the citation form is
+ * left to a brief profile when one applies.
+ */
+function turnBudgetLine(input: WorkerPromptInput): string | null {
+  const turns = input.maxTurns;
+  if (typeof turns !== "number" || !Number.isSafeInteger(turns) || turns <= 0)
+    return null;
+  const findings =
+    input.profile === undefined
+      ? "your structured findings with file:line citations"
+      : "your structured findings";
+  const advice =
+    input.turnCapEnforced === true
+      ? `wrap up as turns run low and send ${findings} before the turn cap or deadline cuts the session off`
+      : `aim to wrap up within it and send ${findings}`;
+  return `This worker runs under a soft turn budget of ${turns} agentic turn${turns === 1 ? "" : "s"}: ${advice}.`;
+}
+
+/**
  * Build the one-shot worker prompt.
  * Roles are routing keys only: no persona and no role-specific system prompt.
  * The preamble states the contract (one shot, mode limits, cite `file:line`,
@@ -243,6 +267,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     input.startedMs,
     WORKER_DEADLINE,
   );
+  const turnBudget = turnBudgetLine(input);
   return [
     "This is a one-shot run: nobody will answer a follow-up.",
     modeRule,
@@ -262,6 +287,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     input.briefText.trimEnd(),
     "",
     WORKER_BRIEF_END,
+    ...(turnBudget === null ? [] : ["", turnBudget]),
     ...(deadline === null ? [] : ["", deadline]),
     "",
   ].join("\n");
@@ -285,6 +311,50 @@ export function promptProblem(prompt: string): string | null {
   return bytes > MAX_PROMPT_BYTES
     ? `the rendered prompt is ${bytes} bytes, more than one process argument carries (${MAX_PROMPT_BYTES})`
     : null;
+}
+
+/**
+ * Why a brief rendered with the longest selected profile cannot be one process
+ * argument, or null. Rendering each brief before any of them starts keeps an
+ * over-limit prompt a usage error rather than a failed launch. No account is
+ * chosen yet, so whether a read-only worker gets a shell is unknown: both
+ * wordings are rendered and each must fit.
+ */
+export function promptBudgetProblem(params: {
+  briefs: ReadonlyArray<{ path: string; text: string }>;
+  profiles: ReadonlyMap<string, string>;
+  mode: WorkerMode;
+  tools: readonly string[] | null;
+  timeoutMs: number;
+  maxTurns: number | null;
+}): string | null {
+  let profile: string | undefined;
+  for (const guidance of params.profiles.values())
+    if (
+      profile === undefined ||
+      Buffer.byteLength(guidance) > Buffer.byteLength(profile)
+    )
+      profile = guidance;
+  const startedMs = currentMs();
+  for (const brief of params.briefs) {
+    for (const readOnlyShell of [false, true]) {
+      const prompt = buildWorkerPrompt({
+        mode: params.mode,
+        tools: params.tools,
+        readOnlyShell,
+        timeoutMs: params.timeoutMs,
+        startedMs,
+        briefText: brief.text,
+        ...(profile === undefined ? {} : { profile }),
+        maxTurns: params.maxTurns,
+        // The longer of the two turn-budget wordings must fit.
+        turnCapEnforced: true,
+      });
+      const problem = promptProblem(prompt);
+      if (problem !== null) return `--brief ${brief.path}: ${problem}`;
+    }
+  }
+  return null;
 }
 
 const BLOCKED_HEADER =
@@ -344,63 +414,6 @@ export function extractCitedPaths(text: string): string[] {
     if (found.length >= MAX_CITED_PATHS) break;
   }
   return found;
-}
-
-export interface ClaudeJsonParsed {
-  result: string;
-  isError: boolean;
-  subtype: string | null;
-  numTurns: number | null;
-  usage: PassUsage | null;
-}
-
-function nonNegNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? value
-    : null;
-}
-
-function parseClaudeUsage(
-  raw: Record<string, unknown>,
-  costUsd: number | null,
-): PassUsage | null {
-  if (!isMapping(raw.usage)) return null;
-  const input = nonNegNumber(raw.usage.input_tokens);
-  const output = nonNegNumber(raw.usage.output_tokens);
-  if (input === null || output === null) return null;
-  const cacheWrite = nonNegNumber(raw.usage.cache_creation_input_tokens);
-  const cacheRead = nonNegNumber(raw.usage.cache_read_input_tokens);
-  const tokenSplit =
-    cacheWrite !== null && cacheRead !== null
-      ? { tokens: { input, cacheWrite, cacheRead, output } }
-      : {};
-  return {
-    inputTokens: input + (cacheWrite ?? 0) + (cacheRead ?? 0),
-    outputTokens: output,
-    model: typeof raw.model === "string" ? raw.model : null,
-    costUsd,
-    ...tokenSplit,
-  };
-}
-
-/** Parse Claude Code `--output-format json` stdout into text, error flag, turns, and usage. */
-export function parseClaudeJsonOutput(stdout: string): ClaudeJsonParsed | null {
-  const trimmed = stdout.trim();
-  if (!trimmed.startsWith("{")) return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(trimmed);
-  } catch (error) {
-    swallow(error, "stdout did not parse as Claude JSON");
-    return null;
-  }
-  if (!isMapping(raw)) return null;
-  const result = typeof raw.result === "string" ? raw.result : "";
-  const isError = raw.is_error === true;
-  const subtype = typeof raw.subtype === "string" ? raw.subtype : null;
-  const numTurns = nonNegNumber(raw.num_turns);
-  const usage = parseClaudeUsage(raw, nonNegNumber(raw.total_cost_usd));
-  return { result, isError, subtype, numTurns, usage };
 }
 
 type OpenCodeEvent =
@@ -487,6 +500,7 @@ export interface HarnessCommandInput {
   tools: readonly string[] | null;
   model: string | null;
   effort: string | null;
+  maxTurns?: number | null;
   title: string;
   prompt: string;
   /**
@@ -565,10 +579,18 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
   const argv = [claudeCode.program, "-p"];
   if (input.model !== null) argv.push("--model", input.model);
   if (input.effort !== null) argv.push("--effort", input.effort);
+  if (
+    claudeCode.capabilities.turnCap &&
+    typeof input.maxTurns === "number" &&
+    Number.isSafeInteger(input.maxTurns) &&
+    input.maxTurns > 0
+  )
+    argv.push("--max-turns", String(input.maxTurns));
   argv.push(
     ...buildClaudeToolFlags(input.mode, input.tools),
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     "--no-session-persistence",
     "--strict-mcp-config",
     "--setting-sources",

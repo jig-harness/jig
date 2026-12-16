@@ -19,6 +19,7 @@ import {
   readRows,
   readState,
 } from "./api.ts";
+import { ALL_HOSTS, type HostScope } from "./host-filter.ts";
 import {
   answerReadInterval,
   answerWatchRevision,
@@ -124,8 +125,13 @@ export function useRowsRead(
   token: string,
   timeZone: string | null,
   poll = true,
+  hostScope: HostScope = ALL_HOSTS,
 ): Read<RowsAnswer> {
-  const query = rowsQuery(filter, timeZone);
+  const query = rowsQuery(
+    filter,
+    timeZone,
+    hostScope === ALL_HOSTS ? null : hostScope,
+  );
   // A range is a time on the host's clock, so it waits until the host's zone is known.
   const ready = filter.window !== "range" || timeZone !== null;
   const read = useQuery({

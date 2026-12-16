@@ -378,6 +378,7 @@ export async function runRepairPass(
     code: res.code,
     timedOut: res.timedOut,
     providerWall: res.providerWall,
+    providerTransportReset: res.providerTransportReset,
     providerIdentity: identity,
     postPassMailboxExit:
       typeof mailboxAfterRepairPass === "number"

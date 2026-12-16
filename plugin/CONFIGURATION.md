@@ -819,6 +819,7 @@ not resolve it either.
 | `drive.max_wall_clock_hours` | number of hours, at least `0.1` | No cap | drive-pr | A cap on how long a pull request is driven, measured from its first launch, which the drive state records once and never resets on a re-arm or takeover. Reaching it stops the drive with the same `round-ceiling` decision, naming the cap; a person's override moves it on by one more cap from then. A cap on reviewer cost is not supported: the drive state records no reviewer cost. A value below `0.1` or that is not a number stops the drive with a message naming the field |
 | `drive.churn_rounds` | `0`, or a whole number from 2 to 12 | `4` | drive-pr | The structural-churn brake: how many consecutive rounds one file may draw findings, none of them `high` or `blocker`, and change between each pair of consecutive reviewed heads, before the drive parks itself under the `structural-churn` class with [`HITL_PARKED`](protocol/drive-exits.md#when-the-drive-parks-itself-on-structural-churn). The same brake parks a file that returns to an earlier content. `0` turns the brake off, both kinds. At most 12, the longest streak the drive's state can hold. `DRIVE_PR_CHURN_ROUNDS` sets it for one run and wins over the file. Any other value stops the round as `INDETERMINATE` ([the structural-churn park](skills/drive-pr/README.md#the-structural-churn-park)) |
 | `drive.pass_deadline_retries` | whole number ≥ 0 | `2` | drive-pr | How many passes one drive restarts, whether a pass was killed at its deadline or exited with a process it started still running in the background, whether or not it left work in the tree (the driver stops the process first). The count is kept in the drive state across re-arms and takeovers until the drive converges or the pull request closes: the driver reports what the pass left in the tree, leaves it there and starts the next round. Past this many a pass killed at its deadline stops the drive with [`PASS_DEADLINE`](protocol/drive-exits.md), saying the budget is spent, and a pass that left a background process is taken as finished once the process is stopped; `0` stops at the first. A value that is not a whole number of at least 0 stops the drive |
+| `drive.pass_transport_retries` | whole number ≥ 0 | `2` | drive-pr | How many passes one drive restarts after a confirmed transient provider transport reset (`ECONNRESET` from a harness's `Transport:` event or the provider forwarder's `502 jig_upstream_error` response carrying `transport: ECONNRESET`), whether a review pass or a CI-repair pass. The count is kept in the drive state across re-arms and takeovers until the drive converges or the pull request closes (`transportRetries`): the driver reports what the pass left in the tree, leaves it there and starts the next round without charging `drive.ci_repair_rounds` or parking the account. Past this many it stops with a diagnostic naming the budget; `0` stops at the first. A value that is not a whole number of at least 0 stops the drive |
 | `drive.ci_repair_rounds` | whole number ≥ 0 | `2` | drive-pr | How many CI-repair passes a drive spends per head and failing check once the final CI on the converged head comes back red; `0` disables repair and diagnosis. Spending a positive budget starts one diagnosing session on the head. The repository's CI cost and flake posture, so every host that drives it spends the same. `DRIVE_PR_CI_REPAIR_ROUNDS` sets it for one run and wins over the file. A failed-job retry (`ci.rerun_failed_once`) and an infrastructure re-run spend none of it |
 | `drive.pass_model` | one word: a model id, a Claude Code alias, or a complexity tier (`simple`, `standard`, `complex`; `execution` and `strategic` read as `standard` and `complex`) | `sonnet`, Claude Code's alias for the latest Sonnet | drive-pr, do-item | The model each pass of a drive runs on: the arm command both skills build carries it as `claude --model <model> -p …`, and `drive.ts` adds it after `claude` to a pass command that names no model of its own. A tier resolves through the same tier-to-model table as the implementer's route (`routing.models`, row `claude-code`), and in a drive the dispatcher starts through the `rearm` row of `routing.stages` first, whose `claude-code.standard` cell is also the model when this field is not set. The `--pass-model` flag of `drive.ts` and of `arm-drive.ts` overrides it for one drive. The driver log and the `drives.ts` listing name the model. A configured `ci_repair` role selects the model for automated CI repair passes unless the drive was started with `--pass-model` or its pass command already names a model on a provider account whose harness cannot name a model on that provider (Claude Code, Codex), which keeps the model it names. The setting is Claude Code's; `--pass-model` also overrides a Codex pass and resolves tiers through `routing.models.codex`. Without that flag, a Codex pass runs on its own `-m`, else the standard tier of `routing.models.codex` (by default `terra`, given as `gpt-5.6-terra`), and any other pass command chooses its own model. A value must not start with a dash or contain whitespace, commas, semicolons, equals signs or NUL; otherwise the drive stops |
 | `drive.pass_args` | list of words, each a string without spaces, such as `[--permission-mode, bypassPermissions]`. Only the host's user file or one run's environment sets it | `[]`: the pass command carries no extra arguments | drive-pr, do-item, dispatch | Extra arguments for a Claude Code pass command on this host: the arm command both skills build carries them before `-p` (`claude --model <model> <words> -p …`), and `drive.ts` adds them before `-p` to a pass command that carries no arguments of its own, as the dispatcher's wrapper does to a follow-up's headless pass. A command that carries its own (the arm command, or a re-arm or takeover command a stopped drive printed) is kept as written. The `--pass-args "<words>"` flag of `drive.ts` and of `arm-drive.ts` overrides it for one drive: one value, split on spaces, and empty for none. The driver log and the `drives.ts` listing name the [permission mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) each pass runs in (`inherited` when the command sets none: Claude Code's own settings decide). A headless Claude pass can commit only where its approval source allows it: a permission mode `drive.pass_args` names, or an allow rule of Claude Code's own settings (`--allowedTools`, `permissions.allow`). Where nothing allows the commit, a conflict re-drive stops with [`PR_CONFLICTING`](protocol/drive-exits.md) again at the same change and the dispatcher notifies a person. A repository's file that sets it, an empty list included, stops the drive with an error naming the field; [a host's opt-in](#a-hosts-opt-in-to-bypass) says why, and what the setting risks. It cannot hold `--model` (set `drive.pass_model`) or `-p`/`--print` (the drive writes the prompt), and it cannot end in an option that needs a value, such as `--permission-mode`, since the drive's `-p` would be read as that value; `--pass-args` follows the same rules. A Codex pass takes `drive.codex_pass_args` instead; a pass command of any other tool ignores both fields, and the driver log says so. A value that is not a list of words stops the drive with a message naming the field |
@@ -2770,6 +2771,7 @@ load:
 workers:
   max_concurrency: 4                # host-wide concurrent `jig worker` cap (default: 4)
   default_timeout: 240s             # per-brief timeout (default: 240s, short enough to return before a parent cache expires)
+  default_max_turns: 20             # optional soft turn budget per brief (no default cap)
   ttl: 24h                          # auto-reap time to live for ~/.local/state/jig/workers/<run-id>/ (default: 24h)
   roles:
     scout:
@@ -2778,6 +2780,7 @@ workers:
       effort: low                   # optional
       timeout: 180s                 # optional per-role timeout
       max_concurrency: 4            # optional per-role cap
+      max_turns: 16                 # optional per-role soft turn budget
     review:
       account: router
     implement:
@@ -2989,10 +2992,10 @@ The local file accepts these settings:
 - `load.enforce`, `load.load_per_core`, `load.memory_free`, `load.lock_waiters`,
   `load.validation` and `load.disk_free_gb`, with the same validation rules
   as in the machine file.
-- `workers.max_concurrency`, `workers.default_timeout`, `workers.ttl`, and
-  `workers.roles.<role>` fields (`account`, `accounts`, `model`, `effort`,
-  `profile`, `timeout`, `max_concurrency`), validated against the machine file's `accounts`
-  and provider model lists.
+- `workers.max_concurrency`, `workers.default_timeout`, `workers.default_max_turns`,
+  `workers.ttl`, and `workers.roles.<role>` fields (`account`, `accounts`, `model`,
+  `effort`, `profile`, `timeout`, `max_concurrency`, `max_turns`), validated against
+  the machine file's `accounts` and provider model lists.
 - `workers.model_families` replaces the whole family map.
 
 Every other key is refused by name. Keep account identity, connection and
@@ -3041,6 +3044,7 @@ Unknown keys anywhere under `workers` are refused.
 | --- | --- | --- |
 | `max_concurrency` | `4` | Positive whole number: host-wide concurrent worker cap across all roles. |
 | `default_timeout` | `240s` | Positive duration (`s`, `m`, `h` or `d`, at most `24d`): default per-brief hard timeout, short enough for a worker to return before a parent's cache expires. |
+| `default_max_turns` | none | Optional positive whole number. Sets the default soft turn budget per brief, which Jig states in the prompt and passes to harnesses with a native turn cap. A role value overrides this default, and `--max-turns` overrides both. A local `null` unsets the machine file’s default. |
 | `ttl` | `24h` | Positive duration (`s`, `m`, `h` or `d`, at most `24d`): time to live for completed run directories under `~/.local/state/jig/workers/<run-id>/` before automatic reaping (runs created with `--keep` or holding a live lease are preserved). |
 | `roles.<role>.account` / `accounts` | — | Required (mutually exclusive): one account name or a non-empty list of distinct account names from `accounts[]`, tried in preference order. |
 | `roles.<role>.model` | account default | Optional model identifier. For provider accounts that declare `models`, must appear in every candidate account's `models` list (and match the provider prefix for harnesses that require `<provider>/<model>`). |
@@ -3050,6 +3054,7 @@ Unknown keys anywhere under `workers` are refused.
 | `roles.<role>.effort` | harness default | Optional reasoning effort token (for example `low`, `medium`, `high`). |
 | `roles.<role>.timeout` | `default_timeout` | Optional per-role duration override. |
 | `roles.<role>.max_concurrency` | `max_concurrency` | Optional per-role positive whole-number cap. |
+| `roles.<role>.max_turns` | `default_max_turns` | Optional per-role positive whole-number soft turn budget override. A local `max_turns: null` clears the role's budget so it inherits `default_max_turns`. |
 
 A [brief profile](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 is a plain text file with extra guidance, such as the headings to use for
@@ -4135,6 +4140,7 @@ drive:
   max_wall_clock_hours: 12               # optional: hours a pull request may be driven from its first launch
   churn_rounds: 4                        # rounds of non-blocking findings on one file before the drive parks; 0 off
   pass_deadline_retries: 2               # passes a drive restarts (deadline or background task)
+  pass_transport_retries: 2              # passes a drive restarts after a provider transport reset
   ci_repair_rounds: 2                    # CI-repair passes per head and failing check; 0 stops on red
   pass_model: sonnet                     # a model id, an alias or a routing tier; --pass-model overrides
   escape_baseline_doc: docs/review-loop-baseline.md

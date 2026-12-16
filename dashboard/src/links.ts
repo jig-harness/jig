@@ -14,6 +14,7 @@ import {
   itemBases,
   itemLinkFrom,
 } from "../../plugin/shared/item-links.ts";
+import { safeHref } from "./host-stamp.tsx";
 import { itemWords, type Tracker } from "./tracker-name.ts";
 
 /** What the line's links tell of each repository, and the title each target was read with. */
@@ -40,13 +41,64 @@ interface Linked {
   links?: LineLinks | undefined;
 }
 
+function nestedLinksOf(entries: readonly Linked[]): Linked[] {
+  const extra: Linked[] = [];
+  for (const entry of entries) {
+    if (entry.links === undefined) continue;
+    for (const item of entry.links.items) {
+      extra.push({
+        repo: entry.repo,
+        target: item.key,
+        url: item.url,
+        title: null,
+      });
+    }
+    for (const pr of entry.links.prs) {
+      extra.push({
+        repo: entry.repo,
+        target: `PR #${pr.number}`,
+        url: pr.url,
+        title: null,
+      });
+    }
+  }
+  return extra;
+}
+
 /** Every target the line names, with its repository, link and title. */
 function linkedOf(line: LineSnapshot): Linked[] {
-  return [
+  const primary: Linked[] = [
     ...line.sessions,
     ...line.needs,
     ...line.queue,
     ...(line.ready ?? []).map((r) => ({ ...r, target: `PR #${r.pr}` })),
+  ];
+  const carried: Linked[] = (line.carried ?? []).flatMap((c) => [
+    { repo: c.repo, target: c.target, url: null, title: null },
+    { repo: c.repo, target: `PR #${c.pr}`, url: c.url, title: null },
+  ]);
+  const settled: Linked[] = (line.settled ?? []).flatMap((s) =>
+    s.targets.map((target) => ({
+      repo: s.repo,
+      target,
+      url: s.url,
+      title: s.title,
+    })),
+  );
+  const holds: Linked[] = (line.ready ?? []).flatMap((r) =>
+    (r.mergeEvidence?.dependencyHoldsReleased ?? []).map((h) => ({
+      repo: h.repo,
+      target: h.item,
+      url: h.url,
+      title: h.title,
+    })),
+  );
+  return [
+    ...primary,
+    ...nestedLinksOf(primary),
+    ...carried,
+    ...settled,
+    ...holds,
   ];
 }
 
@@ -76,7 +128,8 @@ export function forgesOf(line: LineSnapshot | null): Forges {
 /** The pull-request bases, titles and links the targets carry; the first of a target wins. */
 function noteForges(forges: Forges, linked: Linked[]): void {
   for (const { url } of linked) {
-    const found = url === null ? null : PULL_URL.exec(url);
+    const safe = safeHref(url);
+    const found = safe === null ? null : PULL_URL.exec(safe);
     if (found?.[1] !== undefined && found[2] !== undefined)
       forges.pulls.set(found[2], found[1]);
   }
@@ -91,11 +144,11 @@ function noteForges(forges: Forges, linked: Linked[]): void {
 
 function pullLink(repo: string, pr: string, forges: Forges): string | null {
   const known = forges.pulls.get(repo);
-  if (known !== undefined) return `${known}${repo}/pull/${pr}`;
+  if (known !== undefined) return safeHref(`${known}${repo}/pull/${pr}`);
   const bases = new Set(forges.pulls.values());
   const [only] = bases;
   return bases.size === 1 && only !== undefined
-    ? `${only}${repo}/pull/${pr}`
+    ? safeHref(`${only}${repo}/pull/${pr}`)
     : null;
 }
 
@@ -108,7 +161,51 @@ export function derivedLink(
   const pr = /^PR #(\d+)$/.exec(target)?.[1];
   if (pr !== undefined) return pullLink(repo, pr, forges);
   const bases = forges.items.get(repo);
-  return bases === undefined ? null : itemLinkFrom(bases, target);
+  return bases === undefined ? null : safeHref(itemLinkFrom(bases, target));
+}
+
+/**
+ * Resolves a real safe forge or tracker link for `target`, preferring an
+ * explicit safe URL and falling back to derived forge/tracker bases.
+ * Returns `null` when no safe link is available so callers render a plain identifier.
+ */
+export function resolveWorkLink(
+  repo: string,
+  target: string,
+  explicitUrl: string | null | undefined,
+  forges: Forges | null,
+): string | null {
+  const direct = safeHref(explicitUrl);
+  if (direct !== null) return direct;
+  if (forges === null) return null;
+  return derivedLink(repo, target, forges);
+}
+
+/** Resolves a real safe pull-request link for `pr` in `repo`, or `null` when unavailable. */
+export function resolvePrLink(
+  repo: string,
+  pr: number | string,
+  explicitUrl: string | null | undefined,
+  forges: Forges | null,
+): string | null {
+  const digits = String(pr)
+    .trim()
+    .replace(/^PR\s*/i, "")
+    .replace(/^#/, "");
+  if (!/^\d+$/.test(digits)) return null;
+  return resolveWorkLink(repo, `PR #${digits}`, explicitUrl, forges);
+}
+
+/** Resolves a real safe tracker-item link for `itemKey` in `repo`, or `null` when unavailable. */
+export function resolveItemLink(
+  repo: string,
+  itemKey: string,
+  explicitUrl: string | null | undefined,
+  forges: Forges | null,
+): string | null {
+  const trimmed = itemKey.trim();
+  if (trimmed === "") return null;
+  return resolveWorkLink(repo, trimmed, explicitUrl, forges);
 }
 
 /** What a card says when neither its record nor the line's other links give a target's link: what is missing, and where to look, by the name of the repository's tracker. */
@@ -125,18 +222,73 @@ export function noLinkText(
   return `No link was recorded for ${target}, and the line holds no other ${name} link of ${repo}'s to work it out from: look ${target} up in ${where}.`;
 }
 
+function fillLineLinks(
+  repo: string,
+  links: LineLinks | undefined,
+  forges: Forges,
+): LineLinks | undefined {
+  if (links === undefined) return undefined;
+  let changed = false;
+  const items = links.items.map((item) => {
+    if (item.url !== null) return item;
+    const derived = derivedLink(repo, item.key, forges);
+    if (derived === null) return item;
+    changed = true;
+    return { ...item, url: derived };
+  });
+  return changed ? { ...links, items } : links;
+}
+
 /** The line with every target whose record holds no link given the one its other links tell. */
 export function withDerivedLinks(line: LineSnapshot): LineSnapshot {
   const forges = forgesOf(line);
-  const fill = <T extends { repo: string; target: string; url: string | null }>(
+  const fill = <
+    T extends {
+      repo: string;
+      target: string;
+      url: string | null;
+      links?: LineLinks | undefined;
+    },
+  >(
     x: T,
-  ): T =>
-    x.url === null ? { ...x, url: derivedLink(x.repo, x.target, forges) } : x;
+  ): T => {
+    const url = x.url === null ? derivedLink(x.repo, x.target, forges) : x.url;
+    const links = fillLineLinks(x.repo, x.links, forges);
+    if (url === x.url && links === x.links) return x;
+    return {
+      ...x,
+      url,
+      ...(links === undefined ? {} : { links }),
+    };
+  };
+  const ready = line.ready?.map((r) => {
+    const links = fillLineLinks(r.repo, r.links, forges);
+    const holds = r.mergeEvidence?.dependencyHoldsReleased;
+    const nextHolds = holds?.map((h) =>
+      h.url === null
+        ? { ...h, url: resolveItemLink(h.repo, h.item, null, forges) }
+        : h,
+    );
+    return {
+      ...r,
+      ...(links === undefined ? {} : { links }),
+      ...(r.mergeEvidence === undefined
+        ? {}
+        : {
+            mergeEvidence: {
+              ...r.mergeEvidence,
+              dependencyHoldsReleased:
+                nextHolds ?? r.mergeEvidence.dependencyHoldsReleased,
+            },
+          }),
+    };
+  });
   return {
     ...line,
     sessions: line.sessions.map(fill),
     needs: line.needs.map(fill),
     queue: line.queue.map(fill),
+    ...(ready === undefined ? {} : { ready }),
   };
 }
 

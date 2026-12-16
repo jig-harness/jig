@@ -66,6 +66,7 @@ export function usage(): void {
   quota-park   [PR] --vendor V --window W [--reset-at ISO] [--account HASH]
   takeover     [PR]                 record a drive.ts --take-over (JSON on stdin)
   deadline-retries [PR] --set bump|clear
+  transport-retries [PR] --set bump|clear
   grant-rounds [PR] --set N [--reset-attempts]
   handoff      [PR]                 (re)write the handoff file, and the ledger under a driver
   seed-ledger  [PR]                 lay a newer ledger over this state (its body on stdin)

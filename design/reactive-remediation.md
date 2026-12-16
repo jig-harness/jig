@@ -6,8 +6,9 @@ silently or open noisy duplicate alerts on every recurrence. A person has to
 notice the red run, read through raw logs, separate real code regressions from
 transient flakes or environment and operations faults, and either start a fix
 branch or work out a manual runbook. With this built, Jig's optional
-[hub](../GLOSSARY.md) observes watched workflow failures through its existing
-signed [webhooks](../GLOSSARY.md) and [world view](../GLOSSARY.md), an
+[hub](../GLOSSARY.md) observes
+[watched workflow](../GLOSSARY.md#watched-workflow) failures through its
+existing signed [webhooks](../GLOSSARY.md) and [world view](../GLOSSARY.md), an
 owner-leased [reconciler](../GLOSSARY.md) deduplicates each failure cause onto
 one canonical tracker item (building on
 [M11](../modules/M11-process-observability/README.md#scheduled-failures-one-issue-per-cause)'s
@@ -233,10 +234,12 @@ other owner duties.
     comment until the `N`-th consecutive failure (`suppression_threshold`),
     when the flood breaker announces suppression and stops posting recurrence
     comments while continuing to update the durable ledger.
-  - **Automatic recovery closure:** a subsequent **complete** passing run of
-    that workflow covering the same branch and scope posts a recovery comment
-    linking the green run, closes the canonical issue, and clears the streak
-    and suppression state. A green conclusion alone does not prove recovery:
+  - **Automatic
+    [recovery closure](../GLOSSARY.md#recovery-closure):** a subsequent
+    **complete** passing run of that workflow covering the same branch and
+    scope posts a recovery comment linking the green run, closes the
+    canonical issue, and clears the streak and suppression state. A green
+    conclusion alone does not prove recovery:
     the run must have executed the job, step, or check whose failure opened
     the issue, so a passing run that skipped it, or that covers a narrower
     scope, proves nothing. Observations are read in source order and a
@@ -306,7 +309,8 @@ claim remaining the authoritative fence.
 
 Once Hub Wave 2's `silent-host` scheduled job
 ([#3220](https://github.com/jig-harness/jig/issues/3220)) is in place, the same
-incident-to-framing contract extends to operational host health using read-only
+incident-to-framing contract extends to operational
+[host health](../GLOSSARY.md#host-health) using read-only
 hub telemetry:
 
 - **Observed signals.** A host silent past three of its tick intervals, a host

@@ -199,7 +199,19 @@ drive state (`deadlineRetries`), so a re-arm or a takeover does not reset it,
 and cleared when the drive converges or the PR closes (a clear that fails
 ends the drive with [`INDETERMINATE`](../../../protocol/drive-exits.md), printing the command that clears the count);
 past that budget
-it stops with [`PASS_DEADLINE`](../../../protocol/drive-exits.md) and says the budget is spent. A [`STALLED`](../../../protocol/drive-exits.md) drive gets one more
+it stops with [`PASS_DEADLINE`](../../../protocol/drive-exits.md) and says the budget is spent. A review pass or
+CI-repair pass that fails solely on a confirmed transient provider transport
+reset — a harness `Transport: ECONNRESET` event or the forwarder's
+`502 jig_upstream_error` response carrying `transport: ECONNRESET`, with no
+account refusal — restarts the same way
+within `drive.pass_transport_retries` (default 2) per drive, counted in the
+drive state (`transportRetries`) across re-arms and takeovers and cleared
+when the drive converges or the PR closes. Under a drive ledger the count is
+published before the replacement pass starts, and a failed publish stops the
+drive. It leaves the pass's work in the
+tree and tells the next pass what it inherits, and does not charge
+`drive.ci_repair_rounds` or park the account; past that budget it stops
+with a diagnostic naming the budget and what the pass left. A [`STALLED`](../../../protocol/drive-exits.md) drive gets one more
 round with the stand-down diagnostics in the pass's notice before it stops,
 and the stop prints what the passes recorded deciding at the end of the
 handoff narrative. A short usage wall is slept through as before.
@@ -228,7 +240,8 @@ has not caught up with is still polled as `HEAD_LAG`: the gate refuses an
 inherited head the head branch's ref on the drive's remote
 (`repository.remote`, else `origin`) already contains, or whose pushed state
 it cannot read. A pass that
-fails (any exit but `0` and `5` that is neither a deadline nor a usage wall)
+fails (any exit but `0` and `5` that is neither a deadline, a usage wall, nor
+an eligible transient provider transport reset)
 stops the drive instead of handing its work to a round (re-arm to hand it
 on), and the stop lists the paths it left uncommitted and the
 commits it left unpushed.

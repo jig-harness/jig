@@ -7,6 +7,7 @@ import {
   resolveMaxRounds,
   resolveHandoffAt,
   resolvePassDeadlineRetries,
+  resolvePassTransportRetries,
   UNSUPPORTED_CLI_EXIT,
 } from "./settings.ts";
 
@@ -73,7 +74,7 @@ import { attachForgeLimit } from "./forge-limit-stop.ts";
 import { mailboxCheckpointOrExit } from "./mailbox.ts";
 import { ignoreDriveContext } from "./../context-ignore.ts";
 
-import { clearDeadlineRetries } from "./restart.ts";
+import { clearPassRetries } from "./restart.ts";
 import { roundBudget } from "./rearm-budget.ts";
 
 import {
@@ -248,6 +249,7 @@ async function drive(ctx: DriveContext): Promise<number> {
 
   const maxRoundsN = resolveMaxRounds(maxRounds);
   const deadlineRetryBudget = resolvePassDeadlineRetries();
+  const transportRetryBudget = resolvePassTransportRetries();
 
   // When a draft is marked Ready: `--keep-draft` wins, else the repository's
   // `pull_requests.mark_ready`. Read once, up front: an unreadable policy
@@ -461,7 +463,7 @@ async function drive(ctx: DriveContext): Promise<number> {
     pr,
     dryRun,
     async () => {
-      if (!(await clearDeadlineRetries(pr)))
+      if (!(await clearPassRetries(pr)))
         fail(
           1,
           `drive.ts: PR #${pr} is not open; its restart count still stands`,
@@ -648,6 +650,7 @@ async function drive(ctx: DriveContext): Promise<number> {
           probeFlags,
           markReadyPolicy,
           deadlineRetryBudget,
+          transportRetryBudget,
           firstPassNotice,
           settleWorktree: options.settleWorktree,
           escalateConflicts: options.escalateConflicts,

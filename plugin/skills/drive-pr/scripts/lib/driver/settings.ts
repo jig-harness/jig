@@ -10,7 +10,9 @@ import {
   DEFAULT_MAX_ROUNDS,
   ciRepairRoundsSetting,
   passDeadlineRetriesSetting,
+  passTransportRetriesSetting,
   DEFAULT_PASS_DEADLINE_RETRIES,
+  DEFAULT_PASS_TRANSPORT_RETRIES,
 } from "../overlay.ts";
 
 import { reflectionSwitch } from "../../../../reflect/scripts/lib/settings.ts";
@@ -336,6 +338,9 @@ export type RepairDispatch =
       /** The deadline kill could not be witnessed: the driver's locks were dropped, a descendant may still run. */
       unwitnessed?: boolean;
       providerWall?: import("../quota/types.ts").QuotaBlock | null;
+      providerTransportReset?:
+        | import("../../../../../shared/outbound/provider-transport.ts").ProviderTransportReset
+        | null;
       /** Account identity captured immediately before this repair pass spawned. */
       providerIdentity?: import("../identity.ts").AccountIdentity;
       postPassMailboxExit: number | null;
@@ -585,6 +590,20 @@ export function resolveMaxRounds(flag: string | undefined): number {
 export function resolvePassDeadlineRetries(): number {
   try {
     return passDeadlineRetriesSetting() ?? DEFAULT_PASS_DEADLINE_RETRIES;
+  } catch (e) {
+    return fail(1, `drive.ts: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * How many passes restarted after a confirmed transient provider transport
+ * reset one drive allows (`drive.pass_transport_retries`). Read once, at the
+ * start of the drive; an unreadable value stops the drive rather than
+ * guessing a budget.
+ */
+export function resolvePassTransportRetries(): number {
+  try {
+    return passTransportRetriesSetting() ?? DEFAULT_PASS_TRANSPORT_RETRIES;
   } catch (e) {
     return fail(1, `drive.ts: ${e instanceof Error ? e.message : String(e)}`);
   }
