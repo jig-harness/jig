@@ -537,7 +537,20 @@ export async function readPoolPickups(
     { ...options, onWarning: (message) => warnings.add(message) },
     bound,
   );
-  if ("reading" in candidates) return candidates.reading;
+  if ("reading" in candidates)
+    return {
+      ...candidates.reading,
+      ...(warnings.size === 0
+        ? {}
+        : {
+            readWarnings: [
+              ...new Set([
+                ...(candidates.reading.readWarnings ?? []),
+                ...warnings,
+              ]),
+            ],
+          }),
+    };
   const issues = candidates.issues;
   const read = moverReader(tracker, stateChangedBy, cache, bound);
   const { selected, unknown } = selectCandidates(issues, pool.query, warnings);

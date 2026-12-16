@@ -841,6 +841,21 @@ describe("the pool's guards", () => {
     expect(reading.read.detail).toContain("rate limit");
   });
 
+  it("keeps earlier read warnings when the listing then fails", async () => {
+    const tracker = trackerOf({
+      unassignedIssues: async (...args: unknown[]) => {
+        const options = args[1] as
+          | { onWarning?: (message: string) => void }
+          | undefined;
+        options?.onWarning?.("metadata fallback used");
+        throw new Error("search failed");
+      },
+    });
+    const read = await readPoolPickups(tracker, section);
+    expect(read.failed).toBe(true);
+    expect(read.readWarnings).toContain("metadata fallback used");
+  });
+
   it("reads nothing under an invalid repository scope", async () => {
     const read = await readPoolPickups(trackerOf(), section, {
       repoScope: { invalid: "two labels" } as never,
