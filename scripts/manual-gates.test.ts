@@ -37,6 +37,7 @@ function fixture() {
   put(root, ".config/jig.yaml", "gates:\n  dispatch_fast: false\n");
   copyFileSync(join(import.meta.dir, "..", CATALOG), join(root, CATALOG));
   put(root, "README.md", "old");
+  put(root, "plugin/jig.ts");
   put(root, "scripts/example.test.ts");
   put(root, "tools/example.test.ts");
   put(root, "tools/formal/example.test.ts");
@@ -142,6 +143,42 @@ test("an executable path with only docs coverage runs the full set", () => {
   const root = fixture();
   put(root, "design/prototype.ts");
   full(gateRun(false, undefined, root, {}));
+});
+
+test("an untracked workflow file runs the full manual gates for the deep profile", () => {
+  const root = fixture();
+  put(root, ".github/workflows/test.yml", "name: test\n");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(testNames(run)).toHaveLength(1);
+  expect(run.notes).toContain(
+    "manual gates: full run (the change selects the deep profile)",
+  );
+  expect(run.notes.join(" ")).not.toContain("test startup");
+});
+
+test("editing a broad plugin file without own tests runs the full manual gates", () => {
+  const root = fixture();
+  put(root, "plugin/jig.ts", "export const edited = true;\n");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(testNames(run)).toHaveLength(1);
+  expect(run.notes).toContain(
+    "manual gates: full run (the change selects the deep profile)",
+  );
+  expect(run.notes.join(" ")).not.toContain("test startup");
+});
+
+test("combining a workflow change with a tested area still runs the full manual gates", () => {
+  const root = fixture();
+  put(root, ".github/workflows/test.yml", "name: test\n");
+  put(root, "tools/added.ts");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(testNames(run)).toHaveLength(1);
+  expect(run.notes).toContain(
+    "manual gates: full run (the change selects the deep profile)",
+  );
 });
 
 test("no diff, unknown, deep, shared startup change or unavailable base keeps full coverage", () => {

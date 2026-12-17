@@ -2,6 +2,7 @@
 // only built-in stages, never shell commands read from a branch's catalog.
 import { repoFiles } from "../lib/files.ts";
 import { swallow } from "../plugin/shared/errors.ts";
+import { deepestProfile } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
 import {
   changedFilesFromWorktree,
   defaultGitRunner,
@@ -10,6 +11,7 @@ import {
   MAX_TEST_COMMAND_PATHS_LENGTH,
   outermost,
   ownTestDirs,
+  selectsDeepest,
   TEST_PATH,
 } from "./area-validation.ts";
 import { manualPlanChange, validDocument } from "./change-areas.ts";
@@ -45,6 +47,13 @@ function manualSelection(
   const { validation, unmatched } = manualPlanChange(files, doc);
   if (unmatched.length)
     return { full: true, reason: "the change has paths outside the catalog" };
+  if (selectsDeepest(validation, doc)) {
+    const deepest = deepestProfile(doc) ?? "deepest";
+    return {
+      full: true,
+      reason: `the change selects the ${deepest} profile`,
+    };
+  }
   if (
     validation.profiles.every((profile) => profile === "docs") &&
     files.some((file) => EXECUTABLE.test(file) && !TEST_FILE.test(file))
