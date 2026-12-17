@@ -614,10 +614,18 @@ profile is not present in the host's local approval table).
 
 ## Review
 
-This specification is backed by the single-source-of-truth operation registry
+On 2026-12-17 two independent reviewers examined this Stage 2 communication
+protocol specification, its operation registry
 ([schemas/registry.json](schemas/registry.json)), strict Draft 2020-12 JSON
-Schemas ([schemas/](schemas/)), verified accepted and rejected fixtures
-([fixtures/manifest.json](fixtures/manifest.json)), and schema-validated
-transition traces ([traces.md](traces.md)). Independent producer and consumer
-sign-off is pending on this specification before planning Stage 3 or
-implementation tasks.
+Schemas ([schemas/](schemas/)), accepted and rejected fixtures
+([fixtures/manifest.json](fixtures/manifest.json)), and transition traces
+([traces.md](traces.md)):
+
+- **Consumer / client and dispatcher perspective (`Claude`, independent review):**
+  approved across all seven boundaries at
+  `0082107eba3aa24788e60a1a4d7712c0307c001c` (followed by editorial journal-tip
+  and overlapping-consume clarifications in
+  `133a78644a85591ba9eec9be42cf80fcf2fd98e4`).
+- **Producer / hub authority perspective (`Codex`, independent review):**
+  approved across all seven boundaries at
+  `c29c4b0d10f1483d912ec483b48430c8de22bfba`.
