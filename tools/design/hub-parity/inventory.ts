@@ -28,10 +28,12 @@ export interface Workflow {
   evidence: string;
   cases?: string[];
   retirement?: string;
+  retiredMechanism?: string;
 }
 
 const CATALOG = "design/hub-protocol/catalog.md";
 const PARITY_HEADING = "## Complete surviving dispatcher-action parity mapping";
+const RETIREMENT_HEADING = "## Explicit cutover retirements";
 const COMMAND_LINE = /^ {2}([a-z][a-z-]*)\s{2,}/;
 
 /** The commands a `jig … --help` lists, or null when the help would not print. */
@@ -49,10 +51,10 @@ function helpCommands(root: string, args: string[]): string[] | null {
     .filter((name) => name !== "help" && name !== "completion");
 }
 
-/** First cells of the protocol catalog's dispatcher-action parity table. */
-export function catalogRows(root: string): string[] {
+/** First cells of the table under one of the protocol catalog's headings. */
+function catalogRows(root: string, heading = PARITY_HEADING): string[] {
   const text = readFileSync(join(root, CATALOG), "utf8");
-  const section = text.slice(text.indexOf(PARITY_HEADING));
+  const section = text.slice(text.indexOf(heading));
   const end = section.indexOf("\n## ", 1);
   return (end > 0 ? section.slice(0, end) : section)
     .split("\n")
@@ -70,15 +72,17 @@ export function releasedWorkflows(root: string): string[] | null {
   const agents = readdirSync(join(plugin, "agents"))
     .filter((name) => name.endsWith(".md"))
     .map((name) => name.slice(0, -3));
-  const hooks = [
-    ...readFileSync(join(plugin, "hooks", "hooks.json"), "utf8").matchAll(
-      /hooks\/([a-z0-9-]+)\.ts/g,
-    ),
-  ].map((match) => match[1] ?? "");
+  const hooks = ["hooks.json", "codex-hooks.json"].flatMap((file) =>
+    [
+      ...readFileSync(join(plugin, "hooks", file), "utf8").matchAll(
+        /hooks\/([a-z0-9-]+)\.ts/g,
+      ),
+    ].map((match) => match[1] ?? ""),
+  );
   const commands = helpCommands(root, []);
   if (commands === null) return null;
   const subcommands: string[] = [];
-  for (const name of ["dispatch", "hub"].filter((n) => commands.includes(n))) {
+  for (const name of commands) {
     const listed = helpCommands(root, [name]);
     if (listed === null) return null;
     subcommands.push(...listed.map((s) => `cli:${name} ${s}`));
@@ -104,6 +108,11 @@ function fieldProblems(w: Workflow): string[] {
 
 function retirementProblems(root: string, w: Workflow): string[] {
   if (w.retirement === undefined) return [];
+  const mechanism = w.retiredMechanism ?? "";
+  if (!catalogRows(root, RETIREMENT_HEADING).includes(mechanism))
+    return [
+      `${w.id}: its retirement names no row of ${CATALOG}'s cutover retirements`,
+    ];
   const [path = "", anchor = ""] = w.retirement.split("#");
   const file = join(root, path);
   const exists =
@@ -174,6 +183,31 @@ function coverage(root: string, workflows: Workflow[]): string[] {
   ];
 }
 
+/** Each workflow is exercised by a tagged event in every case it maps to, and every tag names such a mapping. */
+function viaProblems(
+  workflows: Workflow[],
+  cases: Map<string, { case: Case; problems: string[] }>,
+): string[] {
+  const tagged = (id: string) =>
+    new Set(cases.get(id)?.case.events.flatMap((e) => e.via ?? []) ?? []);
+  const mapped = workflows.flatMap((w) =>
+    (w.cases ?? []).map((id) => ({ workflow: w.id, id })),
+  );
+  return [
+    ...mapped
+      .filter(({ workflow, id }) => cases.has(id) && !tagged(id).has(workflow))
+      .map(
+        ({ workflow, id }) =>
+          `${workflow}: case ${id} has no event exercising it`,
+      ),
+    ...[...cases.keys()].flatMap((id) =>
+      [...tagged(id)]
+        .filter((w) => !mapped.some((m) => m.workflow === w && m.id === id))
+        .map((w) => `case ${id}: tags ${w}, which does not map to it`),
+    ),
+  ];
+}
+
 function caseProblems(
   cases: Map<string, { case: Case; problems: string[] }>,
 ): string[] {
@@ -204,6 +238,7 @@ function isWorkflow(value: unknown): value is Workflow {
     optional(value.cases, Array.isArray),
     optional(value.retirement, isString),
     optional(value.catalogRow, isString),
+    optional(value.retiredMechanism, isString),
   ].every(Boolean);
 }
 
@@ -230,6 +265,7 @@ export function verifyHubParity(
   return [
     ...coverage(root, workflows),
     ...workflows.flatMap((w) => entryProblems(root, w, cases)),
+    ...viaProblems(workflows, cases),
     ...caseProblems(cases),
   ];
 }

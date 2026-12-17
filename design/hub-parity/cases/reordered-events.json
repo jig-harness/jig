@@ -32,7 +32,8 @@
       "item": "1",
       "revision": 1,
       "task": "pickup",
-      "state": "ready"
+      "state": "ready",
+      "via": ["cli:hub rotate"]
     },
     {
       "type": "observe",

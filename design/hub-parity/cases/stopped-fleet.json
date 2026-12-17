@@ -43,7 +43,13 @@
       "type": "expect",
       "at": 10,
       "visible": ["sandbox/app#1", "sandbox/app#pr-2"],
-      "effects": []
+      "effects": [],
+      "via": [
+        "cli:ask",
+        "cli:dispatch dashboard",
+        "cli:dispatch log",
+        "cli:dispatch line"
+      ]
     }
   ],
   "baseline": {
@@ -58,19 +64,35 @@
       "dimension": "work",
       "id": "sandbox/app#1",
       "class": "earlier-visibility",
-      "reason": "The hub reads the source itself, so the item shows before any dispatcher reports it."
+      "reason": "The hub reads the source itself, so the item shows before any dispatcher reports it.",
+      "baseline": null,
+      "candidate": {
+        "id": "sandbox/app#1",
+        "status": "blocked"
+      }
     },
     {
       "dimension": "work",
       "id": "sandbox/app#pr-2",
       "class": "earlier-visibility",
-      "reason": "The hub reads the source itself, so the pull request shows before any dispatcher reports it."
+      "reason": "The hub reads the source itself, so the pull request shows before any dispatcher reports it.",
+      "baseline": null,
+      "candidate": {
+        "id": "sandbox/app#pr-2",
+        "status": "waiting"
+      }
     },
     {
       "dimension": "blockers",
       "id": "sandbox/app#1/fleet-stopped",
       "class": "outage-pause",
-      "reason": "Ready work waits visibly for a running dispatcher instead of being invisible."
+      "reason": "Ready work waits visibly for a running dispatcher instead of being invisible.",
+      "baseline": null,
+      "candidate": {
+        "id": "sandbox/app#1/fleet-stopped",
+        "work": "sandbox/app#1",
+        "reason": "fleet-stopped"
+      }
     }
   ]
 }

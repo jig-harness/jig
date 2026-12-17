@@ -23,7 +23,8 @@
       "item": "pr-30",
       "revision": 1,
       "task": "followup.settle",
-      "state": "ready"
+      "state": "ready",
+      "via": ["skill:followup", "dispatcher:stale-followup-release"]
     },
     {
       "type": "observe",
@@ -33,7 +34,12 @@
       "revision": 1,
       "task": "followup.settle",
       "state": "ready",
-      "blockedBy": ["pr-30"]
+      "blockedBy": ["pr-30"],
+      "via": [
+        "skill:changelog",
+        "cli:dispatch release-owed",
+        "dispatcher:release-tag"
+      ]
     },
     {
       "type": "expect",
@@ -47,7 +53,8 @@
       "item": "pr-30",
       "revision": 2,
       "task": "followup.settle",
-      "state": "done"
+      "state": "done",
+      "via": ["cli:dispatch marker"]
     },
     {
       "type": "expect",

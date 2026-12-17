@@ -77,25 +77,50 @@
       "dimension": "work",
       "id": "sandbox/app#2",
       "class": "outage-pause",
-      "reason": "An enrolled host no longer dispatches on its own while the hub is unreachable."
+      "reason": "An enrolled host no longer dispatches on its own while the hub is unreachable.",
+      "baseline": {
+        "id": "sandbox/app#2",
+        "status": "started"
+      },
+      "candidate": {
+        "id": "sandbox/app#2",
+        "status": "blocked"
+      }
     },
     {
       "dimension": "blockers",
       "id": "sandbox/app#2/hub-down",
       "class": "outage-pause",
-      "reason": "The pause is shown as a blocker on the waiting work."
+      "reason": "The pause is shown as a blocker on the waiting work.",
+      "baseline": null,
+      "candidate": {
+        "id": "sandbox/app#2/hub-down",
+        "work": "sandbox/app#2",
+        "reason": "hub-down"
+      }
     },
     {
       "dimension": "receipts",
       "id": "pickup:sandbox/app#2",
       "class": "outage-pause",
-      "reason": "No admission is issued while the hub is down, so no receipt exists."
+      "reason": "No admission is issued while the hub is down, so no receipt exists.",
+      "baseline": {
+        "id": "pickup:sandbox/app#2",
+        "outcome": "applied"
+      },
+      "candidate": null
     },
     {
       "dimension": "effects",
       "id": "pickup:sandbox/app#2",
       "class": "outage-pause",
-      "reason": "Offline fallback dispatch is retired; the start waits for the hub."
+      "reason": "Offline fallback dispatch is retired; the start waits for the hub.",
+      "baseline": {
+        "id": "pickup:sandbox/app#2",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#2"
+      },
+      "candidate": null
     }
   ]
 }

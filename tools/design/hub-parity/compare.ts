@@ -20,11 +20,26 @@ export const DIFFERENCE_CLASSES = [
 ] as const;
 export type DifferenceClass = (typeof DIFFERENCE_CLASSES)[number];
 
+/** One row of a compared dimension, as a system reports it. */
+export type Row = Record<string, string>;
+
+/**
+ * An expected difference, stated exactly: the row the baseline holds and the
+ * row the candidate must hold in its place (null where the row is absent).
+ */
 export interface Difference {
   dimension: Dimension;
   id: string;
   class: DifferenceClass;
   reason: string;
+  baseline: Row | null;
+  candidate: Row | null;
+}
+
+/** A row's identity-independent form, for exact comparison. */
+export function canonical(row: object | null | undefined): string {
+  if (!row) return "null";
+  return JSON.stringify(row, Object.keys(row).sort());
 }
 
 /** A sandbox receiver: the only place a case may send an effect. */
@@ -38,9 +53,15 @@ function indexed(
   const map = new Map<string, string>();
   for (const row of rows) {
     if (map.has(row.id)) failures.push(`${label} lists ${row.id} twice`);
-    map.set(row.id, JSON.stringify(row, Object.keys(row).sort()));
+    map.set(row.id, canonical(row));
   }
   return map;
+}
+
+interface Found {
+  key: string;
+  baseline: string;
+  candidate: string;
 }
 
 function differing(
@@ -48,7 +69,7 @@ function differing(
   baseline: Outcome,
   candidate: Outcome,
   failures: string[],
-): string[] {
+): Found[] {
   const left = indexed(baseline[dimension], `baseline ${dimension}`, failures);
   const right = indexed(
     candidate[dimension],
@@ -56,28 +77,44 @@ function differing(
     failures,
   );
   const ids = [...new Set([...left.keys(), ...right.keys()])].sort();
-  return ids.filter((id) => left.get(id) !== right.get(id));
+  return ids
+    .filter((id) => left.get(id) !== right.get(id))
+    .map((id) => ({
+      key: `${dimension}:${id}`,
+      baseline: left.get(id) ?? "null",
+      candidate: right.get(id) ?? "null",
+    }));
 }
 
-/** Differences between baseline and candidate the case does not declare, and declared ones that did not occur. */
+/**
+ * Differences the case does not declare, declared ones whose rows do not
+ * match exactly, and declared ones that did not occur.
+ */
 function unexplained(
   baseline: Outcome,
   candidate: Outcome,
   differences: Difference[],
   failures: string[],
 ): string[] {
-  const declared = new Set(differences.map((d) => `${d.dimension}:${d.id}`));
-  const found = DIMENSIONS.flatMap((dimension) =>
-    differing(dimension, baseline, candidate, failures).map(
-      (id) => `${dimension}:${id}`,
-    ),
+  const declared = new Map<string, Difference>(
+    differences.map((d) => [`${d.dimension}:${d.id}`, d]),
   );
+  const found = DIMENSIONS.flatMap((dimension) =>
+    differing(dimension, baseline, candidate, failures),
+  );
+  const mismatch = (f: Found) => {
+    const d = declared.get(f.key);
+    if (!d) return `unexplained difference in ${f.key}`;
+    const exact =
+      canonical(d.baseline) === f.baseline &&
+      canonical(d.candidate) === f.candidate;
+    return exact ? null : `difference in ${f.key} is not the one declared`;
+  };
+  const keys = new Set(found.map((f) => f.key));
   return [
-    ...found
-      .filter((key) => !declared.has(key))
-      .map((key) => `unexplained difference in ${key}`),
-    ...[...declared]
-      .filter((key) => !found.includes(key))
+    ...found.flatMap((f) => mismatch(f) ?? []),
+    ...[...declared.keys()]
+      .filter((key) => !keys.has(key))
       .map((key) => `expected difference ${key} did not occur`),
   ];
 }

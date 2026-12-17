@@ -42,7 +42,12 @@
       "item": "1",
       "revision": 2,
       "task": "pickup",
-      "state": "ready"
+      "state": "ready",
+      "via": [
+        "dispatcher:drive-arm-takeover",
+        "dispatcher:stale-followup-release",
+        "dispatcher:stalled-pickup-retry"
+      ]
     },
     {
       "type": "expect",
@@ -71,7 +76,8 @@
       "type": "settle",
       "at": 90,
       "effect": "pickup:sandbox/app#1",
-      "outcome": "applied"
+      "outcome": "applied",
+      "via": ["cli:dispatch clear"]
     },
     {
       "type": "expect",

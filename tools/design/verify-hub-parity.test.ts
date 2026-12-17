@@ -144,6 +144,49 @@ describe("hub parity record", () => {
   });
 });
 
+describe("hub parity mappings", () => {
+  test("a mapped case must carry an event exercising the workflow", () => {
+    const dir = copyParity();
+    editCase(dir, "drive-round", (c) => {
+      for (const event of c.events)
+        event.via = (event.via ?? []).filter((w) => w !== "skill:fix-ci");
+    });
+    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
+      "skill:fix-ci: case drive-round has no event exercising it",
+    );
+  });
+
+  test("a retirement must name a row of the cutover retirements", () => {
+    const dir = copyParity();
+    editWorkflows(dir, (list) =>
+      list.map((w) =>
+        w.id === "cli:dispatch probe"
+          ? { ...w, retiredMechanism: "Something never retired" }
+          : w,
+      ),
+    );
+    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
+      "cli:dispatch probe: its retirement names no row of design/hub-protocol/catalog.md's cutover retirements",
+    );
+  });
+
+  test("a fence or settle that matches nothing fails the case", () => {
+    const c = caseOf("overlap-takeover");
+    c.events.push({ type: "fence", at: 900, writer: "nobody@nowhere" });
+    c.events.push({
+      type: "settle",
+      at: 900,
+      effect: "pickup:sandbox/app#404",
+      outcome: "applied",
+    });
+    const failures = runCase(c);
+    expect(failures).toContain("fence names no earlier writer: nobody@nowhere");
+    expect(failures).toContain(
+      "settle names no uncertain effect: pickup:sandbox/app#404",
+    );
+  });
+});
+
 describe("acceptance comparison", () => {
   test("an unexplained difference fails acceptance", () => {
     const c = caseOf("stopped-fleet");
@@ -160,16 +203,44 @@ describe("acceptance comparison", () => {
       id: "pickup:sandbox/app#99",
       class: "earlier-visibility",
       reason: "never happens",
+      baseline: null,
+      candidate: { id: "pickup:sandbox/app#99" },
     });
     expect(runCase(c)).toContain(
       "expected difference effects:pickup:sandbox/app#99 did not occur",
     );
   });
 
+  test("a declared difference whose rows do not match fails acceptance", () => {
+    const c = caseOf("hub-outage");
+    for (const d of c.differences)
+      if (d.dimension === "work") d.candidate = { id: d.id, status: "done" };
+    expect(runCase(c)).toContain(
+      "difference in work:sandbox/app#2 is not the one declared",
+    );
+  });
+
+  test("a difference class is refused where its condition does not hold", () => {
+    const loaded = loadCases(join(PARITY, "cases")).get("pickup");
+    if (!loaded) throw new Error("no pickup case");
+    const c = loaded.case;
+    c.differences.push({
+      dimension: "work",
+      id: "sandbox/app#10",
+      class: "outage-pause",
+      reason: "no outage happens here",
+      baseline: null,
+      candidate: null,
+    });
+    expect(parseCase(JSON.stringify(c)).problems).toContain(
+      "difference sandbox/app#10 is outage-pause where that condition does not hold",
+    );
+  });
+
   test("a duplicate sandbox effect fails acceptance", () => {
     const c = caseOf("pending-decision-recovery");
     expect(runCase(c, { forgetOnCrash: true })).toContain(
-      "duplicate sandbox effect duty.notice:sandbox/app#4 (2×)",
+      "duplicate sandbox effect duty.notice:sandbox/app#4?base-branch (2×)",
     );
     expect(
       runCase(caseOf("lost-reply"), { resendPossiblySent: true }),
@@ -214,6 +285,22 @@ describe("case isolation", () => {
     c.legacy = { stateDatabase: "~/.jig/state.sqlite" };
     expect(parseCase(JSON.stringify(c)).problems).toContain(
       "unknown field legacy: a case starts from enrollment and source observations alone",
+    );
+  });
+
+  test("a case may not carry an imported identity inside an event", () => {
+    const c = JSON.parse(text) as { events: Record<string, unknown>[] };
+    const first = c.events[0];
+    if (first) first.identity = "plugin-record-17";
+    const { problems } = parseCase(JSON.stringify(c));
+    expect(problems).toContain("unknown expect field identity");
+  });
+
+  test("an expect event must assert something", () => {
+    const c = JSON.parse(text) as Case;
+    c.events.push({ type: "expect", at: 999 });
+    expect(parseCase(JSON.stringify(c)).problems).toContain(
+      "expect at 999s asserts nothing",
     );
   });
 

@@ -23,7 +23,8 @@
       "item": "main",
       "revision": 1,
       "task": "duty.red-base-check",
-      "state": "ready"
+      "state": "ready",
+      "via": ["dispatcher:red-base"]
     },
     {
       "type": "observe",
@@ -42,7 +43,8 @@
       "item": "stopped-41",
       "revision": 1,
       "task": "duty.steward",
-      "state": "ready"
+      "state": "ready",
+      "via": ["skill:steward", "dispatcher:steward-records"]
     },
     {
       "type": "observe",
@@ -51,7 +53,8 @@
       "item": "epic-42",
       "revision": 1,
       "task": "duty.epic-accept",
-      "state": "ready"
+      "state": "ready",
+      "via": ["skill:accept-epic"]
     },
     {
       "type": "observe",
@@ -60,7 +63,28 @@
       "item": "labels",
       "revision": 1,
       "task": "duty.labels",
-      "state": "ready"
+      "state": "ready",
+      "via": ["cli:dispatch labels", "dispatcher:owner-notices-and-duties"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "reflections",
+      "revision": 1,
+      "task": "duty.reflection",
+      "state": "ready",
+      "via": ["skill:reflect", "skill:review-reflections"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "progress",
+      "revision": 1,
+      "task": "duty.progress-review",
+      "state": "ready",
+      "via": ["skill:priorities"]
     },
     {
       "type": "expect",
@@ -68,7 +92,9 @@
       "effects": [
         "duty.epic-accept:sandbox/app#epic-42",
         "duty.labels:sandbox/app#labels",
+        "duty.progress-review:sandbox/app#progress",
         "duty.red-base-check:sandbox/app#main",
+        "duty.reflection:sandbox/app#reflections",
         "duty.steward:sandbox/app#stopped-41"
       ]
     },
@@ -87,7 +113,9 @@
       "effects": [
         "duty.epic-accept:sandbox/app#epic-42",
         "duty.labels:sandbox/app#labels",
+        "duty.progress-review:sandbox/app#progress",
         "duty.red-base-check:sandbox/app#main",
+        "duty.reflection:sandbox/app#reflections",
         "duty.steward:sandbox/app#stopped-41",
         "pickup:sandbox/app#40"
       ]
@@ -114,6 +142,14 @@
       {
         "id": "sandbox/app#labels",
         "status": "started"
+      },
+      {
+        "id": "sandbox/app#reflections",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#progress",
+        "status": "started"
       }
     ],
     "blockers": [],
@@ -133,6 +169,14 @@
       },
       {
         "id": "duty.labels:sandbox/app#labels",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.reflection:sandbox/app#reflections",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.progress-review:sandbox/app#progress",
         "outcome": "applied"
       },
       {
@@ -160,6 +204,16 @@
         "id": "duty.labels:sandbox/app#labels",
         "receiver": "sandbox://app",
         "work": "sandbox/app#labels"
+      },
+      {
+        "id": "duty.reflection:sandbox/app#reflections",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#reflections"
+      },
+      {
+        "id": "duty.progress-review:sandbox/app#progress",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#progress"
       },
       {
         "id": "pickup:sandbox/app#40",

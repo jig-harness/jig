@@ -1,6 +1,6 @@
 {
   "id": "local-work",
-  "title": "Work a person runs outside the line, with a local skill or a host tool, leaves the hub nothing to start",
+  "title": "Work a person runs outside the line leaves the hub nothing to start: a local skill's pull request stays the person's, and a host tool changes nothing the hub sees",
   "kind": "workflow",
   "clock": "2026-12-01T09:00:00Z",
   "enrollment": {
@@ -20,35 +20,696 @@
       "type": "observe",
       "at": 0,
       "target": "sandbox/app",
-      "item": "pr-50",
+      "item": "pr-priorities",
       "revision": 1,
       "task": "review.respond",
-      "state": "waiting"
+      "state": "waiting",
+      "via": ["skill:priorities"]
     },
     {
       "type": "observe",
       "at": 0,
       "target": "sandbox/app",
-      "item": "51",
+      "item": "pr-changelog",
       "revision": 1,
-      "task": "pickup",
-      "state": "waiting"
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:changelog"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-adr",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:adr"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-audit",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:audit"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-capacity",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:capacity"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-change-areas",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:change-areas"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-code-stats",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:code-stats"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-descar",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:descar"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-design-brief-builder",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:design-brief-builder"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-docs",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:docs"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-explain",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:explain"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-file-issue",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:file-issue"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-github-actions",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:github-actions"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-jig",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:jig"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-orchestrate",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:orchestrate"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-programmatic-execution",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:programmatic-execution"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-promote-memory",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:promote-memory"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-red-team",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting",
+      "via": ["skill:red-team"]
     },
     {
       "type": "expect",
       "at": 0,
-      "visible": ["sandbox/app#51", "sandbox/app#pr-50"],
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
       "effects": []
+    },
+    {
+      "type": "expect",
+      "at": 60,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["hook:turn-budget-guard"]
+    },
+    {
+      "type": "expect",
+      "at": 61,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:install"]
+    },
+    {
+      "type": "expect",
+      "at": 62,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:uninstall"]
+    },
+    {
+      "type": "expect",
+      "at": 63,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:doctor"]
+    },
+    {
+      "type": "expect",
+      "at": 64,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:status"]
+    },
+    {
+      "type": "expect",
+      "at": 65,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:receipts"]
+    },
+    {
+      "type": "expect",
+      "at": 66,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:run"]
+    },
+    {
+      "type": "expect",
+      "at": 67,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:upgrade"]
+    },
+    {
+      "type": "expect",
+      "at": 68,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:gc"]
+    },
+    {
+      "type": "expect",
+      "at": 69,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:budget"]
+    },
+    {
+      "type": "expect",
+      "at": 70,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:worker"]
+    },
+    {
+      "type": "expect",
+      "at": 71,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:worker run"]
+    },
+    {
+      "type": "expect",
+      "at": 72,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:worker check"]
+    },
+    {
+      "type": "expect",
+      "at": 73,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:dispatch check"]
+    },
+    {
+      "type": "expect",
+      "at": 74,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:dispatch attach"]
+    },
+    {
+      "type": "expect",
+      "at": 75,
+      "visible": [
+        "sandbox/app#pr-adr",
+        "sandbox/app#pr-audit",
+        "sandbox/app#pr-capacity",
+        "sandbox/app#pr-change-areas",
+        "sandbox/app#pr-changelog",
+        "sandbox/app#pr-code-stats",
+        "sandbox/app#pr-descar",
+        "sandbox/app#pr-design-brief-builder",
+        "sandbox/app#pr-docs",
+        "sandbox/app#pr-explain",
+        "sandbox/app#pr-file-issue",
+        "sandbox/app#pr-github-actions",
+        "sandbox/app#pr-jig",
+        "sandbox/app#pr-orchestrate",
+        "sandbox/app#pr-priorities",
+        "sandbox/app#pr-programmatic-execution",
+        "sandbox/app#pr-promote-memory",
+        "sandbox/app#pr-red-team"
+      ],
+      "effects": [],
+      "via": ["cli:dispatch capacity"]
     }
   ],
   "baseline": {
     "work": [
       {
-        "id": "sandbox/app#pr-50",
+        "id": "sandbox/app#pr-priorities",
         "status": "waiting"
       },
       {
-        "id": "sandbox/app#51",
+        "id": "sandbox/app#pr-changelog",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-adr",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-audit",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-capacity",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-change-areas",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-code-stats",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-descar",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-design-brief-builder",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-docs",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-explain",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-file-issue",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-github-actions",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-jig",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-orchestrate",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-programmatic-execution",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-promote-memory",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#pr-red-team",
         "status": "waiting"
       }
     ],

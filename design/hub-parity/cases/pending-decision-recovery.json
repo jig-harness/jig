@@ -24,16 +24,18 @@
       "revision": 1,
       "task": "pickup",
       "state": "ready",
-      "question": "base-branch"
+      "question": "base-branch",
+      "via": ["skill:decide", "dispatcher:owner-notices-and-duties"]
     },
     {
       "type": "expect",
       "at": 10,
-      "effects": ["duty.notice:sandbox/app#4"]
+      "effects": ["duty.notice:sandbox/app#4?base-branch"]
     },
     {
       "type": "crash",
-      "at": 100
+      "at": 100,
+      "via": ["cli:hub backup"]
     },
     {
       "type": "observe",
@@ -48,7 +50,8 @@
     {
       "type": "expect",
       "at": 120,
-      "effects": ["duty.notice:sandbox/app#4"]
+      "effects": ["duty.notice:sandbox/app#4?base-branch"],
+      "via": ["cli:ask"]
     },
     {
       "type": "observe",
@@ -59,12 +62,22 @@
       "task": "pickup",
       "state": "ready",
       "question": "base-branch",
-      "answer": "a"
+      "answer": "a",
+      "via": [
+        "skill:do-item",
+        "skill:operator",
+        "cli:send",
+        "dispatcher:station-answers",
+        "dispatcher:parked-decision-resume"
+      ]
     },
     {
       "type": "expect",
       "at": 200,
-      "effects": ["duty.notice:sandbox/app#4", "pickup:sandbox/app#4"]
+      "effects": [
+        "duty.notice:sandbox/app#4?base-branch",
+        "pickup:sandbox/app#4"
+      ]
     }
   ],
   "baseline": {
@@ -83,7 +96,7 @@
     ],
     "receipts": [
       {
-        "id": "duty.notice:sandbox/app#4",
+        "id": "duty.notice:sandbox/app#4?base-branch",
         "outcome": "applied"
       },
       {
@@ -93,7 +106,7 @@
     ],
     "effects": [
       {
-        "id": "duty.notice:sandbox/app#4",
+        "id": "duty.notice:sandbox/app#4?base-branch",
         "receiver": "sandbox://app",
         "work": "sandbox/app#4"
       },

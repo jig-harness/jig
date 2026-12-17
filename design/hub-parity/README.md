@@ -16,24 +16,31 @@ in this folder and in `tools/design/hub-parity/`.
 
 - [The workflow inventory](workflows.json) lists every workflow the
   plugin in this tree supports: each skill, agent and hook, each `jig`
-  command with the `dispatch` and `hub` subcommands, and each dispatcher
-  action in the protocol's
+  command and its subcommands, and each dispatcher action in the
+  protocol's
   [parity mapping](../hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
-  Each entry names the installed entry point, its inputs, the observable
-  result, its failure cases, the duties it carries and the acceptance
-  evidence, and maps it either to reproducible cases or to an explicit
-  [cutover retirement](../hub-protocol/catalog.md#explicit-cutover-retirements).
+  The inventory follows the plugin in the same tree, so it describes
+  the release that tree ships, and a release that adds a workflow fails
+  the check until the workflow is mapped. Each entry names the installed
+  entry point, its inputs, the observable result, its failure cases, the
+  duties it carries and the acceptance evidence, and maps it either to
+  reproducible cases or to an explicit
+  [cutover retirement](../hub-protocol/catalog.md#explicit-cutover-retirements),
+  naming the row of that table that retires it.
 - The cases in `cases/` are portable scenarios. Each holds a synthetic
   history of source observations under a controlled clock (every event
   carries its second from the case's start), explicit enrollment of
   sandbox targets, isolated `sandbox://` receivers, the released
   plugin's recorded baseline and the differences the switch is expected
-  to show.
+  to show. An event's `via` names the workflows whose action or duty it
+  exercises: every workflow a case is mapped to must be named by one of
+  its events, and an event may name only a workflow mapped to that case.
 
 A case starts a new, empty hub. Only its enrollment and the authorized
 source observations populate it: a case has no field for legacy files,
 imported data or identities carried over from the plugin, and the check
-refuses one that adds such a field. Work is known by its source identity
+refuses any field outside the case format, at the top level or inside
+enrollment, inherited state, events and differences. Work is known by its source identity
 (`target#item`), never by a plugin record.
 
 ## Startup and replay conditions
@@ -53,7 +60,10 @@ narrowed grant, a stopped fleet whose authorized source inventory stays
 visible, a hub outage, and recovery of the hub's own pending decision
 after a crash. The workflow cases cover pickup with blockers, holds and
 batches; drive rounds; follow-up and release settling; owner duties; and
-work a person runs outside the line.
+work a person runs outside the line. A local skill's case is its
+person's own pull request, which the hub shows and leaves alone; a host
+tool's case asserts that nothing the hub sees or sends changed. Their
+local behaviour stays covered by their own suites in the plugin.
 
 ## How a case is judged
 
@@ -68,31 +78,35 @@ shape.
 The [comparison](../../tools/design/hub-parity/compare.ts) holds the
 candidate against the baseline and fails acceptance on:
 
-- any difference not declared in the case, and any declared difference
-  that did not occur;
+- any difference not declared in the case, a declared difference whose
+  baseline and candidate rows are not exactly the ones that occurred,
+  and a declared difference that did not occur;
 - any effect a receiver applied twice;
 - any effect sent anywhere but the case's own sandbox receivers.
 
 Three differences are expected and are the only ones a case may
-declare:
+declare, each only where its condition holds:
 
 | Class | Meaning |
 | --- | --- |
-| `earlier-visibility` | The hub reads the source itself, so work shows before any dispatcher reports it. |
-| `targeted-not-discovery` | The hub evaluates the changed item instead of sweeping every repository on a timer, so no sweep receipts are written. |
-| `outage-pause` | Managed starts wait while the hub or the fleet is down instead of falling back to independent dispatch. |
+| `earlier-visibility` | The hub reads the source itself, so work shows before any dispatcher reports it. The baseline has no row. |
+| `targeted-not-discovery` | The hub evaluates the changed item instead of sweeping every repository on a timer, so the baseline's sweep receipt has no candidate row. |
+| `outage-pause` | Managed starts wait while the hub or the fleet is down instead of falling back to independent dispatch. The case takes the hub or the fleet down. |
 
 The baseline records what the released plugin does with the same history.
-Until a comparison adapter can replay a history through the released
-runtime, the recorded baseline is the reference.
+It is written by hand from the released plugin's documented behaviour,
+not captured from a run: until a comparison adapter can replay a history
+through the released runtime, the recorded baseline is the reference,
+and the first comparison against a captured run checks it.
 
 ## Running the check
 
 Run `bun tools/design/verify-hub-parity.ts` from the repository root.
 It derives the supported workflows from the plugin in this tree and the
 dispatcher actions from the protocol catalog, then fails when a workflow
-has no entry, an entry names a missing case or a retirement with no
-design section, a required condition has no case, or any case fails its
+has no entry, an entry names a missing case or no exercising event in
+it, a retirement names no section or row, a required condition has no
+case with the assertions that show it, or any case fails its
 comparison. Removing a workflow's entry or its case therefore fails the
 check. Its tests also break one guard at a time in the model (pausing,
 revision order, grants, crash recovery, resending a possibly-sent

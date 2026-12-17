@@ -18,12 +18,19 @@ export const TASKS = [
   "duty.epic-accept",
   "duty.red-base-check",
   "duty.labels",
+  "duty.reflection",
+  "duty.progress-review",
   "duty.notice",
 ] as const;
 export type Task = (typeof TASKS)[number];
 
+/** The inventory workflows whose action or duty an event exercises. */
+export interface Tagged {
+  via?: string[];
+}
+
 /** One authorized source observation of a work item at a source revision. */
-export interface Observe {
+export interface Observe extends Tagged {
   type: "observe";
   at: number;
   target: string;
@@ -39,25 +46,28 @@ export interface Observe {
 
 export type Event =
   | Observe
-  | { type: "grant"; at: number; actor: string; targets: string[] }
-  | { type: "fence"; at: number; writer: string }
-  | {
-      type: "settle";
-      at: number;
-      effect: string;
-      outcome: "applied" | "absent";
-    }
-  | { type: "fleet"; at: number; state: "running" | "stopped" }
-  | { type: "hub"; at: number; state: "up" | "down" }
-  | { type: "lose-reply"; at: number; effect: string }
-  | { type: "crash"; at: number }
-  | {
-      type: "expect";
-      at: number;
-      paused?: string[];
-      visible?: string[];
-      effects?: string[];
-    };
+  | (Tagged &
+      (
+        | { type: "grant"; at: number; actor: string; targets: string[] }
+        | { type: "fence"; at: number; writer: string }
+        | {
+            type: "settle";
+            at: number;
+            effect: string;
+            outcome: "applied" | "absent";
+          }
+        | { type: "fleet"; at: number; state: "running" | "stopped" }
+        | { type: "hub"; at: number; state: "up" | "down" }
+        | { type: "lose-reply"; at: number; effect: string }
+        | { type: "crash"; at: number }
+        | {
+            type: "expect";
+            at: number;
+            paused?: string[];
+            visible?: string[];
+            effects?: string[];
+          }
+      ));
 
 export interface Prior {
   writers: { id: string; targets: string[] }[];
@@ -276,7 +286,7 @@ class Hub {
   evaluate(): void {
     if (!this.up) return;
     for (const item of this.items.values()) {
-      if (pending(item)) this.ask(item);
+      if (pending(item) && item.state !== "done") this.ask(item);
       this.start(item);
     }
   }
@@ -296,7 +306,7 @@ class Hub {
     if (this.asked.has(decision)) return;
     if (!this.granted(item.target) || this.paused(item.target)) return;
     this.asked.add(decision);
-    this.deliver(`duty.notice:${item.work}`, item.target);
+    this.deliver(`duty.notice:${decision}`, item.target);
   }
 
   apply(event: Event): void {
@@ -311,6 +321,8 @@ class Hub {
   }
 
   settle(effect: string, outcome: "applied" | "absent"): void {
+    if (!this.uncertain.has(effect))
+      this.failures.push(`settle names no uncertain effect: ${effect}`);
     this.uncertain.delete(effect);
     this.inherited.delete(effect);
     if (outcome === "applied") this.sent.set(effect, "applied");
@@ -407,6 +419,8 @@ const HANDLERS: {
     hub.grants[event.actor] = new Set(event.targets);
   },
   fence: (hub, event) => {
+    if (!hub.prior.writers.some((w) => w.id === event.writer))
+      hub.failures.push(`fence names no earlier writer: ${event.writer}`);
     hub.fenced.add(event.writer);
   },
   settle: (hub, event) => hub.settle(event.effect, event.outcome),
@@ -427,13 +441,14 @@ function pending(item: Observe): boolean {
   return item.question !== undefined && item.answer === undefined;
 }
 
+/** The work an effect acts on: its key after the task, without a decision's question. */
 function workOf(effect: string): string {
-  return effect.slice(effect.indexOf(":") + 1);
+  return effect.slice(effect.indexOf(":") + 1).split("?")[0] ?? "";
 }
 
 /** Two observations at one revision must agree on everything but when they arrived. */
 function sameObservation(a: Observe, b: Observe): boolean {
-  const strip = ({ at: _at, ...rest }: Observe) => {
+  const strip = ({ at: _at, via: _via, ...rest }: Observe) => {
     const { work: _work, ...fields } = rest as Observe & { work?: string };
     return JSON.stringify(fields, Object.keys(fields).sort());
   };

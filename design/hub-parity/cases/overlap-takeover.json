@@ -116,7 +116,8 @@
       "type": "settle",
       "at": 120,
       "effect": "pickup:sandbox/app#3",
-      "outcome": "applied"
+      "outcome": "applied",
+      "via": ["cli:dispatch clear"]
     },
     {
       "type": "expect",

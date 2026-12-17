@@ -23,7 +23,13 @@
       "item": "10",
       "revision": 1,
       "task": "pickup",
-      "state": "ready"
+      "state": "ready",
+      "via": [
+        "skill:do-item",
+        "skill:review-reflections",
+        "dispatcher:forge-claims",
+        "dispatcher:tracker-claims"
+      ]
     },
     {
       "type": "observe",
@@ -33,7 +39,8 @@
       "revision": 1,
       "task": "pickup",
       "state": "ready",
-      "blockedBy": ["10"]
+      "blockedBy": ["10"],
+      "via": ["skill:plan-epic"]
     },
     {
       "type": "observe",
@@ -52,7 +59,8 @@
       "item": "batch-13-14",
       "revision": 1,
       "task": "pickup",
-      "state": "ready"
+      "state": "ready",
+      "via": ["skill:work-batch", "dispatcher:batch-pickups"]
     },
     {
       "type": "observe",
@@ -75,7 +83,12 @@
       "item": "10",
       "revision": 2,
       "task": "pickup",
-      "state": "done"
+      "state": "done",
+      "via": [
+        "cli:dispatch result",
+        "cli:dispatch report",
+        "dispatcher:draft-and-ready"
+      ]
     },
     {
       "type": "observe",
@@ -85,7 +98,8 @@
       "revision": 2,
       "task": "pickup",
       "state": "ready",
-      "hold": false
+      "hold": false,
+      "via": ["cli:send"]
     },
     {
       "type": "expect",
@@ -173,13 +187,23 @@
       "dimension": "receipts",
       "id": "dispatch-tick:2026-12-01T09:00:00Z",
       "class": "targeted-not-discovery",
-      "reason": "The hub evaluates the changed item instead of sweeping every repository on a timer."
+      "reason": "The hub evaluates the changed item instead of sweeping every repository on a timer.",
+      "baseline": {
+        "id": "dispatch-tick:2026-12-01T09:00:00Z",
+        "outcome": "swept"
+      },
+      "candidate": null
     },
     {
       "dimension": "receipts",
       "id": "dispatch-tick:2026-12-01T09:15:00Z",
       "class": "targeted-not-discovery",
-      "reason": "No timer sweep runs after cutover, so no sweep receipt is written."
+      "reason": "No timer sweep runs after cutover, so no sweep receipt is written.",
+      "baseline": {
+        "id": "dispatch-tick:2026-12-01T09:15:00Z",
+        "outcome": "swept"
+      },
+      "candidate": null
     }
   ]
 }

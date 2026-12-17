@@ -54,17 +54,45 @@ const CASE_KEYS = new Set([
   "baseline",
   "differences",
 ]);
-const EVENT_TYPES = new Set([
-  "observe",
-  "grant",
-  "fence",
-  "settle",
-  "fleet",
-  "hub",
-  "lose-reply",
-  "crash",
-  "expect",
-]);
+/** The fields each part of a case may carry; anything else is refused. */
+const EVENT_KEYS: Record<string, string[]> = {
+  observe: [
+    "target",
+    "item",
+    "revision",
+    "task",
+    "state",
+    "blockedBy",
+    "hold",
+    "question",
+    "answer",
+  ],
+  grant: ["actor", "targets"],
+  fence: ["writer"],
+  settle: ["effect", "outcome"],
+  fleet: ["state"],
+  hub: ["state"],
+  "lose-reply": ["effect"],
+  crash: [],
+  expect: ["paused", "visible", "effects"],
+};
+const PART_KEYS: [string, (c: Case) => object[], string[]][] = [
+  ["enrollment", (c) => [c.enrollment], ["targets", "grants"]],
+  ["target", (c) => c.enrollment.targets, ["id", "receiver"]],
+  [
+    "prior",
+    (c) => (c.prior ? [c.prior] : []),
+    ["writers", "holds", "uncertain"],
+  ],
+  ["writer", (c) => c.prior?.writers ?? [], ["id", "targets"]],
+  ["hold", (c) => c.prior?.holds ?? [], ["work"]],
+  ["inherited effect", (c) => c.prior?.uncertain ?? [], ["effect", "work"]],
+  [
+    "difference",
+    (c) => c.differences,
+    ["dimension", "id", "class", "reason", "baseline", "candidate"],
+  ],
+];
 
 /** Text a case must never carry: credentials, or a production forge or tracker. */
 const PRODUCTION = [
@@ -112,11 +140,31 @@ function targetIssues(c: Case): string[] {
   ]);
 }
 
+const unknownKeys = (part: object, allowed: string[]) =>
+  Object.keys(part).filter((key) => !allowed.includes(key));
+
+/** Nested fields outside the case format, such as an imported identity or a legacy path. */
+function partIssues(c: Case): string[] {
+  return PART_KEYS.flatMap(([label, parts, allowed]) =>
+    parts(c).flatMap((part) =>
+      unknownKeys(part, allowed).map((key) => `unknown ${label} field ${key}`),
+    ),
+  );
+}
+
 function eventIssues(c: Case): string[] {
   return c.events.flatMap((event, index) => {
     const previous = c.events[index - 1]?.at ?? 0;
+    const allowed = EVENT_KEYS[event.type];
+    if (!allowed) return [`unknown event ${event.type}`];
+    const asserts = ["paused", "visible", "effects"].some((k) => k in event);
     return [
-      ...(EVENT_TYPES.has(event.type) ? [] : [`unknown event ${event.type}`]),
+      ...unknownKeys(event, ["type", "at", "via", ...allowed]).map(
+        (key) => `unknown ${event.type} field ${key}`,
+      ),
+      ...(event.type === "expect" && !asserts
+        ? [`expect at ${event.at}s asserts nothing`]
+        : []),
       ...(event.at < previous
         ? [`event at ${event.at}s runs the clock backwards`]
         : []),
@@ -127,8 +175,27 @@ function eventIssues(c: Case): string[] {
   });
 }
 
+/** Each class of difference only where its condition holds. */
+function classIssues(c: Case, d: Difference): string[] {
+  const outage = c.events.some(
+    (e) =>
+      (e.type === "hub" && e.state === "down") ||
+      (e.type === "fleet" && e.state === "stopped"),
+  );
+  const holds: Record<string, boolean> = {
+    "earlier-visibility": d.baseline === null && d.candidate !== null,
+    "targeted-not-discovery":
+      d.candidate === null && d.id.startsWith("dispatch-tick:"),
+    "outage-pause": outage,
+  };
+  return holds[d.class] === false
+    ? [`difference ${d.id} is ${d.class} where that condition does not hold`]
+    : [];
+}
+
 function differenceIssues(c: Case): string[] {
   return c.differences.flatMap((d) => [
+    ...classIssues(c, d),
     ...(known(DIFFERENCE_CLASSES, d.class)
       ? []
       : [`difference ${d.id} has unknown class ${d.class}`]),
@@ -159,6 +226,7 @@ function priorIssues(c: Case): string[] {
 function issues(c: Case, text: string): string[] {
   return [
     ...shapeIssues(c, text),
+    ...partIssues(c),
     ...targetIssues(c),
     ...eventIssues(c),
     ...differenceIssues(c),
@@ -308,21 +376,62 @@ function visibleWhileStopped(c: Case): boolean {
   });
 }
 
+/** Asserted pauses on the overlapping targets before the fence, and their release after the last settle. */
+function holdsOverlapPause(c: Case): boolean {
+  const targets = (c.prior?.writers ?? []).flatMap((w) => w.targets);
+  const fence = c.events.findIndex((e) => e.type === "fence");
+  const settled = c.events.findLastIndex((e) => e.type === "settle");
+  const pausedAt = (e: Event) =>
+    e.type === "expect" && e.paused !== undefined ? e.paused : null;
+  const before = c.events
+    .slice(0, Math.max(fence, 0))
+    .some((e) => targets.some((t) => pausedAt(e)?.includes(t)));
+  const after = c.events.slice(settled + 1).some((e) => {
+    const paused = pausedAt(e);
+    return paused !== null && !targets.some((t) => paused.includes(t));
+  });
+  return fence >= 0 && settled > fence && before && after;
+}
+
+/** An assertion on what was sent, after a lost reply and a later look at the same work. */
+function assertsAfterLostReply(c: Case): boolean {
+  const lost = c.events.findIndex((e) => e.type === "lose-reply");
+  return (
+    lost >= 0 &&
+    c.events
+      .slice(lost + 1)
+      .some((e) => e.type === "expect" && e.effects !== undefined)
+  );
+}
+
+const anyEvent = (c: Case, match: (e: Event) => boolean) =>
+  c.events.some(match);
+
+/** How to tell each replay condition from a case's events and assertions. */
+const FEATURE_CHECKS: [string, (c: Case) => boolean][] = [
+  ["clean-startup", (c) => c.kind === "startup-clean"],
+  [
+    "overlap-takeover",
+    (c) => c.kind === "startup-overlap" && holdsOverlapPause(c),
+  ],
+  ["lost-reply", assertsAfterLostReply],
+  ["reordered-events", reorders],
+  ["narrower-grant", narrows],
+  [
+    "stopped-fleet",
+    (c) => anyEvent(c, (e) => e.type === "fleet" && e.state === "stopped"),
+  ],
+  ["inventory-without-dispatchers", visibleWhileStopped],
+  [
+    "hub-outage",
+    (c) => anyEvent(c, (e) => e.type === "hub" && e.state === "down"),
+  ],
+  ["pending-decision-recovery", recoversDecision],
+];
+
 /** The replay conditions one case exercises. */
 export function features(c: Case): Set<string> {
-  const found = new Set<string>();
-  const has = (type: string) => c.events.some((e) => e.type === type);
-  if (c.kind === "startup-clean") found.add("clean-startup");
-  if (c.kind === "startup-overlap" && has("fence") && has("settle"))
-    found.add("overlap-takeover");
-  if (has("lose-reply")) found.add("lost-reply");
-  if (reorders(c)) found.add("reordered-events");
-  if (narrows(c)) found.add("narrower-grant");
-  if (c.events.some((e) => e.type === "fleet" && e.state === "stopped"))
-    found.add("stopped-fleet");
-  if (visibleWhileStopped(c)) found.add("inventory-without-dispatchers");
-  if (c.events.some((e) => e.type === "hub" && e.state === "down"))
-    found.add("hub-outage");
-  if (recoversDecision(c)) found.add("pending-decision-recovery");
-  return found;
+  return new Set(
+    FEATURE_CHECKS.filter(([, check]) => check(c)).map(([name]) => name),
+  );
 }

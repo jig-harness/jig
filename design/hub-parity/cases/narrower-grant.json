@@ -48,13 +48,15 @@
       "type": "grant",
       "at": 30,
       "actor": "coordinator",
-      "targets": ["sandbox/app"]
+      "targets": ["sandbox/app"],
+      "via": ["cli:hub leave"]
     },
     {
       "type": "grant",
       "at": 30,
       "actor": "viewer",
-      "targets": ["sandbox/app"]
+      "targets": ["sandbox/app"],
+      "via": ["cli:hub revoke"]
     },
     {
       "type": "observe",

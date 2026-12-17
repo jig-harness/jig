@@ -21,7 +21,8 @@
       "at": 0,
       "paused": [],
       "visible": [],
-      "effects": []
+      "effects": [],
+      "via": ["cli:hub", "cli:hub serve"]
     },
     {
       "type": "observe",
@@ -30,7 +31,8 @@
       "item": "1",
       "revision": 1,
       "task": "pickup",
-      "state": "ready"
+      "state": "ready",
+      "via": ["cli:hub join"]
     },
     {
       "type": "observe",
@@ -70,7 +72,8 @@
         "sandbox/app#3",
         "sandbox/app#pr-4"
       ],
-      "effects": ["pickup:sandbox/app#1", "review.respond:sandbox/app#pr-4"]
+      "effects": ["pickup:sandbox/app#1", "review.respond:sandbox/app#pr-4"],
+      "via": ["cli:hub status"]
     },
     {
       "type": "observe",
@@ -97,7 +100,8 @@
       "item": "ghost",
       "revision": 1,
       "task": "pickup",
-      "state": "ready"
+      "state": "ready",
+      "via": ["cli:hub approve"]
     },
     {
       "type": "expect",

@@ -482,6 +482,26 @@
       "cases": ["local-work"]
     },
     {
+      "id": "cli:worker run",
+      "entryPoint": "jig worker run --role ROLE --brief FILE",
+      "inputs": "a configured role and one or more briefs",
+      "result": "each brief's answer, or its patch in patch mode, in a manifest",
+      "failures": ["role refused", "timeout", "blocked brief"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:worker check",
+      "entryPoint": "jig worker check --role ROLE",
+      "inputs": "a role and a checkout",
+      "result": "whether the host admits the role, without spawning a worker",
+      "failures": ["role not configured", "checkout refused"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
       "id": "cli:ask",
       "entryPoint": "jig ask <address>",
       "inputs": "a station address",
@@ -509,7 +529,8 @@
       "failures": ["a tracker or forge read fails"],
       "duties": ["sweep every repository on a timer"],
       "evidence": "Retired: the timer-based discovery tick gives way to event-driven evaluation; its duties map through the dispatcher rows below.",
-      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue)"
     },
     {
       "id": "cli:hub",
@@ -639,7 +660,8 @@
       "failures": ["a read fails"],
       "duties": ["wake discovery ticks"],
       "evidence": "Retired with the discovery tick: the hub reads its sources itself.",
-      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue)"
     },
     {
       "id": "cli:dispatch local",
@@ -649,7 +671,8 @@
       "failures": ["no runs"],
       "duties": ["wake discovery ticks"],
       "evidence": "Retired with the discovery tick: the hub schedules targeted work.",
-      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue)"
     },
     {
       "id": "cli:dispatch sweeps",
@@ -659,7 +682,8 @@
       "failures": ["no sweeps"],
       "duties": [],
       "evidence": "Retired with the discovery tick: no sweep runs after cutover.",
-      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue)"
     },
     {
       "id": "cli:dispatch capacity",
@@ -759,7 +783,8 @@
       "failures": ["the hub refuses the request"],
       "duties": [],
       "evidence": "Retired: offline owner releases give way to a drained, fenced authority transfer.",
-      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements"
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Offline `OwnerReleaseProof` (`jig hub release-owner` / `owner_release_proof`)"
     },
     {
       "id": "dispatcher:drive-commands",

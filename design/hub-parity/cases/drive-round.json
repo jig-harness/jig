@@ -23,7 +23,13 @@
       "item": "pr-20",
       "revision": 1,
       "task": "review.respond",
-      "state": "ready"
+      "state": "ready",
+      "via": [
+        "skill:drive-pr",
+        "skill:resolve-review-comments",
+        "skill:review",
+        "agent:review-arbiter"
+      ]
     },
     {
       "type": "observe",
@@ -32,7 +38,8 @@
       "item": "pr-21",
       "revision": 1,
       "task": "ci.repair",
-      "state": "ready"
+      "state": "ready",
+      "via": ["skill:fix-ci"]
     },
     {
       "type": "observe",
@@ -41,7 +48,8 @@
       "item": "pr-22",
       "revision": 1,
       "task": "conflict.resolve",
-      "state": "ready"
+      "state": "ready",
+      "via": ["skill:resolve-conflicts"]
     },
     {
       "type": "observe",
@@ -51,7 +59,13 @@
       "revision": 1,
       "task": "review.respond",
       "state": "ready",
-      "hold": true
+      "hold": true,
+      "via": [
+        "skill:operator",
+        "cli:send",
+        "dispatcher:drive-commands",
+        "dispatcher:steer-nudges"
+      ]
     },
     {
       "type": "observe",
@@ -60,7 +74,8 @@
       "item": "pr-24",
       "revision": 1,
       "task": "review.respond",
-      "state": "waiting"
+      "state": "waiting",
+      "via": ["dispatcher:draft-and-ready"]
     },
     {
       "type": "expect",
@@ -78,7 +93,8 @@
       "item": "pr-20",
       "revision": 2,
       "task": "review.respond",
-      "state": "done"
+      "state": "done",
+      "via": ["dispatcher:drive-arm-takeover", "dispatcher:forge-claims"]
     }
   ],
   "baseline": {
