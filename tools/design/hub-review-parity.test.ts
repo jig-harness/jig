@@ -257,6 +257,16 @@ const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
     (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "handoff", 203)), 1),
   ],
   [
+    "facts changed before the first handoff",
+    "changed-before-handoff",
+    (c) => (stepAt(c, "read", 80).reply = "lost"),
+  ],
+  [
+    "write under a new authority after a fresh read",
+    "confirmed-empty",
+    (c) => (stepAt(c, "read", 50).reply = "lost"),
+  ],
+  [
     "push on an earlier attempt's patch",
     "reopened-thread",
     (c) => (stepAt(c, "propose", 20).reply = "lost"),

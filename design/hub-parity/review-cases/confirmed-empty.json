@@ -43,6 +43,35 @@
       "at": 30,
       "do": "write",
       "kind": "merge"
+    },
+    {
+      "at": 40,
+      "do": "change",
+      "authorityGeneration": 8,
+      "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "at": 50,
+      "do": "read"
+    },
+    {
+      "at": 60,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 70,
+      "do": "restart",
+      "attempt": 2
+    },
+    {
+      "at": 80,
+      "do": "read"
+    },
+    {
+      "at": 90,
+      "do": "write",
+      "kind": "merge"
     }
   ],
   "expect": {
@@ -56,10 +85,14 @@
       {
         "at": 10,
         "code": "review-required"
+      },
+      {
+        "at": 60,
+        "code": "stale-generation"
       }
     ],
     "covered": true,
     "reviewSatisfied": true,
-    "admittedWrites": [30]
+    "admittedWrites": [30, 90]
   }
 }

@@ -146,7 +146,8 @@ A case has these parts:
   held page to one worker under an order ID. `propose`, `refuse` and
   `timeout` are that worker's answer, and `settle` records that its process
   ended. A proposal answers its whole page unless `findings` says
-  otherwise, and carries a patch when its `disposition` is `fixed`. Its
+  otherwise. Its `disposition` is `deferred` unless the step names another,
+  and it carries a patch when that is `fixed`. Its
   `echo` misstates the order, work, attempt or page it answers. `change`
   alters the source, grant, policy or scope, or expires the inventory. The
   reviewer profile starts at revision 1, and `change` can replace it.
@@ -211,8 +212,11 @@ contract may still change these:
   read, but its pages need a new attempt.
 - A new authority generation ends the attempt. A fresh read does not revive
   it, and a handoff stays `stale-generation` until a later attempt.
-- Whether a thread answered `needs-human` may be resolved is left open. The
-  model does not stop it, and no case tests it.
+- After a new grant, a fresh read lets the same attempt go on. No case tests
+  that.
+- A thread answered `fixed` or `deferred` may be resolved. Whether one
+  answered `needs-human` may be is left open: the model does not stop it,
+  and no case tests it.
 - The protocol has no message for a review result, so the model keeps it as
   a plain record. A complete current result keeps counting when a partial
   one follows it, and no case tests that. Whether a complete review that

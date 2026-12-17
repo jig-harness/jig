@@ -158,7 +158,12 @@ const changedBeforeHandoff: Condition = (c) =>
       const stale = authority ? "stale-generation" : "stale-revision";
       const fresh = (after: number, before: number) =>
         steps(c, "read").find(
-          (r) => r.offset === undefined && r.at > after && r.at < before,
+          (r) =>
+            r.offset === undefined &&
+            !r.reply &&
+            r.at > after &&
+            r.at < before &&
+            c.expect.refusals.every((n) => n.at !== r.at),
         );
       const stopped = (kind: "read" | "handoff", code: string, after: number) =>
         refusedSteps(c, kind, code).some((n) => n.at > after && n.at < until);
@@ -171,6 +176,20 @@ const changedBeforeHandoff: Condition = (c) =>
         (!authority || stopped("handoff", stale, again))
       );
     }),
+  );
+
+/** A new authority refuses a write that an earlier one admitted, though the source was read again. */
+const writeAfterNewAuthority: Condition = (c) =>
+  steps(c, "change").some(
+    (s) =>
+      only(altered(c, s), "authorityGeneration") &&
+      steps(c, "write").some((w) => admitted(c, w) && w.at < s.at) &&
+      refusedSteps(c, "write", "stale-generation").some((w) =>
+        steps(c, "read").some(
+          (r) =>
+            r.offset === undefined && !r.reply && r.at > s.at && r.at < w.at,
+        ),
+      ),
   );
 
 /** A thread resolved once holds the merge again under its new revision. */
@@ -438,6 +457,7 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
     nextPageStopped(field, code),
   ]),
   "confirmed empty inventory": (c) => source(c).length === 0 && completes(c),
+  "write under a new authority after a fresh read": writeAfterNewAuthority,
   "unproved empty thread list": (c) =>
     steps(c, "read").every((r) => r.projection === "threads") &&
     source(c).length > 0 &&
