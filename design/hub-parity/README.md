@@ -132,9 +132,9 @@ A case has these parts:
 
 - `binding`: what the review inventory is frozen against, from the work
   and attempt to the pull request, head, base, policy and evidence
-  revision. The inventory digest is an invented value. It only has to
-  change when the inventory or its binding does, and computing it stays
-  with the protocol.
+  revision. The [inventory digest](../../GLOSSARY.md#inventory-digest) is an
+  invented value. It only has to change when the inventory or its binding
+  does, and computing it stays with the protocol.
 - `inventory`: the findings as the source holds them, in any order, and
   the number on each page the hub may serve. A finding is written
   `thread th-1@2`, `review-body body-1/f-1@3` or
@@ -150,7 +150,8 @@ A case has these parts:
   and it carries a patch when that is `fixed`. Its
   `echo` misstates the order, work, attempt or page it answers. `change`
   alters the source, grant, policy or scope, or expires the inventory. The
-  reviewer profile starts at revision 1, and `change` can replace it.
+  [reviewer profile](../../GLOSSARY.md#reviewer-profile) starts at revision
+  1, and `change` can replace it.
   `restart` begins a later attempt. `result` records a review's own result,
   complete or partial, for the required purpose unless it names another.
   `write` tries a push, a thread reply or resolution, or a merge. A `reply`
