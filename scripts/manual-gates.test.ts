@@ -93,6 +93,16 @@ test("manual gates include branch commits, staged deletions, edits and untracked
   ]);
 });
 
+test("manual gates do not select a deleted test outside the selected areas", () => {
+  const root = fixture();
+  put(root, "design/example.test.ts");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "design test");
+  git(root, "rm", "-q", "design/example.test.ts");
+  put(root, "README.md", "changed");
+  expect(testNames(gateRun(false, undefined, root, {}))).toEqual([]);
+});
+
 test("manual gates retain a staged path hidden by a later worktree edit", () => {
   const root = fixture();
   put(root, "scripts/example.test.ts", "export const staged = true;\n");

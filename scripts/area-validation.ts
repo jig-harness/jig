@@ -65,7 +65,7 @@ export const FILES_PER_SHARD = 80;
  */
 export const MAX_TEST_PATHS_LENGTH = 64 * 1024;
 
-/** A conservative Windows-safe bound for test arguments, below cmd.exe's limit. */
+/** A conservative Windows-safe bound for test arguments. */
 export const MAX_TEST_COMMAND_PATHS_LENGTH = 24 * 1024;
 
 type Area = SharedCatalog["areas"][string];
@@ -378,6 +378,7 @@ export function ciAreas(
 export function countTestFiles(files: string[], dirs: string[]): number {
   return files.filter(
     (file) =>
-      /\.test\.tsx?$/.test(file) && dirs.some((dir) => file.startsWith(dir)),
+      /(?:\.(?:test|spec)|_(?:test|spec))\.[cm]?[jt]sx?$/.test(file) &&
+      dirs.some((dir) => file.startsWith(dir)),
   ).length;
 }

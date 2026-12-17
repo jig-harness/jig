@@ -6,6 +6,7 @@ import {
   ciAreas,
   ciMatrix,
   ciTestDirs,
+  countTestFiles,
   emptyOwnTestDirs,
   FILES_PER_SHARD,
   fullMatrix,
@@ -192,6 +193,20 @@ test("CI's matrix: every shard for the deepest plan, legs for the reached tests 
   ]);
   expect(legs(FILES_PER_SHARD * 100)).toHaveLength(MAX_SHARDS);
   expect(legs(1)[0]?.paths).toBe("./app/ ./lib/");
+});
+
+test("CI counts every Bun test-file form when sizing shards", () => {
+  expect(
+    countTestFiles(
+      [
+        "scripts/a.test.ts",
+        "scripts/b.spec.ts",
+        "scripts/c_test.js",
+        "scripts/d_spec.tsx",
+      ],
+      ["scripts/"],
+    ),
+  ).toBe(4);
 });
 
 const reachOf = (...tests: string[]): TestReach => ({ tests, everyRun: [] });

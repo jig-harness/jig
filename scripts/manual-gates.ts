@@ -58,13 +58,10 @@ function manualSelection(root: string, skipped: string[]): Selection {
   const changed = new Set(files);
   const tracked = repoFiles(root);
   const read = fileReader(root);
-  const startup = testStartupFiles([...new Set([...tracked, ...files])], read);
+  const startup = testStartupFiles(tracked, read);
   if (startup === undefined || files.some((file) => startup.includes(file)))
     return { full: true, reason: "the change affects test startup" };
-  const extra = runnableTests(
-    [...new Set([...tracked, ...files])],
-    read,
-  ).filter(
+  const extra = runnableTests(tracked, read).filter(
     (path) => changed.has(path) && !dirs.some((dir) => path.startsWith(dir)),
   );
   const ignore = skipped.map((pattern) => new Bun.Glob(pattern));
