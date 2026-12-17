@@ -2,17 +2,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type Ajv2020 from "ajv/dist/2020";
 import { isRecord } from "../../lib/record.ts";
+import {
+  type CatalogRow,
+  parseCatalogRows,
+  parseSubCatalogSections,
+  type SubCatalogSection,
+} from "./hub-protocol-anchors.ts";
 
 export interface RegistryVerificationResult {
   readonly registryCount: number;
   readonly registeredRefs: ReadonlySet<string>;
-}
-
-interface CatalogRow {
-  readonly opId: string;
-  readonly kind: string;
-  readonly scope: string;
-  readonly idempotencyClass: string;
 }
 
 const VALID_IDEMPOTENCY = new Set([
@@ -47,31 +46,6 @@ const VALID_DIRECTIONS = new Set([
   "retired",
 ]);
 
-const SUB_CATALOG_FILES = [
-  "catalog-identity-and-sources.md",
-  "catalog-host-and-worker.md",
-  "catalog-effects-and-extensions.md",
-] as const;
-
-const CATALOG_ROW_RE =
-  /^\|\s*`(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`\s*\|\s*`([^`]+)`\s*\|\s*`[^`]+`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|/gm;
-
-function parseCatalogRows(catalogText: string): Map<string, CatalogRow> {
-  const rows = new Map<string, CatalogRow>();
-  for (const match of catalogText.matchAll(CATALOG_ROW_RE)) {
-    const [, opId, kind, scope, idempotencyClass] = match;
-    if (
-      opId !== undefined &&
-      kind !== undefined &&
-      scope !== undefined &&
-      idempotencyClass !== undefined
-    ) {
-      rows.set(opId, { opId, kind, scope, idempotencyClass });
-    }
-  }
-  return rows;
-}
-
 function lookupSchemaPropertyConst(
   schemaRef: string,
   propName: string,
@@ -104,11 +78,6 @@ interface RouteBinding {
   readonly mcpTool?: string;
 }
 
-interface SubCatalogSection {
-  readonly transportLine: string;
-  readonly body: string;
-}
-
 interface RegistryContext {
   readonly catalogRows: ReadonlyMap<string, CatalogRow>;
   readonly subCatalogSections: ReadonlyMap<string, SubCatalogSection>;
@@ -119,32 +88,6 @@ interface RegistryContext {
   readonly schemaIdByFile: ReadonlyMap<string, string>;
   readonly schemaDocsByFile: ReadonlyMap<string, Record<string, unknown>>;
   readonly failures: string[];
-}
-
-function parseSubCatalogSections(
-  protocolDir: string,
-): Map<string, SubCatalogSection> {
-  const sections = new Map<string, SubCatalogSection>();
-  const headingRe =
-    /^### `(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`[^\n]*$/gm;
-  for (const file of SUB_CATALOG_FILES) {
-    const text = readFileSync(join(protocolDir, file), "utf8");
-    const matches = [...text.matchAll(headingRe)];
-    matches.forEach((match, idx) => {
-      const opId = match[1];
-      const start = match.index ?? 0;
-      const end = matches[idx + 1]?.index ?? text.length;
-      if (opId === undefined) return;
-      const body = text.slice(start, end);
-      const transportMatch =
-        /^- \*\*Transport \/ Route & Proof:\*\* (.+)$/m.exec(body);
-      sections.set(opId, {
-        transportLine: transportMatch?.[1] ?? "",
-        body,
-      });
-    });
-  }
-  return sections;
 }
 
 function readStr(obj: Record<string, unknown>, key: string): string {
@@ -530,6 +473,46 @@ function buildOwnerSlices(
   return slices;
 }
 
+function checkSiblingBindingUniqueness(
+  opId: string,
+  slices: readonly OwnerSlice[],
+  failures: string[],
+): void {
+  const owners = new Map<string, string>();
+  for (const slice of slices) {
+    const sliceName = slice.requestKind || slice.route;
+    for (const b of slice.bindings) {
+      if (!b.route.startsWith("POST /") && !b.route.startsWith("GET /"))
+        continue;
+      if (b.route === "POST /mcp") continue;
+      const key = `${b.audience}|${b.route}|v${b.version}`;
+      const prev = owners.get(key);
+      if (prev !== undefined) {
+        failures.push(
+          `registry ${opId}: duplicate sibling binding "${b.route}" (${b.audience}) on "${sliceName}" (already owned by "${prev}")`,
+        );
+      } else {
+        owners.set(key, sliceName);
+      }
+    }
+  }
+}
+
+function checkUnmatchedSubOpSlices(
+  opId: string,
+  slices: readonly OwnerSlice[],
+  matched: ReadonlySet<OwnerSlice>,
+  failures: string[],
+): void {
+  for (const s of slices) {
+    if (!matched.has(s)) {
+      failures.push(
+        `registry ${opId}: undeclared sub-operation "${s.requestKind}" -> "${s.replyKind}" on route "${s.route}"`,
+      );
+    }
+  }
+}
+
 function checkCatalogSubOpTuples(
   opId: string,
   section: SubCatalogSection,
@@ -537,12 +520,17 @@ function checkCatalogSubOpTuples(
   version: number,
   failures: string[],
 ): void {
+  checkSiblingBindingUniqueness(opId, slices, failures);
   const needsFeedAuth = section.transportLine.includes("`feed`/`auth`");
+  const matched = new Set<OwnerSlice>();
+  let declared = 0;
   for (const match of section.body.matchAll(SUBOP_TUPLE_RE)) {
     const [, route, reqKind, repKind, idem] = match;
     if (!route || !reqKind || !repKind || !idem) continue;
+    declared += 1;
     const owner = slices.find(
       (s) =>
+        !matched.has(s) &&
         s.route === route &&
         s.requestKind === reqKind &&
         s.replyKind === repKind &&
@@ -554,6 +542,7 @@ function checkCatalogSubOpTuples(
       );
       continue;
     }
+    matched.add(owner);
     checkOneCatalogRoute(
       opId,
       route,
@@ -564,6 +553,7 @@ function checkCatalogSubOpTuples(
       failures,
     );
   }
+  if (declared > 0) checkUnmatchedSubOpSlices(opId, slices, matched, failures);
 }
 
 function checkCatalogRouteReplies(

@@ -107,3 +107,66 @@ export function verifyProtocolMarkdownAnchors(
     }
   }
 }
+
+export interface CatalogRow {
+  readonly opId: string;
+  readonly kind: string;
+  readonly scope: string;
+  readonly idempotencyClass: string;
+}
+
+export interface SubCatalogSection {
+  readonly transportLine: string;
+  readonly body: string;
+}
+
+const SUB_CATALOG_FILES = [
+  "catalog-identity-and-sources.md",
+  "catalog-host-and-worker.md",
+  "catalog-effects-and-extensions.md",
+] as const;
+
+const CATALOG_ROW_RE =
+  /^\|\s*`(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`\s*\|\s*`([^`]+)`\s*\|\s*`[^`]+`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|/gm;
+
+export function parseCatalogRows(catalogText: string): Map<string, CatalogRow> {
+  const rows = new Map<string, CatalogRow>();
+  for (const match of catalogText.matchAll(CATALOG_ROW_RE)) {
+    const [, opId, kind, scope, idempotencyClass] = match;
+    if (
+      opId !== undefined &&
+      kind !== undefined &&
+      scope !== undefined &&
+      idempotencyClass !== undefined
+    ) {
+      rows.set(opId, { opId, kind, scope, idempotencyClass });
+    }
+  }
+  return rows;
+}
+
+export function parseSubCatalogSections(
+  protocolDir: string,
+): Map<string, SubCatalogSection> {
+  const sections = new Map<string, SubCatalogSection>();
+  const headingRe =
+    /^### `(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`[^\n]*$/gm;
+  for (const file of SUB_CATALOG_FILES) {
+    const text = readFileSync(join(protocolDir, file), "utf8");
+    const matches = [...text.matchAll(headingRe)];
+    matches.forEach((match, idx) => {
+      const opId = match[1];
+      const start = match.index ?? 0;
+      const end = matches[idx + 1]?.index ?? text.length;
+      if (opId === undefined) return;
+      const body = text.slice(start, end);
+      const transportMatch =
+        /^- \*\*Transport \/ Route & Proof:\*\* (.+)$/m.exec(body);
+      sections.set(opId, {
+        transportLine: transportMatch?.[1] ?? "",
+        body,
+      });
+    });
+  }
+  return sections;
+}

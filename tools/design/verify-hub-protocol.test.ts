@@ -331,4 +331,48 @@ describe("verifyHubProtocolDesign", () => {
       rmSync(tempRoot, { recursive: true, force: true });
     }
   });
+
+  test("fails when an extra undeclared viewer.token.refresh sub-operation binds POST /feed/tokens/list alongside valid entries", () => {
+    const tempRoot = copyProtocolTree();
+    try {
+      mutateRegistry(tempRoot, (ops) => {
+        const op = ops.find((item) => item.opId === "OP-ID-13");
+        if (!op || !Array.isArray(op.subOperations)) return;
+        op.subOperations.push({
+          route: "POST /feed/tokens/list",
+          audience: "feed",
+          direction: "client-to-hub",
+          idempotencyClass: "at-most-once-no-retry",
+          requestKind: "viewer.token.refresh",
+          requestSchemaRef:
+            "identity.schema.json#/$defs/viewerTokenRefreshRequest",
+          replyKind: "viewer.token.issued",
+          replySchemaRef: "identity.schema.json#/$defs/viewerTokenIssuedReply",
+          bindings: [
+            {
+              route: "POST /feed/tokens/list",
+              audience: "feed",
+              direction: "client-to-hub",
+              version: 1,
+            },
+          ],
+        });
+      });
+      const summary = verifyHubProtocolDesign(tempRoot);
+      const hasFailure = (needle: string) =>
+        summary.failures.some((line) => line.includes(needle));
+      expect(
+        hasFailure(
+          'OP-ID-13: duplicate sibling binding "POST /feed/tokens/list" (feed) on "viewer.token.refresh" (already owned by "viewer.token.list")',
+        ),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          'OP-ID-13: undeclared sub-operation "viewer.token.refresh" -> "viewer.token.issued" on route "POST /feed/tokens/list"',
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
 });
