@@ -242,10 +242,18 @@ function isReadShape(node: AstNode, parent: AstNode): boolean {
   return isName(node, parent);
 }
 
-/** Whether `node` is given another name there: a declaration's or an assignment's value. */
+/**
+ * Whether `node` is handed on to another name there: a declaration's, an
+ * assignment's or a default's value, or a call's argument.
+ */
 function isBound(node: AstNode, parent: AstNode): boolean {
   if (parent.type === "VariableDeclarator") return parent.init === node;
-  return parent.type === "AssignmentExpression" && parent.right === node;
+  if (
+    parent.type === "AssignmentExpression" ||
+    parent.type === "AssignmentPattern"
+  )
+    return parent.right === node;
+  return Array.isArray(parent.arguments) && parent.arguments.includes(node);
 }
 
 /** A loader is also read where it is called, or bound to the bundler's own `__require`. */
@@ -256,18 +264,28 @@ function isLoaderShape(node: AstNode, parent: AstNode): boolean {
   return isReadShape(node, parent);
 }
 
-/** The `module` identifiers inside a function whose own parameter has that name. */
-function parameterModules(program: AstNode): Set<AstNode> {
-  const bound = new Set<AstNode>();
+/** The names a parameter pattern binds; a default's value binds none. */
+function boundNames(pattern: unknown): unknown[] {
+  if (!isNode(pattern)) return [];
+  if (pattern.type === "Identifier") return [pattern.name];
+  if (pattern.type === "AssignmentPattern") return boundNames(pattern.left);
+  if (pattern.type === "RestElement") return boundNames(pattern.argument);
+  if (pattern.type === "Property") return boundNames(pattern.value);
+  return childNodes(pattern).flatMap(boundNames);
+}
+
+/**
+ * Renames `module` inside a function whose own parameter binds that name, so
+ * that no check below takes it for the runtime's module.
+ */
+function renameParameterModules(program: AstNode): void {
   walkAst(program, (node) => {
     const params = Array.isArray(node.params) ? node.params : [];
-    if (!params.some((param) => isNode(param) && param.name === "module"))
-      return;
+    if (!params.flatMap(boundNames).includes("module")) return;
     walkAst(node, (inner) => {
-      if (inner.name === "module") bound.add(inner);
+      if (inner.name === "module") inner.name = "module (parameter)";
     });
   });
-  return bound;
 }
 
 /**
@@ -278,12 +296,10 @@ function parameterModules(program: AstNode): Set<AstNode> {
 function isUnreadableValue(
   node: AstNode,
   parent: AstNode | undefined,
-  parameters: Set<AstNode>,
 ): boolean {
   if (!parent) return false;
   if (isLoader(node)) return !isLoaderShape(node, parent);
-  if (isModuleObject(node))
-    return !parameters.has(node) && isBound(node, parent);
+  if (isModuleObject(node)) return isBound(node, parent);
   return (isRoot(node) || isImportMeta(node)) && !isReadShape(node, parent);
 }
 
@@ -389,11 +405,11 @@ function staticProblems(file: string, text: string): string[] {
     ];
   const allowed = [...ALLOWED_MODULES].join(", ");
   const problems = new Set<string>();
-  const parameters = parameterModules(parsed.program);
+  renameParameterModules(parsed.program);
   walkAst(parsed.program, (node, parent) => {
     const problem = problemAt(file, node, allowed);
     if (problem !== undefined) problems.add(problem);
-    if (isComputedReach(node) || isUnreadableValue(node, parent, parameters))
+    if (isComputedReach(node) || isUnreadableValue(node, parent))
       problems.add(reachMessage(file));
   });
   return [...problems];

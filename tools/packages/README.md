@@ -176,7 +176,9 @@ load by a computed name (`import()` or `require()` of a variable, `createRequire
 object, `process`, `Bun`, `import.meta`, `require` or a module object
 (`module`, `require.main`, `process.mainModule`, a module's `parent`), and on
 any other object is an ordinary property), a module object given another name
-(a function's own parameter named `module` is not one),
+(by a declaration, an assignment, a parameter default or a call's argument; a
+`module` that a function's own parameter binds, in any pattern, is not a module
+object, for its members either),
 a loader, `Bun`, `process`, `import.meta` or the global
 object taken as a value (only a member read by its literal name, `typeof` and
 the bundler's `var __require = import.meta.require` pass), a literal `require` (the bundler writes it `__require`) of a

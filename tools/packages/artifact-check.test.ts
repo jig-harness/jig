@@ -488,6 +488,44 @@ describe("a global, a root or a loader taken as a value", () => {
     ).toContain("uses it as a value");
   });
 
+  for (const param of [
+    "module = {}",
+    "...module",
+    "{ module }",
+    "[module]",
+    "{ a: [...module] }",
+  ])
+    test(`a module bound by the parameter ${param} is not the runtime's`, () => {
+      expect(
+        problems(
+          `function f(${param}) { const copy = module; return copy; }\nf({});\n`,
+        ),
+      ).toBe("");
+    });
+
+  test("a parameter's method or computed member is an ordinary read", () => {
+    expect(
+      problems(
+        'function f(module, k) { return [module.require("field"), module.createRequire, module[k], module.parent.require(k)]; }\nf({});\n',
+      ),
+    ).toBe("");
+  });
+
+  test("a default naming module does not make it a parameter", () => {
+    expect(
+      problems('function f(x = 1) { module.require("node:net"); }\n'),
+    ).toContain("loads a module");
+  });
+
+  for (const hand of [
+    "(function (module) { return module; })(module);",
+    "new Thing(require.main);",
+    "function f(module = require.main) { return module; }",
+  ])
+    test(`${hand} hands the runtime's module to another name`, () => {
+      expect(problems(`${hand}\n`)).toContain("uses it as a value");
+    });
+
   test("members read by their literal names pass", () => {
     expect(
       problems(
