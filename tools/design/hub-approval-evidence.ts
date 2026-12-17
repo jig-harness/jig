@@ -20,7 +20,9 @@ function canonicalJson(value: unknown): string {
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
       .join(",")}}`;
   }
-  return JSON.stringify(value);
+  // JSON.stringify returns undefined for values which JSON cannot represent.
+  // Snapshot digest inputs treat an omitted optional fact as JSON null.
+  return JSON.stringify(value) ?? "null";
 }
 
 function snapshotSlice(slice: unknown): SnapshotSlice | undefined {
@@ -88,6 +90,7 @@ export function hasCompleteApprovalHistorySnapshot(
   source: Fields,
   slices: unknown[],
 ): boolean {
+  if (slices.length > 1024) return false;
   const retained = slices.map(snapshotSlice);
   if (!retained.length || retained.some((slice) => slice === undefined))
     return false;

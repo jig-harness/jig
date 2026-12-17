@@ -83,11 +83,18 @@ function matchesRow(row: Fields, linked: boolean, serverTime: number) {
   )
     return false;
   if (linked) {
-    const { mergeTarget } = row;
+    if (
+      target.forgeId !== row.forgeId ||
+      target.repoId !== row.repoId ||
+      target.pullId !== row.pullId ||
+      target.prNumber !== row.prNumber
+    )
+      return false;
+    // A linked-pull summary can show approval while the hub is still checking,
+    // before it has a merge target. When one is present it is an additional
+    // exact binding, not a prerequisite for displaying the approval.
     return (
-      target.forgeId === row.forgeId &&
-      target.pullId === row.pullId &&
-      isRecord(mergeTarget) &&
+      !isRecord(mergeTarget) ||
       Object.keys(target).every((key) => target[key] === mergeTarget[key])
     );
   }

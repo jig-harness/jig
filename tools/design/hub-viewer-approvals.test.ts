@@ -137,6 +137,12 @@ test("linked approvals bind the same revision as their own pull summary", () => 
   linked.mergeTarget.evidenceRevision += 1;
   rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
   delete (linked as Record<string, unknown>).mergeTarget;
+  expect(
+    checkSharedRuntimeSemantics({
+      payload: { items: [{ linkedPulls: [linked] }], serverTimeMs },
+    }),
+  ).toEqual([]);
+  linked.pullId = "another";
   rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
 });
 
@@ -235,5 +241,30 @@ test("approval history waits for every consistent retained page", () => {
   (second.historySnapshot as Record<string, unknown>).totalPages = 3;
   expect(
     hasCompleteApprovalHistorySnapshot(snapshotSource, [first, second]),
+  ).toBe(false);
+});
+
+test("approval history snapshot retention is bounded and canonicalizes omissions", () => {
+  const first = structuredClone(example.payload.approvalHistory) as Record<
+    string,
+    unknown
+  >;
+  first.coverage = "partial";
+  first.historySnapshot = {
+    snapshotDigest: "sha256:" + "3".repeat(64),
+    page: 0,
+    totalPages: 1,
+    complete: true,
+  };
+  delete first.baseRef;
+  delete first.forgeDecision;
+  expect(approvalHistorySnapshotDigest(snapshotSource, [first])).toMatch(
+    /^sha256:[a-f0-9]{64}$/,
+  );
+  expect(
+    hasCompleteApprovalHistorySnapshot(
+      snapshotSource,
+      Array.from({ length: 1025 }, () => first),
+    ),
   ).toBe(false);
 });
