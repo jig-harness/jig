@@ -1,0 +1,11 @@
+{
+  "kind": "work.decline",
+  "v": 1,
+  "id": "wd-1",
+  "payload": {
+    "idempotencyKey": "decline:w7:offer1",
+    "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+    "workId": "w7",
+    "reason": "account-wall"
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "res-scaf-01",
+  "payload": {
+    "idempotencyKey": "result:w7:3:terminal",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "terminal",
+    "outcome": "completed",
+    "evidenceRevision": 81,
+    "patchDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "executionMeta": {
+      "procedure": "resolve-conflicts",
+      "model": "claude-sonnet-4-6",
+      "effort": "high",
+      "exitCode": 0,
+      "durationMs": 41200,
+      "appliedContextBundles": [
+        {
+          "bundleId": "org-rules-core",
+          "repoId": "acme/agent-scaffolding",
+          "commitSha": "1111111111111111111111111111111111111111",
+          "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+        }
+      ],
+      "approvedConnectorIds": [
+        "mcp:org-knowledge-ro"
+      ]
+    },
+    "usage": {
+      "inputTokens": 28000,
+      "outputTokens": 2400,
+      "cachedInputTokens": 16000,
+      "estimatedCostMicroUsd": 112000,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "conflict.resolve",
+          "inputTokens": 20000,
+          "outputTokens": 1900,
+          "cacheReadTokens": 16000,
+          "cacheWriteTokens": 0,
+          "reasoningTokens": 0,
+          "startedAtMs": 1765900005000,
+          "endedAtMs": 1765900035000,
+          "sourceEventId": "ev-main-1"
+        },
+        {
+          "provider": "openai",
+          "model": "gpt-5-mini",
+          "stage": "subagent:verify",
+          "inputTokens": 8000,
+          "outputTokens": 500,
+          "startedAtMs": 1765900035000,
+          "endedAtMs": 1765900046200
+        }
+      ]
+    },
+    "actorAttribution": {
+      "sourceSystem": "hub",
+      "externalActorId": "host:h1",
+      "principalId": "usr-alice"
+    },
+    "learningSignals": [
+      {
+        "signalId": "sig-scaf-01",
+        "category": "scaffolding",
+        "targetRef": "bundle:org-rules-core",
+        "summaryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "artifactId": "evidence-w7-a3"
+      }
+    ],
+    "summary": "Resolved conflict with pinned org rules and captured per-model metrics.",
+    "completedAtMs": 1765900046500
+  }
+}

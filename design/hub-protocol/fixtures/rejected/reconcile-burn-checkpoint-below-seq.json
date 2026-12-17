@@ -1,0 +1,41 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "erc-bad-checkpoint",
+  "payload": {
+    "idempotencyKey": "rec:res1:burn-bad-ckpt",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-absent",
+    "absenceEvidence": {
+      "kind": "local-burn-attestation",
+      "instanceId": "hub-prod-eu1",
+      "hostId": "11111111111111111111111111111111",
+      "incarnation": "inc-20261216-01",
+      "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+      "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+      "baseAnchorSeq": 41,
+      "baseAnchorDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+      "anchoredTipSeq": 41,
+      "anchoredTipDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+      "journalSeq": 42,
+      "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+      "checkpointKind": "hub-highwater",
+      "checkpointSeq": 41,
+      "checkpointTipDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+      "chainProof": [
+        {
+          "seq": 42,
+          "prevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+          "entryKind": "burned-unused",
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+          "recordedAtMs": 1765900057000,
+          "entryDigest": "sha256:dabe9e1224a6fd7217f99125031eaaef106a0522fb740af540c45a078b19761a"
+        }
+      ],
+      "burnedAtMs": 1765900057000,
+      "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fMDE"
+    }
+  }
+}

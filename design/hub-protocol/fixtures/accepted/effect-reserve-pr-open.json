@@ -1,0 +1,24 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "er-pr-open",
+  "payload": {
+    "idempotencyKey": "reserve:w410:1:pr-open",
+    "workId": "w410",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0410",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 14,
+    "effectKind": "forge.write",
+    "effectDigest": "sha256:4343434343434343434343434343434343434343434343434343434343434343",
+    "target": {
+      "action": "pr-open",
+      "repo": "acme/app",
+      "baseBranch": "main",
+      "headBranch": "jig/jig-410-cache-metrics",
+      "titleDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "bodyDigest": "sha256:4545454545454545454545454545454545454545454545454545454545454545",
+      "bindingAuthorityGeneration": 7
+    }
+  }
+}

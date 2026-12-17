@@ -1,0 +1,16 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "erc-1",
+  "payload": {
+    "idempotencyKey": "rec:res1:applied",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-applied",
+    "appliedProof": {
+      "kind": "git-push-applied",
+      "observedCommitSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "observedAtMs": 1765900055000
+    }
+  }
+}

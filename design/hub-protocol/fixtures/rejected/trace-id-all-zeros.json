@@ -1,0 +1,24 @@
+{
+  "kind": "work.list",
+  "v": 1,
+  "id": "wlist-zero-trace-01",
+  "replyTo": "wlist-req-01",
+  "meta": {
+    "serverTimeMs": 1765900050000,
+    "traceId": "00000000000000000000000000000000"
+  },
+  "payload": {
+    "grantRevision": 5,
+    "grantExpiresAtMs": 1765990000000,
+    "scopeDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+    "serverTimeMs": 1765900050000,
+    "items": [],
+    "page": {
+      "limit": 50,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 12,
+      "totalEstimate": 0
+    }
+  }
+}

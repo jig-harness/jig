@@ -1,0 +1,11 @@
+{
+  "kind": "watch.reset",
+  "v": 1,
+  "id": "wrec-1",
+  "payload": {
+    "reason": "scope-changed",
+    "grantRevision": 12,
+    "scopeDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "serverTimeMs": 1765900520000
+  }
+}

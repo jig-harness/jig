@@ -1,0 +1,9 @@
+{
+  "kind": "host.leave",
+  "v": 1,
+  "id": "lv-1",
+  "payload": {
+    "idempotencyKey": "leave:h1:01",
+    "reason": "operator-leave"
+  }
+}

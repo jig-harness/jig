@@ -1,0 +1,21 @@
+{
+  "kind": "forge.observed",
+  "v": 1,
+  "id": "bad-16",
+  "payload": {
+    "idempotencyKey": "f-bad",
+    "observations": [
+      {
+        "sourceInstanceId": "github:acme",
+        "repo": "acme/app",
+        "prNumber": 7,
+        "sourceRevision": 1,
+        "observedAtMs": 1765900000000,
+        "headSha": "abcdef12",
+        "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "mergeableState": "clean",
+        "unresolvedThreadCount": 0
+      }
+    ]
+  }
+}

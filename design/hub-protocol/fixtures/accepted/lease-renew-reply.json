@@ -1,0 +1,16 @@
+{
+  "kind": "lease.renewed",
+  "v": 1,
+  "id": "lr-1-rep",
+  "replyTo": "lr-1",
+  "payload": {
+    "serverTimeMs": 1765900030000,
+    "results": [
+      {
+        "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+        "status": "work-stopped",
+        "stopReason": "human hold on w7"
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "updates": [
+    {
+      "sourceInstanceId": "linear-prod-1",
+      "itemId": "JIG-410",
+      "action": "create-followup",
+      "title": "Add follow-up telemetry export test for cache metrics",
+      "comment": "Tracks post-cutover verification after PR #410 merges.",
+      "labels": ["area:hub", "type:chore"]
+    },
+    {
+      "sourceInstanceId": "linear-prod-1",
+      "itemId": "JIG-410",
+      "action": "assign",
+      "assignee": null
+    }
+  ]
+}

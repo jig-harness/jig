@@ -1,0 +1,11 @@
+{
+  "kind": "work.stop",
+  "v": 1,
+  "id": "ws-bad-stage-01",
+  "payload": {
+    "scope": "stage",
+    "workId": "w7",
+    "idempotencyKey": "stop:w7:stage-missing",
+    "reason": "Pause stage without naming which stage"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "viewer.token.refresh",
+  "v": 1,
+  "id": "vtr-01",
+  "payload": {
+    "idempotencyKey": "vtr:tok1:2026-12-16",
+    "tokenId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "clientCorrelationId": "cli-refresh-20261216-01"
+  }
+}

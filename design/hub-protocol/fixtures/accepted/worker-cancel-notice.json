@@ -1,0 +1,11 @@
+{
+  "kind": "worker.cancel",
+  "v": 1,
+  "id": "can-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 3,
+    "reason": "work-stopped",
+    "cleanupDeadlineAtMs": 1765900045000
+  }
+}

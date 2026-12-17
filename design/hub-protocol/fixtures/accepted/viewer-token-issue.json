@@ -1,0 +1,16 @@
+{
+  "kind": "viewer.token.issue",
+  "v": 1,
+  "id": "vt-1",
+  "payload": {
+    "idempotencyKey": "vtok:alice:cli:01",
+    "label": "alice-macbook-cli",
+    "tokenClass": "human-cli",
+    "capabilities": [
+      "work.read",
+      "health.read",
+      "work.operate"
+    ],
+    "ttlMs": 3600000
+  }
+}

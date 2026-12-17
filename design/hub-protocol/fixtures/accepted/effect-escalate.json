@@ -1,0 +1,13 @@
+{
+  "kind": "effect.escalate",
+  "v": 1,
+  "id": "eesc-1",
+  "payload": {
+    "idempotencyKey": "esc:res1",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "reason": "crash-after-handoff",
+    "observedStateSummary": "Host crashed after git push handoff",
+    "escalatedAtMs": 1765900200000
+  }
+}

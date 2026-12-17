@@ -1,0 +1,15 @@
+{
+  "kind": "work.list",
+  "v": 1,
+  "id": "wl-req-host-filter",
+  "payload": {
+    "limit": 25,
+    "filter": {
+      "hostIds": [
+        "11111111111111111111111111111111",
+        "22222222222222222222222222222222"
+      ],
+      "unclaimedOnly": false
+    }
+  }
+}

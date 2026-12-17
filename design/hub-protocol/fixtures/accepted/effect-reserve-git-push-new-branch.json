@@ -1,0 +1,23 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "res-push-newbranch-01",
+  "payload": {
+    "idempotencyKey": "reserve:w410:1:push",
+    "workId": "w410",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0410",
+    "grantRevision": 4,
+    "expectedEvidenceRevision": 14,
+    "effectKind": "git.push",
+    "effectDigest": "sha256:7575757575757575757575757575757575757575757575757575757575757575",
+    "target": {
+      "repo": "acme/app",
+      "branch": "jig/jig-410-cache-metrics",
+      "expectedHeadSha": null,
+      "expectedNewHeadSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "patchDigest": "sha256:4141414141414141414141414141414141414141414141414141414141414141",
+      "bindingAuthorityGeneration": 7
+    }
+  }
+}

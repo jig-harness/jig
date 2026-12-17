@@ -1,0 +1,19 @@
+{
+  "kind": "host.status",
+  "v": 1,
+  "id": "hs-1",
+  "payload": {
+    "hostSampleSeq": 44,
+    "sampledAtMs": 1765900000000,
+    "availableSlots": 3,
+    "activeAttempts": 1,
+    "degraded": false,
+    "accountWalls": [
+      {
+        "provider": "anthropic",
+        "state": "approaching",
+        "resetsAtMs": 1765903600000
+      }
+    ]
+  }
+}

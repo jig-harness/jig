@@ -1,0 +1,11 @@
+{
+  "kind": "work.stop",
+  "v": 1,
+  "id": "ws-1",
+  "payload": {
+    "scope": "drive",
+    "workId": "w7",
+    "idempotencyKey": "stop:w7:1",
+    "reason": "pause drive during incident"
+  }
+}

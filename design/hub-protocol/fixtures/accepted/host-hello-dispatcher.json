@@ -1,0 +1,23 @@
+{
+  "kind": "host.hello",
+  "v": 1,
+  "id": "hh-1",
+  "payload": {
+    "hostMode": "dispatcher",
+    "packageDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "protocolVersions": [
+      1
+    ],
+    "capabilities": [
+      "conflict.resolve",
+      "review.respond",
+      "ci.repair"
+    ],
+    "ownerEligible": true,
+    "previousIncarnation": "inc-20261216-01",
+    "localHeldSummary": {
+      "activeLeases": 1,
+      "uncertainEffects": 0
+    }
+  }
+}

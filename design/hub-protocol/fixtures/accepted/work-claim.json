@@ -1,0 +1,13 @@
+{
+  "kind": "work.claim",
+  "v": 1,
+  "id": "wc-1",
+  "payload": {
+    "idempotencyKey": "claim:w7:offer1",
+    "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+    "workId": "w7",
+    "expectedEvidenceRevision": 81,
+    "evaluationGeneration": 12,
+    "grantRevision": 5
+  }
+}

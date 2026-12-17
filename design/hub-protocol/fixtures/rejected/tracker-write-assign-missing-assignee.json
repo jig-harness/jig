@@ -1,0 +1,22 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "res-trk-assign-bad-01",
+  "payload": {
+    "idempotencyKey": "reserve:w410:1:assign-bad",
+    "workId": "w410",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0410",
+    "grantRevision": 4,
+    "expectedEvidenceRevision": 14,
+    "effectKind": "tracker.write",
+    "effectDigest": "sha256:7373737373737373737373737373737373737373737373737373737373737373",
+    "target": {
+      "sourceInstanceId": "linear-prod-1",
+      "itemId": "JIG-410",
+      "action": "assign",
+      "bodyDigest": "sha256:7474747474747474747474747474747474747474747474747474747474747474",
+      "bindingAuthorityGeneration": 7
+    }
+  }
+}

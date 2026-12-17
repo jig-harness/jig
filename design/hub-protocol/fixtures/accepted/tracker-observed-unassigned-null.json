@@ -1,0 +1,30 @@
+{
+  "kind": "tracker.observed",
+  "v": 1,
+  "id": "to-2",
+  "payload": {
+    "idempotencyKey": "trk:acme:2",
+    "observations": [
+      {
+        "sourceInstanceId": "linear:acme",
+        "itemId": "ENG-42",
+        "sourceRevision": 16,
+        "observedAtMs": 1765900005000,
+        "state": "todo",
+        "workflowState": "queued",
+        "epicId": null,
+        "parentIssueId": null,
+        "blockedBy": [],
+        "closedAtMs": null,
+        "assignee": null,
+        "priority": null,
+        "issueLabels": [],
+        "actorAttribution": {
+          "sourceSystem": "linear",
+          "externalActorId": "lin-u-2",
+          "principalId": null
+        }
+      }
+    ]
+  }
+}

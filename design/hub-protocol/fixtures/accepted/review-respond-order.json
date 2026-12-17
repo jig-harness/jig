@@ -1,0 +1,33 @@
+{
+  "kind": "review.respond",
+  "v": 1,
+  "id": "ord-rev-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 4,
+    "authorityGeneration": 7,
+    "repo": "acme/app",
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "threads": [
+      {
+        "threadId": "th-101",
+        "threadRevision": 3
+      }
+    ],
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "evidenceRevision": 82,
+      "snapshotRef": "snapshots/w7-r82.json"
+    },
+    "execution": {
+      "workspaceRef": "worktrees/w7-a4",
+      "outputDir": "artifacts/w7-a4",
+      "procedure": "resolve-review-comments",
+      "model": "claude-sonnet-4-6",
+      "deadlineAtMs": 1765900600000
+    },
+    "publicationMode": "proposal-only"
+  }
+}

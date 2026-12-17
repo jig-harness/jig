@@ -1,0 +1,15 @@
+{
+  "kind": "error",
+  "v": 1,
+  "id": "err-bad-meta",
+  "replyTo": "wl-req-01",
+  "meta": {
+    "serverTimeMs": 1765900550000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "debugHost": "node-1"
+  },
+  "payload": {
+    "code": "invalid-request",
+    "reason": "bad input"
+  }
+}

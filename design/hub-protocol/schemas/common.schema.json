@@ -1,0 +1,644 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/design/hub-protocol/schemas/common.schema.json",
+  "title": "Hosted Hub Protocol Common Definitions",
+  "$defs": {
+    "idToken": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "subjectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:/-]+$"
+    },
+    "hex128": {
+      "type": "string",
+      "minLength": 32,
+      "maxLength": 32,
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "traceIdHex": {
+      "type": "string",
+      "minLength": 32,
+      "maxLength": 32,
+      "pattern": "^(?!0{32}$)[a-f0-9]{32}$"
+    },
+    "spanIdHex": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 16,
+      "pattern": "^(?!0{16}$)[a-f0-9]{16}$"
+    },
+    "traceparentHeader": {
+      "type": "string",
+      "minLength": 55,
+      "maxLength": 55,
+      "pattern": "^00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-[a-f0-9]{2}$"
+    },
+    "gitSha40": {
+      "type": "string",
+      "minLength": 40,
+      "maxLength": 40,
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "nullableGitSha40": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/gitSha40"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sha256Digest": {
+      "type": "string",
+      "minLength": 71,
+      "maxLength": 71,
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "base64UrlToken": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "cursorToken": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "repoSlug": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 200,
+      "pattern": "^[a-z0-9._-]+/[a-z0-9._-]+$"
+    },
+    "branchName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._/-]+$"
+    },
+    "epochMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "durationMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400000
+    },
+    "posSeq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "nonNegSeq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "nullableString": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 256 },
+        { "type": "null" }
+      ]
+    },
+    "nullableSubjectId": {
+      "oneOf": [{ "$ref": "#/$defs/subjectId" }, { "type": "null" }]
+    },
+    "nullableCursorToken": {
+      "oneOf": [{ "$ref": "#/$defs/cursorToken" }, { "type": "null" }]
+    },
+    "nullableEpochMs": {
+      "oneOf": [{ "$ref": "#/$defs/epochMs" }, { "type": "null" }]
+    },
+    "nullableDurationMs": {
+      "oneOf": [{ "$ref": "#/$defs/durationMs" }, { "type": "null" }]
+    },
+    "nullableNonNegSeq": {
+      "oneOf": [{ "$ref": "#/$defs/nonNegSeq" }, { "type": "null" }]
+    },
+    "nullableLineNumber": {
+      "oneOf": [
+        { "type": "integer", "minimum": 1, "maximum": 10000000 },
+        { "type": "null" }
+      ]
+    },
+    "sourceComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["author", "body", "createdAtMs"],
+      "properties": {
+        "author": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "createdAtMs": { "$ref": "#/$defs/epochMs" }
+      }
+    },
+    "replyMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serverTimeMs", "traceId"],
+      "properties": {
+        "serverTimeMs": { "$ref": "#/$defs/epochMs" },
+        "traceId": { "$ref": "#/$defs/traceIdHex" },
+        "spanId": { "$ref": "#/$defs/spanIdHex" },
+        "requestId": { "$ref": "#/$defs/idToken" },
+        "retryMs": { "$ref": "#/$defs/nullableDurationMs" }
+      }
+    },
+    "pageInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limit",
+        "nextCursor",
+        "hasMore",
+        "watermarkRevision",
+        "totalEstimate"
+      ],
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "nextCursor": { "$ref": "#/$defs/nullableCursorToken" },
+        "hasMore": { "type": "boolean" },
+        "watermarkRevision": { "$ref": "#/$defs/nonNegSeq" },
+        "totalEstimate": { "$ref": "#/$defs/nullableNonNegSeq" }
+      }
+    },
+    "sortDirection": {
+      "type": "string",
+      "enum": ["asc", "desc"]
+    },
+    "labelFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "none": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
+    },
+    "workflowState": {
+      "type": "string",
+      "enum": [
+        "done",
+        "in-progress",
+        "queued",
+        "blocked",
+        "backlogged",
+        "cancelled"
+      ]
+    },
+    "driveState": {
+      "type": "string",
+      "enum": [
+        "driving",
+        "parked",
+        "stale",
+        "converged",
+        "ready",
+        "checking",
+        "stopped",
+        "held"
+      ]
+    },
+    "blockerKind": {
+      "type": "string",
+      "enum": [
+        "human-decision",
+        "conflict",
+        "ci-failing",
+        "stopped",
+        "hold",
+        "review-needed",
+        "dependency-blocked"
+      ]
+    },
+    "mergeReadiness": {
+      "type": "string",
+      "enum": ["ready", "checking", "blocked"]
+    },
+    "linkSource": {
+      "type": "string",
+      "enum": ["tracker", "pr-body", "dispatcher", "manual"]
+    },
+    "issueDependencyRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trackerInstanceId", "namespace", "issueId", "issueKey"],
+      "properties": {
+        "trackerInstanceId": { "$ref": "#/$defs/subjectId" },
+        "namespace": { "$ref": "#/$defs/subjectId" },
+        "issueId": { "$ref": "#/$defs/subjectId" },
+        "issueKey": { "$ref": "#/$defs/subjectId" }
+      }
+    },
+    "idempotencyClass": {
+      "type": "string",
+      "enum": [
+        "read-idempotent",
+        "state-idempotent",
+        "keyed-replay",
+        "at-most-once-no-retry",
+        "local-one-use-handoff"
+      ]
+    },
+    "ciProvider": {
+      "type": "string",
+      "enum": ["github-actions", "buildkite", "circleci", "jenkins", "custom"]
+    },
+    "dutyKind": {
+      "type": "string",
+      "enum": [
+        "notice",
+        "labels",
+        "board",
+        "steward",
+        "reflection",
+        "epic-accept",
+        "followup-settle",
+        "red-base-check",
+        "release-tag",
+        "progress-review",
+        "conflict-rate-refresh"
+      ]
+    },
+    "artifactKind": {
+      "type": "string",
+      "enum": [
+        "patch",
+        "pr-draft",
+        "review-reply",
+        "followup-verdict",
+        "tracker-update",
+        "evidence",
+        "log-summary",
+        "steward-record"
+      ]
+    },
+    "errorCode": {
+      "type": "string",
+      "enum": [
+        "invalid-request",
+        "digest-mismatch",
+        "invalid-cursor",
+        "cursor-invalid",
+        "unauthorized",
+        "signature-invalid",
+        "signature-expired",
+        "nonce-reused",
+        "credential-revoked",
+        "token-revoked",
+        "credential-suspended",
+        "csrf-failed",
+        "instance-mismatch",
+        "outside-scope",
+        "grant-stale",
+        "grant-changed",
+        "owner-ineligible",
+        "authority-unverified",
+        "effect-forbidden",
+        "not-found",
+        "unknown-target",
+        "method-not-allowed",
+        "stale-revision",
+        "stale-generation",
+        "stale-recovery-epoch",
+        "incarnation-fenced",
+        "key-reused",
+        "offer-expired",
+        "lease-lost",
+        "lease-expired",
+        "attempt-closed",
+        "proposal-mismatch",
+        "exclusivity-held",
+        "already-consumed",
+        "reconciliation-proof-invalid",
+        "scan-boundary-expired",
+        "host-conflict",
+        "work-stopped",
+        "budget-exhausted",
+        "cursor-expired",
+        "payload-too-large",
+        "version-incompatible",
+        "rate-limited",
+        "internal-defect",
+        "quarantine-active",
+        "recovery-paused",
+        "hub-busy",
+        "dependency-unavailable",
+        "deadline-passed"
+      ]
+    },
+    "viewerCapability": {
+      "type": "string",
+      "enum": [
+        "work.read",
+        "health.read",
+        "fleet.read",
+        "work.operate",
+        "fleet.admin"
+      ]
+    },
+    "actorAttribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceSystem", "externalActorId", "principalId"],
+      "properties": {
+        "sourceSystem": {
+          "type": "string",
+          "enum": ["github", "linear", "hub", "local", "integration"]
+        },
+        "externalActorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "principalId": { "$ref": "#/$defs/nullableSubjectId" }
+      }
+    },
+    "contextBundleRole": {
+      "type": "string",
+      "enum": ["rules", "skills", "docs", "knowledge", "tools"]
+    },
+    "contextBundleRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bundleId", "repoId", "commitSha", "digest", "role"],
+      "properties": {
+        "bundleId": { "$ref": "#/$defs/idToken" },
+        "repoId": { "$ref": "#/$defs/repoSlug" },
+        "commitSha": { "$ref": "#/$defs/gitSha40" },
+        "digest": { "$ref": "#/$defs/sha256Digest" },
+        "role": { "$ref": "#/$defs/contextBundleRole" }
+      }
+    },
+    "appliedContextBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bundleId", "repoId", "commitSha", "digest"],
+      "properties": {
+        "bundleId": { "$ref": "#/$defs/idToken" },
+        "repoId": { "$ref": "#/$defs/repoSlug" },
+        "commitSha": { "$ref": "#/$defs/gitSha40" },
+        "digest": { "$ref": "#/$defs/sha256Digest" }
+      }
+    },
+    "connectorProfileId": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9-]*:[a-z0-9._-]+$"
+    },
+    "tokenBreakdownEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model",
+        "inputTokens",
+        "outputTokens",
+        "startedAtMs",
+        "endedAtMs"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "stage": { "$ref": "#/$defs/subjectId" },
+        "inputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "outputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "cacheReadTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "cacheWriteTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "reasoningTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "startedAtMs": { "$ref": "#/$defs/epochMs" },
+        "endedAtMs": { "$ref": "#/$defs/epochMs" },
+        "sourceEventId": { "$ref": "#/$defs/idToken" }
+      }
+    },
+    "usageMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputTokens", "outputTokens", "tokenBreakdown"],
+      "properties": {
+        "inputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "outputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "cachedInputTokens": { "$ref": "#/$defs/nonNegSeq" },
+        "estimatedCostMicroUsd": { "$ref": "#/$defs/nonNegSeq" },
+        "tokenBreakdown": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/tokenBreakdownEntry" }
+        }
+      }
+    },
+    "learningSignal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["signalId", "category", "targetRef", "summaryDigest"],
+      "properties": {
+        "signalId": { "$ref": "#/$defs/idToken" },
+        "category": {
+          "type": "string",
+          "enum": ["scaffolding", "config", "procedure", "gate", "rule"]
+        },
+        "targetRef": { "$ref": "#/$defs/subjectId" },
+        "summaryDigest": { "$ref": "#/$defs/sha256Digest" },
+        "artifactId": { "$ref": "#/$defs/idToken" }
+      }
+    },
+    "hostScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repositories", "queues"],
+      "properties": {
+        "repositories": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/repoSlug" }
+        },
+        "queues": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/subjectId" }
+        },
+        "integrationNamespaces": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/subjectId" }
+        },
+        "sourceBindings": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sourceInstanceId", "scope", "factFamilies"],
+            "properties": {
+              "sourceInstanceId": { "$ref": "#/$defs/subjectId" },
+              "scope": { "$ref": "#/$defs/subjectId" },
+              "factFamilies": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "enum": ["tracker", "forge", "ci", "inventory"]
+                }
+              },
+              "trackerFactFamilies": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "issue-state",
+                    "assignee",
+                    "labels",
+                    "comments",
+                    "links"
+                  ]
+                }
+              },
+              "ciProviders": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": { "$ref": "#/$defs/ciProvider" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rfc9421HeaderContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instanceId",
+        "credentialId",
+        "incarnation",
+        "authorityGeneration",
+        "recoveryEpoch",
+        "createdSec",
+        "expiresSec",
+        "nonce",
+        "contentDigest"
+      ],
+      "properties": {
+        "instanceId": { "$ref": "#/$defs/idToken" },
+        "credentialId": { "$ref": "#/$defs/idToken" },
+        "incarnation": { "$ref": "#/$defs/idToken" },
+        "authorityGeneration": { "$ref": "#/$defs/posSeq" },
+        "recoveryEpoch": { "$ref": "#/$defs/nonNegSeq" },
+        "createdSec": { "$ref": "#/$defs/nonNegSeq" },
+        "expiresSec": { "$ref": "#/$defs/posSeq" },
+        "nonce": { "$ref": "#/$defs/base64UrlToken" },
+        "contentDigest": {
+          "type": "string",
+          "minLength": 53,
+          "maxLength": 64,
+          "pattern": "^sha-256=:[A-Za-z0-9+/=]{43,44}:$"
+        },
+        "traceparent": { "$ref": "#/$defs/traceparentHeader" }
+      }
+    },
+    "signedReplyHeaderContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "instanceId",
+        "recoveryEpoch",
+        "opKind",
+        "opVersion",
+        "contentDigest"
+      ],
+      "properties": {
+        "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "instanceId": { "$ref": "#/$defs/idToken" },
+        "recoveryEpoch": { "$ref": "#/$defs/nonNegSeq" },
+        "opKind": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "opVersion": { "$ref": "#/$defs/posSeq" },
+        "requestNonce": { "$ref": "#/$defs/base64UrlToken" },
+        "challenge": { "$ref": "#/$defs/base64UrlToken" },
+        "contentDigest": {
+          "type": "string",
+          "minLength": 53,
+          "maxLength": 64,
+          "pattern": "^sha-256=:[A-Za-z0-9+/=]{43,44}:$"
+        },
+        "traceparent": { "$ref": "#/$defs/traceparentHeader" }
+      }
+    },
+    "errorEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": { "const": "error" },
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/idToken" },
+        "replyTo": { "$ref": "#/$defs/idToken" },
+        "meta": { "$ref": "#/$defs/replyMeta" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "reason"],
+          "properties": {
+            "code": { "$ref": "#/$defs/errorCode" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "retryMs": { "$ref": "#/$defs/durationMs" },
+            "traceId": { "$ref": "#/$defs/idToken" },
+            "details": {
+              "type": "object",
+              "maxProperties": 16,
+              "propertyNames": { "pattern": "^[a-z][A-Za-z0-9]{0,63}$" },
+              "additionalProperties": {
+                "oneOf": [
+                  { "type": "string", "maxLength": 256 },
+                  { "type": "integer" },
+                  { "type": "boolean" },
+                  { "type": "null" }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

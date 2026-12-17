@@ -1,0 +1,15 @@
+{
+  "kind": "request.recorded",
+  "v": 1,
+  "id": "rr-1",
+  "replyTo": "wr-1",
+  "payload": {
+    "requestId": "req-w7-01",
+    "requestRevision": 9,
+    "state": "recorded",
+    "recordedAtMs": 1765900530000,
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "serverTimeMs": 1765900530050
+  }
+}

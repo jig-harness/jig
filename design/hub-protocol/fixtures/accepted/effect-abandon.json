@@ -1,0 +1,12 @@
+{
+  "kind": "effect.abandon",
+  "v": 1,
+  "id": "eab-1",
+  "payload": {
+    "idempotencyKey": "abandon:res1",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "workId": "w7",
+    "attempt": 3,
+    "reason": "work-stopped"
+  }
+}

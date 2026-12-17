@@ -1,0 +1,15 @@
+{
+  "kind": "intake.inventory.submit",
+  "v": 1,
+  "id": "inv-bad-pages-01",
+  "payload": {
+    "idempotencyKey": "inv:scan1:page4",
+    "scanBoundaryId": "44444444444444444444444444440001",
+    "grantRevision": 4,
+    "pageSeq": 4,
+    "complete": true,
+    "consistencyMode": "consistent-snapshot",
+    "presentIds": [],
+    "snapshotToken": "snap-tok-01"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "kind": "join.start",
+  "v": 1,
+  "id": "join-start-01",
+  "payload": {
+    "publicKey": "aG9zdF9lZDI1NTE5X3B1YmxpY19rZXlfMDE",
+    "keyFingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "encryptionPublicKey": "aG9zdF94MjU1MTlfZXBoZW1lcmFsX2tleV8wMQ",
+    "encryptionKeyFingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "role": "dispatcher",
+    "hostMode": "dispatcher",
+    "hostKind": "shared",
+    "totalSlots": 8,
+    "label": "shared-runner-eu1",
+    "requestedScope": {
+      "repositories": ["acme/app"],
+      "queues": ["engineering"],
+      "integrationNamespaces": []
+    },
+    "challenge": "Y2hhbGxlbmdlX2pvaW5fc3RhcnRfMDE"
+  }
+}

@@ -1,0 +1,1958 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/design/hub-protocol/schemas/effects.schema.json",
+  "title": "Hosted Hub Protocol Boundary 6: Unified Effect Admission, Settlement, Escalation and Admin Resolution",
+  "$defs": {
+    "effectKind": {
+      "type": "string",
+      "enum": ["launch", "git.push", "forge.write", "tracker.write", "pr.merge"]
+    },
+    "launchTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflow",
+        "model",
+        "workspaceDigest",
+        "bindingAuthorityGeneration"
+      ],
+      "properties": {
+        "workflow": {
+          "type": "string",
+          "enum": [
+            "pickup",
+            "conflict.resolve",
+            "review.respond",
+            "ci.repair",
+            "followup.execute",
+            "owner.duty"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "workspaceDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "bindingAuthorityGeneration": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        }
+      }
+    },
+    "gitPushTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "branch",
+        "expectedHeadSha",
+        "expectedNewHeadSha",
+        "patchDigest",
+        "bindingAuthorityGeneration"
+      ],
+      "properties": {
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "branch": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "expectedHeadSha": {
+          "$ref": "common.schema.json#/$defs/nullableGitSha40"
+        },
+        "expectedNewHeadSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "patchDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "bindingAuthorityGeneration": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        }
+      }
+    },
+    "forgePrOpenTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "repo",
+        "baseBranch",
+        "headBranch",
+        "titleDigest",
+        "bodyDigest",
+        "bindingAuthorityGeneration"
+      ],
+      "properties": {
+        "action": {
+          "const": "pr-open"
+        },
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "baseBranch": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "headBranch": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "titleDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "bodyDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "bindingAuthorityGeneration": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        }
+      }
+    },
+    "forgePrWriteTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "repo",
+        "prNumber",
+        "bodyDigest",
+        "bindingAuthorityGeneration"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "pr-ready",
+            "comment",
+            "reply-thread",
+            "resolve-thread",
+            "label-set",
+            "release-tag",
+            "rerun-checks"
+          ]
+        },
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "prNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999999
+        },
+        "bodyDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "bindingAuthorityGeneration": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "threadId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "threadRevision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        }
+      }
+    },
+    "forgeWriteTarget": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/forgePrOpenTarget"
+        },
+        {
+          "$ref": "#/$defs/forgePrWriteTarget"
+        }
+      ]
+    },
+    "trackerWriteTarget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "assignee",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "assign"
+            },
+            "assignee": {
+              "$ref": "common.schema.json#/$defs/nullableString"
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "targetState",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "state-transition"
+            },
+            "targetState": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "labels",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "label-set"
+            },
+            "labels": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "comment"
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "titleDigest",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "create-followup"
+            },
+            "titleDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "assignee": {
+              "$ref": "common.schema.json#/$defs/nullableString"
+            },
+            "labels": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
+        }
+      ]
+    },
+    "prMergeTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "prNumber",
+        "expectedHeadSha",
+        "baseSha",
+        "mergeMethod",
+        "bindingAuthorityGeneration"
+      ],
+      "properties": {
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "prNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999999
+        },
+        "expectedHeadSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "mergeMethod": {
+          "type": "string",
+          "enum": ["squash", "merge", "rebase"]
+        },
+        "bindingAuthorityGeneration": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        }
+      }
+    },
+    "effectTarget": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/launchTarget"
+        },
+        {
+          "$ref": "#/$defs/gitPushTarget"
+        },
+        {
+          "$ref": "#/$defs/forgePrOpenTarget"
+        },
+        {
+          "$ref": "#/$defs/forgePrWriteTarget"
+        },
+        {
+          "$ref": "#/$defs/trackerWriteTarget"
+        },
+        {
+          "$ref": "#/$defs/prMergeTarget"
+        }
+      ]
+    },
+    "effectReserveRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.reserve"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "workId",
+                "attempt",
+                "leaseId",
+                "grantRevision",
+                "expectedEvidenceRevision",
+                "effectKind",
+                "effectDigest",
+                "target"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "expectedEvidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "effectKind": {
+                  "const": "launch"
+                },
+                "effectDigest": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "target": {
+                  "$ref": "#/$defs/launchTarget"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "workId",
+                "attempt",
+                "leaseId",
+                "grantRevision",
+                "expectedEvidenceRevision",
+                "effectKind",
+                "effectDigest",
+                "target"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "expectedEvidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "effectKind": {
+                  "const": "git.push"
+                },
+                "effectDigest": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "target": {
+                  "$ref": "#/$defs/gitPushTarget"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "workId",
+                "attempt",
+                "leaseId",
+                "grantRevision",
+                "expectedEvidenceRevision",
+                "effectKind",
+                "effectDigest",
+                "target"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "expectedEvidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "effectKind": {
+                  "const": "forge.write"
+                },
+                "effectDigest": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "target": {
+                  "$ref": "#/$defs/forgeWriteTarget"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "workId",
+                "attempt",
+                "leaseId",
+                "grantRevision",
+                "expectedEvidenceRevision",
+                "effectKind",
+                "effectDigest",
+                "target"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "expectedEvidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "effectKind": {
+                  "const": "tracker.write"
+                },
+                "effectDigest": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "target": {
+                  "$ref": "#/$defs/trackerWriteTarget"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "workId",
+                "attempt",
+                "leaseId",
+                "grantRevision",
+                "expectedEvidenceRevision",
+                "effectKind",
+                "effectDigest",
+                "target"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "leaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "expectedEvidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "effectKind": {
+                  "const": "pr.merge"
+                },
+                "effectDigest": {
+                  "$ref": "common.schema.json#/$defs/sha256Digest"
+                },
+                "ownerLeaseId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "target": {
+                  "$ref": "#/$defs/prMergeTarget"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "effectReservedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.reserved"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reservationId",
+            "workId",
+            "attempt",
+            "effectKind",
+            "effectDigest",
+            "expiresAtMs",
+            "serverTimeMs"
+          ],
+          "properties": {
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "effectKind": {
+              "$ref": "#/$defs/effectKind"
+            },
+            "effectDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "expiresAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "serverTimeMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        }
+      }
+    },
+    "journalChainEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "prevDigest",
+        "entryKind",
+        "reservationId",
+        "invocationId",
+        "recordedAtMs",
+        "entryDigest"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "prevDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "entryKind": {
+          "type": "string",
+          "enum": ["consume-pending", "handoff-started", "burned-unused"]
+        },
+        "reservationId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "invocationId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "recordedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "entryDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        }
+      }
+    },
+    "effectConsumeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.consume"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workId",
+            "attempt",
+            "leaseId",
+            "grantRevision",
+            "expectedEvidenceRevision",
+            "reservationId",
+            "invocationId",
+            "journalTipSeq",
+            "journalTipDigest"
+          ],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "leaseId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "grantRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "expectedEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "journalTipSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "journalTipDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "anchorExtension": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/journalChainEntry"
+              }
+            },
+            "patchDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "ownerLeaseId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "ownerGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
+        }
+      }
+    },
+    "effectAdmittedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.admitted"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "instanceId",
+            "reservationId",
+            "invocationId",
+            "effectKind",
+            "effectDigest",
+            "hostId",
+            "incarnation",
+            "authorityGeneration",
+            "grantRevision",
+            "admittedAtMs",
+            "receiptExpiresAtMs",
+            "evidenceDeadlineAtMs"
+          ],
+          "properties": {
+            "instanceId": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "effectKind": {
+              "$ref": "#/$defs/effectKind"
+            },
+            "effectDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "hostId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "incarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "authorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "grantRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "admittedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "receiptExpiresAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "evidenceDeadlineAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        }
+      }
+    },
+    "effectRefusedReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.refused"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "workId",
+            "attempt",
+            "expectedEvidenceRevision",
+            "currentEvidenceRevision",
+            "code"
+          ],
+          "properties": {
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "expectedEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "currentEvidenceRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "code": {
+              "$ref": "common.schema.json#/$defs/errorCode"
+            },
+            "currentHeadSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            }
+          }
+        }
+      }
+    },
+    "effectAbandonRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.abandon"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "idempotencyKey",
+            "reservationId",
+            "workId",
+            "attempt",
+            "reason"
+          ],
+          "properties": {
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "superseded-before-consume",
+                "work-stopped",
+                "worker-failed",
+                "host-shutdown"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "effectAbandonReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.abandoned"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reservationId", "abandonedAtMs"],
+          "properties": {
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "abandonedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        }
+      }
+    },
+    "effectStatusRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.status"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reservationId"],
+              "properties": {
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["idempotencyKey"],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "effectStatusReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.status"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reservationId",
+            "workId",
+            "attempt",
+            "effectKind",
+            "state",
+            "exclusivityHeld",
+            "serverTimeMs"
+          ],
+          "properties": {
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "workId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "attempt": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "effectKind": {
+              "$ref": "#/$defs/effectKind"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "reserved",
+                "abandoned",
+                "possibly-started",
+                "running",
+                "settled",
+                "possibly-sent",
+                "confirmed-applied",
+                "definite-refusal",
+                "confirmed-absent",
+                "escalated",
+                "operator-resolved"
+              ]
+            },
+            "exclusivityHeld": {
+              "type": "boolean"
+            },
+            "admittedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "evidenceDeadlineAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "hubFenceDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "hubFenceVerifiedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "lastJournalCheckpointSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "lastAnchoredJournalSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "lastAnchoredTipDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "serverTimeMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        }
+      }
+    },
+    "appliedProof": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "observedCommitSha", "observedAtMs"],
+          "properties": {
+            "kind": {
+              "const": "git-push-applied"
+            },
+            "observedCommitSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "observedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "forgeRecordId", "observedAtMs"],
+          "properties": {
+            "kind": {
+              "const": "forge-write-applied"
+            },
+            "forgeRecordId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "observedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "trackerRevision", "observedAtMs"],
+          "properties": {
+            "kind": {
+              "const": "tracker-write-applied"
+            },
+            "trackerRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "observedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "mergeCommitSha",
+            "mergedHeadSha",
+            "observedAtMs"
+          ],
+          "properties": {
+            "kind": {
+              "const": "pr-merge-applied"
+            },
+            "mergeCommitSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "mergedHeadSha": {
+              "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "observedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "workerRunId", "startedAtMs"],
+          "properties": {
+            "kind": {
+              "const": "launch-started"
+            },
+            "workerRunId": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "startedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "workerRunId",
+            "exitCode",
+            "zeroLiveProcesses",
+            "exitedAtMs"
+          ],
+          "properties": {
+            "kind": {
+              "const": "launch-exited"
+            },
+            "workerRunId": {
+              "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "exitCode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "zeroLiveProcesses": {
+              "const": true
+            },
+            "exitedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        }
+      ]
+    },
+    "refusalProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "refusedAtMs", "reason"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "git-lease-rejected",
+            "forge-http-rejected",
+            "tracker-http-rejected",
+            "launch-spawn-failed"
+          ]
+        },
+        "httpStatus": {
+          "type": "integer",
+          "minimum": 400,
+          "maximum": 499
+        },
+        "observedHeadSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "refusedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "localBurnAttestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "instanceId",
+        "hostId",
+        "incarnation",
+        "reservationId",
+        "invocationId",
+        "baseAnchorSeq",
+        "baseAnchorDigest",
+        "anchoredTipSeq",
+        "anchoredTipDigest",
+        "journalSeq",
+        "journalPrevDigest",
+        "checkpointKind",
+        "checkpointSeq",
+        "checkpointTipDigest",
+        "chainProof",
+        "burnedAtMs",
+        "signature"
+      ],
+      "properties": {
+        "kind": {
+          "const": "local-burn-attestation"
+        },
+        "instanceId": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "hostId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "incarnation": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "reservationId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "invocationId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "baseAnchorSeq": {
+          "$ref": "common.schema.json#/$defs/nonNegSeq"
+        },
+        "baseAnchorDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "anchoredTipSeq": {
+          "$ref": "common.schema.json#/$defs/nonNegSeq"
+        },
+        "anchoredTipDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "journalSeq": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "journalPrevDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "checkpointKind": {
+          "type": "string",
+          "enum": ["hub-highwater", "os-monotonic-counter"]
+        },
+        "checkpointSeq": {
+          "$ref": "common.schema.json#/$defs/nonNegSeq"
+        },
+        "checkpointTipDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "chainProof": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/journalChainEntry"
+          }
+        },
+        "burnedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "signature": {
+          "$ref": "common.schema.json#/$defs/base64UrlToken"
+        }
+      }
+    },
+    "runtimeFenceProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "previousIncarnation",
+        "currentIncarnation",
+        "workerRunId",
+        "runtimeHandleId",
+        "fenceKind",
+        "observedProcesses",
+        "terminalExitObservedAtMs",
+        "checkedAtMs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "runtime-fence"
+        },
+        "previousIncarnation": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "currentIncarnation": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "workerRunId": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "runtimeHandleId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "fenceKind": {
+          "type": "string",
+          "enum": [
+            "cgroup-exited",
+            "job-object-closed",
+            "process-group-terminated"
+          ]
+        },
+        "observedProcesses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 0
+        },
+        "terminalExitObservedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "checkedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        }
+      }
+    },
+    "destinationFencedProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "fenceKind",
+        "hubVerifiedAtMs",
+        "hubVerificationDigest"
+      ],
+      "properties": {
+        "kind": {
+          "const": "destination-fenced-guarantee"
+        },
+        "fenceKind": {
+          "type": "string",
+          "enum": [
+            "destination-token-revoked",
+            "pr-closed-before-push",
+            "branch-deleted-and-protected"
+          ]
+        },
+        "hubVerifiedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "hubVerificationDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        }
+      }
+    },
+    "effectReconcileRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.reconcile"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "reservationId",
+                "invocationId",
+                "resolution",
+                "appliedProof"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "confirmed-applied"
+                },
+                "appliedProof": {
+                  "$ref": "#/$defs/appliedProof"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "reservationId",
+                "invocationId",
+                "resolution",
+                "refusalProof"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "definite-refusal"
+                },
+                "refusalProof": {
+                  "$ref": "#/$defs/refusalProof"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "reservationId",
+                "invocationId",
+                "resolution",
+                "absenceEvidence"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "confirmed-absent"
+                },
+                "absenceEvidence": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/localBurnAttestation"
+                    },
+                    {
+                      "$ref": "#/$defs/runtimeFenceProof"
+                    },
+                    {
+                      "$ref": "#/$defs/destinationFencedProof"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "effectReconciledReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.reconciled"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reservationId",
+            "invocationId",
+            "state",
+            "exclusivityReleased",
+            "recordedAtMs"
+          ],
+          "properties": {
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "running",
+                "settled",
+                "confirmed-applied",
+                "definite-refusal",
+                "confirmed-absent"
+              ]
+            },
+            "exclusivityReleased": {
+              "type": "boolean"
+            },
+            "lastAnchoredJournalSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "lastAnchoredTipDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "recordedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        }
+      }
+    },
+    "effectEscalateRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.escalate"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "idempotencyKey",
+            "reservationId",
+            "invocationId",
+            "reason",
+            "observedStateSummary",
+            "escalatedAtMs"
+          ],
+          "properties": {
+            "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "crash-after-handoff",
+                "ambiguous-network-timeout",
+                "post-merge-mismatch",
+                "local-journal-corrupt"
+              ]
+            },
+            "observedStateSummary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "escalatedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        }
+      }
+    },
+    "effectEscalateReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "const": "effect.escalated"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reservationId",
+            "invocationId",
+            "inboxItemId",
+            "exclusivityHeld",
+            "recordedAtMs"
+          ],
+          "properties": {
+            "reservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "invocationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "inboxItemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "exclusivityHeld": {
+              "const": true
+            },
+            "recordedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            }
+          }
+        }
+      }
+    },
+    "adminEffectResolveCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "const": "admin.effect.resolve"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "reservationId",
+                "invocationId",
+                "resolution",
+                "operatorId",
+                "decision",
+                "appliedEvidence",
+                "externalCheckSummary",
+                "reason",
+                "resolvedAtMs"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "operator-resolved"
+                },
+                "operatorId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "decision": {
+                  "const": "applied"
+                },
+                "appliedEvidence": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["proofKind", "targetRef", "observedAtMs"],
+                  "properties": {
+                    "proofKind": {
+                      "type": "string",
+                      "enum": [
+                        "commit-sha",
+                        "forge-record-id",
+                        "tracker-revision",
+                        "merge-sha",
+                        "runtime-exit"
+                      ]
+                    },
+                    "targetRef": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "observedAtMs": {
+                      "$ref": "common.schema.json#/$defs/epochMs"
+                    }
+                  }
+                },
+                "externalCheckSummary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "resolvedAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "reservationId",
+                "invocationId",
+                "resolution",
+                "operatorId",
+                "decision",
+                "senderExclusionProof",
+                "destinationExclusionProof",
+                "externalCheckSummary",
+                "reason",
+                "resolvedAtMs"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "operator-resolved"
+                },
+                "operatorId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "decision": {
+                  "const": "absent"
+                },
+                "senderExclusionProof": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "destinationExclusionProof": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "externalCheckSummary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "resolvedAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

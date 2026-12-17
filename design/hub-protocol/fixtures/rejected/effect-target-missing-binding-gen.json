@@ -1,0 +1,20 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "er-launch-no-gen",
+  "payload": {
+    "idempotencyKey": "reserve:w7:3:launch:bad",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
+    "effectKind": "launch",
+    "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "target": {
+      "workflow": "conflict.resolve",
+      "model": "claude-sonnet-4-6",
+      "workspaceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+}

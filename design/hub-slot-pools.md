@@ -6,22 +6,34 @@ has work. Saving two places for workers on each machine also withholds four
 from dispatch. An operator should be able to set the limit once, let either
 machine use spare capacity and see why a launch waits.
 
-This is a proposal extending [plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+This is a post-cutover extension proposal extending
+[plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
 after [the hub's second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice).
 It needs the [draft amendment below](#draft-amendment-to-adr-0016).
 No setting here is enabled today.
 
-**Recommended first release.** Lease spare places online and protect
-smaller limits offline. With a ceiling of 14 and host limits of 10 and 8,
-the busy host can use ten places while its peer keeps four. If contact
-fails, neither host has to stop a session. The price is that six and four
-are the most they can safely refill to on their own.
+> **Alignment with [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md) v1.11 and Stage 2 protocol ([hub-protocol/](hub-protocol/README.md)).**
+> Under managed mode after the hosted-hub cutover, `ADR-0016` v1.11 supersedes
+> offline starts (`F[h]`/`G[h]`) for managed work—including workers—so loss of
+> hub contact pauses new managed admissions regardless of pool policy. All new
+> `slot-pools-v1` wire fields use [lower camel case](../GLOSSARY.md#lower-camel-case)
+> and integer epoch milliseconds (`*AtMs`), authenticate over `RFC 9421` +
+> [recovery epoch](../GLOSSARY.md#recovery-epoch), and remain a post-cutover
+> extension (`OP-EXT-05`–`OP-EXT-07`).
+
+**Recommended first release.** Lease spare places online across participating
+hosts while protecting hard pool ceilings. With a ceiling of 14 and host limits
+of 10 and 8, the busy host can use ten places while its peer keeps four. Under
+`ADR-0016` v1.11 managed-mode rules, loss of hub contact pauses new managed
+admissions (zero offline managed starts or refills) while keeping already
+started sessions and pre-existing uncertain occupancy accounted for until their
+end is established.
 
 ## Decisions before implementation
 
 | Choice | Recommendation | Alternative and cost |
 | --- | --- | --- |
-| What can start while cut off? | Protect the ceiling. Allow a smaller, pre-agreed local limit even in a one-sided outage. | Keep 8/6 offline with 10/8 online and accept up to 18/14 across repeated partitions. Use the existing static split if full offline capacity and a hard limit both matter. |
+| What can start while cut off? | Zero offline managed starts or refills (`ADR-0016` v1.11). Keep counting already started sessions and pre-existing uncertain occupancy until settled. | Pre-v1.11 local offline headroom (`F[h]`/`G[h]`) is retired for managed work; use static local splits only on unmanaged repositories. |
 | When can a silent host's place be reused? | Expire the permission automatically. Keep counting any session that could still run until its end is established. | Free every place after six minutes only with an independent, enforceable bound on session lifetime or a provider that fences further use. Otherwise a lost host can cause overbooking. |
 | Who can start pooled workers? | Only a trusted host launcher that can isolate its state from agents. Keep ordinary accounts available elsewhere. | Giving sessions a worker-only credential would let them hold places or claim exits outside local admission. Waiting for the next host tick adds up to a tick of startup delay. |
 
@@ -145,69 +157,54 @@ both account key lists. No repository may supply these fields.
 
 ### Limits and the outage proof
 
-Write `C` for capacity, `R` for the worker reservation, `S[h]` for a host's
-share and `P[h]` for the sum of **all other** hosts' shares. Check the
-following independently. Workers may fill any free place. Dispatch cannot
-use more than `C - R` even if workers are idle.
+Write `C` for capacity, `R` for the worker reservation, and `S[h]` for a host's
+online share. Check the following independently. Workers may fill any free
+place. Dispatch cannot use more than `C - R` even if workers are idle.
 
 | Limit | A | B | Rule |
 | --- | ---: | ---: | --- |
 | Online total on host | 10 | 8 | `S[h]`, subject to pool and local checks |
-| Safe offline total | 6 | 4 | `F[h] = min(base, S[h], max(0, C - P[h]))` |
-| Safe offline dispatch | 4 | 2 | `G[h] = min(F[h], max(0, C - R - P[h]))` |
+| Managed offline starts | 0 | 0 | Zero new managed admissions during hub outage or quarantine |
 
-The hub computes the upper bounds without `base` and signs them for the
-host. The host applies its base and local limits. Show clipping explicitly,
-including 8/6 reduced to 6/4 if an operator keeps the old settings. Check
-the sum of base maxima at activation against capacity. No first-use
-fallback without a verified binding. A member can have zero offline
-capacity. A zero derived dispatch bound still permits eligible workers.
-
-**Why this holds.** At the instant of an offline start, every peer can
-already be at its maximum. The resulting total is at most `F[h] + P[h]`
-and dispatch at most `G[h] + P[h]` for a dispatch start. When the difference
-is negative, that kind cannot start. A host above a bound drains naturally.
-Check both counts under the same local lock, including outstanding starts.
-No clock or failure detector establishes free capacity.
+During a hub outage or restore quarantine, managed hosts start **zero** new
+pooled dispatches or workers. Existing in-flight work finishes or cancels at
+its lease deadline while previously admitted and uncertain occupancy remains
+charged until settled. No offline start rights are signed or delegated in
+managed mode; local unmanaged work continues only outside managed scope after
+passing `OP-ID-11` (`mode.verify`).
 
 For online grants, let `T[h]` and `D[h]` count the host's distinct charged
-slots and its dispatch subset, including uncertain occupancy. Use the hub's
-upper bounds for F and G. Grant only if the **post-grant** counts pass
+slots and its dispatch subset, **including all previously admitted and
+uncertain occupancy** until explicitly settled via `slot-end` / `slot-sync`.
+Grant only if the **post-grant** counts pass
 
 ```text
 T[h] <= S[h]
-sum over h of max(T[h], F[h]) <= C
-sum over h of max(D[h], G[h]) <= C - R
+sum over h of T[h] <= C
+sum over h of D[h] <= C - R
 ```
 
-Each maximum covers work the hub knows about or the most that host can
-reach on its own. A host can grow beyond those offline limits only after
-reporting its full inventory again. A new offline start dirties the
-inventory before spawn and invalidates outstanding online start decisions.
-Thus a reconnecting host cannot stack a fresh grant on invisible work.
-For 10/8 the protected places are exactly those peers cannot consume
-anyway. Check both sums on policy creation. Reject an impossible policy.
+Because managed hosts cannot start new pooled work offline, every active or
+uncertain slot is already accounted for in `T[h]` and `D[h]` before the hub
+admits another slot. When a host reconnects after an outage or restart, it
+reconciles its full inventory (`slot-sync`) before requesting new online grants
+so uncertain occupancy stays charged until verified exited or settled.
 
-**Fairness.** Serve eligible requests in transaction order. The share
-ceilings leave A six total places and B four even under sustained peer
-load. For dispatch alone those bounds shrink to four and two, and workers
-on the same host may fill its share. No guarantee of service order or
-worker placement. With more hosts, peer sums may leave no protected
-capacity. Show each bound, warn on zero and on shares summing below C.
-Require positive bounds for hosts that must make independent progress.
-Defer minimum shares, queues, priority and aging until measured waits
-justify sacrificing burst capacity.
+**Fairness.** Serve eligible requests in transaction order. Shares `S[h]` cap
+how much of `C` any single host can consume under sustained peer load while
+letting online hosts burst cleanly up to their share without stranding capacity
+in unused offline reservations. Warn when shares sum below `C`. Defer minimum
+shares, queues, priority and aging until measured waits justify sacrificing
+burst capacity.
 
-**Failure example.** A holds eight dispatches and two workers, B holds
-four dispatches. A three-minute outage leaves A at ten if nothing exits.
-Allowing B to reach six by starting two workers gives 16/14, two over
-(14.3%). Even a healthy B cannot tell whether A stopped. After expiry
-a naive hub could let B reach eight, giving 18/14 (28.6% over). Neither
-interval is bounded by the outage or the lease. With the limits above B
-stays at four and A starts nothing. If A falls to eight and reports it,
-B can reach six online. Static 8/6 offline with strict safety would
-require A never to exceed eight and B never to exceed six unless hosts
-first give up offline rights durably.
+**Outage safety example.** A holds eight dispatches and two workers (`T[A] =
+10`), B holds four dispatches (`T[B] = 4`, total `14/14`). During a
+three-minute hub outage, neither A nor B starts any new managed slot, so total
+occupancy never exceeds `14/14`. Even if a host restarts during the outage,
+`T[A]` and `D[A]` keep A's previously admitted and uncertain occupancy charged
+until A reconnects and settles or releases them; once A reports two completions
+(`T[A] = 8`), B can acquire two online slots up to `T[B] = 6` without ever
+exceeding `C` or `C - R`.
 
 ### One transaction per pool
 
@@ -226,7 +223,7 @@ each table in [the records registry](../plugin/shared/records/registry-hub.ts).
 | Table | Primary key after partition | Fields and constraints |
 | --- | --- | --- |
 | `slot_pools` | none | Unique random generation, policy digest, capacity, worker reserve, state (`recovering`, `open`, `draining`) |
-| `slot_members` | host | Enrollment revision, incarnation, share, approved base, offline bounds, enabled flag, inventory confirmed flag, last command number, request digest and last result |
+| `slot_members` | host | Enrollment revision, incarnation, share, approved base, enabled flag, inventory confirmed flag, last command number, request digest and last result |
 | `slot_leases` | host, incarnation, lease ID | Generation, repository, scope revision, kind, canonical stage or null, grant time, lease expiry, start authorized flag, end time or null, expiry observed time or null |
 
 Index unended rows by host and kind and by expiry within the pool.
@@ -247,7 +244,8 @@ revision, incarnation and command number in the guard. Update the command
 result atomically. Read denials from that transaction. Close membership
 in the pool before completing revocation in the directory. Enabling does
 the reverse. Partial changes withhold permission. Credential revocation
-immediately blocks authenticated calls and cannot recall offline rights.
+immediately blocks authenticated calls and prevents all new managed starts
+while keeping previously admitted uncertain occupancy charged until settled.
 
 ### Host protocol
 
@@ -260,7 +258,7 @@ All routes below are HTTPS `POST /v1/` calls with JSON bodies.
 
 | Call | Added request and reply |
 | --- | --- |
-| `hello` | `slotPools: [{pool, base}]` alongside incarnation. Return approved entries with generation, member revision, own share, offline limits, state and quarantine end. No peer identities. Existing `slots` remains the host's free **target claims** declaration. |
+| `hello` | `slotPools: [{pool, base}]` alongside incarnation. Return approved entries with generation, member revision, own share, state and quarantine end (zero offline start rights). No peer identities. Existing `slots` remains the host's free **target claims** declaration. |
 | `slot-acquire` | One `{leaseId, repository, kind, stage}` with the command fields below. Validate repository scope, `kind: dispatch` and canonical stage or `kind: worker` and null stage. Return `{leaseId, leaseUntil, serverAt}` after reserving one place. |
 | `slot-start` | One lease ID. While live, switch the reservation to a possible start before authorizing spawn. Return the ID, expiry and server time. Reject under quarantine or a closed policy. |
 | `renew` | Add optional `slotLeases` grouped by pool, each group with command fields and up to 500 IDs in total across groups, alongside existing claim and owner fields. Return ordered per-ID outcomes `renewed` with expiry, `lost`, `outside-scope`, `busy` or `unavailable`. One batch per partition. A partial failure changes no other result. |
@@ -457,39 +455,32 @@ supported host platform before enabling it.
   journal revision and approved generation. Update it on each journal
   commit and invalidate it before acknowledging a drain. A crash
   between writes, rollback, cold boot, restored image or missing record
-  requires online inventory agreement before starting again. Exclude
-  systems where a snapshot can clone or roll back both records together.
-  A restored copy of a pre-drain image must fail the offline start test.
-- **Offline starts.** Persist the verified policy with the hub pin,
-  incarnation, approved repositories, enrollment and credential expiry.
-  Check scope and expiry locally and require reliable elapsed time.
-  Only loss of reachability or a signed quarantine permits the local path
-  on a previously activated binding. Count every existing holding. Check
-  F and G, record a fresh local ID and dirty inventory atomically, then
-  follow all local and direct claim checks. No new grant is implied.
-  Never convert an uncertain
-  online command into an offline spawn. Keep that intent counted and
-  bar its start until settled. A lost renewal reply leaves unrelated
-  offline admissions available within both bounds. Mark any pending
-  reply from before the mode change ineligible to authorize a start.
-  Expired credentials, invalid signatures, scope errors, missing
-  capability, policy mismatch and explicit denials close the affected
-  path. Preserve signature failure as a typed detail even where the
-  client currently classifies it as `unreachable`.
-- **Reconnect.** Before bursting, freeze new local admissions, read back
-  pending operations and submit the full inventory under a stable journal
-  revision. Include offline, pending, uncertain and live IDs. Prove an
-  omitted possible start ended before removing it. Never interpret a
-  partial list, read failure or fresh empty state directory as zero.
-  Replace that member's charges atomically, matching IDs once, preserving
-  possible starts and recording offline runs even at capacity. Do not
-  promote an unconfirmed reservation by sync. End unused reservations
-  missing on the hub and require fresh admission. A reconciled possible
-  start retains its ID for accounting and renewal only. Refresh
-  live permissions only outside quarantine. Clear dirty state only on
-  matching acknowledgement. If facts exceed a bound, retain them, block
-  growth and raise a need until reconciled. Renewal alone cannot clear
-  dirty state.
+  requires online inventory agreement before requesting new online grants.
+  Exclude systems where a snapshot can clone or roll back both records
+  together.
+- **Outage and quarantine starts prohibited for managed work.** Under
+  [ADR-0016 v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)
+  and the Stage 2 protocol ([hub-protocol/README.md](hub-protocol/README.md)),
+  loss of contact or hub restore quarantine permits **zero** new managed
+  starts or refills—even when a pool has previously been activated. Keep every
+  pre-existing admitted and uncertain slot counted and bar any new managed start
+  until contact resumes, quarantine closes and uncertain effects reconcile.
+  Expired credentials, invalid signatures, scope errors, missing capability,
+  policy mismatch and explicit denials close the affected path. Preserve
+  signature failure as a typed detail even where the client classifies the hub
+  as unreachable.
+- **Reconnect.** Before requesting new online grants, read back pending
+  operations and submit the full inventory (`slot-sync`) under a stable journal
+  revision. Include pending, uncertain and live IDs. Prove an omitted possible
+  start ended before removing it. Never interpret a partial list, read failure
+  or fresh empty state directory as zero. Replace that member's charges
+  atomically, matching IDs once and preserving possible starts until settled.
+  Do not promote an unconfirmed reservation by sync. End unused reservations
+  missing on the hub and require fresh admission. A reconciled possible start
+  retains its ID for accounting and renewal only. Refresh live permissions only
+  outside quarantine. Clear dirty state only on matching acknowledgement. If
+  facts exceed a bound, retain them, block growth and raise a need until
+  reconciled. Renewal alone cannot clear dirty state.
 - **Restart and restore.** Reuse [startup quarantine](../plugin/hub/README.md#claims-and-leases)
   exactly. An intact database keeps its recorded window. A fresh or
   restored database waits six minutes. Accept inventory and ends during
@@ -502,7 +493,7 @@ supported host platform before enabling it.
   closes the pool until every prior participant is accounted for.
 - **Change or leave.** Drain before changing policy, rebinding, switching
   hubs or returning to ordinary static use. Block online grants, have
-  each member durably disable fallback and new starts, finish pending
+  each member durably disable new starts, finish pending
   calls, drain sessions and acknowledge zero. Only then install the new
   generation and reactivate. The trusted launcher owns the binding
   independently of the editable account file. Do not let a removed
@@ -541,23 +532,23 @@ No gateway dependency or hub access to prompts in this proposal.
 ### What operators see
 
 - `jig dispatch line` extends [the worker counts](../plugin/dispatch/lib/line-worker-slots.ts).
-  Show mode, effective limits and their sources, held by kind and stage,
-  uncertain count, last sync age, fallback since and exact wait code.
-  For example, `blue  leased  8 dispatch + 2 worker / 10  offline 6
-  (dispatch 4)` becomes `fallback  10 held / 6  draining  hub unreachable`.
+  Show mode, effective online share and its source, held by kind and stage,
+  uncertain count, last sync age, paused-since timestamp and exact wait code.
+  For example, `blue  leased  8 dispatch + 2 worker / 10` becomes
+  `paused  10 held / 0 new  draining  hub unreachable` during an outage.
 - `jig worker check --role review --json` stays read-only. Report
-  `mode`, `share`, `fallback_total`, `fallback_dispatch`, `held`,
-  `as_of` and `reason_code` beside existing candidate fields.
+  `mode`, `share`, `held`, `uncertain`, `as_of` and `reason_code` beside
+  existing candidate fields.
   Label availability an estimate based on a sanitized local snapshot.
   Keep the existing `capacity-exhausted` refusal and add `pool_code`
   for its specific cause. A stale snapshot cannot promise a grant.
   The launcher checks again for each brief and records mode,
   outcome and local correlation ID in its manifest.
-- Tick receipts and dashboard Health show leased, fallback, reconciling
+- Tick receipts and dashboard Health show leased, paused, reconciling
   or closed, last successful renewal, oldest uncertainty and the action
   needed. Fleet-authorized viewers see total charged versus capacity,
-  dispatch versus `C - R`, workers, protected offline headroom and
-  reporting coverage separately. Label stale counts with age. Owned-host
+  dispatch versus `C - R`, workers, uncertain occupancy and reporting
+  coverage separately. Label stale counts with age. Owned-host
   views get only their own limits and outcomes. Scrub peers and fleet
   counts from all [feed paths](hub-enterprise-auth.md), logs and receipts
   served to narrower viewers. Public repository views get no pool data.
@@ -573,7 +564,7 @@ and signed protocol code for failed calls.
 | Code | Response |
 | --- | --- |
 | `pool-capacity`, `pool-share`, `worker-reserve` | Check share, total, then dispatch. Wait or consider another eligible account. No fallback on denial. |
-| `quarantine`, verified transport `unreachable` without an answer | Apply offline rules. Honor the existing signed 503 quarantine window. |
+| `quarantine-active`, verified transport `unreachable` without an answer | Pause all new managed starts and refills (`ADR-0016` v1.11); honor the signed quarantine window and keep accounting for already started or uncertain occupancy until reconciled. |
 | `slot-lost`, `slot-conflict`, `inventory-required` | Hold starts and reconcile. Never drop uncertain occupancy. |
 | `outside-scope`, `unauthorized`, `pool-policy`, `isolation-required`, `slot-state-unreadable`, `signature-invalid` | Close admission and identify the repair to the operator. |
 | `local-contention`, `busy`, `unavailable`, remaining [transport classes](outbound-calls.md#failure-classes-and-their-policies) | Defer according to the shared policy. No new offline authority. |
@@ -581,12 +572,12 @@ and signed protocol code for failed calls.
 Wire [M11](../modules/M11-process-observability/README.md) through the
 observability port. Register typed events `slot.granted`, `slot.denied`,
 `slot.started`, `slot.renewed`, `slot.expired`, `slot.ended`,
-`slot.reconciled` and host-side `slot.fallback-admitted`. Record expiry
+`slot.reconciled` and `slot.outage-paused`. Record expiry
 once per lease lifetime on first observation using a conditional marker,
 including on trim. Count transitions separately from requests and retries.
 Derive `slot_decisions_total` by kind, mode and closed outcome,
 `slot_expiries_total` by possible start, `slot_renewals_total` by result
-and `slot_fallback_admissions_total` from host starts. Sample charged,
+and `slot_outage_pauses_total` when contact loss pauses new managed starts. Sample charged,
 uncertain and oldest uncertainty age from storage on health reads.
 Summarize successful renewals once per batch with exact counts and
 record failures individually. Use host-protocol latency by operation
@@ -621,7 +612,7 @@ isolation mechanism and the process adapter only.
    policy, storage operations, wire contract and observability with a
    simulated host. Include restore and generation handling.
 3. Add the trusted launcher and host client, dispatch and worker binding,
-   fallback and reconciliation together. Require isolation and full
+   outage-pause fail-closed handling and reconciliation together. Require isolation and full
    inventory on every participating host. Exercise activation in tests.
 4. Ship operator setup checks, receipts, fleet views and the acceptance
    exercise. Upgrade hub first, then all callers. Drain existing static
@@ -636,9 +627,9 @@ isolation mechanism and the process adapter only.
   five and six minutes. Prove no double grants and no late resurrection.
 - Model arbitrary interleavings against an independent count of actual
   sessions. Check total, dispatch and host limits after **each** start.
-  Include asymmetric partitions, 10/4, 8/6, zero offline allowance,
-  partial renewals, restart, old backup, revoked host, changed policy,
-  delayed replies and a child surviving its parent. Demonstrate that
+  Include asymmetric partitions, 10/4, 8/6, managed outage pause (zero offline
+  managed starts or refills), partial renewals, restart, old backup, revoked
+  host, changed policy, delayed replies and a child surviving its parent. Demonstrate that
   dropping uncertain charges or skipping reconciliation breaks the test.
 - Inject failure before and after each durable transition, workspace
   open, claim, spawn and settlement. Race a worker brief and a takeover
@@ -700,15 +691,16 @@ date then.
 > credential and consumes start permissions. Watch credentials remain
 > read-only. The hub gains no authority over a running session.
 >
-> Pooled starts are an additional exception to independent dispatch.
-> During loss of contact or claim quarantine, a previously activated host
-> may start only within its protected offline limits, which may be zero.
-> Slot leases use the claim lifetime, renewal cadence, drain margin and
-> startup quarantine. Expiry ends permission. A possible live execution
-> continues to consume capacity until the host establishes its end or an
-> administrator verifies retirement. Restore and membership changes
-> preserve outstanding obligations. Unbound accounts, repository fences
-> and owner duties keep their existing rules.
+> Pooled starts for managed work require online hub admission under
+> [ADR-0016 v1.11](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md).
+> During loss of contact or restore quarantine, a host admits zero new managed
+> pooled starts while preserving accounting for any pre-existing live or
+> uncertain execution. Slot leases use the claim lifetime, renewal cadence,
+> drain margin and startup quarantine. Expiry ends permission. A possible live
+> execution continues to consume capacity until the host establishes its end or
+> an administrator verifies retirement. Restore and membership changes
+> preserve outstanding obligations. Unbound local accounts outside managed
+> authority keep their existing rules.
 >
 > Extend the partition, portability, host authentication, records and
 > telemetry checks. Hold the capacity invariant through concurrent starts,

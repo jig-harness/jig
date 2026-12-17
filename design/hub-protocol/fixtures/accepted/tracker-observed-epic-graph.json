@@ -1,0 +1,40 @@
+{
+  "kind": "tracker.observed",
+  "v": 1,
+  "id": "to-epic-1",
+  "payload": {
+    "idempotencyKey": "trk:acme:epic:1",
+    "observations": [
+      {
+        "sourceInstanceId": "linear:acme",
+        "itemId": "lin-42",
+        "issueKey": "ENG-42",
+        "title": "Fix rebase race in dispatch queue",
+        "url": "https://linear.app/acme/issue/ENG-42",
+        "sourceRevision": 22,
+        "observedAtMs": 1765900100000,
+        "state": "In Progress",
+        "workflowState": "in-progress",
+        "epicId": "EPIC-12",
+        "parentIssueId": "EPIC-12",
+        "blockedBy": [
+          {
+            "trackerInstanceId": "linear:acme",
+            "namespace": "ENG",
+            "issueId": "lin-41",
+            "issueKey": "ENG-41"
+          }
+        ],
+        "closedAtMs": null,
+        "assignee": "alice",
+        "priority": 1,
+        "issueLabels": ["Backend", "Hub"],
+        "actorAttribution": {
+          "sourceSystem": "linear",
+          "externalActorId": "lin-u-1",
+          "principalId": "usr-alice"
+        }
+      }
+    ]
+  }
+}

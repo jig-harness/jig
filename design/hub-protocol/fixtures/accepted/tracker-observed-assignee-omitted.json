@@ -1,0 +1,26 @@
+{
+  "kind": "tracker.observed",
+  "v": 1,
+  "id": "to-1",
+  "payload": {
+    "idempotencyKey": "trk:acme:1",
+    "observations": [
+      {
+        "sourceInstanceId": "linear:acme",
+        "itemId": "ENG-42",
+        "sourceRevision": 15,
+        "observedAtMs": 1765900000000,
+        "state": "in-progress",
+        "workflowState": "in-progress",
+        "issueLabels": [
+          "ready"
+        ],
+        "actorAttribution": {
+          "sourceSystem": "linear",
+          "externalActorId": "lin-u-1",
+          "principalId": "usr-alice"
+        }
+      }
+    ]
+  }
+}

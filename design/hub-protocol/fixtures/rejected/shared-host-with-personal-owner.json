@@ -1,0 +1,40 @@
+{
+  "kind": "host.capacity",
+  "v": 1,
+  "id": "hcap-bad-shared-01",
+  "replyTo": "hcap-req-01",
+  "payload": {
+    "grantRevision": 5,
+    "grantExpiresAtMs": 1765990000000,
+    "scopeDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+    "serverTimeMs": 1765904000000,
+    "items": [
+      {
+        "hostId": "22222222222222222222222222222222",
+        "displayName": "shared-runner-eu1",
+        "hostKind": "shared",
+        "ownership": "fleet",
+        "ownerPrincipalId": "usr-alice",
+        "status": "online",
+        "lastSeenAtMs": 1765903995000,
+        "incarnation": "inc-20261216-01",
+        "packageSetStatus": "compatible",
+        "ownerLeaseRepos": ["acme/app"],
+        "totalSlots": 8,
+        "usedSlots": 2,
+        "availableSlots": 6,
+        "activeAttemptCount": 2,
+        "accountWalls": [],
+        "circuitBreakerStates": [],
+        "unresolvedEffectCount": 0
+      }
+    ],
+    "page": {
+      "limit": 50,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 50,
+      "totalEstimate": 1
+    }
+  }
+}

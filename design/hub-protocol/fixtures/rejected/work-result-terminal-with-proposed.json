@@ -1,0 +1,15 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "wres-bad-couple-01",
+  "payload": {
+    "idempotencyKey": "result:w7:3:bad-couple",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "terminal",
+    "outcome": "proposed",
+    "evidenceRevision": 81,
+    "completedAtMs": 1765900054000
+  }
+}

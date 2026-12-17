@@ -1,0 +1,18 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "bad-13",
+  "payload": {
+    "idempotencyKey": "res:bad:kind",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
+    "effectKind": "shell.exec",
+    "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "target": {
+      "repo": "acme/app"
+    }
+  }
+}

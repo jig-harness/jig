@@ -1,0 +1,11 @@
+{
+  "kind": "work.stop",
+  "v": 1,
+  "id": "ws-hub-bad",
+  "payload": {
+    "scope": "hub",
+    "workId": "w7",
+    "idempotencyKey": "stop:hub:bad",
+    "reason": "attempting hub-wide stop on viewer feed"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "kind": "join.status",
+  "v": 1,
+  "id": "join-status-bad-01",
+  "replyTo": "join-status-req-01",
+  "payload": {
+    "joinId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0002",
+    "status": "pending",
+    "challenge": "Y2hhbGxlbmdlX2pvaW5fc3RhdHVzXzAy",
+    "joinGrantToken": "signed-grant-v1_h2_9a9a0002_hub-ed25519-sig"
+  }
+}

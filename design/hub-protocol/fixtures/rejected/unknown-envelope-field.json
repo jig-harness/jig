@@ -1,0 +1,9 @@
+{
+  "kind": "epoch.fetch",
+  "v": 1,
+  "id": "bad-3",
+  "extraField": true,
+  "payload": {
+    "challenge": "Y2hhbGxlbmdlX2Vwb2NoXzAx"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "er-1",
+  "payload": {
+    "idempotencyKey": "reserve:w7:3:push",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
+    "effectKind": "git.push",
+    "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "ownerLeaseId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0001",
+    "ownerGeneration": 2,
+    "target": {
+      "repo": "acme/app",
+      "branch": "jig/feat-7",
+      "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedNewHeadSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "bindingAuthorityGeneration": 7
+    }
+  }
+}

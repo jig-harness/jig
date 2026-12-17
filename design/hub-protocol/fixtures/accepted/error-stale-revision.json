@@ -1,0 +1,16 @@
+{
+  "kind": "error",
+  "v": 1,
+  "id": "err-001",
+  "replyTo": "req-001",
+  "payload": {
+    "code": "stale-revision",
+    "reason": "work w7 advanced from 81 to 82",
+    "traceId": "tr-9f4c2a1b",
+    "details": {
+      "workId": "w7",
+      "expectedEvidenceRevision": 81,
+      "currentEvidenceRevision": 82
+    }
+  }
+}

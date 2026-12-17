@@ -1,0 +1,17 @@
+{
+  "kind": "effect.consume",
+  "v": 1,
+  "id": "bad-4",
+  "payload": {
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "journalTipSeq": 41,
+    "journalTipDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "recoveryEpoch": 3
+  }
+}

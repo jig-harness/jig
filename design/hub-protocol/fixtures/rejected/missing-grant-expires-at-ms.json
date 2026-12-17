@@ -1,0 +1,21 @@
+{
+  "kind": "host.hello",
+  "v": 1,
+  "id": "bad-19",
+  "replyTo": "hh-1",
+  "payload": {
+    "instanceId": "hub-1",
+    "hostId": "11111111111111111111111111111111",
+    "incarnation": "inc-1",
+    "grantRevision": 1,
+    "authorityGeneration": 1,
+    "recoveryEpoch": 1,
+    "quarantineActive": false,
+    "scope": {
+      "repositories": [],
+      "queues": []
+    },
+    "manifestDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "serverTimeMs": 1765900000000
+  }
+}

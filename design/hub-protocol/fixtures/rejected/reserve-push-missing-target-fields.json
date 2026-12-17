@@ -1,0 +1,20 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "bad-12",
+  "payload": {
+    "idempotencyKey": "res:bad:push",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
+    "effectKind": "git.push",
+    "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "target": {
+      "repo": "acme/app",
+      "branch": "jig/feat-7",
+      "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "bad-11",
+  "payload": {
+    "idempotencyKey": "rec:bad:proc",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-absent",
+    "absenceEvidence": {
+      "kind": "runtime-fence",
+      "previousIncarnation": "inc-1",
+      "currentIncarnation": "inc-2",
+      "observedProcesses": 1,
+      "checkedAtMs": 1765900000000
+    }
+  }
+}

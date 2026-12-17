@@ -1,0 +1,10 @@
+{
+  "kind": "work.list",
+  "v": 1,
+  "id": "wl-bad-title",
+  "payload": {
+    "filter": {
+      "titleContains": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

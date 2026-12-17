@@ -1,0 +1,12 @@
+{
+  "kind": "host.left",
+  "v": 1,
+  "id": "lv-1-rep",
+  "replyTo": "lv-1",
+  "payload": {
+    "hostId": "11111111111111111111111111111111",
+    "revokedAtMs": 1765902000000,
+    "alreadyRevoked": true,
+    "releasedLeaseCount": 0
+  }
+}

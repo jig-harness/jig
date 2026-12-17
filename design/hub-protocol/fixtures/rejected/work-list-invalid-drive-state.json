@@ -1,0 +1,10 @@
+{
+  "kind": "work.list",
+  "v": 1,
+  "id": "wl-bad-drive",
+  "payload": {
+    "filter": {
+      "driveStates": ["flying"]
+    }
+  }
+}
