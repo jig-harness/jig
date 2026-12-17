@@ -669,26 +669,30 @@ describe("Jira pagers", () => {
     expect(tail.map((v) => v.name)).toEqual(["a", "b"]);
   });
 
-  it("retries a page once when a deletion shifts a name onto the previous page", async () => {
-    let names = ["alpha", "beta", "gamma", "delta", "epsilon"];
+  const shiftedLabels = async (
+    names: string[],
+    deletions: Record<number, string[]>,
+  ) => {
+    let current = [...names];
     const requests: Array<{ startAt: number; maxResults: number }> = [];
-    const t: JiraTransport = async (req) => {
+    const transport: JiraTransport = async (req) => {
       const startAt = Number(req.query?.startAt ?? 0);
       const maxResults = Number(req.query?.maxResults ?? 1000);
       requests.push({ startAt, maxResults });
-      const values = names.slice(startAt, startAt + maxResults);
+      const values = current.slice(startAt, startAt + maxResults);
       const page = {
         values,
         startAt,
         maxResults,
-        isLast: startAt + maxResults >= names.length,
+        isLast: startAt + maxResults >= current.length,
       };
-      if (startAt === 0 && maxResults === 2)
-        names = names.filter((name) => name !== "alpha");
+      const removed = maxResults === 2 ? deletions[startAt] : undefined;
+      if (removed !== undefined)
+        current = current.filter((name) => !removed.includes(name));
       return page;
     };
     const read = await offsetPages(
-      t,
+      transport,
       { method: "GET", path: "label" },
       {
         items: "values",
@@ -698,6 +702,14 @@ describe("Jira pagers", () => {
         pageSize: 2,
         dropRepeats: true,
       },
+    );
+    return { read, requests };
+  };
+
+  it("retries a page once when a deletion shifts a name onto the previous page", async () => {
+    const { read, requests } = await shiftedLabels(
+      ["alpha", "beta", "gamma", "delta", "epsilon"],
+      { 0: ["alpha"] },
     );
     expect(read.map((v) => v.name)).toEqual([
       "alpha",
@@ -718,34 +730,9 @@ describe("Jira pagers", () => {
   });
 
   it("recovers a deletion on the last page too", async () => {
-    let names = ["alpha", "beta", "gamma", "delta"];
-    const requests: Array<{ startAt: number; maxResults: number }> = [];
-    const t: JiraTransport = async (req) => {
-      const startAt = Number(req.query?.startAt ?? 0);
-      const maxResults = Number(req.query?.maxResults ?? 1000);
-      requests.push({ startAt, maxResults });
-      const values = names.slice(startAt, startAt + maxResults);
-      const page = {
-        values,
-        startAt,
-        maxResults,
-        isLast: startAt + maxResults >= names.length,
-      };
-      if (startAt === 0 && maxResults === 2)
-        names = names.filter((name) => name !== "alpha");
-      return page;
-    };
-    const read = await offsetPages(
-      t,
-      { method: "GET", path: "label" },
-      {
-        items: "values",
-        idOf: () => undefined,
-        where: "labels",
-        strings: true,
-        pageSize: 2,
-        dropRepeats: true,
-      },
+    const { read, requests } = await shiftedLabels(
+      ["alpha", "beta", "gamma", "delta"],
+      { 0: ["alpha"] },
     );
     expect(read.map((v) => v.name)).toEqual([
       "alpha",
@@ -763,36 +750,9 @@ describe("Jira pagers", () => {
   });
 
   it("bounds a later movement to one retry per page", async () => {
-    let names = ["a", "b", "c", "d", "e", "f", "g"];
-    const requests: Array<{ startAt: number; maxResults: number }> = [];
-    const t: JiraTransport = async (req) => {
-      const startAt = Number(req.query?.startAt ?? 0);
-      const maxResults = Number(req.query?.maxResults ?? 1000);
-      requests.push({ startAt, maxResults });
-      const values = names.slice(startAt, startAt + maxResults);
-      const page = {
-        values,
-        startAt,
-        maxResults,
-        isLast: startAt + maxResults >= names.length,
-      };
-      if (startAt === 0 && maxResults === 2)
-        names = names.filter((name) => name !== "a");
-      if (startAt === 1 && maxResults === 2)
-        names = names.filter((name) => name !== "b");
-      return page;
-    };
-    const read = await offsetPages(
-      t,
-      { method: "GET", path: "label" },
-      {
-        items: "values",
-        idOf: () => undefined,
-        where: "labels",
-        strings: true,
-        pageSize: 2,
-        dropRepeats: true,
-      },
+    const { read, requests } = await shiftedLabels(
+      ["a", "b", "c", "d", "e", "f", "g"],
+      { 0: ["a"], 1: ["b"] },
     );
     expect(read.map((v) => v.name)).toEqual([
       "a",
@@ -819,34 +779,9 @@ describe("Jira pagers", () => {
   });
 
   it("recovers two deletions in one page interval", async () => {
-    let names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"];
-    const requests: Array<{ startAt: number; maxResults: number }> = [];
-    const t: JiraTransport = async (req) => {
-      const startAt = Number(req.query?.startAt ?? 0);
-      const maxResults = Number(req.query?.maxResults ?? 1000);
-      requests.push({ startAt, maxResults });
-      const values = names.slice(startAt, startAt + maxResults);
-      const page = {
-        values,
-        startAt,
-        maxResults,
-        isLast: startAt + maxResults >= names.length,
-      };
-      if (startAt === 0 && maxResults === 2)
-        names = names.filter((name) => name !== "alpha" && name !== "beta");
-      return page;
-    };
-    const read = await offsetPages(
-      t,
-      { method: "GET", path: "label" },
-      {
-        items: "values",
-        idOf: () => undefined,
-        where: "labels",
-        strings: true,
-        pageSize: 2,
-        dropRepeats: true,
-      },
+    const { read, requests } = await shiftedLabels(
+      ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"],
+      { 0: ["alpha", "beta"] },
     );
     expect(read.map((v) => v.name)).toEqual([
       "alpha",
