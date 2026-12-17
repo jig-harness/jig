@@ -22,6 +22,7 @@ import type {
   ReviewCase,
   Run,
   Step,
+  Write,
 } from "./review-types.ts";
 
 /** Why the dispatcher itself refuses to advance; every other code is the protocol's. */
@@ -30,10 +31,11 @@ export const LOCAL_REASONS = [
   "conflicting-retry",
   "inventory-over-limit",
   "launch-unsettled",
+  "binding-mismatch",
+  "page-mismatch",
   "page-missing",
   "page-out-of-order",
   "page-unverified",
-  "partial-page",
   "previous-page-open",
   "reply-unverified",
   "review-incomplete",
@@ -74,11 +76,14 @@ const EXPECT_KEYS = [
 const ASSIGNMENT_KEYS = ["order", "attempt", "offset", "count"];
 /** The fields each step needs, then those it may carry; anything else is refused. */
 const STEP_KEYS: Record<string, [string[], string[]]> = {
-  read: [[], ["offset", "digest", "grantRevision", "projection", "reply"]],
+  read: [
+    [],
+    ["offset", "digest", "total", "grantRevision", "projection", "reply"],
+  ],
   handoff: [["order", "offset"], []],
   propose: [
     ["order"],
-    ["findings", "evidenceRevision", "disposition", "replies", "reply"],
+    ["findings", "evidenceRevision", "disposition", "replies", "echo", "reply"],
   ],
   settle: [["order"], []],
   refuse: [["order", "code"], []],
@@ -99,9 +104,31 @@ const STEP_KEYS: Record<string, [string[], string[]]> = {
   restart: [["attempt"], []],
   result: [
     ["coverage"],
-    ["headSha", "baseSha", "policyRevision", "reviewerProfileRevision"],
+    [
+      "purpose",
+      "headSha",
+      "baseSha",
+      "policyRevision",
+      "reviewerProfileRevision",
+    ],
   ],
   write: [["kind"], ["target"]],
+};
+const ECHO_KEYS = [
+  "order",
+  "workId",
+  "attempt",
+  "offset",
+  "total",
+  "inventoryDigest",
+];
+/** The values a field may hold, where it may not hold just any. */
+const CHOICES: Record<string, string[]> = {
+  reply: ["lost", "truncated"],
+  projection: ["threads"],
+  disposition: ["fixed", "deferred", "needs-human"],
+  coverage: ["complete", "partial"],
+  kind: ["push", "reply", "resolve", "merge"],
 };
 const UTC_SECOND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
@@ -132,19 +159,56 @@ function stepIssues(steps: Step[]): string[] {
       ...(step.at > previous
         ? []
         : [`step at ${step.at}s does not follow the one at ${previous}s`]),
-      ...(step.do === "change" ? changeIssues(step) : []),
+      ...choiceIssues(step),
+      ...detailIssues(step),
     ];
   });
 }
 
-/** The inventory digest binds the grant and the source, so a changed one cannot keep it. */
+function choiceIssues(step: Step): string[] {
+  return Object.entries(step)
+    .filter(([key, value]) => CHOICES[key]?.includes(value) === false)
+    .map(([key, value]) => `${step.do} ${key} cannot be ${value}`);
+}
+
+function detailIssues(step: Step): string[] {
+  switch (step.do) {
+    case "change":
+      return changeIssues(step);
+    case "propose":
+      return [
+        ...namelessIssues([...(step.findings ?? []), ...(step.replies ?? [])]),
+        ...keyIssues("echo", step.echo ?? {}, [], ECHO_KEYS),
+      ];
+    case "write":
+      return targetIssues(step);
+    default:
+      return [];
+  }
+}
+
+const namelessIssues = (lines: string[]): string[] =>
+  lines
+    .filter((line) => parseFindings(line) === null)
+    .map((line) => `"${line}" names no finding`);
+
+/** A thread write names the one finding it writes to; no other write names any. */
+function targetIssues({ kind, target }: Write): string[] {
+  const threadWrite = kind === "reply" || kind === "resolve";
+  if (target === undefined) return threadWrite ? [`${kind} needs target`] : [];
+  if (!threadWrite) return [`${kind} takes no target`];
+  return parseFindings(target)?.length === 1
+    ? []
+    : [`"${target}" names no single finding`];
+}
+
+/** The inventory digest binds the grant, its scope and the source, so a changed one cannot keep it. */
 function changeIssues(step: Change): string[] {
   const {
     do: _do,
     at,
-    inScope,
-    expired,
-    reviewerProfileRevision,
+    expired: _expired,
+    reviewerProfileRevision: _profile,
     inventoryDigest,
     ...bound
   } = step;
@@ -159,11 +223,10 @@ function changeIssues(step: Change): string[] {
 }
 
 function inventoryIssues(findings: string[], pages: number[]): string[] {
-  const bad = findings.filter((line) => parseFindings(line) === null);
-  const total = expand(findings).length;
+  const total = findings.flatMap((line) => parseFindings(line) ?? []).length;
   const sum = pages.reduce((a, b) => a + b, 0);
   return [
-    ...bad.map((line) => `"${line}" names no finding`),
+    ...namelessIssues(findings),
     ...(sum === total ? [] : [`pages hold ${sum} of ${total} findings`]),
     ...(pages.every((n) => n >= 1 && n <= 200)
       ? []
@@ -182,9 +245,7 @@ function expectIssues(c: ReviewCase, codes: ReadonlySet<string>): string[] {
     ...c.expect.assignments.flatMap((a) =>
       keyIssues("assignment", a, ASSIGNMENT_KEYS),
     ),
-    ...c.expect.findings
-      .filter((line) => parseFindings(line) === null)
-      .map((line) => `"${line}" names no finding`),
+    ...namelessIssues(c.expect.findings),
     ...c.expect.refusals
       .filter((r) => !codes.has(r.code) && !LOCAL_REASONS.includes(r.code))
       .map((r) => `unknown refusal ${r.code}`),
@@ -310,9 +371,14 @@ function againstReference(c: ReviewCase, run: Run): string[] {
 /** Replay one case; every way it misses its expectation or the complete reading. */
 export function runReviewCase(c: ReviewCase, fault?: Fault): string[] {
   const run = replayReview(c, fault);
-  return [
+  const found = [
     ...run.defects,
     ...againstExpectation(c, run),
     ...againstReference(c, run),
+  ];
+  if (found.length === 0) return [];
+  return [
+    ...found,
+    ...run.rejected.map((why) => `refused as invalid-request: ${why}`),
   ];
 }

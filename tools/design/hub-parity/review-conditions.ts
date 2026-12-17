@@ -3,32 +3,52 @@
  * case's steps and its handwritten expectation, never from its title, so a
  * case that stops showing its condition no longer counts.
  */
-import { type Finding, expand } from "./review-inventory.ts";
-import type { Change, Result, ReviewCase, Step } from "./review-types.ts";
+import {
+  admitted,
+  altered,
+  type Deviation,
+  deviation,
+  pageOf,
+  refusedSteps,
+  refusedWith,
+  shortfalls,
+  sourceAt,
+  stateAt,
+  steps,
+} from "./review-case-facts.ts";
+import { expand, nameOf } from "./review-inventory.ts";
+import type { Change, Echo, ReviewCase, Step, Write } from "./review-types.ts";
 
 type Condition = (c: ReviewCase) => boolean;
-type StepOf<K extends Step["do"]> = Extract<Step, { do: K }>;
-
-function steps<K extends Step["do"]>(c: ReviewCase, kind: K): StepOf<K>[] {
-  return c.steps.filter((s): s is StepOf<K> => s.do === kind);
-}
-
-const refusedWith = (c: ReviewCase, at: number, code: string) =>
-  c.expect.refusals.some((r) => r.at === at && r.code === code);
 
 /** Some step of this kind is refused with this code. */
 const refuses = (c: ReviewCase, kind: Step["do"], code: string) =>
-  c.steps.some((s) => s.do === kind && refusedWith(c, s.at, code));
+  refusedSteps(c, kind, code).length > 0;
 
-const isThread = (f: Finding) => f.kind === "thread";
-const source = (c: ReviewCase) => expand(c.inventory.findings);
+const isThread = (name: string) => name.startsWith("thread ");
+const source = (c: ReviewCase) => sourceAt(c, 0).findings;
 const completes = (c: ReviewCase) =>
   c.expect.covered && c.expect.admittedWrites.length > 0;
+const only = (facts: string[], fact: string) =>
+  facts.length === 1 && facts[0] === fact;
 
-/** A merge is refused and no write is admitted, so nothing rests on the evidence. */
+/** A write is refused and none is admitted, so nothing rests on the evidence. */
 const admitsNothing = (c: ReviewCase) =>
   c.expect.admittedWrites.length === 0 &&
   steps(c, "write").some((w) => c.expect.refusals.some((r) => r.at === w.at));
+
+const answered = (c: ReviewCase, { target }: Write) =>
+  target !== undefined && c.expect.findings.includes(target);
+
+/** Each kind of write is refused with this code, the thread writes on an answered thread. */
+const refusesEveryWrite = (c: ReviewCase, writes: Write[], code: string) =>
+  writes.every((w) => refusedWith(c, w.at, code)) &&
+  (["push", "merge"] as const).every((kind) =>
+    writes.some((w) => w.kind === kind),
+  ) &&
+  (["reply", "resolve"] as const).every((kind) =>
+    writes.some((w) => w.kind === kind && answered(c, w)),
+  );
 
 function mixedPage(c: ReviewCase): boolean {
   const all = source(c);
@@ -40,14 +60,54 @@ function mixedPage(c: ReviewCase): boolean {
   );
 }
 
+/** A merge the review allows is refused until each answered thread is resolved. */
+function mergeAwaitsThreads(c: ReviewCase): boolean {
+  const writes = steps(c, "write");
+  const merge = writes.find((w) => w.kind === "merge" && admitted(c, w));
+  if (!merge) return false;
+  const resolved = (before: number) =>
+    writes
+      .filter((w) => w.kind === "resolve" && admitted(c, w) && w.at < before)
+      .map((w) => w.target ?? "");
+  const threads = c.expect.findings.filter(isThread);
+  const refused = refusedSteps(c, "write", "effect-forbidden").filter(
+    (w) =>
+      w.kind === "merge" &&
+      steps(c, "result").some(
+        (r) => r.at < w.at && shortfalls(c, r, w.at).length === 0,
+      ),
+  );
+  const open = refused.map(
+    (w) => threads.filter((t) => !resolved(w.at).includes(t)).length,
+  );
+  return (
+    open.includes(threads.length) &&
+    open.includes(1) &&
+    threads.length > 1 &&
+    threads.every((t) => resolved(merge.at).includes(t))
+  );
+}
+
+/** A thread resolved once holds the merge again under its new revision. */
+const resolvedThenReopened: Condition = (c) =>
+  completes(c) &&
+  steps(c, "write").some(
+    (w) =>
+      w.kind === "resolve" &&
+      admitted(c, w) &&
+      refusedSteps(c, "write", "stale-revision").some(
+        (again) => again.target === w.target && again.at > w.at,
+      ),
+  ) &&
+  refusedSteps(c, "write", "effect-forbidden").some((w) => w.kind === "merge");
+
+/** The first page ends among the threads, and the summaries still follow. */
 function overflow(c: ReviewCase): boolean {
   const all = source(c);
   const threads = all.filter(isThread).length;
+  const [first = 0] = c.inventory.pages;
   return (
-    threads >= 200 &&
-    threads < all.length &&
-    c.expect.assignments.length > 1 &&
-    completes(c)
+    threads > 200 && first < threads && threads < all.length && completes(c)
   );
 }
 
@@ -77,16 +137,11 @@ function proposalReplayed(c: ReviewCase): boolean {
   );
 }
 
-function stoppedBetweenPages(c: ReviewCase): boolean {
-  const { assignments, refusals, findings } = c.expect;
-  return (
-    admitsNothing(c) &&
-    !c.expect.covered &&
-    findings.length > 0 &&
-    assignments.length < c.inventory.pages.length &&
-    refusals.every((r) => r.code === "review-incomplete")
-  );
-}
+const stoppedBetweenPages: Condition = (c) =>
+  admitsNothing(c) &&
+  !c.expect.covered &&
+  c.expect.assignments.length < c.inventory.pages.length &&
+  refusesEveryWrite(c, steps(c, "write"), "review-incomplete");
 
 const firstAt = (list: { at: number }[]) => list[0]?.at ?? Infinity;
 
@@ -101,34 +156,140 @@ function changedBetweenReads(c: ReviewCase): boolean {
   );
 }
 
-function changedAfterHandoff(c: ReviewCase): boolean {
-  return (
-    steps(c, "change").some((s) => s.findings) &&
-    refuses(c, "handoff", "stale-revision") &&
-    refuses(c, "read", "attempt-spent") &&
-    completes(c)
-  );
+/** The new inventory is read in the spent attempt, but only a later one is handed a page of it. */
+const changedAfterHandoff: Condition = (c) =>
+  steps(c, "change").some((s) => s.findings) &&
+  refuses(c, "handoff", "stale-revision") &&
+  refuses(c, "handoff", "attempt-spent") &&
+  completes(c);
+
+/** The one change of a case, when this fact is all it alters. */
+function soleChange(c: ReviewCase, field: keyof Change): Change | null {
+  const [change, ...more] = steps(c, "change");
+  return change && more.length === 0 && only(altered(c, change), field)
+    ? change
+    : null;
 }
 
 /** A walk that covered everything loses its writes when this one fact changes. */
 const obsolete =
   (field: keyof Change, code: string, reviewSatisfied: boolean): Condition =>
-  (c) =>
-    steps(c, "change").some((s) => field in s) &&
-    admitsNothing(c) &&
-    !c.expect.covered &&
-    c.expect.findings.length === source(c).length &&
-    c.expect.reviewSatisfied === reviewSatisfied &&
-    refuses(c, "write", code);
+  (c) => {
+    const change = soleChange(c, field);
+    if (!change) return false;
+    const writes = steps(c, "write");
+    const before = writes.filter((w) => w.at < change.at);
+    const after = writes.filter((w) => w.at > change.at);
+    return (
+      before.some((w) => admitted(c, w)) &&
+      !c.expect.covered &&
+      c.expect.reviewSatisfied === reviewSatisfied &&
+      refusesEveryWrite(c, after, code)
+    );
+  };
 
-/** A complete review result for another value of this field leaves the merge refused. */
-const superseded =
-  (field: keyof Result): Condition =>
+/** A second page already read is not handed off once this one fact changes. */
+const nextPageStopped =
+  (field: keyof Change, code: string): Condition =>
+  (c) => {
+    const change = soleChange(c, field);
+    const held = steps(c, "read").filter((r) => r.at < (change?.at ?? 0));
+    return (
+      change !== null &&
+      c.expect.findings.length > 0 &&
+      c.expect.assignments.length === 1 &&
+      refusedSteps(c, "handoff", code).some(
+        (h) => h.at > change.at && held.some((r) => r.offset === h.offset),
+      )
+    );
+  };
+
+/** A review result that misses the requirement in this one way leaves the merge refused. */
+const insufficient =
+  (shortfall: string): Condition =>
   (c) =>
-    steps(c, "result").some((r) => r.coverage === "complete" && field in r) &&
-    !c.expect.reviewSatisfied &&
-    refuses(c, "write", "review-required") &&
+    steps(c, "result").some((r) => {
+      const merge = steps(c, "write").find(
+        (w) => w.kind === "merge" && w.at > r.at && !admitted(c, w),
+      );
+      return (
+        merge !== undefined &&
+        refusedWith(c, merge.at, "review-required") &&
+        only(shortfalls(c, r, merge.at), shortfall)
+      );
+    });
+
+/** Outcomes that differ from the page in this one way stop the walk. */
+const misanswered =
+  (kind: Deviation): Condition =>
+  (c) =>
+    refusedSteps(c, "propose", "page-mismatch").some(
+      (p) => deviation(c, p) === kind,
+    ) &&
+    refuses(c, "handoff", "round-incomplete") &&
     admitsNothing(c);
+
+/** A later page is read under a grant or scope that a change withdrew. */
+const withdrawnBetweenPages =
+  (field: keyof Change, code: string): Condition =>
+  (c) =>
+    c.inventory.pages.length > 1 &&
+    refusedSteps(c, "read", code).some((r) =>
+      steps(c, "change").some((s) => s.at < r.at && only(altered(c, s), field)),
+    ) &&
+    refuses(c, "handoff", code);
+
+/** The drafted reply names a summary of a page that holds no thread. */
+const summaryReply: Condition = (c) =>
+  refusedSteps(c, "propose", "invalid-request").some((p) => {
+    const page = pageOf(c, p.order);
+    const replies = expand(p.replies ?? []).map(nameOf);
+    return (
+      !page.some(isThread) &&
+      replies.length > 0 &&
+      replies.every((name) => page.includes(name))
+    );
+  }) && admitsNothing(c);
+
+/** A drafted reply to a thread that is not on the page, or is there at another revision. */
+const strayReply =
+  (code: string, sameThread: boolean): Condition =>
+  (c) =>
+    refusedSteps(c, "propose", code).some((p) => {
+      const ids = pageOf(c, p.order).map((name) => name.split("@")[0]);
+      return (p.replies ?? []).some(
+        (reply) => ids.includes(reply.split("@")[0]) === sameThread,
+      );
+    }) && refuses(c, "handoff", "round-incomplete");
+
+const misreports =
+  (field: keyof Echo): Condition =>
+  (c) =>
+    refusedSteps(c, "propose", "binding-mismatch").some((p) =>
+      only(Object.keys(p.echo ?? {}), field),
+    ) && admitsNothing(c);
+
+const FACTS: [string, keyof Change, string, boolean][] = [
+  ["head", "headSha", "stale-revision", false],
+  ["base", "baseSha", "stale-revision", false],
+  ["policy", "policyRevision", "stale-revision", false],
+  ["evidence revision", "evidenceRevision", "stale-revision", true],
+  ["authority generation", "authorityGeneration", "stale-generation", true],
+  ["grant", "grantRevision", "grant-stale", true],
+  ["scope", "inScope", "outside-scope", true],
+];
+
+const named = <T>(list: T[], entry: (item: T) => [string, Condition]) =>
+  Object.fromEntries(list.map(entry));
+
+const ECHOES: (keyof Echo)[] = [
+  "order",
+  "workId",
+  "attempt",
+  "offset",
+  "total",
+  "inventoryDigest",
+];
 
 export const REVIEW_CONDITIONS: Record<string, Condition> = {
   "summary-only response": (c) =>
@@ -137,6 +298,12 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
     !source(c).some(isThread) &&
     refuses(c, "write", "effect-forbidden"),
   "thread and summary on one page": mixedPage,
+  "merge refused until every thread is resolved": mergeAwaitsThreads,
+  "resolved thread reopened at a new revision": resolvedThenReopened,
+  "push without a patch": (c) =>
+    refuses(c, "write", "proposal-mismatch") &&
+    c.expect.findings.length > 0 &&
+    c.expect.covered,
   "overflow past two hundred threads": overflow,
   "deterministic shorter pages": (c) =>
     c.expect.assignments.length > 2 &&
@@ -151,57 +318,64 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
   "inventory changed after a handoff": changedAfterHandoff,
   "stale continuation": (c) =>
     refuses(c, "read", "not-found") && admitsNothing(c),
-  "grant changed between pages": (c) =>
-    refuses(c, "read", "grant-stale") && refuses(c, "read", "outside-scope"),
-  "obsolete head": obsolete("headSha", "stale-revision", false),
-  "obsolete base": obsolete("baseSha", "stale-revision", false),
-  "obsolete policy": obsolete("policyRevision", "stale-revision", false),
-  "obsolete evidence revision": obsolete(
-    "evidenceRevision",
-    "stale-revision",
-    true,
+  "grant changed between pages": withdrawnBetweenPages(
+    "grantRevision",
+    "grant-stale",
   ),
-  "obsolete authority generation": obsolete(
-    "authorityGeneration",
-    "stale-generation",
-    true,
+  "scope withdrawn between pages": withdrawnBetweenPages(
+    "inScope",
+    "outside-scope",
   ),
-  "obsolete grant": obsolete("grantRevision", "grant-stale", true),
-  "revoked scope": obsolete("inScope", "outside-scope", true),
+  ...named(FACTS, ([name, field, code, holds]) => [
+    `obsolete ${name}`,
+    obsolete(field, code, holds),
+  ]),
+  ...named(FACTS, ([name, field, code]) => [
+    `next page after a changed ${name}`,
+    nextPageStopped(field, code),
+  ]),
   "confirmed empty inventory": (c) => source(c).length === 0 && completes(c),
   "unproved empty thread list": (c) =>
     steps(c, "read").every((r) => r.projection === "threads") &&
     source(c).length > 0 &&
     admitsNothing(c),
-  "partial review result at the current revision": (c) =>
-    steps(c, "result").every((r) => r.coverage === "partial") &&
-    steps(c, "result").length > 0 &&
-    !c.expect.reviewSatisfied &&
-    refuses(c, "write", "review-required"),
-  "complete review result at a superseded head": superseded("headSha"),
-  "complete review result at a superseded base": superseded("baseSha"),
-  "complete review result at a superseded policy": superseded("policyRevision"),
-  "complete review result from a superseded reviewer profile": (c) =>
-    steps(c, "change").some((s) => s.reviewerProfileRevision !== undefined) &&
-    steps(c, "result").some((r) => r.coverage === "complete") &&
-    c.expect.covered &&
-    !c.expect.reviewSatisfied &&
-    refuses(c, "write", "review-required"),
+  "partial review result at the current revision": insufficient("coverage"),
+  "complete review result at a superseded head": insufficient("headSha"),
+  "complete review result at a superseded base": insufficient("baseSha"),
+  "complete review result at a superseded policy":
+    insufficient("policyRevision"),
+  "complete review result from a superseded reviewer profile": insufficient(
+    "reviewerProfileRevision",
+  ),
+  "complete review result for another purpose": insufficient("purpose"),
   "next page before the previous one settles": (c) =>
     refuses(c, "handoff", "previous-page-open") &&
     refuses(c, "handoff", "page-out-of-order") &&
     completes(c),
-  "partial proposal": (c) =>
-    refuses(c, "propose", "partial-page") && admitsNothing(c),
+  "order ID used twice": (c) =>
+    refuses(c, "handoff", "key-reused") && completes(c),
+  "partial proposal": misanswered("missing"),
+  "outcomes in another order": misanswered("reordered"),
+  "outcome for another source revision": misanswered("revision"),
+  "outcome from outside the page": misanswered("extra"),
+  "outcome for another finding": misanswered("swapped"),
+  ...named(ECHOES, (field) => [
+    `proposal naming another ${field}`,
+    misreports(field),
+  ]),
   "proposal for an older revision": (c) =>
-    refuses(c, "propose", "stale-revision") && admitsNothing(c),
+    refusedSteps(c, "propose", "stale-revision").some(
+      (p) =>
+        (p.evidenceRevision ?? Infinity) < stateAt(c, p.at).evidenceRevision,
+    ) && admitsNothing(c),
   "conflicting retry": (c) =>
     refuses(c, "propose", "conflicting-retry") && admitsNothing(c),
-  "thread reply to a summary": (c) =>
-    refuses(c, "propose", "invalid-request") && admitsNothing(c),
-  "thread reply outside the assigned page": (c) =>
-    refuses(c, "propose", "effect-forbidden") &&
-    refuses(c, "handoff", "round-incomplete"),
+  "thread reply to a summary": summaryReply,
+  "thread reply outside the assigned page": strayReply(
+    "effect-forbidden",
+    false,
+  ),
+  "thread reply to another revision": strayReply("stale-revision", true),
   "worker refusal": (c) =>
     steps(c, "refuse").length > 0 &&
     refuses(c, "handoff", "round-incomplete") &&

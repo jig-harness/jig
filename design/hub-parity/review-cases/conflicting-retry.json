@@ -1,6 +1,6 @@
 {
   "id": "conflicting-retry",
-  "title": "A second, different proposal for one order leaves the round incomplete",
+  "title": "A second, different proposal for an answered order takes the round's completion back",
   "clock": "2026-12-01T09:00:00Z",
   "binding": {
     "workId": "w7",
@@ -20,22 +20,85 @@
     "pages": [1, 1]
   },
   "steps": [
-    { "at": 0, "do": "read" },
-    { "at": 10, "do": "read", "offset": 1 },
-    { "at": 20, "do": "handoff", "order": "o-1", "offset": 0 },
-    { "at": 30, "do": "propose", "order": "o-1" },
-    { "at": 40, "do": "propose", "order": "o-1", "disposition": "fixed" },
-    { "at": 50, "do": "settle", "order": "o-1" },
-    { "at": 60, "do": "handoff", "order": "o-2", "offset": 1 },
-    { "at": 70, "do": "write", "kind": "push" }
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 20,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 30,
+      "do": "propose",
+      "order": "o-1",
+      "disposition": "fixed"
+    },
+    {
+      "at": 40,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 50,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 1
+    },
+    {
+      "at": 60,
+      "do": "propose",
+      "order": "o-2"
+    },
+    {
+      "at": 70,
+      "do": "settle",
+      "order": "o-2"
+    },
+    {
+      "at": 80,
+      "do": "propose",
+      "order": "o-2",
+      "disposition": "needs-human"
+    },
+    {
+      "at": 90,
+      "do": "write",
+      "kind": "push"
+    }
   ],
   "expect": {
-    "findings": ["thread th-1@1"],
-    "assignments": [{ "order": "o-1", "attempt": 1, "offset": 0, "count": 1 }],
+    "findings": ["thread th-1@1", "review-body body-1/f-1@1"],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-2",
+        "attempt": 1,
+        "offset": 1,
+        "count": 1
+      }
+    ],
     "refusals": [
-      { "at": 40, "code": "conflicting-retry" },
-      { "at": 60, "code": "round-incomplete" },
-      { "at": 70, "code": "review-incomplete" }
+      {
+        "at": 80,
+        "code": "conflicting-retry"
+      },
+      {
+        "at": 90,
+        "code": "review-incomplete"
+      }
     ],
     "covered": false,
     "reviewSatisfied": false,

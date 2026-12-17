@@ -8,16 +8,13 @@ import Ajv2020 from "ajv/dist/2020";
 import { isRecord } from "../../../lib/record.ts";
 import { checkSharedRuntimeSemantics } from "../hub-protocol-semantics.ts";
 import { registerSchemas } from "../verify-hub-protocol.ts";
-import type { Finding } from "./review-inventory.ts";
+import { type Finding, ReplayError } from "./review-inventory.ts";
 
 const SCHEMAS = resolve(
   import.meta.dir,
   "../../../design/hub-protocol/schemas",
 );
 const KIB = 1024;
-
-/** The replay itself is broken, whatever the case says. */
-export class ReplayError extends Error {}
 
 /** Each frame's schema and byte limit. */
 const FRAMES = {
@@ -71,7 +68,9 @@ export function frameIssues(name: FrameName, frame: unknown): string[] {
   const bytes = Buffer.byteLength(`${JSON.stringify(frame)}\n`);
   return [
     ...(bytes > limit ? [`${name}: ${bytes} bytes exceed ${limit}`] : []),
-    ...checkSharedRuntimeSemantics(frame).map((v) => `${name}: ${v.message}`),
+    ...checkSharedRuntimeSemantics(frame).map(
+      (v) => `${name}: ${v.rule}: ${v.message}`,
+    ),
   ];
 }
 

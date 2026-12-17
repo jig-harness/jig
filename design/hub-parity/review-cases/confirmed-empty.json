@@ -15,17 +15,49 @@
     "evidenceRevision": 82,
     "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
   },
-  "inventory": { "findings": [], "pages": [] },
+  "inventory": {
+    "findings": [],
+    "pages": []
+  },
   "steps": [
-    { "at": 0, "do": "read" },
-    { "at": 10, "do": "write", "kind": "merge" },
-    { "at": 20, "do": "result", "coverage": "complete" },
-    { "at": 30, "do": "write", "kind": "merge" }
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 5,
+      "do": "write",
+      "kind": "push"
+    },
+    {
+      "at": 10,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 20,
+      "do": "result",
+      "coverage": "complete"
+    },
+    {
+      "at": 30,
+      "do": "write",
+      "kind": "merge"
+    }
   ],
   "expect": {
     "findings": [],
     "assignments": [],
-    "refusals": [{ "at": 10, "code": "review-required" }],
+    "refusals": [
+      {
+        "at": 5,
+        "code": "proposal-mismatch"
+      },
+      {
+        "at": 10,
+        "code": "review-required"
+      }
+    ],
     "covered": true,
     "reviewSatisfied": true,
     "admittedWrites": [30]

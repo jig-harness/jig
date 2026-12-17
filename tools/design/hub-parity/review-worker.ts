@@ -8,9 +8,9 @@ import {
   findingsIn,
   frameIssues,
   outcomeLists,
-  ReplayError,
 } from "./review-frames.ts";
-import { expand, type Finding } from "./review-inventory.ts";
+import { expand, type Finding, ReplayError } from "./review-inventory.ts";
+import type { ReviewPage } from "./review-orders.ts";
 import type { Propose } from "./review-types.ts";
 
 type Fields = Record<string, unknown>;
@@ -32,8 +32,9 @@ const asksForAnother = ({
   evidenceRevision,
   disposition,
   replies,
+  echo,
 }: Propose) =>
-  [findings, evidenceRevision, disposition, replies].some(
+  [findings, evidenceRevision, disposition, replies, echo].some(
     (v) => v !== undefined,
   );
 
@@ -57,7 +58,7 @@ export class ReviewWorker {
   propose(step: Propose, nowMs: number): Proposal {
     const order = this.#order(step.order);
     if (order.result && !asksForAnother(step)) return order.result;
-    const replies = expand(step.replies ?? []);
+    const replies = expand(step.replies ?? []).map(asThread);
     order.result = {
       frame: this.#build(step, order, replies, nowMs),
       replies,
@@ -66,22 +67,32 @@ export class ReviewWorker {
   }
 
   #build(step: Propose, order: Order, replies: Finding[], nowMs: number) {
-    const { workId, attempt, reviewPage } = order.payload;
-    const { snapshot } = order.payload as {
+    const { workId, attempt } = order.payload;
+    const { snapshot, reviewPage } = order.payload as {
       snapshot: { evidenceRevision: number };
+      reviewPage: ReviewPage;
     };
     const findings = step.findings ? expand(step.findings) : order.findings;
+    const disposition = step.disposition ?? "deferred";
+    const { order: replyTo = step.order, ...echo } = step.echo ?? {};
     return {
       kind: "review.proposed",
       v: 1,
       id: `reply-${step.order}`,
-      replyTo: step.order,
+      replyTo,
       payload: {
-        workId,
-        attempt,
+        workId: echo.workId ?? workId,
+        attempt: echo.attempt ?? attempt,
         evidenceRevision: step.evidenceRevision ?? snapshot.evidenceRevision,
-        reviewPage,
-        ...outcomeLists(findings, step.disposition ?? "deferred"),
+        reviewPage: {
+          inventoryDigest: echo.inventoryDigest ?? reviewPage.inventoryDigest,
+          offset: echo.offset ?? reviewPage.offset,
+          total: echo.total ?? reviewPage.total,
+        },
+        ...(disposition === "fixed"
+          ? { patchDigest: digestOf(["patch", step.order]) }
+          : {}),
+        ...outcomeLists(findings, disposition),
         artifacts: [
           artifact("evidence", findings.length),
           ...(replies.length > 0 ? [replyArtifact(replies)] : []),
@@ -126,7 +137,14 @@ const artifact = (kind: string, content: unknown) => ({
   sizeBytes: JSON.stringify(content).length,
 });
 
-/** The drafted replies. A summary cannot be named here: the schema has no field for one. */
+/** The thread a drafted reply names. The schema has no field for a summary, so only its source remains. */
+const asThread = ({ source, revision }: Finding): Finding => ({
+  kind: "thread",
+  source,
+  finding: "",
+  revision,
+});
+
 function replyArtifact(replies: Finding[]) {
   const content = {
     replies: replies.map((f) => ({

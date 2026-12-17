@@ -5,6 +5,9 @@
  */
 import type { ReviewCase } from "./review-types.ts";
 
+/** The replay itself is broken, whatever the case says. */
+export class ReplayError extends Error {}
+
 export interface Finding {
   kind: "thread" | "review-body" | "summary-comment";
   /** The forge thread, review or comment. */
@@ -57,8 +60,13 @@ export function parseFindings(text: string): Finding[] | null {
   return threadRun(text);
 }
 
+/** Every finding the lines name. A line that names none is an error, never a shorter list. */
 export const expand = (lines: readonly string[]): Finding[] =>
-  lines.flatMap((line) => parseFindings(line) ?? []);
+  lines.flatMap((line) => {
+    const named = parseFindings(line);
+    if (!named) throw new ReplayError(`"${line}" names no finding`);
+    return named;
+  });
 
 /** One finding in the notation of the cases. */
 export function nameOf(f: Finding): string {

@@ -20,29 +20,84 @@
     "pages": [1, 1]
   },
   "steps": [
-    { "at": 0, "do": "read" },
+    {
+      "at": 0,
+      "do": "read"
+    },
     {
       "at": 10,
       "do": "change",
       "grantRevision": 4,
       "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
     },
-    { "at": 20, "do": "read", "offset": 1 },
-    { "at": 30, "do": "read", "offset": 1, "grantRevision": 4 },
-    { "at": 40, "do": "handoff", "order": "o-1", "offset": 0 },
-    { "at": 50, "do": "change", "inScope": false },
-    { "at": 60, "do": "read" },
-    { "at": 70, "do": "handoff", "order": "o-1", "offset": 0 }
+    {
+      "at": 20,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 30,
+      "do": "read",
+      "offset": 1,
+      "grantRevision": 4
+    },
+    {
+      "at": 40,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 43,
+      "do": "read",
+      "grantRevision": 4
+    },
+    {
+      "at": 46,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 50,
+      "do": "change",
+      "inScope": false,
+      "inventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    {
+      "at": 60,
+      "do": "read"
+    },
+    {
+      "at": 70,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    }
   ],
   "expect": {
     "findings": [],
     "assignments": [],
     "refusals": [
-      { "at": 20, "code": "grant-stale" },
-      { "at": 30, "code": "invalid-request" },
-      { "at": 40, "code": "grant-stale" },
-      { "at": 60, "code": "outside-scope" },
-      { "at": 70, "code": "outside-scope" }
+      {
+        "at": 20,
+        "code": "grant-stale"
+      },
+      {
+        "at": 30,
+        "code": "invalid-request"
+      },
+      {
+        "at": 40,
+        "code": "grant-stale"
+      },
+      {
+        "at": 60,
+        "code": "outside-scope"
+      },
+      {
+        "at": 70,
+        "code": "outside-scope"
+      }
     ],
     "covered": false,
     "reviewSatisfied": false,

@@ -141,24 +141,29 @@ A case has these parts:
   `summary-comment c-1/f-1@1`, ending in its revision. A run of numbered
   threads is written `thread 1000..1199@1`, with both ends equally long.
 - `steps`: what happens, each at its second from the case's start. `read`
-  asks the hub for a page, from zero or at an `offset`. `handoff` gives a
+  asks the hub for a page, from zero or at an `offset`, and can misname the
+  inventory's digest or total. `handoff` gives a
   held page to one worker under an order ID. `propose`, `refuse` and
   `timeout` are that worker's answer, and `settle` records that its process
-  ended. `change` alters the source, grant, policy or scope, or expires the
-  inventory. The reviewer profile starts at revision 1, and `change` can
-  replace it. `restart` begins a later attempt. `result` records a required
-  review's own result, complete or partial. `write` tries a push, a thread
-  reply or resolution, or a merge. A `reply` of `lost` or `truncated`
-  damages the answer on its way. Repeating a `propose` sends the worker's
-  recorded result again.
+  ended. A proposal answers its whole page unless `findings` says
+  otherwise, and carries a patch when its `disposition` is `fixed`. Its
+  `echo` misstates the order, work, attempt or page it answers. `change`
+  alters the source, grant, policy or scope, or expires the inventory. The
+  reviewer profile starts at revision 1, and `change` can replace it.
+  `restart` begins a later attempt. `result` records a review's own result,
+  complete or partial, for the required purpose unless it names another.
+  `write` tries a push, a thread reply or resolution, or a merge. A `reply`
+  of `lost` or `truncated` damages the answer on its way. Repeating a
+  `propose` sends the worker's recorded result again.
 - `expect`: written by hand, never copied from the model. It lists the
   findings answered in order, every page assignment, and each refusal with
   the second of its step. A refusal is a
   [protocol error code](../hub-protocol/README.md#coded-failure-catalog) or one of
-  the dispatcher's own reasons for not advancing, such as `partial-page`.
+  the dispatcher's own reasons for not advancing, such as `page-mismatch`.
   `covered` says whether the walk answers the whole current inventory,
   `reviewSatisfied` whether the required review holds, and `admittedWrites`
-  which writes may go ahead.
+  which writes the review evidence does not block. Other conditions of a
+  merge, such as checks, approvals and holds, are outside these cases.
 
 The [review model](../../tools/design/hub-parity/review-model.ts) replays
 the steps as protocol messages, checks each against the published schemas
@@ -169,12 +174,44 @@ page order must match a complete reading of the same inventory, taken
 without pages or interruptions: nothing lost, nothing repeated.
 
 Answering every finding never satisfies a required review. Only a complete
-review result for the current head, base, policy and reviewer profile does,
-and a merge needs both. The protocol has no message for that result yet,
-so the model keeps it as a plain record. Whether a complete review that
-found a problem should block is also left to that later contract. The
-protocol names no code either for an inventory past the walk's limit: the
-cases call it `inventory-over-limit` until the contract chooses one.
+review result for the required purpose and the current head, base, policy
+and reviewer profile does. A merge needs both, and every thread of the
+inventory resolved at its current revision. A push needs an accepted
+proposal of the same attempt that carries a patch. A reply or resolution
+needs a thread the worker answered. None of them goes ahead on an
+incomplete round or after a fact it rests on has changed.
+
+A worker may draft thread replies with its proposal. A draft on a page that
+holds only summaries breaks the shared message rules (`invalid-request`).
+On a page with threads, the dispatcher refuses a draft for anything outside
+that page (`effect-forbidden`).
+
+The cases choose an answer where the protocol does not settle one. The
+contract may still change these:
+
+- A changed policy is `stale-revision`, like a changed head or base.
+- A merge over an unresolved thread is `effect-forbidden`, the closest code
+  [delegated merge](../hub-protocol/catalog-effects-and-extensions.md#op-eff-05--mergedelegate-v-1)
+  has.
+- A thread write or drafted reply at another revision of an answered thread
+  is `stale-revision`.
+- A push without a patch is `proposal-mismatch`, and a second handoff under
+  one order ID is `key-reused`.
+- `inventory-over-limit`, `attempt-spent`, `binding-mismatch` and
+  `page-mismatch` have no protocol code. They stand for an inventory past
+  the walk's limit, a handoff from a changed inventory in an attempt that
+  already launched a worker, a proposal that echoes another order, work,
+  attempt or page, and outcomes that are not exactly the page's.
+- The protocol has no message for a review result, so the model keeps it as
+  a plain record. A complete current result keeps counting when a partial
+  one follows it, and no case tests that. Whether a complete review that
+  found a problem blocks is left open, and so is whether `deferred` is
+  enough for a summary finding.
+- The model's own pushes and resolutions do not move the head or the
+  evidence revision. A case states such a move as a `change`.
+
+The cases cross the limit on findings in one walk. The limits on its pages
+and staged bytes are left to the implementation's own tests.
 
 The guard that hands off the next page only after the previous one is
 settled and verified is the dispatcher's own here: the hub's launch

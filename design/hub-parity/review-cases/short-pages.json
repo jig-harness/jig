@@ -20,35 +20,131 @@
     "pages": [2, 1, 2]
   },
   "steps": [
-    { "at": 0, "do": "read" },
-    { "at": 10, "do": "handoff", "order": "o-1", "offset": 0 },
-    { "at": 20, "do": "propose", "order": "o-1" },
-    { "at": 30, "do": "settle", "order": "o-1" },
-    { "at": 40, "do": "read", "offset": 1 },
-    { "at": 50, "do": "read", "offset": 5 },
-    { "at": 60, "do": "read", "offset": 2 },
-    { "at": 70, "do": "handoff", "order": "o-2", "offset": 2 },
-    { "at": 80, "do": "propose", "order": "o-2" },
-    { "at": 90, "do": "settle", "order": "o-2" },
-    { "at": 100, "do": "read", "offset": 3 },
-    { "at": 110, "do": "handoff", "order": "o-3", "offset": 3 },
-    { "at": 120, "do": "propose", "order": "o-3" },
-    { "at": 130, "do": "settle", "order": "o-3" },
-    { "at": 140, "do": "write", "kind": "push" }
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 20,
+      "do": "propose",
+      "order": "o-1"
+    },
+    {
+      "at": 30,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 40,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 50,
+      "do": "read",
+      "offset": 5
+    },
+    {
+      "at": 60,
+      "do": "read",
+      "offset": 2
+    },
+    {
+      "at": 70,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 2
+    },
+    {
+      "at": 80,
+      "do": "propose",
+      "order": "o-2",
+      "disposition": "fixed"
+    },
+    {
+      "at": 90,
+      "do": "settle",
+      "order": "o-2"
+    },
+    {
+      "at": 100,
+      "do": "read",
+      "offset": 3
+    },
+    {
+      "at": 110,
+      "do": "handoff",
+      "order": "o-3",
+      "offset": 3
+    },
+    {
+      "at": 120,
+      "do": "propose",
+      "order": "o-3"
+    },
+    {
+      "at": 130,
+      "do": "settle",
+      "order": "o-3"
+    },
+    {
+      "at": 140,
+      "do": "write",
+      "kind": "push"
+    },
+    {
+      "at": 150,
+      "do": "write",
+      "kind": "reply",
+      "target": "thread 12@2"
+    },
+    {
+      "at": 160,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread 13@2"
+    }
   ],
   "expect": {
     "findings": ["thread 10..13@2", "review-body body-1/f-1@1"],
     "assignments": [
-      { "order": "o-1", "attempt": 1, "offset": 0, "count": 2 },
-      { "order": "o-2", "attempt": 1, "offset": 2, "count": 1 },
-      { "order": "o-3", "attempt": 1, "offset": 3, "count": 2 }
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 2
+      },
+      {
+        "order": "o-2",
+        "attempt": 1,
+        "offset": 2,
+        "count": 1
+      },
+      {
+        "order": "o-3",
+        "attempt": 1,
+        "offset": 3,
+        "count": 2
+      }
     ],
     "refusals": [
-      { "at": 40, "code": "invalid-request" },
-      { "at": 50, "code": "invalid-request" }
+      {
+        "at": 40,
+        "code": "invalid-request"
+      },
+      {
+        "at": 50,
+        "code": "invalid-request"
+      }
     ],
     "covered": true,
     "reviewSatisfied": false,
-    "admittedWrites": [140]
+    "admittedWrites": [140, 150, 160]
   }
 }

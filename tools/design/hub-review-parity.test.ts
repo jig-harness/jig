@@ -14,8 +14,16 @@ import {
   parseReviewCase,
   runReviewCase,
 } from "./hub-parity/review-cases.ts";
+import { REVIEW_CONDITIONS } from "./hub-parity/review-conditions.ts";
 import { FAULTS, type Fault } from "./hub-parity/review-faults.ts";
-import type { ReviewCase } from "./hub-parity/review-types.ts";
+import { expand } from "./hub-parity/review-inventory.ts";
+import { replayReview } from "./hub-parity/review-model.ts";
+import type {
+  Change,
+  ReviewCase,
+  Step,
+  Write,
+} from "./hub-parity/review-types.ts";
 
 const CASES = resolve(import.meta.dir, "../../design/hub-parity/review-cases");
 const temps: string[] = [];
@@ -38,6 +46,13 @@ function caseOf(id: string): ReviewCase {
   );
   if (!c || problems.length > 0) throw new Error(problems.join("\n"));
   return c;
+}
+
+/** The step of a case at a second, to edit. */
+function stepAt<K extends Step["do"]>(c: ReviewCase, kind: K, at: number) {
+  const step = c.steps.find((s) => s.at === at);
+  if (step?.do !== kind) throw new Error(`${c.id} has no ${kind} at ${at}s`);
+  return step as Extract<Step, { do: K }>;
 }
 
 const ids = readdirSync(CASES).map((file) => file.replace(/\.json$/, ""));
@@ -70,6 +85,7 @@ const CAUGHT_BY: Record<Fault, string> = {
   "read-ignores-grant": "changed-grant",
   "serve-changed-inventory": "edited-summary",
   "serve-expired": "stale-continuation",
+  "serve-other-total": "stale-continuation",
   "serve-any-offset": "short-pages",
   "serve-over-limit": "past-walk-limit",
   "sort-numerically": "mixed-page",
@@ -78,8 +94,19 @@ const CAUGHT_BY: Record<Fault, string> = {
   "trust-empty-threads": "unproved-empty",
   "keep-old-pages": "edited-summary",
   "reuse-spent-attempt": "finding-added-mid-round",
-  "handoff-skips-recheck": "finding-added-mid-round",
-  "skip-next-page-guard": "next-page-guard",
+  "reuse-order-id": "next-page-guard",
+  "next-page-skips-recheck": "next-page-evidence",
+  "handoff-ignores-scope": "next-page-scope",
+  "handoff-ignores-grant": "next-page-grant",
+  "handoff-ignores-authority": "next-page-authority",
+  "handoff-ignores-head": "next-page-head",
+  "handoff-ignores-base": "next-page-base",
+  "handoff-ignores-policy": "next-page-policy",
+  "handoff-ignores-evidence": "next-page-evidence",
+  "advance-unsettled": "next-page-guard",
+  "advance-unproposed": "lost-proposal",
+  "repeat-page": "next-page-guard",
+  "skip-page": "next-page-guard",
   "continue-failed-round": "worker-refused",
   "restart-with-open-launch": "worker-timeout",
   "inherit-attempt": "worker-timeout",
@@ -88,25 +115,42 @@ const CAUGHT_BY: Record<Fault, string> = {
   "count-replay-twice": "lost-proposal",
   "accept-conflicting-retry": "conflicting-retry",
   "accept-invalid-frame": "summary-thread-reply",
+  "accept-other-order": "misreported-binding",
+  "accept-other-work": "misreported-binding",
+  "accept-other-attempt": "misreported-binding",
+  "accept-other-offset": "misreported-binding",
+  "accept-other-total": "misreported-binding",
+  "accept-other-inventory": "misreported-binding",
   "accept-stale-proposal": "stale-proposal",
-  "accept-partial-page": "partial-proposal",
+  "accept-missing-outcome": "partial-proposal",
+  "accept-extra-outcome": "outcome-outside-page",
+  "accept-reordered-outcomes": "reordered-outcomes",
+  "accept-outcome-revision": "outcome-revision",
+  "accept-swapped-outcome": "swapped-outcome",
   "allow-unassigned-reply": "unassigned-thread-reply",
+  "reply-ignores-revision": "unassigned-thread-reply",
   "accept-partial-walk": "interrupted-between-pages",
+  "complete-failed-round": "conflicting-retry",
   "ignore-open-launch": "next-page-guard",
-  "ignore-scope": "revoked-scope",
-  "ignore-grant": "obsolete-grant",
-  "ignore-authority": "obsolete-authority",
-  "ignore-head": "obsolete-head",
-  "ignore-base": "obsolete-base",
-  "ignore-policy": "obsolete-policy",
-  "ignore-evidence": "obsolete-evidence",
-  "write-skips-recheck": "obsolete-evidence",
-  "write-to-summary": "summary-only",
+  "write-ignores-scope": "revoked-scope",
+  "write-ignores-grant": "obsolete-grant",
+  "write-ignores-authority": "obsolete-authority",
+  "write-ignores-head": "obsolete-head",
+  "write-ignores-base": "obsolete-base",
+  "write-ignores-policy": "obsolete-policy",
+  "write-ignores-evidence": "obsolete-evidence",
+  "thread-write-skips-completion": "interrupted-between-pages",
+  "thread-write-skips-recheck": "obsolete-evidence",
+  "write-to-any-target": "summary-only",
+  "write-ignores-thread-revision": "mixed-page",
+  "push-without-patch": "mixed-page",
+  "merge-over-open-threads": "mixed-page",
   "accept-partial-result": "partial-review-result",
-  "result-ignores-head": "obsolete-head",
-  "result-ignores-base": "obsolete-base",
-  "result-ignores-policy": "obsolete-policy",
+  "result-ignores-head": "superseded-review-result",
+  "result-ignores-base": "superseded-review-result",
+  "result-ignores-policy": "superseded-review-result",
   "result-ignores-profile": "superseded-reviewer-profile",
+  "result-ignores-purpose": "other-review-purpose",
   "coverage-satisfies-review": "summary-only",
 };
 
@@ -118,10 +162,150 @@ describe("review cases catch a candidate missing a guard", () => {
     });
 });
 
+/** A case that only resembles each condition, by the edit that makes it one. */
+const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
+  ...(
+    [
+      ["head", "headSha"],
+      ["base", "baseSha"],
+      ["policy", "policyRevision"],
+    ] as const
+  ).flatMap(([name, field]): [string, string, (c: ReviewCase) => void][] => [
+    [
+      `complete review result at a superseded ${name}`,
+      "superseded-review-result",
+      // Every result names the value in force.
+      (c) => {
+        for (const s of c.steps)
+          if (s.do === "result")
+            Object.assign(s, { [field]: c.binding[field] });
+      },
+    ],
+    [
+      `complete review result at a superseded ${name}`,
+      "superseded-review-result",
+      // Every result misses in a second way too.
+      (c) => {
+        for (const s of c.steps)
+          if (s.do === "result") s.reviewerProfileRevision = 9;
+      },
+    ],
+    [
+      `obsolete ${name}`,
+      `obsolete-${name}`,
+      (c) => (stepAt(c, "change", 50).evidenceRevision = 83),
+    ],
+    [
+      `obsolete ${name}`,
+      `obsolete-${name}`,
+      // The change repeats the value already in force.
+      (c) =>
+        Object.assign(stepAt(c, "change", 50), { [field]: c.binding[field] }),
+    ],
+  ]),
+  [
+    "partial review result at the current revision",
+    "partial-review-result",
+    (c) => (stepAt(c, "result", 40).headSha = "c".repeat(40)),
+  ],
+  [
+    "complete review result for another purpose",
+    "other-review-purpose",
+    (c) => (stepAt(c, "result", 10).coverage = "partial"),
+  ],
+  [
+    "thread reply to a summary",
+    "summary-thread-reply",
+    (c) => (stepAt(c, "propose", 20).replies = ["thread th-1@1"]),
+  ],
+  [
+    "thread reply to a summary",
+    "summary-thread-reply",
+    (c) => delete stepAt(c, "propose", 20).replies,
+  ],
+  [
+    "grant changed between pages",
+    "changed-grant",
+    (c) => (c.inventory.pages = [2]),
+  ],
+  [
+    "grant changed between pages",
+    "changed-grant",
+    (c) => (stepAt(c, "change", 10).grantRevision = c.binding.grantRevision),
+  ],
+  [
+    "overflow past two hundred threads",
+    "overflow",
+    (c) => (c.inventory.findings[1] = "thread 1000..1199@1"),
+  ],
+  [
+    "walk stopped between pages",
+    "interrupted-between-pages",
+    // A resolve of a thread nobody answered shows nothing about the round.
+    (c) => (stepAt(c, "write", 46).target = "thread th-9@1"),
+  ],
+  [
+    "merge refused until every thread is resolved",
+    "mixed-page",
+    (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "result", 70)), 1),
+  ],
+];
+
+describe("a condition needs its own evidence", () => {
+  for (const [name, id, edit] of NEAR_MISSES)
+    test(`${name}: ${id} changed by ${String(edit).replace(/\s+/g, " ")}`, () => {
+      const c = caseOf(id);
+      expect(REVIEW_CONDITIONS[name]?.(c)).toBe(true);
+      edit(c);
+      expect(REVIEW_CONDITIONS[name]?.(c)).toBe(false);
+    });
+});
+
 describe("the judge", () => {
+  test("a refused frame shows the one rule it broke", () => {
+    const c = caseOf("summary-thread-reply");
+    expect(replayReview(c).rejected).toEqual([
+      "review.proposed: review-no-thread: A summary finding cannot authorize a thread reply",
+    ]);
+    c.expect.refusals = [];
+    expect(runReviewCase(c).join("\n")).toContain(
+      "refused as invalid-request: review.proposed: review-no-thread",
+    );
+  });
+
+  test("a walk of exactly the limit is read", () => {
+    const c = caseOf("past-walk-limit");
+    c.inventory.findings.pop();
+    c.inventory.pages.pop();
+    c.steps = c.steps.slice(0, 2);
+    const run = replayReview(c);
+    expect(run.refusals).toEqual([]);
+    expect(run.assignments).toEqual([
+      { order: "o-1", attempt: 1, offset: 0, count: 200 },
+    ]);
+  });
+
+  test("an expired inventory is served again after a read from zero", () => {
+    const c = caseOf("stale-continuation");
+    c.steps = [
+      { at: 0, do: "read" },
+      { at: 10, do: "change", expired: true },
+      { at: 20, do: "read", offset: 1 },
+      { at: 30, do: "read" },
+      { at: 40, do: "read", offset: 1 },
+    ];
+    expect(replayReview(c).refusals).toEqual([{ at: 20, code: "not-found" }]);
+  });
+
+  test("an attempt number that does not move on is a defect of the case", () => {
+    const c = caseOf("reopened-thread");
+    stepAt(c, "restart", 80).attempt = 1;
+    expect(runReviewCase(c)).toContain("attempt 1 does not follow");
+  });
+
   test("a wrong expectation fails, whatever the model does", () => {
     const c = caseOf("overflow");
-    c.expect.findings = ["thread 1000..1199@1", "review-body body-1/f-1@3"];
+    c.expect.findings = ["thread 1000..1204@1", "review-body body-1/f-1@3"];
     expect(runReviewCase(c).join("\n")).toContain("expected findings");
   });
 
@@ -161,6 +345,72 @@ describe("review case format", () => {
     expect(
       problems((c) => c.expect.refusals.push({ at: 20, code: "too-old" })),
     ).toContain("unknown refusal too-old");
+  });
+
+  test("a mistyped finding is refused wherever a step names one", () => {
+    const bad = "thread th 1";
+    const found = problems((c) => {
+      stepAt(c, "propose", 60).findings = ["thread th-1@1", bad];
+      stepAt(c, "propose", 110).replies = [bad];
+    });
+    expect(found.filter((p) => p === `"${bad}" names no finding`)).toHaveLength(
+      2,
+    );
+    expect(() => expand([bad])).toThrow("names no finding");
+  });
+
+  test("a thread write names one finding, and no other write does", () => {
+    const write = (edit: Partial<Write>) =>
+      problems((c) => Object.assign(stepAt(c, "write", 130), edit));
+    expect(write({ kind: "reply" })).toEqual(["reply needs target"]);
+    expect(write({ kind: "resolve" })).toEqual(["resolve needs target"]);
+    expect(write({ kind: "resolve", target: "th-1" })).toEqual([
+      '"th-1" names no single finding',
+    ]);
+    expect(write({ kind: "reply", target: "thread 1..2@1" })).toEqual([
+      '"thread 1..2@1" names no single finding',
+    ]);
+    expect(write({ target: "thread th-1@1" })).toEqual([
+      "push takes no target",
+    ]);
+  });
+
+  test("a value outside its list is refused", () => {
+    for (const [at, field, value, problem] of [
+      [0, "reply", "delayed", "read reply cannot be delayed"],
+      [0, "projection", "ci", "read projection cannot be ci"],
+      [60, "disposition", "done", "propose disposition cannot be done"],
+      [60, "reply", "late", "propose reply cannot be late"],
+      [130, "kind", "label", "write kind cannot be label"],
+    ] as const)
+      expect(
+        problems((c) =>
+          Object.assign(c.steps.find((s) => s.at === at) ?? {}, {
+            [field]: value,
+          }),
+        ),
+      ).toEqual([problem]);
+    const partial = caseOf("partial-review-result");
+    Object.assign(stepAt(partial, "result", 40), { coverage: "full" });
+    expect(parseReviewCase(JSON.stringify(partial)).problems).toEqual([
+      "result coverage cannot be full",
+    ]);
+  });
+
+  test("an unknown echoed field is refused", () => {
+    expect(
+      problems((c) =>
+        Object.assign(stepAt(c, "propose", 60), { echo: { head: "x" } }),
+      ),
+    ).toEqual(["unknown echo field head"]);
+  });
+
+  test("a scope change needs a new digest", () => {
+    const c = caseOf("revoked-scope");
+    delete (stepAt(c, "change", 50) as Change).inventoryDigest;
+    expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
+      "change at 50s keeps the digest of another inventory",
+    ]);
   });
 
   test("a changed source needs a new digest and evidence revision", () => {

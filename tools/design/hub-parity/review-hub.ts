@@ -6,6 +6,7 @@ import type { Fault } from "./review-faults.ts";
 import { digestOf, frameIssues, targetLists } from "./review-frames.ts";
 import { expand, type Finding } from "./review-inventory.ts";
 import type { ReviewPage } from "./review-orders.ts";
+import type { Refusal } from "./review-proposal.ts";
 import type { Binding, Change, ReviewCase } from "./review-types.ts";
 
 /** One inventory, its findings in byte order, as it was when first read. */
@@ -51,7 +52,7 @@ export const pageDigest = (payload: Record<string, unknown>): string =>
   digestOf([payload.reviewPage, payload.threads, payload.summaryFindings]);
 
 export type ReadReply =
-  | { code: string }
+  | Refusal
   | { frame: { payload: Record<string, unknown> } & Record<string, unknown> };
 
 export class ReviewHub {
@@ -102,8 +103,8 @@ export class ReviewHub {
   ): ReadReply {
     const denied = this.#denied(grantRevision);
     if (denied) return { code: denied };
-    if (frameIssues("world.read", request).length > 0)
-      return { code: "invalid-request" };
+    const issues = frameIssues("world.read", request);
+    if (issues.length > 0) return { code: "invalid-request", issues };
     const frozen = page ? this.#resume(page) : this.#freeze();
     if ("code" in frozen) return frozen;
     if (
@@ -151,9 +152,9 @@ export class ReviewHub {
       this.#fault !== "serve-changed-inventory"
     )
       return { code: "invalid-request" };
-    if (!named || named.findings.length !== total)
-      return { code: "invalid-request" };
-    return named;
+    const known =
+      named?.findings.length === total || this.#fault === "serve-other-total";
+    return named && known ? named : { code: "invalid-request" };
   }
 
   #serve(

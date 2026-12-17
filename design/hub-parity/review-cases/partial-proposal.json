@@ -24,26 +24,68 @@
     "pages": [2, 1]
   },
   "steps": [
-    { "at": 0, "do": "read" },
-    { "at": 10, "do": "read", "offset": 2 },
-    { "at": 20, "do": "handoff", "order": "o-1", "offset": 0 },
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "read",
+      "offset": 2
+    },
+    {
+      "at": 20,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
     {
       "at": 30,
       "do": "propose",
       "order": "o-1",
-      "findings": ["thread th-1@1"]
+      "findings": ["thread th-1@1"],
+      "disposition": "fixed"
     },
-    { "at": 40, "do": "settle", "order": "o-1" },
-    { "at": 50, "do": "handoff", "order": "o-2", "offset": 2 },
-    { "at": 60, "do": "write", "kind": "push" }
+    {
+      "at": 40,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 50,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 2
+    },
+    {
+      "at": 60,
+      "do": "write",
+      "kind": "push"
+    }
   ],
   "expect": {
     "findings": [],
-    "assignments": [{ "order": "o-1", "attempt": 1, "offset": 0, "count": 2 }],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 2
+      }
+    ],
     "refusals": [
-      { "at": 30, "code": "partial-page" },
-      { "at": 50, "code": "round-incomplete" },
-      { "at": 60, "code": "review-incomplete" }
+      {
+        "at": 30,
+        "code": "page-mismatch"
+      },
+      {
+        "at": 50,
+        "code": "round-incomplete"
+      },
+      {
+        "at": 60,
+        "code": "review-incomplete"
+      }
     ],
     "covered": false,
     "reviewSatisfied": false,

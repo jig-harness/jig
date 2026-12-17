@@ -15,20 +15,58 @@
     "evidenceRevision": 82,
     "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
   },
-  "inventory": { "findings": ["review-body body-1/f-1@1"], "pages": [1] },
+  "inventory": {
+    "findings": ["review-body body-1/f-1@1"],
+    "pages": [1]
+  },
   "steps": [
-    { "at": 0, "do": "read" },
-    { "at": 10, "do": "handoff", "order": "o-1", "offset": 0 },
-    { "at": 20, "do": "propose", "order": "o-1", "evidenceRevision": 81 },
-    { "at": 30, "do": "settle", "order": "o-1" },
-    { "at": 40, "do": "write", "kind": "push" }
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 20,
+      "do": "propose",
+      "order": "o-1",
+      "evidenceRevision": 81,
+      "disposition": "fixed"
+    },
+    {
+      "at": 30,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 40,
+      "do": "write",
+      "kind": "push"
+    }
   ],
   "expect": {
     "findings": [],
-    "assignments": [{ "order": "o-1", "attempt": 1, "offset": 0, "count": 1 }],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 1
+      }
+    ],
     "refusals": [
-      { "at": 20, "code": "stale-revision" },
-      { "at": 40, "code": "review-incomplete" }
+      {
+        "at": 20,
+        "code": "stale-revision"
+      },
+      {
+        "at": 40,
+        "code": "review-incomplete"
+      }
     ],
     "covered": false,
     "reviewSatisfied": false,

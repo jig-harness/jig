@@ -22,6 +22,7 @@ export interface Read {
   at: number;
   offset?: number;
   digest?: string;
+  total?: number;
   grantRevision?: number;
   projection?: "threads";
   reply?: Delivery;
@@ -32,6 +33,15 @@ export interface Handoff {
   order: string;
   offset: number;
 }
+/** What a proposal says it answers, where that is not what it was handed. */
+export interface Echo {
+  order?: string;
+  workId?: string;
+  attempt?: number;
+  offset?: number;
+  total?: number;
+  inventoryDigest?: string;
+}
 export interface Propose {
   do: "propose";
   at: number;
@@ -40,6 +50,7 @@ export interface Propose {
   evidenceRevision?: number;
   disposition?: "fixed" | "deferred" | "needs-human";
   replies?: string[];
+  echo?: Echo;
   reply?: Delivery;
 }
 export interface Change
@@ -57,6 +68,8 @@ export interface Result {
   do: "result";
   at: number;
   coverage: "complete" | "partial";
+  /** What the review was for; the required purpose when absent. */
+  purpose?: string;
   headSha?: string;
   baseSha?: string;
   policyRevision?: number;
@@ -111,4 +124,6 @@ export interface Run extends Expectation {
   walked: string | null;
   /** Frames the replay built that the protocol does not accept. */
   defects: string[];
+  /** Why each frame refused as `invalid-request` broke the protocol. */
+  rejected: string[];
 }
