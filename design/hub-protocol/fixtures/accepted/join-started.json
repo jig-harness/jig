@@ -1,0 +1,15 @@
+{
+  "kind": "join.started",
+  "v": 1,
+  "id": "join-start-01-rep",
+  "replyTo": "join-start-01",
+  "payload": {
+    "joinId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0001",
+    "pollToken": "c2VjcmV0X3BvbGxfdG9rZW5fMDE",
+    "userCode": "JIG4-K8M1",
+    "verificationUri": "https://hub.example.internal/enroll",
+    "pollIntervalMs": 3000,
+    "expiresAtMs": 1765904600000,
+    "challenge": "Y2hhbGxlbmdlX2pvaW5fc3RhcnRfMDE"
+  }
+}

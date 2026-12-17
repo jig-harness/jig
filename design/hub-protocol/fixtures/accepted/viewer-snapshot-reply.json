@@ -1,0 +1,57 @@
+{
+  "kind": "viewer.snapshot",
+  "v": 1,
+  "id": "vs-1-rep",
+  "replyTo": "vs-1",
+  "meta": {
+    "serverTimeMs": 1765900501000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "00f067aa0ba902b7",
+    "requestId": "vs-1",
+    "retryMs": null
+  },
+  "payload": {
+    "cursor": "cur_v_g11_s1400",
+    "page": {
+      "limit": 50,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 1400,
+      "totalEstimate": 1
+    },
+    "streamSeq": 1400,
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "serverTimeMs": 1765900501000,
+    "rows": [
+      {
+        "workId": "w7",
+        "repoId": "acme/app",
+        "hostId": "11111111111111111111111111111111",
+        "state": "ready-to-merge",
+        "evidenceRevision": 81,
+        "updatedAtMs": 1765900490000,
+        "checking": false,
+        "readinessExpiresAtMs": 1765900800000,
+        "mergeCommand": "gh pr merge 7 --squash --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "inbox": [
+      {
+        "inboxId": "inb-1",
+        "workId": "w7",
+        "repoId": "acme/app",
+        "category": "merge-ready",
+        "summary": "PR #7 passed all checks and is ready to merge",
+        "createdAtMs": 1765900490000
+      }
+    ],
+    "health": {
+      "quarantineActive": false,
+      "activeHosts": 3,
+      "degradedSources": [],
+      "escalatedEffects": 0
+    }
+  }
+}

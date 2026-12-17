@@ -1,0 +1,15 @@
+{
+  "kind": "epoch.current",
+  "v": 1,
+  "id": "ep-1-rep",
+  "replyTo": "ep-1",
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "recoveryEpoch": 3,
+    "quarantineActive": true,
+    "quarantineEndsAtMs": 1765901360000,
+    "issuedAtMs": 1765901000000,
+    "challenge": "Y2hhbGxlbmdlX2Vwb2NoXzAx",
+    "retryMs": 15000
+  }
+}

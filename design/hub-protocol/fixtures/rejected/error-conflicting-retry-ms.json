@@ -1,0 +1,17 @@
+{
+  "kind": "error",
+  "v": 1,
+  "id": "err-retry-mismatch-01",
+  "replyTo": "req-01",
+  "meta": {
+    "serverTimeMs": 1765900050000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "retryMs": 1000
+  },
+  "payload": {
+    "code": "hub-busy",
+    "reason": "work partition writer queue saturated",
+    "traceId": "tr-retry-01",
+    "retryMs": 5000
+  }
+}

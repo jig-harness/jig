@@ -1,0 +1,14 @@
+{
+  "kind": "effect.refused",
+  "v": 1,
+  "id": "eref-1",
+  "replyTo": "er-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 3,
+    "expectedEvidenceRevision": 81,
+    "currentEvidenceRevision": 82,
+    "code": "stale-revision",
+    "currentHeadSha": "cccccccccccccccccccccccccccccccccccccccc"
+  }
+}

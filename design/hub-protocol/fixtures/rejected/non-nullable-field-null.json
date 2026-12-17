@@ -1,0 +1,18 @@
+{
+  "kind": "tracker.observed",
+  "v": 1,
+  "id": "bad-21",
+  "payload": {
+    "idempotencyKey": "t-bad",
+    "observations": [
+      {
+        "sourceInstanceId": "linear:acme",
+        "itemId": "ENG-1",
+        "sourceRevision": 1,
+        "observedAtMs": 1765900000000,
+        "state": null,
+        "labels": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "kind": "host.ack",
+  "v": 1,
+  "id": "ack-1",
+  "payload": {
+    "streamSeq": 906,
+    "cursor": "cur_host_h1_g5_s906"
+  }
+}

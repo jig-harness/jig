@@ -1,0 +1,14 @@
+{
+  "kind": "host.status",
+  "v": 1,
+  "id": "hs-cfg-applied-1",
+  "payload": {
+    "hostSampleSeq": 42,
+    "sampledAtMs": 1765900800000,
+    "availableSlots": 6,
+    "activeAttempts": 10,
+    "degraded": false,
+    "appliedConfigRevision": 4,
+    "configStatus": "applied"
+  }
+}

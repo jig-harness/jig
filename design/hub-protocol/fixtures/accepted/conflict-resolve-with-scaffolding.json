@@ -1,0 +1,59 @@
+{
+  "kind": "conflict.resolve",
+  "v": 1,
+  "id": "ord-scaf-01",
+  "payload": {
+    "workId": "w7",
+    "attempt": 3,
+    "authorityGeneration": 7,
+    "repo": "acme/app",
+    "prNumber": 7,
+    "branch": "jig/feat-7",
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "evidenceRevision": 81,
+      "snapshotRef": "snapshots/w7-r81.json"
+    },
+    "execution": {
+      "workspaceRef": "worktrees/w7-a3",
+      "outputDir": "artifacts/w7-a3",
+      "procedure": "resolve-conflicts",
+      "model": "claude-sonnet-4-6",
+      "effort": "high",
+      "deadlineAtMs": 1765900600000
+    },
+    "publicationMode": "proposal-only",
+    "contextBundles": [
+      {
+        "bundleId": "org-rules-core",
+        "repoId": "acme/agent-scaffolding",
+        "commitSha": "1111111111111111111111111111111111111111",
+        "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+        "role": "rules"
+      }
+    ],
+    "requiredConnectors": [
+      "mcp:org-knowledge-ro"
+    ],
+    "contextMounts": [
+      {
+        "bundleId": "org-rules-core",
+        "commitSha": "1111111111111111111111111111111111111111",
+        "mountPath": "scaffolding/org-rules-core",
+        "readOnly": true,
+        "role": "rules"
+      }
+    ],
+    "approvedConnectors": [
+      {
+        "connectorId": "mcp:org-knowledge-ro",
+        "transport": "unix-socket",
+        "endpointRef": "run/connectors/org-knowledge-ro.sock",
+        "readOnly": true
+      }
+    ]
+  }
+}

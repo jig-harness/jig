@@ -1,0 +1,20 @@
+{
+  "kind": "effect.admitted",
+  "v": 1,
+  "id": "ea-1",
+  "replyTo": "ec-1",
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "effectKind": "git.push",
+    "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "hostId": "11111111111111111111111111111111",
+    "incarnation": "inc-20261216-01",
+    "authorityGeneration": 7,
+    "grantRevision": 5,
+    "admittedAtMs": 1765900050000,
+    "receiptExpiresAtMs": 1765900170000,
+    "evidenceDeadlineAtMs": 1765900110000
+  }
+}

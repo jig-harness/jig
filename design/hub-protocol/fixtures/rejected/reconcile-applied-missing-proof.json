@@ -1,0 +1,11 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "bad-8",
+  "payload": {
+    "idempotencyKey": "rec:bad:ap",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-applied"
+  }
+}

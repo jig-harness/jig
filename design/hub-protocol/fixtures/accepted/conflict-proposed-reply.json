@@ -1,0 +1,39 @@
+{
+  "kind": "conflict.proposed",
+  "v": 1,
+  "id": "prop-1",
+  "replyTo": "ord-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 3,
+    "evidenceRevision": 81,
+    "expectedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "artifacts": [
+      {
+        "artifactId": "patch-1",
+        "kind": "patch",
+        "relativePath": "rebased.patch",
+        "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "sizeBytes": 1200
+      }
+    ],
+    "checksPassed": true,
+    "usage": {
+      "inputTokens": 10000,
+      "outputTokens": 900,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "stage": "conflict.resolve",
+          "inputTokens": 10000,
+          "outputTokens": 900,
+          "startedAtMs": 1765900010000,
+          "endedAtMs": 1765900038000
+        }
+      ]
+    },
+    "summary": "Resolved conflict cleanly."
+  }
+}

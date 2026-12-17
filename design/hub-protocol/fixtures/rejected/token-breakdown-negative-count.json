@@ -1,0 +1,35 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "bad-tok-1",
+  "payload": {
+    "idempotencyKey": "result:w7:3:badtok",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "terminal",
+    "outcome": "completed",
+    "evidenceRevision": 81,
+    "executionMeta": {
+      "procedure": "resolve-conflicts",
+      "model": "claude-sonnet-4-6",
+      "exitCode": 0,
+      "durationMs": 1000
+    },
+    "usage": {
+      "inputTokens": 100,
+      "outputTokens": 50,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "inputTokens": -5,
+          "outputTokens": 50,
+          "startedAtMs": 1765900005000,
+          "endedAtMs": 1765900006000
+        }
+      ]
+    },
+    "completedAtMs": 1765900006000
+  }
+}

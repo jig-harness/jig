@@ -1,0 +1,16 @@
+{
+  "kind": "intake.inventory.submit",
+  "v": 1,
+  "id": "inv-mode-b-no-att",
+  "payload": {
+    "idempotencyKey": "inv:scan3:no-att",
+    "scanBoundaryId": "33333333333333333333333333333333",
+    "grantRevision": 5,
+    "pageSeq": 1,
+    "totalPages": 1,
+    "complete": true,
+    "consistencyMode": "consistent-snapshot",
+    "presentIds": ["ENG-42"],
+    "snapshotToken": "snap-lin-03"
+  }
+}

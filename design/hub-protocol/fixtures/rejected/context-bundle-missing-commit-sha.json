@@ -1,0 +1,21 @@
+{
+  "kind": "policy.sync",
+  "v": 1,
+  "id": "bad-cb-1",
+  "payload": {
+    "idempotencyKey": "pol:acme/app:bad1",
+    "repo": "acme/app",
+    "defaultBranch": "main",
+    "defaultBranchSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "policyVersion": 2,
+    "contextBundles": [
+      {
+        "bundleId": "org-rules-core",
+        "repoId": "acme/agent-scaffolding",
+        "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+        "role": "rules"
+      }
+    ]
+  }
+}

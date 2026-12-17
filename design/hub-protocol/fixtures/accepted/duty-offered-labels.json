@@ -1,0 +1,25 @@
+{
+  "kind": "duty.offered",
+  "v": 1,
+  "id": "duty-labels-01",
+  "payload": {
+    "streamSeq": 1410,
+    "offerId": "99999999999999999999999999990011",
+    "workId": "w7",
+    "repo": "acme/app",
+    "dutyKind": "labels",
+    "target": {
+      "dutyKind": "labels",
+      "prNumber": 7,
+      "labelDelta": {
+        "add": ["jig:ready"],
+        "remove": ["jig:driving"]
+      }
+    },
+    "ownerGeneration": 3,
+    "evidenceRevision": 85,
+    "evaluationGeneration": 14,
+    "grantRevision": 4,
+    "offerExpiresAtMs": 1765900900000
+  }
+}

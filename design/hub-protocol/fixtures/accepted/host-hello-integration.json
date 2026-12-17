@@ -1,0 +1,44 @@
+{
+  "kind": "host.hello",
+  "v": 1,
+  "id": "hh-2-rep",
+  "replyTo": "hh-2",
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "hostId": "11111111111111111111111111111111",
+    "incarnation": "inc-20261216-02",
+    "fencedIncarnation": "inc-20261216-01",
+    "grantRevision": 5,
+    "grantExpiresAtMs": 1765910000000,
+    "authorityGeneration": 7,
+    "bindingAuthorityGenerations": {
+      "acmeApp": 7
+    },
+    "recoveryEpoch": 3,
+    "quarantineActive": false,
+    "quarantineEndsAtMs": null,
+    "scope": {
+      "repositories": [
+        "acme/app"
+      ],
+      "queues": [
+        "default"
+      ],
+      "integrationNamespaces": [
+        "int:linear-acme"
+      ],
+      "sourceBindings": [
+        {
+          "sourceInstanceId": "linear:acme",
+          "scope": "team:eng",
+          "factFamilies": [
+            "tracker",
+            "inventory"
+          ]
+        }
+      ]
+    },
+    "manifestDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "serverTimeMs": 1765900000000
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "kind": "error",
+  "v": 1,
+  "id": "err-meta-01",
+  "replyTo": "wl-req-01",
+  "meta": {
+    "serverTimeMs": 1765900550000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "00f067aa0ba902b7",
+    "requestId": "wl-req-01",
+    "retryMs": 5000
+  },
+  "payload": {
+    "code": "grant-changed",
+    "reason": "viewer grantRevision advanced from 11 to 12; reload from page 1",
+    "retryMs": 5000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "details": {
+      "previousGrantRevision": 11,
+      "currentGrantRevision": 12
+    }
+  }
+}

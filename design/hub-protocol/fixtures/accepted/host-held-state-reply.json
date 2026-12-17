@@ -1,0 +1,40 @@
+{
+  "kind": "host.held-state",
+  "v": 1,
+  "id": "hhs-1-rep",
+  "replyTo": "hhs-1",
+  "payload": {
+    "hostId": "11111111111111111111111111111111",
+    "activeIncarnation": "inc-20261216-02",
+    "serverTimeMs": 1765900140000,
+    "complete": true,
+    "page": {
+      "limit": 200,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 140,
+      "totalEstimate": 1
+    },
+    "activeLeases": [],
+    "ownerLeases": [],
+    "pendingReservations": [],
+    "uncertainEffects": [
+      {
+        "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+        "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+        "workId": "w9",
+        "attempt": 1,
+        "effectKind": "launch",
+        "target": {
+          "workflow": "conflict.resolve",
+          "model": "claude-sonnet-4-6",
+          "workspaceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "bindingAuthorityGeneration": 7
+        },
+        "incarnation": "inc-20261216-01",
+        "state": "possibly-started",
+        "admittedAtMs": 1765900100000
+      }
+    ]
+  }
+}

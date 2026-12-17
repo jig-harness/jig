@@ -1,0 +1,11 @@
+{
+  "kind": "work.decline",
+  "v": 1,
+  "id": "wd-conn-1",
+  "payload": {
+    "idempotencyKey": "decline:w7:offer1:conn",
+    "offerId": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0001",
+    "workId": "w7",
+    "reason": "connector-unapproved"
+  }
+}

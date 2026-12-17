@@ -1,0 +1,23 @@
+{
+  "kind": "viewer.batch",
+  "v": 1,
+  "id": "vb-2",
+  "replyTo": "vc-2",
+  "payload": {
+    "cursor": null,
+    "streamSeq": 1405,
+    "grantRevision": 12,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "serverTimeMs": 1765900520000,
+    "reset": true,
+    "updates": [],
+    "removals": [],
+    "scopeInvalidation": {
+      "reason": "grant-narrowed",
+      "removedRepositories": [
+        "acme/secret"
+      ]
+    }
+  }
+}

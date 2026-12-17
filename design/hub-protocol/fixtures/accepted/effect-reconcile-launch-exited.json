@@ -1,0 +1,18 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "erc-launch-exited",
+  "payload": {
+    "idempotencyKey": "rec:res1:exited",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-applied",
+    "appliedProof": {
+      "kind": "launch-exited",
+      "workerRunId": "run-w7-a3-01",
+      "exitCode": 0,
+      "zeroLiveProcesses": true,
+      "exitedAtMs": 1765900052800
+    }
+  }
+}

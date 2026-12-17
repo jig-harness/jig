@@ -1,0 +1,26 @@
+{
+  "kind": "owner.duty",
+  "v": 1,
+  "id": "ord-duty-1",
+  "payload": {
+    "workId": "w-base-1",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "repo": "acme/app",
+    "dutyKind": "red-base-check",
+    "snapshot": {
+      "mode": "inline-summary",
+      "snapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "evidenceRevision": 12,
+      "snapshotRef": "inline:base"
+    },
+    "execution": {
+      "workspaceRef": "worktrees/base-1",
+      "outputDir": "artifacts/base-1",
+      "procedure": "red-base-check",
+      "model": "claude-sonnet-4-6",
+      "deadlineAtMs": 1765900600000
+    },
+    "publicationMode": "proposal-only"
+  }
+}

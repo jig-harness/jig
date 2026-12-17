@@ -1,0 +1,16 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "wr-duty-1",
+  "payload": {
+    "idempotencyKey": "result:duty-labels:1:terminal",
+    "workId": "duty-labels-w7",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0099",
+    "resultKind": "terminal",
+    "outcome": "completed",
+    "evidenceRevision": 86,
+    "summary": "Projected jig:driving label onto PR 7 without invoking an LLM.",
+    "completedAtMs": 1765900601000
+  }
+}

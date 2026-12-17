@@ -1,0 +1,43 @@
+{
+  "kind": "world.snapshot",
+  "v": 1,
+  "id": "wsnap-1-rep",
+  "replyTo": "wsnap-1",
+  "payload": {
+    "workId": "w7",
+    "repo": "acme/app",
+    "evidenceRevision": 84,
+    "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "snapshotDigest": "sha256:5151515151515151515151515151515151515151515151515151515151515151",
+    "pr": {
+      "prNumber": 7,
+      "branch": "jig/feat-7",
+      "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mergeableState": "clean"
+    },
+    "threads": [
+      {
+        "threadId": "thr-901",
+        "threadRevision": 3,
+        "path": "src/queue.ts",
+        "resolved": false
+      }
+    ],
+    "failedChecks": [
+      {
+        "provider": "github-actions",
+        "runId": "run-7781",
+        "runAttempt": 1,
+        "checkName": "unit-tests"
+      }
+    ],
+    "policy": {
+      "policyDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "policyVersion": 2,
+      "mergeDelegated": true
+    },
+    "serverTimeMs": 1765903000000
+  }
+}

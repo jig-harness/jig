@@ -1,0 +1,68 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "erc-overtaken-01",
+  "payload": {
+    "idempotencyKey": "rec:resA:burn-overtaken",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000a",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000a",
+    "resolution": "confirmed-absent",
+    "absenceEvidence": {
+      "kind": "local-burn-attestation",
+      "instanceId": "hub-prod-eu1",
+      "hostId": "11111111111111111111111111111111",
+      "incarnation": "inc-20261216-01",
+      "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000a",
+      "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000a",
+      "baseAnchorSeq": 8,
+      "baseAnchorDigest": "sha256:0808080808080808080808080808080808080808080808080808080808080808",
+      "anchoredTipSeq": 12,
+      "anchoredTipDigest": "sha256:421cf0bd4997720adcf11f3dcd4f748890b7a7b2dec6eba2cd9df56d40a13c03",
+      "journalSeq": 10,
+      "journalPrevDigest": "sha256:5c91740ed0dd21a3776ea6bc84a6a45de9440d56455c578c137a44718effc012",
+      "checkpointKind": "hub-highwater",
+      "checkpointSeq": 12,
+      "checkpointTipDigest": "sha256:421cf0bd4997720adcf11f3dcd4f748890b7a7b2dec6eba2cd9df56d40a13c03",
+      "chainProof": [
+        {
+          "seq": 9,
+          "prevDigest": "sha256:0808080808080808080808080808080808080808080808080808080808080808",
+          "entryKind": "consume-pending",
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000a",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000a",
+          "recordedAtMs": 1765900050000,
+          "entryDigest": "sha256:5c91740ed0dd21a3776ea6bc84a6a45de9440d56455c578c137a44718effc012"
+        },
+        {
+          "seq": 10,
+          "prevDigest": "sha256:5c91740ed0dd21a3776ea6bc84a6a45de9440d56455c578c137a44718effc012",
+          "entryKind": "burned-unused",
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000a",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000a",
+          "recordedAtMs": 1765900051000,
+          "entryDigest": "sha256:2381a3ce9b8719cf8042af7460adb016a286b1e9d4e180432efdb79533261c5e"
+        },
+        {
+          "seq": 11,
+          "prevDigest": "sha256:2381a3ce9b8719cf8042af7460adb016a286b1e9d4e180432efdb79533261c5e",
+          "entryKind": "consume-pending",
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000b",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000b",
+          "recordedAtMs": 1765900052000,
+          "entryDigest": "sha256:5cd058c9433440e653a1344f762b76dc1d6621ae422de6874156665ad5d1d7af"
+        },
+        {
+          "seq": 12,
+          "prevDigest": "sha256:5cd058c9433440e653a1344f762b76dc1d6621ae422de6874156665ad5d1d7af",
+          "entryKind": "burned-unused",
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000b",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000b",
+          "recordedAtMs": 1765900053000,
+          "entryDigest": "sha256:421cf0bd4997720adcf11f3dcd4f748890b7a7b2dec6eba2cd9df56d40a13c03"
+        }
+      ],
+      "burnedAtMs": 1765900051000,
+      "signature": "c2lnbmVkX292ZXJ0YWtlbl9idXJuX2F0dGVzdGF0aW9uXzAx"
+    }
+  }
+}

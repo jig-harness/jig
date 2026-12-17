@@ -1,0 +1,12 @@
+{
+  "kind": "host.status",
+  "v": 1,
+  "id": "bad-17",
+  "payload": {
+    "hostSampleSeq": 1,
+    "sampledAtMs": "2026-12-16T23:00:00Z",
+    "availableSlots": 1,
+    "activeAttempts": 0,
+    "degraded": false
+  }
+}

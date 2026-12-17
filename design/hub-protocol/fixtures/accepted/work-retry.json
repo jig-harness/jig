@@ -1,0 +1,11 @@
+{
+  "kind": "work.retry",
+  "v": 1,
+  "id": "wr-1",
+  "payload": {
+    "workId": "w7",
+    "expectedEvidenceRevision": 81,
+    "idempotencyKey": "retry:w7:81",
+    "reason": "rerun flaky check"
+  }
+}

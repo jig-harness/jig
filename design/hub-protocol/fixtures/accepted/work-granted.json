@@ -1,0 +1,28 @@
+{
+  "kind": "work.granted",
+  "v": 1,
+  "id": "wg-1",
+  "replyTo": "wc-1",
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "hostId": "11111111111111111111111111111111",
+    "incarnation": "inc-20261216-01",
+    "authorityGeneration": 7,
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "leaseExpiresAtMs": 1765900122000,
+    "evidenceRevision": 81,
+    "evaluationGeneration": 12,
+    "grantRevision": 5,
+    "target": {
+      "targetKind": "pr-branch",
+      "prNumber": 7,
+      "branch": "jig/feat-7",
+      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "serverTimeMs": 1765900002000,
+    "replayed": true
+  }
+}

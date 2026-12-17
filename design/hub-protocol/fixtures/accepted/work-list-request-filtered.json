@@ -1,0 +1,38 @@
+{
+  "kind": "work.list",
+  "v": 1,
+  "id": "wl-req-01",
+  "payload": {
+    "limit": 50,
+    "sort": [
+      {
+        "field": "priority",
+        "direction": "asc"
+      },
+      {
+        "field": "updatedAtMs",
+        "direction": "desc"
+      }
+    ],
+    "filter": {
+      "repoIds": ["acme/app"],
+      "epicIds": ["EPIC-12"],
+      "workflowStates": ["in-progress", "queued", "blocked", "done"],
+      "driveStates": ["driving", "ready", "checking"],
+      "blockerKinds": ["conflict", "dependency-blocked"],
+      "mergeReadiness": ["ready", "checking"],
+      "includeRecentlyDone": true,
+      "assignees": ["alice"],
+      "issueLabels": {
+        "any": ["backend", "hub"],
+        "none": ["wontfix"]
+      },
+      "pullLabels": {
+        "all": ["jig:driving"]
+      },
+      "titleContains": "rebase",
+      "query": "ENG-42",
+      "updatedAfterMs": 1765800000000
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "kind": "lease.renew",
+  "v": 1,
+  "id": "lr-both-1",
+  "payload": {
+    "leases": [
+      {
+        "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+        "workId": "w7",
+        "attempt": 3
+      }
+    ],
+    "ownerLeases": [
+      {
+        "ownerLeaseId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0001",
+        "repo": "acme/app",
+        "ownerGeneration": 2
+      }
+    ]
+  }
+}

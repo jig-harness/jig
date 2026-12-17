@@ -1,0 +1,28 @@
+{
+  "kind": "intake.inventory.submit",
+  "v": 1,
+  "id": "inv-1",
+  "payload": {
+    "idempotencyKey": "inv:scan1:p1",
+    "scanBoundaryId": "11111111111111111111111111111111",
+    "grantRevision": 5,
+    "pageSeq": 1,
+    "totalPages": 1,
+    "complete": true,
+    "consistencyMode": "consistent-snapshot",
+    "presentIds": ["ENG-42", "ENG-43"],
+    "snapshotToken": "snap-lin-01",
+    "providerSnapshotAttestation": {
+      "providerId": "linear-cloud",
+      "sourceInstanceId": "linear-prod-1",
+      "scope": "team:ENG",
+      "scanBoundaryId": "11111111111111111111111111111111",
+      "baselineEvidenceRevision": 120,
+      "pageChainDigest": "sha256:9191919191919191919191919191919191919191919191919191919191919191",
+      "totalPages": 1,
+      "completenessScope": "full-scope-complete",
+      "generatedAtMs": 1765900009500,
+      "providerSignature": "cHJvdmlkZXJfc2lnbmVkX3NuYXBzaG90X2F0dGVzdGF0aW9uXzAx"
+    }
+  }
+}

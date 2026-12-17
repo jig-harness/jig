@@ -1,0 +1,5 @@
+{
+  "title": "feat(hub): add per-model token and cache metric capture",
+  "body": "Captures structured per-model tokenBreakdown[] on work.result while preserving tri-state semantics for unreported cache buckets.",
+  "draft": true
+}

@@ -1,0 +1,13 @@
+{
+  "kind": "host.status",
+  "v": 1,
+  "id": "hs-bad-cfg-status",
+  "payload": {
+    "hostSampleSeq": 43,
+    "sampledAtMs": 1765900805000,
+    "availableSlots": 6,
+    "activeAttempts": 10,
+    "degraded": false,
+    "configStatus": "pending"
+  }
+}

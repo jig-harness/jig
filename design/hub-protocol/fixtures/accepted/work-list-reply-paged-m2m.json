@@ -1,0 +1,121 @@
+{
+  "kind": "work.list",
+  "v": 1,
+  "id": "wl-rep-01",
+  "replyTo": "wl-req-01",
+  "meta": {
+    "serverTimeMs": 1765900555000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "11f067aa0ba902b8",
+    "requestId": "wl-req-01",
+    "retryMs": null
+  },
+  "payload": {
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "serverTimeMs": 1765900555000,
+    "items": [
+      {
+        "workId": "w7",
+        "repoId": "acme/app",
+        "hostId": "11111111111111111111111111111111",
+        "prNumber": 7,
+        "issueKey": "ENG-42",
+        "title": "Fix rebase race in dispatch queue",
+        "url": "https://github.com/acme/app/pull/7",
+        "state": "running",
+        "evidenceRevision": 84,
+        "updatedAtMs": 1765900550000,
+        "checking": false,
+        "readinessExpiresAtMs": null,
+        "mergeCommand": null,
+        "epicId": "EPIC-12",
+        "parentIssueId": "EPIC-12",
+        "blockedBy": [
+          {
+            "trackerInstanceId": "linear:acme",
+            "namespace": "ENG",
+            "issueId": "lin-41",
+            "issueKey": "ENG-41"
+          }
+        ],
+        "workflowState": "in-progress",
+        "closedAtMs": null,
+        "assignee": "alice",
+        "author": "alice",
+        "requestedReviewers": ["bob"],
+        "isDraft": false,
+        "issueLabels": ["backend", "hub"],
+        "pullLabels": ["jig:driving"],
+        "commentCount": 5,
+        "unresolvedThreadCount": 1,
+        "mergeableState": "clean",
+        "ciStatus": "passed",
+        "additions": 142,
+        "deletions": 38,
+        "changedFiles": 6,
+        "driveState": "driving",
+        "blockerKinds": ["review-needed", "dependency-blocked"],
+        "mergeReadiness": "blocked",
+        "linkedIssues": [
+          {
+            "trackerInstanceId": "linear:acme",
+            "namespace": "ENG",
+            "issueId": "lin-42",
+            "issueKey": "ENG-42",
+            "title": "Fix rebase race in dispatch queue",
+            "url": "https://linear.app/acme/issue/ENG-42",
+            "workflowState": "in-progress",
+            "epicId": "EPIC-12",
+            "assignee": "alice",
+            "labels": ["backend", "hub"],
+            "linkSource": "tracker"
+          },
+          {
+            "trackerInstanceId": "linear:acme",
+            "namespace": "ENG",
+            "issueId": "lin-43",
+            "issueKey": "ENG-43",
+            "title": "Add regression test for concurrent push",
+            "workflowState": "in-progress",
+            "epicId": "EPIC-12",
+            "assignee": "alice",
+            "labels": ["backend"],
+            "linkSource": "pr-body"
+          }
+        ],
+        "linkedPulls": [
+          {
+            "forgeId": "github:acme",
+            "repoId": "acme/app",
+            "pullId": "pr-7",
+            "prNumber": 7,
+            "title": "Fix rebase race in dispatch queue",
+            "url": "https://github.com/acme/app/pull/7",
+            "state": "open",
+            "isDraft": false,
+            "author": "alice",
+            "requestedReviewers": ["bob"],
+            "ciStatus": "passed",
+            "mergeableState": "clean",
+            "commentCount": 5,
+            "unresolvedThreadCount": 1,
+            "additions": 142,
+            "deletions": 38,
+            "changedFiles": 6,
+            "labels": ["jig:driving"],
+            "linkSource": "dispatcher"
+          }
+        ]
+      }
+    ],
+    "page": {
+      "limit": 50,
+      "nextCursor": "cur_wl_g11_w84_p2",
+      "hasMore": true,
+      "watermarkRevision": 84,
+      "totalEstimate": 73
+    }
+  }
+}

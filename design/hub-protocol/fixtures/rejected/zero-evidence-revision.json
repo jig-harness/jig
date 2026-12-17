@@ -1,0 +1,10 @@
+{
+  "kind": "work.retry",
+  "v": 1,
+  "id": "bad-23",
+  "payload": {
+    "workId": "w7",
+    "expectedEvidenceRevision": 0,
+    "idempotencyKey": "k-zero"
+  }
+}

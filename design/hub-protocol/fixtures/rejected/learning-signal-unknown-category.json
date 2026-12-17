@@ -1,0 +1,43 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "bad-sig-1",
+  "payload": {
+    "idempotencyKey": "result:w7:3:badsig",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "terminal",
+    "outcome": "completed",
+    "evidenceRevision": 81,
+    "executionMeta": {
+      "procedure": "resolve-conflicts",
+      "model": "claude-sonnet-4-6",
+      "exitCode": 0,
+      "durationMs": 1000
+    },
+    "usage": {
+      "inputTokens": 100,
+      "outputTokens": 50,
+      "tokenBreakdown": [
+        {
+          "provider": "anthropic",
+          "model": "claude-sonnet-4-6",
+          "inputTokens": 100,
+          "outputTokens": 50,
+          "startedAtMs": 1765900005000,
+          "endedAtMs": 1765900006000
+        }
+      ]
+    },
+    "learningSignals": [
+      {
+        "signalId": "sig-bad-1",
+        "category": "auto-mutate",
+        "targetRef": "policy:acme/app",
+        "summaryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    ],
+    "completedAtMs": 1765900006000
+  }
+}

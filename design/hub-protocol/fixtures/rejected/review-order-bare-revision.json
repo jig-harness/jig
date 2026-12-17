@@ -1,0 +1,31 @@
+{
+  "kind": "review.respond",
+  "v": 1,
+  "id": "bad-24",
+  "payload": {
+    "workId": "w7",
+    "attempt": 4,
+    "repo": "acme/app",
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "threads": [
+      {
+        "threadId": "th-1",
+        "revision": 3
+      }
+    ],
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "evidenceRevision": 82,
+      "snapshotRef": "s"
+    },
+    "execution": {
+      "workspaceRef": "w",
+      "procedure": "p",
+      "model": "m",
+      "deadlineAtMs": 1765900600000
+    },
+    "publicationMode": "proposal-only"
+  }
+}

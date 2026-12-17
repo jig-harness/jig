@@ -1,0 +1,50 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "erc-broken-prev-01",
+  "payload": {
+    "idempotencyKey": "rec:resA:broken-prev",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000a",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000a",
+    "resolution": "confirmed-absent",
+    "absenceEvidence": {
+      "kind": "local-burn-attestation",
+      "instanceId": "hub-prod-eu1",
+      "hostId": "11111111111111111111111111111111",
+      "incarnation": "inc-20261216-01",
+      "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000a",
+      "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000a",
+      "baseAnchorSeq": 8,
+      "baseAnchorDigest": "sha256:0808080808080808080808080808080808080808080808080808080808080808",
+      "anchoredTipSeq": 10,
+      "anchoredTipDigest": "sha256:2381a3ce9b8719cf8042af7460adb016a286b1e9d4e180432efdb79533261c5e",
+      "journalSeq": 10,
+      "journalPrevDigest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "checkpointKind": "hub-highwater",
+      "checkpointSeq": 10,
+      "checkpointTipDigest": "sha256:2381a3ce9b8719cf8042af7460adb016a286b1e9d4e180432efdb79533261c5e",
+      "chainProof": [
+        {
+          "seq": 9,
+          "prevDigest": "sha256:0808080808080808080808080808080808080808080808080808080808080808",
+          "entryKind": "consume-pending",
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000a",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000a",
+          "recordedAtMs": 1765900050000,
+          "entryDigest": "sha256:5c91740ed0dd21a3776ea6bc84a6a45de9440d56455c578c137a44718effc012"
+        },
+        {
+          "seq": 10,
+          "prevDigest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "entryKind": "burned-unused",
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a000a",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b000a",
+          "recordedAtMs": 1765900051000,
+          "entryDigest": "sha256:2381a3ce9b8719cf8042af7460adb016a286b1e9d4e180432efdb79533261c5e"
+        }
+      ],
+      "burnedAtMs": 1765900051000,
+      "signature": "c2lnbmVkX2Jyb2tlbl9wcmV2X2RpZ2VzdF8wMQ"
+    }
+  }
+}

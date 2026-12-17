@@ -1,0 +1,12 @@
+{
+  "kind": "lease.release",
+  "v": 1,
+  "id": "lrel-owner-1",
+  "payload": {
+    "idempotencyKey": "release-owner:acme/app:2",
+    "ownerLeaseId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0001",
+    "repo": "acme/app",
+    "ownerGeneration": 2,
+    "reason": "draining"
+  }
+}

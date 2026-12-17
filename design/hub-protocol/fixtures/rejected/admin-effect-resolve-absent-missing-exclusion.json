@@ -1,0 +1,17 @@
+{
+  "kind": "admin.effect.resolve",
+  "v": 1,
+  "id": "adm-bad-absent-1",
+  "payload": {
+    "idempotencyKey": "adm:res3:bad-absent",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0003",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0003",
+    "resolution": "operator-resolved",
+    "operatorId": "admin-alice",
+    "decision": "absent",
+    "senderExclusionProof": "Host h1 rebooted and token revoked.",
+    "externalCheckSummary": "Missing destination exclusion proof.",
+    "reason": "Should fail closed without destinationExclusionProof.",
+    "resolvedAtMs": 1765900400000
+  }
+}

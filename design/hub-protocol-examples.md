@@ -3,11 +3,20 @@
 A worker prepares a patch for pull request 7 in `sample/widgets`.
 Follow the repair from the first sign of a conflict to the refused push.
 
-These are illustrative bodies for the [hosted hub proposal](hosted-hub.md).
-After the [protocol design session](hub-interfaces.md#reviewing-the-complete-protocol),
-the [versioned registry](hub-interfaces.md#one-definition-for-each-message)
-will generate their replacements.
-Assume authenticated peers with compatible versions. The examples omit
+These are Stage 1 illustrative bodies for the [hosted hub proposal](hosted-hub.md).
+The authoritative Stage 2 protocol specification now lives in
+[design/hub-protocol/](hub-protocol/README.md) (with full annotated end-to-end
+traces in [design/hub-protocol/traces.md](hub-protocol/traces.md) and verified
+schemas/fixtures under `design/hub-protocol/schemas/` and
+`design/hub-protocol/fixtures/`). In Stage 2, transport and authentication
+context (`instanceId`, `credentialId`, `incarnation`, `authorityGeneration`,
+`recoveryEpoch`) moves exclusively into `RFC 9421` HTTP headers, top-level
+bare `revision` moves into explicitly named payload sequence fields
+(`evidenceRevision`, `hostSampleSeq`, `requestRevision`, `streamSeq`), and
+`leaseId` is enforced at the dispatcher/harness boundary and never passed to
+the local worker. Once `packages/protocol` is built, its generated examples
+will replace this illustrative walkthrough.
+Assume authenticated peers with compatible versions. The examples below omit
 routes, headers, proofs, credentials and the contents of local artifacts.
 The receiver checks identity and scope independently of the body.
 

@@ -3526,6 +3526,15 @@ make, use the entry's term instead.
   allowance), which corrects what *webhooks* lost or
   misordered. A change it finds that no webhook brought is counted as
   drift, the measure of whether webhooks can stay the main feed.
+- <a id="recovery-epoch"></a>**Recovery epoch** — a monotonically increasing
+  integer maintained by a *hub* outside its database backup and restore set and
+  advanced on every restore before opening any listener. Every enrolled host or
+  *integration runtime* fetches it through the hub-signed `POST /v1/epoch`
+  challenge-response route and signs it into `X-Jig-Recovery-Epoch` on every
+  enrolled `/v1/*` request, so any pre-restore signed proof fails closed even if
+  its one-use nonce was never seen. See
+  [host registration](design/hub-interfaces.md#registering-a-dispatcher) and
+  [restore recovery](design/hub-protocol/ordering-and-recovery.md#restore-fence-recovery-epoch-and-reopening-predicate).
 - **Change feed** — the *hub*'s signal that a target (a pull request, an
   issue) moved: a version per target that only grows, with the kinds of
   fact that changed (a push, checks, reviews, comments, labels, state). A
@@ -3563,12 +3572,15 @@ make, use the entry's term instead.
   claim* or *owner lease* passes during which its target stays the host's, so a host
   that stopped renewing stops acting before another host starts: the
   target lapses 6 minutes after the last renewal.
-- <a id="claim-quarantine"></a>**Claim quarantine** — the 6 minutes (a lease
-  and its *drain margin*) after a *hub* starts on a new database or a
-  restored backup, whose record of the claims it granted is missing or may
-  predate grants made since, during which it grants no new *hub claim*;
-  hosts replay the claims they hold in that time, and every other call
-  keeps working.
+- <a id="claim-quarantine"></a>**Claim quarantine** — the minimum 6-minute
+  window (a lease and its *drain margin*) after a *hub* starts on a new
+  database or a restored backup during which the hub grants no new *hub claim*
+  and admits no new managed effects or replayed claims. Opening normal
+  admissions after a restore requires completing recovery-log replay, advancing
+  the *recovery epoch*, waiting out the 6-minute quarantine, reconciling held
+  uncertain effects, and verifying source bindings; during quarantine hosts may
+  still fetch the epoch, handshake, report status, list held state, reconcile
+  uncertain effects, or escalate them.
 - <a id="owner-lease"></a>**Owner lease** — a renewable 5-minute grant to
   one enrolled host for a repository's owner duties. The host checks it
   before each effect and leaves a *drain margin* for effects to finish
