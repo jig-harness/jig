@@ -72,16 +72,17 @@ test("a line needs a non-empty tag prefix or null", () => {
 });
 
 test("a line or area named __proto__ is kept as a key, not a prototype", () => {
+  const key = "__proto__";
   const parsed = parseBoundaryMap(
     '{"schema":1,"lines":{"__proto__":{"tagPrefix":"x","packages":["@jig/a"]}},"obligations":[],"retirements":[]}',
   );
   expect(Object.keys(parsed.lines)).toContain("__proto__");
-  expect(parsed.lines["__proto__"]?.tagPrefix).toBe("x");
+  expect(parsed.lines[key]?.tagPrefix).toBe("x");
   expect(Object.getPrototypeOf(parsed.lines)).toBe(Object.prototype);
   const areas = parseAreas(
     'areas:\n  __proto__:\n    paths: ["packages/a/**"]\n',
   );
   expect(Object.keys(areas)).toContain("__proto__");
-  expect(areas["__proto__"]?.paths).toEqual(["packages/a/**"]);
+  expect(areas[key]?.paths).toEqual(["packages/a/**"]);
   expect(Object.getPrototypeOf(areas)).toBe(Object.prototype);
 });

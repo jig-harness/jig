@@ -11,7 +11,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../lib/test-helpers/expect-spawn-exit.ts";
 
 const protocol = join(import.meta.dirname, "..", "..", "packages", "protocol");
 let scratch: string;
@@ -87,7 +90,7 @@ test("an invalid schema is rejected before the generated file changes", () => {
       [process.execPath, join(dir(), "scripts", "generate.ts")],
       { cwd: dir(), stdout: "pipe", stderr: "pipe" },
     );
-    expect(done.exitCode).not.toBe(0);
+    expectSpawnExitNot(done, 0, "generate on an invalid schema");
     expect(done.stderr.toString()).toContain("not a schema");
     expect(readFileSync(outFile, "utf8")).toBe(before);
   }

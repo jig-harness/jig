@@ -22,6 +22,7 @@ import {
 import { join } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
+import { currentMs } from "../../plugin/shared/time.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -267,13 +268,8 @@ function turboPinProblem(root: string): string | undefined {
 
 /** A cache directory whose path passes through a symbolic link, if any. */
 function linkedCacheDir(root: string, turboJson: string): string | undefined {
-  let dir: unknown;
-  try {
-    const doc: unknown = JSON.parse(readFileSync(turboJson, "utf8"));
-    dir = isRecord(doc) ? doc.cacheDir : undefined;
-  } catch {
-    return undefined;
-  }
+  const doc: unknown = JSON.parse(readFileSync(turboJson, "utf8"));
+  const dir = isRecord(doc) ? doc.cacheDir : undefined;
   if (!isCacheDir(dir)) return undefined;
   let at = root;
   for (const part of (dir as string).split("/")) {
@@ -310,7 +306,7 @@ function claimLock(lock: string): boolean {
 /** Whether the lock is gone and worth claiming again at once; otherwise wait. */
 export function clearStaleLock(lock: string): boolean {
   try {
-    if (Date.now() - lstatSync(lock).mtimeMs <= LOCK_STALE_MS) return false;
+    if (currentMs() - lstatSync(lock).mtimeMs <= LOCK_STALE_MS) return false;
     rmSync(lock, { force: true });
     return true;
   } catch (error) {
@@ -331,11 +327,11 @@ async function acquireCheckoutLock(
   const dir = join(root, "node_modules", ".cache");
   mkdirSync(dir, { recursive: true });
   const lock = join(dir, "jig-packages.lock");
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const deadline = currentMs() + LOCK_WAIT_MS;
   for (;;) {
     if (claimLock(lock)) return () => rmSync(lock, { force: true });
     if (!clearStaleLock(lock)) {
-      if (Date.now() >= deadline)
+      if (currentMs() >= deadline)
         return "another package check still holds this checkout's lock";
       await Bun.sleep(250);
     }
