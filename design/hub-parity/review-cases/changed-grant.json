@@ -1,0 +1,51 @@
+{
+  "id": "changed-grant",
+  "title": "A changed grant and then a revoked scope stop the next page",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1", "review-body body-1/f-1@1"],
+    "pages": [1, 1]
+  },
+  "steps": [
+    { "at": 0, "do": "read" },
+    {
+      "at": 10,
+      "do": "change",
+      "grantRevision": 4,
+      "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    { "at": 20, "do": "read", "offset": 1 },
+    { "at": 30, "do": "read", "offset": 1, "grantRevision": 4 },
+    { "at": 40, "do": "handoff", "order": "o-1", "offset": 0 },
+    { "at": 50, "do": "change", "inScope": false },
+    { "at": 60, "do": "read" },
+    { "at": 70, "do": "handoff", "order": "o-1", "offset": 0 }
+  ],
+  "expect": {
+    "findings": [],
+    "assignments": [],
+    "refusals": [
+      { "at": 20, "code": "grant-stale" },
+      { "at": 30, "code": "invalid-request" },
+      { "at": 40, "code": "grant-stale" },
+      { "at": 60, "code": "outside-scope" },
+      { "at": 70, "code": "outside-scope" }
+    ],
+    "covered": false,
+    "reviewSatisfied": false,
+    "admittedWrites": []
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "id": "short-pages",
+  "title": "A byte limit cuts shorter pages, and only their boundaries can be read",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread 10..13@2", "review-body body-1/f-1@1"],
+    "pages": [2, 1, 2]
+  },
+  "steps": [
+    { "at": 0, "do": "read" },
+    { "at": 10, "do": "handoff", "order": "o-1", "offset": 0 },
+    { "at": 20, "do": "propose", "order": "o-1" },
+    { "at": 30, "do": "settle", "order": "o-1" },
+    { "at": 40, "do": "read", "offset": 1 },
+    { "at": 50, "do": "read", "offset": 5 },
+    { "at": 60, "do": "read", "offset": 2 },
+    { "at": 70, "do": "handoff", "order": "o-2", "offset": 2 },
+    { "at": 80, "do": "propose", "order": "o-2" },
+    { "at": 90, "do": "settle", "order": "o-2" },
+    { "at": 100, "do": "read", "offset": 3 },
+    { "at": 110, "do": "handoff", "order": "o-3", "offset": 3 },
+    { "at": 120, "do": "propose", "order": "o-3" },
+    { "at": 130, "do": "settle", "order": "o-3" },
+    { "at": 140, "do": "write", "kind": "push" }
+  ],
+  "expect": {
+    "findings": ["thread 10..13@2", "review-body body-1/f-1@1"],
+    "assignments": [
+      { "order": "o-1", "attempt": 1, "offset": 0, "count": 2 },
+      { "order": "o-2", "attempt": 1, "offset": 2, "count": 1 },
+      { "order": "o-3", "attempt": 1, "offset": 3, "count": 2 }
+    ],
+    "refusals": [
+      { "at": 40, "code": "invalid-request" },
+      { "at": 50, "code": "invalid-request" }
+    ],
+    "covered": true,
+    "reviewSatisfied": false,
+    "admittedWrites": [140]
+  }
+}

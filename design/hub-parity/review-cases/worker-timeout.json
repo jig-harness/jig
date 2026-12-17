@@ -1,0 +1,67 @@
+{
+  "id": "worker-timeout",
+  "title": "After a timeout a later attempt starts at zero and inherits no outcome",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1", "review-body body-1/f-1@1"],
+    "pages": [1, 1]
+  },
+  "steps": [
+    { "at": 0, "do": "read" },
+    { "at": 10, "do": "read", "offset": 1 },
+    { "at": 20, "do": "handoff", "order": "o-1", "offset": 0 },
+    { "at": 30, "do": "propose", "order": "o-1" },
+    { "at": 40, "do": "settle", "order": "o-1" },
+    { "at": 50, "do": "handoff", "order": "o-2", "offset": 1 },
+    { "at": 60, "do": "timeout", "order": "o-2" },
+    { "at": 70, "do": "propose", "order": "o-2" },
+    { "at": 75, "do": "restart", "attempt": 2 },
+    { "at": 80, "do": "settle", "order": "o-2" },
+    { "at": 90, "do": "write", "kind": "push" },
+    { "at": 100, "do": "restart", "attempt": 2 },
+    { "at": 110, "do": "handoff", "order": "o-3", "offset": 1 },
+    { "at": 120, "do": "read" },
+    { "at": 130, "do": "handoff", "order": "o-4", "offset": 0 },
+    { "at": 140, "do": "propose", "order": "o-4" },
+    { "at": 145, "do": "propose", "order": "o-2" },
+    { "at": 150, "do": "settle", "order": "o-4" },
+    { "at": 160, "do": "read", "offset": 1 },
+    { "at": 170, "do": "handoff", "order": "o-5", "offset": 1 },
+    { "at": 180, "do": "propose", "order": "o-5" },
+    { "at": 190, "do": "settle", "order": "o-5" },
+    { "at": 200, "do": "write", "kind": "push" }
+  ],
+  "expect": {
+    "findings": ["thread th-1@1", "review-body body-1/f-1@1"],
+    "assignments": [
+      { "order": "o-1", "attempt": 1, "offset": 0, "count": 1 },
+      { "order": "o-2", "attempt": 1, "offset": 1, "count": 1 },
+      { "order": "o-4", "attempt": 2, "offset": 0, "count": 1 },
+      { "order": "o-5", "attempt": 2, "offset": 1, "count": 1 }
+    ],
+    "refusals": [
+      { "at": 60, "code": "deadline-passed" },
+      { "at": 70, "code": "round-incomplete" },
+      { "at": 75, "code": "launch-unsettled" },
+      { "at": 90, "code": "review-incomplete" },
+      { "at": 110, "code": "page-missing" },
+      { "at": 145, "code": "attempt-closed" }
+    ],
+    "covered": true,
+    "reviewSatisfied": false,
+    "admittedWrites": [200]
+  }
+}

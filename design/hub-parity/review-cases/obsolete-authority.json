@@ -1,0 +1,45 @@
+{
+  "id": "obsolete-authority",
+  "title": "A new authority generation refuses the writes of the old one",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": { "findings": ["review-body body-1/f-1@1"], "pages": [1] },
+  "steps": [
+    { "at": 0, "do": "read" },
+    { "at": 10, "do": "handoff", "order": "o-1", "offset": 0 },
+    { "at": 20, "do": "propose", "order": "o-1" },
+    { "at": 30, "do": "settle", "order": "o-1" },
+    { "at": 40, "do": "result", "coverage": "complete" },
+    {
+      "at": 50,
+      "do": "change",
+      "authorityGeneration": 8,
+      "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    { "at": 60, "do": "write", "kind": "push" },
+    { "at": 70, "do": "write", "kind": "merge" }
+  ],
+  "expect": {
+    "findings": ["review-body body-1/f-1@1"],
+    "assignments": [{ "order": "o-1", "attempt": 1, "offset": 0, "count": 1 }],
+    "refusals": [
+      { "at": 60, "code": "stale-generation" },
+      { "at": 70, "code": "stale-generation" }
+    ],
+    "covered": false,
+    "reviewSatisfied": true,
+    "admittedWrites": []
+  }
+}

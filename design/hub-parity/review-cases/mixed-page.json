@@ -1,0 +1,68 @@
+{
+  "id": "mixed-page",
+  "title": "One page holds threads and summaries in byte order, and a complete current review admits the merge",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": [
+      "thread th-9@1",
+      "summary-comment c-1/f-1@2",
+      "thread th-10@4",
+      "review-body body-1/f-2@3",
+      "review-body body-1/f-1@3",
+      "thread Th-2@1"
+    ],
+    "pages": [6]
+  },
+  "steps": [
+    { "at": 0, "do": "read" },
+    { "at": 10, "do": "handoff", "order": "o-1", "offset": 0 },
+    {
+      "at": 20,
+      "do": "propose",
+      "order": "o-1",
+      "replies": ["thread th-10@4"]
+    },
+    { "at": 30, "do": "settle", "order": "o-1" },
+    { "at": 40, "do": "write", "kind": "reply", "target": "thread th-10@4" },
+    { "at": 50, "do": "write", "kind": "resolve", "target": "thread th-9@2" },
+    {
+      "at": 60,
+      "do": "write",
+      "kind": "resolve",
+      "target": "review-body body-1/f-1@3"
+    },
+    { "at": 70, "do": "result", "coverage": "complete" },
+    { "at": 80, "do": "write", "kind": "merge" }
+  ],
+  "expect": {
+    "findings": [
+      "thread Th-2@1",
+      "thread th-10@4",
+      "thread th-9@1",
+      "review-body body-1/f-1@3",
+      "review-body body-1/f-2@3",
+      "summary-comment c-1/f-1@2"
+    ],
+    "assignments": [{ "order": "o-1", "attempt": 1, "offset": 0, "count": 6 }],
+    "refusals": [
+      { "at": 50, "code": "effect-forbidden" },
+      { "at": 60, "code": "effect-forbidden" }
+    ],
+    "covered": true,
+    "reviewSatisfied": true,
+    "admittedWrites": [40, 80]
+  }
+}

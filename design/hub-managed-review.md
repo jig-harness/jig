@@ -238,9 +238,11 @@ and owner policy before applying any response. An edited summary or
 changed binding invalidates the old inventory.
 
 Run the [protocol verifier](../tools/design/verify-hub-protocol.ts).
-Separately replay [workflow parity cases](hosted-hub.md#proving-parity-before-the-cutover)
-with external comments, edited summaries, overflow, interrupted handoffs,
-a skipped review and a late result. An unrepresentable required workflow
+Replay the [review cases](hub-parity/README.md#review-cases) for
+summary-only, overflowing and interrupted responses, edited summaries and
+obsolete, late or partial results. Separately replay
+[workflow parity cases](hosted-hub.md#proving-parity-before-the-cutover)
+with external comments and a skipped review. An unrepresentable required workflow
 blocks that boundary. Keep optional managed scheduling out of the
 cutover prerequisite.
 

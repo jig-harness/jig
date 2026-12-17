@@ -114,6 +114,73 @@ not captured from a run: until a comparison adapter can replay a history
 through the released runtime, the recorded baseline is the reference,
 and the first comparison against a captured run checks it.
 
+## Review cases
+
+Reviewers leave findings as comment threads and as points inside a review
+summary. A long review does not fit one message, so it is read and
+answered page by page, and any page can be lost, repeated or overtaken by
+an edit. If the hub then counted part of a review as the whole, a finding
+would go unanswered and a change could merge on evidence nobody completed.
+The cases in `review-cases/` fix the expected findings, page assignments
+and refusals for such reviews before anyone builds the real thing. They
+follow the [complete review inventory](../hub-protocol/catalog-host-and-worker.md#op-host-08--worldread-v-1),
+[review completion](../hub-protocol/catalog-host-and-worker.md#op-work-04--reviewrespond-v-1)
+and [successive launch](../hub-protocol/ordering-and-recovery.md#work-attempt-state-machine)
+rules.
+
+A case has these parts:
+
+- `binding`: what the review inventory is frozen against, from the work
+  and attempt to the pull request, head, base, policy and evidence
+  revision. The inventory digest is an invented value. It only has to
+  change when the inventory or its binding does, and computing it stays
+  with the protocol.
+- `inventory`: the findings as the source holds them, in any order, and
+  the number on each page the hub may serve. A finding is written
+  `thread th-1@2`, `review-body body-1/f-1@3` or
+  `summary-comment c-1/f-1@1`, ending in its revision. A run of numbered
+  threads is written `thread 1000..1199@1`, with both ends equally long.
+- `steps`: what happens, each at its second from the case's start. `read`
+  asks the hub for a page, from zero or at an `offset`. `handoff` gives a
+  held page to one worker under an order ID. `propose`, `refuse` and
+  `timeout` are that worker's answer, and `settle` records that its process
+  ended. `change` alters the source, grant, policy or scope, or expires the
+  inventory. The reviewer profile starts at revision 1, and `change` can
+  replace it. `restart` begins a later attempt. `result` records a required
+  review's own result, complete or partial. `write` tries a push, a thread
+  reply or resolution, or a merge. A `reply` of `lost` or `truncated`
+  damages the answer on its way. Repeating a `propose` sends the worker's
+  recorded result again.
+- `expect`: written by hand, never copied from the model. It lists the
+  findings answered in order, every page assignment, and each refusal with
+  the second of its step. A refusal is a
+  [protocol error code](../hub-protocol/README.md#coded-failure-catalog) or one of
+  the dispatcher's own reasons for not advancing, such as `partial-page`.
+  `covered` says whether the walk answers the whole current inventory,
+  `reviewSatisfied` whether the required review holds, and `admittedWrites`
+  which writes may go ahead.
+
+The [review model](../../tools/design/hub-parity/review-model.ts) replays
+the steps as protocol messages, checks each against the published schemas
+and shared rules, and decides final coverage with the same
+[`coversReview`](../../tools/design/hub-review-evidence.ts) the protocol
+checks use. The outcome must equal `expect`. Separately, its findings and
+page order must match a complete reading of the same inventory, taken
+without pages or interruptions: nothing lost, nothing repeated.
+
+Answering every finding never satisfies a required review. Only a complete
+review result for the current head, base, policy and reviewer profile does,
+and a merge needs both. The protocol has no message for that result yet,
+so the model keeps it as a plain record. Whether a complete review that
+found a problem should block is also left to that later contract. The
+protocol names no code either for an inventory past the walk's limit: the
+cases call it `inventory-over-limit` until the contract chooses one.
+
+The guard that hands off the next page only after the previous one is
+settled and verified is the dispatcher's own here: the hub's launch
+admission does not yet receive the page assignment, so these cases do not
+show that the hub enforces it.
+
 ## Running the check
 
 Run `bun tools/design/verify-hub-parity.ts` from the repository root.
@@ -123,6 +190,12 @@ has no entry, an entry names a missing case or no exercising event in
 it, a retirement names no section or row, a required condition has no
 case with the assertions that show it, or any case fails its
 comparison. Removing a workflow's entry or its case therefore fails the
-check. Its tests also break one guard at a time in the model (pausing,
-revision order, grants, crash recovery, resending a possibly-sent
-effect) and require the cases to catch each break.
+check. It also replays the review cases and names each required review
+condition that no passing case shows. Add `--timings` to print each
+scenario's wall time, slowest first.
+
+Its tests also break one guard at a time in the models and require the
+cases to catch each break: pausing, revision order, grants, crash recovery
+and resending a possibly-sent effect for the workflow cases, and every
+[guard of the review model](../../tools/design/hub-parity/review-faults.ts)
+for the review cases.
