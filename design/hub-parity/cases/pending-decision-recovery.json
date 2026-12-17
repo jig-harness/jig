@@ -1,0 +1,272 @@
+{
+  "id": "pending-decision-recovery",
+  "title": "After a crash the hub recovers its own pending decision without asking again, and the answer resumes the work",
+  "kind": "replay",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "4",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "question": "base-branch",
+      "via": ["skill:decide", "dispatcher:owner-notices-and-duties"]
+    },
+    {
+      "type": "expect",
+      "at": 10,
+      "effects": ["duty.notice:sandbox/app#4?base-branch"]
+    },
+    {
+      "type": "crash",
+      "at": 100
+    },
+    {
+      "type": "observe",
+      "at": 120,
+      "target": "sandbox/app",
+      "item": "4",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "question": "base-branch"
+    },
+    {
+      "type": "expect",
+      "at": 120,
+      "effects": ["duty.notice:sandbox/app#4?base-branch"],
+      "via": ["cli:ask"]
+    },
+    {
+      "type": "observe",
+      "at": 200,
+      "target": "sandbox/app",
+      "item": "4",
+      "revision": 2,
+      "task": "pickup",
+      "state": "ready",
+      "question": "base-branch",
+      "answer": "a",
+      "via": [
+        "skill:do-item",
+        "skill:operator",
+        "cli:send",
+        "dispatcher:station-answers",
+        "dispatcher:parked-decision-resume"
+      ]
+    },
+    {
+      "type": "expect",
+      "at": 200,
+      "effects": [
+        "duty.notice:sandbox/app#4?base-branch",
+        "pickup:sandbox/app#4@1"
+      ]
+    },
+    {
+      "type": "exercise",
+      "at": 201,
+      "workflow": "skill:operator",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a jig ask answer or a jig send record"
+    },
+    {
+      "type": "exercise",
+      "at": 202,
+      "workflow": "skill:operator",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "read stations, write one record"
+    },
+    {
+      "type": "exercise",
+      "at": 203,
+      "workflow": "skill:operator",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the address is unknown"
+    },
+    {
+      "type": "exercise",
+      "at": 204,
+      "workflow": "skill:operator",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the request is refused by the station's records"
+    },
+    {
+      "type": "exercise",
+      "at": 205,
+      "workflow": "skill:decide",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a ruling or an escalated decision record"
+    },
+    {
+      "type": "exercise",
+      "at": 206,
+      "workflow": "skill:decide",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "park a decision for a person"
+    },
+    {
+      "type": "exercise",
+      "at": 207,
+      "workflow": "skill:decide",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "no rule decides"
+    },
+    {
+      "type": "exercise",
+      "at": 208,
+      "workflow": "cli:send",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "one record its reader acts on"
+    },
+    {
+      "type": "exercise",
+      "at": 209,
+      "workflow": "cli:send",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "write the record"
+    },
+    {
+      "type": "exercise",
+      "at": 210,
+      "workflow": "cli:send",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the station's records refuse the request"
+    },
+    {
+      "type": "exercise",
+      "at": 211,
+      "workflow": "cli:send",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "wrong login"
+    },
+    {
+      "type": "exercise",
+      "at": 212,
+      "workflow": "cli:hub backup",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a backup with its audit trail"
+    },
+    {
+      "type": "exercise",
+      "at": 213,
+      "workflow": "cli:hub backup",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 214,
+      "workflow": "dispatcher:station-answers",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the station resumes or retries"
+    },
+    {
+      "type": "exercise",
+      "at": 215,
+      "workflow": "dispatcher:station-answers",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "resume the waiting work"
+    },
+    {
+      "type": "exercise",
+      "at": 216,
+      "workflow": "dispatcher:station-answers",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the answer matches no waiting question"
+    },
+    {
+      "type": "exercise",
+      "at": 217,
+      "workflow": "dispatcher:parked-decision-resume",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the work resumes or the drive re-arms"
+    },
+    {
+      "type": "exercise",
+      "at": 218,
+      "workflow": "dispatcher:parked-decision-resume",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "verify the answer before acting"
+    },
+    {
+      "type": "exercise",
+      "at": 219,
+      "workflow": "dispatcher:parked-decision-resume",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the answer's occurrence does not match"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#4",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [
+      {
+        "id": "sandbox/app#4?base-branch",
+        "state": "answered"
+      }
+    ],
+    "receipts": [
+      {
+        "id": "duty.notice:sandbox/app#4?base-branch",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#4@1",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "duty.notice:sandbox/app#4?base-branch",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#4"
+      },
+      {
+        "id": "pickup:sandbox/app#4@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#4"
+      }
+    ]
+  },
+  "differences": []
+}
