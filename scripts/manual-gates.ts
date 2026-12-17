@@ -8,6 +8,7 @@ import {
   defaultGitRunner,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
 import {
+  documentationOnlyFiles,
   MAX_TEST_COMMAND_PATHS_LENGTH,
   outermost,
   ownTestDirs,
@@ -47,16 +48,16 @@ function manualSelection(
   const { validation, unmatched } = manualPlanChange(files, doc);
   if (unmatched.length)
     return { full: true, reason: "the change has paths outside the catalog" };
-  if (selectsDeepest(validation, doc)) {
-    const deepest = deepestProfile(doc) ?? "deepest";
+  const deepest = deepestProfile(doc);
+  if (deepest !== undefined && selectsDeepest(validation, doc))
     return {
       full: true,
       reason: `the change selects the ${deepest} profile`,
     };
-  }
   if (
-    validation.profiles.every((profile) => profile === "docs") &&
-    files.some((file) => EXECUTABLE.test(file) && !TEST_FILE.test(file))
+    documentationOnlyFiles(files, doc).some(
+      (file) => EXECUTABLE.test(file) && !TEST_FILE.test(file),
+    )
   )
     return {
       full: true,
