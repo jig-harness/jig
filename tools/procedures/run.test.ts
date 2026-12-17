@@ -19,11 +19,13 @@ import type {
   RunnerCode,
 } from "./contract.ts";
 import {
+  AuthorityChanged,
   type PreparedRun,
   prepareRun,
   type RunInput,
   type RunReport,
   runPrepared,
+  withAuthority,
 } from "./run.ts";
 import {
   type Attempts,
@@ -273,6 +275,25 @@ describe("preparing a run", () => {
       { incomplete: null, worstMicros: 144_000 },
     ]);
     expect(JSON.stringify(made.cases[0]?.incomplete)).not.toContain("marker");
+  });
+
+  test("keeps a case whose selection eligibility was unknown incomplete, with its reason", () => {
+    const made = prepareRun(input(), [
+      { code: "unknown-selection", reason: "its paths could not be read" },
+      null,
+    ]);
+    expect(made).toMatchObject({
+      ok: true,
+      value: {
+        cases: [
+          { incomplete: { code: "unknown-selection" }, worstMicros: 0 },
+          { incomplete: null, worstMicros: 144_000 },
+        ],
+      },
+    });
+    expect(prepareRun(input(), [null])).toMatchObject({
+      failure: { code: "invalid" },
+    });
   });
 
   test("is denied without a grant, and to a procedure that does not ask to send", () => {
@@ -635,6 +656,36 @@ describe("the host's grant is read again", () => {
       "V: unaffordable, unaffordable, none",
     ]);
     expect(server.requests).toHaveLength(1);
+  });
+});
+
+describe("a runner that launches only while the authority still holds", () => {
+  const launch = (): CheckLaunch => ({
+    program: [staged("check.ts", "console.log(1)")],
+    inputs: [],
+    request: "{}",
+    timeoutMs: 1_000,
+  });
+
+  test("asks again before every launch, and launches nothing when it failed", async () => {
+    let held: Outcome<unknown, "denied" | "route-drift" | "not-confined"> =
+      ok(undefined);
+    const checked = withAuthority(runner, () => held);
+    expect(checked.identity).toBe(runner.identity);
+    expect((await checked.run(launch())).ok).toBe(true);
+    expect(runner.launches).toHaveLength(1);
+    held = failed("denied", "the grant was withdrawn");
+    let thrown: unknown;
+    try {
+      await checked.run(launch());
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AuthorityChanged);
+    expect((thrown as AuthorityChanged).failure).toMatchObject({
+      code: "denied",
+    });
+    expect(runner.launches).toHaveLength(1);
   });
 });
 

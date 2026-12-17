@@ -68,4 +68,12 @@ CREATE TABLE events (
   body TEXT NOT NULL
 );`,
   },
+  {
+    additive: true,
+    sql: `
+CREATE TABLE study_tokens (
+  token TEXT PRIMARY KEY,
+  study TEXT NOT NULL
+);`,
+  },
 ];

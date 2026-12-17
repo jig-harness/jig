@@ -1543,8 +1543,17 @@ conditions for considering a tap without adopting one ahead of that evidence.
   on the same historical Jig changes. The [design](procedures.md) covers
   custom checks, pinned catalogs and local outcome reports. Start with
   unnecessary full test runs and drift between documented defaults and
-  behavior. Done when a blinded comparison reports the added and lost
-  findings, false alarms, costs and missing evidence for each procedure.
+  behavior. What is left is to run the study
+  ([#3332](https://github.com/jig-harness/jig/issues/3332),
+  [how](../tools/procedures/study/README.md)). In the frozen range too few
+  cases can give a complete pair: the CI readers accept only routing rules
+  they know and most of those commits hold others, and few changes touch a
+  probed machine setting. So the readers have to cover older rules and more
+  settings, or the range has to be another one, before a run is worth paying
+  for. It also waits for a pay-per-token model account on the host and a
+  named independent grader. Done when a blinded comparison reports the added
+  and lost findings, false alarms, costs and missing evidence for each
+  procedure.
 
 - **Jig Exchange.** Let teams inspect shared extensions before choosing
   what to run. The [design](exchange.md) starts with a local preview in

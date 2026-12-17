@@ -345,7 +345,7 @@ function badInstant(value: unknown, key?: string): string | null {
 }
 
 /** The first property of an object shape that `value` does not fit. */
-function badField(shape: Shape, value: unknown): string {
+export function badField(shape: Shape, value: unknown): string {
   const schema = shape.schema as {
     properties?: Record<string, unknown>;
     required?: string[];

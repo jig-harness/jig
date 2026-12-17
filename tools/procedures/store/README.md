@@ -62,7 +62,9 @@ carries a stable code ([ADR-0012](../../../docs/adr/ADR-0012-failures-as-values.
 
 The store is `<jig home>/procedures/<slug>-<16 hex of sha256(repository)>/`
 (`JIG_HOME`, default `~/.jig`), holding `state.sqlite`, `report.json` and
-`report.md`. The database records its repository and refuses another.
+`report.md`, and in `studies/<id>/` the files of each study that the
+[study command](../study/README.md#what-stays-private) sealed. The database
+records its repository and refuses another.
 
 - Before creating anything, and on every open, the destination is resolved
   through links (a dangling link is refused). It is refused as
@@ -184,14 +186,15 @@ expired text as present. The report names
 each missing, expired or damaged bundle (bytes that no longer match their
 digest) with the comparisons that can no longer be reproduced.
 
-The report files go first, then the bytes, in one transaction. SQLite
-overwrites what it deletes (`secure_delete`, on from the store's first write),
-so no earlier copy of a moved row survives in free space. Then the write-ahead
-log, where SQLite keeps recent changes, is emptied and the report written
-again. The command prints the store's `directory`, `expiredBundles`, the number
-cleared, and `walTruncated`; when that is `false` the log may still hold the
-text, because another process had the store open, so run it again. The report
-it leaves describes the `--as-of` instant; run `report` for the present.
+The report files and every study's grading packet go first, then the bytes, in
+one transaction. SQLite overwrites what it deletes (`secure_delete`, on from the
+store's first write), so no earlier copy of a moved row survives in free space.
+Then the write-ahead log, where SQLite keeps recent changes, is emptied and the
+report written again. The command prints the store's `directory`,
+`expiredBundles`, the number cleared, and `walTruncated`; when that is `false`
+the log may still hold the text, because another process had the store open, so
+run it again. The report it leaves describes the `--as-of` instant; run `report`
+for the present.
 
 The latest cutoff is remembered. A bundle or settlement dated at or before it
 is stored without its bytes, however late it arrives, so neither a replay nor a

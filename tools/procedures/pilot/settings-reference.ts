@@ -25,15 +25,16 @@ const unavailable = (gap: string): ReaderResult => ({
   gap,
 });
 
-/** The reader of the entries of `map`'s settings. */
+/** The reader of the entries of the settings of `map` that `inScope` picks, the covered ones unless it says otherwise. */
 export function configurationReferenceReader(
   map: readonly MappedSetting[] = SETTING_MAP,
+  inScope: typeof coveredSettings = coveredSettings,
 ): EvidenceReader {
   return {
     name: "configuration_reference",
     version: "1",
     async read(history) {
-      const covered = await coveredSettings(history, map);
+      const covered = await inScope(history, map);
       if (!covered.ok) return unavailable(covered.failure.reason);
       if (covered.value.length === 0) return unavailable(NOT_COVERED);
       const settings: object[] = [];

@@ -1555,6 +1555,12 @@ make, use the entry's term instead.
   fixed revision of a shared *procedure catalog*.
 - **Procedure catalog** — a proposed collection of named procedures,
   checks and instructions that a team maintains in its own repository.
+- **Sealed study (Procedures pilot)** — a comparison of a check with and
+  without a model over past changes, whose cases, rules and limits were fixed
+  under one digest before either ran. Any change of them is another study.
+- **Grading packet (Procedures pilot)** — what an independent person grades of
+  a sealed study: everything both sides observed and advised, shuffled, with
+  nothing that says which side it came from.
 
 <a id="finding"></a>
 

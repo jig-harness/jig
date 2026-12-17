@@ -8,16 +8,19 @@ import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
 import { digestOf } from "../canonical.ts";
-import { normalizeRepository } from "../store/identity.ts";
 import {
   type CatalogBundleHandle,
   collectProgramAssets,
   loadCatalogDefinition,
   openCatalogBundle,
 } from "./bundle.ts";
-import { checkSourceAuthorization } from "./capabilities.ts";
 import { hasUnsafeTextPattern, verifyDiscoveryAssets } from "./discovery.ts";
-import { resolveCatalogProcedure, resolveStudyProcedures } from "./resolve.ts";
+import {
+  authorizedCatalogSource,
+  resolveCatalogProcedure,
+  resolveStudyProcedures,
+  settingsOfProcedure,
+} from "./resolve.ts";
 import { checkAllowedKeys } from "./schema-params.ts";
 import type {
   EvaluationEvidenceRecord,
@@ -479,31 +482,14 @@ function previewFromResolved(
 }
 
 function standaloneBaseSettings(def: ProcedureDefinition): ExecutableSettings {
-  return {
-    version: def.version,
-    name: def.name,
-    requires: { procedure_api: def.requires.procedure_api },
-    triggers: [...def.triggers].sort(byCodeUnit),
-    selection: {
+  return settingsOfProcedure(
+    def,
+    {
       source: def.selection.source,
       paths: "paths" in def.selection ? [...def.selection.paths] : [],
     },
-    context: [...def.context].sort(byCodeUnit),
-    check: { runtime: def.check.runtime },
-    agent: def.agent === null ? null : { profile: def.agent.profile },
-    access: [...def.access].sort(byCodeUnit),
-    budget: {
-      timeoutMs: def.budget.timeoutMs,
-      checkTimeoutMs: def.budget.checkTimeoutMs ?? def.budget.timeoutMs,
-      judgeTimeoutMs: def.budget.judgeTimeoutMs ?? def.budget.timeoutMs,
-      inputTokens: def.budget.inputTokens ?? null,
-      outputTokens: def.budget.outputTokens ?? null,
-      procedureMicros: def.budget.procedureMicros ?? null,
-    },
-    outputs: [...def.outputs].sort(byCodeUnit),
-    outcomes: { metric: def.outcomes.metric },
-    parameters: {},
-  };
+    {},
+  );
 }
 
 async function collectStandaloneDigests(
@@ -723,16 +709,9 @@ async function previewStandaloneBundle(
 export async function previewCatalogProcedure(
   input: PreviewCatalogInput,
 ): Promise<ResolveOutcome<ExchangePreview>> {
-  const catalogRepo = normalizeRepository(input.catalogRepository);
-  const location = `${catalogRepo}@${input.revision || "<unpinned>"}:${input.qualifiedName}`;
-
-  const auth = checkSourceAuthorization(
-    catalogRepo,
-    input.revision,
-    input.policy,
-    location,
-  );
-  if (!auth.ok) return auth;
+  const source = authorizedCatalogSource(input);
+  if (!source.ok) return source;
+  const { catalogRepo, location } = source.value;
 
   const validEvidence = validateEvidenceList(input.evidence);
   if (!validEvidence.ok) return validEvidence;
