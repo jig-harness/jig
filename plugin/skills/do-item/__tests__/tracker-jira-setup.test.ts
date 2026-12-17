@@ -8,12 +8,12 @@ import {
   jiraAuthorization,
   resolveJiraCredential,
 } from "../scripts/lib/tracker/jira/credential.ts";
+import { offsetPages } from "../scripts/lib/tracker/jira/offset-pages.ts";
 import {
   defaultTransport,
   httpTransport,
   type JiraApiError,
   type JiraTransport,
-  offsetPages,
   searchPages,
 } from "../scripts/lib/tracker/jira/transport.ts";
 import {
@@ -548,18 +548,27 @@ describe("Jira request budget across credential modes", () => {
 describe("Jira pagers", () => {
   const paged =
     (pages: unknown[]): JiraTransport =>
-    async (req) =>
-      pages[
-        req.path === "search/jql"
-          ? pages.findIndex(
-              (_, i) =>
-                i ===
-                Number(
-                  (req.body as { nextPageToken?: string }).nextPageToken ?? 0,
-                ),
-            )
-          : Number(req.query?.startAt ?? 0) / 2
-      ];
+    async (req) => {
+      if (req.path === "search/jql")
+        return pages[
+          pages.findIndex(
+            (_, i) =>
+              i ===
+              Number(
+                (req.body as { nextPageToken?: string }).nextPageToken ?? 0,
+              ),
+          )
+        ];
+      const startAt = Number(req.query?.startAt ?? 0);
+      if (Number(req.query?.maxResults) === 1 && startAt > 0) {
+        const values = pages.flatMap((p) => {
+          const list = (p as { values?: unknown }).values;
+          return Array.isArray(list) ? list : [];
+        });
+        return { values: startAt < values.length ? [values[startAt]] : [] };
+      }
+      return pages[startAt / 2];
+    };
 
   it("reads offset pages to isLast or total", async () => {
     const t = paged([
@@ -658,6 +667,102 @@ describe("Jira pagers", () => {
       { ...opts, dropRepeats: true },
     );
     expect(tail.map((v) => v.name)).toEqual(["a", "b"]);
+  });
+
+  const shiftedLabels = async (
+    names: string[],
+    deletions: Record<number, string[]>,
+  ) => {
+    let current = [...names];
+    const requests: Array<{ startAt: number; maxResults: number }> = [];
+    const transport: JiraTransport = async (req) => {
+      const startAt = Number(req.query?.startAt ?? 0);
+      const maxResults = Number(req.query?.maxResults ?? 1000);
+      requests.push({ startAt, maxResults });
+      const values = current.slice(startAt, startAt + maxResults);
+      const page = {
+        values,
+        startAt,
+        maxResults,
+        isLast: startAt + maxResults >= current.length,
+      };
+      const removed = maxResults === 2 ? deletions[startAt] : undefined;
+      if (removed !== undefined)
+        current = current.filter((name) => !removed.includes(name));
+      return page;
+    };
+    const read = await offsetPages(
+      transport,
+      { method: "GET", path: "label" },
+      {
+        items: "values",
+        idOf: () => undefined,
+        where: "labels",
+        strings: true,
+        pageSize: 2,
+        dropRepeats: true,
+      },
+    );
+    return { read, requests };
+  };
+
+  const openingRequests: Array<[number, number]> = [
+    [0, 2],
+    [2, 2],
+    [1, 1],
+    [0, 1],
+  ];
+
+  const expectShifted = async (
+    names: string[],
+    deletions: Record<number, string[]>,
+    expected: Array<[number, number]>,
+  ) => {
+    const { read, requests } = await shiftedLabels(names, deletions);
+    expect(read.map((v) => v.name)).toEqual(names);
+    expect(requests).toEqual(
+      expected.map(([startAt, maxResults]) => ({ startAt, maxResults })),
+    );
+  };
+
+  it("retries a page once when a deletion shifts a name onto the previous page", async () => {
+    await expectShifted(
+      ["alpha", "beta", "gamma", "delta", "epsilon"],
+      { 0: ["alpha"] },
+      [...openingRequests, [1, 2], [3, 2], [2, 1]],
+    );
+  });
+
+  it("recovers a deletion on the last page too", async () => {
+    await expectShifted(["alpha", "beta", "gamma", "delta"], { 0: ["alpha"] }, [
+      ...openingRequests,
+      [1, 2],
+    ]);
+  });
+
+  it("bounds a later movement to one retry per page", async () => {
+    await expectShifted(
+      ["a", "b", "c", "d", "e", "f", "g"],
+      { 0: ["a"], 1: ["b"] },
+      [
+        ...openingRequests,
+        [1, 2],
+        [3, 2],
+        [2, 1],
+        [1, 1],
+        [2, 2],
+        [4, 2],
+        [3, 1],
+      ],
+    );
+  });
+
+  it("recovers two deletions in one page interval", async () => {
+    await expectShifted(
+      ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"],
+      { 0: ["alpha", "beta"] },
+      [...openingRequests, [0, 2], [2, 2], [1, 1], [4, 2], [3, 1]],
+    );
   });
 
   it("refuses a repeated terminal page that leaves a reported total unread", async () => {

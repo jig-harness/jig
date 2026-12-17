@@ -637,7 +637,14 @@ describe("Jira adapter: filing and patching", () => {
                 maxResults: 2,
                 isLast: false,
               }
-            : { values: ["mid"], startAt: 2, maxResults: 2, isLast: true },
+            : c.query.maxResults === 1
+              ? {
+                  values: ["alpha"],
+                  startAt: 1,
+                  maxResults: 1,
+                  isLast: false,
+                }
+              : { values: ["mid"], startAt: 2, maxResults: 2, isLast: true },
       }),
     );
     expect(await t.listLabels()).toEqual([
@@ -645,7 +652,7 @@ describe("Jira adapter: filing and patching", () => {
       { name: "mid", group: null },
       { name: "zeta", group: null },
     ]);
-    expect(calls.map((c) => c.query.startAt)).toEqual([0, 2]);
+    expect(calls.map((c) => c.query.startAt)).toEqual([0, 2, 1]);
   });
 
   it("asks for the site's labels a thousand at a time", async () => {
@@ -669,7 +676,14 @@ describe("Jira adapter: filing and patching", () => {
         "GET label": (c: Call) =>
           c.query.startAt === 0
             ? { values: ["alpha", "beta"], startAt: 0, isLast: false }
-            : { values: ["beta", "gamma"], startAt: 2, isLast: true },
+            : c.query.maxResults === 1
+              ? {
+                  values: ["alpha"],
+                  startAt: 1,
+                  maxResults: 1,
+                  isLast: false,
+                }
+              : { values: ["beta", "gamma"], startAt: 2, isLast: true },
       }),
     );
     expect(await t.listLabels()).toEqual([
@@ -677,7 +691,8 @@ describe("Jira adapter: filing and patching", () => {
       { name: "beta", group: null },
       { name: "gamma", group: null },
     ]);
-    expect(calls.map((c) => c.query.startAt)).toEqual([0, 2]);
+    expect(calls.map((c) => c.query.startAt)).toEqual([0, 2, 1]);
+    expect(calls.map((c) => c.query.maxResults)).toEqual([1000, 1000, 1]);
   });
 
   it("searches summaries and descriptions, open issues unless asked", async () => {

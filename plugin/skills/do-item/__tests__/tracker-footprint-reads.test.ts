@@ -11,6 +11,9 @@ import {
   withLedgerWriter,
 } from "../../../shared/outbound/ledger.ts";
 import { readConnection } from "../scripts/lib/tracker/graphql.ts";
+import { withCommentBound } from "../scripts/lib/tracker/comment-bounds.ts";
+import { offsetPages } from "../scripts/lib/tracker/jira/offset-pages.ts";
+import type { JiraTransport } from "../scripts/lib/tracker/jira/transport.ts";
 
 const record = {
   key: "#42",
@@ -181,6 +184,56 @@ test("deadline and ten-page limit return classified no-answer without accepting 
     failure: { code: "too-costly" },
   });
   expect(pages).toBe(10);
+});
+test("offset comment pages charge the footprint page bound once per page", async () => {
+  const requests: number[] = [];
+  const t: JiraTransport = async (req) => {
+    const startAt = Number(req.query?.startAt ?? 0);
+    requests.push(startAt);
+    return {
+      values: [{ id: String(startAt) }],
+      startAt,
+      maxResults: 1,
+      isLast: startAt >= 9,
+    };
+  };
+  const read = await withCommentBound(() =>
+    offsetPages(
+      t,
+      { method: "GET", path: "issue/X/comment" },
+      {
+        items: "values",
+        idOf: (v) => v.id,
+        where: "comments",
+        pageSize: 1,
+      },
+    ),
+  );
+  expect(read).toHaveLength(10);
+  expect(requests).toHaveLength(19);
+  const endless: JiraTransport = async (req) => {
+    const startAt = Number(req.query?.startAt ?? 0);
+    return {
+      values: [{ id: String(startAt) }],
+      startAt,
+      maxResults: 1,
+      isLast: false,
+    };
+  };
+  await expect(
+    withCommentBound(() =>
+      offsetPages(
+        endless,
+        { method: "GET", path: "issue/X/comment" },
+        {
+          items: "values",
+          idOf: (v) => v.id,
+          where: "comments",
+          pageSize: 1,
+        },
+      ),
+    ),
+  ).rejects.toThrow("exceeds ten pages");
 });
 test("writes record every governed call under footprint and reject malformed paths before sending", async () => {
   const { t, calls } = harness();

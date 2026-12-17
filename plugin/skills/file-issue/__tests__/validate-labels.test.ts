@@ -751,6 +751,32 @@ describe("--check-tracker", () => {
     expect(placementMayChangeInvalidity(withoutCategory, taxonomy)).toBe(false);
   });
 
+  test("treats a category requiring the epic label as placement-changeable only when carried", () => {
+    const categorised = lintTaxonomyText(
+      [
+        "version: 1",
+        "types: [{ id: feature }]",
+        "statuses: [{ id: todo }]",
+        "flags:",
+        "  - { id: epic, scope: container, fires: roll-up, apply_when: a container }",
+        "categories:",
+        "  - { id: plan, prefix: 'plan:', requires: [epic], labels: [{ id: q1 }] }",
+      ].join("\n"),
+    ).taxonomy as Taxonomy;
+    const initial = validateLabels(["feature", "plan:q1"], categorised);
+    expect(initial.valid).toBe(false);
+    expect(initial.errors).toEqual([
+      "plan:q1 requires 'epic' beside it (category 'plan')",
+    ]);
+    expect(placementMayChangeInvalidity(initial, categorised)).toBe(true);
+
+    const withoutCategory = validateLabels(["feature"], categorised);
+    expect(withoutCategory.valid).toBe(true);
+    expect(placementMayChangeInvalidity(withoutCategory, categorised)).toBe(
+      false,
+    );
+  });
+
   test("passes when every label names exactly one tracker label", async () => {
     const { code } = await capture(
       ["--check-tracker", "--taxonomy", fixture, ...base],
