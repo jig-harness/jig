@@ -633,6 +633,70 @@ Then conduct two focused reviews in parallel.
 Bring gaps from either review back to the shared contract and its
 examples before building the replacements.
 
+## Evidence before generating validators
+
+A pull request may change several times before it merges. Its final
+diff cannot tell a team which earlier revision a reviewer checked, how
+much a failed attempt cost or when the team committed to the work.
+Before generating the shared clients and validators, review the
+[delivery measurements](hub-delivery-units.md#before-generating-validators)
+and [review evidence](hub-managed-review.md#before-generating-validators)
+together against the [protocol](hub-protocol/README.md#specification-map).
+
+1. For each fact, name its producer, stable identity, event and observation
+   times, revision, access and retention rules, and how to represent gaps.
+   Distinguish facts the hub can derive or store locally from those that
+   must cross a boundary. Record each decision with the affected storage
+   or protocol design, including deliberate deferrals.
+2. Where a required fact cannot reach the hub, revise the contract before
+   generation. Update its catalog, registry, schemas, examples and
+   verification matrix together. Check the [recovery rules](hub-protocol/ordering-and-recovery.md)
+   and run [the protocol verifier](../tools/design/verify-hub-protocol.ts).
+3. Review a worked delivery with a changed scope, a superseded review, a
+   retry and a missing bill. Show which results can still be established
+   after replay and which must be withheld. Resolve gaps in required facts
+   before proceeding.
+
+This checkpoint concerns evidence available from the first deployment.
+Scoring, a separate review budget and new authority to request reviews
+remain proposals. None is needed to cut over the existing workflows.
+
+### Worked delivery
+
+Suppose an epic first enters Todo at minute 0. At minute 20 the owner
+adds a required migration to the original application change. Both
+scope revisions survive, with their effective times and the identities
+of the required pull requests.
+
+| Minute | Event | Result after replay |
+| --- | --- | --- |
+| 30 | A reviewer checks the application at head A. A correction produces head B. | The review of A remains in the history. It cannot cover B. |
+| 40 | Review of B fails after a charge of $1. The provider reports the same charge twice. | One failed attempt and $1. The duplicate report adds no attempt or cost. |
+| 50 | An authorized retry costs $2 and completes review of B. A late report for A arrives. | Two attempts at B cost $3 together. A cannot replace B's evidence. The bill for reviewing A is still missing. |
+| 60–80 | The application and migration merge after their required checks, reviews and approvals. | Two distinct merges. Neither review completion nor a delivery score grants merge authority. |
+| 90 | Independent acceptance covers the revised scope and the tracker confirms delivery. | One accepted epic. Commitment to acceptance took 90 minutes. Keep the scope change visible. |
+
+A person or the dispatcher under the
+[delegated merge policy](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+must act on fresh evidence for each target. Withhold total review
+cost and cost per delivered unit while the bill for A is missing.
+If the first transition time is unavailable, the duration is unknown
+even when the latest tracker state is complete.
+
+**Readiness for generation.** The current
+[source observations](hub-protocol/schemas/sources.schema.json)
+can report the current state and when it was observed. They cannot
+alone reproduce the first transition, changes to required scope or
+actual merge times. The [usage records](hub-protocol/schemas/common.schema.json)
+allow a cost estimate and an optional source event identifier.
+Neither establishes a provider charge across reporters. The
+[storage design](hub-storage/README.md#facts-to-keep-from-cutover)
+can retain those facts once supplied. The contract still needs a
+demonstrated intake path or an explicit coverage gap for each source
+before generating the affected validators. The protocol verifier
+checks the specified messages. Verifying historical coverage takes
+a separate replay of the delivery.
+
 ## Build order
 
 Each step depends on the preceding step. The work within a step can
@@ -641,13 +705,14 @@ proceed in parallel where the table identifies separate tracks.
 | Step | Work and completion condition |
 | --- | --- |
 | Foundations | Land the reviewed designs and shared contract together. Then check [isolated package builds](hub-verification.md#how-to-build-and-release) and record [workflow parity](#proving-parity-before-the-cutover) cases in parallel. Include both clean startup and exclusion of overlapping writers. |
+| Evidence review | Reconcile [delivery and review evidence](#evidence-before-generating-validators) with the shared contract. Keep existing review and merge requirements in force. |
 | Shared contracts | Generate validators and clients for each audience while independently modeling interleavings and proving the [safety rules](hub-verification.md#which-rules-to-prove). Replay those cases against each implementation as it arrives. |
 | Authority | Build SQLite decisions, the independent recovery log and replay controls alongside enrollment, grants and extraction of the standalone harness. Exercise recovery before accepting live state. |
 | Live state | Build source intake, Work and Merge projections and authorized feeds. Compare [read models](hub-storage/README.md#choosing-a-snapshot-representation) on both engines before settling the physical layout. In parallel capture the original measurements and attribution. |
 | Execution and Relay | Exercise scheduling, launch, publication and reconciliation while building Work, Merge, Inbox and Fleet Health against the same feeds. Verify current grants across both paths. |
 | Rehearsal | Exercise parity, release, clean startup, exclusion, live devices, load and recovery against the same signed candidate. |
 | Activation | Require operator authorization and the [mode change checks](#changing-mode-and-recovering-authority). Start with an independent instance and enable automation only where it holds exclusive authority. |
-| After activation | Prioritize PostgreSQL and verified transfer of the hosted hub's own state. Plan organization features and the analytics review separately. |
+| After activation | Prioritize PostgreSQL and verified transfer of the hosted hub's own state. Plan organization features, [score calibration](hub-delivery-units.md#calibrating-the-score) and [managed review](hub-managed-review.md#build-order) separately. |
 
 The [cutover](#proving-parity-before-the-cutover) requires the
 [signed, tested package set](#what-each-installation-includes) to
