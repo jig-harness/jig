@@ -51,6 +51,20 @@
       "quarantineActive": false,
       "activeHosts": 3,
       "degradedSources": [],
+      "hubCircuitBreakers": {
+        "complete": false,
+        "holds": [
+          {
+            "scopeId": "tracker-read-a",
+            "cause": "unreachable",
+            "heldSinceAtMs": 1765900500000,
+            "recovery": {
+              "state": "open",
+              "nextProbeAtMs": 1765900505000
+            }
+          }
+        ]
+      },
       "escalatedEffects": 0
     }
   }

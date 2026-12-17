@@ -97,6 +97,32 @@
       "description": "viewer.hello reply with closed capabilities, scopeDigest and serverTimeMs"
     },
     {
+      "path": "accepted/health-holds.json",
+      "schemaRef": "identity.schema.json#/$defs/healthCheckReply",
+      "expect": "accept",
+      "description": "Scoped hub read probe and hold requiring operator action"
+    },
+    {
+      "path": "rejected/health-private-lease.json",
+      "schemaRef": "identity.schema.json#/$defs/healthCheckReply",
+      "expect": "reject",
+      "description": "Hub Health never exposes probe ownership",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/hubCircuitBreakers/holds/0"
+    },
+    {
+      "path": "rejected/health-probe-without-expiry.json",
+      "schemaRef": "identity.schema.json#/$defs/healthCheckReply",
+      "expect": "reject",
+      "description": "A probe needs an expiry",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/hubCircuitBreakers/holds/0/recovery"
+    },
+    {
       "path": "accepted/viewer-snapshot-reply.json",
       "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
       "expect": "accept",

@@ -107,6 +107,39 @@ export const NullableString = Type.Union([
 export const NullableSubjectId = Type.Union([SubjectId, Type.Null()]);
 export const NullableCursorToken = Type.Union([CursorToken, Type.Null()]);
 export const NullableEpochMs = Type.Union([EpochMs, Type.Null()]);
+
+export const HubCircuitBreakers = Type.Object(
+  {
+    complete: Type.Boolean(),
+    holds: Type.Array(
+      Type.Object(
+        {
+          scopeId: IdToken,
+          cause: Type.Union([Type.Literal("unreachable"), Type.Literal("server-fault")]),
+          heldSinceAtMs: EpochMs,
+          recovery: Type.Union([
+            Type.Object(
+              { state: Type.Literal("open"), nextProbeAtMs: EpochMs },
+              { additionalProperties: false },
+            ),
+            Type.Object(
+              { state: Type.Literal("half-open"), probeExpiresAtMs: EpochMs },
+              { additionalProperties: false },
+            ),
+            Type.Object(
+              { state: Type.Literal("operator") },
+              { additionalProperties: false },
+            ),
+          ]),
+        },
+        { additionalProperties: false },
+      ),
+      { maxItems: 64 },
+    ),
+  },
+  { additionalProperties: false },
+);
+
 export const NullableDurationMs = Type.Union([DurationMs, Type.Null()]);
 export const NullableNonNegSeq = Type.Union([NonNegSeq, Type.Null()]);
 
@@ -1084,23 +1117,30 @@ export const PolicySyncedReply = ReplyEnvelope(
   ),
 );
 
-export const HealthCheckReply = RequestEnvelope(
-  "health.status",
-  Type.Object(
-    {
-      status: Type.Union([
-        Type.Literal("ok"),
-        Type.Literal("quarantine"),
-        Type.Literal("degraded"),
-        Type.Literal("paused"),
-      ]),
-      instanceId: IdToken,
-      recoveryEpoch: NonNegSeq,
-      quarantineActive: Type.Boolean(),
-      serverTimeMs: EpochMs,
-    },
-    { additionalProperties: false },
-  ),
+export const HealthCheckReply = Type.Object(
+  {
+    kind: Type.Literal("health.status"),
+    v: Type.Literal(1),
+    id: IdToken,
+    meta: Type.Optional(ReplyMeta),
+    payload: Type.Object(
+      {
+        status: Type.Union([
+          Type.Literal("ok"),
+          Type.Literal("quarantine"),
+          Type.Literal("degraded"),
+          Type.Literal("paused"),
+        ]),
+        instanceId: IdToken,
+        recoveryEpoch: NonNegSeq,
+        hubCircuitBreakers: HubCircuitBreakers,
+        quarantineActive: Type.Boolean(),
+        serverTimeMs: EpochMs,
+      },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
 );
 
 export const ViewerTokenClass = Type.Union([
@@ -1976,6 +2016,7 @@ export const ViewerHealthSummary = Type.Object(
   {
     quarantineActive: Type.Boolean(),
     activeHosts: Type.Integer({ minimum: 0, maximum: 10_000 }),
+    hubCircuitBreakers: Type.Optional(HubCircuitBreakers),
     degradedSources: Type.Array(SubjectId, { maxItems: 64 }),
     escalatedEffects: Type.Integer({ minimum: 0, maximum: 10_000 }),
     hosts: Type.Optional(Type.Array(HostCapacityEntry, { maxItems: 200 })),

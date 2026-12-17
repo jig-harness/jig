@@ -3473,6 +3473,18 @@ make, use the entry's term instead.
   framework and a client that derives TypeScript types from the server's
   routes. The [proposed hub interfaces](design/hub-interfaces.md) use them
   at the web boundary.
+- <a id="react"></a>**React** — a library for building browser interfaces
+  from components that update as their data changes.
+- <a id="tanstack"></a>**TanStack** — a family of libraries for browser
+  applications. Router connects addresses to views, Query manages cached
+  server data, Table organizes rows and columns, and Virtual renders the
+  visible portion of a large list.
+- <a id="base-ui"></a>**Base UI** — React user interface (UI) components that provide common
+  interaction and accessibility behavior while leaving styling to the app.
+- <a id="tailwind-css"></a>**Tailwind CSS** — a tool that generates style
+  rules for the classes used in an interface.
+- <a id="playwright"></a>**Playwright** — a tool for driving real browsers
+  in automated tests.
 - <a id="hub-enrollment"></a>**Hub enrollment** — the process of registering a
   dispatcher host with a *hub*. A hub administrator approves which repositories
   and tracker queues the host may access. The host saves the hub's verified
@@ -3715,6 +3727,15 @@ make, use the entry's term instead.
   when the job is done. A run that finds it held does not run; one that
   stopped leaves it to lapse, and the next run resumes from the progress
   it stored.
+- <a id="clock-source"></a>**Clock source** — the service a unit of work
+  asks for the current time, elapsed time or a wake-up. A test can advance
+  a simulated clock to exercise deadlines without waiting.
+- <a id="secret-reference"></a>**Secret reference** — a name that an
+  authorized process can resolve to a credential. The configuration
+  names the credential without containing its value.
+- <a id="logtape"></a>**LogTape** — a logging library for JavaScript and
+  TypeScript. It can attach a request's context to each record and route
+  records by category to a chosen destination.
 - <a id="opentelemetry-and-otlp"></a>**OpenTelemetry and OTLP** — OpenTelemetry is an open standard for a
   program's telemetry (logs, metrics and spans); OTLP, the OpenTelemetry
   Protocol, is the protocol that sends it to any collector that speaks it. The *hub*'s process adapter exports its
@@ -4378,7 +4399,7 @@ make, use the entry's term instead.
   ([observed paged reads](plugin/shared/outbound/observed-pages.ts)).
 - **NDJSON (newline-delimited JSON)** — structured JSON records written one per
   line, so a command can consume them as a stream.
-- **Trace span** — a timed record of one operation, such as a command or a
+- <a id="trace-span"></a>**Trace span** — a timed record of one operation, such as a command or a
   polling wait. A trace groups related spans, and each span identifies the
   parent operation that started it, including across child processes.
 - **JSX** — an HTML-like markup syntax that some JavaScript and TypeScript
