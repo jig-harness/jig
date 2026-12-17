@@ -17,18 +17,25 @@ function hasRoom(page: unknown, count: number): boolean {
   );
 }
 
-function checkTargets(
-  threads: Fields[],
-  findings: Fields[],
-  out: SemanticViolation[],
-): void {
+function hasDuplicateTargets(
+  threads: readonly Fields[],
+  findings: readonly Fields[],
+): boolean {
   const keys = [
     ...threads.map(({ threadId }) => JSON.stringify([threadId])),
     ...findings.map(({ sourceKind, sourceId, findingId }) =>
       JSON.stringify([sourceKind, sourceId, findingId]),
     ),
   ];
-  if (new Set(keys).size !== keys.length) {
+  return new Set(keys).size !== keys.length;
+}
+
+function checkTargets(
+  threads: Fields[],
+  findings: Fields[],
+  out: SemanticViolation[],
+): void {
+  if (hasDuplicateTargets(threads, findings)) {
     out.push({
       rule: "review-duplicate",
       message: "Review page repeats a target identity",
@@ -225,7 +232,7 @@ export function coversReview(
   const expected = identities(inventory.threads, inventory.summaryFindings);
   if (
     inventory.reviewPage.total !== expected.length ||
-    new Set(expected).size !== expected.length ||
+    hasDuplicateTargets(inventory.threads, inventory.summaryFindings) ||
     expected.length > 10_000 ||
     replies.length > 256 ||
     replies.length !== inventory.assignments.length
