@@ -1,0 +1,260 @@
+{
+  "id": "fresh-startup",
+  "title": "A new, empty hub fills from explicit enrollment and authorized source observations alone",
+  "kind": "startup-clean",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "expect",
+      "at": 0,
+      "paused": [],
+      "visible": [],
+      "effects": [],
+      "via": ["cli:hub", "cli:hub serve"]
+    },
+    {
+      "type": "observe",
+      "at": 5,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "via": ["cli:hub join"]
+    },
+    {
+      "type": "observe",
+      "at": 5,
+      "target": "sandbox/app",
+      "item": "2",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "blockedBy": ["1"]
+    },
+    {
+      "type": "observe",
+      "at": 5,
+      "target": "sandbox/app",
+      "item": "3",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "hold": true
+    },
+    {
+      "type": "observe",
+      "at": 6,
+      "target": "sandbox/app",
+      "item": "pr-4",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 6,
+      "visible": [
+        "sandbox/app#1",
+        "sandbox/app#2",
+        "sandbox/app#3",
+        "sandbox/app#pr-4"
+      ],
+      "effects": [
+        "pickup:sandbox/app#1@1",
+        "review.respond:sandbox/app#pr-4@1"
+      ],
+      "via": ["cli:hub status"]
+    },
+    {
+      "type": "observe",
+      "at": 300,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 2,
+      "task": "pickup",
+      "state": "done"
+    },
+    {
+      "type": "expect",
+      "at": 300,
+      "effects": [
+        "pickup:sandbox/app#1@1",
+        "pickup:sandbox/app#2@1",
+        "review.respond:sandbox/app#pr-4@1"
+      ]
+    },
+    {
+      "type": "observe",
+      "at": 400,
+      "target": "sandbox/unenrolled",
+      "item": "ghost",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "via": ["cli:hub approve"]
+    },
+    {
+      "type": "expect",
+      "at": 400,
+      "visible": [
+        "sandbox/app#1",
+        "sandbox/app#2",
+        "sandbox/app#3",
+        "sandbox/app#pr-4"
+      ]
+    },
+    {
+      "type": "exercise",
+      "at": 401,
+      "workflow": "cli:hub",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the local hub's listeners, enrollment and backups"
+    },
+    {
+      "type": "exercise",
+      "at": 402,
+      "workflow": "cli:hub",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a listener cannot start"
+    },
+    {
+      "type": "exercise",
+      "at": 403,
+      "workflow": "cli:hub serve",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "its listeners, timers and worker"
+    },
+    {
+      "type": "exercise",
+      "at": 404,
+      "workflow": "cli:hub serve",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 405,
+      "workflow": "cli:hub join",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "this host enrolled"
+    },
+    {
+      "type": "exercise",
+      "at": 406,
+      "workflow": "cli:hub join",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 407,
+      "workflow": "cli:hub approve",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the host approved or denied"
+    },
+    {
+      "type": "exercise",
+      "at": 408,
+      "workflow": "cli:hub approve",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 409,
+      "workflow": "cli:hub status",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "fingerprint and enrolled hosts"
+    },
+    {
+      "type": "exercise",
+      "at": 410,
+      "workflow": "cli:hub status",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#1",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#2",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#3",
+        "status": "blocked"
+      },
+      {
+        "id": "sandbox/app#pr-4",
+        "status": "started"
+      }
+    ],
+    "blockers": [
+      {
+        "id": "sandbox/app#3/hold",
+        "work": "sandbox/app#3",
+        "reason": "hold"
+      }
+    ],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "pickup:sandbox/app#1@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "review.respond:sandbox/app#pr-4@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#2@1",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "pickup:sandbox/app#1@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#1"
+      },
+      {
+        "id": "review.respond:sandbox/app#pr-4@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#pr-4"
+      },
+      {
+        "id": "pickup:sandbox/app#2@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#2"
+      }
+    ]
+  },
+  "differences": []
+}

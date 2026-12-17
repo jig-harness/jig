@@ -66,6 +66,15 @@ a missed base change must clear stale actions before showing fresh data.
 
 ## Measurement and comparison
 
+The [Delivery Unit](../GLOSSARY.md#delivery-unit) and
+[managed review](../GLOSSARY.md#managed-review) studies share a question.
+How much work reached acceptance, what did it cost to check and correct,
+and which problems still escaped? Trace a result back to its original
+scope, revisions, reviews and charges. The
+[evidence review](hosted-hub.md#evidence-before-generating-validators)
+identifies what each source must supply. Preserve facts independently of
+any proposed score or choice of reviewer.
+
 From [cutover](hosted-hub.md#what-to-review-before-planning-delivery),
 capture facts that later queries cannot recover. Include observed
 transitions, event and observation times, outcomes and available usage.
@@ -434,3 +443,5 @@ An independent Codex reviewer examined partitioning and replay at
 On 2026-12-16 an independent Codex reviewer examined instance isolation, storage
 operations and data transfer at
 `47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb`.
+On 2026-12-17 an independent Codex reviewer examined the measurement and
+comparison evidence at `f5df65f6b0ddb20f248889a9456ebc41b3bcef22`.

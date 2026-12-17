@@ -13,18 +13,20 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
-import { Defect } from "../../../plugin/shared/outcome.ts";
-import { truncateLog } from "./expiry.ts";
+import { Defect, failed, ok } from "../../../plugin/shared/outcome.ts";
+import { truncateLog } from "../database-log.ts";
 import { loadFacts } from "./facts.ts";
+import { studyId } from "./ingest.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
 import { escapeMarkdown, renderMarkdown } from "./markdown.ts";
-import { storeSlug } from "./location.ts";
+import { storeSlug, studyDirectory } from "./location.ts";
 import { MIGRATIONS } from "./schema.ts";
 import type { Store } from "./store.ts";
 import {
@@ -90,6 +92,30 @@ async function firstLine(
     );
   return new TextDecoder().decode(read.value);
 }
+
+describe("a study sealed over a token", () => {
+  it("keeps one study: another over the same token with other evidence is refused", () => {
+    const home = scratch();
+    const store = openExample(home);
+    const first = study();
+    const id = studyId(first as unknown as Parameters<typeof studyId>[0]);
+    expect(store.seal(first, "s-token", id)).toMatchObject({ ok: true });
+    // The same study recorded again under its token is the same one.
+    expect(store.seal(first, "s-token", id)).toMatchObject({
+      ok: true,
+      value: { created: false },
+    });
+    const other = study({ cases: [studyCase("E", { cohort: "control" })] });
+    const otherId = studyId(other as unknown as Parameters<typeof studyId>[0]);
+    expect(otherId).not.toBe(id);
+    expect(store.seal(other, "s-token", otherId)).toMatchObject({
+      ok: false,
+      failure: { code: "conflict" },
+    });
+    expect(store.facts(AS_OF).studies.map((one) => one.id)).toEqual([id]);
+    store.close();
+  });
+});
 
 describe("report files", () => {
   it("writes JSON and Markdown from one model, the Markdown a pure function of the JSON", () => {
@@ -248,6 +274,79 @@ describe("expiry", () => {
     );
     put(store, bundle(id, `claim ${secret}`));
     expect(filesText(store.directory).includes(secret)).toBe(false);
+    store.close();
+  });
+
+  it("removes every study's grading packet and grader text, what a killed write of one left too, and nothing else of a study", () => {
+    const store = openExample();
+    const studies = ["a", "b"].map((one) =>
+      studyDirectory(store.directory, one.repeat(64)),
+    );
+    for (const directory of studies) {
+      mkdirSync(directory, { recursive: true });
+      for (const name of [
+        "packet.json",
+        ".packet.json.0123456789ab.tmp",
+        "grades-text.json",
+        ".grades-text.json.0123456789ab.tmp",
+        "grades.json",
+        "key.json",
+        "sealed.json",
+      ])
+        writeFileSync(join(directory, name), "{}\n");
+    }
+    expect(store.expire(AS_OF, 7).ok).toBe(true);
+    for (const directory of studies)
+      expect(readdirSync(directory).sort()).toEqual([
+        "grades.json",
+        "key.json",
+        "sealed.json",
+      ]);
+    store.close();
+  });
+
+  it("leaves a packet that already holds the same text as it is", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    mkdirSync(studyDirectory(store.directory, id), { recursive: true });
+    const write = (content: string) =>
+      store.writePacket(id, AS_OF, () => ok(content));
+    const first = write("one packet");
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const old = new Date("2026-01-01T00:00:00Z");
+    utimesSync(first.value, old, old);
+    const kept = write("one packet");
+    expect(kept).toEqual(first);
+    expect(statSync(first.value).mtimeMs).toBe(old.getTime());
+    const changed = write("another packet");
+    expect(changed.ok).toBe(true);
+    expect(readFileSync(first.value, "utf8")).toBe("another packet");
+    store.close();
+  });
+
+  it("is seen by whoever makes a packet, so none quotes what has expired", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    const words = "A text that expires.";
+    const digest = sha(words);
+    put(store, bundle(id, words));
+    mkdirSync(studyDirectory(store.directory, id), { recursive: true });
+    const write = () =>
+      store.writePacket(id, AS_OF, ({ text }) => {
+        const content = text(id, digest);
+        return content === null
+          ? failed("expired-text", "it has expired")
+          : ok(content);
+      });
+    const written = write();
+    expect(written.ok && readFileSync(written.value, "utf8")).toBe(words);
+    expect(store.expire(AS_OF, 7).ok).toBe(true);
+    expect(write()).toMatchObject({
+      ok: false,
+      failure: { code: "expired-text" },
+    });
+    expect(readdirSync(studyDirectory(store.directory, id))).toEqual([]);
     store.close();
   });
 
@@ -433,8 +532,8 @@ describe("report files and expiry together", () => {
     // A file where the store's directory should be: no log can be looked up.
     const file = join(scratch(), "file");
     writeFileSync(file, "");
-    expect(() => truncateLog(db, file)).toThrow();
-    expect(truncateLog(db, scratch())).toBe(true);
+    expect(() => truncateLog(db, join(file, "state.sqlite"))).toThrow();
+    expect(truncateLog(db, join(scratch(), "state.sqlite"))).toBe(true);
     db.close();
     // Another connection reading the log keeps it from being emptied.
     const { id } = put(store, study());

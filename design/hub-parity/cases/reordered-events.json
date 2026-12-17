@@ -1,0 +1,125 @@
+{
+  "id": "reordered-events",
+  "title": "Source events delivered out of order settle by source revision, not arrival",
+  "kind": "replay",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 2,
+      "task": "pickup",
+      "state": "done"
+    },
+    {
+      "type": "observe",
+      "at": 12,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 14,
+      "target": "sandbox/app",
+      "item": "2",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "blockedBy": ["1"]
+    },
+    {
+      "type": "expect",
+      "at": 14,
+      "effects": ["pickup:sandbox/app#2@1"],
+      "visible": ["sandbox/app#1", "sandbox/app#2"]
+    },
+    {
+      "type": "observe",
+      "at": 20,
+      "target": "sandbox/app",
+      "item": "pr-3",
+      "revision": 3,
+      "task": "ci.repair",
+      "state": "waiting"
+    },
+    {
+      "type": "observe",
+      "at": 21,
+      "target": "sandbox/app",
+      "item": "pr-3",
+      "revision": 2,
+      "task": "ci.repair",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 21,
+      "effects": ["pickup:sandbox/app#2@1"]
+    },
+    {
+      "type": "exercise",
+      "at": 22,
+      "workflow": "cli:hub rotate",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the secret rotated"
+    },
+    {
+      "type": "exercise",
+      "at": 23,
+      "workflow": "cli:hub rotate",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#1",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#2",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#pr-3",
+        "status": "waiting"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "pickup:sandbox/app#2@1",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "pickup:sandbox/app#2@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#2"
+      }
+    ]
+  },
+  "differences": []
+}

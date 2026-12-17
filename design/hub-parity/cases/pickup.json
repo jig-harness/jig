@@ -1,0 +1,489 @@
+{
+  "id": "pickup",
+  "title": "Ready items are picked up one claim each, respecting blockers, holds and batches",
+  "kind": "workflow",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "10",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "via": [
+        "skill:do-item",
+        "skill:review-reflections",
+        "dispatcher:forge-claims",
+        "dispatcher:tracker-claims"
+      ]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "11",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "blockedBy": ["10"],
+      "via": ["skill:plan-epic"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "12",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "hold": true
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "batch-13-14",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "via": ["skill:work-batch", "dispatcher:batch-pickups"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "10",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 0,
+      "effects": ["pickup:sandbox/app#10@1", "pickup:sandbox/app#batch-13-14@1"]
+    },
+    {
+      "type": "observe",
+      "at": 900,
+      "target": "sandbox/app",
+      "item": "10",
+      "revision": 2,
+      "task": "pickup",
+      "state": "done",
+      "via": [
+        "cli:dispatch result",
+        "cli:dispatch report",
+        "dispatcher:draft-and-ready"
+      ]
+    },
+    {
+      "type": "observe",
+      "at": 950,
+      "target": "sandbox/app",
+      "item": "12",
+      "revision": 2,
+      "task": "pickup",
+      "state": "ready",
+      "hold": false,
+      "via": ["cli:send"]
+    },
+    {
+      "type": "expect",
+      "at": 950,
+      "effects": [
+        "pickup:sandbox/app#10@1",
+        "pickup:sandbox/app#11@1",
+        "pickup:sandbox/app#12@1",
+        "pickup:sandbox/app#batch-13-14@1"
+      ]
+    },
+    {
+      "type": "exercise",
+      "at": 951,
+      "workflow": "skill:do-item",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "one claim, a branch, a draft pull request and an armed drive"
+    },
+    {
+      "type": "exercise",
+      "at": 952,
+      "workflow": "skill:do-item",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "claim the item"
+    },
+    {
+      "type": "exercise",
+      "at": 953,
+      "workflow": "skill:do-item",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "open the pull request"
+    },
+    {
+      "type": "exercise",
+      "at": 954,
+      "workflow": "skill:do-item",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "arm the drive"
+    },
+    {
+      "type": "exercise",
+      "at": 955,
+      "workflow": "skill:do-item",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "record the pass's result"
+    },
+    {
+      "type": "exercise",
+      "at": 956,
+      "workflow": "skill:do-item",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "claim refused by start rules"
+    },
+    {
+      "type": "exercise",
+      "at": 957,
+      "workflow": "skill:do-item",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "rate-limited tracker"
+    },
+    {
+      "type": "exercise",
+      "at": 958,
+      "workflow": "skill:do-item",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "gates fail"
+    },
+    {
+      "type": "exercise",
+      "at": 959,
+      "workflow": "skill:do-item",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a question for a person"
+    },
+    {
+      "type": "exercise",
+      "at": 960,
+      "workflow": "skill:work-batch",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "one pull request with one commit per item"
+    },
+    {
+      "type": "exercise",
+      "at": 961,
+      "workflow": "skill:work-batch",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "claim every member under one exclusivity"
+    },
+    {
+      "type": "exercise",
+      "at": 962,
+      "workflow": "skill:work-batch",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "close the members after merge"
+    },
+    {
+      "type": "exercise",
+      "at": 963,
+      "workflow": "skill:work-batch",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an item refused by start rules"
+    },
+    {
+      "type": "exercise",
+      "at": 964,
+      "workflow": "skill:work-batch",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an item too large for a batch"
+    },
+    {
+      "type": "exercise",
+      "at": 965,
+      "workflow": "skill:plan-epic",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "native blocks relations and an execution plan"
+    },
+    {
+      "type": "exercise",
+      "at": 966,
+      "workflow": "skill:plan-epic",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "write blockers the dispatcher reads"
+    },
+    {
+      "type": "exercise",
+      "at": 967,
+      "workflow": "skill:plan-epic",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a cycle in the relations"
+    },
+    {
+      "type": "exercise",
+      "at": 968,
+      "workflow": "cli:dispatch result",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "how the pass ended"
+    },
+    {
+      "type": "exercise",
+      "at": 969,
+      "workflow": "cli:dispatch result",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "record done, failed or waits"
+    },
+    {
+      "type": "exercise",
+      "at": 970,
+      "workflow": "cli:dispatch result",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the result cannot be written"
+    },
+    {
+      "type": "exercise",
+      "at": 971,
+      "workflow": "cli:dispatch report",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the report stored beside the result"
+    },
+    {
+      "type": "exercise",
+      "at": 972,
+      "workflow": "cli:dispatch report",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "record what comes next"
+    },
+    {
+      "type": "exercise",
+      "at": 973,
+      "workflow": "cli:dispatch report",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the report is refused"
+    },
+    {
+      "type": "exercise",
+      "at": 974,
+      "workflow": "dispatcher:forge-claims",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "claims written by the trusted publisher"
+    },
+    {
+      "type": "exercise",
+      "at": 975,
+      "workflow": "dispatcher:forge-claims",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "keep claims visible to people and readers"
+    },
+    {
+      "type": "exercise",
+      "at": 976,
+      "workflow": "dispatcher:forge-claims",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the forge refuses the write"
+    },
+    {
+      "type": "exercise",
+      "at": 977,
+      "workflow": "dispatcher:tracker-claims",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the item assigned and moved to its working state"
+    },
+    {
+      "type": "exercise",
+      "at": 978,
+      "workflow": "dispatcher:tracker-claims",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "one claim per item"
+    },
+    {
+      "type": "exercise",
+      "at": 979,
+      "workflow": "dispatcher:tracker-claims",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the claim is refused"
+    },
+    {
+      "type": "exercise",
+      "at": 980,
+      "workflow": "dispatcher:draft-and-ready",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a draft pull request, later marked ready"
+    },
+    {
+      "type": "exercise",
+      "at": 981,
+      "workflow": "dispatcher:draft-and-ready",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "open as draft, promote when ready"
+    },
+    {
+      "type": "exercise",
+      "at": 982,
+      "workflow": "dispatcher:draft-and-ready",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the forge refuses"
+    },
+    {
+      "type": "exercise",
+      "at": 983,
+      "workflow": "dispatcher:batch-pickups",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "one pickup for the batch"
+    },
+    {
+      "type": "exercise",
+      "at": 984,
+      "workflow": "dispatcher:batch-pickups",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "one exclusivity for all members"
+    },
+    {
+      "type": "exercise",
+      "at": 985,
+      "workflow": "dispatcher:batch-pickups",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a member is refused"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#10",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#11",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#12",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#batch-13-14",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "pickup:sandbox/app#10@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#batch-13-14@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#11@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#12@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "dispatch-tick:2026-12-01T09:00:00Z",
+        "outcome": "swept"
+      },
+      {
+        "id": "dispatch-tick:2026-12-01T09:15:00Z",
+        "outcome": "swept"
+      }
+    ],
+    "effects": [
+      {
+        "id": "pickup:sandbox/app#10@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#10"
+      },
+      {
+        "id": "pickup:sandbox/app#batch-13-14@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#batch-13-14"
+      },
+      {
+        "id": "pickup:sandbox/app#11@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#11"
+      },
+      {
+        "id": "pickup:sandbox/app#12@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#12"
+      }
+    ]
+  },
+  "differences": [
+    {
+      "dimension": "receipts",
+      "id": "dispatch-tick:2026-12-01T09:00:00Z",
+      "class": "targeted-not-discovery",
+      "reason": "The hub evaluates the changed item instead of sweeping every repository on a timer.",
+      "baseline": {
+        "id": "dispatch-tick:2026-12-01T09:00:00Z",
+        "outcome": "swept"
+      },
+      "candidate": null
+    },
+    {
+      "dimension": "receipts",
+      "id": "dispatch-tick:2026-12-01T09:15:00Z",
+      "class": "targeted-not-discovery",
+      "reason": "No timer sweep runs after cutover, so no sweep receipt is written.",
+      "baseline": {
+        "id": "dispatch-tick:2026-12-01T09:15:00Z",
+        "outcome": "swept"
+      },
+      "candidate": null
+    }
+  ]
+}

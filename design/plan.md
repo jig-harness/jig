@@ -742,11 +742,38 @@ role of merge labels.
 
 ### 60. A reference reviewer for pull requests
 
-Jig drives a pull request through review but writes no review itself: `review` checks a change before it is pushed and never posts, the dispatcher has no review stage, and nothing Jig ships produces the reviewer evidence the drive reads (a check run, a summary comment naming the commit it reviewed, or the forge's own reviews). A team with no AI reviewer of its own has nothing to drive against. [ADR-0027](../docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md) decides that Jig ships a reference reviewer that implements that contract, and that any reviewer meeting the contract works as well. The reference reviewer is ai-review, to be published as jig-harness/ai-review under Apache-2.0: a reviewer with its own read-only tool loop that posts one updated summary comment, inline comments and a check run. Its GitHub Action form comes first: it runs in the team's own CI, posts as `github-actions[bot]`, and calls an OpenAI-compatible or Anthropic endpoint the team chooses with a key the repository keeps as a secret. A service form that polls many repositories follows. Until it is published, [M7's mappings](../modules/M7-pr-lifecycle-review/mappings.md) name the reviewers a team can add today (most with its own model key, CodeRabbit as a hosted service) and what each meets of the contract.
+A team that requires automated code review needs evidence the pull
+request drive can read. The local `review` skill checks a change
+before push and never posts. The dispatcher has no review stage.
+[Draft ADR-0027](../docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md)
+proposes an independently released reference reviewer. Any reviewer
+that meets the evidence contract works with the drive.
+[M7's mappings](../modules/M7-pr-lifecycle-review/mappings.md) list
+available reviewers and what each posts.
 
-What it will build: the reviewer's organisation values separated from its core, with a gate that keeps organisation terms out of it; configurable endpoints for both API transports, engine selection through one interface, and a cost record with a spend cap for each run; a measurement of cost per pull request and review quality against its Codex engine; the published repository as a 0.x pre-release; then the service form, and the dispatcher taking over the reviewer's poller.
+The planned `jig-harness/ai-review` repository would ship a GitHub Action
+first as a 0.x prerelease under Apache-2.0. It would run a read-only
+analysis in the team's continuous integration environment, use a
+repository secret for the model key and publish an updated summary,
+inline comments and a check run as `github-actions[bot]`.
+Separate organization settings from the core and check that
+boundary. Support configurable OpenAI-compatible and Anthropic endpoints
+behind one interface, a spend cap and cost record per run, and a comparison
+of cost and review quality against the Codex engine. A service that
+watches multiple repositories would follow.
 
-Done when a repository that uses Jig and has no reviewer of its own adds the published Action with its own model key and a drive converges on its reviews; the cost per pull request and the accepted and rejected rates against the Codex engine are published; and the source repository's copy is deleted after two weeks of the published build reviewing with no regression.
+For teams that opt into [managed review](hub-managed-review.md), the
+hosted hub would schedule the work instead of the service's poller.
+The reviewer would remain independently usable. First reconcile the
+[evidence required at cutover](hosted-hub.md#evidence-before-generating-validators).
+Evaluate scheduling separately before enabling paid requests.
+
+Done when a repository with no reviewer of its own adds the published
+Action with its own model key and a drive converges on its reviews.
+Publish the cost per pull request and the accepted and rejected rates
+against the Codex engine. Retiring the source repository's copy requires
+two weeks of the published build reviewing with no regression and
+[explicit human approval](../AGENTS.md).
 
 ### 49. The hub: a shared control plane for many dispatchers
 
@@ -1543,8 +1570,17 @@ conditions for considering a tap without adopting one ahead of that evidence.
   on the same historical Jig changes. The [design](procedures.md) covers
   custom checks, pinned catalogs and local outcome reports. Start with
   unnecessary full test runs and drift between documented defaults and
-  behavior. Done when a blinded comparison reports the added and lost
-  findings, false alarms, costs and missing evidence for each procedure.
+  behavior. What is left is to run the study
+  ([#3332](https://github.com/jig-harness/jig/issues/3332),
+  [how](../tools/procedures/study/README.md)). In the frozen range too few
+  cases can give a complete pair: the CI readers accept only routing rules
+  they know and most of those commits hold others, and few changes touch a
+  probed machine setting. So the readers have to cover older rules and more
+  settings, or the range has to be another one, before a run is worth paying
+  for. It also waits for a pay-per-token model account on the host and a
+  named independent grader. Done when a blinded comparison reports the added
+  and lost findings, false alarms, costs and missing evidence for each
+  procedure.
 
 - **Jig Exchange.** Let teams inspect shared extensions before choosing
   what to run. The [design](exchange.md) starts with a local preview in

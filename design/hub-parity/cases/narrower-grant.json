@@ -1,0 +1,142 @@
+{
+  "id": "narrower-grant",
+  "title": "A narrowed grant hides the withdrawn target from its viewer and refuses every later effect on it",
+  "kind": "replay",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      },
+      {
+        "id": "sandbox/ops",
+        "receiver": "sandbox://ops"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app", "sandbox/ops"],
+      "viewer": ["sandbox/app", "sandbox/ops"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/ops",
+      "item": "7",
+      "revision": 1,
+      "task": "pickup",
+      "state": "waiting"
+    },
+    {
+      "type": "expect",
+      "at": 10,
+      "visible": ["sandbox/app#1", "sandbox/ops#7"],
+      "effects": ["pickup:sandbox/app#1@1"]
+    },
+    {
+      "type": "grant",
+      "at": 30,
+      "actor": "coordinator",
+      "targets": ["sandbox/app"],
+      "via": ["cli:hub leave"]
+    },
+    {
+      "type": "grant",
+      "at": 30,
+      "actor": "viewer",
+      "targets": ["sandbox/app"],
+      "via": ["cli:hub revoke"]
+    },
+    {
+      "type": "observe",
+      "at": 40,
+      "target": "sandbox/ops",
+      "item": "7",
+      "revision": 2,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 40,
+      "target": "sandbox/ops",
+      "item": "8",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 40,
+      "visible": ["sandbox/app#1"],
+      "effects": ["pickup:sandbox/app#1@1"]
+    },
+    {
+      "type": "exercise",
+      "at": 41,
+      "workflow": "cli:hub leave",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "credentials and pin removed"
+    },
+    {
+      "type": "exercise",
+      "at": 42,
+      "workflow": "cli:hub leave",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 43,
+      "workflow": "cli:hub revoke",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "its credentials revoked"
+    },
+    {
+      "type": "exercise",
+      "at": 44,
+      "workflow": "cli:hub revoke",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#1",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "pickup:sandbox/app#1@1",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "pickup:sandbox/app#1@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#1"
+      }
+    ]
+  },
+  "differences": []
+}

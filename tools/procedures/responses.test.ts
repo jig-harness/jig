@@ -452,6 +452,61 @@ describe("a malformed check response", () => {
       expect(refusal(text)).toEqual({ code: "malformed-response", reason });
     });
 
+  it("refuses a claim or recommendation that names the check, its report or an author", () => {
+    for (const [place, over] of [
+      ["$.findings[0].claim", { claim: "The check missed this." }],
+      ["$.findings[0].claim", { claim: "I found the default is off." }],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: "Document what the assisted report says." },
+      ],
+      [
+        "$.findings[0].recommendation",
+        { recommendation: "Fix the finding in the judge's report." },
+      ],
+    ] as const)
+      expect(
+        parseCheckResponse(
+          checkText({ findings: [finding(over)] }),
+          caseD,
+          policy,
+        ),
+      ).toMatchObject({
+        ok: false,
+        failure: {
+          code: "unblinded-output",
+          reason: expect.stringContaining(place),
+        },
+      });
+    // A disposition's reason is no part of the packet.
+    expect(
+      parseJudgeResponse(judgeText(), caseD, frozen(checkText()), policy),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("refuses a judge addition that names the check, its report or an author", () => {
+    const check = frozen(checkText());
+    const addition = finding({
+      id: "C",
+      claim: "The check missed this gap.",
+      recommendation: "Restore the test.",
+    });
+    expect(
+      parseJudgeResponse(
+        judgeText({ additions: [addition] }),
+        caseD,
+        check,
+        policy,
+      ),
+    ).toMatchObject({
+      ok: false,
+      failure: {
+        code: "unblinded-output",
+        reason: expect.stringContaining("$.additions[0].claim"),
+      },
+    });
+  });
+
   it("cites evidence that has no content", () => {
     const partial = manifest("D", ["P", "R", "S"], ["S"]);
     const got = parseCheckResponse(checkText(), partial, policy);

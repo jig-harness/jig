@@ -213,16 +213,17 @@ function resultOf(observed: ReadonlyMap<string, Observed>): ReaderResult {
     : { coverage: "partial", facts: { settings }, gap };
 }
 
-/** The reader that observes the covered settings of `map` through `runner`. */
+/** The reader that observes the settings of `map` that `inScope` picks, the covered ones unless it says otherwise, through `runner`. */
 export function settingBehaviorReader(
   runner: CheckRunner,
   map: readonly MappedSetting[] = SETTING_MAP,
+  inScope: typeof coveredSettings = coveredSettings,
 ): EvidenceReader {
   return {
     name: "setting_behavior",
     version: "1",
     async read(history, _input, signal) {
-      const covered = await coveredSettings(history, map);
+      const covered = await inScope(history, map);
       if (!covered.ok)
         return { coverage: "unavailable", gap: covered.failure.reason };
       if (covered.value.length === 0)

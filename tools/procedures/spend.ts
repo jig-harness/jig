@@ -72,6 +72,7 @@ import {
 } from "../../plugin/shared/records/db.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import type { IncompleteReason } from "./contract.ts";
+import { truncateLog } from "./database-log.ts";
 import { type JudgeRoute, type Limits, filePlaceProblem } from "./grants.ts";
 
 /** One case of one procedure in one study. */
@@ -122,6 +123,11 @@ export interface Attempt {
   /** Why it has no usable response; `interrupted` when its process died; `null` when it has one. */
   reason: IncompleteReason | typeof INTERRUPTED | null;
   response: FrozenResponse | null;
+  /** SHA-256 of the frozen response text; kept after the text is erased, and `null` when there was none. */
+  responseDigest: string | null;
+  /** When it was recorded and when it ended, in milliseconds; `null` while it has not. */
+  startedMs: number;
+  endedMs: number | null;
 }
 
 /** The tokens a provider reported for one request. */
@@ -147,6 +153,8 @@ export interface JudgeCharge {
 
 export interface Attempts {
   readonly db: Database;
+  /** Where the store's database lives, for its write-ahead log. */
+  readonly path: string;
 }
 
 /** The reason of an attempt whose process died before it ended. */
@@ -247,7 +255,14 @@ export function openAttempts(
   if (!opened.ok) return failed("unrecorded", opened.failure.reason);
   // A commit that says "sending" must outlive the machine's power, not only this process.
   opened.value.run("PRAGMA synchronous = FULL");
-  return ok({ db: opened.value });
+  // Erased response text must not survive in the free space of a rewritten page.
+  const overwriting = attempt(
+    "unrecorded",
+    "the attempt store cannot overwrite what it erases",
+    () => void opened.value.run("PRAGMA secure_delete = ON"),
+  );
+  if (!overwriting.ok) return overwriting;
+  return ok({ db: opened.value, path });
 }
 
 function attemptOf(row: Row): Attempt {
@@ -268,6 +283,9 @@ function attemptOf(row: Row): Attempt {
             digest: row.response_digest ?? "",
             redactions: row.redactions ?? 0,
           },
+    responseDigest: row.response_digest,
+    startedMs: row.started_at,
+    endedMs: row.ended_at,
   };
 }
 
@@ -290,6 +308,36 @@ export function findAttempt(
       ...(selection === undefined ? [] : [selection]),
     ) as Row | null;
   return row === null ? null : attemptOf(row);
+}
+
+/**
+ * Erase the frozen response text of every ended attempt of the study `token`,
+ * keeping what deduplicates and accounts for them: the rows, their digests,
+ * charges, tokens, times and states stay. Call it once the study's responses
+ * are settled in the findings store, since it is from there a later step
+ * takes them. The write-ahead log is then checkpointed and truncated, so no
+ * older page image keeps the text; `walTruncated` is false when another
+ * connection kept the log from shrinking. How many responses were erased.
+ */
+export function eraseResponses(
+  store: Attempts,
+  token: string,
+): Outcome<{ erased: number; walTruncated: boolean }, "unrecorded"> {
+  const erased = attempt("unrecorded", "the responses were not erased", () =>
+    store.db
+      .query(
+        "UPDATE attempt SET response = NULL, redactions = NULL WHERE study = ? AND ended_at IS NOT NULL AND response IS NOT NULL",
+      )
+      .run(token),
+  );
+  if (!erased.ok) return erased;
+  const truncated = attempt(
+    "unrecorded",
+    "the responses were erased but the log may still hold them",
+    () => truncateLog(store.db, store.path),
+  );
+  if (!truncated.ok) return truncated;
+  return ok({ erased: erased.value.changes, walTruncated: truncated.value });
 }
 
 /** What `read` answers; `null`, with the error logged, when the store could not be read. */
@@ -785,6 +833,21 @@ function ownerDied(row: Row): boolean {
     { launch: row.launch, why: verdict.failure.reason },
   );
   return false;
+}
+
+/**
+ * Whether somebody may still store what came of an attempt whose charge is
+ * settled. The process that made it says so of its own run with `over`, and
+ * another one's attempt waits for as long as its process lives.
+ */
+export function mayStillEnd(
+  store: Attempts,
+  launch: string,
+  over: boolean,
+): boolean {
+  const row = rowOf(store, launch);
+  if (row === null) return true;
+  return row.owner === encodeIdentity(ownIdentity()) ? !over : !ownerDied(row);
 }
 
 /** What `recover` did. */

@@ -26,6 +26,7 @@
  */
 import {
   attempt,
+  Defect,
   type Failure,
   failed,
   JigError,
@@ -304,6 +305,7 @@ function runDigest(
 /** Everything that can be settled about a run before it starts, or why it may not start. */
 export function prepareRun(
   given: RunInput,
+  incomplete: readonly (Failure<IncompleteReason> | null)[] = [],
 ): Outcome<PreparedRun, "denied" | "invalid"> {
   // Copies of its own: what the caller does to its objects afterwards is no part of the run.
   const input: RunInput = {
@@ -325,14 +327,18 @@ export function prepareRun(
   if (!authority.ok) return authority;
   const most = mostMicros(authority.value);
   if (!most.ok) return failed("denied", most.failure.reason);
-  const cases = input.cases.map((snapshot): PreparedCase => {
+  if (incomplete.length > 0 && incomplete.length !== input.cases.length)
+    return failed("invalid", "the reasons do not match the cases of the run");
+  const cases = input.cases.map((snapshot, at): PreparedCase => {
     const refusal =
-      gapIn(snapshot.manifest) ??
-      requestRefusal(snapshot, input, authority.value);
+      gapIn(snapshot.manifest)?.failure ??
+      incomplete[at] ??
+      requestRefusal(snapshot, input, authority.value)?.failure ??
+      null;
     return Object.freeze({
       snapshot,
       worstMicros: refusal === null ? most.value : 0,
-      incomplete: refusal?.failure ?? null,
+      incomplete: refusal,
     });
   });
   const { binding, limits } = authority.value;
@@ -368,13 +374,43 @@ const fresh = <T>(outcome: Outcome<T, IncompleteReason>): ArmResult<T> => ({
   fresh: true,
 });
 
-/** The authority the run was prepared with, read from disk again. */
-const authorityNow = ({ prepared }: Run) =>
-  preparedAuthority(
-    requestOf(prepared.input),
-    prepared.input.grants,
-    prepared.binding,
-  );
+/** The authority a run was prepared with, read from disk again. Whoever launches a check of it outside a run asks this first too. */
+export const authorityStill = ({
+  input,
+  binding,
+}: Pick<PreparedRun, "input" | "binding">) =>
+  preparedAuthority(requestOf(input), input.grants, binding);
+
+const authorityNow = ({ prepared }: Run) => authorityStill(prepared);
+
+/** Why a launch outside a run may not start: the host no longer grants what the study was prepared with. */
+export type LostAuthority = "denied" | "route-drift" | "not-confined";
+
+/** Thrown as a defect, since a case launched under another authority would be observed another time. */
+export class AuthorityChanged extends Defect {
+  readonly failure: Failure<LostAuthority>;
+  constructor(failure: Failure<LostAuthority>) {
+    super(`the host no longer grants the run: ${failure.reason}`, {
+      cause: failure,
+    });
+    this.failure = failure;
+  }
+}
+
+/** A runner that asks `still` again before every launch, and launches nothing when it no longer holds. */
+export function withAuthority(
+  runner: CheckRunner,
+  still: () => Outcome<unknown, LostAuthority>,
+): CheckRunner {
+  return {
+    identity: runner.identity,
+    async run(launch) {
+      const held = still();
+      if (!held.ok) throw new AuthorityChanged(held.failure);
+      return runner.run(launch);
+    },
+  };
+}
 
 /**
  * What an attempt at the case is stored under: its evidence, and everything
@@ -404,7 +440,7 @@ const selectionDigest = ({ input }: PreparedRun): string =>
 
 /** What a stored attempt came to: its frozen response, read under the same rules again, or why there is none. */
 function storedOutcome<T extends FrozenResponse>(
-  { manifest, reason, response }: Attempt,
+  { manifest, reason, response, responseDigest }: Attempt,
   expected: string,
   parse: (text: string) => Outcome<T, IncompleteReason>,
 ): Outcome<T, IncompleteReason> {
@@ -414,9 +450,14 @@ function storedOutcome<T extends FrozenResponse>(
       "the case was already attempted on other evidence, or with another procedure, runner or route",
     );
   if (response === null)
-    return reason === null || reason === INTERRUPTED
-      ? failed("already-attempted", "an earlier attempt did not end")
-      : failed(reason, `an earlier attempt ended with ${reason}`);
+    return responseDigest !== null && reason === null
+      ? failed(
+          "already-attempted",
+          "its response was erased from the attempts store, so there is no report to use",
+        )
+      : reason === null || reason === INTERRUPTED
+        ? failed("already-attempted", "an earlier attempt did not end")
+        : failed(reason, `an earlier attempt ended with ${reason}`);
   const again = parse(response.text);
   if (!again.ok) return again;
   return again.value.digest === response.digest
@@ -492,9 +533,16 @@ const diagnosticsIn = (cause: unknown): string =>
     ? cause.message
     : "";
 
-/** Run the case's check and freeze its report. */
-async function checked(
-  { prepared, runner, signal }: Run,
+/** Run the case's check and freeze its report. It records no attempt: a run does that around it, and a comparison with an earlier report makes none. */
+export async function runCheck(
+  {
+    prepared,
+    runner,
+    signal,
+  }: Pick<Run, "runner"> & {
+    prepared: Pick<PreparedRun, "input" | "limits">;
+    signal?: AbortSignal;
+  },
   snapshot: CaseSnapshot,
 ): Promise<Outcome<FrozenCheck, IncompleteReason>> {
   const { instance, policy } = prepared.input;
@@ -503,7 +551,7 @@ async function checked(
     inputs: caseFiles(snapshot),
     request: checkRequest(snapshot, instance),
     timeoutMs: prepared.limits.checkMs,
-    signal,
+    ...(signal === undefined ? {} : { signal }),
   });
   if (!ran.ok) {
     const { code, reason, cause } = ran.failure;
@@ -588,7 +636,7 @@ async function checkArm(
         ? refusal
         : recordOutcome(attempts, begun.value, refusal),
     );
-  const outcome = await checked(run, snapshot);
+  const outcome = await runCheck(run, snapshot);
   return fresh(recordOutcome(attempts, begun.value, outcome));
 }
 

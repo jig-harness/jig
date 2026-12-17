@@ -1,0 +1,955 @@
+{
+  "$comment": "The workflows the last full release supports, each with its reproducible case or an explicit design retirement. tools/design/verify-hub-parity.ts derives the supported set from the plugin tree and fails on any workflow left out.",
+  "workflows": [
+    {
+      "id": "skill:do-item",
+      "entryPoint": "/jig:do-item <item>, or a dispatched pickup pass",
+      "inputs": "a ready tracker item, the repository's configuration",
+      "result": "one claim, a branch, a draft pull request and an armed drive",
+      "failures": [
+        "claim refused by start rules",
+        "rate-limited tracker",
+        "gates fail",
+        "a question for a person"
+      ],
+      "duties": [
+        "claim the item",
+        "open the pull request",
+        "arm the drive",
+        "record the pass's result"
+      ],
+      "evidence": "pickup: each ready item gets one pickup effect; blockers and holds keep work waiting until released.",
+      "cases": ["pickup", "pending-decision-recovery"]
+    },
+    {
+      "id": "skill:work-batch",
+      "entryPoint": "/jig:work-batch",
+      "inputs": "several small same-area ready items",
+      "result": "one pull request with one commit per item",
+      "failures": [
+        "an item refused by start rules",
+        "an item too large for a batch"
+      ],
+      "duties": [
+        "claim every member under one exclusivity",
+        "close the members after merge"
+      ],
+      "evidence": "pickup: the batch is one work identity with one pickup effect.",
+      "cases": ["pickup"]
+    },
+    {
+      "id": "skill:drive-pr",
+      "entryPoint": "/jig:drive-pr <pull request>",
+      "inputs": "an open pull request and its review threads, checks and base",
+      "result": "review rounds until converged, then a merge-ready claim",
+      "failures": [
+        "a round fails",
+        "a contested finding needs a person",
+        "the base conflicts"
+      ],
+      "duties": [
+        "one bounded task per round",
+        "write the drive ledger",
+        "honour holds and stops"
+      ],
+      "evidence": "drive-round: each ready round gets one task effect; a held pull request gets none.",
+      "cases": ["drive-round"]
+    },
+    {
+      "id": "skill:resolve-review-comments",
+      "entryPoint": "/jig:resolve-review-comments",
+      "inputs": "unresolved review threads on a pull request",
+      "result": "each thread fixed or answered, then resolved",
+      "failures": ["a thread needs a person's ruling"],
+      "duties": ["reply and resolve within the round"],
+      "evidence": "drive-round: review.respond runs once per ready round.",
+      "cases": ["drive-round"]
+    },
+    {
+      "id": "skill:review",
+      "entryPoint": "/jig:review",
+      "inputs": "a diff, plan or pull request",
+      "result": "tiered findings and a verdict",
+      "failures": ["a reviewer stops without a verdict"],
+      "duties": ["run before pushing or in a drive round"],
+      "evidence": "drive-round: review rounds are bounded tasks the hub offers once each.",
+      "cases": ["drive-round"]
+    },
+    {
+      "id": "skill:fix-ci",
+      "entryPoint": "/jig:fix-ci",
+      "inputs": "a failing CI run on a branch or pull request",
+      "result": "fixes committed and pushed",
+      "failures": ["the failure is in the base", "the fix needs a person"],
+      "duties": ["repair within one task attempt"],
+      "evidence": "drive-round: ci.repair is offered once for a ready pull request.",
+      "cases": ["drive-round"]
+    },
+    {
+      "id": "skill:resolve-conflicts",
+      "entryPoint": "/jig:resolve-conflicts",
+      "inputs": "a stopped merge, rebase or cherry-pick",
+      "result": "conflicts resolved preserving both sides",
+      "failures": ["intent cannot be reconciled"],
+      "duties": ["resolve within one conflict-repair attempt"],
+      "evidence": "drive-round: conflict.resolve is offered once for a ready pull request.",
+      "cases": ["drive-round"]
+    },
+    {
+      "id": "skill:followup",
+      "entryPoint": "/jig:followup <pull request>",
+      "inputs": "a merged pull request and its owed arms",
+      "result": "each arm settled with evidence, or a preview for an open one",
+      "failures": ["an arm needs a person", "a stale claim"],
+      "duties": [
+        "claim the follow-up",
+        "settle tracker, epic, release and live-check arms"
+      ],
+      "evidence": "followup-settle: the follow-up and the release tag settle once each, in order.",
+      "cases": ["followup-settle"]
+    },
+    {
+      "id": "skill:steward",
+      "entryPoint": "/jig:steward in an owner-host steward pass",
+      "inputs": "stopped dispatcher work and the queue",
+      "result": "guarded recovery or queue records",
+      "failures": ["a record fails validation"],
+      "duties": ["submit records the owner publisher executes"],
+      "evidence": "owner-duties: the steward duty is offered once.",
+      "cases": ["owner-duties"]
+    },
+    {
+      "id": "skill:accept-epic",
+      "entryPoint": "/jig:accept-epic <epic>",
+      "inputs": "a finished epic and its designed scope",
+      "result": "an acceptance verdict comment",
+      "failures": ["scope is ambiguous"],
+      "duties": ["record the verdict; never close the epic"],
+      "evidence": "owner-duties: epic acceptance is offered once as a duty.",
+      "cases": ["owner-duties"]
+    },
+    {
+      "id": "skill:plan-epic",
+      "entryPoint": "/jig:plan-epic <epic>",
+      "inputs": "an epic's sub-issues",
+      "result": "native blocks relations and an execution plan",
+      "failures": ["a cycle in the relations"],
+      "duties": ["write blockers the dispatcher reads"],
+      "evidence": "pickup: a blocked item waits until its blocker is done, then starts.",
+      "cases": ["pickup"]
+    },
+    {
+      "id": "skill:operator",
+      "entryPoint": "/jig:operator",
+      "inputs": "a sentence about a station",
+      "result": "a jig ask answer or a jig send record",
+      "failures": [
+        "the address is unknown",
+        "the request is refused by the station's records"
+      ],
+      "duties": ["read stations, write one record"],
+      "evidence": "pending-decision-recovery: an answer resumes the waiting work; pickup and drive-round: hold and release.",
+      "cases": ["pending-decision-recovery", "drive-round"]
+    },
+    {
+      "id": "skill:decide",
+      "entryPoint": "/jig:decide",
+      "inputs": "a technical dilemma",
+      "result": "a ruling or an escalated decision record",
+      "failures": ["no rule decides"],
+      "duties": ["park a decision for a person"],
+      "evidence": "pending-decision-recovery: a pending decision is asked once, survives a crash and resumes on its answer.",
+      "cases": ["pending-decision-recovery"]
+    },
+    {
+      "id": "skill:priorities",
+      "entryPoint": "/jig:priorities",
+      "inputs": "a priorities/v1 record and host lane weights",
+      "result": "a validated record, a shortlist preview or a progress review",
+      "failures": ["an invalid record"],
+      "duties": ["progress-review duty"],
+      "evidence": "owner-duties: progress review is a targeted duty; the record itself stays local.",
+      "cases": ["owner-duties", "local-work"]
+    },
+    {
+      "id": "skill:reflect",
+      "entryPoint": "/jig:reflect",
+      "inputs": "a session's lessons",
+      "result": "findings in the shared reflection store",
+      "failures": ["the store is unavailable"],
+      "duties": ["reflection routing duty"],
+      "evidence": "owner-duties: reflection routing runs as a targeted duty.",
+      "cases": ["owner-duties"]
+    },
+    {
+      "id": "skill:review-reflections",
+      "entryPoint": "/jig:review-reflections",
+      "inputs": "open reflection findings",
+      "result": "grouped proposals and an approved pull request",
+      "failures": ["no owner for a class"],
+      "duties": ["apply approved updates"],
+      "evidence": "owner-duties: the duty is offered once; the pull request follows pickup.",
+      "cases": ["owner-duties", "pickup"]
+    },
+    {
+      "id": "skill:changelog",
+      "entryPoint": "/jig:changelog",
+      "inputs": "change notes and the changelog file",
+      "result": "a written note, a check result or a release section",
+      "failures": ["a malformed note"],
+      "duties": ["release-tag duty after merge"],
+      "evidence": "followup-settle: the release tag settles after its merge.",
+      "cases": ["followup-settle", "local-work"]
+    },
+    {
+      "id": "skill:adr",
+      "entryPoint": "/jig:adr",
+      "inputs": "a technical decision",
+      "result": "a numbered decision record and extracted rules",
+      "failures": ["a conflicting earlier decision"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:audit",
+      "entryPoint": "/jig:audit",
+      "inputs": "a repository and Jig's practice modules",
+      "result": "an HTML audit and a committed record",
+      "failures": ["invalid configuration"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:capacity",
+      "entryPoint": "/jig:capacity",
+      "inputs": "jig dispatch capacity output",
+      "result": "an offline account-mix simulation",
+      "failures": ["no capacity data"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:change-areas",
+      "entryPoint": "/jig:change-areas",
+      "inputs": "a diff and the change-area catalog",
+      "result": "required checks, reviews and labels",
+      "failures": ["an invalid catalog"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:code-stats",
+      "entryPoint": "/jig:code-stats",
+      "inputs": "a repository's tracked files",
+      "result": "line counts by area, kind and language",
+      "failures": ["an unreadable file"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:descar",
+      "entryPoint": "/jig:descar",
+      "inputs": "promoted documents",
+      "result": "documents without review traces",
+      "failures": ["a false claim needs an issue"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:design-brief-builder",
+      "entryPoint": "/jig:design-brief-builder",
+      "inputs": "a design question",
+      "result": "a numbered brief and a merged returned bundle",
+      "failures": ["the landing check fails"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:docs",
+      "entryPoint": "/jig:docs",
+      "inputs": "a docs tree",
+      "result": "governance findings and a plan for missing docs",
+      "failures": ["a gate violation"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:explain",
+      "entryPoint": "/jig:explain",
+      "inputs": "a system to explain",
+      "result": "a cited, dated explainer sheet",
+      "failures": ["an unverifiable claim"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:file-issue",
+      "entryPoint": "/jig:file-issue",
+      "inputs": "a discussion or an existing issue",
+      "result": "a filed or planned issue with checked labels",
+      "failures": ["a duplicate", "an unknown label"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:github-actions",
+      "entryPoint": "/jig:github-actions",
+      "inputs": "a workflow change",
+      "result": "review findings",
+      "failures": ["an unsafe workflow"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:jig",
+      "entryPoint": "/jig:jig",
+      "inputs": "a task to route",
+      "result": "the right skill, a setting or a bug draft",
+      "failures": ["no matching skill"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:orchestrate",
+      "entryPoint": "/jig:orchestrate",
+      "inputs": "a loosely bounded topic",
+      "result": "decisions, a reviewed plan and started issues",
+      "failures": ["the plan is not approved"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:programmatic-execution",
+      "entryPoint": "/jig:programmatic-execution",
+      "inputs": "ten or more files to analyse",
+      "result": "compact findings from one script",
+      "failures": ["the script fails"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:promote-memory",
+      "entryPoint": "/jig:promote-memory",
+      "inputs": "a verified private memory",
+      "result": "a team document",
+      "failures": ["the memory is unverified"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "skill:red-team",
+      "entryPoint": "/jig:red-team",
+      "inputs": "a requirements or architecture document",
+      "result": "persona findings and a verdict",
+      "failures": ["no document"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "agent:review-arbiter",
+      "entryPoint": "the review-arbiter agent, called by a drive round",
+      "inputs": "a contested review finding",
+      "result": "a ruling: fix-now, rejected, wont-fix, defer or escalate",
+      "failures": ["the finding needs a person"],
+      "duties": ["rule within the round"],
+      "evidence": "drive-round: the ruling stays inside one review.respond task.",
+      "cases": ["drive-round"]
+    },
+    {
+      "id": "hook:turn-budget-guard",
+      "entryPoint": "PreToolUse hook (hooks/turn-budget-guard.ts)",
+      "inputs": "the session's agentic turn count",
+      "result": "a warning before the runtime's turn cap",
+      "failures": ["the count cannot be read"],
+      "duties": [],
+      "evidence": "local-work: the hub starts nothing for work a person runs outside the line; the skill's own tests under its directory keep its local behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:install",
+      "entryPoint": "jig install",
+      "inputs": "the machine and its components",
+      "result": "writes each component's timer and the jig command",
+      "failures": ["a component cannot be checked"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:uninstall",
+      "entryPoint": "jig uninstall",
+      "inputs": "the machine and its components",
+      "result": "removes what install wrote",
+      "failures": ["a component cannot be checked"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:doctor",
+      "entryPoint": "jig doctor",
+      "inputs": "the machine and its components",
+      "result": "checks the machine, plugin, components and configuration",
+      "failures": ["a component cannot be checked"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:status",
+      "entryPoint": "jig status",
+      "inputs": "the machine and its components",
+      "result": "reports each component's job",
+      "failures": ["a component cannot be checked"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:receipts",
+      "entryPoint": "jig receipts",
+      "inputs": "the machine and its components",
+      "result": "lists a component's run receipts",
+      "failures": ["a component cannot be checked"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:run",
+      "entryPoint": "jig run",
+      "inputs": "the machine and its components",
+      "result": "runs what each timer runs, now",
+      "failures": ["a component cannot be checked"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:upgrade",
+      "entryPoint": "jig upgrade",
+      "inputs": "the installed plugin and its channel",
+      "result": "the plugin updated in each harness and jobs refreshed",
+      "failures": ["the marketplace is unreachable"],
+      "duties": [],
+      "evidence": "local-work: upgrade stays host-local; after cutover the plugin-cache launcher it refreshes is retired.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:gc",
+      "entryPoint": "jig gc",
+      "inputs": "agent session leftovers on the machine",
+      "result": "a receipt and, when collecting, removals",
+      "failures": ["an owner may still be running"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:budget",
+      "entryPoint": "jig budget",
+      "inputs": "outbound call totals",
+      "result": "balances by operation, caller and repository",
+      "failures": ["no ledger"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:worker",
+      "entryPoint": "jig worker run|check",
+      "inputs": "a role and a brief",
+      "result": "an isolated one-shot worker answer",
+      "failures": ["role refused", "timeout"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:worker run",
+      "entryPoint": "jig worker run --role ROLE --brief FILE",
+      "inputs": "a configured role and one or more briefs",
+      "result": "each brief's answer, or its patch in patch mode, in a manifest",
+      "failures": ["role refused", "timeout", "blocked brief"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:worker check",
+      "entryPoint": "jig worker check --role ROLE",
+      "inputs": "a role and a checkout",
+      "result": "whether the host admits the role, without spawning a worker",
+      "failures": ["role not configured", "checkout refused"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:ask",
+      "entryPoint": "jig ask <address>",
+      "inputs": "a station address",
+      "result": "one answer about its state; writes nothing",
+      "failures": ["unknown address"],
+      "duties": [],
+      "evidence": "stopped-fleet: the hub answers from source inventory with no dispatcher; pending-decision-recovery: the waiting decision is listed once.",
+      "cases": ["stopped-fleet", "pending-decision-recovery"]
+    },
+    {
+      "id": "cli:send",
+      "entryPoint": "jig send <address> <verb>",
+      "inputs": "a station address, a verb and its arguments",
+      "result": "one record its reader acts on",
+      "failures": ["the station's records refuse the request", "wrong login"],
+      "duties": ["write the record"],
+      "evidence": "pending-decision-recovery: an answer resumes the work; drive-round and pickup: hold and release.",
+      "cases": ["pending-decision-recovery", "drive-round", "pickup"]
+    },
+    {
+      "id": "cli:dispatch",
+      "entryPoint": "jig dispatch [--apply]",
+      "inputs": "the machine file's repositories",
+      "result": "a discovery tick that reports or starts every stage",
+      "failures": ["a tracker or forge read fails"],
+      "duties": ["sweep every repository on a timer"],
+      "evidence": "Retired: the timer-based discovery tick gives way to event-driven evaluation; its duties map through the dispatcher rows below.",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue)"
+    },
+    {
+      "id": "cli:hub",
+      "entryPoint": "jig hub",
+      "inputs": "the local hub's settings",
+      "result": "the local hub's listeners, enrollment and backups",
+      "failures": ["a listener cannot start"],
+      "duties": [],
+      "evidence": "fresh-startup: the hosted hub fills from explicit enrollment.",
+      "cases": ["fresh-startup"]
+    },
+    {
+      "id": "cli:dispatch result",
+      "entryPoint": "jig dispatch result",
+      "inputs": "a dispatched pass's record and token",
+      "result": "how the pass ended",
+      "failures": ["the result cannot be written"],
+      "duties": ["record done, failed or waits"],
+      "evidence": "pickup: one receipt per applied pickup.",
+      "cases": ["pickup"]
+    },
+    {
+      "id": "cli:dispatch report",
+      "entryPoint": "jig dispatch report",
+      "inputs": "a pass's closing report file",
+      "result": "the report stored beside the result",
+      "failures": ["the report is refused"],
+      "duties": ["record what comes next"],
+      "evidence": "pickup: the pass's outcome is a receipt by identity.",
+      "cases": ["pickup"]
+    },
+    {
+      "id": "cli:dispatch release-owed",
+      "entryPoint": "jig dispatch release-owed",
+      "inputs": "a release tag and item",
+      "result": "a reserved release filing",
+      "failures": ["the reservation is held"],
+      "duties": ["file the release's owed item"],
+      "evidence": "followup-settle: the release tag settles once after its merge.",
+      "cases": ["followup-settle"]
+    },
+    {
+      "id": "cli:dispatch marker",
+      "entryPoint": "jig dispatch marker",
+      "inputs": "a merged pull request",
+      "result": "a follow-up claim, check or done mark",
+      "failures": ["a stale claim"],
+      "duties": ["claim and settle the follow-up"],
+      "evidence": "followup-settle: the follow-up settles once.",
+      "cases": ["followup-settle"]
+    },
+    {
+      "id": "cli:dispatch labels",
+      "entryPoint": "jig dispatch labels",
+      "inputs": "the repositories' state labels",
+      "result": "created or updated labels",
+      "failures": ["no permission"],
+      "duties": ["label projection"],
+      "evidence": "owner-duties: label projection runs once as a duty.",
+      "cases": ["owner-duties"]
+    },
+    {
+      "id": "cli:dispatch check",
+      "entryPoint": "jig dispatch check",
+      "inputs": "a repository's configuration",
+      "result": "a configuration check for CI",
+      "failures": ["invalid configuration"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:dispatch dashboard",
+      "entryPoint": "jig dispatch dashboard",
+      "inputs": "the outcome log",
+      "result": "one page over the outcomes",
+      "failures": ["the port is taken"],
+      "duties": [],
+      "evidence": "stopped-fleet: the inventory stays visible without any dispatcher.",
+      "cases": ["stopped-fleet"]
+    },
+    {
+      "id": "cli:dispatch log",
+      "entryPoint": "jig dispatch log",
+      "inputs": "the outcome log",
+      "result": "the log as text",
+      "failures": ["no log"],
+      "duties": [],
+      "evidence": "stopped-fleet: the inventory stays visible without any dispatcher.",
+      "cases": ["stopped-fleet"]
+    },
+    {
+      "id": "cli:dispatch line",
+      "entryPoint": "jig dispatch line --json",
+      "inputs": "the newest tick",
+      "result": "the line as JSON",
+      "failures": ["no tick yet"],
+      "duties": [],
+      "evidence": "stopped-fleet: the line's inventory is visible from the source alone.",
+      "cases": ["stopped-fleet"]
+    },
+    {
+      "id": "cli:dispatch clear",
+      "entryPoint": "jig dispatch clear",
+      "inputs": "a launch record only a person can settle",
+      "result": "the record removed",
+      "failures": ["the record is not settled"],
+      "duties": ["settle an uncertain launch"],
+      "evidence": "overlap-takeover and lost-reply: an uncertain effect blocks its work until source evidence settles it.",
+      "cases": ["overlap-takeover", "lost-reply"]
+    },
+    {
+      "id": "cli:dispatch attach",
+      "entryPoint": "jig dispatch attach",
+      "inputs": "a process run",
+      "result": "its output, or the run taken over",
+      "failures": ["the run ended"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:dispatch probe",
+      "entryPoint": "jig dispatch probe",
+      "inputs": "the forge and tracker scopes",
+      "result": "ticks woken for what changed",
+      "failures": ["a read fails"],
+      "duties": ["wake discovery ticks"],
+      "evidence": "Retired with the discovery tick: the hub reads its sources itself.",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue)"
+    },
+    {
+      "id": "cli:dispatch local",
+      "entryPoint": "jig dispatch local",
+      "inputs": "this host's gauges and runs",
+      "result": "ticks woken for local changes",
+      "failures": ["no runs"],
+      "duties": ["wake discovery ticks"],
+      "evidence": "Retired with the discovery tick: the hub schedules targeted work.",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue)"
+    },
+    {
+      "id": "cli:dispatch sweeps",
+      "entryPoint": "jig dispatch sweeps",
+      "inputs": "the outcome log",
+      "result": "the sweep interval the launches support",
+      "failures": ["no sweeps"],
+      "duties": [],
+      "evidence": "Retired with the discovery tick: no sweep runs after cutover.",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Timer-based discovery tick (`jig dispatch tick` sweeping every repo/queue)"
+    },
+    {
+      "id": "cli:dispatch capacity",
+      "entryPoint": "jig dispatch capacity",
+      "inputs": "dispatch accounts' usage",
+      "result": "spend by account, stage and model",
+      "failures": ["no usage"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:hub serve",
+      "entryPoint": "jig hub serve",
+      "inputs": "the hub's settings",
+      "result": "its listeners, timers and worker",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "fresh-startup: a new hub starts empty and fills from enrollment and authorized observations.",
+      "cases": ["fresh-startup"]
+    },
+    {
+      "id": "cli:hub join",
+      "entryPoint": "jig hub join",
+      "inputs": "a hub address",
+      "result": "this host enrolled",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "fresh-startup: enrollment is explicit; nothing is imported from plugin stores.",
+      "cases": ["fresh-startup"]
+    },
+    {
+      "id": "cli:hub approve",
+      "entryPoint": "jig hub approve",
+      "inputs": "a joining host's code",
+      "result": "the host approved or denied",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "fresh-startup: only enrolled targets are observed or acted on.",
+      "cases": ["fresh-startup"]
+    },
+    {
+      "id": "cli:hub leave",
+      "entryPoint": "jig hub leave",
+      "inputs": "this host's hub credentials",
+      "result": "credentials and pin removed",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "narrower-grant: a withdrawn grant refuses every later effect.",
+      "cases": ["narrower-grant"]
+    },
+    {
+      "id": "cli:hub revoke",
+      "entryPoint": "jig hub revoke",
+      "inputs": "an enrolled host",
+      "result": "its credentials revoked",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "narrower-grant: a withdrawn grant hides the target and refuses effects.",
+      "cases": ["narrower-grant"]
+    },
+    {
+      "id": "cli:hub status",
+      "entryPoint": "jig hub status",
+      "inputs": "the hub's settings",
+      "result": "fingerprint and enrolled hosts",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "fresh-startup: the inventory reflects enrollment alone.",
+      "cases": ["fresh-startup"]
+    },
+    {
+      "id": "cli:hub backup",
+      "entryPoint": "jig hub backup",
+      "inputs": "the hub's identity and enrollments",
+      "result": "a backup with its audit trail",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "pending-decision-recovery: durable state survives a crash without repeating an effect.",
+      "cases": ["pending-decision-recovery"]
+    },
+    {
+      "id": "cli:hub rotate",
+      "entryPoint": "jig hub rotate",
+      "inputs": "a source's webhook secret",
+      "result": "the secret rotated",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "reordered-events: redelivered or out-of-order source events settle by revision.",
+      "cases": ["reordered-events"]
+    },
+    {
+      "id": "cli:hub release-owner",
+      "entryPoint": "jig hub release-owner",
+      "inputs": "a repository",
+      "result": "the hub's owner lease released for offline owner duties",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "Retired: offline owner releases give way to a drained, fenced authority transfer.",
+      "retirement": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "retiredMechanism": "Offline `OwnerReleaseProof` (`jig hub release-owner` / `owner_release_proof`)"
+    },
+    {
+      "id": "dispatcher:drive-commands",
+      "catalogRow": "`jig send drive@… hold` / `release` / `stop` / `rearm` / `redrive`",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a person's drive command",
+      "result": "the drive held, released, stopped or re-run",
+      "failures": ["the drive's records refuse it"],
+      "duties": ["honour the command at the next round"],
+      "evidence": "drive-round: a held pull request gets no round until released.",
+      "cases": ["drive-round"]
+    },
+    {
+      "id": "dispatcher:station-answers",
+      "catalogRow": "`jig send pickup@…` / `followup@…` / `steward@…` (`answer`, `steer`, `nudge`, `retry`)",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a person's answer or retry",
+      "result": "the station resumes or retries",
+      "failures": ["the answer matches no waiting question"],
+      "duties": ["resume the waiting work"],
+      "evidence": "pending-decision-recovery: the answer resumes the work once.",
+      "cases": ["pending-decision-recovery"]
+    },
+    {
+      "id": "dispatcher:parked-decision-resume",
+      "catalogRow": "Parked-decision answer resume and drive re-arm",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a structured answer to a parked decision",
+      "result": "the work resumes or the drive re-arms",
+      "failures": ["the answer's occurrence does not match"],
+      "duties": ["verify the answer before acting"],
+      "evidence": "pending-decision-recovery: one notice, one resume after the answer, even across a crash.",
+      "cases": ["pending-decision-recovery"]
+    },
+    {
+      "id": "dispatcher:drive-arm-takeover",
+      "catalogRow": "Drive `rearm`, `redrive`, `arm`, `adopt` and `takeover`",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a pull request needing a driver",
+      "result": "one bounded task attempt per round; takeover after the lease lapses",
+      "failures": ["an unresolved effect holds exclusivity"],
+      "duties": ["take over only once no uncertain effect remains"],
+      "evidence": "drive-round and lost-reply: one task per round; a possibly-sent effect blocks reassignment.",
+      "cases": ["drive-round", "lost-reply"]
+    },
+    {
+      "id": "dispatcher:steer-nudges",
+      "catalogRow": "Steer nudges (working-tree mailbox directives)",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a directive for a running drive",
+      "result": "the directive delivered to the worker or the next task",
+      "failures": ["no live drive"],
+      "duties": ["deliver the directive"],
+      "evidence": "drive-round: operator steers arrive as holds, stops and the next task offer.",
+      "cases": ["drive-round"]
+    },
+    {
+      "id": "dispatcher:stale-followup-release",
+      "catalogRow": "Stale follow-up claim release",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a follow-up claim past its lease",
+      "result": "the follow-up offered again",
+      "failures": ["an unresolved effect remains"],
+      "duties": ["re-offer after the lease and drain"],
+      "evidence": "lost-reply and followup-settle: no re-offer while an effect is uncertain.",
+      "cases": ["lost-reply", "followup-settle"]
+    },
+    {
+      "id": "dispatcher:forge-claims",
+      "catalogRow": "Forge claims (`dispatch-launch-claim`, `drive-takeover-claim`, `drive-merge-ready`) & `drive-ledger` checkpoints",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "the line's claims and ledger checkpoints",
+      "result": "claims written by the trusted publisher",
+      "failures": ["the forge refuses the write"],
+      "duties": ["keep claims visible to people and readers"],
+      "evidence": "pickup and drive-round: each start has one receipt and one effect by identity.",
+      "cases": ["pickup", "drive-round"]
+    },
+    {
+      "id": "dispatcher:tracker-claims",
+      "catalogRow": "`pr_open` tracker state moves, pickup assignee claim (`tracker claim`) & board synchronization",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a picked-up item",
+      "result": "the item assigned and moved to its working state",
+      "failures": ["the claim is refused"],
+      "duties": ["one claim per item"],
+      "evidence": "pickup: one pickup effect per item.",
+      "cases": ["pickup"]
+    },
+    {
+      "id": "dispatcher:draft-and-ready",
+      "catalogRow": "Draft pull request creation & mark-ready transition (`mark-ready.ts`)",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a pickup's branch",
+      "result": "a draft pull request, later marked ready",
+      "failures": ["the forge refuses"],
+      "duties": ["open as draft, promote when ready"],
+      "evidence": "pickup and drive-round: the pull request appears as work and gets its rounds.",
+      "cases": ["pickup", "drive-round"]
+    },
+    {
+      "id": "dispatcher:stalled-pickup-retry",
+      "catalogRow": "Stalled pickup detection & retry",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a pickup past its deadline",
+      "result": "the pickup offered again or a notice",
+      "failures": ["an uncertain effect remains"],
+      "duties": ["retry only after settling"],
+      "evidence": "lost-reply: no second pickup while the first is possibly sent.",
+      "cases": ["lost-reply"]
+    },
+    {
+      "id": "dispatcher:batch-pickups",
+      "catalogRow": "Batch pickups (`work-batch`)",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "eligible same-area items",
+      "result": "one pickup for the batch",
+      "failures": ["a member is refused"],
+      "duties": ["one exclusivity for all members"],
+      "evidence": "pickup: the batch has one work identity and one effect.",
+      "cases": ["pickup"]
+    },
+    {
+      "id": "dispatcher:release-tag",
+      "catalogRow": "Release gates & release-tag / final-park observation",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a release tag or final-park comment",
+      "result": "the release follow-up settled",
+      "failures": ["the tag is missing"],
+      "duties": ["settle the release"],
+      "evidence": "followup-settle: the release settles after its merge.",
+      "cases": ["followup-settle"]
+    },
+    {
+      "id": "dispatcher:red-base",
+      "catalogRow": "Red-base detection & check (`red-base-check`)",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a failing default branch",
+      "result": "pickups held and a red-base check offered",
+      "failures": ["the base stays red"],
+      "duties": ["hold pickups until green"],
+      "evidence": "owner-duties: the red-base check runs first; the held pickup starts once the base is green.",
+      "cases": ["owner-duties"]
+    },
+    {
+      "id": "dispatcher:steward-records",
+      "catalogRow": "Steward records submission (`steward-records.md`)",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "a steward pass's records",
+      "result": "records validated and executed",
+      "failures": ["a record fails validation"],
+      "duties": ["execute through the owner publisher"],
+      "evidence": "owner-duties: the steward duty runs once.",
+      "cases": ["owner-duties"]
+    },
+    {
+      "id": "dispatcher:owner-notices-and-duties",
+      "catalogRow": "Notices (`duty.notice`), label projection (`duty.labels`), reflection routing (`duty.reflection`), `epic-accept` (`duty.epic-accept`), `progress-review` & `conflict-rate-refresh`",
+      "entryPoint": "jig dispatch tick (released)",
+      "inputs": "the hub's scheduled duties",
+      "result": "each duty offered once under the owner lease",
+      "failures": ["no live owner lease"],
+      "duties": ["offer targeted duties"],
+      "evidence": "owner-duties and pending-decision-recovery: duties run once each and a notice is never repeated.",
+      "cases": ["owner-duties", "pending-decision-recovery"]
+    }
+  ]
+}

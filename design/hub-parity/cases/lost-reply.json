@@ -1,0 +1,160 @@
+{
+  "id": "lost-reply",
+  "title": "A lost reply leaves one possibly-sent effect that blocks a second send until source evidence settles it",
+  "kind": "replay",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "lose-reply",
+      "at": 0,
+      "effect": "pickup:sandbox/app#1@1"
+    },
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 10,
+      "effects": ["pickup:sandbox/app#1@1"]
+    },
+    {
+      "type": "observe",
+      "at": 40,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 2,
+      "task": "pickup",
+      "state": "ready",
+      "via": [
+        "dispatcher:drive-arm-takeover",
+        "dispatcher:stale-followup-release",
+        "dispatcher:stalled-pickup-retry"
+      ]
+    },
+    {
+      "type": "expect",
+      "at": 40,
+      "effects": ["pickup:sandbox/app#1@1"]
+    },
+    {
+      "type": "crash",
+      "at": 50
+    },
+    {
+      "type": "observe",
+      "at": 70,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 2,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 70,
+      "effects": ["pickup:sandbox/app#1@1"]
+    },
+    {
+      "type": "settle",
+      "at": 90,
+      "effect": "pickup:sandbox/app#1@1",
+      "outcome": "applied",
+      "via": ["cli:dispatch clear"]
+    },
+    {
+      "type": "expect",
+      "at": 90,
+      "effects": ["pickup:sandbox/app#1@1"]
+    },
+    {
+      "type": "exercise",
+      "at": 91,
+      "workflow": "dispatcher:stale-followup-release",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the follow-up offered again"
+    },
+    {
+      "type": "exercise",
+      "at": 92,
+      "workflow": "dispatcher:stale-followup-release",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "re-offer after the lease and drain"
+    },
+    {
+      "type": "exercise",
+      "at": 93,
+      "workflow": "dispatcher:stale-followup-release",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an unresolved effect remains"
+    },
+    {
+      "type": "exercise",
+      "at": 94,
+      "workflow": "dispatcher:stalled-pickup-retry",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the pickup offered again or a notice"
+    },
+    {
+      "type": "exercise",
+      "at": 95,
+      "workflow": "dispatcher:stalled-pickup-retry",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "retry only after settling"
+    },
+    {
+      "type": "exercise",
+      "at": 96,
+      "workflow": "dispatcher:stalled-pickup-retry",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an uncertain effect remains"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#1",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "pickup:sandbox/app#1@1",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "pickup:sandbox/app#1@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#1"
+      }
+    ]
+  },
+  "differences": []
+}

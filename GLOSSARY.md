@@ -942,6 +942,11 @@ make, use the entry's term instead.
   touching the same file is only overlap. A revert someone states, and a person
   correcting their own change, are kept apart from an undo between different
   owners.
+- <a id="delivery-unit"></a>**Delivery Unit (DU)** — a proposed estimate of
+  the engineering work represented by a delivery. Compare scores under
+  the same policy revision and a comparable *workload mix*. Measure time,
+  risk, quality and business value separately.
+  See [Delivery Units](design/hub-delivery-units.md).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in
@@ -1565,6 +1570,12 @@ make, use the entry's term instead.
   fixed revision of a shared *procedure catalog*.
 - **Procedure catalog** — a proposed collection of named procedures,
   checks and instructions that a team maintains in its own repository.
+- **Sealed study (Procedures pilot)** — a comparison of a check with and
+  without a model over past changes, whose cases, rules and limits were fixed
+  under one digest before either ran. Any change of them is another study.
+- **Grading packet (Procedures pilot)** — what an independent person grades of
+  a sealed study: everything both sides observed and advised, shuffled, with
+  nothing that says which side it came from.
 
 <a id="finding"></a>
 
@@ -2218,7 +2229,12 @@ make, use the entry's term instead.
   the drive, whoever wrote it
   ([ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md),
   [drive-pr](plugin/skills/drive-pr/README.md)).
-- **Reference reviewer** — the reviewer Jig ships to implement the
+- <a id="managed-review"></a>**Managed review** — a proposed mode in which
+  the hosted hub schedules a review and reserves its budget. A separate
+  reviewer analyzes the change. The *drive* handles the findings alongside
+  feedback from other reviewers.
+  See [managed review](design/hub-managed-review.md).
+- **Reference reviewer** — the reviewer Jig plans to ship to implement the
   *reviewer-evidence contract*, so a team with no AI reviewer of its own has
   one to drive against. It is ai-review, planned as `jig-harness/ai-review`
   and not yet published, and it lives in its own repository, never in the

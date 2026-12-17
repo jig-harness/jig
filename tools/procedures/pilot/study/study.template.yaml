@@ -1,0 +1,54 @@
+# The study section of a paired run, with the values docs/procedure-pilot.md
+# fixes. Copy this directory to a private place outside every checkout and
+# append this file to the copy of study.yaml there. A path may be relative to
+# that copy. What the person who runs the study decides is null or empty here,
+# and each /path/to and the example catalog stand for their own.
+study:
+  version: 1
+  repository: jig-harness/jig
+  git_dir: /path/to/jig/.git
+  # When the evidence counts as observed. It is an input, never the clock.
+  observed_at: "2026-12-16T00:00:00Z"
+  range:
+    end: "798f8b3f1c6648dcc5431ab5128c7ddee6328eda"
+    # Exclusive: the parent of the oldest change.
+    base: "d0658a99a7cc0878c174fb8d9dcaa511cd42940d"
+    count: 500
+  seed: pilot-v1
+  sample: 30
+  criteria:
+    minimum_pairs: 20
+    most_introduced_alarms: 1
+    least_additions: 2
+  # The most time one procedure's run may take.
+  run_minutes: 720
+  # Where each catalog under procedures.catalogs lies on this machine.
+  catalogs:
+    - repository: example/maintenance
+      git_dir: /path/to/maintenance/.git
+  # The archived records of past CI runs (pilot/ci-run-archive.ts), or null.
+  ci_run_archive: null
+  # The last day the judge model may know of, as "2026-06-30". While it is
+  # null, every case counts as one whose later fix the model may have seen.
+  model_knowledge_ends: null
+  # Who grades. They may write neither report. Without a name nothing is sealed.
+  grader: null
+  # Values of this machine that may not leave it, such as its host name.
+  sensitive: []
+  # Changes the procedures were developed on, which are never scored.
+  development: []
+  # For each procedure: changes known to hold a problem, changes a person
+  # verified to hold none, and controls from anywhere in the object store.
+  known:
+    - instance: service-tests
+      incidents: []
+      clean: []
+      controls: []
+    - instance: machine-defaults
+      incidents: []
+      clean: []
+      controls: []
+  # Changes to leave out, each as {instance, head, reason}. A run somebody made
+  # full on purpose belongs here only with a record that says so. Without one
+  # it stays in as a simulation.
+  exclude: []

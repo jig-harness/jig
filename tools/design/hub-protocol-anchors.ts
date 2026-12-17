@@ -35,7 +35,7 @@ function githubSlug(heading: string): string {
     .replace(/\s/g, "-");
 }
 
-function collectAnchors(
+export function collectAnchors(
   filePath: string,
   cache: Map<string, ReadonlySet<string>>,
 ): ReadonlySet<string> {

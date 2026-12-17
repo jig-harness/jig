@@ -85,6 +85,22 @@ export interface TextRule {
   rule: string;
 }
 
+/**
+ * What tells the grader which report or arm a text came from: a pronoun of
+ * its author, or a name for the check, the judge, their findings or their
+ * arms ([pilot protocol](../../../docs/procedure-pilot.md) § Grade once, then compare).
+ */
+const AUTHORSHIP: readonly RegExp[] = [
+  /\b(?:I|me|my|mine|we|us|our|ours)\b/i,
+  /\b(?:the|a|an|this|that|these|those|its|their|your|my|our|one|each|every|another|other)\s+(?:check|checks|judge|judges|report|reports|finding|findings|disposition|dispositions|arm|arms|addition|additions|baseline|assisted)\b/i,
+  /\b(?:check's|judge's|report's|finding's|baseline's|assisted's)\b/i,
+  /\b(?:baseline|assisted)\b/i,
+];
+
+/** Whether `text` names the check, its report, its findings or an author, so it may not enter a blinded packet. */
+const revealsAuthor = (text: string): boolean =>
+  AUTHORSHIP.some((form) => form.test(text));
+
 /** A name or an identifier. A case's own names follow it too. */
 export const NAME: TextRule = {
   fits: /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
@@ -276,6 +292,18 @@ class Reading {
     return value;
   }
 
+  /** A claim or a recommendation: prose that names no report, its arm or its author. */
+  blind(place: string, value: unknown): string {
+    const text = this.prose(place, value);
+    if (revealsAuthor(text))
+      this.refuse(
+        place,
+        "names the check, its report, its findings or its author, so it may not enter a blinded packet",
+        "unblinded-output",
+      );
+    return text;
+  }
+
   /** Text a person reads, its pattern hits masked. */
   prose(place: string, value: unknown): string {
     if (typeof value !== "string" || value.trim() === "") {
@@ -318,8 +346,8 @@ class Reading {
       scope: this.identity(`${place}.scope`, field.scope, SCOPE),
       cause: name("cause"),
       evidence: this.evidence(`${place}.evidence`, field.evidence),
-      claim: this.prose(`${place}.claim`, field.claim),
-      recommendation: this.prose(
+      claim: this.blind(`${place}.claim`, field.claim),
+      recommendation: this.blind(
         `${place}.recommendation`,
         field.recommendation,
       ),

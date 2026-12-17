@@ -24,12 +24,14 @@ export const CEILINGS = {
 /** Why a case has no usable result. Closed: a reader never parses a sentence to tell them apart. */
 export const INCOMPLETE_REASONS = [
   "missing-evidence",
+  "unknown-selection",
   "partial-evidence",
   "unsafe-evidence",
   "denied",
   "not-confined",
   "check-failed",
   "unsafe-output",
+  "unblinded-output",
   "malformed-response",
   "too-large",
   "unaffordable",

@@ -5,7 +5,7 @@ status: draft
 description: "Jig depends on drive-pr's reviewer-evidence contract, ships a reference reviewer that implements it from its own repository, and accepts any reviewer that meets the contract"
 lifecycle: permanent
 version: "1.0"
-last_updated: 2026-11-20
+last_updated: 2026-12-17
 owner: maintainers
 decision_date: 2026-11-20
 supersedes: ~
@@ -43,9 +43,9 @@ repository converges on CI and threads alone.
 
 ## Decision
 
-**Jig depends on the contract, not on a reviewer.** The reviewer-evidence
-contract is the interface. Any reviewer that produces its completion
-evidence and posts its findings as review threads works with the drive.
+**Jig depends on the reviewer-evidence contract.** Any reviewer that
+produces its completion evidence and posts its findings as review
+threads works with the drive.
 Findings placed only in a summary or review body are read for a reviewer with
 a built-in body format and no other. The drive reads no reviewer by name
 beyond the profiles it already holds.
@@ -67,6 +67,23 @@ repository as one implementation beside the others, as its writing rules
 ask of a tool that Jig's tooling is bound to. The repository is planned and
 not yet public, so every document says "planned" until it is.
 
+**The hosted hub can coordinate an independently released reviewer.**
+Under the [managed review proposal](../../design/hub-managed-review.md),
+an installation elects one scheduler for a review obligation. Hand off
+from independent triggers only after outstanding work is accounted for.
+The hub would decide when a review is due and reserve its budget.
+An authorized host would run the reviewer with its own credentials
+under [the existing authority rules](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md).
+Keep a reviewer's analysis separate from the permission to publish
+its evidence. The forge remains authoritative for its own threads.
+The drive handles corrections, including responses to external reviewers.
+
+Today's evidence establishes which head a reviewer reached. A managed
+requirement would additionally need evidence of complete coverage for
+the required scope and revision. A neutral check or a stamped summary
+alone cannot establish that. This proposal grants no permission to
+change a branch, dismiss an external comment or merge a pull request.
+
 **Until it is published, M7's mappings name the reviewers a team can add
 today**, most with a model key it keeps as a secret and CodeRabbit as a hosted
 service, and say what each meets of the contract. drive-pr already has a
@@ -78,6 +95,12 @@ decided here.** That stays with the audit's own change.
 
 ## Alternatives considered
 
+- **Build review execution into the hub.** That would couple reviewer and
+  hub upgrades and put model credentials in the coordinator. A separate
+  executor can serve both standalone and managed installations.
+- **Let both the service and hub start the same review.** Each could
+  pay for the same work before either sees a result. Choose one scheduler
+  per obligation and reconcile uncertain attempts before changing modes.
 - **Move the reviewer into Jig under "move, never copy".** Rejected: it would
   put a reviewer and its service into a plugin that every machine installs,
   and tie the reviewer's releases to the plugin's.
@@ -102,6 +125,8 @@ decided here.** That stays with the audit's own change.
 
 ### Costs
 
+- Managed installations would have to reconcile in-flight reviews,
+  possible charges and publications across retries and scheduler changes.
 - Jig now owes the contract a reference implementation, kept in step in a
   second repository.
 - The mappings name third-party reviewers whose behaviour changes without
@@ -119,9 +144,18 @@ change, once the repository is public. The reviewer's own work, its
 configurable endpoints, its cost record and its measurement against its
 Codex engine, happens in its own repository.
 
+Follow the [hosted hub build order](../../design/hosted-hub.md#build-order)
+for the managed path. Review its evidence needs before generating
+validators. Retain the existing forge workflow through cutover.
+Test scheduling without paid starts or writes before considering
+enforcement. Publishing the reference reviewer and enabling managed
+review are separate decisions.
+
 ## Extraction (decisions-become-checks)
 
 Not mechanically checkable as a text pattern, and the repository has no
 decision-rules catalog. Review checks that no document presents the
 reference reviewer as published before it is, and that the plugin holds no
-reviewer runtime.
+reviewer runtime. For managed review, require replay tests for competing
+triggers, uncertain sends and incomplete coverage before enabling a
+new policy.

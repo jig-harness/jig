@@ -1,0 +1,467 @@
+{
+  "id": "owner-duties",
+  "title": "Owner duties run as targeted offers: a red base holds pickups, steward, epic acceptance and label projection run once each",
+  "kind": "workflow",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "conflict-rate",
+      "revision": 1,
+      "task": "duty.conflict-rate-refresh",
+      "state": "ready",
+      "via": ["dispatcher:owner-notices-and-duties"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "main",
+      "revision": 1,
+      "task": "duty.red-base-check",
+      "state": "ready",
+      "via": ["dispatcher:red-base"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "40",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "blockedBy": ["main"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "stopped-41",
+      "revision": 1,
+      "task": "duty.steward",
+      "state": "ready",
+      "via": ["skill:steward", "dispatcher:steward-records"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "epic-42",
+      "revision": 1,
+      "task": "duty.epic-accept",
+      "state": "ready",
+      "via": ["skill:accept-epic"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "labels",
+      "revision": 1,
+      "task": "duty.labels",
+      "state": "ready",
+      "via": ["cli:dispatch labels", "dispatcher:owner-notices-and-duties"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "reflections",
+      "revision": 1,
+      "task": "duty.reflection",
+      "state": "ready",
+      "via": ["skill:reflect", "skill:review-reflections"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "progress",
+      "revision": 1,
+      "task": "duty.progress-review",
+      "state": "ready",
+      "via": ["skill:priorities"]
+    },
+    {
+      "type": "expect",
+      "at": 0,
+      "effects": [
+        "duty.conflict-rate-refresh:sandbox/app#conflict-rate@1",
+        "duty.epic-accept:sandbox/app#epic-42@1",
+        "duty.labels:sandbox/app#labels@1",
+        "duty.progress-review:sandbox/app#progress@1",
+        "duty.red-base-check:sandbox/app#main@1",
+        "duty.reflection:sandbox/app#reflections@1",
+        "duty.steward:sandbox/app#stopped-41@1"
+      ]
+    },
+    {
+      "type": "observe",
+      "at": 400,
+      "target": "sandbox/app",
+      "item": "main",
+      "revision": 2,
+      "task": "duty.red-base-check",
+      "state": "done"
+    },
+    {
+      "type": "expect",
+      "at": 400,
+      "effects": [
+        "duty.conflict-rate-refresh:sandbox/app#conflict-rate@1",
+        "duty.epic-accept:sandbox/app#epic-42@1",
+        "duty.labels:sandbox/app#labels@1",
+        "duty.progress-review:sandbox/app#progress@1",
+        "duty.red-base-check:sandbox/app#main@1",
+        "duty.reflection:sandbox/app#reflections@1",
+        "duty.steward:sandbox/app#stopped-41@1",
+        "pickup:sandbox/app#40@1"
+      ]
+    },
+    {
+      "type": "exercise",
+      "at": 401,
+      "workflow": "skill:steward",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "guarded recovery or queue records"
+    },
+    {
+      "type": "exercise",
+      "at": 402,
+      "workflow": "skill:steward",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "submit records the owner publisher executes"
+    },
+    {
+      "type": "exercise",
+      "at": 403,
+      "workflow": "skill:steward",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a record fails validation"
+    },
+    {
+      "type": "exercise",
+      "at": 404,
+      "workflow": "skill:accept-epic",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "an acceptance verdict comment"
+    },
+    {
+      "type": "exercise",
+      "at": 405,
+      "workflow": "skill:accept-epic",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "record the verdict; never close the epic"
+    },
+    {
+      "type": "exercise",
+      "at": 406,
+      "workflow": "skill:accept-epic",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "scope is ambiguous"
+    },
+    {
+      "type": "exercise",
+      "at": 407,
+      "workflow": "skill:priorities",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a validated record, a shortlist preview or a progress review"
+    },
+    {
+      "type": "exercise",
+      "at": 408,
+      "workflow": "skill:priorities",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "progress-review duty"
+    },
+    {
+      "type": "exercise",
+      "at": 409,
+      "workflow": "skill:priorities",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an invalid record"
+    },
+    {
+      "type": "exercise",
+      "at": 410,
+      "workflow": "skill:reflect",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "findings in the shared reflection store"
+    },
+    {
+      "type": "exercise",
+      "at": 411,
+      "workflow": "skill:reflect",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "reflection routing duty"
+    },
+    {
+      "type": "exercise",
+      "at": 412,
+      "workflow": "skill:reflect",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the store is unavailable"
+    },
+    {
+      "type": "exercise",
+      "at": 413,
+      "workflow": "skill:review-reflections",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "grouped proposals and an approved pull request"
+    },
+    {
+      "type": "exercise",
+      "at": 414,
+      "workflow": "skill:review-reflections",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "apply approved updates"
+    },
+    {
+      "type": "exercise",
+      "at": 415,
+      "workflow": "skill:review-reflections",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "no owner for a class"
+    },
+    {
+      "type": "exercise",
+      "at": 416,
+      "workflow": "cli:dispatch labels",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "created or updated labels"
+    },
+    {
+      "type": "exercise",
+      "at": 417,
+      "workflow": "cli:dispatch labels",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "label projection"
+    },
+    {
+      "type": "exercise",
+      "at": 418,
+      "workflow": "cli:dispatch labels",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "no permission"
+    },
+    {
+      "type": "exercise",
+      "at": 419,
+      "workflow": "dispatcher:red-base",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "pickups held and a red-base check offered"
+    },
+    {
+      "type": "exercise",
+      "at": 420,
+      "workflow": "dispatcher:red-base",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "hold pickups until green"
+    },
+    {
+      "type": "exercise",
+      "at": 421,
+      "workflow": "dispatcher:red-base",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the base stays red"
+    },
+    {
+      "type": "exercise",
+      "at": 422,
+      "workflow": "dispatcher:steward-records",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "records validated and executed"
+    },
+    {
+      "type": "exercise",
+      "at": 423,
+      "workflow": "dispatcher:steward-records",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "execute through the owner publisher"
+    },
+    {
+      "type": "exercise",
+      "at": 424,
+      "workflow": "dispatcher:steward-records",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a record fails validation"
+    },
+    {
+      "type": "exercise",
+      "at": 425,
+      "workflow": "dispatcher:owner-notices-and-duties",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "each duty offered once under the owner lease"
+    },
+    {
+      "type": "exercise",
+      "at": 426,
+      "workflow": "dispatcher:owner-notices-and-duties",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "offer targeted duties"
+    },
+    {
+      "type": "exercise",
+      "at": 427,
+      "workflow": "dispatcher:owner-notices-and-duties",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "no live owner lease"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#conflict-rate",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#main",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#40",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#stopped-41",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#epic-42",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#labels",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#reflections",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#progress",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "duty.conflict-rate-refresh:sandbox/app#conflict-rate@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.red-base-check:sandbox/app#main@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.steward:sandbox/app#stopped-41@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.epic-accept:sandbox/app#epic-42@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.labels:sandbox/app#labels@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.reflection:sandbox/app#reflections@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.progress-review:sandbox/app#progress@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#40@1",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "duty.conflict-rate-refresh:sandbox/app#conflict-rate@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#conflict-rate"
+      },
+      {
+        "id": "duty.red-base-check:sandbox/app#main@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#main"
+      },
+      {
+        "id": "duty.steward:sandbox/app#stopped-41@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#stopped-41"
+      },
+      {
+        "id": "duty.epic-accept:sandbox/app#epic-42@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#epic-42"
+      },
+      {
+        "id": "duty.labels:sandbox/app#labels@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#labels"
+      },
+      {
+        "id": "duty.reflection:sandbox/app#reflections@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#reflections"
+      },
+      {
+        "id": "duty.progress-review:sandbox/app#progress@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#progress"
+      },
+      {
+        "id": "pickup:sandbox/app#40@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#40"
+      }
+    ]
+  },
+  "differences": []
+}

@@ -184,7 +184,10 @@ export function planChange(
   doc: Document,
   tracked: string[],
   read: ReadFile,
-): Resolution & { validation: unknown; matrix: Matrix } {
+): Resolution & {
+  validation: ReturnType<typeof jigValidation>;
+  matrix: Matrix;
+} {
   const resolution = resolveAreas(files, doc.areas);
   const ctx = {
     changedFiles: slashes(files),
@@ -194,6 +197,7 @@ export function planChange(
   };
   const validation = jigValidation(ctx);
   const repoPaths = slashes(tracked);
+  const testFiles = runnableTests(repoPaths, read);
   // The deepest profile runs everything, so nothing needs walking.
   const reach = selectsDeepest(validation, doc)
     ? NO_REACH
@@ -202,11 +206,28 @@ export function planChange(
     validation,
     ctx.changedFiles,
     doc,
-    (dirs) => countTestFiles(repoPaths, dirs),
+    (dirs) => countTestFiles(testFiles, dirs),
     reach,
   );
   const areas = ciAreas(resolution.areas, validation, doc, reach, matrix);
   return { ...resolution, areas, validation, matrix };
+}
+
+/** The catalog-only part of a local plan, without CI reachability scanning. */
+export function manualPlanChange(
+  files: string[],
+  doc: Document,
+): Resolution & {
+  validation: ReturnType<typeof jigValidation>;
+} {
+  const resolution = resolveAreas(files, doc.areas);
+  const validation = jigValidation({
+    changedFiles: slashes(files),
+    catalog: doc,
+    seed: new Set(resolution.seedAreas),
+    resolved: new Set(resolution.areas),
+  });
+  return { ...resolution, validation };
 }
 
 /** The gate: a valid catalog that every repository file belongs to. */
