@@ -113,7 +113,6 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [packaging](docs/adr/ADR-0002-the-plugin-is-its-directory.md),
   [releases](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)
   and [contracts](docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md).
-  For proposed review coordination see [draft ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md).
 - **Outbound calls go through their governed transport**
   ([ADR-0021](docs/adr/ADR-0021-outbound-calls-are-governed.md),
   [design/outbound-calls.md](design/outbound-calls.md)): reuse answers before

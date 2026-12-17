@@ -443,3 +443,5 @@ An independent Codex reviewer examined partitioning and replay at
 On 2026-12-16 an independent Codex reviewer examined instance isolation, storage
 operations and data transfer at
 `47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb`.
+On 2026-12-17 an independent Codex reviewer examined the measurement and
+comparison evidence at `f5df65f6b0ddb20f248889a9456ebc41b3bcef22`.

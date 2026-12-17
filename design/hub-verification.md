@@ -309,3 +309,5 @@ the build checks and cutover comparisons at
 On 2026-12-16 an independent Codex reviewer examined the storage and
 instance isolation checks at
 `47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb`.
+On 2026-12-17 an independent Codex reviewer examined the evidence replay
+and admission checks at `f5df65f6b0ddb20f248889a9456ebc41b3bcef22`.

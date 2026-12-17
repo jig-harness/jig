@@ -742,4 +742,6 @@ and verification approach at `ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.
 An independent Codex reviewer examined instance boundaries,
 storage choices and the transition between engines at
 `47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb` on 2026-12-16.
+On 2026-12-17 an independent Codex reviewer examined the evidence and
+generation boundaries at `f5df65f6b0ddb20f248889a9456ebc41b3bcef22`.
 Implementation planning remains outside this review.

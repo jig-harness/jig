@@ -93,7 +93,7 @@ ending at [`076750471`](https://github.com/jig-harness/jig/commit/076750471c3c73
 including releases. Sum numeric additions and deletions from
 `git diff --numstat` against each first parent. Match reported paths exactly
 to the union of declared generated outputs in that commit's
-[change-area catalog](../GLOSSARY.md#enforcement).
+[change-area catalog](../GLOSSARY.md#change-area-catalog).
 Those paths accounted for 457 of 163,968 lines overall, but 73 of 244
 in [one change](https://github.com/jig-harness/jig/commit/9efbf36113944a2d66637d402b4cffece686e164).
 Undeclared generated files escape this test. The counts show how an
@@ -130,8 +130,9 @@ M = 1.25 for a public contract change, otherwise 1
 DU = 4 × log₂(1 + L / 40) × M
 ```
 
-With unit area weights, 100 implementation additions, 20 implementation
-deletions and 20 test additions yield 120 weighted lines. A public
+With implementation additions weighted 1, implementation deletions weighted
+0.5 and test additions weighted 0.5, 100 implementation additions, 20
+implementation deletions and 20 test additions yield 120 weighted lines. A public
 contract change earns 4 × 2 × 1.25 = 10 DU. Splitting those lines evenly
 between pull requests and applying the curve twice would inflate output.
 Require the combined example to give 10 DU in either arrangement.
