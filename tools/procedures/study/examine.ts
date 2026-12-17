@@ -101,7 +101,6 @@ async function runOf(
   archive: unknown,
   known: Eligibility,
 ): Promise<Eligibility> {
-  if (archive === null) return known;
   const asked = { repository: source.repository } as CaseInput;
   const read = await workflowScopeReader({ archive }).read(history, asked);
   if (read.coverage === "unavailable")

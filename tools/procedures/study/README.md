@@ -50,11 +50,14 @@ money.
    host, freezes the evidence of every case and seals the study. When something
    is missing it seals nothing, and still prints the selection with every
    `blocker` it found: `isolation`, `inference`, `budget`, `grader`, `procedure`
-   or `evidence`. The same study prepared twice is one study.
+   or `evidence`. The same study prepared twice is one study. Read its `notes`
+   before you go on: they say when too few cases can make a complete pair for a
+   verdict on the judge, and a run would only cost money.
 3. **`run`** builds every case again, refuses a study that is no longer the
    sealed one, and makes each check and each request once. Stop it with Ctrl-C or
    by removing the grant, and take it up again with the same command: nobody is
-   asked twice, and a request that was cut short stays the first attempt. It
+   asked twice, and a request that was cut short stays the first attempt. One run
+   of a study goes on at a time, and it takes no grades meanwhile (`running`). It
    ends by writing `packet.json` for the grader.
 4. **`verify`** builds every case again, runs each completed check again and
    compares both with what was frozen. It records no attempt. When it is stopped
@@ -83,8 +86,8 @@ prints the most each procedure can cost as `costs`. Nothing is spent before `run
 
 A study belongs to the route it was sealed under. `run` refuses another model,
 price or limit as `route-drift`. It, `verify` and `recheck` refuse a change of the
-study file, a procedure, an evidence reader, the protocol or the rubric as
-`changed`.
+study file, a procedure, an evidence reader, the fixed part of the judge's prompt, the
+protocol or the rubric as `changed`.
 Either needs a new study: `prepare` the same file again, and it gets attempts of
 its own. `prepare` answers `conflict` when nothing but the evidence came out
 otherwise.
@@ -177,7 +180,7 @@ open grade counts from either.
 | `commits.ts`, `examine.ts`, `select.ts`, `choose.ts` | Draw the cases from the range |
 | `host.ts`, `blockers.ts`, `prepare.ts`, `freeze.ts` | Look at the host and freeze the cases |
 | `plan.ts`, `seal.ts`, `files.ts` | Seal a study and find it again |
-| `execute.ts`, `settle.ts`, `pairs.ts` | Run and verify it, and keep what came of it |
+| `execute.ts`, `running.ts`, `settle.ts`, `pairs.ts` | Run and verify it, and keep what came of it |
 | `packet.ts`, `grades.ts`, `score.ts`, `verdict.ts` | The packet, its grades and what they say |
 | `conclude.ts`, `model.ts`, `markdown.ts` | Take the grades and write the report |
 | `recheck.ts`, `probes.ts` | Look at a corrected commit |

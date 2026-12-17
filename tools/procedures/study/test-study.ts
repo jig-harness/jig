@@ -206,7 +206,7 @@ export function start(
   host: TestHost,
   tool: "replay.ts" | "store/cli.ts",
   args: readonly string[],
-): { stop: () => void; said: Promise<Said> } {
+): { stop: () => void; kill: () => void; said: Promise<Said> } {
   const home = join(host.dir, "home");
   mkdirSync(home, { recursive: true });
   const child = Bun.spawn(
@@ -238,7 +238,11 @@ export function start(
       stderr,
     };
   };
-  return { stop: () => child.kill("SIGTERM"), said: read() };
+  return {
+    stop: () => child.kill("SIGTERM"),
+    kill: () => child.kill("SIGKILL"),
+    said: read(),
+  };
 }
 
 /** Let the judge decide `decision` on every finding the check gave it, and add `additions`. */

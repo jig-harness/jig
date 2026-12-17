@@ -156,8 +156,10 @@ describe("prepare", () => {
         ["machine-defaults", 2, 2, 3],
       ]);
       expect(notes).toEqual([
-        expect.stringContaining("service-tests has 3 ordinary cases"),
-        expect.stringContaining("machine-defaults has 2 ordinary cases"),
+        expect.stringContaining("3 of the 3 ordinary cases of service-tests"),
+        expect.stringContaining(
+          "2 of the 2 ordinary cases of machine-defaults",
+        ),
       ]);
       // The throwaway home of the process is the one thing that is new.
       expect(
@@ -477,6 +479,54 @@ describe("a sealed study", () => {
       await done("report", "--study-id", id);
       expect(read<Packet>(packet).digest).toBe(whole);
       expect(await replay("grade", ...grading)).toMatchObject(refused);
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "takes no grades and no second run while one adds to its packet, nor grades of what a killed one left behind",
+    async () => {
+      judging(server, "confirm");
+      const { study: id, directory } = await sealed("graded-midway");
+      const { respond } = server;
+      const asked = server.requests.length;
+      const first = start(bed.host, "replay.ts", ["run", "--study-id", id]);
+      server.respond = async (name) => {
+        if (server.requests.length === asked + 2) {
+          first.stop();
+          await first.said;
+        }
+        return respond(name);
+      };
+      expect(await first.said).toMatchObject({ exitCode: 1 });
+      const grades = join(directory, "..", "graded-midway.json");
+      const early = read<Packet>(join(directory, "packet.json"));
+      writeFileSync(grades, JSON.stringify(gradesFor(early, "confirmed")));
+      const grade = () =>
+        replay("grade", "--study-id", id, "--verdicts", grades);
+
+      const second = start(bed.host, "replay.ts", ["run", "--study-id", id]);
+      const during: unknown[] = [];
+      server.respond = async (name) => {
+        if (server.requests.length === asked + 4) {
+          during.push(await grade(), await replay("run", "--study-id", id));
+          second.kill();
+          await second.said;
+        }
+        return respond(name);
+      };
+      await second.said;
+      server.respond = respond;
+      const running = { exitCode: 1, refusal: { code: "running" } };
+      expect(during).toMatchObject([running, running]);
+      // The pair it completed is in the attempts store alone by now.
+      expect(await grade()).toMatchObject({
+        exitCode: 1,
+        refusal: { code: "other-packet" },
+      });
+      const { procedures } = await done("run", "--study-id", id);
+      expect(procedures.map(({ complete }) => complete)).toEqual([3, 2]);
+      expect(server.requests).toHaveLength(asked + 7);
     },
     TIMEOUT,
   );

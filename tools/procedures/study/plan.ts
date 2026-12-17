@@ -10,6 +10,7 @@ import { digestOf, sha256 } from "../canonical.ts";
 import { SETTING_MAP } from "../pilot/settings-map.ts";
 import type { EvidenceReader } from "../readers.ts";
 import type { ResolvedProcedure } from "../resolve/types.ts";
+import { PROMPT_DIGEST } from "../prompt.ts";
 import { policyDigest, type SanitizePolicy } from "../sanitize.ts";
 import { RUBRIC } from "./packet.ts";
 import type { Selection } from "./select.ts";
@@ -46,6 +47,8 @@ export interface Plan {
   readers: { name: string; version: string }[];
   protocol: string;
   rubric: string;
+  /** What every request says beside a procedure's own instructions. */
+  prompt: string;
   settings: string;
   /** The digest of the archived CI runs; `null` without an archive. */
   archive: string | null;
@@ -90,6 +93,7 @@ export function planOf(
     readers: readers.map(({ name, version }) => ({ name, version })),
     protocol: digestOfFile(PROTOCOL_FILE),
     rubric: digestOf(RUBRIC),
+    prompt: PROMPT_DIGEST,
     settings: settingsDigest(),
     archive: archive === null ? null : digestOf(archive),
     sanitizer: policyDigest(policy),

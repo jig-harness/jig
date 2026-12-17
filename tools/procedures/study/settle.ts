@@ -82,18 +82,37 @@ function copyAttempt(
   if (!reserved.ok) return reserved;
   const whole = response !== null;
   if (!whole && reason === null && pending()) return ok(null);
-  const settled = settle(store, {
+  const record = {
     ...key,
-    type: "settlement",
-    outcome: whole ? "complete" : "incomplete",
-    reason: whole ? null : (reason ?? "no response was recorded"),
+    type: "settlement" as const,
     finishedAt: isoFromMs(endedMs),
     elapsedMs: Math.min(Math.max(0, endedMs - startedMs), DAY_MS),
     // A check asks nobody, so it costs nothing.
     chargeMicroUsd: about.arm === "check" ? 0 : made.chargedMicros,
-    report: whole ? JSON.parse(response.text) : null,
     checkReportDigest,
+  };
+  const without = (why: string) =>
+    settle(store, {
+      ...record,
+      outcome: "incomplete",
+      reason: why,
+      report: null,
+    });
+  if (!whole) {
+    const ended = without(reason ?? "no response was recorded");
+    return ended.ok ? ok(null) : ended;
+  }
+  const reported = settle(store, {
+    ...record,
+    outcome: "complete",
+    reason: null,
+    report: JSON.parse(response.text),
   });
+  // One report the store calls unsafe costs its own pair and not the study.
+  const settled =
+    !reported.ok && reported.failure.code === "unsanitized"
+      ? without("the store refused its words as unsafe")
+      : reported;
   return settled.ok ? ok(settled.value.reportDigest ?? null) : settled;
 }
 

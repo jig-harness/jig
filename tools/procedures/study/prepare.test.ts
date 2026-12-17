@@ -44,10 +44,19 @@ describe("the words no evidence may hold", () => {
 
 describe("the notes on a selection", () => {
   const study = settled(readStudy(privateCopy()));
-  const selection = (ordinary: number, unmatched: string[] = []) => ({
+  const cases = (count: number, eligibility: string) =>
+    Array.from({ length: count }, () => ({ cohort: "ordinary", eligibility }));
+  const selection = (
+    ordinary: number,
+    unmatched: string[] = [],
+    unknown = 0,
+  ) => ({
     instance: "service-tests",
-    counts: { changes: 40, excluded: 0, eligible: 40, ordinary },
-    cases: [],
+    cases: [
+      ...cases(ordinary, "eligible"),
+      ...cases(unknown, "unknown"),
+      { cohort: "control", eligibility: "eligible" },
+    ],
     exclusions: [],
     unread: [] as { case: string; reason: string }[],
     unmatched,
@@ -55,13 +64,18 @@ describe("the notes on a selection", () => {
 
   test("say when a verdict on the judge is out of reach", () => {
     const least = study.criteria.minimum_pairs;
-    const notes = (ordinary: number) =>
+    const notes = (ordinary: number, unknown = 0) =>
       notesOn({
         study,
         archive: null,
-        selections: [selection(ordinary) as never],
+        selections: [selection(ordinary, [], unknown) as never],
       });
     expect(notes(least)).toEqual([]);
+    expect(notes(least - 1, 11)).toEqual([
+      expect.stringContaining(
+        `${least - 1} of the ${least + 10} ordinary cases`,
+      ),
+    ]);
     expect(notes(least - 1)).toEqual([
       expect.stringContaining("can only end in collecting evidence"),
     ]);
@@ -80,13 +94,16 @@ describe("the notes on changes nobody could read", () => {
     const study = settled(readStudy(privateCopy()));
     const one = {
       instance: "service-tests",
-      counts: { ordinary: study.criteria.minimum_pairs },
+      cases: Array.from({ length: study.criteria.minimum_pairs }, () => ({
+        cohort: "ordinary",
+        eligibility: "eligible",
+      })),
       unread: [{ case: "c-1", reason: "git gave no answer in time" }],
       unmatched: [],
     };
     const selections = [one as never];
     expect(notesOn({ study, archive: null, selections })).toEqual([
-      "service-tests has 1 changes that could not be read and stay in the pool, the first c-1: git gave no answer in time",
+      "service-tests has 1 changes that could not be read. They stay in the pool and make no complete pair. The first is c-1: git gave no answer in time",
     ]);
   });
 });

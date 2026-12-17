@@ -138,6 +138,14 @@ function reportsOf(
   };
 }
 
+/** Whether a word of any report of the study has expired. */
+export const hasExpiredWords = (facts: Facts, study: string): boolean =>
+  facts.settlements.some(
+    (one) =>
+      one.study === study &&
+      one.findings.some((finding) => wordsOf(facts, study, finding) === null),
+  );
+
 /** The cases of the study that have both reports. */
 export function completeCases(
   facts: Facts,

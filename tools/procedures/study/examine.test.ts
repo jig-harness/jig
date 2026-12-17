@@ -168,11 +168,13 @@ describe("a change for the procedure over CI", () => {
     expect(await of(archive({}))).toEqual([simulated] as never);
   });
 
-  test("is unknown, with the reason, when an archive is there and its workflow cannot be read", async () => {
+  test("is unknown, with the reason, when its workflow cannot be read, with or without an archive", async () => {
     const [broken] = changesOf(repo, [(at) => at.write(WORKFLOW, "jobs: [")]);
-    const [read] = await eligibility(repo, [broken as Change], ci, archive({}));
-    expect(read).toMatchObject({ state: "unknown", basis: "simulated" });
-    expect(read?.reason).toBeTruthy();
+    for (const runs of [archive({}), null]) {
+      const [read] = await eligibility(repo, [broken as Change], ci, runs);
+      expect(read).toMatchObject({ state: "unknown", basis: "simulated" });
+      expect(read?.reason).toBeTruthy();
+    }
   });
 
   test("is out when the record says the run was held back or mirrored another", async () => {

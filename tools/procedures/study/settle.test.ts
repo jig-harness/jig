@@ -39,6 +39,7 @@ import {
 } from "../store/test-data.ts";
 import type { Store } from "../store/store.ts";
 import { INSTANCE, REPOSITORY, type TestHost, testHost } from "../test-host.ts";
+import { hasExpiredWords } from "./pairs.ts";
 import type { Sealed } from "./seal.ts";
 import { copyAttempts } from "./settle.ts";
 
@@ -185,6 +186,35 @@ describe("the attempts of a run", () => {
     owned(2 ** 22 + 1);
     copied();
     expect([alive, judges()]).toMatchObject([[], [{ outcome: "incomplete" }]]);
+  });
+
+  test("cost their own pair alone when the store calls a report unsafe", () => {
+    const said = `token=${"ghp_"}${"a1B2".repeat(9)}`;
+    const unsafe = judgeReport(
+      "T",
+      [disposition("A")],
+      [finding("C", { cause: "other", claim: said })],
+    );
+    settled(recordOutcome(attempts, asked(USAGE), frozen(unsafe)));
+    copied();
+    copied();
+    expect(judges()).toMatchObject([
+      {
+        outcome: "incomplete",
+        reason: "the store refused its words as unsafe",
+        chargeMicroUsd: 6_000,
+      },
+    ]);
+  });
+
+  test("have expired words once the store cleared them, in a report nobody was asked about too", () => {
+    asked(USAGE);
+    copied();
+    const { id } = sealed;
+    expect(judges()).toEqual([]);
+    expect(hasExpiredWords(facts(), id)).toBe(false);
+    settled(store.expire(currentMs() + 1_000, 0));
+    expect(hasExpiredWords(facts(), id)).toBe(true);
   });
 
   test("of a run that is over are settled without the answer nobody stored", () => {

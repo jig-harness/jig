@@ -179,9 +179,7 @@ const STEPS: Readonly<Record<string, Step>> = {
           },
     ),
   grade: (study, host, flags) =>
-    conclude(
-      gradeStudy(study, readJson(needed(flags, "verdicts")), host.now()),
-    ),
+    conclude(gradeStudy(study, readJson(needed(flags, "verdicts")), host)),
   report(study, host) {
     const written = reportStudy(study, host);
     if (!written.ok) return refuse(written.failure);

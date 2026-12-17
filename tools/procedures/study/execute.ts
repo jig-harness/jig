@@ -25,15 +25,17 @@ import {
   type Attempts,
   findAttempt,
   openAttempts,
+  recover,
 } from "../spend.ts";
 import { digestOf as storedDigest } from "../store/identity.ts";
 import type { StoreCode } from "../store/store.ts";
 import type { StudyHost } from "./host.ts";
-import { GRADES_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
+import { KEY_FILE, RUN_FILE } from "./files.ts";
 import { buildPacket, type PacketKey } from "./packet.ts";
 import {
   attemptsIn,
   completePairs,
+  hasExpiredWords,
   settledReport,
   unfinishedCases,
 } from "./pairs.ts";
@@ -43,8 +45,8 @@ import {
   type Ready,
   readyStudy,
 } from "./prepare.ts";
+import { asTheRun, notGraded } from "./running.ts";
 import {
-  readOwn,
   type Sealed,
   type SealedRun,
   type SealedStudy,
@@ -61,6 +63,7 @@ export type StepCode =
   | "changed"
   | "route-drift"
   | "graded"
+  | "running"
   | "stopped"
   | "damaged"
   | "unrecorded";
@@ -200,6 +203,9 @@ export function writeStudyPacket(
 ): Outcome<{ path: string; key: PacketKey }, StoreCode> {
   let key: PacketKey | undefined;
   const path = store.writePacket(sealed.id, nowMs, (facts) => {
+    // Under the store's lock, as the grades are written, so no key is put beside grades of another packet.
+    const open = notGraded(directory);
+    if (!open.ok) return failed("conflict", open.failure.reason);
     const pairs = completePairs(facts, sealed.id, record);
     if (!pairs.ok) return pairs;
     const made = buildPacket(sealed.id, pairs.value);
@@ -260,15 +266,6 @@ function summaryOf(
   };
 }
 
-/** Refuses a study that has its grades: they are about one packet, and an attempt more would make another. */
-function ungraded(directory: string): Outcome<void, StepCode> {
-  const graded = readOwn(directory, GRADES_FILE);
-  if (!graded.ok) return graded;
-  return graded.value === null
-    ? ok(undefined)
-    : failed("graded", "the study is graded, so it takes no more attempts");
-}
-
 /** Make the missing attempts of every procedure, one procedure after the other, and keep what came of each before the next. */
 async function makeAttempts(
   study: SealedStudy,
@@ -279,8 +276,6 @@ async function makeAttempts(
 ): Promise<Outcome<Made[], StepCode>> {
   const made: Made[] = [];
   for (const run of runs) {
-    const open = ungraded(study.directory);
-    if (!open.ok) return open;
     const started = host.now();
     const report = await runPrepared(run, {
       attempts,
@@ -301,31 +296,44 @@ async function makeAttempts(
   return ok(made);
 }
 
-/** Build the study again for a run, and refuse one that is graded, whose packet can no longer be made or that is no longer what was sealed. */
+/** Build the study again for a run, and refuse one whose packet can no longer be made or that is no longer what was sealed. */
 async function readyToRun(
-  { sealed, record, store, directory }: SealedStudy,
+  study: SealedStudy,
+  attempts: Attempts,
   host: StudyHost,
 ): Promise<Outcome<Ready, StepCode>> {
-  const open = ungraded(directory);
-  if (!open.ok) return open;
-  const words = completePairs(store.facts(host.now()), sealed.id, record);
-  if (!words.ok) return words;
+  const { sealed, store } = study;
+  recover(attempts);
+  const copied = copyAttempts(study, attempts, false);
+  if (!copied.ok) return copied;
+  if (hasExpiredWords(store.facts(host.now()), sealed.id))
+    return failed(
+      "expired-text",
+      "the words of a report have expired, so no packet can be made of this study and it takes no more attempts",
+    );
   const ready = await rebuildStudy(sealed, host);
   if (!ready.ok) return ready;
   return driftIn(ready.value.runs, sealed.runs) ?? ready;
 }
 
 /** Run the study, or take it up where an earlier run left it. */
-export async function runStudy(
+export const runStudy = (
+  study: SealedStudy,
+  host: StudyHost,
+  signal?: AbortSignal,
+): Promise<Outcome<RunSummary, StepCode>> =>
+  asTheRun(study, () => runOnce(study, host, signal));
+
+async function runOnce(
   study: SealedStudy,
   host: StudyHost,
   signal?: AbortSignal,
 ): Promise<Outcome<RunSummary, StepCode>> {
   const { sealed } = study;
-  const ready = await readyToRun(study, host);
-  if (!ready.ok) return ready;
   const attempts = openAttempts(attemptsPath(host));
   if (!attempts.ok) return attempts;
+  const ready = await readyToRun(study, attempts.value, host);
+  if (!ready.ok) return ready;
   const made = await makeAttempts(
     study,
     ready.value,
@@ -334,8 +342,6 @@ export async function runStudy(
     signal,
   );
   if (!made.ok) return made;
-  const open = ungraded(study.directory);
-  if (!open.ok) return open;
   const packet = writeStudyPacket(study, host.now());
   if (!packet.ok) return packet;
   const { path, key } = packet.value;

@@ -287,7 +287,7 @@ export async function readyStudy(
   if (expected !== undefined && token !== expected.token)
     return failed(
       "changed",
-      "the study file, a procedure, the archive, an evidence reader, the rubric or the protocol is no longer what was sealed: a change starts a new study",
+      "the study file, a procedure, the archive, an evidence reader, the judge's prompt, the rubric or the protocol is no longer what was sealed: a change starts a new study",
     );
   const freezer: Freezer = {
     study,
@@ -327,21 +327,27 @@ export async function readyStudy(
 /** What a person should know of a selection before the study runs, which keeps nothing from running. */
 export function notesOn({ study, selections }: Selected): string[] {
   const { minimum_pairs: minimum } = study.criteria;
-  return selections.flatMap(({ instance, counts, unmatched, unread }) => [
-    ...(unread.length > 0
-      ? [
-          `${instance} has ${unread.length} changes that could not be read and stay in the pool, the first ${unread[0]?.case}: ${unread[0]?.reason}`,
-        ]
-      : []),
-    ...(counts.ordinary < minimum
-      ? [
-          `${instance} has ${counts.ordinary} ordinary cases and a verdict on the judge needs ${minimum} complete pairs, so it can only end in collecting evidence`,
-        ]
-      : []),
-    ...(unmatched.length > 0
-      ? [
-          `${instance} has no verified clean change to run beside ${unmatched.join(", ")}`,
-        ]
-      : []),
-  ]);
+  return selections.flatMap(({ instance, cases, unmatched, unread }) => {
+    const ordinary = cases.filter(({ cohort }) => cohort === "ordinary");
+    const usable = ordinary.filter(
+      ({ eligibility }) => eligibility === "eligible",
+    ).length;
+    return [
+      ...(unread.length > 0
+        ? [
+            `${instance} has ${unread.length} changes that could not be read. They stay in the pool and make no complete pair. The first is ${unread[0]?.case}: ${unread[0]?.reason}`,
+          ]
+        : []),
+      ...(usable < minimum
+        ? [
+            `${usable} of the ${ordinary.length} ordinary cases of ${instance} can make a complete pair and a verdict on the judge needs ${minimum}, so it can only end in collecting evidence`,
+          ]
+        : []),
+      ...(unmatched.length > 0
+        ? [
+            `${instance} has no verified clean change to run beside ${unmatched.join(", ")}`,
+          ]
+        : []),
+    ];
+  });
 }

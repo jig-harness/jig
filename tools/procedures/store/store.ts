@@ -85,6 +85,10 @@ export interface Store {
     asOfMs: number,
     make: (facts: Facts) => Outcome<string, StoreCode>,
   ): Outcome<string, StoreCode>;
+  /** Do `work` while nobody else writes to the store. It may read the store and write files, and writes nothing to the store. */
+  exclusively<T, C extends string>(
+    work: () => Outcome<T, C>,
+  ): Outcome<T, C | StoreCode>;
   expire(
     asOfMs: number,
     retentionDays: number,
@@ -264,6 +268,10 @@ export function openStore(
         const written = writeAtomically(dir, PACKET_FILE, made.value);
         return written.ok ? ok(join(dir, PACKET_FILE)) : written;
       }),
+    exclusively<T, C extends string>(work: () => Outcome<T, C>) {
+      const done = locked(db, () => ok(work()));
+      return done.ok ? done.value : done;
+    },
     expire(asOfMs, retentionDays) {
       const cutoff = retentionCutoff(asOfMs, retentionDays);
       if (cutoff === null)

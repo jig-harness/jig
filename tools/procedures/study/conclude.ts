@@ -14,10 +14,30 @@ import { renderStudyReport } from "./markdown.ts";
 import { type StudyReport, studyReport } from "./model.ts";
 import type { PacketKey } from "./packet.ts";
 import { completeCases } from "./pairs.ts";
+import { notRunning } from "./running.ts";
 import { readOwn, type SealedStudy, writeOwn } from "./seal.ts";
 import { copyAttempts } from "./settle.ts";
 
-type GradeCode = GradesCode | StoreCode | "no-packet" | "damaged";
+type GradeCode =
+  | GradesCode
+  | StoreCode
+  | "no-packet"
+  | "unrecorded"
+  | "running"
+  | "damaged";
+
+/** Take in what ended attempts left in the attempts store, those of a process that died too. A run may be going on beside this. */
+function copyEnded(
+  study: SealedStudy,
+  host: StudyHost,
+): Outcome<void, StoreCode | "unrecorded"> {
+  const path = attemptsPath(host);
+  if (!existsSync(path)) return ok(undefined);
+  const attempts = openAttempts(path);
+  if (!attempts.ok) return attempts;
+  recover(attempts.value);
+  return copyAttempts(study, attempts.value, false);
+}
 
 /** Whether `key` is about every complete pair of the study, and no other. */
 function isCurrent(
@@ -31,13 +51,26 @@ function isCurrent(
   return digestOf(names(complete)) === digestOf(names(key.cases));
 }
 
-/** Take `raw` as the grades of the study's packet. The first stand. */
+/** Take `raw` as the grades of the study's packet, while no run adds to it. The first stand. */
 export function gradeStudy(
+  study: SealedStudy,
+  raw: unknown,
+  host: StudyHost,
+): Outcome<{ study: string; created: boolean }, GradeCode> {
+  const copied = copyEnded(study, host);
+  return copied.ok
+    ? study.store.exclusively(() => takeGrades(study, raw, host.now()))
+    : copied;
+}
+
+function takeGrades(
   study: SealedStudy,
   raw: unknown,
   nowMs: number,
 ): Outcome<{ study: string; created: boolean }, GradeCode> {
   const { sealed, directory } = study;
+  const free = notRunning(directory);
+  if (!free.ok) return free;
   const key = readOwn<PacketKey>(directory, KEY_FILE);
   if (!key.ok) return key;
   if (key.value === null)
@@ -76,13 +109,7 @@ function catchUp(
   host: StudyHost,
   graded: boolean,
 ): Outcome<void, ReportCode> {
-  const path = attemptsPath(host);
-  if (!existsSync(path)) return ok(undefined);
-  const attempts = openAttempts(path);
-  if (!attempts.ok) return attempts;
-  // Only what a process left that died. A run may be going on beside this.
-  recover(attempts.value);
-  const copied = copyAttempts(study, attempts.value, false);
+  const copied = copyEnded(study, host);
   if (!copied.ok) return copied;
   const { store, sealed, record } = study;
   const complete = completeCases(store.facts(host.now()), sealed.id, record);
