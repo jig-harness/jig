@@ -8,6 +8,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import actionEvidence from "../../design/hub-protocol/fixtures/accepted/viewer-action-evidence.json";
+import { checkSharedRuntimeSemantics } from "./hub-protocol-semantics.ts";
 import { verifyHubProtocolDesign } from "./verify-hub-protocol.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
@@ -40,6 +42,25 @@ function mutateRegistry(
   writeFileSync(regPath, JSON.stringify(reg, null, 2));
 }
 
+function misplaceAuthRoute(op: Record<string, unknown>): void {
+  if (!Array.isArray(op.subOperations))
+    throw new Error("Missing token operations");
+  const listRoute = {
+    route: "POST /feed/tokens/list",
+    direction: "client-to-hub",
+    version: 1,
+  };
+  for (const sub of op.subOperations as Array<Record<string, unknown>>) {
+    if (sub.requestKind === "viewer.token.refresh") {
+      const current = Array.isArray(sub.bindings) ? sub.bindings : [];
+      sub.bindings = [...current, { ...listRoute, audience: "auth" }];
+    }
+    if (sub.requestKind === "viewer.token.list") {
+      sub.bindings = [{ ...listRoute, audience: "feed" }];
+    }
+  }
+}
+
 function injectProtocolViolations(tempRoot: string): void {
   const protoDir = join(tempRoot, "design", "hub-protocol");
   writeFileSync(
@@ -70,15 +91,85 @@ function injectProtocolViolations(tempRoot: string): void {
   );
 }
 
+describe("viewer action evidence", () => {
+  test.each([
+    "drive:8",
+    "drive@acme/app#9",
+    "followup@acme/other#8",
+    "pickup@acme/app#8",
+  ])("refuses malformed or misdirected receiver %s", (receiver) => {
+    const sample = structuredClone(actionEvidence);
+    const item = sample.payload.inbox.at(0);
+    if (!item) throw new Error("Missing sample Inbox card");
+    item.decision.receiver = receiver;
+    expect(checkSharedRuntimeSemantics(sample).map((v) => v.rule)).toContain(
+      "viewer-decision-binding",
+    );
+  });
+
+  test("refuses a recommendation that names no option", () => {
+    const sample = structuredClone(actionEvidence);
+    const item = sample.payload.inbox.at(0);
+    if (!item) throw new Error("Missing sample Inbox card");
+    item.decision.framing.call.recommended = "absent";
+    expect(checkSharedRuntimeSemantics(sample).map((v) => v.rule)).toContain(
+      "viewer-decision-binding",
+    );
+  });
+
+  test("expires a merge at either server clock boundary", () => {
+    for (const clock of ["payload", "meta"] as const) {
+      const sample = structuredClone(actionEvidence);
+      const row = sample.payload.rows.at(0);
+      if (!row) throw new Error("Missing sample Work row");
+      sample[clock].serverTimeMs = row.readinessExpiresAtMs;
+      expect(checkSharedRuntimeSemantics(sample).map((v) => v.rule)).toContain(
+        "viewer-merge-target",
+      );
+    }
+  });
+});
+
 describe("verifyHubProtocolDesign", () => {
+  test("requires one correctly named verification row per operation even when prose cites the ID", () => {
+    const root = copyProtocolTree();
+    try {
+      const path = join(
+        root,
+        "design",
+        "hub-protocol",
+        "verification-matrix.md",
+      );
+      const original = readFileSync(path, "utf8");
+      const broken = original
+        .replace(/^\| `OP-ID-06`.*$/m, "Covered by `OP-ID-06`.")
+        .replace(/^\| `OP-SRC-07`.*$/m, "$&\n$&")
+        .replace("`legacy.retired` | C |", "`legacy.retired` | D |")
+        .replace(
+          /^\| `OP-EXT-08` .*?\| D \|/m,
+          "| `OP-EXT-08` `auth.session.manage` | D |",
+        );
+      writeFileSync(path, broken);
+      const errors = verifyHubProtocolDesign(root).failures.join("\n");
+      expect(errors).toContain(
+        "OP-ID-06 is listed in catalog.md but missing from verification-matrix.md",
+      );
+      expect(errors).toContain("duplicate verification row for OP-SRC-07");
+      expect(errors).toContain("OP-EXT-08 expected auth.login.start");
+      expect(errors).toContain("OP-HOST-18 risk conflicts with cutover scope");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("verifies all committed schemas, registry entries, accepted/rejected fixtures, trace blocks and operation IDs", () => {
     const summary = verifyHubProtocolDesign(REPO_ROOT);
     expect(summary.failures).toEqual([]);
     expect(summary.schemaCount).toBe(7);
     expect(summary.definitionCount).toBeGreaterThanOrEqual(100);
     expect(summary.registryCount).toBe(96);
-    expect(summary.acceptedCount).toBe(98);
-    expect(summary.rejectedCount).toBe(66);
+    expect(summary.acceptedCount).toBe(99);
+    expect(summary.rejectedCount).toBe(70);
     expect(summary.traceBlockCount).toBeGreaterThanOrEqual(54);
     expect(summary.operationCount).toBe(96);
   });
@@ -187,32 +278,7 @@ describe("verifyHubProtocolDesign", () => {
             op.version = 2;
             op.alternateReplies = [{ kind: "effect.refused" }];
           }
-          if (op.opId === "OP-ID-13" && Array.isArray(op.subOperations)) {
-            for (const sub of op.subOperations as Array<
-              Record<string, unknown>
-            >) {
-              if (sub.requestKind === "viewer.token.refresh") {
-                const list = Array.isArray(sub.bindings) ? sub.bindings : [];
-                list.push({
-                  route: "POST /feed/tokens/list",
-                  audience: "auth",
-                  direction: "client-to-hub",
-                  version: 1,
-                });
-                sub.bindings = list;
-              }
-              if (sub.requestKind === "viewer.token.list") {
-                sub.bindings = [
-                  {
-                    route: "POST /feed/tokens/list",
-                    audience: "feed",
-                    direction: "client-to-hub",
-                    version: 1,
-                  },
-                ];
-              }
-            }
-          }
+          if (op.opId === "OP-ID-13") misplaceAuthRoute(op);
         }
       });
       const summary = verifyHubProtocolDesign(tempRoot);

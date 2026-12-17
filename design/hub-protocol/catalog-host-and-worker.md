@@ -279,7 +279,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Legacy timer ticks, bearer-only host clients, offline `OwnerReleaseProof` holders and plugin-cache launchers · `host` / `local`
 - **Hub instance / Subject:** Any managed repository or cutover hub instance
 - **Permission:** None—permanently prohibited after cutover
-- **Preconditions:** Cutover drain completed ([ordering-and-recovery.md § Pending-record cutover migration](ordering-and-recovery.md#pending-record-cutover-migration))
+- **Preconditions:** Reject retired paths on every installation, including during [writer exclusion](ordering-and-recovery.md#existing-automation-at-cutover)
 - **State transition / Durable decision point:** Any invocation fails closed (`401 signature-invalid`, `404 not-found`, `403 authority-unverified`, or `426 version-incompatible`)
 - **Allowed effects:** Zero side effects; prints upgrade/reinstall or cutover guidance
 - **Transport / Route & Proof:** Routes and launchers removed at cutover

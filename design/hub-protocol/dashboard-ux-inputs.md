@@ -86,12 +86,16 @@ merged delivery without switching between the tracker and the forge.
 
 ## 3. Rich faceting, sorting and keyset paging
 
-Every list view (Work, Merge, Epic Progress) uses the shared typed collection
-contract on `OP-VIEW-04` (`work.list`) and `OP-VIEW-02` (`viewer.snapshot`):
+Use `OP-VIEW-04` (`work.list`) for filters and sorting on Work, Merge and
+Epic Progress. `OP-VIEW-02` (`viewer.snapshot`) shares the page shape and
+accepts only `views`, `repoFilter`, `limit` and `pageCursor`. Invalidate and
+requery affected filtered pages after an atomic feed update. Apply the
+[personal action evidence rules](catalog-identity-and-sources.md#evidence-for-personal-actions)
+to every projection.
 
 | Control group | Wire fields (`workListFilter` / request) | Interface rule |
 | --- | --- | --- |
-| Scope & identity | `repoIds[]`, `issueKeys[]`, `pullRefs[]`, `epicIds[]` | Plural arrays match any listed value (logical `IN`); distinct fields combine (logical `AND`). |
+| Scope & identity | `repoIds[]`, `hostIds[]`, `unclaimedOnly`, `issueKeys[]`, `pullRefs[]`, `epicIds[]` | Plural arrays match any listed value (logical `IN`); distinct fields combine (logical `AND`). |
 | People | `assignees[]`, `unassigned`, `authors[]`, `requestedReviewers[]` | Distinguish confirmed unassigned (`assignee: null`) from unknown (`assignee` omitted). |
 | Distinct source labels | `issueLabels: { any?, all?, none? }`, `pullLabels: { any?, all?, none? }` | Keep tracker labels and forge labels visually distinct and preserve exact source spelling; cap each clause at 20 labels. |
 | Status & blockers | `workflowStates[]`, `driveStates[]`, `blockerKinds[]`, `mergeReadiness[]`, `isDraft`, `includeRecentlyDone` | Drive state and blocker chips come directly from hub state; never infer `held` or `stopped` solely from pull request labels. |

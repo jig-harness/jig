@@ -1,0 +1,115 @@
+// Run from the repository root with bun design/hub-storage/check-authority.ts.
+import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
+import { $defs } from "../hub-protocol/schemas/effects.schema.json";
+
+const db = new Database(":memory:");
+db.exec("PRAGMA foreign_keys=ON");
+db.exec(await Bun.file(`${import.meta.dir}/authority.sql`).text());
+db.exec(`
+  INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL);
+  WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<10000)
+    INSERT INTO work_order SELECT 'work','w'||i,'t'||i,1,1,NULL,1,'{}' FROM ids;
+  INSERT INTO offer SELECT 'work','o'||work_id,'h','b',work_id,1,1,'pending',999,'{}' FROM work_order;
+  INSERT INTO attempt SELECT p,work_id,1,'h','b',1,'l'||work_id,999,NULL,NULL,NULL FROM work_order;
+  INSERT INTO exclusive_target SELECT p,'branch',work_id,work_id,1,NULL FROM work_order;
+  ANALYZE;
+`);
+
+// OP-EFF-02 and OP-EFF-04 constrain persisted outcomes, including the
+// distinction between a launch acknowledgement and publication settlement.
+const insert = db.prepare(`INSERT INTO effect VALUES
+  ('work','r','w5',1,?,?,'{}','digest',999,?,'{}')`);
+const states = $defs.effectStatusReply.properties.payload.properties.state.enum;
+for (const kind of $defs.effectKind.enum) {
+  for (const state of states) {
+    const launch = kind === "launch";
+    const launchOnly = ["possibly-started", "running", "settled"].includes(
+      state,
+    );
+    const publishOnly = ["possibly-sent", "confirmed-applied"].includes(state);
+    const consumed = state !== "reserved" && state !== "abandoned";
+    for (const invocation of [null, "a".repeat(32)]) {
+      const valid =
+        (invocation !== null) === consumed &&
+        (launch ? !publishOnly : !launchOnly);
+      if (valid) {
+        insert.run(invocation, kind, state);
+        db.exec("DELETE FROM effect");
+      } else {
+        assert.throws(
+          () => insert.run(invocation, kind, state),
+          /CHECK constraint/,
+          `${kind} ${state} with invocation ${invocation}`,
+        );
+      }
+    }
+  }
+}
+assert.throws(
+  () => insert.run(null, "unknown", "reserved"),
+  /CHECK constraint/,
+);
+for (const state of ["cancelled", "expired"]) {
+  assert.throws(() => insert.run(null, "launch", state), /CHECK constraint/);
+}
+insert.finalize();
+const consume = db.prepare(`INSERT INTO effect VALUES
+  ('work',?,'w5',1,?,'git.push','{}','digest',999,'possibly-sent','{}')`);
+assert.throws(() => consume.run("r", ""), /CHECK constraint/);
+consume.run("r", "b".repeat(32));
+assert.throws(() => consume.run("other", "b".repeat(32)), /UNIQUE constraint/);
+consume.finalize();
+db.exec("UPDATE exclusive_target SET reservation='r' WHERE resource_id='w5'");
+
+const lookups = [
+  "SELECT work_id FROM work_order WHERE p='work' AND target='t5'",
+  "SELECT offer_id FROM offer WHERE p='work' AND work_id='w5' AND status='pending'",
+  "SELECT 1 FROM exclusive_target WHERE p='work' AND work_id='w5' AND attempt_no=1 AND reservation='r'",
+];
+const expected = lookups.map((sql) => db.query(sql).values());
+assert.deepEqual(expected, [[["w5"]], [["ow5"]], [[1]]]);
+for (const sql of lookups) {
+  const plan = db.query(`EXPLAIN QUERY PLAN ${sql}`).values();
+  assert.match(String(plan), /SEARCH .* USING COVERING INDEX/);
+  console.log(plan[0]?.[3]);
+}
+db.clearQueryCache();
+db.exec(`DROP INDEX target_orders;
+  DROP INDEX work_offers;
+  DROP INDEX held_targets;
+  ANALYZE;`);
+for (const [i, sql] of lookups.entries()) {
+  const plan = db.query(`EXPLAIN QUERY PLAN ${sql} /* baseline */`).values();
+  console.log(plan[0]?.[3]);
+  assert.deepEqual(db.query(sql).values(), expected[i]);
+}
+// Both alternatives retain permanent uniqueness on the logical replay key.
+// Insert identical rows into full and partial secondary indexes.
+db.exec(`CREATE UNIQUE INDEX full_message ON replay(caller,operation,message_id);
+  CREATE INDEX full_expiry ON replay(p,retain_until);
+  INSERT INTO replay SELECT 'h','OP-HOST-04','k'||work_id,'work','digest','op'||work_id,'{}',NULL,NULL FROM work_order;`);
+console.log(
+  db
+    .query(`SELECT name, SUM(pgsize)/1024 AS KiB FROM dbstat
+  WHERE name IN ('replay_message','replay_expiry','full_message','full_expiry')
+  GROUP BY name ORDER BY name`)
+    .all(),
+);
+db.clearQueryCache();
+db.exec("DROP INDEX full_message; DROP INDEX full_expiry");
+db.exec("INSERT INTO partition_head VALUES ('repo:r','repo',0,NULL,NULL)");
+const batch = db.prepare(`INSERT INTO replay VALUES
+  ('h','OP-SRC-06',?,'repo:r','digest',?,'{}',?,'msg')`);
+batch.run("k", "first", 999);
+assert.throws(() => batch.run("k2", "second", null), /UNIQUE constraint/);
+assert.deepEqual(
+  db
+    .query(
+      "SELECT retry_key FROM replay WHERE p='repo:r' AND retain_until<=999",
+    )
+    .values(),
+  [["k"]],
+);
+assert.deepEqual(db.query("PRAGMA foreign_key_check").values(), []);
+db.close();

@@ -4,7 +4,7 @@ This chapter specifies the complete identifier taxonomy, canonical byte and
 digest encodings, serialized write-ahead recovery log commit order, attempt and
 effect state machines, host incarnation restart rules, restore fence and
 opening predicate, grant-revision propagation, tightened four-way
-reconciliation and per-store cutover migration for the
+reconciliation and writer exclusion at cutover for the
 [hosted hub protocol](README.md).
 
 ## Identifier taxonomy
@@ -95,11 +95,37 @@ Every operation in [schemas/registry.json](schemas/registry.json) and
 
 | `idempotencyClass` | Retry & lost-reply rule | Examples |
 | --- | --- | --- |
-| `read-idempotent` | Side-effect-free query; safe to retry freely with a fresh Layer 1 `RFC 9421` nonce | `epoch.fetch`, `join.status`, `viewer.token.list`, `host.capacity`, `host.feed`, `host.resync`, `host.held-state`, `world.read`, `effect.status`, `viewer.snapshot` |
+| `read-idempotent` | No requested business mutation. Retry within budget with a fresh Layer 1 `RFC 9421` nonce where applicable | `epoch.fetch`, `join.status`, `viewer.token.list`, `host.capacity`, `host.feed`, `host.resync`, `host.held-state`, `world.read`, `effect.status`, `viewer.snapshot` |
 | `state-idempotent` | Convergent state update guarded by monotonic sequence, generation or tombstone; safe to retry with a fresh Layer 1 nonce | `host.hello`, `host.leave`, `host.ack`, `host.status`, `lease.renew`, `lease.release`, `worker.cancel`, `webhook.github`, `webhook.linear`, `viewer.token.revoke` |
-| `keyed-replay` | Mutation keyed by explicit `idempotencyKey` (same key + same canonical payload digest replays stored outcome; same key + different digest fails `409 key-reused`) | `work.claim`, `work.decline`, `work.result`, `effect.reserve`, `effect.abandon`, `effect.reconcile`, `effect.escalate`, `policy.sync`, `work.retry`, `work.hold`, `work.release`, `work.stop` |
+| `keyed-replay` | Mutation keyed by `idempotencyKey` or the retained logical identity below (same key + same canonical payload digest replays stored outcome; same key + different digest fails `409 key-reused`) | `work.claim`, `work.decline`, `work.result`, `effect.reserve`, `effect.abandon`, `effect.reconcile`, `effect.escalate`, `policy.sync`, `work.retry`, `work.hold`, `work.release`, `work.stop` |
 | `at-most-once-no-retry` | Single-use admission, secret-once issuance, or direct external write; **never** retried on lost reply — caller must inspect state (`effect.status`, `host.held-state`, `viewer.token.list`) and revoke, reconcile or escalate | `join.start`, `join.redeem`, `viewer.token.issue`, `viewer.token.refresh`, `effect.consume`, `merge.delegate`, `browser.personal.write`, `slot.pool.start` |
 | `local-one-use-handoff` | Local subprocess invocation bound to a consumed launch admission receipt; never re-spawned without a fresh reservation/consume after settling the prior launch | `pickup.execute`, `conflict.resolve`, `review.respond`, `ci.repair`, `followup.execute`, `owner.duty` |
+
+### Storage identity and replay horizon
+
+A keyed request normally supplies `idempotencyKey`. Event-only and retained
+transports keep their existing shapes. Within the instance, caller and
+operation, derive the logical key from owner and `offerId` for `duty.offered`
+(`OP-HOST-10` through `OP-HOST-16`), destination and notice occurrence for
+`OP-EXT-01`, workspace and interaction or trigger ID for `OP-EXT-02`, and
+subscription and `deliveryId` for `OP-EXT-03`. Encode composite keys as the
+digest of a canonical JSON array in that order. Bind each to the canonical
+logical payload, excluding transport retry metadata. A claim or effect still
+requires its own key. Local deduplication never licenses a blind external retry.
+
+The log's `opId` identifies one decision, distinct from the registry's
+operation code. Its `idempotencyKey` holds this logical key for keyed replay and
+`null` otherwise. Keep the actual sequence, generation, spent identity or
+other class-specific guard in `decidedTransition`. Preserve the authorized
+outcome through all valid retries, delivery windows, pending settlement and
+supported restores. Without a proven upper bound, age alone cannot retire a
+key. See [storage retention](../hub-storage/README.md#replay-horizons).
+
+The retry class describes the caller's action. A read may still consume
+budget or persist observations. `OP-SRC-03` and `OP-SRC-04` perform network
+reads outside the writer lock, then fence and invalidate source changes as
+for intake. A retry of `OP-EXT-08` starts a fresh expiring challenge. It
+grants no session and cannot reuse a redeemed flow.
 
 ## Serialized write-ahead recovery log and persistence-before-ack
 
@@ -165,10 +191,29 @@ retry-budget debits, `evidenceRevision` increments, `work.claim` grants,
   present, recovery applies that exact decided transition idempotently to local
   SQLite and advances `appliedSeq` before lifting the fence.
 
+### Source batch replay
+
+Each [intake batch](catalog-identity-and-sources.md#intake-batch-boundary)
+for `OP-SRC-05`, `OP-SRC-06` or `OP-SRC-07` is one keyed mutation.
+Recheck all grants under the deciding locks. Within the instance,
+caller and operation, bind Layer 2 message `id` and Layer 3
+`idempotencyKey` one-to-one to the canonical payload digest.
+Serialize lookups across partitions for both identifiers. An exact
+repeat returns the original `intake.accepted` before checking source
+freshness. Reusing either identifier with a different partner or
+digest fails with `409 key-reused`.
+
+Process a fresh batch in array order. Count stale revisions in
+`ignoredStaleCount` without changing those facts. Assign evidence
+revisions to accepted observations only. Commit all accepted changes,
+affected target watermarks and invalidation obligations, the paired
+identifiers and complete reply in one source partition decision,
+including an outcome when every observation was stale. Replaying a
+confirmed append after a crash must restore that exact outcome.
+
 ### Cross-partition source-to-work shared ordering and invalidation obligation
 
-When `OP-SRC-01` (`webhook.github`), `OP-SRC-02` (`webhook.linear`) or
-`OP-SRC-05`–`OP-SRC-08` commits a source update in a repository or tracker
+When any operation from `OP-SRC-01` through `OP-SRC-08` commits a source update in a repository or tracker
 partition, it atomically records a **resumable invalidation obligation**
 (`{ sourcePartition, targetKey, sourceWatermark, appliedToWork: false }`) and
 advances the target's shared `latestSourceWatermark` in the same intake
@@ -587,23 +632,26 @@ flowchart TD
   keeping active query indexes bounded. Older closed items age out of the hot
   work view while preserving raw historical analytics evidence.
 
-## Pending-record cutover migration
+## Existing automation at cutover
 
-Cutover from the legacy plugin/dispatcher to the hosted hub is one coordinated
-drained migration. Every existing local and external store must be accounted for
-before `authorityGeneration` advances; any unsettled store blocks activation:
+[First installation](../hub-storage/cutover.md) starts with empty stores.
+There is no plugin database prerequisite or data migration. When taking
+over a scope where automation has run, verify the following obligations
+before advancing authority. The listed files are possible evidence on
+the earlier installation. They are never inputs to hub provisioning.
+Absence of a file alone cannot prove that a writer or effect is gone.
 
-| Legacy store / record | Cutover disposition | Verification before enabling managed mode |
-| --- | --- | --- |
-| `state.sqlite` (drive/pickup history, launch records, outcome log) | **Drain + import** active stops, retry budgets and open item/PR links into hub work partition; archive historical rows read-only | Zero live local launches; all active stops and retry counts verified in hub recovery log |
-| `hub-report.sqlite` (unsent host report outbox) | **Drain / flush** all pending usage and outcome reports to settled snapshot, then discard local outbox | Zero unacknowledged usage or outcome rows remaining |
-| `disables.json` and offline `OwnerReleaseProof` (`owner_release_proof`) | **Undo + discard** all offline owner releases while previous peers acknowledge revocation | Zero active offline owner disables; legacy route removed |
-| Merge journal (`merge-journal`) and `$JIG_HOME/merge.pause` (`ADR-0030`) | **Settle + import** any unfinished/mismatched merge fence into hub `escalated` effect state; carry active `merge.pause` stop | Zero unresolved merge journal entries without matching hub `escalated` lock |
-| `jig send hold` records and `jig:hold` PR labels | **Import** every active hold and human stop into hub work partition (`work.hold` / `work.stop`) | Count and keys of imported holds match legacy holds 1-to-1 |
-| Pending re-arm requests (`dispatch-rearm-request`) | **Settle or import** open unconsumed rearms as durable `work.retry` requests in hub work partition | No pending rearm dropped silently |
-| Local steward submission files (`steward-records`) | **Drain / apply** or explicitly reject pending submissions before stopping legacy tick | Zero unapplied steward submission files on disk |
-| Follow-up waivers and terminal waiver records | **Import** active waivers into hub follow-up settlement rules | All active waivers preserved across cutover |
-| Notice-occurrence deduplication state (`noticeKey`, `occurrenceId`) | **Import** active deduplication records into hub work partition | Zero duplicate silent-host, linger or failure notices emitted after cutover |
-| Unconsumed parked-decision answers | **Import + verify** open parked questions and unconsumed human answers against their exact `occurrenceId` | No pending human answer lost or double-applied across cutover |
-| External forge/tracker claims & PR ledger checkpoints (`dispatch-launch-claim`, `drive-takeover-claim`, `followup-claim`, `tracker-claim-marker`, `drive-ledger`) | **Reconcile + retain** external records; close stale dead-host claims cleanly; keep external markers readable for humans | Zero orphaned active claims from decommissioned legacy identities; old automation credentials revoked at forge/tracker |
-| Legacy cron/systemd timers and plugin-cache `launcher.ts` | **Stop + remove** all timers and replace cache launchers with pinned standalone `jig` harness | Verified zero running legacy timers; signed release manifest verified locally (`OP-WORK-01`); hosts enrolled afresh (`OP-ID-02`–`OP-ID-05`) |
+| Evidence where applicable | Required outcome before enabling the affected scope |
+| --- | --- |
+| `state.sqlite`, launch records, process inventory | Verify all launches stopped. Settle outstanding attempts and retry budgets. Block any uncertain retry. Rebuild links from current sources. |
+| `hub-report.sqlite` | Settle pending outcomes at their original destination. Record gaps in historical usage without manufacturing zeroes. |
+| `disables.json`, offline `OwnerReleaseProof` | Reverse outstanding offline releases while prior peers can acknowledge revocation. Disable the route. |
+| Merge journal, `merge.pause`, `jig send hold`, `jig:hold` labels | Reconcile every uncertain merge at the destination. Honor existing stops and holds until authorized release. Require equivalent controls before allowing other work on that scope. |
+| Rearm requests, steward submissions, waivers, parked questions and answers | Settle with the original receiver by occurrence or obtain explicit disposition from the responsible person. Keep unresolved work blocked. Never automatically resubmit. |
+| Notice receipts (`noticeKey`, `occurrenceId`) | Suppress previously sent notices. Resolve uncertain delivery before sending again. |
+| External forge and tracker claims and drive ledger | Retain human-readable markers and checkpoints. Close claims only on proof. Revoke previous automation credentials and verify exclusion at the source. |
+| Timers and cached launchers | Stop old jobs and prevent restart. Verify the signed package set (`OP-WORK-01`) and enroll hosts afresh (`OP-ID-02` through `OP-ID-05`). |
+
+For a binding already managed by another hosted instance,
+[`OP-EFF-06`](catalog-effects-and-extensions.md) also requires a drained
+authority transfer. No local reset can bypass that requirement.

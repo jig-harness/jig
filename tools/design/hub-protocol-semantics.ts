@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { isRecord } from "../../lib/record.ts";
 
+import { formatAddress, parseAddress } from "../../plugin/shared/address.ts";
+import {
+  checkParkedDecision,
+  DECISION_BYTE_LIMIT,
+} from "../../plugin/shared/decisions/park.ts";
+
 export interface SemanticViolation {
   readonly rule: string;
   readonly message: string;
@@ -284,6 +290,109 @@ function checkBurnCheckpointOrder(
   checkBurnChainProof(payload, ev, journalSeq, checkpointSeq, out);
 }
 
+function checkViewerRow(
+  row: unknown,
+  serverTime: number,
+  out: SemanticViolation[],
+): void {
+  if (!isRecord(row)) return;
+  if (isRecord(row.issueRef) && row.issueRef.issueKey !== row.issueKey) {
+    out.push({
+      rule: "viewer-issue-binding",
+      message: "Primary issue key disagrees with scoped issue reference",
+    });
+  }
+  const target = row.mergeTarget;
+  if (!isRecord(target)) return;
+  if (
+    target.repoId !== row.repoId ||
+    target.prNumber !== row.prNumber ||
+    target.evidenceRevision !== row.evidenceRevision ||
+    row.checking !== false ||
+    row.mergeReadiness !== "ready" ||
+    typeof row.readinessExpiresAtMs !== "number" ||
+    row.readinessExpiresAtMs <= serverTime
+  ) {
+    out.push({
+      rule: "viewer-merge-target",
+      message: "Merge target requires matching ready evidence and expiry",
+    });
+  }
+}
+
+function matchesReceiver(
+  receiver: unknown,
+  repo: unknown,
+  destination: Record<string, unknown>,
+): boolean {
+  if (typeof receiver !== "string" || typeof repo !== "string") return false;
+  const parsed = parseAddress(receiver);
+  if (!parsed.ok || parsed.value.repo !== repo) return false;
+  const { station } = parsed.value;
+  if (station === "pickup") {
+    const issue = destination.issueRef;
+    return (
+      destination.kind === "issue" &&
+      isRecord(issue) &&
+      typeof issue.issueKey === "string" &&
+      receiver === formatAddress({ station, repo, key: issue.issueKey })
+    );
+  }
+  return (
+    (station === "drive" || station === "followup") &&
+    destination.kind === "pull" &&
+    destination.repoId === repo &&
+    receiver ===
+      formatAddress({ station, repo, key: String(destination.prNumber) })
+  );
+}
+
+function checkViewerDecision(item: unknown, out: SemanticViolation[]): void {
+  if (!isRecord(item) || !isRecord(item.decision)) return;
+  const { destination, framing, occurrenceId, questionDigest } = item.decision;
+  if (
+    item.category !== "needs-decision" ||
+    item.occurrenceId !== occurrenceId ||
+    item.questionDigest !== questionDigest ||
+    !isRecord(destination) ||
+    !matchesReceiver(item.decision.receiver, item.repoId, destination) ||
+    !isRecord(framing) ||
+    typeof framing.class !== "string" ||
+    Buffer.byteLength(JSON.stringify(framing)) > DECISION_BYTE_LIMIT ||
+    checkParkedDecision(framing, framing.class).length > 0
+  ) {
+    out.push({
+      rule: "viewer-decision-binding",
+      message:
+        "Decision requires matching occurrence, digest, receiver, destination and valid framing",
+    });
+  }
+}
+
+function checkViewerEvidence(
+  meta: unknown,
+  payload: Record<string, unknown>,
+  out: SemanticViolation[],
+): void {
+  const serverTime = Math.max(
+    typeof payload.serverTimeMs === "number" ? payload.serverTimeMs : 0,
+    isRecord(meta) && typeof meta.serverTimeMs === "number"
+      ? meta.serverTimeMs
+      : 0,
+  );
+  for (const rows of [payload.rows, payload.items, payload.updates]) {
+    if (Array.isArray(rows)) {
+      for (const row of rows) checkViewerRow(row, serverTime, out);
+    }
+  }
+  checkViewerRow(payload.row, serverTime, out);
+  for (const items of [payload.inbox, payload.inboxUpdates]) {
+    if (Array.isArray(items)) {
+      for (const item of items) checkViewerDecision(item, out);
+    }
+  }
+}
+
 function checkNestedFrames(
   kind: unknown,
   payload: Record<string, unknown>,
@@ -306,6 +415,7 @@ export function checkSharedRuntimeSemantics(
 ): readonly SemanticViolation[] {
   if (!isRecord(data) || !isRecord(data.payload)) return [];
   const violations: SemanticViolation[] = [];
+  checkViewerEvidence(data.meta, data.payload, violations);
   checkTokenWindows(data.payload, violations);
   checkLeaseRenewAggregate(data.kind, data.payload, violations);
   checkReplyRetryConsistency(data, data.payload, violations);
