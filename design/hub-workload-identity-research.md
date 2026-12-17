@@ -190,7 +190,7 @@ the same inputs against the local baseline. Record the following evidence.
 | Trial | Required observation |
 | --- | --- |
 | Rotate a certificate, revoke the grant on a live connection, then lose the issuer | Rotation preserves authorized work. Revocation blocks the next action. Expiry cannot trigger a weaker authentication path. |
-| Replace a worker under the same account | The replacement cannot read, publish, spend or inherit authority from the prior attempt. |
+| Replace a worker under the same account | The replacement cannot read, publish, spend or inherit authority from the prior attempt, and the prior worker cannot read the replacement's snapshot or credentials. |
 | Recreate an actor with the same name | The new actor does not satisfy the old actor's identity or inherit its authority. |
 | Resume after reassignment | A stale result cannot satisfy the new attempt or recover authority from its prior assignment. |
 | Present a copied credential after reassignment or restored enrollment | A copied token is refused. A copied token and private key are treated as compromise until the enrollment is revoked; neither can authorize the new worker or restored enrollment. |
