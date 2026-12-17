@@ -39,6 +39,7 @@ describe("Jira adapter: site labels", () => {
       { startAt: 0, maxResults: 1000 },
       { startAt: 1000, maxResults: 1000 },
       { startAt: 999, maxResults: 1 },
+      { startAt: 998, maxResults: 1 },
       { startAt: 999, maxResults: 1000 },
     ]);
   });

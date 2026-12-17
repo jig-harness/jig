@@ -765,7 +765,9 @@ describe("--check-tracker", () => {
     ).taxonomy as Taxonomy;
     const initial = validateLabels(["feature", "plan:q1"], categorised);
     expect(initial.valid).toBe(false);
-    expect(initial.errors.join("\n")).toContain("epic");
+    expect(initial.errors).toEqual([
+      "plan:q1 requires 'epic' beside it (category 'plan')",
+    ]);
     expect(placementMayChangeInvalidity(initial, categorised)).toBe(true);
 
     const withoutCategory = validateLabels(["feature"], categorised);

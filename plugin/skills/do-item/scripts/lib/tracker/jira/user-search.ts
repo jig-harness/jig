@@ -71,9 +71,9 @@ function userKey(user: Record<string, unknown> | undefined): string | null {
 
 /**
  * One page of a user search. Jira pages by offset without a snapshot, so a
- * user deleted mid-read moves the next page's first user onto the previous
- * offset: the user at `startAt - 1` is read again, and when it is one the
- * read has not seen, the page is read once more from that offset.
+ * user deleted mid-read moves unread users onto the previous offset: the
+ * read walks back from `startAt - 1` while it still finds users it has not
+ * seen, and reads the page once more from the first offset it has not seen.
  */
 async function usersPage(
   get: Get,
@@ -85,13 +85,17 @@ async function usersPage(
 ): Promise<UsersPage> {
   const items = await readUsersPage(get, who, startAt, USERS_PAGE, signal);
   if (startAt === 0 || previousLast === null) return { items, offset: startAt };
-  const edge = await readUsersPage(get, who, startAt - 1, 1, signal);
-  const key = userKey(edge[0]);
-  if (key === null || key === previousLast || seen.has(key))
-    return { items, offset: startAt };
+  let offset = startAt;
+  while (offset > 0) {
+    const edge = await readUsersPage(get, who, offset - 1, 1, signal);
+    const key = userKey(edge[0]);
+    if (key === null || key === previousLast || seen.has(key)) break;
+    offset--;
+  }
+  if (offset === startAt) return { items, offset: startAt };
   return {
-    items: await readUsersPage(get, who, startAt - 1, USERS_PAGE, signal),
-    offset: startAt - 1,
+    items: await readUsersPage(get, who, offset, USERS_PAGE, signal),
+    offset,
   };
 }
 
@@ -110,8 +114,8 @@ function addUsers(
 
 /**
  * Every user a user search for `who` finds, page by page. Jira pages by
- * offset without a snapshot; `usersPage` retries a page once when a deletion
- * moved its edge.
+ * offset without a snapshot; `usersPage` walks back to the first user it has
+ * not seen and retries the page once when a deletion moved its edge.
  */
 export async function searchUsers(
   get: Get,

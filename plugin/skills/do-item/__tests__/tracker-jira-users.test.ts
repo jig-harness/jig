@@ -32,6 +32,7 @@ describe("Jira adapter: user search", () => {
       { startAt: 0, maxResults: 50 },
       { startAt: 50, maxResults: 50 },
       { startAt: 49, maxResults: 1 },
+      { startAt: 48, maxResults: 1 },
       { startAt: 49, maxResults: 50 },
       { startAt: 99, maxResults: 50 },
       { startAt: 98, maxResults: 1 },

@@ -6,9 +6,10 @@
  *
  * Jira pages without a snapshot, so an item deleted while the read pages
  * shifts every later offset left and can move the next page's first item onto
- * the previous one. Each page after the first therefore re-reads the single
- * item at the previous offset; when that item is new and the listing moved
- * left, the page is read once more from that offset.
+ * the previous one. Each page after the first therefore re-reads the items
+ * before its offset until it reaches one the read already kept; when the
+ * listing moved left, the page is read once more from the first offset not
+ * yet read.
  */
 
 import { admitCommentPage } from "../comment-bounds.ts";
@@ -152,32 +153,38 @@ function lastRawKey(
 }
 
 /**
- * Whether a page after the first moved left under the read: its edge item is
- * new and not one the read already kept. An addition repeats a name the read
- * kept, so it needs no retry.
+ * The first offset a page after the first should read: the read walks back
+ * from the previous offset while it still finds items it has not kept, so a
+ * deletion that moved more than one item onto the page already read is
+ * recovered too. An item the read kept, or an addition that repeats one, stops
+ * the walk. The probes are not charged to the comment-page bound: the walk is
+ * part of reading the one page it corrects.
  */
-async function shiftedLeft(
+async function resumedOffset(
   transport: JiraTransport,
   request: JiraRequest,
   opts: OffsetOptions,
   startAt: number,
   previousLast: string | null,
   kept: ReadonlySet<string>,
-): Promise<boolean> {
-  if (startAt === 0) return false;
-  admitCommentPage();
-  const page = await transport(
-    {
-      ...request,
-      query: { ...request.query, startAt: startAt - 1, maxResults: 1 },
-    },
-    opts.signal,
-  );
-  const items = offsetItems(page, opts);
-  const edge = items[0];
-  if (edge === undefined || previousLast === null) return false;
-  const key = itemKey(edge, opts);
-  return key !== null && key !== previousLast && !kept.has(key);
+): Promise<number> {
+  if (startAt === 0 || previousLast === null) return startAt;
+  let offset = startAt;
+  while (offset > 0) {
+    const page = await transport(
+      {
+        ...request,
+        query: { ...request.query, startAt: offset - 1, maxResults: 1 },
+      },
+      opts.signal,
+    );
+    const edge = offsetItems(page, opts)[0];
+    if (edge === undefined) break;
+    const key = itemKey(edge, opts);
+    if (key === null || key === previousLast || kept.has(key)) break;
+    offset--;
+  }
+  return offset;
 }
 
 /**
@@ -188,11 +195,11 @@ async function shiftedLeft(
  * the read on without bringing anything, as a server that ignores `startAt`
  * does, and could otherwise repeat until the deadline.
  *
- * Each page after the first re-reads the item at the previous offset before
- * keeping the page: a deletion mid-read may have moved it onto the page
- * already read. When that item is new, the page is read once more from the
- * previous offset; a page is retried at most once, and the retry is then
- * checked like any other page.
+ * Each page after the first walks back from its offset to the first item the
+ * read has not kept: a deletion mid-read may have moved unread items onto the
+ * page already read. When it finds one, the page is read once more from that
+ * offset; a page is retried at most once, and the retry is then checked like
+ * any other page.
  */
 export async function offsetPages(
   transport: JiraTransport,
@@ -211,12 +218,15 @@ export async function offsetPages(
       opts.signal,
     );
     let items = offsetItems(page, opts);
-    let offset = startAt;
-    if (
-      await shiftedLeft(transport, request, opts, startAt, previousLast, kept)
-    ) {
-      offset = startAt - 1;
-      admitCommentPage();
+    const offset = await resumedOffset(
+      transport,
+      request,
+      opts,
+      startAt,
+      previousLast,
+      kept,
+    );
+    if (offset !== startAt) {
       page = await transport(
         {
           ...request,

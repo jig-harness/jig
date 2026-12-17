@@ -710,6 +710,7 @@ describe("Jira pagers", () => {
       { startAt: 0, maxResults: 2 },
       { startAt: 2, maxResults: 2 },
       { startAt: 1, maxResults: 1 },
+      { startAt: 0, maxResults: 1 },
       { startAt: 1, maxResults: 2 },
       { startAt: 3, maxResults: 2 },
       { startAt: 2, maxResults: 1 },
@@ -756,6 +757,7 @@ describe("Jira pagers", () => {
       { startAt: 0, maxResults: 2 },
       { startAt: 2, maxResults: 2 },
       { startAt: 1, maxResults: 1 },
+      { startAt: 0, maxResults: 1 },
       { startAt: 1, maxResults: 2 },
     ]);
   });
@@ -805,10 +807,64 @@ describe("Jira pagers", () => {
       { startAt: 0, maxResults: 2 },
       { startAt: 2, maxResults: 2 },
       { startAt: 1, maxResults: 1 },
+      { startAt: 0, maxResults: 1 },
       { startAt: 1, maxResults: 2 },
       { startAt: 3, maxResults: 2 },
       { startAt: 2, maxResults: 1 },
+      { startAt: 1, maxResults: 1 },
       { startAt: 2, maxResults: 2 },
+      { startAt: 4, maxResults: 2 },
+      { startAt: 3, maxResults: 1 },
+    ]);
+  });
+
+  it("recovers two deletions in one page interval", async () => {
+    let names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"];
+    const requests: Array<{ startAt: number; maxResults: number }> = [];
+    const t: JiraTransport = async (req) => {
+      const startAt = Number(req.query?.startAt ?? 0);
+      const maxResults = Number(req.query?.maxResults ?? 1000);
+      requests.push({ startAt, maxResults });
+      const values = names.slice(startAt, startAt + maxResults);
+      const page = {
+        values,
+        startAt,
+        maxResults,
+        isLast: startAt + maxResults >= names.length,
+      };
+      if (startAt === 0 && maxResults === 2)
+        names = names.filter((name) => name !== "alpha" && name !== "beta");
+      return page;
+    };
+    const read = await offsetPages(
+      t,
+      { method: "GET", path: "label" },
+      {
+        items: "values",
+        idOf: () => undefined,
+        where: "labels",
+        strings: true,
+        pageSize: 2,
+        dropRepeats: true,
+      },
+    );
+    expect(read.map((v) => v.name)).toEqual([
+      "alpha",
+      "beta",
+      "gamma",
+      "delta",
+      "epsilon",
+      "zeta",
+      "eta",
+    ]);
+    expect(requests).toEqual([
+      { startAt: 0, maxResults: 2 },
+      { startAt: 2, maxResults: 2 },
+      { startAt: 1, maxResults: 1 },
+      { startAt: 0, maxResults: 1 },
+      { startAt: 0, maxResults: 2 },
+      { startAt: 2, maxResults: 2 },
+      { startAt: 1, maxResults: 1 },
       { startAt: 4, maxResults: 2 },
       { startAt: 3, maxResults: 1 },
     ]);
