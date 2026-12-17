@@ -168,12 +168,15 @@ release.
 scripts or dependencies, a build or proof tool, a `node_modules` directory, an
 import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
-`bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused), a
+`bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused, as is
+`node:process`, whose import would hand out a loader under another name; code
+reads the `process` global), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
 object, `process`, `Bun`, `import.meta`, `require` or a module object
 (`module`, `require.main`, `process.mainModule`, a module's `parent`), and on
-any other object is an ordinary property), a module object given another name,
+any other object is an ordinary property), a module object given another name
+(a function's own parameter named `module` is not one),
 a loader, `Bun`, `process`, `import.meta` or the global
 object taken as a value (only a member read by its literal name, `typeof` and
 the bundler's `var __require = import.meta.require` pass), a literal `require` (the bundler writes it `__require`) of a

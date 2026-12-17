@@ -466,6 +466,28 @@ describe("a global, a root or a loader taken as a value", () => {
       expect(problems(`${load}\n`)).toContain("loads a module");
     });
 
+  for (const load of [
+    'import p from "node:process"; p.getBuiltinModule("node:vm");',
+    'import * as p from "process"; p.mainModule.require("node:vm");',
+    'import { getBuiltinModule as get } from "node:process"; get("node:vm");',
+    'require("node:process").getBuiltinModule("node:vm");',
+    'const p = await import("process"); p.default;',
+  ])
+    test(`${load} is rejected: the process module is not on the list`, () => {
+      expect(problems(`${load}\n`)).toContain("only these built-in modules");
+    });
+
+  test("a parameter named module is not the runtime's module", () => {
+    expect(
+      problems(
+        "function f(module) { const copy = module; return () => { let again; again = module; return [copy, again]; }; }\nf(1);\n",
+      ),
+    ).toBe("");
+    expect(
+      problems("function f(module) { return module; }\nconst m = module;\n"),
+    ).toContain("uses it as a value");
+  });
+
   test("members read by their literal names pass", () => {
     expect(
       problems(

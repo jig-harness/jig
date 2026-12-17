@@ -245,14 +245,7 @@ describe.skipIf(
         "HEAD:packages/boundaries.json",
       ]).trim();
       git(ws, ["checkout", "-q", "-B", "reader"]);
-      git(ws, [
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "reader",
-        "--no-gpg-sign",
-      ]);
+      commitAll(ws, "reader");
       rmSync(join(ws, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
       const ci = checkIn(ws, "true", "--base", "unreadable");
       expectSpawnExit(ci, 2, "CI");

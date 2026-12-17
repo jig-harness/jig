@@ -60,7 +60,8 @@ export interface ArtifactOptions {
  * The modules an installed artifact may import: built-ins that neither reach
  * the network nor start a process or a worker nor load another module by a
  * computed name. A list of what is allowed, so a module nobody thought of
- * (`bun`, `undici`, `ws`, `node:dgram`) is refused.
+ * (`bun`, `undici`, `ws`, `node:dgram`) is refused. `process` is absent: it
+ * loads modules, so code reads it only as the global, where its name is seen.
  */
 export const ALLOWED_MODULES = new Set([
   "assert",
@@ -75,7 +76,6 @@ export const ALLOWED_MODULES = new Set([
   "path/posix",
   "path/win32",
   "perf_hooks",
-  "process",
   "querystring",
   "stream",
   "stream/promises",
@@ -256,6 +256,20 @@ function isLoaderShape(node: AstNode, parent: AstNode): boolean {
   return isReadShape(node, parent);
 }
 
+/** The `module` identifiers inside a function whose own parameter has that name. */
+function parameterModules(program: AstNode): Set<AstNode> {
+  const bound = new Set<AstNode>();
+  walkAst(program, (node) => {
+    const params = Array.isArray(node.params) ? node.params : [];
+    if (!params.some((param) => isNode(param) && param.name === "module"))
+      return;
+    walkAst(node, (inner) => {
+      if (inner.name === "module") bound.add(inner);
+    });
+  });
+  return bound;
+}
+
 /**
  * A root, `import.meta` or a module loader used as a value (bound, passed,
  * spread), or a module object given another name: what is then reached through
@@ -264,10 +278,12 @@ function isLoaderShape(node: AstNode, parent: AstNode): boolean {
 function isUnreadableValue(
   node: AstNode,
   parent: AstNode | undefined,
+  parameters: Set<AstNode>,
 ): boolean {
   if (!parent) return false;
   if (isLoader(node)) return !isLoaderShape(node, parent);
-  if (isModuleObject(node)) return isBound(node, parent);
+  if (isModuleObject(node))
+    return !parameters.has(node) && isBound(node, parent);
   return (isRoot(node) || isImportMeta(node)) && !isReadShape(node, parent);
 }
 
@@ -373,10 +389,11 @@ function staticProblems(file: string, text: string): string[] {
     ];
   const allowed = [...ALLOWED_MODULES].join(", ");
   const problems = new Set<string>();
+  const parameters = parameterModules(parsed.program);
   walkAst(parsed.program, (node, parent) => {
     const problem = problemAt(file, node, allowed);
     if (problem !== undefined) problems.add(problem);
-    if (isComputedReach(node) || isUnreadableValue(node, parent))
+    if (isComputedReach(node) || isUnreadableValue(node, parent, parameters))
       problems.add(reachMessage(file));
   });
   return [...problems];
