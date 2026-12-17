@@ -1,0 +1,27 @@
+{
+  "kind": "health.status",
+  "v": 1,
+  "id": "hub-health",
+  "payload": {
+    "status": "degraded",
+    "instanceId": "hub-a",
+    "recoveryEpoch": 2,
+    "quarantineActive": false,
+    "serverTimeMs": 1765900510200,
+    "hubCircuitBreakers": {
+      "complete": true,
+      "holds": [
+        {
+          "scopeId": "tracker-read-a",
+          "cause": "unreachable",
+          "heldSinceAtMs": 1765900500000,
+          "recovery": {
+            "state": "half-open",
+            "probeExpiresAtMs": 1765900515000
+          },
+          "leaseId": "private"
+        }
+      ]
+    }
+  }
+}

@@ -16,6 +16,8 @@ tasks. No agent has to stay alive waiting for review.
 This design extends [plan items 33, 42 and 49](plan.md). Its chapters cover
 [interfaces and integrations](hub-interfaces.md), [data and deployment](hub-data.md),
 [reliability](hub-reliability.md) and [verification](hub-verification.md).
+The [technology studies](hub-stack/README.md) distinguish the contracts
+to carry into implementation from the libraries still under evaluation.
 The [hub guide](../plugin/hub/README.md) describes the released service.
 The proposal changes no installed behavior.
 

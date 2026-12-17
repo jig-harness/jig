@@ -122,7 +122,8 @@ Only the [delivery protocol](hub-interfaces.md#triggering-a-workflow-elsewhere)
 may resubmit an external notification under its original identity and
 within the receiver's deduplication window. Never use a write as a probe.
 
-Extend the [transport hold](../plugin/shared/outbound/hold.ts) into a
+Use the [hub’s durable recovery rules](hub-resilience.md) to extend
+the [transport hold](../plugin/shared/outbound/hold.ts) into a
 [circuit breaker](../GLOSSARY.md#circuit-breaker) for repeated remote
 calls. Key it by registered destination, quota owner and a fixed operation
 family. Bound registrations and exclude caller-supplied paths and item
@@ -144,7 +145,8 @@ until reconciled, even if a local handoff might still be pending.
 
 ## What would prove it works
 
-With an injected clock and failing ports, race callers through a restart
+With [separate clocks and a controlled scheduler](hub-resilience.md)
+and failing ports, race callers through a restart
 and count one probe, then deliver a late success from an expired probe.
 Expect the hold to remain. At [target load](hub-data.md#deployment-and-acceptance),
 stall the tracker and disconnect slow readers. Check that renewals and

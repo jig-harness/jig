@@ -76,6 +76,31 @@ names in the protocol such as `hub_joins` describe logical records.
 | Reports and feeds | Persist per-boot report and acknowledgement checkpoints in host events. Keep raw observations and stream deltas separately. A gap requires resynchronization. |
 | Work | Store owner generations in `owner_lease`, attempts and effects under work IDs and current controls in `control_request`. |
 
+### Outbound holds
+
+Keep [breaker decisions](../hub-resilience.md) in the work partition
+beside shared quota reservations, including for a credential shared by
+repositories. Use `event_record` family `breaker` with the registered key
+as entity, immutable registration as binding and a strictly increasing
+revision. Provision a closed record for each key. Decode the latest
+revision under the work writer lock with the ordinary decision and
+recovery rules below. Its versioned body holds the recovery epoch,
+probe generation, backoff step and one of the following states.
+
+| State | Additional durable fields |
+| --- | --- |
+| Closed | None. Keep the generation through closure. |
+| Open | Cause, first hold time, trusted wait floor and chosen next probe time, or operator action required |
+| Half-open | Open history plus one owner, coordinator fence, expiry and budget reservation identity |
+
+Commit the lease, quota reservation and Health change together.
+Settle spend once by reservation even for stale replies. Keep uncertain
+spend charged. Rebuild the due queue from verified revisions, never
+replay a send. Include all keys, closed generations and unresolved
+reservations in [restore and transfer](#restore-and-transfer). A missing
+or contradictory record blocks admission for that key. The bounded
+registration set permits a latest revision lookup per key by primary key.
+
 ## Decision order
 
 1. Authenticate, check generation and grant, reserve each signed nonce

@@ -1298,6 +1298,9 @@
           "minimum": 0,
           "maximum": 10000
         },
+        "hubCircuitBreakers": {
+          "$ref": "common.schema.json#/$defs/hubCircuitBreakers"
+        },
         "degradedSources": {
           "type": "array",
           "maxItems": 64,

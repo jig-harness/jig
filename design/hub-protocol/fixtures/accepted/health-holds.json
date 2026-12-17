@@ -1,0 +1,39 @@
+{
+  "kind": "health.status",
+  "v": 1,
+  "id": "hub-health",
+  "meta": {
+    "serverTimeMs": 1765900510200,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "00f067aa0ba902b7"
+  },
+  "payload": {
+    "status": "degraded",
+    "instanceId": "hub-a",
+    "recoveryEpoch": 2,
+    "quarantineActive": false,
+    "serverTimeMs": 1765900510200,
+    "hubCircuitBreakers": {
+      "complete": true,
+      "holds": [
+        {
+          "scopeId": "tracker-read-a",
+          "cause": "unreachable",
+          "heldSinceAtMs": 1765900490000,
+          "recovery": {
+            "state": "half-open",
+            "probeExpiresAtMs": 1765900515000
+          }
+        },
+        {
+          "scopeId": "delivery-b",
+          "cause": "server-fault",
+          "heldSinceAtMs": 1765900495000,
+          "recovery": {
+            "state": "operator"
+          }
+        }
+      ]
+    }
+  }
+}
