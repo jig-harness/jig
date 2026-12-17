@@ -72,7 +72,10 @@
         "sandbox/app#3",
         "sandbox/app#pr-4"
       ],
-      "effects": ["pickup:sandbox/app#1", "review.respond:sandbox/app#pr-4"],
+      "effects": [
+        "pickup:sandbox/app#1@1",
+        "review.respond:sandbox/app#pr-4@1"
+      ],
       "via": ["cli:hub status"]
     },
     {
@@ -88,9 +91,9 @@
       "type": "expect",
       "at": 300,
       "effects": [
-        "pickup:sandbox/app#1",
-        "pickup:sandbox/app#2",
-        "review.respond:sandbox/app#pr-4"
+        "pickup:sandbox/app#1@1",
+        "pickup:sandbox/app#2@1",
+        "review.respond:sandbox/app#pr-4@1"
       ]
     },
     {
@@ -112,6 +115,86 @@
         "sandbox/app#3",
         "sandbox/app#pr-4"
       ]
+    },
+    {
+      "type": "exercise",
+      "at": 401,
+      "workflow": "cli:hub",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the local hub's listeners, enrollment and backups"
+    },
+    {
+      "type": "exercise",
+      "at": 402,
+      "workflow": "cli:hub",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a listener cannot start"
+    },
+    {
+      "type": "exercise",
+      "at": 403,
+      "workflow": "cli:hub serve",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "its listeners, timers and worker"
+    },
+    {
+      "type": "exercise",
+      "at": 404,
+      "workflow": "cli:hub serve",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 405,
+      "workflow": "cli:hub join",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "this host enrolled"
+    },
+    {
+      "type": "exercise",
+      "at": 406,
+      "workflow": "cli:hub join",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 407,
+      "workflow": "cli:hub approve",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the host approved or denied"
+    },
+    {
+      "type": "exercise",
+      "at": 408,
+      "workflow": "cli:hub approve",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 409,
+      "workflow": "cli:hub status",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "fingerprint and enrolled hosts"
+    },
+    {
+      "type": "exercise",
+      "at": 410,
+      "workflow": "cli:hub status",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
     }
   ],
   "baseline": {
@@ -143,33 +226,105 @@
     "decisions": [],
     "receipts": [
       {
-        "id": "pickup:sandbox/app#1",
+        "id": "pickup:sandbox/app#1@1",
         "outcome": "applied"
       },
       {
-        "id": "review.respond:sandbox/app#pr-4",
+        "id": "review.respond:sandbox/app#pr-4@1",
         "outcome": "applied"
       },
       {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "outcome": "applied"
       }
     ],
     "effects": [
       {
-        "id": "pickup:sandbox/app#1",
+        "id": "pickup:sandbox/app#1@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#1"
       },
       {
-        "id": "review.respond:sandbox/app#pr-4",
+        "id": "review.respond:sandbox/app#pr-4@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#pr-4"
       },
       {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#2"
+      }
+    ],
+    "exercises": [
+      {
+        "id": "cli:hub/result/the local hub's listeners, enrollment and backups",
+        "workflow": "cli:hub",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the local hub's listeners, enrollment and backups"
+      },
+      {
+        "id": "cli:hub/failure/a listener cannot start",
+        "workflow": "cli:hub",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "a listener cannot start"
+      },
+      {
+        "id": "cli:hub serve/result/its listeners, timers and worker",
+        "workflow": "cli:hub serve",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "its listeners, timers and worker"
+      },
+      {
+        "id": "cli:hub serve/failure/the hub refuses the request",
+        "workflow": "cli:hub serve",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the hub refuses the request"
+      },
+      {
+        "id": "cli:hub join/result/this host enrolled",
+        "workflow": "cli:hub join",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "this host enrolled"
+      },
+      {
+        "id": "cli:hub join/failure/the hub refuses the request",
+        "workflow": "cli:hub join",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the hub refuses the request"
+      },
+      {
+        "id": "cli:hub approve/result/the host approved or denied",
+        "workflow": "cli:hub approve",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the host approved or denied"
+      },
+      {
+        "id": "cli:hub approve/failure/the hub refuses the request",
+        "workflow": "cli:hub approve",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the hub refuses the request"
+      },
+      {
+        "id": "cli:hub status/result/fingerprint and enrolled hosts",
+        "workflow": "cli:hub status",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "fingerprint and enrolled hosts"
+      },
+      {
+        "id": "cli:hub status/failure/the hub refuses the request",
+        "workflow": "cli:hub status",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the hub refuses the request"
       }
     ]
   },

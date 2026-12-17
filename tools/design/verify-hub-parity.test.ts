@@ -10,12 +10,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   type Case,
+  features,
   loadCases,
   parseCase,
   runCase,
 } from "./hub-parity/cases.ts";
 import { compare } from "./hub-parity/compare.ts";
-import type { Faults } from "./hub-parity/model.ts";
+import { type Faults, runModel } from "./hub-parity/model.ts";
 import { type Workflow, verifyHubParity } from "./hub-parity/inventory.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
@@ -148,6 +149,10 @@ describe("hub parity mappings", () => {
   test("a mapped case must carry an event exercising the workflow", () => {
     const dir = copyParity();
     editCase(dir, "drive-round", (c) => {
+      c.events = c.events.filter(
+        (event) =>
+          !(event.type === "exercise" && event.workflow === "skill:fix-ci"),
+      );
       for (const event of c.events)
         event.via = (event.via ?? []).filter((w) => w !== "skill:fix-ci");
     });
@@ -244,7 +249,7 @@ describe("acceptance comparison", () => {
     );
     expect(
       runCase(caseOf("lost-reply"), { resendPossiblySent: true }),
-    ).toContain("duplicate sandbox effect pickup:sandbox/app#1 (2×)");
+    ).toContain("duplicate sandbox effect pickup:sandbox/app#1@1 (2×)");
   });
 
   test("any attempted production effect fails acceptance", () => {
@@ -254,6 +259,7 @@ describe("acceptance comparison", () => {
       decisions: [],
       receipts: [],
       effects: [],
+      exercises: [],
     };
     const failures = compare(
       outcome,
@@ -336,5 +342,278 @@ describe("cases catch a candidate missing a guard", () => {
   test("overlapping targets stay paused until the writer is fenced and every inherited effect settles", () => {
     const failures = runCase(caseOf("overlap-takeover"), { ignorePause: true });
     expect(failures).toContain('at 0s expected paused ["sandbox/app"], got []');
+  });
+});
+
+describe("work attempts", () => {
+  const enrollment = {
+    targets: [{ id: "sandbox/app", receiver: "sandbox://app" }],
+    grants: { coordinator: ["sandbox/app"], viewer: ["sandbox/app"] },
+  };
+
+  test("a second round starts a new attempt effect while the first stays recorded", () => {
+    const run = runModel({
+      enrollment: {
+        targets: [{ id: "sandbox/app", receiver: "sandbox://app" }],
+        grants: { coordinator: ["sandbox/app"], viewer: ["sandbox/app"] },
+      },
+      events: [
+        {
+          type: "observe",
+          at: 0,
+          target: "sandbox/app",
+          item: "pr-1",
+          revision: 1,
+          task: "review.respond",
+          state: "ready",
+        },
+        {
+          type: "observe",
+          at: 10,
+          target: "sandbox/app",
+          item: "pr-1",
+          revision: 2,
+          task: "review.respond",
+          state: "done",
+        },
+        {
+          type: "observe",
+          at: 20,
+          target: "sandbox/app",
+          item: "pr-1",
+          revision: 3,
+          attempt: 2,
+          task: "review.respond",
+          state: "ready",
+        },
+      ],
+    });
+    expect(run.failures).toEqual([]);
+    expect(run.deliveries.map((d) => d.effect)).toEqual([
+      "review.respond:sandbox/app#pr-1@1",
+      "review.respond:sandbox/app#pr-1@2",
+    ]);
+  });
+
+  test("a stale observation cannot release a carried hold", () => {
+    const run = runModel({
+      enrollment,
+      prior: {
+        writers: [],
+        holds: [{ work: "sandbox/app#1" }],
+        uncertain: [],
+      },
+      events: [
+        {
+          type: "observe",
+          at: 10,
+          target: "sandbox/app",
+          item: "1",
+          revision: 2,
+          task: "pickup",
+          state: "ready",
+        },
+        {
+          type: "observe",
+          at: 20,
+          target: "sandbox/app",
+          item: "1",
+          revision: 1,
+          task: "pickup",
+          state: "ready",
+          hold: false,
+        },
+        {
+          type: "expect",
+          at: 20,
+          paused: [],
+          effects: [],
+        },
+      ],
+    });
+    expect(run.failures).toEqual([]);
+    expect(run.outcome.blockers).toContainEqual({
+      id: "sandbox/app#1/hold",
+      work: "sandbox/app#1",
+      reason: "hold",
+    });
+  });
+});
+
+describe("difference classes and declarations", () => {
+  test("an effect row cannot be declared earlier-visibility", () => {
+    const c = caseOf("hub-outage");
+    const d = c.differences.find((x) => x.dimension === "effects");
+    if (!d) throw new Error("no effects difference");
+    d.class = "earlier-visibility";
+    expect(parseCase(JSON.stringify(c)).problems).toContain(
+      `difference ${d.id} is earlier-visibility where that condition does not hold`,
+    );
+  });
+
+  test("outage-pause requires a ready observation during that outage and a matching pause", () => {
+    const c = caseOf("stopped-fleet");
+    const d = c.differences.find((x) => x.dimension === "blockers");
+    if (!d?.candidate) throw new Error("no blocker difference");
+    d.class = "outage-pause";
+    d.candidate.reason = "hub-down";
+    d.candidate.id = "sandbox/app#1/hub-down";
+    d.id = "sandbox/app#1/hub-down";
+    expect(parseCase(JSON.stringify(c)).problems).toContain(
+      "difference sandbox/app#1/hub-down is outage-pause where that condition does not hold",
+    );
+    const moved = caseOf("hub-outage");
+    const blocker = moved.differences.find((x) => x.dimension === "blockers");
+    if (!blocker?.candidate) throw new Error("no blocker");
+    blocker.candidate.reason = "fleet-stopped";
+    blocker.candidate.id = "sandbox/app#2/fleet-stopped";
+    blocker.id = "sandbox/app#2/fleet-stopped";
+    expect(parseCase(JSON.stringify(moved)).problems).toContain(
+      "difference sandbox/app#2/fleet-stopped is outage-pause where that condition does not hold",
+    );
+  });
+
+  test("a duplicate difference declaration fails acceptance", () => {
+    const c = caseOf("pickup");
+    const d = c.differences[0];
+    if (!d?.baseline) throw new Error("no first difference");
+    c.differences = [
+      { ...d, baseline: { ...d.baseline, outcome: "other" } },
+      d,
+    ];
+    expect(runCase(c)).toContain(
+      "difference receipts:dispatch-tick:2026-12-01T09:00:00Z is declared more than once",
+    );
+    expect(parseCase(JSON.stringify(c)).problems).toContain(
+      "difference receipts:dispatch-tick:2026-12-01T09:00:00Z is declared more than once",
+    );
+  });
+});
+
+describe("replay conditions require matching assertions", () => {
+  test("a hub outage needs an assertion that the ready work was not sent", () => {
+    const c = caseOf("hub-outage");
+    c.events = c.events.filter((e) => e.type !== "expect");
+    expect(features(c).has("hub-outage")).toBe(false);
+  });
+
+  test("a narrowed grant needs an assertion after the narrowing", () => {
+    const c = caseOf("narrower-grant");
+    c.events = c.events.filter((e) => e.type !== "expect" || e.at < 30);
+    expect(features(c).has("narrower-grant")).toBe(false);
+  });
+
+  test("decision recovery needs the same work and question to be answered", () => {
+    const c = caseOf("pending-decision-recovery");
+    for (const e of c.events)
+      if (e.type === "observe" && e.answer !== undefined) e.item = "5";
+    expect(features(c).has("pending-decision-recovery")).toBe(false);
+  });
+
+  test("overlap pause must cover every overlapping writer target", () => {
+    const c = caseOf("overlap-takeover");
+    c.prior?.writers[0]?.targets.push("sandbox/docs");
+    expect(features(c).has("overlap-takeover")).toBe(false);
+  });
+});
+
+describe("workflow exercise evidence", () => {
+  test("removing a failure exercise fails the completeness check", () => {
+    const dir = copyParity();
+    editCase(dir, "drive-round", (c) => {
+      c.events = c.events.filter(
+        (event) =>
+          !(
+            event.type === "exercise" &&
+            event.workflow === "skill:fix-ci" &&
+            event.result === "the failure is in the base"
+          ),
+      );
+    });
+    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
+      'skill:fix-ci: no case asserts its failure "the failure is in the base"',
+    );
+  });
+
+  test("an exercise must record a result or failure in a mapped case", () => {
+    const dir = copyParity();
+    editCase(dir, "local-work", (c) => {
+      c.events.push({
+        type: "exercise",
+        at: 9999,
+        workflow: "cli:install",
+        duty: "result",
+        outcome: "failed",
+        result: "writes each component's timer and the jig command",
+      });
+    });
+    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
+      "case local-work: exercise at 9999s outcome failed does not match result",
+    );
+  });
+});
+
+describe("notice admission", () => {
+  const enrollment = {
+    targets: [{ id: "sandbox/app", receiver: "sandbox://app" }],
+    grants: { coordinator: ["sandbox/app"], viewer: ["sandbox/app"] },
+  };
+  const pendingQuestion = {
+    type: "observe" as const,
+    at: 10,
+    target: "sandbox/app",
+    item: "1",
+    revision: 1,
+    task: "pickup" as const,
+    state: "ready" as const,
+    question: "base-branch",
+  };
+
+  test("a stopped fleet offers no notice for a pending question", () => {
+    const run = runModel({
+      enrollment,
+      events: [{ type: "fleet", at: 0, state: "stopped" }, pendingQuestion],
+    });
+    expect(run.deliveries).toEqual([]);
+    expect(run.outcome.decisions).toEqual([
+      { id: "sandbox/app#1?base-branch", state: "pending" },
+    ]);
+  });
+
+  test("an uncertain effect withholds the notice until it settles", () => {
+    const before = runModel({
+      enrollment,
+      prior: {
+        writers: [],
+        holds: [],
+        uncertain: [
+          { effect: "pickup:sandbox/app#1@1", work: "sandbox/app#1" },
+        ],
+      },
+      events: [pendingQuestion],
+    });
+    expect(before.deliveries).toEqual([]);
+    const after = runModel({
+      enrollment,
+      prior: {
+        writers: [],
+        holds: [],
+        uncertain: [
+          { effect: "pickup:sandbox/app#1@1", work: "sandbox/app#1" },
+        ],
+      },
+      events: [
+        pendingQuestion,
+        {
+          type: "settle",
+          at: 20,
+          effect: "pickup:sandbox/app#1@1",
+          outcome: "applied",
+        },
+      ],
+    });
+    expect(after.deliveries.map((d) => d.effect)).toEqual([
+      "duty.notice:sandbox/app#1?base-branch",
+    ]);
   });
 });

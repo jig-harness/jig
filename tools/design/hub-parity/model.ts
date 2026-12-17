@@ -20,6 +20,7 @@ export const TASKS = [
   "duty.labels",
   "duty.reflection",
   "duty.progress-review",
+  "duty.conflict-rate-refresh",
   "duty.notice",
 ] as const;
 export type Task = (typeof TASKS)[number];
@@ -36,6 +37,8 @@ export interface Observe extends Tagged {
   target: string;
   item: string;
   revision: number;
+  /** The numbered task attempt for this round; a new round grants the next. */
+  attempt?: number;
   task: Task;
   state: "ready" | "waiting" | "done";
   blockedBy?: string[];
@@ -44,8 +47,19 @@ export interface Observe extends Tagged {
   answer?: string;
 }
 
+/** A workflow exercised outside the hub, asserting its documented outcome. */
+export interface Exercise extends Tagged {
+  type: "exercise";
+  at: number;
+  workflow: string;
+  duty: "result" | "duty" | "failure";
+  outcome: "ok" | "failed";
+  result: string;
+}
+
 export type Event =
   | Observe
+  | Exercise
   | (Tagged &
       (
         | { type: "grant"; at: number; actor: string; targets: string[] }
@@ -87,6 +101,13 @@ export interface Outcome {
   decisions: { id: string; state: string }[];
   receipts: { id: string; outcome: string }[];
   effects: { id: string; receiver: string; work: string }[];
+  exercises: {
+    id: string;
+    workflow: string;
+    duty: string;
+    outcome: string;
+    result: string;
+  }[];
 }
 
 export const DIMENSIONS = [
@@ -95,6 +116,7 @@ export const DIMENSIONS = [
   "decisions",
   "receipts",
   "effects",
+  "exercises",
 ] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
 
@@ -141,6 +163,7 @@ class Hub {
   readonly items = new Map<string, Item>();
   readonly sent = new Map<string, "applied" | "possibly-sent">();
   readonly deliveries: Delivery[] = [];
+  readonly exercises: Outcome["exercises"] = [];
   readonly asked = new Set<string>();
   readonly failures: string[] = [];
   readonly lostReplies = new Set<string>();
@@ -197,8 +220,8 @@ class Hub {
     return writer || unsettled;
   }
 
-  observe(event: Observe): void {
-    if (!this.enrolled(event.target)) return;
+  observe(event: Observe): boolean {
+    if (!this.enrolled(event.target)) return false;
     const work = `${event.target}#${event.item}`;
     const current = this.items.get(work);
     if (
@@ -211,9 +234,10 @@ class Hub {
         !sameObservation(current, event)
       )
         this.failures.push(`divergent repeat of ${work}@${event.revision}`);
-      return;
+      return false;
     }
     this.items.set(work, { ...event, work });
+    return true;
   }
 
   /** Why the item cannot start now; empty when it may. */
@@ -291,10 +315,10 @@ class Hub {
     }
   }
 
-  /** Offer the item's task once; a possibly-sent offer is never repeated until settled. */
+  /** Offer the item's task once per attempt; a possibly-sent offer is never repeated until settled. */
   start(item: Item): void {
     if (item.state !== "ready" || this.blockers(item).length > 0) return;
-    const effect = `${item.task}:${item.work}`;
+    const effect = effectKey(item.task, item.work, item.attempt);
     const prior = this.sent.get(effect);
     const resend =
       prior === "possibly-sent" && this.faults.resendPossiblySent === true;
@@ -304,7 +328,8 @@ class Hub {
   ask(item: Item): void {
     const decision = `${item.work}?${item.question}`;
     if (this.asked.has(decision)) return;
-    if (!this.granted(item.target) || this.paused(item.target)) return;
+    if (this.authorityBlockers(item).length > 0) return;
+    if (!this.up || this.fleet === "stopped") return;
     this.asked.add(decision);
     this.deliver(`duty.notice:${decision}`, item.target);
   }
@@ -373,7 +398,10 @@ class Hub {
     );
     const status = (item: Item): string => {
       if (item.state === "done") return "done";
-      if (this.sent.get(`${item.task}:${item.work}`) === "applied")
+      if (
+        this.sent.get(effectKey(item.task, item.work, item.attempt)) ===
+        "applied"
+      )
         return "started";
       return this.blockers(item).length > 0 ? "blocked" : "waiting";
     };
@@ -398,6 +426,7 @@ class Hub {
         receiver: d.receiver,
         work: workOf(d.effect),
       })),
+      exercises: this.exercises,
     };
   }
 }
@@ -412,8 +441,7 @@ const HANDLERS: {
   ) => void;
 } = {
   observe: (hub, event) => {
-    hub.observe(event);
-    hub.settleHolds(event);
+    if (hub.observe(event)) hub.settleHolds(event);
   },
   grant: (hub, event) => {
     hub.grants[event.actor] = new Set(event.targets);
@@ -434,6 +462,15 @@ const HANDLERS: {
     hub.lostReplies.add(event.effect);
   },
   crash: (hub) => hub.crash(),
+  exercise: (hub, event) => {
+    hub.exercises.push({
+      id: `${event.workflow}/${event.duty}/${event.result}`,
+      workflow: event.workflow,
+      duty: event.duty,
+      outcome: event.outcome,
+      result: event.result,
+    });
+  },
 };
 
 /** An item waits on a person while its question has no answer. */
@@ -441,9 +478,19 @@ function pending(item: Observe): boolean {
   return item.question !== undefined && item.answer === undefined;
 }
 
-/** The work an effect acts on: its key after the task, without a decision's question. */
-function workOf(effect: string): string {
-  return effect.slice(effect.indexOf(":") + 1).split("?")[0] ?? "";
+/** A task effect's identity: the task, its work and the numbered attempt. */
+export function effectKey(task: Task, work: string, attempt = 1): string {
+  return `${task}:${work}@${attempt}`;
+}
+
+/** The work an effect acts on: its key after the task, without the attempt or a decision's question. */
+export function workOf(effect: string): string {
+  return (
+    effect
+      .slice(effect.indexOf(":") + 1)
+      .split("?")[0]
+      ?.replace(/@\d+$/, "") ?? ""
+  );
 }
 
 /** Two observations at one revision must agree on everything but when they arrived. */

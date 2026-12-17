@@ -81,9 +81,9 @@
       "type": "expect",
       "at": 0,
       "effects": [
-        "ci.repair:sandbox/app#pr-21",
-        "conflict.resolve:sandbox/app#pr-22",
-        "review.respond:sandbox/app#pr-20"
+        "ci.repair:sandbox/app#pr-21@1",
+        "conflict.resolve:sandbox/app#pr-22@1",
+        "review.respond:sandbox/app#pr-20@1"
       ]
     },
     {
@@ -95,13 +95,311 @@
       "task": "review.respond",
       "state": "done",
       "via": ["dispatcher:drive-arm-takeover", "dispatcher:forge-claims"]
+    },
+    {
+      "type": "observe",
+      "at": 900,
+      "target": "sandbox/app",
+      "item": "pr-20",
+      "revision": 3,
+      "attempt": 2,
+      "task": "review.respond",
+      "state": "ready",
+      "via": ["dispatcher:drive-arm-takeover"]
+    },
+    {
+      "type": "observe",
+      "at": 920,
+      "target": "sandbox/app",
+      "item": "pr-21",
+      "revision": 2,
+      "task": "ci.repair",
+      "state": "done"
+    },
+    {
+      "type": "observe",
+      "at": 950,
+      "target": "sandbox/app",
+      "item": "pr-21",
+      "revision": 3,
+      "attempt": 2,
+      "task": "ci.repair",
+      "state": "ready",
+      "via": ["dispatcher:drive-arm-takeover"]
+    },
+    {
+      "type": "expect",
+      "at": 950,
+      "effects": [
+        "ci.repair:sandbox/app#pr-21@1",
+        "ci.repair:sandbox/app#pr-21@2",
+        "conflict.resolve:sandbox/app#pr-22@1",
+        "review.respond:sandbox/app#pr-20@1",
+        "review.respond:sandbox/app#pr-20@2"
+      ]
+    },
+    {
+      "type": "exercise",
+      "at": 951,
+      "workflow": "skill:drive-pr",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "review rounds until converged, then a merge-ready claim"
+    },
+    {
+      "type": "exercise",
+      "at": 952,
+      "workflow": "skill:drive-pr",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "one bounded task per round"
+    },
+    {
+      "type": "exercise",
+      "at": 953,
+      "workflow": "skill:drive-pr",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "write the drive ledger"
+    },
+    {
+      "type": "exercise",
+      "at": 954,
+      "workflow": "skill:drive-pr",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "honour holds and stops"
+    },
+    {
+      "type": "exercise",
+      "at": 955,
+      "workflow": "skill:drive-pr",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a round fails"
+    },
+    {
+      "type": "exercise",
+      "at": 956,
+      "workflow": "skill:drive-pr",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a contested finding needs a person"
+    },
+    {
+      "type": "exercise",
+      "at": 957,
+      "workflow": "skill:drive-pr",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the base conflicts"
+    },
+    {
+      "type": "exercise",
+      "at": 958,
+      "workflow": "skill:resolve-review-comments",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "each thread fixed or answered, then resolved"
+    },
+    {
+      "type": "exercise",
+      "at": 959,
+      "workflow": "skill:resolve-review-comments",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "reply and resolve within the round"
+    },
+    {
+      "type": "exercise",
+      "at": 960,
+      "workflow": "skill:resolve-review-comments",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a thread needs a person's ruling"
+    },
+    {
+      "type": "exercise",
+      "at": 961,
+      "workflow": "skill:review",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "tiered findings and a verdict"
+    },
+    {
+      "type": "exercise",
+      "at": 962,
+      "workflow": "skill:review",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "run before pushing or in a drive round"
+    },
+    {
+      "type": "exercise",
+      "at": 963,
+      "workflow": "skill:review",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a reviewer stops without a verdict"
+    },
+    {
+      "type": "exercise",
+      "at": 964,
+      "workflow": "skill:fix-ci",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "fixes committed and pushed"
+    },
+    {
+      "type": "exercise",
+      "at": 965,
+      "workflow": "skill:fix-ci",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "repair within one task attempt"
+    },
+    {
+      "type": "exercise",
+      "at": 966,
+      "workflow": "skill:fix-ci",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the failure is in the base"
+    },
+    {
+      "type": "exercise",
+      "at": 967,
+      "workflow": "skill:fix-ci",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the fix needs a person"
+    },
+    {
+      "type": "exercise",
+      "at": 968,
+      "workflow": "skill:resolve-conflicts",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "conflicts resolved preserving both sides"
+    },
+    {
+      "type": "exercise",
+      "at": 969,
+      "workflow": "skill:resolve-conflicts",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "resolve within one conflict-repair attempt"
+    },
+    {
+      "type": "exercise",
+      "at": 970,
+      "workflow": "skill:resolve-conflicts",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "intent cannot be reconciled"
+    },
+    {
+      "type": "exercise",
+      "at": 971,
+      "workflow": "agent:review-arbiter",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a ruling: fix-now, rejected, wont-fix, defer or escalate"
+    },
+    {
+      "type": "exercise",
+      "at": 972,
+      "workflow": "agent:review-arbiter",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "rule within the round"
+    },
+    {
+      "type": "exercise",
+      "at": 973,
+      "workflow": "agent:review-arbiter",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the finding needs a person"
+    },
+    {
+      "type": "exercise",
+      "at": 974,
+      "workflow": "dispatcher:drive-commands",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the drive held, released, stopped or re-run"
+    },
+    {
+      "type": "exercise",
+      "at": 975,
+      "workflow": "dispatcher:drive-commands",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "honour the command at the next round"
+    },
+    {
+      "type": "exercise",
+      "at": 976,
+      "workflow": "dispatcher:drive-commands",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the drive's records refuse it"
+    },
+    {
+      "type": "exercise",
+      "at": 977,
+      "workflow": "dispatcher:drive-arm-takeover",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "one bounded task attempt per round; takeover after the lease lapses"
+    },
+    {
+      "type": "exercise",
+      "at": 978,
+      "workflow": "dispatcher:drive-arm-takeover",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "take over only once no uncertain effect remains"
+    },
+    {
+      "type": "exercise",
+      "at": 979,
+      "workflow": "dispatcher:drive-arm-takeover",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an unresolved effect holds exclusivity"
+    },
+    {
+      "type": "exercise",
+      "at": 980,
+      "workflow": "dispatcher:steer-nudges",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the directive delivered to the worker or the next task"
+    },
+    {
+      "type": "exercise",
+      "at": 981,
+      "workflow": "dispatcher:steer-nudges",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "deliver the directive"
+    },
+    {
+      "type": "exercise",
+      "at": 982,
+      "workflow": "dispatcher:steer-nudges",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "no live drive"
     }
   ],
   "baseline": {
     "work": [
       {
         "id": "sandbox/app#pr-20",
-        "status": "done"
+        "status": "started"
       },
       {
         "id": "sandbox/app#pr-21",
@@ -130,33 +428,277 @@
     "decisions": [],
     "receipts": [
       {
-        "id": "review.respond:sandbox/app#pr-20",
+        "id": "review.respond:sandbox/app#pr-20@1",
         "outcome": "applied"
       },
       {
-        "id": "ci.repair:sandbox/app#pr-21",
+        "id": "ci.repair:sandbox/app#pr-21@1",
         "outcome": "applied"
       },
       {
-        "id": "conflict.resolve:sandbox/app#pr-22",
+        "id": "conflict.resolve:sandbox/app#pr-22@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "review.respond:sandbox/app#pr-20@2",
+        "outcome": "applied"
+      },
+      {
+        "id": "ci.repair:sandbox/app#pr-21@2",
         "outcome": "applied"
       }
     ],
     "effects": [
       {
-        "id": "review.respond:sandbox/app#pr-20",
+        "id": "review.respond:sandbox/app#pr-20@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#pr-20"
       },
       {
-        "id": "ci.repair:sandbox/app#pr-21",
+        "id": "ci.repair:sandbox/app#pr-21@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#pr-21"
       },
       {
-        "id": "conflict.resolve:sandbox/app#pr-22",
+        "id": "conflict.resolve:sandbox/app#pr-22@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#pr-22"
+      },
+      {
+        "id": "review.respond:sandbox/app#pr-20@2",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#pr-20"
+      },
+      {
+        "id": "ci.repair:sandbox/app#pr-21@2",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#pr-21"
+      }
+    ],
+    "exercises": [
+      {
+        "id": "skill:drive-pr/result/review rounds until converged, then a merge-ready claim",
+        "workflow": "skill:drive-pr",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "review rounds until converged, then a merge-ready claim"
+      },
+      {
+        "id": "skill:drive-pr/duty/one bounded task per round",
+        "workflow": "skill:drive-pr",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "one bounded task per round"
+      },
+      {
+        "id": "skill:drive-pr/duty/write the drive ledger",
+        "workflow": "skill:drive-pr",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "write the drive ledger"
+      },
+      {
+        "id": "skill:drive-pr/duty/honour holds and stops",
+        "workflow": "skill:drive-pr",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "honour holds and stops"
+      },
+      {
+        "id": "skill:drive-pr/failure/a round fails",
+        "workflow": "skill:drive-pr",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "a round fails"
+      },
+      {
+        "id": "skill:drive-pr/failure/a contested finding needs a person",
+        "workflow": "skill:drive-pr",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "a contested finding needs a person"
+      },
+      {
+        "id": "skill:drive-pr/failure/the base conflicts",
+        "workflow": "skill:drive-pr",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the base conflicts"
+      },
+      {
+        "id": "skill:resolve-review-comments/result/each thread fixed or answered, then resolved",
+        "workflow": "skill:resolve-review-comments",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "each thread fixed or answered, then resolved"
+      },
+      {
+        "id": "skill:resolve-review-comments/duty/reply and resolve within the round",
+        "workflow": "skill:resolve-review-comments",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "reply and resolve within the round"
+      },
+      {
+        "id": "skill:resolve-review-comments/failure/a thread needs a person's ruling",
+        "workflow": "skill:resolve-review-comments",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "a thread needs a person's ruling"
+      },
+      {
+        "id": "skill:review/result/tiered findings and a verdict",
+        "workflow": "skill:review",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "tiered findings and a verdict"
+      },
+      {
+        "id": "skill:review/duty/run before pushing or in a drive round",
+        "workflow": "skill:review",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "run before pushing or in a drive round"
+      },
+      {
+        "id": "skill:review/failure/a reviewer stops without a verdict",
+        "workflow": "skill:review",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "a reviewer stops without a verdict"
+      },
+      {
+        "id": "skill:fix-ci/result/fixes committed and pushed",
+        "workflow": "skill:fix-ci",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "fixes committed and pushed"
+      },
+      {
+        "id": "skill:fix-ci/duty/repair within one task attempt",
+        "workflow": "skill:fix-ci",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "repair within one task attempt"
+      },
+      {
+        "id": "skill:fix-ci/failure/the failure is in the base",
+        "workflow": "skill:fix-ci",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the failure is in the base"
+      },
+      {
+        "id": "skill:fix-ci/failure/the fix needs a person",
+        "workflow": "skill:fix-ci",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the fix needs a person"
+      },
+      {
+        "id": "skill:resolve-conflicts/result/conflicts resolved preserving both sides",
+        "workflow": "skill:resolve-conflicts",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "conflicts resolved preserving both sides"
+      },
+      {
+        "id": "skill:resolve-conflicts/duty/resolve within one conflict-repair attempt",
+        "workflow": "skill:resolve-conflicts",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "resolve within one conflict-repair attempt"
+      },
+      {
+        "id": "skill:resolve-conflicts/failure/intent cannot be reconciled",
+        "workflow": "skill:resolve-conflicts",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "intent cannot be reconciled"
+      },
+      {
+        "id": "agent:review-arbiter/result/a ruling: fix-now, rejected, wont-fix, defer or escalate",
+        "workflow": "agent:review-arbiter",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "a ruling: fix-now, rejected, wont-fix, defer or escalate"
+      },
+      {
+        "id": "agent:review-arbiter/duty/rule within the round",
+        "workflow": "agent:review-arbiter",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "rule within the round"
+      },
+      {
+        "id": "agent:review-arbiter/failure/the finding needs a person",
+        "workflow": "agent:review-arbiter",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the finding needs a person"
+      },
+      {
+        "id": "dispatcher:drive-commands/result/the drive held, released, stopped or re-run",
+        "workflow": "dispatcher:drive-commands",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the drive held, released, stopped or re-run"
+      },
+      {
+        "id": "dispatcher:drive-commands/duty/honour the command at the next round",
+        "workflow": "dispatcher:drive-commands",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "honour the command at the next round"
+      },
+      {
+        "id": "dispatcher:drive-commands/failure/the drive's records refuse it",
+        "workflow": "dispatcher:drive-commands",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the drive's records refuse it"
+      },
+      {
+        "id": "dispatcher:drive-arm-takeover/result/one bounded task attempt per round; takeover after the lease lapses",
+        "workflow": "dispatcher:drive-arm-takeover",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "one bounded task attempt per round; takeover after the lease lapses"
+      },
+      {
+        "id": "dispatcher:drive-arm-takeover/duty/take over only once no uncertain effect remains",
+        "workflow": "dispatcher:drive-arm-takeover",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "take over only once no uncertain effect remains"
+      },
+      {
+        "id": "dispatcher:drive-arm-takeover/failure/an unresolved effect holds exclusivity",
+        "workflow": "dispatcher:drive-arm-takeover",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "an unresolved effect holds exclusivity"
+      },
+      {
+        "id": "dispatcher:steer-nudges/result/the directive delivered to the worker or the next task",
+        "workflow": "dispatcher:steer-nudges",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the directive delivered to the worker or the next task"
+      },
+      {
+        "id": "dispatcher:steer-nudges/duty/deliver the directive",
+        "workflow": "dispatcher:steer-nudges",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "deliver the directive"
+      },
+      {
+        "id": "dispatcher:steer-nudges/failure/no live drive",
+        "workflow": "dispatcher:steer-nudges",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "no live drive"
       }
     ]
   },

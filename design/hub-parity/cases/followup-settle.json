@@ -44,7 +44,7 @@
     {
       "type": "expect",
       "at": 0,
-      "effects": ["followup.settle:sandbox/app#pr-30"]
+      "effects": ["followup.settle:sandbox/app#pr-30@1"]
     },
     {
       "type": "observe",
@@ -60,9 +60,145 @@
       "type": "expect",
       "at": 300,
       "effects": [
-        "followup.settle:sandbox/app#pr-30",
-        "followup.settle:sandbox/app#release-1"
+        "followup.settle:sandbox/app#pr-30@1",
+        "followup.settle:sandbox/app#release-1@1"
       ]
+    },
+    {
+      "type": "exercise",
+      "at": 301,
+      "workflow": "skill:followup",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "each arm settled with evidence, or a preview for an open one"
+    },
+    {
+      "type": "exercise",
+      "at": 302,
+      "workflow": "skill:followup",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "claim the follow-up"
+    },
+    {
+      "type": "exercise",
+      "at": 303,
+      "workflow": "skill:followup",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "settle tracker, epic, release and live-check arms"
+    },
+    {
+      "type": "exercise",
+      "at": 304,
+      "workflow": "skill:followup",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an arm needs a person"
+    },
+    {
+      "type": "exercise",
+      "at": 305,
+      "workflow": "skill:followup",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a stale claim"
+    },
+    {
+      "type": "exercise",
+      "at": 306,
+      "workflow": "skill:changelog",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a written note, a check result or a release section"
+    },
+    {
+      "type": "exercise",
+      "at": 307,
+      "workflow": "skill:changelog",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "release-tag duty after merge"
+    },
+    {
+      "type": "exercise",
+      "at": 308,
+      "workflow": "skill:changelog",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a malformed note"
+    },
+    {
+      "type": "exercise",
+      "at": 309,
+      "workflow": "cli:dispatch release-owed",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a reserved release filing"
+    },
+    {
+      "type": "exercise",
+      "at": 310,
+      "workflow": "cli:dispatch release-owed",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "file the release's owed item"
+    },
+    {
+      "type": "exercise",
+      "at": 311,
+      "workflow": "cli:dispatch release-owed",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the reservation is held"
+    },
+    {
+      "type": "exercise",
+      "at": 312,
+      "workflow": "cli:dispatch marker",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "a follow-up claim, check or done mark"
+    },
+    {
+      "type": "exercise",
+      "at": 313,
+      "workflow": "cli:dispatch marker",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "claim and settle the follow-up"
+    },
+    {
+      "type": "exercise",
+      "at": 314,
+      "workflow": "cli:dispatch marker",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a stale claim"
+    },
+    {
+      "type": "exercise",
+      "at": 315,
+      "workflow": "dispatcher:release-tag",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the release follow-up settled"
+    },
+    {
+      "type": "exercise",
+      "at": 316,
+      "workflow": "dispatcher:release-tag",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "settle the release"
+    },
+    {
+      "type": "exercise",
+      "at": 317,
+      "workflow": "dispatcher:release-tag",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the tag is missing"
     }
   ],
   "baseline": {
@@ -80,24 +216,145 @@
     "decisions": [],
     "receipts": [
       {
-        "id": "followup.settle:sandbox/app#pr-30",
+        "id": "followup.settle:sandbox/app#pr-30@1",
         "outcome": "applied"
       },
       {
-        "id": "followup.settle:sandbox/app#release-1",
+        "id": "followup.settle:sandbox/app#release-1@1",
         "outcome": "applied"
       }
     ],
     "effects": [
       {
-        "id": "followup.settle:sandbox/app#pr-30",
+        "id": "followup.settle:sandbox/app#pr-30@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#pr-30"
       },
       {
-        "id": "followup.settle:sandbox/app#release-1",
+        "id": "followup.settle:sandbox/app#release-1@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#release-1"
+      }
+    ],
+    "exercises": [
+      {
+        "id": "skill:followup/result/each arm settled with evidence, or a preview for an open one",
+        "workflow": "skill:followup",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "each arm settled with evidence, or a preview for an open one"
+      },
+      {
+        "id": "skill:followup/duty/claim the follow-up",
+        "workflow": "skill:followup",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "claim the follow-up"
+      },
+      {
+        "id": "skill:followup/duty/settle tracker, epic, release and live-check arms",
+        "workflow": "skill:followup",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "settle tracker, epic, release and live-check arms"
+      },
+      {
+        "id": "skill:followup/failure/an arm needs a person",
+        "workflow": "skill:followup",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "an arm needs a person"
+      },
+      {
+        "id": "skill:followup/failure/a stale claim",
+        "workflow": "skill:followup",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "a stale claim"
+      },
+      {
+        "id": "skill:changelog/result/a written note, a check result or a release section",
+        "workflow": "skill:changelog",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "a written note, a check result or a release section"
+      },
+      {
+        "id": "skill:changelog/duty/release-tag duty after merge",
+        "workflow": "skill:changelog",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "release-tag duty after merge"
+      },
+      {
+        "id": "skill:changelog/failure/a malformed note",
+        "workflow": "skill:changelog",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "a malformed note"
+      },
+      {
+        "id": "cli:dispatch release-owed/result/a reserved release filing",
+        "workflow": "cli:dispatch release-owed",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "a reserved release filing"
+      },
+      {
+        "id": "cli:dispatch release-owed/duty/file the release's owed item",
+        "workflow": "cli:dispatch release-owed",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "file the release's owed item"
+      },
+      {
+        "id": "cli:dispatch release-owed/failure/the reservation is held",
+        "workflow": "cli:dispatch release-owed",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the reservation is held"
+      },
+      {
+        "id": "cli:dispatch marker/result/a follow-up claim, check or done mark",
+        "workflow": "cli:dispatch marker",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "a follow-up claim, check or done mark"
+      },
+      {
+        "id": "cli:dispatch marker/duty/claim and settle the follow-up",
+        "workflow": "cli:dispatch marker",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "claim and settle the follow-up"
+      },
+      {
+        "id": "cli:dispatch marker/failure/a stale claim",
+        "workflow": "cli:dispatch marker",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "a stale claim"
+      },
+      {
+        "id": "dispatcher:release-tag/result/the release follow-up settled",
+        "workflow": "dispatcher:release-tag",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the release follow-up settled"
+      },
+      {
+        "id": "dispatcher:release-tag/duty/settle the release",
+        "workflow": "dispatcher:release-tag",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "settle the release"
+      },
+      {
+        "id": "dispatcher:release-tag/failure/the tag is missing",
+        "workflow": "dispatcher:release-tag",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the tag is missing"
       }
     ]
   },

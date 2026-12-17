@@ -33,11 +33,11 @@
     ],
     "uncertain": [
       {
-        "effect": "pickup:sandbox/app#3",
+        "effect": "pickup:sandbox/app#3@1",
         "work": "sandbox/app#3"
       },
       {
-        "effect": "pickup:sandbox/app#6",
+        "effect": "pickup:sandbox/app#6@1",
         "work": "sandbox/app#6"
       }
     ]
@@ -99,7 +99,7 @@
       "type": "expect",
       "at": 5,
       "paused": ["sandbox/app"],
-      "effects": ["pickup:sandbox/docs#5"]
+      "effects": ["pickup:sandbox/docs#5@1"]
     },
     {
       "type": "fence",
@@ -110,12 +110,12 @@
       "type": "expect",
       "at": 60,
       "paused": ["sandbox/app"],
-      "effects": ["pickup:sandbox/docs#5"]
+      "effects": ["pickup:sandbox/docs#5@1"]
     },
     {
       "type": "settle",
       "at": 120,
-      "effect": "pickup:sandbox/app#3",
+      "effect": "pickup:sandbox/app#3@1",
       "outcome": "applied",
       "via": ["cli:dispatch clear"]
     },
@@ -123,12 +123,12 @@
       "type": "expect",
       "at": 120,
       "paused": ["sandbox/app"],
-      "effects": ["pickup:sandbox/docs#5"]
+      "effects": ["pickup:sandbox/docs#5@1"]
     },
     {
       "type": "settle",
       "at": 180,
-      "effect": "pickup:sandbox/app#6",
+      "effect": "pickup:sandbox/app#6@1",
       "outcome": "absent"
     },
     {
@@ -136,9 +136,9 @@
       "at": 180,
       "paused": [],
       "effects": [
-        "pickup:sandbox/app#1",
-        "pickup:sandbox/app#6",
-        "pickup:sandbox/docs#5"
+        "pickup:sandbox/app#1@1",
+        "pickup:sandbox/app#6@1",
+        "pickup:sandbox/docs#5@1"
       ]
     },
     {
@@ -155,11 +155,35 @@
       "type": "expect",
       "at": 600,
       "effects": [
-        "pickup:sandbox/app#1",
-        "pickup:sandbox/app#2",
-        "pickup:sandbox/app#6",
-        "pickup:sandbox/docs#5"
+        "pickup:sandbox/app#1@1",
+        "pickup:sandbox/app#2@1",
+        "pickup:sandbox/app#6@1",
+        "pickup:sandbox/docs#5@1"
       ]
+    },
+    {
+      "type": "exercise",
+      "at": 601,
+      "workflow": "cli:dispatch clear",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the record removed"
+    },
+    {
+      "type": "exercise",
+      "at": 602,
+      "workflow": "cli:dispatch clear",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "settle an uncertain launch"
+    },
+    {
+      "type": "exercise",
+      "at": 603,
+      "workflow": "cli:dispatch clear",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the record is not settled"
     }
   ],
   "baseline": {
@@ -189,46 +213,69 @@
     "decisions": [],
     "receipts": [
       {
-        "id": "pickup:sandbox/docs#5",
+        "id": "pickup:sandbox/docs#5@1",
         "outcome": "applied"
       },
       {
-        "id": "pickup:sandbox/app#3",
+        "id": "pickup:sandbox/app#3@1",
         "outcome": "applied"
       },
       {
-        "id": "pickup:sandbox/app#1",
+        "id": "pickup:sandbox/app#1@1",
         "outcome": "applied"
       },
       {
-        "id": "pickup:sandbox/app#6",
+        "id": "pickup:sandbox/app#6@1",
         "outcome": "applied"
       },
       {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "outcome": "applied"
       }
     ],
     "effects": [
       {
-        "id": "pickup:sandbox/docs#5",
+        "id": "pickup:sandbox/docs#5@1",
         "receiver": "sandbox://docs",
         "work": "sandbox/docs#5"
       },
       {
-        "id": "pickup:sandbox/app#1",
+        "id": "pickup:sandbox/app#1@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#1"
       },
       {
-        "id": "pickup:sandbox/app#6",
+        "id": "pickup:sandbox/app#6@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#6"
       },
       {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#2"
+      }
+    ],
+    "exercises": [
+      {
+        "id": "cli:dispatch clear/result/the record removed",
+        "workflow": "cli:dispatch clear",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the record removed"
+      },
+      {
+        "id": "cli:dispatch clear/duty/settle an uncertain launch",
+        "workflow": "cli:dispatch clear",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "settle an uncertain launch"
+      },
+      {
+        "id": "cli:dispatch clear/failure/the record is not settled",
+        "workflow": "cli:dispatch clear",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the record is not settled"
       }
     ]
   },

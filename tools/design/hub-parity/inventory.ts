@@ -16,6 +16,7 @@ import {
   REQUIRED_FEATURES,
   runCase,
 } from "./cases.ts";
+import type { Event } from "./model.ts";
 
 export interface Workflow {
   id: string;
@@ -183,13 +184,16 @@ function coverage(root: string, workflows: Workflow[]): string[] {
   ];
 }
 
+const tagsOf = (event: Event): string[] =>
+  event.type === "exercise" ? [event.workflow] : (event.via ?? []);
+
 /** Each workflow is exercised by a tagged event in every case it maps to, and every tag names such a mapping. */
 function viaProblems(
   workflows: Workflow[],
   cases: Map<string, { case: Case; problems: string[] }>,
 ): string[] {
   const tagged = (id: string) =>
-    new Set(cases.get(id)?.case.events.flatMap((e) => e.via ?? []) ?? []);
+    new Set(cases.get(id)?.case.events.flatMap(tagsOf) ?? []);
   const mapped = workflows.flatMap((w) =>
     (w.cases ?? []).map((id) => ({ workflow: w.id, id })),
   );
@@ -221,6 +225,42 @@ function caseProblems(
   }
   for (const feature of REQUIRED_FEATURES)
     if (!covered.has(feature)) found.push(`no case exercises ${feature}`);
+  return found;
+}
+
+/** Every declared result, duty and failure is exercised by an asserted event in a mapped case. */
+function exerciseProblems(
+  workflows: Workflow[],
+  cases: Map<string, { case: Case; problems: string[] }>,
+): string[] {
+  const found: string[] = [];
+  for (const w of workflows) {
+    if (!w.cases?.length) continue;
+    const exercises = w.cases.flatMap(
+      (id) =>
+        cases
+          .get(id)
+          ?.case.events.filter(
+            (e) => e.type === "exercise" && e.workflow === w.id,
+          ) ?? [],
+    );
+    const asserted = (duty: string, outcome: string, result: string) =>
+      exercises.some(
+        (e) =>
+          e.type === "exercise" &&
+          e.duty === duty &&
+          e.outcome === outcome &&
+          e.result === result,
+      );
+    if (!asserted("result", "ok", w.result))
+      found.push(`${w.id}: no case asserts its result`);
+    for (const failure of w.failures)
+      if (!asserted("failure", "failed", failure))
+        found.push(`${w.id}: no case asserts its failure "${failure}"`);
+    for (const duty of w.duties)
+      if (!asserted("duty", "ok", duty))
+        found.push(`${w.id}: no case asserts its duty "${duty}"`);
+  }
   return found;
 }
 
@@ -266,6 +306,7 @@ export function verifyHubParity(
     ...coverage(root, workflows),
     ...workflows.flatMap((w) => entryProblems(root, w, cases)),
     ...viaProblems(workflows, cases),
+    ...exerciseProblems(workflows, cases),
     ...caseProblems(cases),
   ];
 }

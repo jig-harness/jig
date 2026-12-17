@@ -32,9 +32,19 @@ in this folder and in `tools/design/hub-parity/`.
   carries its second from the case's start), explicit enrollment of
   sandbox targets, isolated `sandbox://` receivers, the released
   plugin's recorded baseline and the differences the switch is expected
-  to show. An event's `via` names the workflows whose action or duty it
-  exercises: every workflow a case is mapped to must be named by one of
-  its events, and an event may name only a workflow mapped to that case.
+  to show. An event's `via`, or an `exercise` event's `workflow`, names the
+  workflow whose action or duty it exercises: every workflow a case is
+  mapped to must be named by one of its events, and an event may name
+  only a workflow mapped to that case. An `exercise` event names the
+  workflow's duty, its outcome and the observable result it asserts; a
+  `via` tag alone is not evidence that a workflow runs. Every workflow's
+  documented result, duties and failures must be exercised by such
+  events in its mapped cases.
+
+A round-based task carries an `attempt` number on its source
+observation. Its intended effect is identified by the task, the work and
+that attempt, so a second review round, CI attempt or retry starts its
+own effect while the earlier attempt's receipt stays recorded.
 
 A case starts a new, empty hub. Only its enrollment and the authorized
 source observations populate it: a case has no field for legacy files,
@@ -69,29 +79,33 @@ local behaviour stays covered by their own suites in the plugin.
 
 The [reference model](../../tools/design/hub-parity/model.ts) replays a
 case's events one at a time and reports, by identity, the work and its
-status, the blockers, the decisions, the receipts and the intended
-effects, with every delivery the receivers saw. `expect` events in a
-case assert what is paused, visible and sent at that moment. A
-candidate implementation replays the same case and reports the same
-shape.
+status, the blockers, the decisions, the receipts, the intended
+effects, and each exercised workflow's result or failure, with every
+delivery the receivers saw. `expect` events in a case assert what is
+paused, visible and sent at that moment, and the conditions each replay
+case requires must be shown by a matching assertion on that work or
+decision, not by the input event alone. A candidate implementation
+replays the same case and reports the same shape.
 
 The [comparison](../../tools/design/hub-parity/compare.ts) holds the
 candidate against the baseline and fails acceptance on:
 
 - any difference not declared in the case, a declared difference whose
   baseline and candidate rows are not exactly the ones that occurred,
-  and a declared difference that did not occur;
+  a duplicate declaration of one dimension and identity, and a declared
+  difference that did not occur;
 - any effect a receiver applied twice;
 - any effect sent anywhere but the case's own sandbox receivers.
 
 Three differences are expected and are the only ones a case may
-declare, each only where its condition holds:
+declare, each only where its dimension, transition, affected work and
+timing match that class:
 
 | Class | Meaning |
 | --- | --- |
-| `earlier-visibility` | The hub reads the source itself, so work shows before any dispatcher reports it. The baseline has no row. |
-| `targeted-not-discovery` | The hub evaluates the changed item instead of sweeping every repository on a timer, so the baseline's sweep receipt has no candidate row. |
-| `outage-pause` | Managed starts wait while the hub or the fleet is down instead of falling back to independent dispatch. The case takes the hub or the fleet down. |
+| `earlier-visibility` | The hub reads the source itself, so observed work shows before any dispatcher reports it. Only a work row added where the baseline has none, for work in the case's source observations. |
+| `targeted-not-discovery` | The hub evaluates the changed item instead of sweeping every repository on a timer, so the baseline's sweep receipt has no candidate row. Only a sweep receipt removed at or after the case's clock. |
+| `outage-pause` | Managed starts wait while the hub or the fleet is down instead of falling back to independent dispatch. Only a work, blocker, receipt or effect row for work observed ready during that hub or fleet outage, with the matching pause reason. |
 
 The baseline records what the released plugin does with the same history.
 It is written by hand from the released plugin's documented behaviour,

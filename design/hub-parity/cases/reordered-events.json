@@ -32,8 +32,7 @@
       "item": "1",
       "revision": 1,
       "task": "pickup",
-      "state": "ready",
-      "via": ["cli:hub rotate"]
+      "state": "ready"
     },
     {
       "type": "observe",
@@ -48,7 +47,8 @@
     {
       "type": "expect",
       "at": 14,
-      "effects": ["pickup:sandbox/app#2"]
+      "effects": ["pickup:sandbox/app#2@1"],
+      "visible": ["sandbox/app#1", "sandbox/app#2"]
     },
     {
       "type": "observe",
@@ -71,7 +71,23 @@
     {
       "type": "expect",
       "at": 21,
-      "effects": ["pickup:sandbox/app#2"]
+      "effects": ["pickup:sandbox/app#2@1"]
+    },
+    {
+      "type": "exercise",
+      "at": 22,
+      "workflow": "cli:hub rotate",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the secret rotated"
+    },
+    {
+      "type": "exercise",
+      "at": 23,
+      "workflow": "cli:hub rotate",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
     }
   ],
   "baseline": {
@@ -93,15 +109,31 @@
     "decisions": [],
     "receipts": [
       {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "outcome": "applied"
       }
     ],
     "effects": [
       {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#2"
+      }
+    ],
+    "exercises": [
+      {
+        "id": "cli:hub rotate/result/the secret rotated",
+        "workflow": "cli:hub rotate",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the secret rotated"
+      },
+      {
+        "id": "cli:hub rotate/failure/the hub refuses the request",
+        "workflow": "cli:hub rotate",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the hub refuses the request"
       }
     ]
   },

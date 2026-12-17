@@ -96,9 +96,13 @@ function unexplained(
   differences: Difference[],
   failures: string[],
 ): string[] {
-  const declared = new Map<string, Difference>(
-    differences.map((d) => [`${d.dimension}:${d.id}`, d]),
-  );
+  const declared = new Map<string, Difference>();
+  for (const d of differences) {
+    const key = `${d.dimension}:${d.id}`;
+    if (declared.has(key))
+      failures.push(`difference ${key} is declared more than once`);
+    else declared.set(key, d);
+  }
   const found = DIMENSIONS.flatMap((dimension) =>
     differing(dimension, baseline, candidate, failures),
   );

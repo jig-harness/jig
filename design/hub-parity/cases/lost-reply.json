@@ -19,7 +19,7 @@
     {
       "type": "lose-reply",
       "at": 0,
-      "effect": "pickup:sandbox/app#1"
+      "effect": "pickup:sandbox/app#1@1"
     },
     {
       "type": "observe",
@@ -33,7 +33,7 @@
     {
       "type": "expect",
       "at": 10,
-      "effects": ["pickup:sandbox/app#1"]
+      "effects": ["pickup:sandbox/app#1@1"]
     },
     {
       "type": "observe",
@@ -52,7 +52,7 @@
     {
       "type": "expect",
       "at": 40,
-      "effects": ["pickup:sandbox/app#1"]
+      "effects": ["pickup:sandbox/app#1@1"]
     },
     {
       "type": "crash",
@@ -70,19 +70,67 @@
     {
       "type": "expect",
       "at": 70,
-      "effects": ["pickup:sandbox/app#1"]
+      "effects": ["pickup:sandbox/app#1@1"]
     },
     {
       "type": "settle",
       "at": 90,
-      "effect": "pickup:sandbox/app#1",
+      "effect": "pickup:sandbox/app#1@1",
       "outcome": "applied",
       "via": ["cli:dispatch clear"]
     },
     {
       "type": "expect",
       "at": 90,
-      "effects": ["pickup:sandbox/app#1"]
+      "effects": ["pickup:sandbox/app#1@1"]
+    },
+    {
+      "type": "exercise",
+      "at": 91,
+      "workflow": "dispatcher:stale-followup-release",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the follow-up offered again"
+    },
+    {
+      "type": "exercise",
+      "at": 92,
+      "workflow": "dispatcher:stale-followup-release",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "re-offer after the lease and drain"
+    },
+    {
+      "type": "exercise",
+      "at": 93,
+      "workflow": "dispatcher:stale-followup-release",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an unresolved effect remains"
+    },
+    {
+      "type": "exercise",
+      "at": 94,
+      "workflow": "dispatcher:stalled-pickup-retry",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the pickup offered again or a notice"
+    },
+    {
+      "type": "exercise",
+      "at": 95,
+      "workflow": "dispatcher:stalled-pickup-retry",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "retry only after settling"
+    },
+    {
+      "type": "exercise",
+      "at": 96,
+      "workflow": "dispatcher:stalled-pickup-retry",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "an uncertain effect remains"
     }
   ],
   "baseline": {
@@ -96,15 +144,59 @@
     "decisions": [],
     "receipts": [
       {
-        "id": "pickup:sandbox/app#1",
+        "id": "pickup:sandbox/app#1@1",
         "outcome": "applied"
       }
     ],
     "effects": [
       {
-        "id": "pickup:sandbox/app#1",
+        "id": "pickup:sandbox/app#1@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#1"
+      }
+    ],
+    "exercises": [
+      {
+        "id": "dispatcher:stale-followup-release/result/the follow-up offered again",
+        "workflow": "dispatcher:stale-followup-release",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the follow-up offered again"
+      },
+      {
+        "id": "dispatcher:stale-followup-release/duty/re-offer after the lease and drain",
+        "workflow": "dispatcher:stale-followup-release",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "re-offer after the lease and drain"
+      },
+      {
+        "id": "dispatcher:stale-followup-release/failure/an unresolved effect remains",
+        "workflow": "dispatcher:stale-followup-release",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "an unresolved effect remains"
+      },
+      {
+        "id": "dispatcher:stalled-pickup-retry/result/the pickup offered again or a notice",
+        "workflow": "dispatcher:stalled-pickup-retry",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "the pickup offered again or a notice"
+      },
+      {
+        "id": "dispatcher:stalled-pickup-retry/duty/retry only after settling",
+        "workflow": "dispatcher:stalled-pickup-retry",
+        "duty": "duty",
+        "outcome": "ok",
+        "result": "retry only after settling"
+      },
+      {
+        "id": "dispatcher:stalled-pickup-retry/failure/an uncertain effect remains",
+        "workflow": "dispatcher:stalled-pickup-retry",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "an uncertain effect remains"
       }
     ]
   },

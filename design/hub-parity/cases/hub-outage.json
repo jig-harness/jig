@@ -60,17 +60,18 @@
     "decisions": [],
     "receipts": [
       {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "outcome": "applied"
       }
     ],
     "effects": [
       {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#2"
       }
-    ]
+    ],
+    "exercises": []
   },
   "differences": [
     {
@@ -101,22 +102,22 @@
     },
     {
       "dimension": "receipts",
-      "id": "pickup:sandbox/app#2",
+      "id": "pickup:sandbox/app#2@1",
       "class": "outage-pause",
       "reason": "No admission is issued while the hub is down, so no receipt exists.",
       "baseline": {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "outcome": "applied"
       },
       "candidate": null
     },
     {
       "dimension": "effects",
-      "id": "pickup:sandbox/app#2",
+      "id": "pickup:sandbox/app#2@1",
       "class": "outage-pause",
       "reason": "Offline fallback dispatch is retired; the start waits for the hub.",
       "baseline": {
-        "id": "pickup:sandbox/app#2",
+        "id": "pickup:sandbox/app#2@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#2"
       },

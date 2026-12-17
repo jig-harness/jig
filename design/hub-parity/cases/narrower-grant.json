@@ -42,7 +42,7 @@
       "type": "expect",
       "at": 10,
       "visible": ["sandbox/app#1", "sandbox/ops#7"],
-      "effects": ["pickup:sandbox/app#1"]
+      "effects": ["pickup:sandbox/app#1@1"]
     },
     {
       "type": "grant",
@@ -80,7 +80,39 @@
       "type": "expect",
       "at": 40,
       "visible": ["sandbox/app#1"],
-      "effects": ["pickup:sandbox/app#1"]
+      "effects": ["pickup:sandbox/app#1@1"]
+    },
+    {
+      "type": "exercise",
+      "at": 41,
+      "workflow": "cli:hub leave",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "credentials and pin removed"
+    },
+    {
+      "type": "exercise",
+      "at": 42,
+      "workflow": "cli:hub leave",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 43,
+      "workflow": "cli:hub revoke",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "its credentials revoked"
+    },
+    {
+      "type": "exercise",
+      "at": 44,
+      "workflow": "cli:hub revoke",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
     }
   ],
   "baseline": {
@@ -94,15 +126,45 @@
     "decisions": [],
     "receipts": [
       {
-        "id": "pickup:sandbox/app#1",
+        "id": "pickup:sandbox/app#1@1",
         "outcome": "applied"
       }
     ],
     "effects": [
       {
-        "id": "pickup:sandbox/app#1",
+        "id": "pickup:sandbox/app#1@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#1"
+      }
+    ],
+    "exercises": [
+      {
+        "id": "cli:hub leave/result/credentials and pin removed",
+        "workflow": "cli:hub leave",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "credentials and pin removed"
+      },
+      {
+        "id": "cli:hub leave/failure/the hub refuses the request",
+        "workflow": "cli:hub leave",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the hub refuses the request"
+      },
+      {
+        "id": "cli:hub revoke/result/its credentials revoked",
+        "workflow": "cli:hub revoke",
+        "duty": "result",
+        "outcome": "ok",
+        "result": "its credentials revoked"
+      },
+      {
+        "id": "cli:hub revoke/failure/the hub refuses the request",
+        "workflow": "cli:hub revoke",
+        "duty": "failure",
+        "outcome": "failed",
+        "result": "the hub refuses the request"
       }
     ]
   },
