@@ -70,8 +70,7 @@
         "receiver": "sandbox://app",
         "work": "sandbox/app#2"
       }
-    ],
-    "exercises": []
+    ]
   },
   "differences": [
     {

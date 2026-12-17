@@ -39,7 +39,10 @@ export interface Difference {
 /** A row's identity-independent form, for exact comparison. */
 export function canonical(row: object | null | undefined): string {
   if (!row) return "null";
-  return JSON.stringify(row, Object.keys(row).sort());
+  return JSON.stringify(
+    row,
+    Object.keys(row).sort((a, b) => a.localeCompare(b)),
+  );
 }
 
 /** A sandbox receiver: the only place a case may send an effect. */
@@ -76,7 +79,9 @@ function differing(
     `candidate ${dimension}`,
     failures,
   );
-  const ids = [...new Set([...left.keys(), ...right.keys()])].sort();
+  const ids = [...new Set([...left.keys(), ...right.keys()])].sort((a, b) =>
+    a.localeCompare(b),
+  );
   return ids
     .filter((id) => left.get(id) !== right.get(id))
     .map((id) => ({

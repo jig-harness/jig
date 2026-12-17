@@ -230,13 +230,15 @@ const ROW_FIELDS: Record<Dimension, string[]> = {
   decisions: ["id", "state"],
   receipts: ["id", "outcome"],
   effects: ["id", "receiver", "work"],
-  exercises: ["duty", "id", "outcome", "result", "workflow"],
 };
 
 function validRow(dimension: Dimension, row: unknown): row is Row {
   if (!isRecord(row)) return false;
   const fields = ROW_FIELDS[dimension];
-  if (JSON.stringify(Object.keys(row).sort()) !== JSON.stringify(fields))
+  if (
+    JSON.stringify(Object.keys(row).sort((a, b) => a.localeCompare(b))) !==
+    JSON.stringify(fields)
+  )
     return false;
   if (!fields.every((field) => typeof row[field] === "string")) return false;
   if (dimension === "work") return known(WORK_STATUSES, row.status as string);
@@ -438,7 +440,6 @@ const NOT_A_CASE: Case = {
     decisions: [],
     receipts: [],
     effects: [],
-    exercises: [],
   },
   differences: [],
 };
@@ -456,7 +457,7 @@ export function loadCases(
   const cases = new Map<string, { case: Case; problems: string[] }>();
   for (const file of readdirSync(dir)
     .filter((f) => f.endsWith(".json"))
-    .sort()) {
+    .sort((a, b) => a.localeCompare(b))) {
     const loaded = parseCase(readFileSync(join(dir, file), "utf8"));
     if (`${loaded.case.id}.json` !== file)
       loaded.problems.push(`${file} holds case ${loaded.case.id}`);

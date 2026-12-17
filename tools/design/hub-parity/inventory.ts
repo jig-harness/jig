@@ -94,7 +94,7 @@ export function releasedWorkflows(root: string): string[] | null {
     ...new Set(hooks.map((h) => `hook:${h}`)),
     ...commands.map((c) => `cli:${c}`),
     ...subcommands,
-  ].sort();
+  ].sort((a, b) => a.localeCompare(b));
 }
 
 function fieldProblems(w: Workflow): string[] {

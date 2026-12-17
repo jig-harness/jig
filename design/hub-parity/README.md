@@ -39,7 +39,8 @@ in this folder and in `tools/design/hub-parity/`.
   workflow's duty, its outcome and the observable result it asserts; a
   `via` tag alone is not evidence that a workflow runs. Every workflow's
   documented result, duties and failures must be exercised by such
-  events in its mapped cases.
+  events in its mapped cases. These events are assertions checked against
+  the workflow inventory, not rows of the model's outcome.
 
 A round-based task carries an `attempt` number on its source
 observation. Its intended effect is identified by the task, the work and
@@ -79,13 +80,13 @@ local behaviour stays covered by their own suites in the plugin.
 
 The [reference model](../../tools/design/hub-parity/model.ts) replays a
 case's events one at a time and reports, by identity, the work and its
-status, the blockers, the decisions, the receipts, the intended
-effects, and each exercised workflow's result or failure, with every
-delivery the receivers saw. `expect` events in a case assert what is
-paused, visible and sent at that moment, and the conditions each replay
-case requires must be shown by a matching assertion on that work or
-decision, not by the input event alone. A candidate implementation
-replays the same case and reports the same shape.
+status, the blockers, the decisions, the receipts and the intended
+effects, with every delivery the receivers saw. `expect` events in a case
+assert what is paused, visible and sent at that moment, and the
+conditions each replay case requires must be shown by a matching
+assertion on that work or decision, not by the input event alone. A
+candidate implementation replays the same case and reports the same
+shape.
 
 The [comparison](../../tools/design/hub-parity/compare.ts) holds the
 candidate against the baseline and fails acceptance on:

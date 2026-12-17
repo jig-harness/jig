@@ -121,65 +121,7 @@
     "blockers": [],
     "decisions": [],
     "receipts": [],
-    "effects": [],
-    "exercises": [
-      {
-        "id": "cli:ask/result/one answer about its state; writes nothing",
-        "workflow": "cli:ask",
-        "duty": "result",
-        "outcome": "ok",
-        "result": "one answer about its state; writes nothing"
-      },
-      {
-        "id": "cli:ask/failure/unknown address",
-        "workflow": "cli:ask",
-        "duty": "failure",
-        "outcome": "failed",
-        "result": "unknown address"
-      },
-      {
-        "id": "cli:dispatch dashboard/result/one page over the outcomes",
-        "workflow": "cli:dispatch dashboard",
-        "duty": "result",
-        "outcome": "ok",
-        "result": "one page over the outcomes"
-      },
-      {
-        "id": "cli:dispatch dashboard/failure/the port is taken",
-        "workflow": "cli:dispatch dashboard",
-        "duty": "failure",
-        "outcome": "failed",
-        "result": "the port is taken"
-      },
-      {
-        "id": "cli:dispatch log/result/the log as text",
-        "workflow": "cli:dispatch log",
-        "duty": "result",
-        "outcome": "ok",
-        "result": "the log as text"
-      },
-      {
-        "id": "cli:dispatch log/failure/no log",
-        "workflow": "cli:dispatch log",
-        "duty": "failure",
-        "outcome": "failed",
-        "result": "no log"
-      },
-      {
-        "id": "cli:dispatch line/result/the line as JSON",
-        "workflow": "cli:dispatch line",
-        "duty": "result",
-        "outcome": "ok",
-        "result": "the line as JSON"
-      },
-      {
-        "id": "cli:dispatch line/failure/no tick yet",
-        "workflow": "cli:dispatch line",
-        "duty": "failure",
-        "outcome": "failed",
-        "result": "no tick yet"
-      }
-    ]
+    "effects": []
   },
   "differences": [
     {

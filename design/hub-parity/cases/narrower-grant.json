@@ -136,36 +136,6 @@
         "receiver": "sandbox://app",
         "work": "sandbox/app#1"
       }
-    ],
-    "exercises": [
-      {
-        "id": "cli:hub leave/result/credentials and pin removed",
-        "workflow": "cli:hub leave",
-        "duty": "result",
-        "outcome": "ok",
-        "result": "credentials and pin removed"
-      },
-      {
-        "id": "cli:hub leave/failure/the hub refuses the request",
-        "workflow": "cli:hub leave",
-        "duty": "failure",
-        "outcome": "failed",
-        "result": "the hub refuses the request"
-      },
-      {
-        "id": "cli:hub revoke/result/its credentials revoked",
-        "workflow": "cli:hub revoke",
-        "duty": "result",
-        "outcome": "ok",
-        "result": "its credentials revoked"
-      },
-      {
-        "id": "cli:hub revoke/failure/the hub refuses the request",
-        "workflow": "cli:hub revoke",
-        "duty": "failure",
-        "outcome": "failed",
-        "result": "the hub refuses the request"
-      }
     ]
   },
   "differences": []

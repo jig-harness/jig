@@ -101,13 +101,6 @@ export interface Outcome {
   decisions: { id: string; state: string }[];
   receipts: { id: string; outcome: string }[];
   effects: { id: string; receiver: string; work: string }[];
-  exercises: {
-    id: string;
-    workflow: string;
-    duty: string;
-    outcome: string;
-    result: string;
-  }[];
 }
 
 export const DIMENSIONS = [
@@ -116,7 +109,6 @@ export const DIMENSIONS = [
   "decisions",
   "receipts",
   "effects",
-  "exercises",
 ] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
 
@@ -163,7 +155,6 @@ class Hub {
   readonly items = new Map<string, Item>();
   readonly sent = new Map<string, "applied" | "possibly-sent">();
   readonly deliveries: Delivery[] = [];
-  readonly exercises: Outcome["exercises"] = [];
   readonly asked = new Set<string>();
   readonly failures: string[] = [];
   readonly lostReplies = new Set<string>();
@@ -365,26 +356,28 @@ class Hub {
     return [...this.items.values()]
       .filter((item) => seen.has(item.target))
       .map((item) => item.work)
-      .sort();
+      .sort((a, b) => a.localeCompare(b));
   }
 
   pausedTargets(): string[] {
     return this.enrollment.targets
       .map((t) => t.id)
       .filter((t) => this.paused(t))
-      .sort();
+      .sort((a, b) => a.localeCompare(b));
   }
 
   check(event: Extract<Event, { type: "expect" }>): void {
     const got = {
       paused: this.pausedTargets(),
       visible: this.visible(),
-      effects: this.deliveries.map((d) => d.effect).sort(),
+      effects: this.deliveries
+        .map((d) => d.effect)
+        .sort((a, b) => a.localeCompare(b)),
     };
     for (const key of ["paused", "visible", "effects"] as const) {
       const want = event[key];
       if (want === undefined) continue;
-      const sorted = [...want].sort();
+      const sorted = [...want].sort((a, b) => a.localeCompare(b));
       if (JSON.stringify(sorted) !== JSON.stringify(got[key]))
         this.failures.push(
           `at ${event.at}s expected ${key} ${JSON.stringify(sorted)}, got ${JSON.stringify(got[key])}`,
@@ -426,7 +419,6 @@ class Hub {
         receiver: d.receiver,
         work: workOf(d.effect),
       })),
-      exercises: this.exercises,
     };
   }
 }
@@ -462,14 +454,8 @@ const HANDLERS: {
     hub.lostReplies.add(event.effect);
   },
   crash: (hub) => hub.crash(),
-  exercise: (hub, event) => {
-    hub.exercises.push({
-      id: `${event.workflow}/${event.duty}/${event.result}`,
-      workflow: event.workflow,
-      duty: event.duty,
-      outcome: event.outcome,
-      result: event.result,
-    });
+  exercise: () => {
+    // Exercise assertions are case evidence checked by the inventory, not hub state.
   },
 };
 
@@ -497,7 +483,10 @@ export function workOf(effect: string): string {
 function sameObservation(a: Observe, b: Observe): boolean {
   const strip = ({ at: _at, via: _via, ...rest }: Observe) => {
     const { work: _work, ...fields } = rest as Observe & { work?: string };
-    return JSON.stringify(fields, Object.keys(fields).sort());
+    return JSON.stringify(
+      fields,
+      Object.keys(fields).sort((a, b) => a.localeCompare(b)),
+    );
   };
   return strip(a) === strip(b);
 }

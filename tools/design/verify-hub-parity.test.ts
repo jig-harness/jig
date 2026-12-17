@@ -259,7 +259,6 @@ describe("acceptance comparison", () => {
       decisions: [],
       receipts: [],
       effects: [],
-      exercises: [],
     };
     const failures = compare(
       outcome,

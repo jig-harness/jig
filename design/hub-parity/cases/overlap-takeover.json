@@ -254,29 +254,6 @@
         "receiver": "sandbox://app",
         "work": "sandbox/app#2"
       }
-    ],
-    "exercises": [
-      {
-        "id": "cli:dispatch clear/result/the record removed",
-        "workflow": "cli:dispatch clear",
-        "duty": "result",
-        "outcome": "ok",
-        "result": "the record removed"
-      },
-      {
-        "id": "cli:dispatch clear/duty/settle an uncertain launch",
-        "workflow": "cli:dispatch clear",
-        "duty": "duty",
-        "outcome": "ok",
-        "result": "settle an uncertain launch"
-      },
-      {
-        "id": "cli:dispatch clear/failure/the record is not settled",
-        "workflow": "cli:dispatch clear",
-        "duty": "failure",
-        "outcome": "failed",
-        "result": "the record is not settled"
-      }
     ]
   },
   "differences": []

@@ -119,22 +119,6 @@
         "receiver": "sandbox://app",
         "work": "sandbox/app#2"
       }
-    ],
-    "exercises": [
-      {
-        "id": "cli:hub rotate/result/the secret rotated",
-        "workflow": "cli:hub rotate",
-        "duty": "result",
-        "outcome": "ok",
-        "result": "the secret rotated"
-      },
-      {
-        "id": "cli:hub rotate/failure/the hub refuses the request",
-        "workflow": "cli:hub rotate",
-        "duty": "failure",
-        "outcome": "failed",
-        "result": "the hub refuses the request"
-      }
     ]
   },
   "differences": []
