@@ -200,7 +200,8 @@ truncated evidence leave the review incomplete for human inspection.
 
 Order threads by ID first, then summaries by `(sourceKind, sourceId,
 findingId)` in byte order. Reject repeated identities even at different
-revisions. `inventoryDigest` is SHA-256 over an RFC 8785 canonical record
+revisions. `inventoryDigest` is SHA-256 over a
+[canonical record](ordering-and-recovery.md#canonical-encodings-and-digest-definitions)
 binding instance, recovery epoch, host incarnation, grant revision and
 scope, work, authority generation, forge/repo/pull, head/base, review round,
 policy and extraction profile revisions, evidence revision and the full
