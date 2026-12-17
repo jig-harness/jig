@@ -118,10 +118,7 @@ same atomic comparison, fencing, durable acknowledgement and recovery
 guarantees. Require that protection before enabling consequential
 automation. Standalone harness use stays independent of it.
 
-## Review
-
-On 2026-12-17 an independent reviewer examined the application boundary
-study at `87ef05f4107e895a71a8617a499ce089d116c5f1`.
+## Production prerequisites
 
 Use a separate operator identity for restore and promotion. Give the
 hub only bounded append and read operations through the recovery
@@ -149,3 +146,8 @@ old coordinator. Require zero lost acknowledged entries, no stale
 signature or duplicate action, and a paused service whenever the
 latest head cannot be proved. The local trial leaves these deployment
 checks open.
+
+## Review
+
+On 2026-12-17 an independent reviewer examined the application boundary
+study at `87ef05f4107e895a71a8617a499ce089d116c5f1`.

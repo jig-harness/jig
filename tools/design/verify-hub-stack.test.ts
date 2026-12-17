@@ -27,9 +27,11 @@ test("rejects an absent observability bundle", () => {
   expect(run.stderr.toString()).toContain("ENOENT");
 });
 
-test("resilience model finds each planted counterexample", () => {
+test("resilience model finds every planted counterexample", () => {
   const run = command("--resilience");
   expectSpawnExit(run, 0);
   expect(run.stdout.toString()).toContain("overwrite overlapping leases");
+  expect(run.stdout.toString()).toContain("epoch stale close");
+  expect(run.stdout.toString()).toContain("generation stale close");
   expect(run.stdout.toString()).toContain("expiry stale close");
 });

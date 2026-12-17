@@ -3,7 +3,6 @@ import { EdenFetchError, treaty } from "@elysia/eden";
 import {
   QueryClient,
   QueryClientProvider,
-  useEffect,
   useQuery,
 } from "@tanstack/react-query";
 import {
@@ -13,6 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { tableFeatures, useTable } from "@tanstack/react-table";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Value } from "typebox/value";
 import { Part } from "./contract";
