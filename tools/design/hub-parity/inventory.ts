@@ -92,53 +92,86 @@ export function releasedWorkflows(root: string): string[] | null {
   ].sort();
 }
 
+function fieldProblems(w: Workflow): string[] {
+  const fields = ["entryPoint", "inputs", "result", "evidence"] as const;
+  return [
+    ...fields
+      .filter((field) => !w[field])
+      .map((field) => `${w.id}: no ${field}`),
+    ...(w.failures.length === 0 ? [`${w.id}: no failure cases`] : []),
+  ];
+}
+
+function retirementProblems(root: string, w: Workflow): string[] {
+  if (w.retirement === undefined) return [];
+  const [path = "", anchor = ""] = w.retirement.split("#");
+  const file = join(root, path);
+  const exists =
+    existsSync(file) && collectAnchors(file, new Map()).has(anchor);
+  return exists
+    ? []
+    : [`${w.id}: retirement ${w.retirement} names no design section`];
+}
+
 function entryProblems(
   root: string,
   w: Workflow,
   cases: Map<string, unknown>,
 ): string[] {
-  const found: string[] = [];
-  for (const field of ["entryPoint", "inputs", "result", "evidence"] as const)
-    if (!w[field]) found.push(`${w.id}: no ${field}`);
-  if (w.failures.length === 0) found.push(`${w.id}: no failure cases`);
   const mapped = (w.cases?.length ?? 0) > 0;
-  if (mapped === (w.retirement !== undefined))
-    found.push(
-      `${w.id}: map it to cases or to a retirement, exactly one of the two`,
-    );
-  for (const id of w.cases ?? [])
-    if (!cases.has(id)) found.push(`${w.id}: case ${id} does not exist`);
-  if (w.retirement !== undefined) {
-    const [path = "", anchor = ""] = w.retirement.split("#");
-    const file = join(root, path);
-    if (!existsSync(file) || !collectAnchors(file, new Map()).has(anchor))
-      found.push(`${w.id}: retirement ${w.retirement} names no design section`);
-  }
-  return found;
+  return [
+    ...fieldProblems(w),
+    ...(mapped === (w.retirement !== undefined)
+      ? [`${w.id}: map it to cases or to a retirement, exactly one of the two`]
+      : []),
+    ...(w.cases ?? [])
+      .filter((id) => !cases.has(id))
+      .map((id) => `${w.id}: case ${id} does not exist`),
+    ...retirementProblems(root, w),
+  ];
+}
+
+function releaseCoverage(ids: string[], released: string[]): string[] {
+  return [
+    ...ids
+      .filter((id, i) => ids.indexOf(id) !== i)
+      .map((id) => `${id} is listed twice`),
+    ...released
+      .filter((id) => !ids.includes(id))
+      .map((id) => `${id} is supported by the release but has no parity entry`),
+    ...ids
+      .filter((id) => !id.startsWith("dispatcher:") && !released.includes(id))
+      .map((id) => `${id} is not a workflow of the release`),
+  ];
+}
+
+function catalogCoverage(root: string, workflows: Workflow[]): string[] {
+  const dispatcher = workflows.filter((w) => w.id.startsWith("dispatcher:"));
+  const rows = catalogRows(root);
+  return [
+    ...rows
+      .filter(
+        (row) => dispatcher.filter((w) => w.catalogRow === row).length !== 1,
+      )
+      .map(
+        (row) => `dispatcher action "${row}" needs exactly one parity entry`,
+      ),
+    ...dispatcher
+      .filter((w) => !rows.includes(w.catalogRow ?? ""))
+      .map((w) => `${w.id} names no row of ${CATALOG}'s parity mapping`),
+  ];
 }
 
 function coverage(root: string, workflows: Workflow[]): string[] {
-  const found: string[] = [];
-  const ids = workflows.map((w) => w.id);
-  for (const id of ids.filter((id, i) => ids.indexOf(id) !== i))
-    found.push(`${id} is listed twice`);
   const released = releasedWorkflows(root);
   if (released === null) return ["the plugin's jig --help would not print"];
-  const dispatcher = workflows.filter((w) => w.id.startsWith("dispatcher:"));
-  for (const id of released)
-    if (!ids.includes(id))
-      found.push(`${id} is supported by the release but has no parity entry`);
-  for (const id of ids)
-    if (!id.startsWith("dispatcher:") && !released.includes(id))
-      found.push(`${id} is not a workflow of the release`);
-  const rows = catalogRows(root);
-  for (const row of rows)
-    if (dispatcher.filter((w) => w.catalogRow === row).length !== 1)
-      found.push(`dispatcher action "${row}" needs exactly one parity entry`);
-  for (const w of dispatcher)
-    if (!rows.includes(w.catalogRow ?? ""))
-      found.push(`${w.id} names no row of ${CATALOG}'s parity mapping`);
-  return found;
+  return [
+    ...releaseCoverage(
+      workflows.map((w) => w.id),
+      released,
+    ),
+    ...catalogCoverage(root, workflows),
+  ];
 }
 
 function caseProblems(
@@ -157,19 +190,21 @@ function caseProblems(
   return found;
 }
 
+const optional = (value: unknown, check: (v: unknown) => boolean) =>
+  value === undefined || check(value);
+const isString = (value: unknown) => typeof value === "string";
+
 function isWorkflow(value: unknown): value is Workflow {
   if (!isRecord(value)) return false;
-  const w = value;
-  return (
-    ["id", "entryPoint", "inputs", "result", "evidence"].every(
-      (k) => typeof w[k] === "string",
-    ) &&
-    Array.isArray(w.failures) &&
-    Array.isArray(w.duties) &&
-    (w.cases === undefined || Array.isArray(w.cases)) &&
-    (w.retirement === undefined || typeof w.retirement === "string") &&
-    (w.catalogRow === undefined || typeof w.catalogRow === "string")
-  );
+  const required = ["id", "entryPoint", "inputs", "result", "evidence"];
+  return [
+    required.every((k) => isString(value[k])),
+    Array.isArray(value.failures),
+    Array.isArray(value.duties),
+    optional(value.cases, Array.isArray),
+    optional(value.retirement, isString),
+    optional(value.catalogRow, isString),
+  ].every(Boolean);
 }
 
 function isInventory(value: unknown): value is { workflows: Workflow[] } {

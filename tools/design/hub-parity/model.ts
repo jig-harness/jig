@@ -206,26 +206,42 @@ class Hub {
     this.items.set(work, { ...event, work });
   }
 
+  /** Why the item cannot start now; empty when it may. */
   blockers(item: Item): string[] {
+    if (item.state === "done") return [];
+    return [
+      ...this.authorityBlockers(item),
+      ...this.sourceBlockers(item),
+      ...this.availabilityBlockers(item),
+    ];
+  }
+
+  authorityBlockers(item: Item): string[] {
     const reasons: string[] = [];
-    if (item.state === "done") return reasons;
     if (!this.granted(item.target)) reasons.push("not-granted");
     if (this.paused(item.target)) reasons.push("paused");
-    for (const other of item.blockedBy ?? []) {
-      const blocking = this.items.get(`${item.target}#${other}`);
-      if (blocking?.state !== "done") reasons.push(`blocked-by:${other}`);
-    }
-    if (item.hold || this.carriedHolds.has(item.work)) reasons.push("hold");
-    if (item.question && !item.answer) reasons.push("decision");
-    if (
-      !this.faults.resendPossiblySent &&
-      [...this.uncertain.values()].includes(item.work)
-    )
+    const possiblySent = [...this.uncertain.values()].includes(item.work);
+    if (possiblySent && !this.faults.resendPossiblySent)
       reasons.push("uncertain");
-    if (item.state !== "ready") return reasons;
-    if (!this.up) reasons.push("hub-down");
-    else if (this.fleet === "stopped") reasons.push("fleet-stopped");
     return reasons;
+  }
+
+  sourceBlockers(item: Item): string[] {
+    const reasons = (item.blockedBy ?? [])
+      .filter(
+        (other) => this.items.get(`${item.target}#${other}`)?.state !== "done",
+      )
+      .map((other) => `blocked-by:${other}`);
+    if (item.hold || this.carriedHolds.has(item.work)) reasons.push("hold");
+    if (pending(item)) reasons.push("decision");
+    return reasons;
+  }
+
+  /** Ready work waits while the hub or the fleet is down. */
+  availabilityBlockers(item: Item): string[] {
+    if (item.state !== "ready") return [];
+    if (!this.up) return ["hub-down"];
+    return this.fleet === "stopped" ? ["fleet-stopped"] : [];
   }
 
   granted(target: string): boolean {
@@ -260,16 +276,19 @@ class Hub {
   evaluate(): void {
     if (!this.up) return;
     for (const item of this.items.values()) {
-      const reasons = this.blockers(item);
-      if (item.question && !item.answer) this.ask(item);
-      if (item.state !== "ready" || reasons.length > 0) continue;
-      const effect = `${item.task}:${item.work}`;
-      const prior = this.sent.get(effect);
-      if (prior === "applied") continue;
-      if (prior === "possibly-sent" && !this.faults.resendPossiblySent)
-        continue;
-      this.deliver(effect, item.target);
+      if (pending(item)) this.ask(item);
+      this.start(item);
     }
+  }
+
+  /** Offer the item's task once; a possibly-sent offer is never repeated until settled. */
+  start(item: Item): void {
+    if (item.state !== "ready" || this.blockers(item).length > 0) return;
+    const effect = `${item.task}:${item.work}`;
+    const prior = this.sent.get(effect);
+    const resend =
+      prior === "possibly-sent" && this.faults.resendPossiblySent === true;
+    if (prior === undefined || resend) this.deliver(effect, item.target);
   }
 
   ask(item: Item): void {
@@ -282,40 +301,20 @@ class Hub {
 
   apply(event: Event): void {
     this.now = event.at;
-    switch (event.type) {
-      case "observe":
-        this.observe(event);
-        this.settleHolds(event);
-        break;
-      case "grant":
-        this.grants[event.actor] = new Set(event.targets);
-        break;
-      case "fence":
-        this.fenced.add(event.writer);
-        break;
-      case "settle":
-        this.uncertain.delete(event.effect);
-        this.inherited.delete(event.effect);
-        if (event.outcome === "applied") this.sent.set(event.effect, "applied");
-        else this.sent.delete(event.effect);
-        break;
-      case "fleet":
-        this.fleet = event.state;
-        break;
-      case "hub":
-        this.up = event.state === "up";
-        break;
-      case "lose-reply":
-        this.lostReplies.add(event.effect);
-        break;
-      case "crash":
-        this.crash();
-        break;
-      case "expect":
-        this.check(event);
-        return;
+    if (event.type === "expect") {
+      this.check(event);
+      return;
     }
+    const handle = HANDLERS[event.type] as (hub: Hub, e: Event) => void;
+    handle(this, event);
     this.evaluate();
+  }
+
+  settle(effect: string, outcome: "applied" | "absent"): void {
+    this.uncertain.delete(effect);
+    this.inherited.delete(effect);
+    if (outcome === "applied") this.sent.set(effect, "applied");
+    else this.sent.delete(effect);
   }
 
   /** A crash loses nothing durable: decisions asked, effects sent and uncertain records survive. */
@@ -389,6 +388,43 @@ class Hub {
       })),
     };
   }
+}
+
+type Applied = Exclude<Event, { type: "expect" }>;
+
+/** What each event does to the hub before it re-evaluates its work. */
+const HANDLERS: {
+  [K in Applied["type"]]: (
+    hub: Hub,
+    event: Extract<Applied, { type: K }>,
+  ) => void;
+} = {
+  observe: (hub, event) => {
+    hub.observe(event);
+    hub.settleHolds(event);
+  },
+  grant: (hub, event) => {
+    hub.grants[event.actor] = new Set(event.targets);
+  },
+  fence: (hub, event) => {
+    hub.fenced.add(event.writer);
+  },
+  settle: (hub, event) => hub.settle(event.effect, event.outcome),
+  fleet: (hub, event) => {
+    hub.fleet = event.state;
+  },
+  hub: (hub, event) => {
+    hub.up = event.state === "up";
+  },
+  "lose-reply": (hub, event) => {
+    hub.lostReplies.add(event.effect);
+  },
+  crash: (hub) => hub.crash(),
+};
+
+/** An item waits on a person while its question has no answer. */
+function pending(item: Observe): boolean {
+  return item.question !== undefined && item.answer === undefined;
 }
 
 function workOf(effect: string): string {

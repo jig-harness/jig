@@ -76,60 +76,94 @@ const PRODUCTION = [
   /api\.github\.com|github\.com\/|\.atlassian\.net|linear\.app/,
 ];
 
-function issues(c: Case, text: string): string[] {
-  const found: string[] = [];
-  for (const key of Object.keys(c))
-    if (!CASE_KEYS.has(key))
-      found.push(
-        `unknown field ${key}: a case starts from enrollment and source observations alone`,
-      );
-  for (const pattern of PRODUCTION)
-    if (pattern.test(text))
-      found.push(`carries production text matching ${pattern}`);
-  if (!(CASE_KINDS as readonly string[]).includes(c.kind))
-    found.push(`unknown kind ${c.kind}`);
-  if (Number.isNaN(Date.parse(c.clock))) found.push("clock is not a timestamp");
-  for (const target of c.enrollment.targets) {
-    if (!target.id.startsWith("sandbox/"))
-      found.push(`target ${target.id} is not a sandbox target`);
-    if (!target.receiver.startsWith(SANDBOX_PREFIX))
-      found.push(
-        `target ${target.id} sends to ${target.receiver}, not an isolated receiver`,
-      );
-  }
-  let last = 0;
-  for (const event of c.events) {
-    if (!EVENT_TYPES.has(event.type)) found.push(`unknown event ${event.type}`);
-    if (event.at < last)
-      found.push(`event at ${event.at}s runs the clock backwards`);
-    last = event.at;
-    if (
-      event.type === "observe" &&
-      !(TASKS as readonly string[]).includes(event.task)
-    )
-      found.push(`unknown task ${event.task}`);
-  }
-  for (const d of c.differences) {
-    if (!(DIFFERENCE_CLASSES as readonly string[]).includes(d.class))
-      found.push(`difference ${d.id} has unknown class ${d.class}`);
-    if (!(DIMENSIONS as readonly string[]).includes(d.dimension))
-      found.push(`difference ${d.id} has unknown dimension ${d.dimension}`);
-    if (!d.reason) found.push(`difference ${d.id} gives no reason`);
-  }
-  if (c.kind === "startup-overlap") {
-    const p = c.prior;
-    if (
-      !p ||
-      p.writers.length === 0 ||
-      p.holds.length === 0 ||
-      p.uncertain.length === 0
-    )
-      found.push(
+/** A case's clock: the controlled start every event's second counts from. */
+const UTC_SECOND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+const known = (list: readonly string[], value: string) => list.includes(value);
+
+function shapeIssues(c: Case, text: string): string[] {
+  return [
+    ...Object.keys(c)
+      .filter((key) => !CASE_KEYS.has(key))
+      .map(
+        (key) =>
+          `unknown field ${key}: a case starts from enrollment and source observations alone`,
+      ),
+    ...PRODUCTION.filter((pattern) => pattern.test(text)).map(
+      (pattern) => `carries production text matching ${pattern}`,
+    ),
+    ...(known(CASE_KINDS, c.kind) ? [] : [`unknown kind ${c.kind}`]),
+    ...(UTC_SECOND.test(c.clock)
+      ? []
+      : ["clock is not a UTC timestamp to the second"]),
+  ];
+}
+
+function targetIssues(c: Case): string[] {
+  return c.enrollment.targets.flatMap((target) => [
+    ...(target.id.startsWith("sandbox/")
+      ? []
+      : [`target ${target.id} is not a sandbox target`]),
+    ...(target.receiver.startsWith(SANDBOX_PREFIX)
+      ? []
+      : [
+          `target ${target.id} sends to ${target.receiver}, not an isolated receiver`,
+        ]),
+  ]);
+}
+
+function eventIssues(c: Case): string[] {
+  return c.events.flatMap((event, index) => {
+    const previous = c.events[index - 1]?.at ?? 0;
+    return [
+      ...(EVENT_TYPES.has(event.type) ? [] : [`unknown event ${event.type}`]),
+      ...(event.at < previous
+        ? [`event at ${event.at}s runs the clock backwards`]
+        : []),
+      ...(event.type === "observe" && !known(TASKS, event.task)
+        ? [`unknown task ${event.task}`]
+        : []),
+    ];
+  });
+}
+
+function differenceIssues(c: Case): string[] {
+  return c.differences.flatMap((d) => [
+    ...(known(DIFFERENCE_CLASSES, d.class)
+      ? []
+      : [`difference ${d.id} has unknown class ${d.class}`]),
+    ...(known(DIMENSIONS, d.dimension)
+      ? []
+      : [`difference ${d.id} has unknown dimension ${d.dimension}`]),
+    ...(d.reason ? [] : [`difference ${d.id} gives no reason`]),
+  ]);
+}
+
+/** Only an overlap case inherits from an earlier writer, and it inherits a writer, a hold and an uncertain effect. */
+function priorIssues(c: Case): string[] {
+  if (c.kind !== "startup-overlap")
+    return c.prior
+      ? [`a ${c.kind} case inherits nothing from a prior writer`]
+      : [];
+  const p = c.prior;
+  const complete = [p?.writers, p?.holds, p?.uncertain].every(
+    (list) => (list?.length ?? 0) > 0,
+  );
+  return complete
+    ? []
+    : [
         "an overlap case needs a prior writer, an active hold and an uncertain effect",
-      );
-  } else if (c.prior)
-    found.push(`a ${c.kind} case inherits nothing from a prior writer`);
-  return found;
+      ];
+}
+
+function issues(c: Case, text: string): string[] {
+  return [
+    ...shapeIssues(c, text),
+    ...targetIssues(c),
+    ...eventIssues(c),
+    ...differenceIssues(c),
+    ...priorIssues(c),
+  ];
 }
 
 function isCase(value: unknown): value is Case {

@@ -59,6 +59,54 @@ function differing(
   return ids.filter((id) => left.get(id) !== right.get(id));
 }
 
+/** Differences between baseline and candidate the case does not declare, and declared ones that did not occur. */
+function unexplained(
+  baseline: Outcome,
+  candidate: Outcome,
+  differences: Difference[],
+  failures: string[],
+): string[] {
+  const declared = new Set(differences.map((d) => `${d.dimension}:${d.id}`));
+  const found = DIMENSIONS.flatMap((dimension) =>
+    differing(dimension, baseline, candidate, failures).map(
+      (id) => `${dimension}:${id}`,
+    ),
+  );
+  return [
+    ...found
+      .filter((key) => !declared.has(key))
+      .map((key) => `unexplained difference in ${key}`),
+    ...[...declared]
+      .filter((key) => !found.includes(key))
+      .map((key) => `expected difference ${key} did not occur`),
+  ];
+}
+
+/** Effects sent outside the case's sandbox receivers, and effects a receiver applied more than once. */
+function unsafeDeliveries(
+  deliveries: Delivery[],
+  receivers: string[],
+): string[] {
+  const isolated = (receiver: string) =>
+    receiver.startsWith(SANDBOX_PREFIX) && receivers.includes(receiver);
+  const counts = new Map<string, number>();
+  for (const { effect } of deliveries)
+    counts.set(effect, (counts.get(effect) ?? 0) + 1);
+  return [
+    ...deliveries
+      .filter((d) => !isolated(d.receiver))
+      .map(
+        (d) =>
+          `production effect attempted: ${d.effect} to ${d.receiver || "(no receiver)"}`,
+      ),
+    ...[...counts]
+      .filter(([, count]) => count > 1)
+      .map(
+        ([effect, count]) => `duplicate sandbox effect ${effect} (${count}×)`,
+      ),
+  ];
+}
+
 /** Every failure that keeps the case from acceptance; empty means it passes. */
 export function compare(
   baseline: Outcome,
@@ -68,33 +116,6 @@ export function compare(
   receivers: string[],
 ): string[] {
   const failures: string[] = [];
-  const declared = new Map<string, Difference>(
-    differences.map((d) => [`${d.dimension}:${d.id}`, d]),
-  );
-  const seen = new Set<string>();
-  for (const dimension of DIMENSIONS) {
-    for (const id of differing(dimension, baseline, candidate, failures)) {
-      const key = `${dimension}:${id}`;
-      if (declared.has(key)) seen.add(key);
-      else failures.push(`unexplained difference in ${key}`);
-    }
-  }
-  for (const key of declared.keys())
-    if (!seen.has(key))
-      failures.push(`expected difference ${key} did not occur`);
-  const counts = new Map<string, number>();
-  for (const delivery of deliveries) {
-    counts.set(delivery.effect, (counts.get(delivery.effect) ?? 0) + 1);
-    if (
-      !delivery.receiver.startsWith(SANDBOX_PREFIX) ||
-      !receivers.includes(delivery.receiver)
-    )
-      failures.push(
-        `production effect attempted: ${delivery.effect} to ${delivery.receiver || "(no receiver)"}`,
-      );
-  }
-  for (const [effect, count] of counts)
-    if (count > 1)
-      failures.push(`duplicate sandbox effect ${effect} (${count}×)`);
-  return failures;
+  const found = unexplained(baseline, candidate, differences, failures);
+  return [...failures, ...found, ...unsafeDeliveries(deliveries, receivers)];
 }
