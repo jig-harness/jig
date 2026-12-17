@@ -23,6 +23,16 @@ const rows = async (file: string) =>
         .map((cell) => cell.trim().replace(/^`([^`]+)`$/, "$1")),
     );
 const operations = await rows("operations.md");
+const compareRows = (
+  left: (string | undefined)[],
+  right: (string | undefined)[],
+) => {
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const compared = (left[index] ?? "").localeCompare(right[index] ?? "");
+    if (compared !== 0) return compared;
+  }
+  return 0;
+};
 function mappedClass(name: string) {
   assert(Object.hasOwn(classes, name));
   return classes[name as keyof typeof classes];
@@ -41,8 +51,8 @@ assert.deepEqual(
       assert(guard && result, `missing guard or outcome for ${id} ${kind}`);
       return [id, kind, retry];
     })
-    .sort(),
-  required.sort(),
+    .sort(compareRows),
+  required.sort(compareRows),
 );
 const db = new Database(":memory:");
 db.exec("PRAGMA foreign_keys=ON");
