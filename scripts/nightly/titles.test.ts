@@ -336,7 +336,7 @@ describe("finding a recorded test in the source", () => {
     );
   });
 
-  test("reads a script's imports past its #! line, and refuses an import that does not parse", () => {
+  test("reads a script's imports past its #! line, resolves own-file tests first, and refuses an unparsable import on fallback", () => {
     const root = repo({
       "lib/suite.ts":
         '#!/usr/bin/env bun\nexport const suite = () => test("a shared case of note", () => {});\n',
@@ -346,8 +346,63 @@ describe("finding a recorded test in the source", () => {
     });
     const titles = new TitleIndex(root);
     expect(titles.has("lib/a.test.ts", "a shared case of note")).toBe(true);
-    expect(() => titles.has("lib/b.test.ts", "a test")).toThrow(
+    expect(titles.has("lib/b.test.ts", "a test")).toBe(true);
+    expect(() => titles.has("lib/b.test.ts", "a test not in b")).toThrow(
       UnparsableSource,
+    );
+    expect(() =>
+      new TitleIndex(root, { prefilter: false }).has("lib/b.test.ts", "a test"),
+    ).toThrow(UnparsableSource);
+  });
+
+  test("expands imports one depth at a time and keeps reached files before descending further", () => {
+    const root = repo({
+      "lib/deep-broken.ts": 'export const x = test("unclosed", () => {\n',
+      "lib/suite.ts": [
+        'import "./deep-broken.ts";',
+        "export const suite = () => {",
+        '  test("first shared case of note", () => {});',
+        '  test("second shared case of note", () => {});',
+        "};",
+      ].join("\n"),
+      "lib/a.test.ts": 'import { suite } from "./suite.ts";\nsuite();\n',
+    });
+    const titles = new TitleIndex(root);
+    expect(titles.has("lib/a.test.ts", "first shared case of note")).toBe(true);
+    expect(titles.has("lib/a.test.ts", "second shared case of note")).toBe(
+      true,
+    );
+    expect(() => titles.has("lib/a.test.ts", "a missing case")).toThrow(
+      UnparsableSource,
+    );
+  });
+
+  test("does not short-circuit a percent title before checking deeper .each runner upgrades", () => {
+    const root = repo({
+      "lib/each.ts": "export const rows = () => ({ row: test.each([[1]]) });\n",
+      "lib/plain.ts": [
+        'import "./each.ts";',
+        "export const plain = () => ({ row: test });",
+      ].join("\n"),
+      "lib/a.test.ts": [
+        'import { plain } from "./plain.ts";',
+        "const { row } = plain();",
+        'row("covers 100%% of the table", () => {});',
+      ].join("\n"),
+    });
+    const prefiltered = new TitleIndex(root);
+    const unfiltered = new TitleIndex(root, { prefilter: false });
+    expect(prefiltered.has("lib/a.test.ts", "covers 100% of the table")).toBe(
+      true,
+    );
+    expect(prefiltered.has("lib/a.test.ts", "covers 100%% of the table")).toBe(
+      false,
+    );
+    expect(unfiltered.has("lib/a.test.ts", "covers 100% of the table")).toBe(
+      true,
+    );
+    expect(unfiltered.has("lib/a.test.ts", "covers 100%% of the table")).toBe(
+      false,
     );
   });
 });
