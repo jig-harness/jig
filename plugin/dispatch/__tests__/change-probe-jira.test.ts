@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { setFallbackCounts } from "../../shared/outbound/fallback-share.ts";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callerForChild } from "../../shared/outbound/ledger.ts";
@@ -17,10 +17,13 @@ import {
   type JiraProbeDeps,
 } from "../lib/change-probe-jira.ts";
 import {
+  hasJiraProbeScope,
   jiraProbeScopes,
   rememberJiraRepository,
   type JiraProbeScope,
 } from "../lib/jira-probe-scopes.ts";
+import { cachedNativeProbeKeysResult } from "../lib/sources/served-reads.ts";
+import { snapshotOf } from "../lib/sources/queue-snapshot.ts";
 import {
   parseMachineConfigText,
   type MachineConfig,
@@ -36,6 +39,54 @@ const machineRead = parseMachineConfigText(
 );
 if (!machineRead.ok) throw new Error(machineRead.failure.reason);
 const machine: MachineConfig = machineRead.value;
+
+const savedIssue = {
+  identifier: "APP-7",
+  title: "Saved issue",
+  url: null,
+  priority: 2,
+  type: null,
+  size: null,
+  createdAt: "2026-02-01T10:00:00Z",
+  state: { id: "open", name: "Open", type: "started" },
+  assignee: null,
+  labels: [],
+  isEpic: false,
+  hasOpenChildren: false,
+  truncated: [],
+  nativeRow: {
+    identifier: "APP-7",
+    value: {
+      issue: {
+        key: "APP-7",
+        fields: {
+          summary: "Saved issue",
+          status: {
+            id: "open",
+            name: "Open",
+            statusCategory: { key: "indeterminate" },
+          },
+          issuetype: { name: "Task" },
+          created: "2026-02-01T10:00:00Z",
+          updated: "2026-02-01T10:00:00Z",
+        },
+      },
+      children: [],
+    },
+  },
+};
+
+function savedSnapshot(issue: unknown = savedIssue, relations: unknown[] = []) {
+  return {
+    version: 1,
+    readAt: 1000,
+    fullAt: 1000,
+    since: isoFromMs(0),
+    open: [{ issue, relations, parent: null }],
+    progress: [],
+    pool: {},
+  };
+}
 
 function fake(dir: string): {
   deps: JiraProbeDeps;
@@ -93,7 +144,7 @@ function fake(dir: string): {
       ...liveJiraProbe,
       dir,
       clock: { now: () => clock.now },
-      scopes: async () => ok([scope]),
+      scopes: async () => ok({ scopes: [scope], dropped: [] }),
       wake: async (path) => {
         wakes.push(path);
         return ok("woken");
@@ -118,6 +169,222 @@ async function fixture(fn: (dir: string) => Promise<void>): Promise<void> {
 }
 
 describe("the Jira change probe", () => {
+  it("rejects incomplete saved issue and relation shapes before serving them", () => {
+    expect(
+      snapshotOf(
+        savedSnapshot({ ...savedIssue, state: { id: "open", name: "Open" } }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(savedSnapshot({ ...savedIssue, assignee: {} }), "jira"),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot(savedIssue, [{ issue: "APP-8", state: null }]),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot(savedIssue, [
+          { issue: "APP-8", type: "blocked_by", state: "started" },
+        ]),
+        "jira",
+      ),
+    ).not.toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({ ...savedIssue, nativeRow: { identifier: "APP-7" } }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({ ...savedIssue, nativeRow: undefined }),
+        "jira",
+      ),
+    ).not.toBeNull();
+    const nativeShape = JSON.stringify(["queue-state:Open"]);
+    expect(
+      snapshotOf(
+        {
+          ...savedSnapshot({ ...savedIssue, nativeRow: undefined }),
+          shape: nativeShape,
+        },
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf({ ...savedSnapshot(), shape: nativeShape }, "jira"),
+    ).not.toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            identifier: "APP-7",
+            value: { issue: {}, children: [null] },
+          },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: { identifier: "APP-7", value: {} },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: { identifier: "APP-7", value: {} },
+        }),
+        "github",
+      ),
+    ).not.toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            ...savedIssue.nativeRow,
+            value: {
+              ...savedIssue.nativeRow.value,
+              issue: {
+                ...savedIssue.nativeRow.value.issue,
+                fields: {
+                  ...savedIssue.nativeRow.value.issue.fields,
+                  status: { id: "open", name: "Open" },
+                },
+              },
+            },
+          },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            ...savedIssue.nativeRow,
+            value: {
+              ...savedIssue.nativeRow.value,
+              issue: {
+                ...savedIssue.nativeRow.value.issue,
+                fields: {
+                  ...savedIssue.nativeRow.value.issue.fields,
+                  updated: "not a timestamp",
+                },
+              },
+            },
+          },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            ...savedIssue.nativeRow,
+            value: {
+              ...savedIssue.nativeRow.value,
+              children: [
+                {
+                  key: "APP-8",
+                  fields: {
+                    parent: { key: "APP-7" },
+                    status: {
+                      name: "Open",
+                      statusCategory: { key: "indeterminate" },
+                    },
+                    issuetype: { name: "Task" },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        "jira",
+      ),
+    ).not.toBeNull();
+    expect(
+      snapshotOf(
+        savedSnapshot({
+          ...savedIssue,
+          nativeRow: {
+            ...savedIssue.nativeRow,
+            value: {
+              ...savedIssue.nativeRow.value,
+              children: [
+                {
+                  key: "APP-8",
+                  fields: {
+                    parent: { key: "APP-7" },
+                    status: {
+                      name: "Open",
+                      statusCategory: { key: "indeterminate" },
+                    },
+                    issuetype: { name: "Task" },
+                    resolution: { name: 7 },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        "jira",
+      ),
+    ).toBeNull();
+  });
+
+  it("retains only unreadable repository paths, not ones removed from the configuration", async () => {
+    await fixture(async (dir) => {
+      const { deps, clock, scope } = fake(dir);
+      const state = () =>
+        JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as {
+          scopes: Record<string, { checkedAt: number; paths?: string[] }>;
+        };
+      const [app, documentation] = scope.paths as [string, string];
+      await probeJira(machine, true, deps);
+      expect(state().scopes[scope.id]?.paths).toEqual([app, documentation]);
+
+      // A repository that only failed to read keeps its path and older cursor.
+      deps.scopes = async () =>
+        ok({ scopes: [{ ...scope, paths: [app] }], dropped: [documentation] });
+      const before = state().scopes[scope.id]?.checkedAt;
+      clock.now += 5 * MINUTE;
+      await probeJira(machine, true, deps);
+      expect(state().scopes[scope.id]).toMatchObject({
+        checkedAt: before,
+        paths: [app, documentation],
+      });
+
+      // Once it reads again its cursor advances over both repositories.
+      deps.scopes = async () => ok({ scopes: [scope], dropped: [] });
+      clock.now += 5 * MINUTE;
+      await probeJira(machine, true, deps);
+      expect(state().scopes[scope.id]?.paths).toEqual([app, documentation]);
+      expect(state().scopes[scope.id]?.checkedAt).toBeGreaterThan(before ?? 0);
+
+      // Removing a repository from the configuration stops retaining its path.
+      deps.scopes = async () =>
+        ok({ scopes: [{ ...scope, paths: [app] }], dropped: [] });
+      clock.now += 5 * MINUTE;
+      await probeJira(machine, true, deps);
+      expect(state().scopes[scope.id]?.paths).toEqual([app]);
+    });
+  });
+
   it("uses one existence search for each scope and wakes it for a comment, assignment or transition", async () => {
     await fixture(async (dir) => {
       const { deps, clock, calls, wakes, issues, scope } = fake(dir);
@@ -371,7 +638,7 @@ serve:
       deps.scopes = async () => {
         const found = await jiraProbeScopes(configured.value, cache, env);
         if (!found.ok) throw new Error(found.failure.reason);
-        const scopes = found.value;
+        const scopes = found.value.scopes;
         expect(scopes).toHaveLength(1);
         expect(scopes[0]).toMatchObject({
           identities: ["served"],
@@ -379,16 +646,224 @@ serve:
           paths: scope.paths,
           keys: ["APP-7"],
         });
-        return ok(
-          scopes.map((found) => ({
+        return ok({
+          scopes: scopes.map((found) => ({
             ...found,
             transport: scope.transport,
           })),
-        );
+          dropped: found.value.dropped,
+        });
       };
       const report = await probeJira(configured.value, true, deps);
       expect(report.scopes[0]?.status).toBe("unchanged");
       expect(JSON.stringify(cache.get(saved))).toBe(before);
     });
+  });
+
+  it("rejects a saved snapshot with a malformed open entry as unreadable", () => {
+    const entries = new Map<string, unknown>();
+    const cache: PickupReads = {
+      get: <T>(key: string) => (entries.get(key) as T | undefined) ?? null,
+      set: (key, value) => {
+        entries.set(key, value);
+      },
+    };
+    const site = "https://example.atlassian.net";
+    const header = `Basic ${Buffer.from("operator@example.com:mock-token").toString("base64")}`;
+    const credential = credentialKey("jira", header);
+    entries.set(`jira:APP:queue:served:${site}|#native-v1:${credential}`, {
+      version: 1,
+      readAt: 1000,
+      fullAt: 1000,
+      since: isoFromMs(0),
+      open: [{ issue: {} }],
+      progress: [],
+      pool: {},
+    });
+    const found = cachedNativeProbeKeysResult(
+      "jira",
+      site,
+      "APP",
+      credential,
+      "served",
+      cache,
+    );
+    expect(found.ok).toBe(false);
+    if (!found.ok)
+      expect(found.failure.reason).toContain(
+        "the saved jira queue for served is invalid",
+      );
+  });
+
+  it("skips and reports a corrupt saved repository scope while probing a valid one", async () => {
+    await fixture(async (dir) => {
+      const valid = "/repos/app";
+      const corrupt = "/repos/corrupt";
+      const configured = parseMachineConfigText(
+        `repositories:
+  - path: ${valid}
+    stages: [pickup]
+  - path: ${corrupt}
+    stages: [rearm]
+serve:
+  - name: Example
+    forge: []
+    tracker: { jira: served }
+`,
+        "test.yaml",
+      );
+      if (!configured.ok) throw new Error(configured.failure.reason);
+      const site = "https://example.atlassian.net";
+      const section = readSection(
+        `issue_tracker: { adapter: jira, team: APP, jira: { site: ${site} } }`,
+        "main:.config/jig.yaml",
+      );
+      if (!section.ok) throw new Error(section.failure.reason);
+      const entries = new Map<string, unknown>();
+      const cache: PickupReads = {
+        get: <T>(key: string) => (entries.get(key) as T | undefined) ?? null,
+        set: (key, value) => {
+          entries.set(key, value);
+        },
+      };
+      rememberJiraRepository(
+        {
+          ...section.value,
+          repo: { path: valid, slug: "test/app", defaultBranch: "main" },
+        },
+        cache,
+      );
+      cache.set(`jira-probe-repository:${corrupt}`, {
+        site,
+        apiBase: null,
+        project: 7,
+        identity: null,
+      });
+      const env = {
+        JIRA_EMAIL: "operator@example.com",
+        JIRA_API_TOKEN: "mock-token",
+      };
+      const discovered = hasJiraProbeScope(configured.value);
+      expect(discovered).toEqual(ok(true));
+      const found = await jiraProbeScopes(configured.value, cache, env);
+      expect(found.ok).toBe(true);
+      if (!found.ok) return;
+      expect(found.value.dropped).toEqual([corrupt]);
+      expect(found.value.scopes).toHaveLength(1);
+      expect(found.value.scopes[0]).toMatchObject({
+        paths: [valid],
+        project: "APP",
+        identities: ["served"],
+      });
+      const report = await probeJira(configured.value, false, {
+        ...liveJiraProbe,
+        dir,
+        clock: { now: () => BEGIN },
+        scopes: async () => found,
+        search: async () => false,
+        wake: async () => ok("woken"),
+        allowance: () => null,
+      });
+      expect(report.dropped).toEqual([corrupt]);
+      expect(report.scopes).toHaveLength(1);
+      expect(report.scopes[0]?.paths).toEqual([valid]);
+    });
+  });
+
+  it("drops a repository with an unreadable saved queue while probing another project", async () => {
+    const broken = "/repos/broken";
+    const valid = "/repos/app";
+    const configured = parseMachineConfigText(
+      `repositories:
+  - path: ${broken}
+    stages: [pickup]
+  - path: ${valid}
+    stages: [pickup]
+serve:
+  - name: Example
+    forge: []
+    tracker: { jira: served }
+`,
+      "test.yaml",
+    );
+    if (!configured.ok) throw new Error(configured.failure.reason);
+    const site = "https://example.atlassian.net";
+    const app = readSection(
+      `issue_tracker: { adapter: jira, team: APP, jira: { site: ${site} } }`,
+      "main:.config/jig.yaml",
+    );
+    const ops = readSection(
+      `issue_tracker: { adapter: jira, team: OPS, jira: { site: ${site} } }`,
+      "main:.config/jig.yaml",
+    );
+    if (!app.ok) throw new Error(app.failure.reason);
+    if (!ops.ok) throw new Error(ops.failure.reason);
+    const entries = new Map<string, unknown>();
+    const cache: PickupReads = {
+      get: <T>(key: string) => (entries.get(key) as T | undefined) ?? null,
+      set: (key, value) => {
+        entries.set(key, value);
+      },
+    };
+    rememberJiraRepository(
+      {
+        ...app.value,
+        repo: { path: valid, slug: "test/app", defaultBranch: "main" },
+      },
+      cache,
+    );
+    rememberJiraRepository(
+      {
+        ...ops.value,
+        repo: { path: broken, slug: "test/broken", defaultBranch: "main" },
+      },
+      cache,
+    );
+    const env = {
+      JIRA_EMAIL: "operator@example.com",
+      JIRA_API_TOKEN: "mock-token",
+    };
+    const header = `Basic ${Buffer.from("operator@example.com:mock-token").toString("base64")}`;
+    const credential = credentialKey("jira", header);
+    entries.set(`jira:OPS:queue:served:${site}|#native-v1:${credential}`, {
+      version: 1,
+      readAt: 1000,
+      fullAt: 1000,
+      since: isoFromMs(0),
+      open: [{ issue: {} }],
+      progress: [],
+      pool: {},
+    });
+    const found = await jiraProbeScopes(configured.value, cache, env);
+    expect(found.ok).toBe(true);
+    if (!found.ok) return;
+    expect(found.value.dropped).toEqual([broken]);
+    expect(found.value.droppedReasons).toEqual({
+      [broken]: "the saved jira queue for served is invalid",
+    });
+    expect(found.value.scopes).toHaveLength(1);
+    expect(found.value.scopes[0]).toMatchObject({
+      paths: [valid],
+      project: "APP",
+      identities: ["served"],
+    });
+    const dir = mkdtempSync(join(tmpdir(), "jira-change-probe-"));
+    try {
+      const report = await probeJira(configured.value, false, {
+        ...liveJiraProbe,
+        dir,
+        clock: { now: () => BEGIN },
+        scopes: async () => found,
+        search: async () => false,
+        wake: async () => ok("woken"),
+        allowance: () => null,
+      });
+      expect(report.dropped).toEqual([broken]);
+      expect(report.droppedReasons).toEqual({
+        [broken]: "the saved jira queue for served is invalid",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

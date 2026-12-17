@@ -84,7 +84,7 @@ if (args[0] === "print") process.exit(113);
   writeFileSync(
     driver,
     `Object.defineProperty(process, "platform", { value: process.env.TEST_PLATFORM ?? "darwin" });
-const { installDispatch, dispatchJobSpec, probeJobSpec } = await import(${JSON.stringify(install)});
+const { installDispatch, dispatchJobSpec, probeJobSpec, jiraProbeJobSpec } = await import(${JSON.stringify(install)});
 const { managedEnvironment, updateJob } = await import(${JSON.stringify(scheduler)});
 const { capturedEnvironment } = await import(${JSON.stringify(environment)});
 const { parseMachineConfigText } = await import(${JSON.stringify(machineConfig)});
@@ -94,7 +94,7 @@ try {
   if (mode === "write") {
     const captured = capturedEnvironment(names, process.env, managedEnvironment(dispatchJobSpec(5)));
     if (!captured.ok) throw new Error(captured.failure.reason);
-    for (const spec of [dispatchJobSpec(5, null, process.env, captured.value), probeJobSpec(null, process.env, captured.value)]) {
+    for (const spec of [dispatchJobSpec(5, null, process.env, captured.value), probeJobSpec(null, process.env, captured.value), jiraProbeJobSpec(null, process.env, captured.value)]) {
       const job = await updateJob(spec);
       if (!job.ok) throw new Error(job.failure.reason);
       console.log(job.value);
@@ -170,6 +170,15 @@ describe.skipIf(process.platform === "win32")(
       expect(probeEnv.REPLACED_TOKEN).toBe("new-secret-value");
       expect(probeEnv.JIRA_TOKEN_COMMAND).toBeUndefined();
       expect(statSync(probe).mode & 0o777).toBe(0o600);
+      const jira = join(f.agents, "dev.jig.dispatch-probe-jira.plist");
+      const jiraEnv = launchdEnvironment(readFileSync(jira, "utf8"));
+      expect(jiraEnv.JIRA_TOKEN_COMMAND).toBe("broker token --kept-secret");
+      expect(jiraEnv.REPLACED_TOKEN).toBe("new-secret-value");
+      expect(jiraEnv.NEW_TOKEN).toBe("captured-secret");
+      expect(jiraEnv.HOME).toBe(f.home);
+      expect(jiraEnv.PATH).toBe(f.path);
+      expect(jiraEnv.JIG_HOME).toBe(join(f.home, ".jig"));
+      expect(statSync(jira).mode & 0o777).toBe(0o600);
     });
 
     test("a first install, with no job installed, carries nothing forward", () => {
@@ -180,6 +189,11 @@ describe.skipIf(process.platform === "win32")(
       expect(env.JIRA_TOKEN_COMMAND).toBeUndefined();
       expect(env.HOME).toBe(f.home);
       expect(statSync(f.plist).mode & 0o777).toBe(0o600);
+      const jira = join(f.agents, "dev.jig.dispatch-probe-jira.plist");
+      const jiraEnv = launchdEnvironment(readFileSync(jira, "utf8"));
+      expect(jiraEnv.JIRA_TOKEN_COMMAND).toBeUndefined();
+      expect(jiraEnv.HOME).toBe(f.home);
+      expect(statSync(jira).mode & 0o777).toBe(0o600);
     });
 
     test("the preview names the kept and captured variables and never shows a value", () => {

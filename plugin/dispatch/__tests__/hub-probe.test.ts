@@ -178,7 +178,11 @@ function harness(machineOverrides: Partial<MachineConfig> = {}) {
         hubDeps,
         // The Jira job reads no scope it did not discover in a spawned tick, so
         // the case supplies them instead of reading the developer's state.
-        { dir: join(dir, "jira"), clock, scopes: async () => ok([]) },
+        {
+          dir: join(dir, "jira"),
+          clock,
+          scopes: async () => ok({ scopes: [], dropped: [] }),
+        },
       );
       return {
         code,

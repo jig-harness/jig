@@ -288,11 +288,31 @@ it("reinterprets cached queue relations when a repository changes its Jira link 
   };
   const root = issue("TEAM-1");
   const blocker = issue("TEAM-2", [], "elsewhere");
-  const raw = (row: PoolIssue) => ({
-    identifier: row.identifier,
-    value: row,
-    parent: null,
-  });
+  const rows = new Map<string, PoolIssue>();
+  const raw = (row: PoolIssue) => {
+    rows.set(row.identifier, row);
+    return {
+      identifier: row.identifier,
+      value: {
+        issue: {
+          key: row.identifier,
+          fields: {
+            summary: row.title,
+            status: {
+              id: row.state.id,
+              name: row.state.name,
+              statusCategory: { key: "indeterminate" },
+            },
+            issuetype: { name: "Task" },
+            created: "2026-01-01T00:00:00.000+0000",
+            updated: "2026-01-01T00:00:00.000+0000",
+          },
+        },
+        children: [],
+      },
+      parent: null,
+    };
+  };
   let queueReads = 0;
   let projections = 0;
   const tracker = (relation: "blocks" | "blocked_by") =>
@@ -312,7 +332,8 @@ it("reinterprets cached queue relations when a repository changes its Jira link 
         issue: async (key: string) =>
           key === "TEAM-2" ? raw(blocker) : raw(root),
         children: async () => [],
-        project: async (row: { value: unknown }) => row.value as PoolIssue,
+        project: async (row: { identifier: string }) =>
+          rows.get(row.identifier) as PoolIssue,
         projectRelations: async (row: { identifier: string }) => {
           projections++;
           return row.identifier === "TEAM-1"

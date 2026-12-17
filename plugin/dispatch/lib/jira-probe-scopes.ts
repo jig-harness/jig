@@ -4,6 +4,7 @@ import { swallow } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
+  jiraAppIdentity,
   jiraAuthorization,
   resolveJiraCredential,
 } from "../../skills/do-item/scripts/lib/tracker/jira/credential.ts";
@@ -72,20 +73,41 @@ export function rememberJiraRepository(
 }
 
 function repositoryScope(value: unknown): RepositoryScope | null {
+  const fields = savedScopeFields(value);
+  if (fields === null) return null;
+  try {
+    const settings = parseJiraSettings({
+      site: fields.site,
+      api_base: fields.apiBase,
+    });
+    requireSite(settings);
+    requestBase(settings);
+    return fields;
+  } catch (error) {
+    swallow(error, "read a saved Jira probe scope");
+    return null;
+  }
+}
+
+function savedScopeFields(value: unknown): RepositoryScope | null {
   if (
     !isRecord(value) ||
     typeof value.site !== "string" ||
-    (value.apiBase !== null && typeof value.apiBase !== "string") ||
     typeof value.project !== "string" ||
-    !KEY.test(`${value.project}-1`) ||
-    (value.identity !== null && typeof value.identity !== "string")
+    !KEY.test(`${value.project}-1`)
+  )
+    return null;
+  const { apiBase, identity } = value;
+  if (
+    (apiBase !== null && typeof apiBase !== "string") ||
+    (identity !== null && typeof identity !== "string")
   )
     return null;
   return {
     site: value.site,
-    apiBase: value.apiBase,
+    apiBase,
     project: value.project,
-    identity: value.identity,
+    identity,
   };
 }
 
@@ -99,35 +121,49 @@ export interface JiraProbeScope {
   transport: JiraTransport;
 }
 
+/** The Jira probe's scopes, and the saved repository scopes that did not read. */
+export interface JiraProbeScopesResult {
+  scopes: JiraProbeScope[];
+  /** The saved repository scopes that did not read, by repository path. */
+  dropped: string[];
+  /** Why a saved repository queue did not read, by repository path. */
+  droppedReasons?: Record<string, string>;
+}
+
+interface SavedRepository {
+  path: string;
+  stages: MachineConfig["repositories"][number]["stages"];
+  scope: RepositoryScope;
+}
+
 function fetchRepositories(
   machine: MachineConfig,
   cache: ScopeCache,
 ): Outcome<
-  {
-    path: string;
-    stages: MachineConfig["repositories"][number]["stages"];
-    scope: RepositoryScope;
-  }[],
+  { repositories: SavedRepository[]; dropped: string[] },
   "unreadable"
 > {
-  const repositories: {
-    path: string;
-    stages: MachineConfig["repositories"][number]["stages"];
-    scope: RepositoryScope;
-  }[] = [];
+  const repositories: SavedRepository[] = [];
+  const dropped: string[] = [];
   for (const { path, stages } of machine.repositories) {
     if (stages.length === 0) continue;
-    const cached = cache.get(cacheKey(path));
+    let cached: unknown;
+    try {
+      cached = cache.get(cacheKey(path));
+    } catch (error) {
+      swallow(error, "read a saved Jira probe scope");
+      dropped.push(path);
+      continue;
+    }
     if (cached === null || cached === undefined) continue;
     const scope = repositoryScope(cached);
-    if (scope === null)
-      return failed(
-        "unreadable",
-        `the saved Jira scope for ${path} is invalid`,
-      );
+    if (scope === null) {
+      dropped.push(path);
+      continue;
+    }
     repositories.push({ path, stages, scope });
   }
-  return ok(repositories);
+  return ok({ repositories, dropped });
 }
 
 function readCache<T>(
@@ -167,7 +203,10 @@ export function hasJiraProbeScope(
   const read = readCache((cache) => fetchRepositories(machine, cache));
   if (!read.ok) return read;
   if (!read.value.ok) return read.value;
-  return ok(read.value.value.length > 0);
+  return ok(
+    read.value.value.repositories.length > 0 ||
+      read.value.value.dropped.length > 0,
+  );
 }
 
 /** Resolve one credential for the host's Jira transport, then gather every repository and watched key of each scope. */
@@ -175,15 +214,15 @@ export async function jiraProbeScopes(
   machine: MachineConfig,
   cache?: ScopeCache,
   env = process.env,
-): Promise<Outcome<JiraProbeScope[], "unreadable">> {
+): Promise<Outcome<JiraProbeScopesResult, "unreadable">> {
   const readRepos =
     cache === undefined
       ? readCache((db) => fetchRepositories(machine, db))
       : ok(fetchRepositories(machine, cache));
   if (!readRepos.ok) return readRepos;
   if (!readRepos.value.ok) return readRepos.value;
-  const repos = readRepos.value.value;
-  if (repos.length === 0) return ok([]);
+  const { repositories: repos, dropped } = readRepos.value.value;
+  if (repos.length === 0) return ok({ scopes: [], dropped });
   const selected = resolveJiraCredential(env);
   if (!selected.ok)
     return failed("unreadable", selected.failure.reason, selected.failure);
@@ -193,8 +232,17 @@ export async function jiraProbeScopes(
     return failed("unreadable", header.failure.reason, header.failure);
   const connect = (base: string) =>
     jiraTransportWithCredential(base, selected.value, authorization);
+  const appIdentity = jiraAppIdentity(selected.value);
   const combine = (db: ScopeCache) =>
-    combineScopes(machine, repos, header.value, connect, db);
+    combineScopes(
+      machine,
+      repos,
+      dropped,
+      header.value,
+      appIdentity,
+      connect,
+      db,
+    );
   const combined =
     cache === undefined
       ? readCache(combine)
@@ -207,70 +255,141 @@ export async function jiraProbeScopes(
 
 function combineScopes(
   machine: MachineConfig,
-  repos: {
-    path: string;
-    stages: MachineConfig["repositories"][number]["stages"];
-    scope: RepositoryScope;
-  }[],
+  repos: SavedRepository[],
+  dropped: string[],
   header: string,
+  appIdentity: string | null,
   connect: (base: string) => JiraTransport,
   cache: ScopeCache,
-): Outcome<JiraProbeScope[], "unreadable"> {
+): Outcome<JiraProbeScopesResult, "unreadable"> {
   const credential = credentialKey("jira", header);
-  const people = (machine.serve ?? []).flatMap(({ tracker }) =>
-    tracker.jira === undefined ? [] : [tracker.jira],
-  );
+  const people = jiraPeople(machine);
   const scopes = new Map<string, JiraProbeScope>();
+  const droppedReasons: Record<string, string> = {};
   for (const { path, stages, scope } of repos) {
-    const { project, identity } = scope;
     // Recheck the outbound destination under this job's host policy, including any removed allowlist entry.
-    const settings = parseJiraSettings({
-      site: scope.site,
-      api_base: scope.apiBase,
-    });
-    const site = requireSite(settings);
-    const base = requestBase(settings);
-    const id = JSON.stringify([site, project, jiraBudgetKey(base, header)]);
-    const combined: JiraProbeScope = scopes.get(id) ?? {
-      id,
-      project,
-      get owner() {
-        return jiraQuotaOwner(base, header);
-      },
-      paths: [],
-      identities: [],
-      keys: [],
-      transport: connect(base),
-    };
-    combined.paths.push(path);
-    const identities = [
-      ...(stages.includes("pickup") ? people : []),
-      ...(identity === null ? [] : [identity]),
-    ];
-    combined.identities = [...new Set([...combined.identities, ...identities])];
+    const destination = scopeDestination(scope);
+    if (destination === null) {
+      dropped.push(path);
+      continue;
+    }
+    const identities = scopeIdentities(stages, scope.identity, people);
     const keys = identities.map((person) =>
       cachedNativeProbeKeysResult(
         "jira",
-        site,
-        project,
+        destination.site,
+        scope.project,
         credential,
         person,
         cache,
       ),
     );
-    const unreadable = keys.find((result) => !result.ok);
-    if (unreadable !== undefined && !unreadable.ok) return unreadable;
-    combined.keys = [
-      ...new Set([
-        ...combined.keys,
-        ...keys.flatMap((result) => (result.ok ? result.value : [])),
-      ]),
-    ];
-    scopes.set(id, combined);
+    // Keep the unreadable saved queue to its own repository: the other
+    // repositories and Jira projects still get probed this tick.
+    const unreadable = firstUnreadable(keys);
+    if (unreadable !== null) {
+      dropped.push(path);
+      droppedReasons[path] = unreadable.failure.reason;
+      continue;
+    }
+    const watched = watchedKeys(keys);
+    if (!watched.every((key) => KEY.test(key))) {
+      dropped.push(path);
+      continue;
+    }
+    addProbeScope(scopes, {
+      path,
+      project: scope.project,
+      destination,
+      identities,
+      keys: watched,
+      header,
+      appIdentity,
+      connect,
+    });
   }
-  return ok(
-    [...scopes.values()].filter(
+  return ok({
+    scopes: [...scopes.values()].filter(
       ({ identities, keys }) => identities.length > 0 || keys.length > 0,
     ),
+    dropped,
+    ...(Object.keys(droppedReasons).length === 0 ? {} : { droppedReasons }),
+  });
+}
+
+function jiraPeople(machine: MachineConfig): string[] {
+  return (machine.serve ?? []).flatMap(({ tracker }) =>
+    tracker.jira === undefined ? [] : [tracker.jira],
   );
+}
+
+function scopeDestination(scope: RepositoryScope): {
+  site: string;
+  base: string;
+} | null {
+  try {
+    const settings = parseJiraSettings({
+      site: scope.site,
+      api_base: scope.apiBase,
+    });
+    return { site: requireSite(settings), base: requestBase(settings) };
+  } catch (error) {
+    swallow(error, "validate a saved Jira probe scope");
+    return null;
+  }
+}
+
+function scopeIdentities(
+  stages: MachineConfig["repositories"][number]["stages"],
+  identity: string | null,
+  people: readonly string[],
+): string[] {
+  return [
+    ...(stages.includes("pickup") ? people : []),
+    ...(identity === null ? [] : [identity]),
+  ];
+}
+
+function watchedKeys(keys: Outcome<string[], "unreadable">[]): string[] {
+  return keys.flatMap((result) => (result.ok ? result.value : []));
+}
+
+function firstUnreadable(
+  keys: Outcome<string[], "unreadable">[],
+): Extract<Outcome<string[], "unreadable">, { ok: false }> | null {
+  for (const result of keys) if (!result.ok) return result;
+  return null;
+}
+
+function addProbeScope(
+  scopes: Map<string, JiraProbeScope>,
+  read: {
+    path: string;
+    project: string;
+    destination: { site: string; base: string };
+    identities: string[];
+    keys: string[];
+    header: string;
+    appIdentity: string | null;
+    connect: (base: string) => JiraTransport;
+  },
+): void {
+  const { path, project, destination, identities, keys } = read;
+  const { site, base } = destination;
+  const id = JSON.stringify([site, project, jiraBudgetKey(base, read.header)]);
+  const combined: JiraProbeScope = scopes.get(id) ?? {
+    id,
+    project,
+    get owner() {
+      return jiraQuotaOwner(base, read.header, read.appIdentity);
+    },
+    paths: [],
+    identities: [],
+    keys: [],
+    transport: read.connect(base),
+  };
+  combined.paths.push(path);
+  combined.identities = [...new Set([...combined.identities, ...identities])];
+  combined.keys = [...new Set([...combined.keys, ...keys])];
+  scopes.set(id, combined);
 }
