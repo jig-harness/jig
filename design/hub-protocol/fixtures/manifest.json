@@ -460,6 +460,17 @@
       "expectedInstancePath": "/payload/target/reviewAssignment/predecessorReservationId"
     },
     {
+      "path": "rejected/effect-reserve-review-page-first-with-predecessor.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "The first review page names no predecessor launch",
+      "expectedKeywords": [
+        "type",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target/reviewAssignment/predecessorReservationId"
+    },
+    {
       "path": "rejected/effect-reserve-review-page-wrong-workflow.json",
       "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
       "expect": "reject",

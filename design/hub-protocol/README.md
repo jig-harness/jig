@@ -576,11 +576,11 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `grant-changed` | `403` | Reload scope and restart from page 1 | No | Effective `(grantRevision, scopeDigest)` changed between paged keyset cursor requests (`feed`, `auth`, `host`) |
 | `owner-ineligible` | `403` | No | No | Host is not authorized (`ownerEligible: false`) to hold an owner lease or execute owner duties (`host`) |
 | `authority-unverified` | `403` | No | No | Protected forge/tracker mode history missing, disputed, or bound to a different hub instance or `authorityGeneration` (`host`, local harness) |
-| `effect-forbidden` | `403` | No | No | Requested `effectKind` or target is barred by policy, work stop, human hold or delegated-merge exclusions (`host`, local harness) |
+| `effect-forbidden` | `403` | No | No | Requested `effectKind` or target is barred by policy, work stop, human hold, delegated-merge exclusions or review page admission (`host`, local harness) |
 | `not-found` | `404` | No | No | Unknown route on this listener, unknown `workId`/`requestId`/`reservationId`, or unauthorized hidden resource (`receipt.get` returns `404` to avoid confirming existence) |
 | `unknown-target` | `404` | No | No | Target repository, PR or tracker item is not present in the hub's known inventory (`host`, `feed`) |
 | `method-not-allowed` | `405` | No | No | HTTP verb not allowed on this route (all listeners) |
-| `stale-revision` | `409` | Re-read and re-evaluate | No | `expectedEvidenceRevision`, `sourceRevision` or `expectedHeadSha` does not match current authoritative state (`feed`, `host`, `effect.*`) |
+| `stale-revision` | `409` | Re-read and re-evaluate | No | `expectedEvidenceRevision`, `sourceRevision`, `expectedHeadSha` or a review page's inventory binding does not match current authoritative state (`feed`, `host`, `effect.*`) |
 | `stale-generation` | `409` | Re-read and re-evaluate | No | `evaluationGeneration`, `ownerGeneration` or `authorityGeneration` is superseded (`host`, `effect.*`) |
 | `stale-recovery-epoch` | `409` | Fetch `POST /v1/epoch` then re-sign | No | `X-Jig-Recovery-Epoch` does not match hub's active recovery epoch (`host`) |
 | `incarnation-fenced` | `409` | Stop old incarnation; use active incarnation | No | `X-Jig-Incarnation` belongs to a prior incarnation fenced by an authenticated restart advance (`host`) |

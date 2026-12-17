@@ -371,13 +371,19 @@ decision only. It cannot authorize another handoff.
 
 **Review page admission.** The Hub decides each page launch from its own
 records: the frozen inventory it served through `OP-HOST-08` and the launch
-effects it recorded for the attempt. A `reviewContinuation`, a locally held
-page proposal or a dispatcher's account of earlier pages is never authority.
-Under the work-partition writer lock, `effect.reserve` and again
-`effect.consume` refuse a `launch` unless every condition holds:
+effects it recorded for the attempt. It keeps both durably in the work
+partition until the attempt closes. A `reviewContinuation` or a locally held
+page proposal never authorizes a launch. A review attempt is paged once its
+first consumed launch carries a `reviewAssignment`. A page is identified by
+`(attempt, inventoryDigest, offset, count)`; the dispatcher's `orderId` is
+not part of that identity. Under the work-partition writer lock,
+`effect.reserve` and again `effect.consume` refuse a `launch` unless every
+condition holds:
 
-1. A launch without `reviewAssignment` is the attempt's first consumed
-   launch. Every later launch in the attempt names a review page.
+1. A launch without `reviewAssignment` is admitted only when the attempt has
+   no consumed launch, and for `review.respond` only when the Hub retains no
+   current inventory for the work that holds a summary finding or spans more
+   than one page. Every later launch in the attempt names a review page.
 2. `inventoryDigest` names an inventory the Hub retains for this work,
    whose binding is still current. `total` equals its size, and `offset`
    with `count` is a page boundary the Hub served from it.
@@ -393,14 +399,22 @@ Under the work-partition writer lock, `effect.reserve` and again
    of two reservations for one page only the first consume is admitted.
 
 A changed or expired inventory binding is refused as `stale-revision`, any
-other failed condition as `effect-forbidden`. The Hub records a
-`reviewPageResult` only from the `launch-exited` settlement of a launch that
-assigned a page, and only when its `assignmentDigest` matches that
-assignment. A settlement without it, a non-zero exit, `definite-refusal` or
-`confirmed-absent` leaves the page unfinished, so no later page can be
-admitted in the attempt. `work.result (proposal)` for a paged review
-requires recorded page results covering offsets zero through `total` without
-a gap.
+other failed condition as `effect-forbidden`. A `launch-exited` settlement
+whose `reviewPageResult` does not match its launch's `assignmentDigest`, or
+that carries one for a launch with no page, is refused whole as
+`reconciliation-proof-invalid`. The host may send `launch-exited` again
+under a new key without the result. A settlement without a result, a
+non-zero exit, `definite-refusal` or `confirmed-absent` leaves the page
+unfinished, so no later page can be admitted in the attempt.
+`work.result (proposal)` for a paged review is refused as `effect-forbidden`
+unless recorded page results cover offsets zero through `total` without a
+gap.
+
+A recorded page result is the dispatcher's attestation, in the same class as
+the exit code it reports: the Hub guarantees the order, uniqueness and
+binding of pages, not the content of each page's outcomes. It retains each
+`resultDigest` as an audit commitment to the `review.proposed` payload the
+dispatcher verified.
 
 Hold page proposals locally until the full round is verified. Only then
 can the dispatcher submit a combined proposal or publish, or report a
