@@ -1,0 +1,28 @@
+{
+  "kind": "forge.observed",
+  "v": 1,
+  "id": "unavailable",
+  "payload": {
+    "idempotencyKey": "unavailable",
+    "observations": [
+      {
+        "sourceInstanceId": "forge",
+        "repo": "sample/app",
+        "prNumber": 1,
+        "sourceRevision": 10,
+        "observedAtMs": 10100,
+        "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+        "mergeableState": "unknown",
+        "unresolvedThreadCount": 0,
+        "state": "open",
+        "approvalEvidence": {
+          "forgeDecision": "unavailable",
+          "coverage": "unknown",
+          "events": [],
+          "baseRef": "main"
+        }
+      }
+    ]
+  }
+}

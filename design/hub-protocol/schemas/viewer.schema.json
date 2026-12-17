@@ -384,6 +384,62 @@
         }
       }
     },
+    "viewerApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "sourceRevision",
+        "observedAtMs",
+        "expiresAtMs",
+        "coverage",
+        "forgeDecision",
+        "jigRequirement",
+        "jigReason",
+        "humanHeadApproval",
+        "blockersComplete",
+        "approvalWait"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/viewerMergeTarget"
+        },
+        "sourceRevision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "observedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "expiresAtMs": {
+          "$ref": "common.schema.json#/$defs/nullableEpochMs"
+        },
+        "coverage": {
+          "$ref": "common.schema.json#/$defs/approvalCoverage"
+        },
+        "forgeDecision": {
+          "$ref": "common.schema.json#/$defs/forgeDecision"
+        },
+        "jigRequirement": {
+          "type": "string",
+          "enum": ["satisfied", "pending", "none", "unknown"]
+        },
+        "jigReason": {
+          "type": "string",
+          "enum": ["review-witness", "author", "both", "none", "unknown"]
+        },
+        "humanHeadApproval": {
+          "type": "string",
+          "enum": ["present", "missing", "unknown"]
+        },
+        "blockersComplete": {
+          "type": "boolean"
+        },
+        "approvalWait": {
+          "type": "string",
+          "enum": ["only-blocker", "concurrent", "none", "unknown"]
+        }
+      }
+    },
     "linkedPullSummary": {
       "type": "object",
       "additionalProperties": false,
@@ -392,6 +448,10 @@
         "repoId",
         "pullId",
         "prNumber",
+        "headSha",
+        "baseSha",
+        "baseRef",
+        "evidenceRevision",
         "state",
         "linkSource"
       ],
@@ -409,6 +469,18 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 99999999
+        },
+        "headSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseRef": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "evidenceRevision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
         },
         "title": {
           "type": "string",
@@ -431,6 +503,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "mergeTarget": {
+          "$ref": "#/$defs/viewerMergeTarget"
+        },
+        "approval": {
+          "$ref": "#/$defs/viewerApproval"
         },
         "requestedReviewers": {
           "type": "array",
@@ -621,6 +699,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "approval": {
+          "$ref": "#/$defs/viewerApproval"
         },
         "requestedReviewers": {
           "type": "array",
@@ -1992,6 +2073,9 @@
             },
             "row": {
               "$ref": "#/$defs/viewerRowUpdate"
+            },
+            "approvalHistory": {
+              "$ref": "common.schema.json#/$defs/approvalEvidence"
             },
             "activeAttempt": {
               "oneOf": [

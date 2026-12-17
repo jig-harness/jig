@@ -487,8 +487,10 @@ can take over 60 seconds after it expires.
 
 The dispatcher checks before starting an owner effect. Notices, the
 dispatch label projection, tracker board writes, steward passes and
-reflection findings require a fresh renewal with at least 60 seconds
-left. A steward pass on a hub-enrolled host has a 30-second deadline.
+reflection findings require a lease verified within the last 15 seconds
+with at least 60 seconds left (reusing a recent `hello` or `/v1/renew`
+within that window, and renewing before the next effect once it passes).
+A steward pass on a hub-enrolled host has a 30-second deadline.
 The same launch guard covers the `epic-accept` stage when it is
 available. Drives, pickups and repeatable reads continue on an outage.
 Leased owner duties remain paused until the host can verify its permission

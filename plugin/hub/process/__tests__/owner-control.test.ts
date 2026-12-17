@@ -10,6 +10,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  OWNER_LEASE_REUSE_MS,
   ownerSession,
   readOwnerLeases,
 } from "../../../dispatch/lib/hub-owner.ts";
@@ -241,14 +242,14 @@ test("partition and restart leave one owner until the previous lease and its dra
       await runOwnerLaunch(oldPermit, "epic-accept", async () => "started"),
     ).toBe("started");
     partitioned = true;
-    sc.advance(1);
+    sc.advance(OWNER_LEASE_REUSE_MS);
     expect(
       await runOwnerLaunch(oldPermit, "epic-accept", async () => "started"),
     ).toBeUndefined();
     live.sqlite.close();
     live = await sc.open("live");
     expect(owner(await live.hello(b, true), B).leases.get(REPO)?.owner).toBe(A);
-    sc.advance(LEASE_MS + DRAIN_MS - 2);
+    sc.advance(LEASE_MS + DRAIN_MS - OWNER_LEASE_REUSE_MS - 1);
     expect(owner(await live.hello(b, true), B).leases.get(REPO)?.status).toBe(
       "none",
     );

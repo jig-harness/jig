@@ -1,0 +1,134 @@
+{
+  "kind": "forge.observed",
+  "v": 1,
+  "id": "lifecycle",
+  "payload": {
+    "idempotencyKey": "lifecycle",
+    "observations": [
+      {
+        "sourceInstanceId": "forge",
+        "repo": "sample/app",
+        "prNumber": 1,
+        "sourceRevision": 9,
+        "observedAtMs": 9100,
+        "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+        "mergeableState": "unknown",
+        "unresolvedThreadCount": 0,
+        "state": "open",
+        "approvalEvidence": {
+          "forgeDecision": "approved",
+          "coverage": "complete",
+          "events": [
+            {
+              "eventId": "e1",
+              "revision": 1,
+              "occurredAtMs": 1000,
+              "action": "requested",
+              "requestId": "request1",
+              "actorId": "owner",
+              "actorKind": "human",
+              "reviewerId": "reviewer",
+              "reviewerKind": "human",
+              "requestedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "eventId": "e2",
+              "revision": 1,
+              "occurredAtMs": 2000,
+              "action": "changes-requested",
+              "reviewId": "first",
+              "actorId": "reviewer",
+              "actorKind": "human",
+              "reviewerId": "reviewer",
+              "reviewerKind": "human",
+              "reviewedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "eventId": "e3",
+              "revision": 1,
+              "occurredAtMs": 3000,
+              "action": "rerequested",
+              "requestId": "request3",
+              "actorId": "owner",
+              "actorKind": "human",
+              "reviewerId": "reviewer",
+              "reviewerKind": "human",
+              "requestedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "eventId": "e4",
+              "revision": 1,
+              "occurredAtMs": 4000,
+              "action": "superseded",
+              "reviewId": "first",
+              "actorId": "reviewer",
+              "actorKind": "human",
+              "reviewerId": "reviewer",
+              "reviewerKind": "human",
+              "reviewedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "eventId": "e5",
+              "revision": 1,
+              "occurredAtMs": 5000,
+              "action": "approved",
+              "reviewId": "second",
+              "actorId": "reviewer",
+              "actorKind": "human",
+              "reviewerId": "reviewer",
+              "reviewerKind": "human",
+              "reviewedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "eventId": "e6",
+              "revision": 1,
+              "occurredAtMs": 6000,
+              "action": "dismissed",
+              "reviewId": "second",
+              "actorId": "owner",
+              "actorKind": "human",
+              "reviewerId": "reviewer",
+              "reviewerKind": "human",
+              "reviewedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "eventId": "e7",
+              "revision": 1,
+              "occurredAtMs": 7000,
+              "action": "requirements-changed",
+              "requirementsDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+            },
+            {
+              "eventId": "e8",
+              "revision": 1,
+              "occurredAtMs": 8000,
+              "action": "approved",
+              "reviewId": "third",
+              "actorId": "reviewer",
+              "actorKind": "human",
+              "reviewerId": "reviewer",
+              "reviewerKind": "human",
+              "reviewedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            {
+              "eventId": "e9",
+              "revision": 1,
+              "occurredAtMs": 9000,
+              "action": "commented",
+              "reviewId": "automation",
+              "actorId": "helper",
+              "actorKind": "app",
+              "reviewerId": "helper",
+              "reviewerKind": "app",
+              "reviewedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "decisionChangedAtMs": 99999,
+          "requirementsDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "baseRef": "main"
+        }
+      }
+    ]
+  }
+}

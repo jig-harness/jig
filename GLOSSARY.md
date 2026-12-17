@@ -724,6 +724,9 @@ make, use the entry's term instead.
 - <a id="boundary-map"></a>**Boundary map** — the one checked data file
   (`packages/boundaries.json`) that records which *release line* each
   workspace package belongs to and which handlers owe a *proof obligation*.
+- <a id="verification-obligation"></a>**Verification obligation** — a
+  specific, falsifiable claim about a change and the evidence required
+  to establish it. See [assessing verification](design/hub-verification-assessment.md).
 - **Verification leg** — one of the places a check runs for one change: the
   editor, a pre-commit or pre-push hook, a remote sandbox, CI. CI is the
   *authoritative leg*, the only one a merge waits for; the others give

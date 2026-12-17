@@ -104,12 +104,14 @@ describe("steward tick integration", () => {
       ),
       0,
     );
+    let hellos = 0;
     let renewals = 0;
     const hub = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       async fetch(request) {
         const path = new URL(request.url).pathname;
+        if (path === "/v1/hello") hellos += 1;
         if (path === "/v1/renew") renewals += 1;
         const at = currentMs();
         const reply = await identity.signAnswer(
@@ -161,7 +163,8 @@ describe("steward tick integration", () => {
       expect(receipt.repos[0]?.launches).toMatchObject([
         { action: "steward", outcome: "launched" },
       ]);
-      expect(renewals).toBeGreaterThan(0);
+      expect(hellos).toBe(1);
+      expect(renewals).toBe(0);
       const row = stateDb(root)
         .query("SELECT record FROM launches WHERE action = 'steward'")
         .get() as { record: string };
