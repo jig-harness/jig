@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { jigHome } from "../../../plugin/shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import { closeDatabase } from "../../../plugin/shared/records/db.ts";
 import { isoFromMs } from "../../../plugin/shared/time.ts";
 import {
   type CaseResult,
@@ -88,29 +89,31 @@ export interface RunLog {
   unclosed: number | null;
 }
 
-/** Erase what the attempts store keeps of the study's frozen responses, once every one of them is settled in the findings store. The rows, their digests and their charges stay, so no request is made twice and the procedure's spend stays counted. How many responses were erased. */
+/** Erase what the attempts store keeps of the study's frozen responses, once every one of them is settled in the findings store. The rows, their digests and their charges stay, so no request is made twice and the procedure's spend stays counted. How many responses were erased, and whether the write-ahead log was emptied; `walTruncated` is false when another connection kept it from shrinking. */
 export function eraseStudy(
   study: SealedStudy,
   host: StudyHost,
 ): Outcome<
-  { erased: number },
+  { erased: number; walTruncated: boolean },
   StoreCode | "unrecorded" | "running" | "graded" | "damaged"
 > {
   return asTheErase(
     study,
-    (): Outcome<{ erased: number }, StoreCode | "unrecorded"> => {
+    (): Outcome<
+      { erased: number; walTruncated: boolean },
+      StoreCode | "unrecorded"
+    > => {
       // A response not yet settled in the store would be lost: copy every ended one first.
       const copied = copyEnded(study, host);
       if (!copied.ok) return copied;
       const path = attemptsPath(host);
-      if (!existsSync(path)) return ok({ erased: 0 });
+      if (!existsSync(path)) return ok({ erased: 0, walTruncated: true });
       const attempts = openAttempts(path);
       if (!attempts.ok) return attempts;
       try {
-        const erased = eraseResponses(attempts.value, study.sealed.token);
-        return erased.ok ? ok({ erased: erased.value }) : erased;
+        return eraseResponses(attempts.value, study.sealed.token);
       } finally {
-        attempts.value.db.close();
+        closeDatabase(path);
       }
     },
   );

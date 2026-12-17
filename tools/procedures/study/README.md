@@ -77,7 +77,10 @@ money.
 8. **`erase`** erases the frozen check and judge responses of one study from
    `attempts.sqlite`, once each is settled in the findings store. The attempts,
    their digests, charges and tokens stay, so no request is made twice and the
-   spend stays counted against each procedure's ceiling.
+   spend stays counted against each procedure's ceiling. It then checkpoints
+   and truncates the write-ahead log and prints `walTruncated`; when that is
+   `false`, another connection kept the log from shrinking and may still hold
+   the text, so run it again.
 
 ## What the host must grant
 
@@ -164,6 +167,9 @@ digests and the verdicts stay.
 request is made twice. Erase one study's responses there with `erase`, which
 keeps its non-sensitive attempts, digests, charges and tokens. A response an
 attempt has not yet settled in the store is copied there first, so none is lost.
+`erase` checkpoints and truncates the write-ahead log; when its `walTruncated`
+is `false`, another connection had the log open, so the text may still be in
+it, and running `erase` again after that connection closes empties the log.
 Delete that file, and only while nothing runs, when no study of this host is to
 go on: the spend it counts against each procedure's ceiling is gone with it.
 

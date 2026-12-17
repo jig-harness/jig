@@ -755,8 +755,14 @@ describe("a study", () => {
       expect(server.requests).toHaveLength(asked + 7);
 
       // Its responses are erased once, and the attempts, the charges and what the store holds stay.
-      expect(await step("erase")).toMatchObject({ erased: 14 });
-      expect(await step("erase")).toMatchObject({ erased: 0 });
+      expect(await step("erase")).toMatchObject({
+        erased: 14,
+        walTruncated: true,
+      });
+      expect(await step("erase")).toMatchObject({
+        erased: 0,
+        walTruncated: true,
+      });
       expect(attemptsMade()).toBe(attempts);
       expect(await step("verify")).toMatchObject({
         manifests: 7,

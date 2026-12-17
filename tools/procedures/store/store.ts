@@ -22,13 +22,13 @@ import {
   inTransaction,
   openDatabase,
 } from "../../../plugin/shared/records/db.ts";
+import { truncateLog } from "../database-log.ts";
 import { type Facts, loadFacts } from "./facts.ts";
 import {
   clearExpired,
   type ExpiryResult,
   MAX_RETENTION_DAYS,
   retentionCutoff,
-  truncateLog,
 } from "./expiry.ts";
 import { normalizeRepository } from "./identity.ts";
 import { type IngestCode, ingest, type RecordResult } from "./ingest.ts";
@@ -327,7 +327,7 @@ export function openStore(
       const truncated = attempt(
         "storage-failed",
         "the text was cleared but the log may still hold it",
-        () => truncateLog(db, directory),
+        () => truncateLog(db, join(directory, DATABASE_FILE)),
       );
       if (!truncated.ok) return truncated;
       const regenerated = report(asOfMs);

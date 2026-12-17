@@ -72,6 +72,7 @@ import {
 } from "../../plugin/shared/records/db.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import type { IncompleteReason } from "./contract.ts";
+import { truncateLog } from "./database-log.ts";
 import { type JudgeRoute, type Limits, filePlaceProblem } from "./grants.ts";
 
 /** One case of one procedure in one study. */
@@ -152,6 +153,8 @@ export interface JudgeCharge {
 
 export interface Attempts {
   readonly db: Database;
+  /** Where the store's database lives, for its write-ahead log. */
+  readonly path: string;
 }
 
 /** The reason of an attempt whose process died before it ended. */
@@ -259,7 +262,7 @@ export function openAttempts(
     () => void opened.value.run("PRAGMA secure_delete = ON"),
   );
   if (!overwriting.ok) return overwriting;
-  return ok({ db: opened.value });
+  return ok({ db: opened.value, path });
 }
 
 function attemptOf(row: Row): Attempt {
@@ -312,12 +315,14 @@ export function findAttempt(
  * keeping what deduplicates and accounts for them: the rows, their digests,
  * charges, tokens, times and states stay. Call it once the study's responses
  * are settled in the findings store, since it is from there a later step
- * takes them. How many responses were erased.
+ * takes them. The write-ahead log is then checkpointed and truncated, so no
+ * older page image keeps the text; `walTruncated` is false when another
+ * connection kept the log from shrinking. How many responses were erased.
  */
 export function eraseResponses(
   store: Attempts,
   token: string,
-): Outcome<number, "unrecorded"> {
+): Outcome<{ erased: number; walTruncated: boolean }, "unrecorded"> {
   const erased = attempt("unrecorded", "the responses were not erased", () =>
     store.db
       .query(
@@ -325,7 +330,14 @@ export function eraseResponses(
       )
       .run(token),
   );
-  return erased.ok ? ok(erased.value.changes) : erased;
+  if (!erased.ok) return erased;
+  const truncated = attempt(
+    "unrecorded",
+    "the responses were erased but the log may still hold them",
+    () => truncateLog(store.db, store.path),
+  );
+  if (!truncated.ok) return truncated;
+  return ok({ erased: erased.value.changes, walTruncated: truncated.value });
 }
 
 /** What `read` answers; `null`, with the error logged, when the store could not be read. */

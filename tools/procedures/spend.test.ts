@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { encodeIdentity, ownIdentity } from "../../plugin/shared/liveness.ts";
 import { log } from "../../plugin/shared/log.ts";
 import { Database } from "bun:sqlite";
@@ -246,8 +252,14 @@ describe("an attempt", () => {
     const otherBegun = beginCheck(store, other, MANIFEST, authority.limits);
     if (!otherBegun.ok) throw new Error(otherBegun.failure.reason);
     recordOutcome(store, otherBegun.value, ok({ text, digest, redactions: 0 }));
-    expect(eraseResponses(store, "pilot")).toEqual({ ok: true, value: 2 });
-    expect(eraseResponses(store, "pilot")).toEqual({ ok: true, value: 0 });
+    expect(eraseResponses(store, "pilot")).toEqual({
+      ok: true,
+      value: { erased: 2, walTruncated: true },
+    });
+    expect(eraseResponses(store, "pilot")).toEqual({
+      ok: true,
+      value: { erased: 0, walTruncated: true },
+    });
     expect(findAttempt(store, key(), "check")).toMatchObject({
       state: "settled",
       response: null,
@@ -262,6 +274,31 @@ describe("an attempt", () => {
     expect(findAttempt(store, other, "check")?.response?.text).toBe(text);
     expect(procedureMicros(store, key())).toBe(10_000);
     expect(code(reserve())).toBe("already-attempted");
+  });
+
+  test("reports an incomplete erase while another connection holds the log, and clears it on the next", () => {
+    const begun = beginCheck(store, key(), MANIFEST, authority.limits);
+    if (!begun.ok) throw new Error(begun.failure.reason);
+    const text = "a response whose text must leave the log";
+    const digest = sha256(text);
+    recordOutcome(store, begun.value, ok({ text, digest, redactions: 0 }));
+    // A reader that started before the erase keeps the log from being truncated.
+    const reader = new Database(host.store);
+    reader.run("BEGIN");
+    reader.query("SELECT COUNT(*) FROM attempt").get();
+    expect(eraseResponses(store, "pilot")).toEqual({
+      ok: true,
+      value: { erased: 1, walTruncated: false },
+    });
+    expect(findAttempt(store, key(), "check")?.response).toBeNull();
+    reader.run("COMMIT");
+    reader.close();
+    expect(eraseResponses(store, "pilot")).toEqual({
+      ok: true,
+      value: { erased: 0, walTruncated: true },
+    });
+    const wal = `${host.store}-wal`;
+    expect(existsSync(wal) ? statSync(wal).size : 0).toBe(0);
   });
 
   test("keeps the frozen response with the digest it was stored under", () => {

@@ -237,7 +237,10 @@ describe("the attempts of a run", () => {
     settled(recordOutcome(attempts, judge, frozen(JUDGED)));
     copied();
     const before = facts();
-    expect(eraseResponses(attempts, TOKEN)).toEqual({ ok: true, value: 2 });
+    expect(eraseResponses(attempts, TOKEN)).toEqual({
+      ok: true,
+      value: { erased: 2, walTruncated: true },
+    });
     expect(findAttempt(attempts, KEY, "check")).toMatchObject({
       state: "settled",
       response: null,
@@ -254,7 +257,10 @@ describe("the attempts of a run", () => {
   test("that were erased before they were settled are refused, so none is lost", () => {
     const judge = asked(USAGE);
     settled(recordOutcome(attempts, judge, frozen(JUDGED)));
-    expect(eraseResponses(attempts, TOKEN)).toEqual({ ok: true, value: 2 });
+    expect(eraseResponses(attempts, TOKEN)).toEqual({
+      ok: true,
+      value: { erased: 2, walTruncated: true },
+    });
     expect(copyAttempts({ store, sealed }, attempts, false)).toMatchObject({
       ok: false,
       failure: { code: "unrecorded" },

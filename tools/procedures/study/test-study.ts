@@ -178,7 +178,7 @@ export interface Prints {
     blockers: Blocker[];
     costs: { instance: string; maximum_micros: number }[];
   } & SealResult;
-  erase: { study: string; erased: number };
+  erase: { study: string; erased: number; walTruncated: boolean };
   run: RunSummary;
   verify: Verification;
   grade: { study: string; created: boolean };

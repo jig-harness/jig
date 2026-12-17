@@ -21,7 +21,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
 import { Defect, failed, ok } from "../../../plugin/shared/outcome.ts";
-import { truncateLog } from "./expiry.ts";
+import { truncateLog } from "../database-log.ts";
 import { loadFacts } from "./facts.ts";
 import { studyId } from "./ingest.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
@@ -532,8 +532,8 @@ describe("report files and expiry together", () => {
     // A file where the store's directory should be: no log can be looked up.
     const file = join(scratch(), "file");
     writeFileSync(file, "");
-    expect(() => truncateLog(db, file)).toThrow();
-    expect(truncateLog(db, scratch())).toBe(true);
+    expect(() => truncateLog(db, join(file, "state.sqlite"))).toThrow();
+    expect(truncateLog(db, join(scratch(), "state.sqlite"))).toBe(true);
     db.close();
     // Another connection reading the log keeps it from being emptied.
     const { id } = put(store, study());

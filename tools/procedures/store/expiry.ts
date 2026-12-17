@@ -8,17 +8,14 @@
  * too, the report files and any temporary copy go first, so no copy of the
  * text outlives the database's. The bytes are cleared in the same transaction
  * and overwritten, since the store keeps `secure_delete` on from its first
- * write. The write-ahead log is then truncated, so no older page image keeps
- * them. When the log cannot be truncated (another connection holds it) the
- * result says so. The latest cutoff is kept, in the same transaction, so no
- * writer stores bytes dated at or before it afterwards: not a replay, a late
- * arrival or a process writing while the log is emptied.
+ * write. The write-ahead log is then truncated by `database-log.ts`, so no
+ * older page image keeps them. When the log cannot be truncated (another
+ * connection holds it) the result says so. The latest cutoff is kept, in the
+ * same transaction, so no writer stores bytes dated at or before it afterwards:
+ * not a replay, a late arrival or a process writing while the log is emptied.
  */
 import type { Database } from "bun:sqlite";
-import { statSync } from "node:fs";
-import { join } from "node:path";
 import { isoFromMs } from "../../../plugin/shared/time.ts";
-import { DATABASE_FILE } from "./location.ts";
 
 export interface ExpiryResult {
   expiredBundles: number;
@@ -63,18 +60,4 @@ export function clearExpired(
      WHERE expired_through IS NULL OR expired_through < ?`,
   ).run(cutoff, isoFromMs(asOfMs), cutoff);
   return cleared;
-}
-
-/**
- * Checkpoint and truncate the log; whether it is known to be empty afterwards.
- * Throws when the log cannot be emptied or looked at for another reason than
- * a connection that holds it.
- */
-export function truncateLog(db: Database, dir: string): boolean {
-  // A connection that holds the log keeps it from shrinking, which shows below.
-  db.run("PRAGMA wal_checkpoint(TRUNCATE)");
-  const log = statSync(join(dir, `${DATABASE_FILE}-wal`), {
-    throwIfNoEntry: false,
-  });
-  return log === undefined || log.size === 0;
 }
