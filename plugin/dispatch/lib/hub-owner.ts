@@ -219,6 +219,7 @@ export function ownerSession(
   wallClock: () => number = elapsedClock === monotonicClock
     ? currentMs
     : elapsedClock,
+  startedWall?: number,
 ): OwnerSession {
   let unavailable = false;
   // A reading below the last one starts a new era: leases of an earlier era
@@ -242,20 +243,24 @@ export function ownerSession(
   const initial: Held = {
     snapshot: hello,
     began: started,
-    wallBegan: wallClock() - (first - started),
+    // Without the hello's own wall start, rebuild it from now.
+    wallBegan: startedWall ?? wallClock() - (first - started),
     era,
   };
+  // A hello whose clocks already disagree (a suspend before the session was
+  // attached) is never reused: effects renew first.
+  if (trustedAge(initial, first) === null) initial.era = -1;
   const inFlight = new Map<string, Promise<boolean>>();
   const current = (repository: string): Held =>
     renewed.get(repository) ?? initial;
   /** The lease's age when its clocks agree and it is of this era, else null: the lease is not reused. */
-  const trustedAge = (held: Held, at: number): number | null => {
+  function trustedAge(held: Held, at: number): number | null {
     const age = at - held.began;
     if (held.era !== era || !(age >= 0)) return null;
     // A monotonic clock that stops in system suspend runs behind the wall clock.
     const wallAge = wallClock() - held.wallBegan;
     return Math.abs(wallAge - age) <= OWNER_CLOCK_SKEW_MS ? age : null;
-  };
+  }
   const owner = (repository: string): boolean => {
     const held = current(repository);
     const age = trustedAge(held, reading());
@@ -287,8 +292,16 @@ export function ownerSession(
       const refresh = (async () => {
         const began = reading();
         const wallBegan = wallClock();
+        const beganEra = era;
         const answer = await renew(repository);
         const elapsed = reading() - began;
+        // A clock that went backwards, or ran apart from the wall clock
+        // (a suspend), during the call makes its answer's age unknown.
+        if (
+          beganEra !== era ||
+          Math.abs(wallClock() - wallBegan - elapsed) > OWNER_CLOCK_SKEW_MS
+        )
+          return false;
         if (
           answer === null ||
           !Number.isFinite(elapsed) ||
@@ -318,10 +331,11 @@ export async function sayOwnerHello(
   body: object,
   send: (body: unknown) => Promise<unknown>,
   proofState: ReturnType<typeof ownerProofState> | undefined,
-): Promise<{ answer: unknown; began: number }> {
+): Promise<{ answer: unknown; began: number; wallBegan: number }> {
   const epoch = proofState?.initialize();
   const fields = epoch === undefined ? {} : { releaseEpoch: epoch };
   const began = performance.now();
+  const wallBegan = currentMs();
   const answer = await send({
     ...body,
     ownerClaims: { ...ownerClaimsOf(inventory), ...fields },
@@ -331,10 +345,12 @@ export async function sayOwnerHello(
     !Array.isArray(reply?.capabilities) ||
     !reply.capabilities.includes(OWNER_LEASES_CAPABILITY)
   )
-    return { answer, began };
+    return { answer, began, wallBegan };
   const challenges = readOwnerChallenges(reply.ownerChallenges);
-  if (challenges === null || challenges.length === 0) return { answer, began };
+  if (challenges === null || challenges.length === 0)
+    return { answer, began, wallBegan };
   const retryBegan = performance.now();
+  const retryWallBegan = currentMs();
   const current = ownerClaimsOf(refreshOwnerInventory(inventory, machinePath));
   const echoes = challenges.filter(({ repository, releaseGeneration }) => {
     if (!current.complete) return false;
@@ -349,12 +365,12 @@ export async function sayOwnerHello(
       proofState?.revoke(repository, releaseGeneration) === true
     );
   });
-  if (echoes.length === 0) return { answer, began };
+  if (echoes.length === 0) return { answer, began, wallBegan };
   const retry = await send({
     ...body,
     ownerClaims: { ...current, ...fields, challenges: echoes },
   });
-  return { answer: retry, began: retryBegan };
+  return { answer: retry, began: retryBegan, wallBegan: retryWallBegan };
 }
 
 interface OwnerSessionOptions {
@@ -365,6 +381,7 @@ interface OwnerSessionOptions {
   capable: boolean;
   answer: unknown;
   began: number;
+  wallBegan?: number;
   connected: () => boolean;
   canRenew: () => boolean;
   stop: (code: string) => void;
@@ -424,6 +441,7 @@ export function attachOwnerSession({
   capable,
   answer,
   began,
+  wallBegan,
   connected,
   canRenew,
   stop,
@@ -490,6 +508,8 @@ export function attachOwnerSession({
       },
       undefined,
       () => connected() && canRenew(),
+      undefined,
+      wallBegan,
     ),
   );
 }

@@ -332,3 +332,43 @@ test("a caller that joins a renewal fails closed when reuse stops being allowed"
   expect(joined).toBe(false);
   expect(await first).toBe(true);
 });
+
+test("a hello whose wall clock ran ahead before the session attached is renewed, not reused", async () => {
+  const mono = 1_000;
+  const wall = 1_000_000;
+  let renewals = 0;
+  // The hello began at wall 0 / monotonic 0; the machine slept before attach.
+  const session = ownerSession(
+    leased(0),
+    0,
+    async () => {
+      renewals++;
+      return leased(mono);
+    },
+    () => mono,
+    () => true,
+    () => wall,
+    0,
+  );
+  expect(session.owner(REPO, true)).toBe(false);
+  expect(await session.permit(REPO, true)("labels")).toBe(true);
+  expect(renewals).toBe(1);
+});
+
+test("a renewal that spans a suspend or a backwards clock is not authorized or cached", async () => {
+  let mono = OWNER_LEASE_REUSE_MS;
+  let wall = OWNER_LEASE_REUSE_MS;
+  const session = ownerSession(
+    leased(0),
+    0,
+    async () => {
+      mono += 100;
+      wall += 10 * 60_000;
+      return leased(mono);
+    },
+    () => mono,
+    () => true,
+    () => wall,
+  );
+  expect(await session.permit(REPO, true)("labels")).toBe(false);
+});

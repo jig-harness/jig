@@ -631,7 +631,7 @@ export async function beginHubTick(
       ...scope,
       capabilities: ["report-v1", OWNER_LEASES_CAPABILITY],
     };
-    const { answer, began } = await sayOwnerHello(
+    const { answer, began, wallBegan } = await sayOwnerHello(
       inventory,
       machinePath,
       body,
@@ -663,6 +663,7 @@ export async function beginHubTick(
       capable: parsed.capabilities.includes(OWNER_LEASES_CAPABILITY),
       answer,
       began,
+      wallBegan,
       connected: () => failure === undefined,
       canRenew: () => firstReadFailure?.code !== "unreachable",
       stop,
