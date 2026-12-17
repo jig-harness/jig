@@ -108,7 +108,9 @@ those of the workspace packages it declares as dependencies (and theirs),
 because the cache key and the input digest hold exactly those. A file inside
 those directories must be one git lists (tracked or untracked, not ignored)
 or one a package's declared `generate` task lists in its `generated/outputs.json`
-(the generator writes that JSON list of the files it made). The build takes the
+(the generator writes that JSON list of the files it made, each inside
+`generated/`). A tracked file in an output directory (`dist/`, `generated/`,
+`.evidence/`) is in neither. The build takes the
 real list of inputs from the bundler's metafile and fails on any input
 outside that. A registry package under `node_modules` is not outside when the
 package, or a workspace package it bundles, declares its name (or a workspace
@@ -167,7 +169,9 @@ import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
-`getBuiltinModule`), a literal `require` (the bundler writes it `__require`) of a
+`getBuiltinModule`), a loader, `Bun`, `process`, `import.meta` or the global
+object taken as a value (only a member read by its literal name, `typeof` and
+the bundler's `var __require = import.meta.require` pass), a literal `require` (the bundler writes it `__require`) of a
 module off the list, destructuring from `Bun` (`const { fetch } = Bun`) and the checkout's own path in the bytes. The program runs
 under `bun --no-install`, so a missing module is an error, never a download. The install test then copies it to a
 fresh directory outside the checkout and runs it with temporary home and XDG
@@ -179,7 +183,7 @@ datagram functions, DNS lookups and resolvers (including `dns.promises`),
 record each attempt, so a program that catches the error is still rejected.
 `Bun.fetch` is read-only, so the static check rejects it in the artifact's
 code (syntax, not text: a comment or a string holding a require-like example
-is not a load, and a local alias of `Bun` or `Bun.fetch` is rejected). This is a
+is not a load, and an alias of `Bun` or `Bun.fetch` is rejected). This is a
 check on our own artifacts, not a sandbox: a program that reaches past these
 names, or writes a file by absolute path, is not stopped. The run must leave
 the installed files as they were: their names, kinds and bytes are compared

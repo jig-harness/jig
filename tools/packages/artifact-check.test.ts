@@ -266,7 +266,7 @@ describe.skipIf(
     ])
       expect(
         artifactProblems(artifact(undefined, `${alias};\n`)).join("\n"),
-      ).toContain("uses Bun.fetch");
+      ).toMatch(/uses Bun\.fetch|uses it as a value/);
   });
 
   test("Bun read by a computed name or used as a value is rejected", () => {
@@ -416,4 +416,40 @@ describe("bundled loads", () => {
     test(`${take.replaceAll("\n", " ")} is rejected`, () => {
       expect(problems(`${take}\n`)).toContain("destructuring");
     });
+});
+
+describe("a global, a root or a loader taken as a value", () => {
+  const problems = (program: string) =>
+    artifactProblems(artifact(undefined, program)).join("\n");
+
+  for (const take of [
+    'const g = globalThis; await g.Bun.fetch("http://x");',
+    'const g = self; g.Bun.fetch("http://x");',
+    "const b = globalThis.Bun; b.version;",
+    'const load = import.meta.require; load("node:worker_threads");',
+    'const load = require; load("node:net");',
+    "const meta = import.meta; meta.require;",
+    "const p = process; p.env;",
+    "const name = 'x'; globalThis[name];",
+  ])
+    test(`${take} is rejected`, () => {
+      expect(problems(`${take}\n`)).toContain("uses it as a value");
+    });
+
+  for (const load of [
+    'module.require("node:net");',
+    "const get = process.getBuiltinModule;",
+    "const b = process.binding;",
+  ])
+    test(`${load} is rejected`, () => {
+      expect(problems(`${load}\n`)).toContain("loads a module");
+    });
+
+  test("members read by their literal names pass", () => {
+    expect(
+      problems(
+        "console.log(process.argv[2], process.env.X, globalThis.Bun.version, typeof require, import.meta.url);\n",
+      ),
+    ).toBe("");
+  });
 });

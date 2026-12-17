@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { TURBO_JSON } from "./boundaries.ts";
 import {
   cachePolicyProblems,
@@ -9,6 +9,7 @@ import {
   rootWorkspaceProblems,
 } from "./cache-policy.ts";
 import { listPackages } from "./evidence.ts";
+import { ROOT_TOOLCHAIN } from "./select.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 /** A turbo.json the tests edit freely: nested values are read and set by name. */
@@ -206,4 +207,22 @@ test("the root workspaces must be exactly packages/*", () => {
       "workspaces-root",
     ]);
   expect(rootWorkspaceProblems(null).length).toBe(1);
+});
+
+test("the cache key holds every module its build scripts import from outside the check", () => {
+  const listed = real.globalDependencies as string[];
+  const queue = listed.filter((f) => /\.(ts|mjs)$/.test(f));
+  const seen = new Set<string>();
+  const scanner = new Bun.Transpiler({ loader: "ts" });
+  for (let file = queue.pop(); file; file = queue.pop()) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const text = readFileSync(join(root, file), "utf8").replace(/^#!.*/, "");
+    for (const { path } of scanner.scanImports(text))
+      if (path.startsWith("."))
+        queue.push(posix.join(posix.dirname(file), path));
+  }
+  const outside = [...seen].filter((f) => !f.startsWith("tools/packages/"));
+  expect(outside.filter((f) => !listed.includes(f))).toEqual([]);
+  expect(outside.filter((f) => !ROOT_TOOLCHAIN.includes(f))).toEqual([]);
 });

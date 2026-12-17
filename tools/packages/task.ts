@@ -21,6 +21,7 @@ import { exitProblem } from "./exit-status.ts";
 import {
   allowedDirs,
   lockClosure,
+  EVIDENCE_DIR,
   observedInput,
   OUTPUTS_MANIFEST,
   outsideInputs,
@@ -29,7 +30,6 @@ import {
 } from "./inputs.ts";
 import { buildPackage } from "./build-package.ts";
 import {
-  EVIDENCE_DIR,
   type Evidence,
   EvidenceError,
   findRoot,

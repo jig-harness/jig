@@ -201,6 +201,37 @@ test("only the generated files a generator lists are observed", () => {
     const observed = observedInput(root, packages as never, ["packages/a"]);
     expect(observed("packages/a/generated/schema.ts")).toBe(true);
     expect(observed("packages/a/generated/local.ts")).toBe(false);
+    for (const name of ["../src/local.ts", "/etc/hosts", ".."]) {
+      writeFileSync(
+        path.join(generated, "outputs.json"),
+        JSON.stringify([name]),
+      );
+      expect(() =>
+        observedInput(root, packages as never, ["packages/a"]),
+      ).toThrow("outside packages/a/generated/");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a tracked file in an output directory is not an observed input", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "jig-inputs-"));
+  try {
+    expectSpawnExit(Bun.spawnSync(["git", "init", "-q", root]), 0, "git init");
+    for (const file of ["src/main.ts", "dist/forced.ts"]) {
+      const full = path.join(root, "packages", "a", file);
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, "export {};\n");
+    }
+    expectSpawnExit(
+      Bun.spawnSync(["git", "-C", root, "add", "-f", "."]),
+      0,
+      "git add",
+    );
+    const observed = observedInput(root, [], ["packages/a"]);
+    expect(observed("packages/a/src/main.ts")).toBe(true);
+    expect(observed("packages/a/dist/forced.ts")).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

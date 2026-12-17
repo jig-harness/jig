@@ -137,115 +137,116 @@ function propertyName(member: AstNode): string | undefined {
   return undefined;
 }
 
-function isBun(node: AstNode, aliases: Set<string>): boolean {
+/** The names the global object answers to. */
+const GLOBAL_NAMES = new Set(["globalThis", "self", "global"]);
+
+/** Whether `node` reads `name`: the bare identifier or a member of the global object. */
+function readsGlobal(node: AstNode, names: Set<string>): boolean {
   if (node.type === "Identifier" && typeof node.name === "string")
-    return aliases.has(node.name);
-  if (node.type === "MemberExpression") {
-    const object = node.object;
-    return (
-      propertyName(node) === "Bun" &&
-      isNode(object) &&
-      object.type === "Identifier" &&
-      object.name === "globalThis"
-    );
-  }
-  return false;
+    return names.has(node.name);
+  const object = node.object;
+  const name = propertyName(node);
+  return (
+    name !== undefined &&
+    names.has(name) &&
+    isNode(object) &&
+    readsGlobal(object, GLOBAL_NAMES)
+  );
 }
 
-function isBunFetch(node: AstNode, aliases: Set<string>): boolean {
+const isBun = (node: AstNode): boolean => readsGlobal(node, new Set(["Bun"]));
+
+/** The objects whose members reach the network, a process or a module. */
+const ROOT_NAMES = new Set([...GLOBAL_NAMES, "Bun", "process"]);
+const isRoot = (node: AstNode): boolean => readsGlobal(node, ROOT_NAMES);
+
+function isBunFetch(node: AstNode): boolean {
   return (
     node.type === "MemberExpression" &&
     isNode(node.object) &&
-    isBun(node.object, aliases) &&
+    isBun(node.object) &&
     propertyName(node) === "fetch"
   );
 }
 
-function isMetaRequire(node: AstNode): boolean {
-  if (node.type !== "MemberExpression") return false;
-  const object = node.object;
+function isImportMeta(node: AstNode): boolean {
   return (
-    propertyName(node) === "require" &&
-    isNode(object) &&
-    object.type === "MetaProperty" &&
-    isNode(object.meta) &&
-    object.meta.type === "Identifier" &&
-    object.meta.name === "import"
+    node.type === "MetaProperty" &&
+    isNode(node.meta) &&
+    node.meta.type === "Identifier" &&
+    node.meta.name === "import"
   );
 }
 
-/** Identifiers bound to `Bun` (`const B = Bun`) or an outer alias of it. */
-function bunAliases(program: AstNode): Set<string> {
-  const aliases = new Set<string>(["Bun"]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    walkAst(program, (node) => {
-      const target =
-        node.type === "VariableDeclarator"
-          ? node.init
-          : node.type === "AssignmentExpression"
-            ? node.right
-            : undefined;
-      const bound =
-        node.type === "VariableDeclarator"
-          ? node.id
-          : node.type === "AssignmentExpression"
-            ? node.left
-            : undefined;
-      if (
-        isNode(bound) &&
-        bound.type === "Identifier" &&
-        typeof bound.name === "string" &&
-        isNode(target) &&
-        isBun(target, aliases) &&
-        !aliases.has(bound.name)
-      ) {
-        aliases.add(bound.name);
-        grew = true;
-      }
-    });
-  }
-  return aliases;
+function isMetaRequire(node: AstNode): boolean {
+  return (
+    node.type === "MemberExpression" &&
+    propertyName(node) === "require" &&
+    isNode(node.object) &&
+    isImportMeta(node.object)
+  );
 }
 
-const isGlobalThis = (node: AstNode): boolean =>
-  node.type === "Identifier" && node.name === "globalThis";
+function isLoader(node: AstNode): boolean {
+  return (
+    (node.type === "Identifier" &&
+      (node.name === "require" || node.name === "__require")) ||
+    isMetaRequire(node)
+  );
+}
 
-/** A member read of `Bun` or `globalThis` under a name only run time knows. */
-function isComputedReach(node: AstNode, aliases: Set<string>): boolean {
+/** A member read of a root or `import.meta` under a name only run time knows. */
+function isComputedReach(node: AstNode): boolean {
   const { object, property, computed } = node;
   return (
     node.type === "MemberExpression" &&
     computed === true &&
     literalValue(property) === undefined &&
     isNode(object) &&
-    (isGlobalThis(object) || isBun(object, aliases))
+    (isRoot(object) || isImportMeta(object))
   );
 }
 
-/** Whether `node` names a property or key there, rather than reading a value. */
-function isPropertyName(node: AstNode, parent: AstNode): boolean {
+/** Whether `node` names a property, key or declared variable there, rather than reading a value. */
+function isName(node: AstNode, parent: AstNode): boolean {
+  if (parent.type === "VariableDeclarator" && parent.id === node) return true;
   if (parent.computed === true || parent.shorthand === true) return false;
   return parent.type === "MemberExpression"
     ? parent.property === node
     : parent.key === node;
 }
 
-/**
- * `Bun` used as a value (bound, passed, spread): what is read from it then
- * cannot be told from the syntax, so only `Bun.<name>` and `typeof Bun` pass.
- */
-function isBunValue(node: AstNode, parent: AstNode | undefined): boolean {
-  if (!parent || !isBun(node, new Set(["Bun"]))) return false;
-  if (parent.type === "MemberExpression" && parent.object === node)
-    return false;
+/** The positions the check can read: a member of the value, `typeof` it, or a name. */
+function isReadShape(node: AstNode, parent: AstNode): boolean {
+  if (parent.type === "MemberExpression" && parent.object === node) return true;
   if (parent.type === "UnaryExpression" && parent.operator === "typeof")
-    return false;
-  return !isPropertyName(node, parent);
+    return true;
+  return isName(node, parent);
+}
+
+/** A loader is also read where it is called, or bound to the bundler's own `__require`. */
+function isLoaderShape(node: AstNode, parent: AstNode): boolean {
+  if (parent.type === "CallExpression" && parent.callee === node) return true;
+  if (parent.type === "VariableDeclarator" && parent.init === node)
+    return isNode(parent.id) && parent.id.name === "__require";
+  return isReadShape(node, parent);
+}
+
+/**
+ * A root, `import.meta` or a module loader used as a value (bound, passed,
+ * spread): what is then reached through it cannot be told from the syntax.
+ */
+function isUnreadableValue(
+  node: AstNode,
+  parent: AstNode | undefined,
+): boolean {
+  if (!parent) return false;
+  if (isLoader(node)) return !isLoaderShape(node, parent);
+  return (isRoot(node) || isImportMeta(node)) && !isReadShape(node, parent);
 }
 
 const reachMessage = (file: string): string =>
-  `${file} reads Bun by a computed name or uses it as a value, which the install test cannot check; use it as Bun.<name>`;
+  `${file} reads Bun by a computed name or uses it as a value (likewise the global object, process, import.meta and require), which the install test cannot check; read a member by its literal name`;
 const computedMessage = (file: string): string =>
   `${file} loads a module by a computed name or reaches a built-in without an import (import(), require(), createRequire or getBuiltinModule with a non-literal)`;
 const fetchMessage = (file: string): string =>
@@ -261,28 +262,23 @@ function literalValue(node: unknown): string | undefined {
     : undefined;
 }
 
-function isRequireCallee(callee: AstNode): boolean {
+/** A member that loads a module without an import, called or not. */
+function isLoaderMember(node: AstNode): boolean {
+  const name = propertyName(node);
+  if (name === "require") return !isMetaRequire(node);
+  if (name === "createRequire" || name === "getBuiltinModule") return true;
   return (
-    (callee.type === "Identifier" &&
-      (callee.name === "require" || callee.name === "__require")) ||
-    isMetaRequire(callee)
+    name === "binding" &&
+    isNode(node.object) &&
+    readsGlobal(node.object, new Set(["process"]))
   );
 }
 
 function builtinCall(callee: AstNode): boolean {
-  const named =
+  return (
     callee.type === "Identifier" &&
-    (callee.name === "createRequire" || callee.name === "getBuiltinModule");
-  const member =
-    callee.type === "MemberExpression" &&
-    propertyName(callee) === "getBuiltinModule";
-  const binding =
-    callee.type === "MemberExpression" &&
-    isNode(callee.object) &&
-    callee.object.type === "Identifier" &&
-    callee.object.name === "process" &&
-    propertyName(callee) === "binding";
-  return named || member || binding;
+    (callee.name === "createRequire" || callee.name === "getBuiltinModule")
+  );
 }
 
 function callProblem(
@@ -292,7 +288,7 @@ function callProblem(
 ): string | undefined {
   if (node.type !== "CallExpression" || !isNode(node.callee)) return undefined;
   const args = Array.isArray(node.arguments) ? node.arguments : [];
-  if (isRequireCallee(node.callee)) {
+  if (isLoader(node.callee)) {
     const spec = literalValue(args[0]);
     if (spec === undefined) return computedMessage(file);
     return isAllowed(spec)
@@ -302,30 +298,31 @@ function callProblem(
   return builtinCall(node.callee) ? computedMessage(file) : undefined;
 }
 
-function nodeProblems(
+function memberProblem(file: string, node: AstNode): string | undefined {
+  if (isBunFetch(node)) return fetchMessage(file);
+  return isLoaderMember(node) ? computedMessage(file) : undefined;
+}
+
+function problemAt(
   file: string,
   node: AstNode,
-  aliases: Set<string>,
   allowed: string,
-): string[] {
+): string | undefined {
   if (node.type === "VariableDeclarator") {
     const { id, init } = node;
     return isNode(id) &&
       id.type === "ObjectPattern" &&
       isNode(init) &&
-      isBun(init, aliases)
-      ? [destructureMessage(file)]
-      : [];
+      isBun(init)
+      ? destructureMessage(file)
+      : undefined;
   }
-  if (node.type === "MemberExpression" && isBunFetch(node, aliases))
-    return [fetchMessage(file)];
-  if (
-    node.type === "ImportExpression" &&
-    literalValue(node.source) === undefined
-  )
-    return [computedMessage(file)];
-  const problem = callProblem(file, node, allowed);
-  return problem === undefined ? [] : [problem];
+  if (node.type === "MemberExpression") return memberProblem(file, node);
+  if (node.type === "ImportExpression")
+    return literalValue(node.source) === undefined
+      ? computedMessage(file)
+      : undefined;
+  return callProblem(file, node, allowed);
 }
 
 /**
@@ -339,14 +336,12 @@ function staticProblems(file: string, text: string): string[] {
     return [
       `${file} cannot be parsed: ${parsed.errors.map((e) => e.message).join("; ")}`,
     ];
-  const program = parsed.program;
-  const aliases = bunAliases(program);
   const allowed = [...ALLOWED_MODULES].join(", ");
   const problems = new Set<string>();
-  walkAst(program, (node, parent) => {
-    for (const problem of nodeProblems(file, node, aliases, allowed))
-      problems.add(problem);
-    if (isComputedReach(node, aliases) || isBunValue(node, parent))
+  walkAst(parsed.program, (node, parent) => {
+    const problem = problemAt(file, node, allowed);
+    if (problem !== undefined) problems.add(problem);
+    if (isComputedReach(node) || isUnreadableValue(node, parent))
       problems.add(reachMessage(file));
   });
   return [...problems];

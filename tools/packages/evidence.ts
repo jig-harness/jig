@@ -15,25 +15,14 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
-import { repoFiles, walk } from "../../lib/files.ts";
+import { walk } from "../../lib/files.ts";
 import { type PackageInfo, parsePackage, TURBO_JSON } from "./boundaries.ts";
-import { declaredNpm } from "./inputs.ts";
-
-export const EVIDENCE_DIR = ".evidence";
+import { declaredNpm, EVIDENCE_DIR, inputFiles } from "./inputs.ts";
 
 /** A workspace the package checks cannot read: no root, a missing or cyclic package. */
 export class EvidenceError extends Error {
   override name = "EvidenceError";
 }
-
-/** Directories under a package that are outputs, not inputs. */
-const OUTPUT_DIRS = [
-  "node_modules",
-  "dist",
-  "generated",
-  EVIDENCE_DIR,
-  ".turbo",
-];
 
 /** One task's result for one package. */
 export interface Evidence {
@@ -97,15 +86,6 @@ export function npmAllowed(
     name,
     existsSync(lock) ? readFileSync(lock, "utf8") : "",
   );
-}
-
-/** Files under `dir` (relative), less the output directories, sorted. */
-function inputFiles(dir: string): string[] {
-  // As git lists them (tracked and untracked, not ignored): Turborepo's key
-  // skips ignored files, so the digest must too.
-  return repoFiles(dir)
-    .filter((f) => !OUTPUT_DIRS.some((o) => f === o || f.startsWith(`${o}/`)))
-    .sort();
 }
 
 /** The digest of a directory's files: names and contents, in order. */

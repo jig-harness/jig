@@ -198,7 +198,23 @@ export function outsideInputs(
 /** The file a generator writes in `generated/`: a JSON list of its outputs there. */
 export const OUTPUTS_MANIFEST = "outputs.json";
 
-/** The paths a generator says it wrote, under `dir`; none without its list. A list that is not JSON throws. */
+/** A generator's output list that cannot be trusted. */
+class OutputsError extends Error {
+  override name = "OutputsError";
+}
+
+/** A listed output's path under `generated`; one that leaves it throws. */
+function generatedPath(generated: string, name: string): string {
+  const listed = name.replaceAll("\\", "/");
+  const path = posix.join(generated, listed);
+  if (posix.isAbsolute(listed) || !path.startsWith(`${generated}/`))
+    throw new OutputsError(
+      `${generated}/${OUTPUTS_MANIFEST} lists ${name}, which is outside ${generated}/`,
+    );
+  return path;
+}
+
+/** The paths a generator says it wrote, under `dir`; none without its list. A list that is not JSON, or names a path outside `generated/`, throws. */
 function generatorOutputs(root: string, dir: string): string[] {
   const generated = `${dir}/generated`;
   const manifest = nodePath.join(root, generated, OUTPUTS_MANIFEST);
@@ -207,7 +223,27 @@ function generatorOutputs(root: string, dir: string): string[] {
   if (!Array.isArray(listed)) return [];
   return [OUTPUTS_MANIFEST, ...listed]
     .filter((name): name is string => typeof name === "string")
-    .map((name) => posix.join(generated, name));
+    .map((name) => generatedPath(generated, name));
+}
+
+export const EVIDENCE_DIR = ".evidence";
+
+/** Directories under a package that are outputs, not inputs. */
+const OUTPUT_DIRS = [
+  "node_modules",
+  "dist",
+  "generated",
+  EVIDENCE_DIR,
+  ".turbo",
+];
+
+/** The files of a package directory the input digest holds, sorted. */
+export function inputFiles(dir: string): string[] {
+  // As git lists them (tracked and untracked, not ignored): Turborepo's key
+  // skips ignored files, so the digest must too.
+  return repoFiles(dir)
+    .filter((f) => !OUTPUT_DIRS.some((o) => f === o || f.startsWith(`${o}/`)))
+    .sort();
 }
 
 /**
@@ -220,7 +256,11 @@ export function observedInput(
   packages: PackageInfo[],
   dirs: string[],
 ): (path: string) => boolean {
-  const hashed = new Set(repoFiles(root));
+  const hashed = new Set(
+    dirs.flatMap((dir) =>
+      inputFiles(nodePath.join(root, dir)).map((f) => `${dir}/${f}`),
+    ),
+  );
   const generated = new Set(
     packages
       .filter((p) => dirs.includes(p.dir) && p.tasks.includes("generate"))

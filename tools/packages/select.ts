@@ -51,6 +51,10 @@ export const ROOT_TOOLCHAIN = [
   "lib/cli.ts",
   "lib/files.ts",
   "lib/record.ts",
+  "lib/tree-root.ts",
+  "lib/bounded-shell.ts",
+  "plugin/shared/guards.ts",
+  "plugin/shared/outcome.ts",
   "plugin/shared/yaml.ts",
   "plugin/shared/vendor/js-yaml.mjs",
 ];
