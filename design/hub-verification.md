@@ -60,6 +60,16 @@ closed object try `work_id` alone and alongside `workId`. Require
 refusal in both cases. Separately, verify that an opaque map key
 survives unchanged.
 
+The [evidence review](hosted-hub.md#evidence-before-generating-validators)
+applies these tests to proposed contract changes. For example, replay
+a charge from two reporters and then a correction. Only the corrected
+amount may contribute, once. A real retry with a distinct charge must
+still count. For proposed [managed review](hub-managed-review.md),
+try to satisfy a required review with a partial result for the right
+revision or a complete result for a superseded one. Both must fail.
+A proof about accounting or admission cannot establish that a score
+estimates complexity well or that a reviewer found every defect.
+
 ## Which rules to prove
 
 Model the state before and after each step, including failed writes,
@@ -299,3 +309,5 @@ the build checks and cutover comparisons at
 On 2026-12-16 an independent Codex reviewer examined the storage and
 instance isolation checks at
 `47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb`.
+On 2026-12-17 an independent Codex reviewer examined the evidence replay
+and admission checks at `f5df65f6b0ddb20f248889a9456ebc41b3bcef22`.
