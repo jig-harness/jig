@@ -15,6 +15,8 @@
 // Two unrelated failures surface in one run rather than two.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
+import { manualScope } from "./manual-gates.ts";
 import {
   type DispatchTests,
   dispatchTestEnv,
@@ -92,8 +94,8 @@ export const POSIX_ONLY_SUITES = [
  * `validation.separateSuite` (scripts/area-validation.ts). The drive-pr
  * suite takes about twelve minutes one file at a time, so CI splits it across
  * parallel jobs; the website's parser tests need the website's own
- * dependencies, which only the website job installs. Locally `bun run gates`
- * runs everything.
+ * dependencies, which only the website job installs. Manual gates include
+ * selected separate suites unless explicitly skipped.
  */
 export function separateSuitesOf(root: string): string[] {
   return separateSuites(validDocument(root));
@@ -444,6 +446,7 @@ export interface GateRun {
   stages: Stage[];
   notes: string[];
   dispatch: boolean;
+  scoped?: boolean;
 }
 
 /**
@@ -484,14 +487,54 @@ function dispatchRun(
   };
 }
 
+function manualRun(
+  root: string,
+  skipped: string[],
+  notes: string[],
+  env: Record<string, string | undefined>,
+): GateRun | null {
+  const scope = manualScope(root, skipped, env);
+  if (scope.full) {
+    notes.push(`manual gates: full run (${scope.reason})`);
+    return null;
+  }
+  const { areas, paths, quick } = scope;
+  notes.push(
+    `manual gates: areas ${areas.join(", ")}`,
+    `manual gates: tests ${paths.join(" ") || "none"}`,
+  );
+  const test = testStage(skipped, configuredIgnores, () => paths);
+  const stages = plan(quick, test);
+  if (quick && paths.length) stages.push(test);
+  return {
+    stages: stages.filter((stage) => stage !== test || paths.length > 0),
+    notes,
+    scoped: true,
+    dispatch: false,
+  };
+}
+
+function isManual(env: Record<string, string | undefined>): boolean {
+  return (
+    env.CI !== "true" &&
+    env.CI !== "1" &&
+    !env.GITHUB_ACTIONS &&
+    !env[TEST_SHARD_ENV] &&
+    !env[TEST_PATHS_ENV] &&
+    !dispatchedFrom(env)
+  );
+}
+
 /** The run these arguments and this environment ask for. */
 export function gateRun(
   fast: boolean,
   part: Part | undefined,
   repository: string,
   env: Record<string, string | undefined> = process.env,
+  full = false,
 ): GateRun {
-  const dispatch = fast || part ? null : dispatchRun(repository, env);
+  const automatic = !fast && !part && !full;
+  const dispatch = automatic ? dispatchRun(repository, env) : null;
   if (dispatch) return dispatch;
   // The catalog names the separate suites; when it cannot be read, the test
   // stage could not check (the change-areas stage reports why), and every
@@ -507,6 +550,13 @@ export function gateRun(
           return [];
         }
       });
+  const notes = skipped.length
+    ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
+    : [];
+  if (automatic && unreadable === undefined && isManual(env)) {
+    const manual = manualRun(repository, skipped, notes, env);
+    if (manual) return manual;
+  }
   const test: Stage =
     unreadable === undefined
       ? testStage(skipped, configuredIgnores, () => [
@@ -521,9 +571,7 @@ export function gateRun(
         };
   return {
     stages: plan(fast, test, part),
-    notes: skipped.length
-      ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
-      : [],
+    notes,
     dispatch: false,
   };
 }
@@ -551,14 +599,15 @@ async function gates(fast: boolean): Promise<number> {
       error instanceof Error ? error.message : String(error),
     );
   }
-  const run = gateRun(fast, part, root);
+  const full = process.argv.includes("--full");
+  if (fast && full) return couldNotCheck("gates", "choose --fast or --full");
+  const run = gateRun(fast, part, root, process.env, full);
   for (const note of run.notes) console.log(note);
   const outcomes = await runStages(run.stages, root);
   const status = verdict(outcomes);
-  const result =
-    run.dispatch && !status
-      ? "dispatch gates passed"
-      : summary(outcomes, fast || run.dispatch, part);
+  let result = summary(outcomes, fast || run.dispatch, part);
+  if (!status && run.dispatch) result = "dispatch gates passed";
+  if (!status && run.scoped) result = "change-area gates passed";
   (status ? console.error : console.log)(
     run.dispatch ? `${result} (${omittedDispatchChecks(run.stages)})` : result,
   );

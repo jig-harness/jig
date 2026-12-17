@@ -35,7 +35,7 @@ import {
   applyImpliedClosure,
   matchesGlob,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
-import type { TestReach } from "./test-reach.ts";
+import { TEST_FILE, type TestReach } from "./test-reach.ts";
 
 /** One directory step of a path inside the repository: never `.` or `..`. */
 const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
@@ -44,7 +44,7 @@ const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
 const DIR = String.raw`\./(?:${STEP})+`;
 
 /** One test file as `./dir/name.test.ts`. */
-const FILE = String.raw`\./(?:${STEP})*(?!\.)[A-Za-z0-9._-]+\.test\.tsx?`;
+const FILE = String.raw`\./(?:${STEP})*(?!\.)[A-Za-z0-9._-]+(?:\.(?:test|spec)|_(?:test|spec))\.(?:[cm]?[jt]s|[jt]sx)`;
 
 /** What the gate set's environment confines a test run to: a directory or a test file. */
 export const TEST_PATH = new RegExp(`^(?:${DIR}|${FILE})$`);
@@ -64,6 +64,9 @@ export const FILES_PER_SHARD = 80;
  * in the job output; a longer list runs the whole suite instead.
  */
 export const MAX_TEST_PATHS_LENGTH = 64 * 1024;
+
+/** A conservative Windows-safe bound for test arguments. */
+export const MAX_TEST_COMMAND_PATHS_LENGTH = 24 * 1024;
 
 type Area = SharedCatalog["areas"][string];
 
@@ -246,7 +249,7 @@ export const runsWholeSuite = (matrix: Matrix): boolean =>
   matrix.include.some((leg) => leg.part === "tests" && leg.paths === undefined);
 
 /** Directories without the ones another listed directory already holds. */
-function outermost(dirs: string[]): string[] {
+export function outermost(dirs: string[]): string[] {
   const unique = [...new Set(dirs)].sort((a, b) => a.localeCompare(b));
   return unique.filter(
     (dir) => !unique.some((other) => other !== dir && dir.startsWith(other)),
@@ -374,7 +377,6 @@ export function ciAreas(
 /** The test files among `files` under `dirs`: the count CI's legs split. */
 export function countTestFiles(files: string[], dirs: string[]): number {
   return files.filter(
-    (file) =>
-      /\.test\.tsx?$/.test(file) && dirs.some((dir) => file.startsWith(dir)),
+    (file) => TEST_FILE.test(file) && dirs.some((dir) => file.startsWith(dir)),
   ).length;
 }

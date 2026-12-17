@@ -80,8 +80,8 @@ so moves that are harmless alone collide here.
   just reinstalled, is refreshed with its regenerate command as usual. A CI
   install with scripts off skips the read-only step; those checkouts are not
   shared.
-- **Suite runs admitted by the machine's load**: `bun run test`, and so
-  `bun run gates`, runs the suite under the machine-wide resource lock
+- **Suite runs admitted by the machine's load**: `bun run test`, including
+  suites selected by manual gates, runs under the machine-wide resource lock
   ([M12](modules/M12-parallel-agent-ergonomics/README.md)'s
   `with-resource-lock.ts`), because the suite spawns process trees by the
   hundred and more runs than the machine can carry make each slower than
@@ -311,7 +311,8 @@ none.
 ## Quality gates
 
 Dogfooded [M1](modules/M1-gates-enforcement-ladder/README.md), tiny by
-design. Run all with one command: `bun run gates`. The set, cheapest first:
+design. Run `bun run gates` to validate the change or `bun run gates --full`
+for the whole set. The stages below are listed cheapest first.
 
 1. the [always-loaded context](GLOSSARY.md) budget
    (`scripts/check-context-budget.ts`: M0's instruction-chain and
@@ -389,7 +390,7 @@ other platforms. Many suites spawn
 their own subprocesses; bounding file workers keeps those fixtures within
 their deadlines when several workspaces run checks on one machine.
 
-CI runs the same command on Linux for every pull request
+CI selects its own scope on Linux for every pull request
 (`.github/workflows/gates.yml`) as parallel legs, one for every stage but the
 tests and several that split the test files between them
 (`JIG_GATES_PART` and `JIG_GATES_TEST_SHARD`, scripts/gates.ts), so a format or
@@ -440,6 +441,28 @@ After the observer workflow merges, dispatch its current main version with
 under the release App identity. A local administrator's green result does not
 establish the App's access. The workflow never repairs host settings.
 
+### Local validation in manual sessions
+
+By default `bun run gates` includes commits since the merge base with
+origin’s `main` branch, staged and unstaged changes, and untracked files that Git
+does not ignore. This also applies to a drive armed by hand. The command
+prints the selected areas and test paths or the reason for a full run.
+
+- Changes that select only the `docs` profile run the fast checks. Changed test files still run
+  even outside an area's test directories.
+- For areas with their own suites, run the fast checks, dead code checks,
+  audit, quality, build and the directly affected areas' tests. Overlapping
+  directories run once. The normal resource lock applies.
+- Deep changes, unmatched paths, changes to shared test startup code,
+  an empty diff or an unavailable base or catalog select the full set. When
+  `JIG_GATES_SKIP_SEPARATE_SUITES=1` prevents the catalog from loading, the
+  test stage reports that it could not check while the other stages still run.
+  Invalid configuration still fails the catalog check.
+
+Use `bun run gates --fast` during iteration and `bun run gates --full` to
+bypass automatic selection. Explicit CI parts, test paths and shards keep
+their existing scope.
+
 Locally, `JIG_GATES_SKIP_SEPARATE_SUITES=1 bun run gates` leaves out the long
 drive-pr suite and the website's tests, which CI runs in the drive-pr job and
 in the gate-set job's website steps (its checks leg); run
@@ -472,9 +495,9 @@ into [test shards](GLOSSARY.md). Every shard of the whole suite runs for the
 deepest profile and for a change to what every test run loads
 (`bunfig.toml`'s preloads and their imports). A
 [separate suite](GLOSSARY.md)'s job runs when its area is affected, when a
-dependent test lies in it, and whenever the whole suite runs. The local plan
-runs only the touched areas' own tests: it neither walks the dependent tests
-nor follows `impliedBy`, so CI can run tests it did not name. A push
+dependent test lies in it, and whenever the whole suite runs. Manual runs use the same
+fallback for changes that affect every test. CI adds dependent tests
+and suites reached through `impliedBy` beyond the local plan. A push
 to main and the nightly run still run every suite. A new area, or a new
 directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
@@ -486,7 +509,7 @@ tests for the sessions the dispatcher starts: pickups, drives it launched and
 its other passes, and the drives a dispatched session arms, in a terminal tab
 or in the background. A tab's login shell does not inherit the session's
 `JIG_LAUNCH`, so the arm hands the tab the launch as `JIG_DISPATCHED_FROM`,
-which the driver passes on. A drive armed by hand keeps the full local gates.
+which the driver passes on.
 The targeted run takes changed test files, then nearby tests named for changed
 files, then tests that import changed files directly, up to 40 files; the rest
 are left to CI. The website's tests join only where `website/` has its
