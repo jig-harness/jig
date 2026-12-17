@@ -1,0 +1,41 @@
+{
+  "kind": "forge.observed",
+  "v": 1,
+  "id": "stale",
+  "payload": {
+    "idempotencyKey": "stale",
+    "observations": [
+      {
+        "sourceInstanceId": "forge",
+        "repo": "sample/app",
+        "prNumber": 1,
+        "sourceRevision": 3,
+        "observedAtMs": 3100,
+        "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+        "mergeableState": "unknown",
+        "unresolvedThreadCount": 0,
+        "state": "open",
+        "approvalEvidence": {
+          "forgeDecision": "changes-requested",
+          "coverage": "partial",
+          "events": [
+            {
+              "eventId": "e2",
+              "revision": 1,
+              "occurredAtMs": 2000,
+              "action": "changes-requested",
+              "reviewId": "first",
+              "actorId": "reviewer",
+              "actorKind": "human",
+              "reviewerId": "reviewer",
+              "reviewerKind": "human",
+              "reviewedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "baseRef": "main"
+        }
+      }
+    ]
+  }
+}

@@ -1237,6 +1237,19 @@
       "expectedSemanticRule": "inventory-mode-b-attestation-required"
     },
     {
+      "path": "accepted/viewer-approval.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "accept",
+      "description": "Dismissal on the same head leaves checks and approval outstanding with no dispatcher"
+    },
+    {
+      "path": "rejected/viewer-approval-mismatch.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "reject",
+      "description": "Approval from another evidence revision",
+      "expectedSemanticRule": "viewer-approval-binding"
+    },
+    {
       "path": "accepted/viewer-action-evidence.json",
       "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
       "expect": "accept",
@@ -1409,7 +1422,9 @@
       "schemaRef": "host.schema.json#/$defs/worldReadReply",
       "expect": "reject",
       "description": "A bounded slice cannot belong to an oversized review inventory",
-      "expectedKeywords": ["maximum"],
+      "expectedKeywords": [
+        "maximum"
+      ],
       "expectedInstancePath": "/payload/reviewPage/total"
     },
     {
@@ -1474,6 +1489,105 @@
       "expect": "reject",
       "description": "Complete history must agree with the observed current workflow state",
       "expectedSemanticRule": "delivery-history-gap"
+    },
+    {
+      "path": "accepted/approval-lifecycle.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "A new review after dismissal is distinct from an older review and an app comment"
+    },
+    {
+      "path": "accepted/approval-dismissed.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "A dismissal changes the effective decision without another push"
+    },
+    {
+      "path": "accepted/approval-unavailable.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "An unavailable decision and inaccessible history are distinct from an empty result"
+    },
+    {
+      "path": "accepted/approval-none.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "A known absence of a decision with an empty history"
+    },
+    {
+      "path": "accepted/approval-stale.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "An older reviewed commit remains in history while the forge reports changes requested"
+    },
+    {
+      "path": "rejected/approval-duplicate.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "An occurrence cannot be reassigned to a different action within one report",
+      "expectedSemanticRule": "approval-event-identity"
+    },
+    {
+      "path": "rejected/approval-managed.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A reporter cannot assert trusted managed identity",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/payload/observations/0/approvalEvidence/events/8/actorKind"
+    },
+    {
+      "path": "rejected/approval-reassigned.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A dismissal cannot reassign its original reviewer",
+      "expectedSemanticRule": "approval-review-identity"
+    },
+    {
+      "path": "rejected/approval-resurrected.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "Reapproval requires a distinct review after dismissal",
+      "expectedSemanticRule": "approval-review-identity"
+    },
+    {
+      "path": "rejected/approval-reversed.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A review cannot be dismissed before submission",
+      "expectedSemanticRule": "approval-review-order"
+    },
+    {
+      "path": "rejected/approval-submission.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A reported approval must name the reviewer as author",
+      "expectedSemanticRule": "approval-review-actor"
+    },
+    {
+      "path": "rejected/approval-request.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A request cannot be removed before its creation",
+      "expectedSemanticRule": "approval-request-order"
+    },
+    {
+      "path": "rejected/approval-time.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "The effective decision cannot change after it was observed",
+      "expectedSemanticRule": "approval-event-time"
+    },
+    {
+      "path": "rejected/approval-no-base.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "Branch-specific evidence requires its base ref even if the commits are identical",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/observations/0/approvalEvidence"
     }
   ]
 }

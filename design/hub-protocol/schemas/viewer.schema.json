@@ -384,6 +384,62 @@
         }
       }
     },
+    "viewerApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "sourceRevision",
+        "observedAtMs",
+        "expiresAtMs",
+        "coverage",
+        "forgeDecision",
+        "jigRequirement",
+        "jigReason",
+        "humanHeadApproval",
+        "blockersComplete",
+        "approvalWait"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/viewerMergeTarget"
+        },
+        "sourceRevision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "observedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "expiresAtMs": {
+          "$ref": "common.schema.json#/$defs/nullableEpochMs"
+        },
+        "coverage": {
+          "$ref": "common.schema.json#/$defs/approvalCoverage"
+        },
+        "forgeDecision": {
+          "$ref": "common.schema.json#/$defs/forgeDecision"
+        },
+        "jigRequirement": {
+          "type": "string",
+          "enum": ["satisfied", "pending", "none", "unknown"]
+        },
+        "jigReason": {
+          "type": "string",
+          "enum": ["review-witness", "author", "both", "none", "unknown"]
+        },
+        "humanHeadApproval": {
+          "type": "string",
+          "enum": ["present", "missing", "unknown"]
+        },
+        "blockersComplete": {
+          "type": "boolean"
+        },
+        "approvalWait": {
+          "type": "string",
+          "enum": ["only-blocker", "concurrent", "none", "unknown"]
+        }
+      }
+    },
     "linkedPullSummary": {
       "type": "object",
       "additionalProperties": false,
@@ -431,6 +487,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "approval": {
+          "$ref": "#/$defs/viewerApproval"
         },
         "requestedReviewers": {
           "type": "array",
@@ -621,6 +680,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "approval": {
+          "$ref": "#/$defs/viewerApproval"
         },
         "requestedReviewers": {
           "type": "array",
@@ -1992,6 +2054,9 @@
             },
             "row": {
               "$ref": "#/$defs/viewerRowUpdate"
+            },
+            "approvalHistory": {
+              "$ref": "common.schema.json#/$defs/approvalEvidence"
             },
             "activeAttempt": {
               "oneOf": [

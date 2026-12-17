@@ -1,3 +1,5 @@
+import { checkApprovalEvidence } from "./hub-approval-evidence.ts";
+import { checkViewerApprovals } from "./hub-viewer-approvals.ts";
 import { checkReviewPage } from "./hub-review-evidence.ts";
 import { checkDeliveryEvidence } from "./hub-protocol-delivery.ts";
 import { createHash } from "node:crypto";
@@ -382,6 +384,7 @@ function checkViewerEvidence(
       ? meta.serverTimeMs
       : 0,
   );
+  checkViewerApprovals(payload, serverTime, out);
   for (const rows of [payload.rows, payload.items, payload.updates]) {
     if (Array.isArray(rows)) {
       for (const row of rows) checkViewerRow(row, serverTime, out);
@@ -418,6 +421,7 @@ export function checkSharedRuntimeSemantics(
   const violations: SemanticViolation[] = [];
   checkReviewPage(data, violations);
   if (!isRecord(data) || !isRecord(data.payload)) return violations;
+  checkApprovalEvidence(data.kind, data.payload, violations);
   checkDeliveryEvidence(data.kind, data.payload, violations);
   checkViewerEvidence(data.meta, data.payload, violations);
   checkTokenWindows(data.payload, violations);

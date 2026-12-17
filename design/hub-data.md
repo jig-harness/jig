@@ -128,6 +128,28 @@ Withhold cost per confirmed finding for incomplete measurements, unmatched
 changes or zero confirmations. Show observed totals, sample sizes and
 coverage. Keep simulations and controls separate.
 
+### Review and approval waits
+
+Use [review events](hub-protocol/catalog-identity-and-sources.md#reading-pull-request-approvals)
+to time each request or renewed request to the first response from that
+reviewer. End unfulfilled requests separately on withdrawal, replacement
+or closure. Time a required approval from when the requirement became
+outstanding until it was satisfied. Keep forge and Jig intervals separate.
+Use effective transition times. A poll establishes only an observation
+bound. Split at head or policy changes and reopen a wait after dismissal
+only if approval is again due. Count elapsed overlap once and report time
+blocked solely by approval only where all other blockers were known clear.
+
+Show changes requested, dismissals, supersessions and reapprovals per pull,
+separating repeated review on one head from review after a push. Report
+open waits and missing endpoints, hidden events or incomplete history
+separately. Never substitute zero. Compare like workloads under comparable
+approval rules, separating human, automated, mixed and unknown review.
+For each cohort show distinct merged pulls with independently confirmed
+escaped defects over all eligible merges observed for the same follow-up
+window. Report missing follow-up separately. Approval earns no quality
+credit and these comparisons cannot establish causation.
+
 ## Seeing where the work went
 
 In **Health**, align daily charts of merges, oldest wait, metered spend

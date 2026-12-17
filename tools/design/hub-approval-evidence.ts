@@ -1,0 +1,129 @@
+import { isRecord } from "../../lib/record.ts";
+import type { SemanticViolation } from "./hub-protocol-semantics.ts";
+
+type Fields = Record<string, unknown>;
+
+// Request removal and review withdrawal keep the subject's identity.
+// A renewal, like a reapproval, starts a new record.
+function checkLifecycle(
+  kind: "review" | "request",
+  events: Fields[],
+  complete: boolean,
+  out: SemanticViolation[],
+): void {
+  const submitted = events.filter(
+    (event) =>
+      !["dismissed", "superseded", "request-removed"].includes(
+        String(event.action),
+      ),
+  );
+  const commit = kind === "review" ? "reviewedHeadSha" : "requestedHeadSha";
+  const identity = events.map((e) =>
+    JSON.stringify([e.reviewerId, e.reviewerKind, e[commit]]),
+  );
+  if (
+    new Set(identity).size > 1 ||
+    submitted.length > 1 ||
+    (complete && !submitted.length)
+  ) {
+    out.push({
+      rule: `approval-${kind}-identity`,
+      message: "Each record has one submission, reviewer and commit",
+    });
+  }
+  const submission = submitted[0];
+  if (!submission) return;
+  if (kind === "review") checkAuthor(submission, out);
+  if (
+    events.some(
+      (event) => Number(event.occurredAtMs) < Number(submission.occurredAtMs),
+    )
+  ) {
+    out.push({
+      rule: `approval-${kind}-order`,
+      message: "A withdrawal cannot precede submission",
+    });
+  }
+}
+
+function checkAuthor(submission: Fields, out: SemanticViolation[]): void {
+  if (
+    submission.actorId !== submission.reviewerId ||
+    submission.actorKind !== submission.reviewerKind
+  ) {
+    out.push({
+      rule: "approval-review-actor",
+      message: "A submission must name the reviewer as author",
+    });
+  }
+}
+
+function checkHistory(
+  evidence: unknown,
+  observedAtMs: unknown,
+  out: SemanticViolation[],
+): void {
+  if (!isRecord(evidence) || !Array.isArray(evidence.events)) return;
+  const events = evidence.events.filter(isRecord);
+  if (new Set(events.map((event) => event.eventId)).size !== events.length) {
+    out.push({
+      rule: "approval-event-identity",
+      message: "A report may include each event once",
+    });
+  }
+  const times = [
+    evidence.decisionChangedAtMs,
+    ...events.map((event) => event.occurredAtMs),
+  ];
+  if (times.some((time) => Number(time) > Number(observedAtMs))) {
+    out.push({
+      rule: "approval-event-time",
+      message: "An event cannot occur after it was observed",
+    });
+  }
+  checkApprovalLifecycles(events, evidence.coverage === "complete", out);
+}
+
+export function checkApprovalLifecycles(
+  events: Fields[],
+  complete: boolean,
+  out: SemanticViolation[],
+): void {
+  for (const kind of ["review", "request"] as const) {
+    const histories = new Map<string, Fields[]>();
+    for (const event of events) {
+      const id = event[`${kind}Id`];
+      if (typeof id !== "string") continue;
+      const history = histories.get(id) ?? [];
+      history.push(event);
+      histories.set(id, history);
+    }
+    for (const history of histories.values()) {
+      checkLifecycle(kind, history, complete, out);
+    }
+  }
+}
+
+export function checkApprovalEvidence(
+  kind: unknown,
+  payload: Fields,
+  out: SemanticViolation[],
+): void {
+  if (kind === "forge.observed" && Array.isArray(payload.observations)) {
+    for (const observation of payload.observations) {
+      if (isRecord(observation))
+        checkHistory(
+          observation.approvalEvidence,
+          observation.observedAtMs,
+          out,
+        );
+    }
+  }
+  if (isRecord(payload.row) && isRecord(payload.row.approval)) {
+    checkHistory(
+      payload.approvalHistory,
+      payload.row.approval.observedAtMs,
+      out,
+    );
+  }
+}

@@ -1,4 +1,5 @@
 // Run from the repository root with bun design/hub-storage/check.ts.
+import { checkApprovals } from "./check-approvals.ts";
 import { checkEvidence } from "./check-evidence.ts";
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
@@ -137,6 +138,7 @@ assert.throws(() => otherBatch.run("k", "other"), /UNIQUE constraint/);
 assert.throws(() => otherBatch.run("other", "m"), /UNIQUE constraint/);
 assert.throws(() => otherBatch.run("other", null), /CHECK constraint/);
 checkEvidence(db);
+checkApprovals(db);
 db.close();
 const anchor = new Database(":memory:");
 anchor.exec(await read("anchor.sql"));

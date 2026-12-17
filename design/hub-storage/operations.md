@@ -43,10 +43,10 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-ID-14` | `admin.release @ admin-cli` | K | Matching stop, scope and administrator | Work release under directory and work locks, invalidate offers and emit change once |
 | `OP-SRC-01` | `webhook.github` | S | Verified forge delivery and digest | Repository delivery, facts or reread obligation and source fence |
 | `OP-SRC-02` | `webhook.linear` | S | Verified tracker event and digest | Tracker delivery, facts or reread obligation and source fence |
-| `OP-SRC-03` | `source.github.read` | R | Budget, forge validators and comparison commits | Repository refresh only newer confirmed families with source fence |
+| `OP-SRC-03` | `source.github.read` | R | Budget, forge validators and comparison commits | Refresh newer confirmed families including review events and decisions under the source fence |
 | `OP-SRC-04` | `source.linear.read` | R | Tracker revision, coverage and budget | Tracker refresh with links, forecast, actor and source fence |
 | `OP-SRC-05` | `tracker.observed` | K | Integration grant, tracker revision | Tracker issue, graph, facets, transition and scope events with coverage, source fence |
-| `OP-SRC-06` | `forge.observed` | K | Forge revision and comparison commits | Repository pull facts and landed range, clear stale readiness and advance source fence |
+| `OP-SRC-06` | `forge.observed` | K | Forge revision and comparison commits | Store pull facts, landed range and [approval evidence](evidence.md#pull-request-approvals), clear stale readiness and advance source fence |
 | `OP-SRC-07` | `ci.observed` | K | Run revision and commit | Repository check event and source fence |
 | `OP-SRC-08` | `intake.inventory` | K | Boundary, scope, page sequence, scan revision | Source scan page event, validated changes and source fence, remove only on complete proof |
 | `OP-SRC-08` | `intake.inventory.start @ POST /v1/intake/inventory/start` | K | Full source grant and evidence revision | Source scan boundary, baseline revision and expiry, never extend the window by replay |
@@ -54,7 +54,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-VIEW-02` | `viewer.snapshot` | R | Authorized inventory, inbox and health | Pin snapshot and initial feed position |
 | `OP-VIEW-03` | `viewer.changes` | R | Grant and stream positions | Return complete delta or continuation parts, reset on gap |
 | `OP-VIEW-04` | `work.list` | R | Scoped source, graph, facets and work | Seek authorized work rows |
-| `OP-VIEW-05` | `work.show` | R | Authorized work ID | Join current attempt, receipt and thread references |
+| `OP-VIEW-05` | `work.show` | R | Authorized work ID | Join current attempt, receipt, thread references and scoped approval history |
 | `OP-VIEW-06` | `feed.watch` | R | Scoped stream and local cursor | Flush watch output before local cursor rename |
 | `OP-VIEW-07` | `feed.receipt.get` | R | Receipt ID and binding | Return authorized receipt event |
 | `OP-VIEW-08` | `feed.thread.get` | R | Thread ID, revision and grant | Read retained thread event |

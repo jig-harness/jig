@@ -383,6 +383,9 @@
         "requiredChecksPassed": {
           "type": "boolean"
         },
+        "approvalEvidence": {
+          "$ref": "common.schema.json#/$defs/approvalEvidence"
+        },
         "landed": {
           "$ref": "#/$defs/landedChange"
         },

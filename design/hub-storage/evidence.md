@@ -41,6 +41,68 @@ open-work carryover, purge propagation and withdrawal on unrecoverable
 corrections. Keep the earlier scope and spent-to-date basis for open work
 within those rules. An unavailable baseline stays unavailable.
 
+## Pull request approvals
+
+A reviewer can withdraw an approval while the branch stays still. Keep
+the source's decision separately from the review history and from any
+requirement that Jig evaluates for the current head.
+
+- Record each accepted `approvalEvidence` snapshot in `event_record`
+  with its source revision, observation time, comparison, coverage,
+  decision and any reported decision time and requirements digest.
+  Separate connector reports from trusted reads under the
+  [source write rules](README.md#source-writes). An authenticated change can
+  invalidate a cached result. An unconfirmed report can prompt a
+  governed refresh but cannot override a verified decision.
+- In the same repository transaction, write each distinct event revision
+  to `observation`. Scope identity to the producer, forge, immutable
+  repository and pull. Keep request and review IDs, the requested or
+  reviewed commit (including unknown), action, occurrence time and
+  distinct actor and reviewer identities and kinds where reported.
+  Resolve managed identities only from independent local evidence.
+  Preserve a dismissal or supersession alongside the original submission.
+  Reapproval has its own review ID.
+- Apply the outer revision check first. Within an event ID, a repeat
+  adds nothing. Reject divergent repeats or changed identity. Keep
+  time corrections at higher revisions. Fold each event once at its
+  highest revision, irrespective of arrival order. Never delete on
+  omission. A complete report missing a retained event or regressing
+  its revision has disputed coverage. Keep the report and project
+  unknown until a trusted read reconciles it. A bounded slice cannot
+  prove completeness by itself. Preserve gaps through pruning and
+  restore.
+- Project confirmed facts onto [source_item](inventory.sql) for the
+  exact head, base and base ref. Keep the source revision in
+  `approval_rev` and the hub revision in `evidence_rev`. Historical
+  coverage (`approval_coverage`) can be partial or unknown even when
+  the forge confirms a current decision directly. Clear `approval_expires`
+  for a disputed, unavailable, unbound or unverified decision.
+  Bound it by the earliest contributing expiry and ten minutes from
+  observation. Recheck at emission. An omitted or expired result
+  cannot establish that no approval is required.
+- On changed events, decision, requests, requirements, comparison,
+  policy, trust or coverage, advance evidence, clear affected cached
+  judgments and issue the [source invalidation](README.md#decision-order)
+  even at the same head. Retire affected snapshots and refresh Work
+  and Merge together. Recheck visibility before every read. Derive
+  `jigRequirement` and its reason under current policy. Establish
+  human approval independently from verified, still effective reviews
+  of this head. Compute `approvalWait` from current blockers. Only
+  complete blocker evidence can establish that approval alone is due.
+  Missing inputs leave the corresponding answer unknown. Never infer
+  quorum from review counts or carry a witness to another commit.
+  [Readiness](../../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
+  can coexist with an outstanding approval. Recording evidence grants
+  no permission to submit a review, change policy or merge.
+
+The [SQLite example](check-approvals.ts) assumes independent confirmation
+of the fixture facts. Replaying a prior approval after a
+[dismissal](../hub-protocol/fixtures/accepted/approval-dismissed.json)
+leaves the requirement in place. Omitting the dismissal in a later complete
+report withholds the result. The [full history](../hub-protocol/fixtures/accepted/approval-lifecycle.json)
+restores the reported decision even in reverse array order. An older
+correction cannot replace a newer one.
+
 ## Folding work results
 
 Use the [work result](../hub-protocol/catalog-host-and-worker.md#op-host-07--workresult-v-1)

@@ -152,6 +152,44 @@ export const NullableLineNumber = Type.Union([
   Type.Null(),
 ]);
 
+export const ReviewActorKind = Type.Union([
+  Type.Literal("human"), Type.Literal("bot"), Type.Literal("app"), Type.Literal("unknown"),
+]);
+export const ApprovalCoverage = Type.Union([
+  Type.Literal("complete"), Type.Literal("partial"), Type.Literal("unknown"),
+]);
+export const ForgeDecision = Type.Union([
+  Type.Literal("approved"), Type.Literal("changes-requested"), Type.Literal("review-required"),
+  Type.Literal("none"), Type.Literal("unavailable"),
+]);
+const approvalStamp = { eventId: SubjectId, revision: PosSeq, occurredAtMs: EpochMs };
+const approvalActors = {
+  reviewerId: SubjectId, reviewerKind: ReviewActorKind, actorId: SubjectId, actorKind: ReviewActorKind,
+};
+export const ApprovalReviewEvent = Type.Object({
+  ...approvalStamp, ...approvalActors, reviewId: SubjectId,
+  action: Type.Union([
+    Type.Literal("approved"), Type.Literal("changes-requested"), Type.Literal("commented"),
+    Type.Literal("dismissed"), Type.Literal("superseded"),
+  ]),
+  reviewedHeadSha: NullableGitSha40,
+}, { additionalProperties: false });
+export const ApprovalRequestEvent = Type.Object({
+  ...approvalStamp, ...approvalActors, requestId: SubjectId,
+  action: Type.Union([Type.Literal("requested"), Type.Literal("rerequested"), Type.Literal("request-removed")]),
+  requestedHeadSha: NullableGitSha40,
+}, { additionalProperties: false });
+export const ApprovalRequirementEvent = Type.Object({
+  ...approvalStamp, action: Type.Literal("requirements-changed"), requirementsDigest: Sha256Digest,
+}, { additionalProperties: false });
+export const ApprovalEvidence = Type.Object({
+  baseRef: BranchName,
+  forgeDecision: ForgeDecision, coverage: ApprovalCoverage,
+  decisionChangedAtMs: Type.Optional(EpochMs), requirementsDigest: Type.Optional(Sha256Digest),
+  events: Type.Array(Type.Union([ApprovalReviewEvent, ApprovalRequestEvent, ApprovalRequirementEvent]),
+    { minItems: 0, maxItems: 64 }),
+}, { additionalProperties: false });
+
 export const ReviewPage = Type.Object(
   { inventoryDigest: Sha256Digest, offset: NonNegSeq, total: Type.Integer({ minimum: 0, maximum: 10_000 }) },
   { additionalProperties: false },
@@ -611,6 +649,8 @@ export function assertSharedRuntimeSemantics(message: unknown): readonly string[
   // Validate raw worker snapshot files even without a payload envelope.
   const evidence: { rule: string; message: string }[] = [];
   checkReviewPage(message, evidence);
+  // Port tools/design/hub-approval-evidence.ts for both intake and permitted history.
+  if (payload) checkApprovalEvidence(record.kind, payload, evidence);
   if (payload) checkDeliveryEvidence(record.kind, payload, evidence);
   errors.push(...evidence.map((entry) => entry.rule));
   if (payload === undefined) return errors;
@@ -621,6 +661,10 @@ export function assertSharedRuntimeSemantics(message: unknown): readonly string[
     typeof payload.serverTimeMs === "number" ? payload.serverTimeMs : 0,
     typeof meta?.serverTimeMs === "number" ? meta.serverTimeMs : 0,
   );
+  // Port tools/design/hub-viewer-approvals.ts for projection freshness and binding.
+  const approvals: { rule: string; message: string }[] = [];
+  checkViewerApprovals(payload, serverTime, approvals);
+  errors.push(...approvals.map((entry) => entry.rule));
   // Validate viewer evidence on every projection after structural validation.
   for (const list of [payload.rows, payload.items, payload.updates, [payload.row]]) {
     if (!Array.isArray(list)) continue;
@@ -1296,6 +1340,7 @@ export const ForgeObservation = Type.Object(
     pullLabels: Type.Optional(
       Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 64 }),
     ),
+    approvalEvidence: Type.Optional(ApprovalEvidence),
     landed: Type.Optional(LandedChange),
     requiredChecksPassed: Type.Optional(Type.Boolean()),
     actorAttribution: Type.Optional(ActorAttribution),
@@ -1506,6 +1551,61 @@ export const LinkedIssueSummary = Type.Object(
   { additionalProperties: false },
 );
 
+const PullIdentity = {
+  forgeId: SubjectId,
+  repoId: RepoSlug,
+  pullId: SubjectId,
+  prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
+};
+
+export const ViewerMergeTarget = Type.Object(
+  {
+    ...PullIdentity,
+    headSha: GitSha40,
+    baseSha: GitSha40,
+    baseRef: BranchName,
+    evidenceRevision: PosSeq,
+  },
+  { additionalProperties: false },
+);
+
+export const ViewerApproval = Type.Object(
+  {
+    target: ViewerMergeTarget,
+    sourceRevision: PosSeq,
+    observedAtMs: EpochMs,
+    expiresAtMs: NullableEpochMs,
+    coverage: ApprovalCoverage,
+    forgeDecision: ForgeDecision,
+    jigRequirement: Type.Union([
+      Type.Literal("satisfied"),
+      Type.Literal("pending"),
+      Type.Literal("none"),
+      Type.Literal("unknown"),
+    ]),
+    jigReason: Type.Union([
+      Type.Literal("review-witness"),
+      Type.Literal("author"),
+      Type.Literal("both"),
+      Type.Literal("none"),
+      Type.Literal("unknown"),
+    ]),
+    humanHeadApproval: Type.Union([
+      Type.Literal("present"),
+      Type.Literal("missing"),
+      Type.Literal("unknown"),
+    ]),
+    blockersComplete: Type.Boolean(),
+    approvalWait: Type.Union([
+      Type.Literal("only-blocker"),
+      Type.Literal("concurrent"),
+      Type.Literal("none"),
+      Type.Literal("unknown"),
+    ]),
+  },
+  { additionalProperties: false },
+);
+
 export const LinkedPullSummary = Type.Object(
   {
     forgeId: SubjectId,
@@ -1522,6 +1622,7 @@ export const LinkedPullSummary = Type.Object(
     ]),
     isDraft: Type.Optional(Type.Boolean()),
     author: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    approval: Type.Optional(ViewerApproval),
     requestedReviewers: Type.Optional(
       Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 64 }),
     ),
@@ -1553,24 +1654,6 @@ export const LinkedPullSummary = Type.Object(
       Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 64 }),
     ),
     linkSource: LinkSource,
-  },
-  { additionalProperties: false },
-);
-
-const PullIdentity = {
-  forgeId: SubjectId,
-  repoId: RepoSlug,
-  pullId: SubjectId,
-  prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
-};
-
-export const ViewerMergeTarget = Type.Object(
-  {
-    ...PullIdentity,
-    headSha: GitSha40,
-    baseSha: GitSha40,
-    baseRef: BranchName,
-    evidenceRevision: PosSeq,
   },
   { additionalProperties: false },
 );
@@ -1665,6 +1748,7 @@ export const ViewerRowUpdate = Type.Object(
     closedAtMs: Type.Optional(NullableEpochMs),
     assignee: Type.Optional(NullableString),
     author: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    approval: Type.Optional(ViewerApproval),
     requestedReviewers: Type.Optional(
       Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 64 }),
     ),
@@ -2126,6 +2210,7 @@ export const WorkShowReply = ReplyEnvelope(
       scopeDigest: Sha256Digest,
       serverTimeMs: EpochMs,
       row: ViewerRowUpdate,
+      approvalHistory: Type.Optional(ApprovalEvidence),
       activeAttempt: Type.Union([PosSeq, Type.Null()]),
       receiptIds: Type.Optional(Type.Array(SubjectId, { maxItems: 64 })),
       threads: Type.Optional(

@@ -231,6 +231,33 @@ the same pull. Keep the conflicting observations under retention,
 count at most one merge per canonical pull and withhold affected
 measurements until an authoritative read reconciles the disagreement.
 
+### Approval replay
+
+For [approval evidence](catalog-identity-and-sources.md#pull-request-approval-evidence)
+apply the outer source fence before comparing event revisions. Scope
+the event key to the producer, immutable repository and pull. A report
+can contain an event ID once. Ignore older revisions and exact repeats.
+Reject conflicting equal revisions or changed identity as
+`invalid-request` before committing a batch. A higher correction can
+repair a time but cannot reassign the subject, actors, action or commit.
+Validate corrections against retained events as well as the received
+slice. Conflicting chronology, a missing retained event in a supposedly
+complete history or a regressed event revision disputes that history.
+Preserve the disagreement and withhold affected conclusions until
+authoritative reconciliation. Do not infer deletions or use delivery
+order to break ties.
+
+Fence each trusted read against newer observations and grant changes.
+A delayed response cannot replace a newer decision. Keep unconfirmed
+claims separate and request a governed refresh. They cannot overwrite
+verified facts, confer eligibility or extend expiry. On confirmed change
+to a decision, requirement or review at unchanged commits, commit the
+new evidence revision and durable invalidation before acknowledging.
+Refresh dependent displays together, including Work and Merge. Retire
+stale judgments and apply the existing admission rechecks. Historical
+coverage alone never determines readiness. Recovery must preserve the
+original expiry, invalidation obligations and purge boundaries.
+
 ### Cross-partition source-to-work shared ordering and invalidation obligation
 
 When any operation from `OP-SRC-01` through `OP-SRC-08` commits a source update in a repository or tracker

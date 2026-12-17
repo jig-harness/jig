@@ -9,6 +9,194 @@
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9._-]+$"
     },
+    "reviewActorKind": {
+      "type": "string",
+      "enum": ["human", "bot", "app", "unknown"]
+    },
+    "approvalCoverage": {
+      "type": "string",
+      "enum": ["complete", "partial", "unknown"]
+    },
+    "forgeDecision": {
+      "type": "string",
+      "enum": [
+        "approved",
+        "changes-requested",
+        "review-required",
+        "none",
+        "unavailable"
+      ]
+    },
+    "approvalReviewEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eventId",
+        "revision",
+        "occurredAtMs",
+        "reviewerId",
+        "reviewerKind",
+        "actorId",
+        "actorKind",
+        "reviewId",
+        "action",
+        "reviewedHeadSha"
+      ],
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "revision": {
+          "$ref": "#/$defs/posSeq"
+        },
+        "occurredAtMs": {
+          "$ref": "#/$defs/epochMs"
+        },
+        "reviewerId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "reviewerKind": {
+          "$ref": "#/$defs/reviewActorKind"
+        },
+        "actorId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "actorKind": {
+          "$ref": "#/$defs/reviewActorKind"
+        },
+        "reviewId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "changes-requested",
+            "commented",
+            "dismissed",
+            "superseded"
+          ]
+        },
+        "reviewedHeadSha": {
+          "$ref": "#/$defs/nullableGitSha40"
+        }
+      }
+    },
+    "approvalRequestEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eventId",
+        "revision",
+        "occurredAtMs",
+        "reviewerId",
+        "reviewerKind",
+        "actorId",
+        "actorKind",
+        "requestId",
+        "action",
+        "requestedHeadSha"
+      ],
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "revision": {
+          "$ref": "#/$defs/posSeq"
+        },
+        "occurredAtMs": {
+          "$ref": "#/$defs/epochMs"
+        },
+        "reviewerId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "reviewerKind": {
+          "$ref": "#/$defs/reviewActorKind"
+        },
+        "actorId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "actorKind": {
+          "$ref": "#/$defs/reviewActorKind"
+        },
+        "requestId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["requested", "rerequested", "request-removed"]
+        },
+        "requestedHeadSha": {
+          "$ref": "#/$defs/nullableGitSha40"
+        }
+      }
+    },
+    "approvalRequirementEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eventId",
+        "revision",
+        "occurredAtMs",
+        "action",
+        "requirementsDigest"
+      ],
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "revision": {
+          "$ref": "#/$defs/posSeq"
+        },
+        "occurredAtMs": {
+          "$ref": "#/$defs/epochMs"
+        },
+        "action": {
+          "const": "requirements-changed"
+        },
+        "requirementsDigest": {
+          "$ref": "#/$defs/sha256Digest"
+        }
+      }
+    },
+    "approvalEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["baseRef", "forgeDecision", "coverage", "events"],
+      "properties": {
+        "baseRef": { "$ref": "#/$defs/branchName" },
+        "forgeDecision": {
+          "$ref": "#/$defs/forgeDecision"
+        },
+        "coverage": {
+          "$ref": "#/$defs/approvalCoverage"
+        },
+        "decisionChangedAtMs": {
+          "$ref": "#/$defs/epochMs"
+        },
+        "requirementsDigest": {
+          "$ref": "#/$defs/sha256Digest"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/approvalReviewEvent"
+              },
+              {
+                "$ref": "#/$defs/approvalRequestEvent"
+              },
+              {
+                "$ref": "#/$defs/approvalRequirementEvent"
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      }
+    },
     "reviewPage": {
       "type": "object",
       "additionalProperties": false,
