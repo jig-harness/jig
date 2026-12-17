@@ -126,11 +126,61 @@ automatic restarts to pure computation. The [sandbox comparison](https://zylos.a
 suggests measuring how much access each tool actually needs. Treat published
 performance figures as hypotheses until measured on the same workload.
 
+### Extend Delivery Unit scoring with Wasm
+
+An organization may want a scoring rule that a table of weights cannot
+express. Keep the [declarative scoring trial](hub-delivery-units.md#a-candidate-scoring-policy)
+as the common comparison. After cutover, trial a separately approved Wasm
+module for the organization's [Delivery Unit](../GLOSSARY.md#delivery-unit)
+(DU) series. Run it offline alongside the common calculation. The change
+being measured cannot supply or select its scorer.
+
+1. Before work starts, pin the approved module bytes by digest, policy
+   settings, input and output formats, arithmetic rules and runner version.
+   Keep the policy outside the repository being scored.
+2. The hub resolves acceptance, deduplication and attribution across linked
+   items, pull requests and repositories. Once per accepted scope, pass
+   only permitted additions and deletions ordered by area and kind, verified
+   structural flags and the pinned settings. Omit source text, personal
+   identifiers, cost and timing. Withhold scores whose required evidence
+   is incomplete or ambiguous.
+3. Run a fresh instance with no imports, a memory limit, an instruction
+   budget and a deadline. Verify the module digest before loading it.
+   Freeze integer scales and arithmetic test vectors. Round once per
+   deliverable to the nearest thousandth, ties to even. Require a bounded
+   integer count of thousandths of a DU and a breakdown by approved factor.
+   Reject overflow, negative scores and inconsistent breakdowns. On failure
+   or disagreement between identical replays, withhold that series and
+   record why. Never substitute zero or the common score.
+4. Bind the result to the module and policy digests, runner, input digest
+   and evidence revisions. Replays must preserve history without counting
+   the delivery twice. Label corrections and policy changes. Apply the
+   [same access and retention rules](hub-delivery-units.md#what-a-team-could-see)
+   to scores and breakdowns. Recompute only from permitted retained inputs.
+
+For example, cap the test contribution at 10 weighted lines per accepted
+scope. Apply the [common curve](hub-delivery-units.md#a-candidate-scoring-policy)
+and the public contract multiplier of 1.25. With unit area weights, 100
+implementation additions and 20 implementation deletions contribute 110
+weighted lines. Each test addition contributes half a line before the cap.
+
+| Test additions | Common weighted lines | Common DU | Capped weighted lines | Organization DU |
+| --- | ---: | ---: | ---: | ---: |
+| 20 | 120 | 10.000 | 120 | 10.000 |
+| 60 | 140 | 10.850 | 120 | 10.000 |
+
+Treat the cap as a test case. Require identical results after splitting
+one accepted scope across pull requests, reordering inputs or replaying a
+merge. A change to the cap starts a separate series. Reject a substituted
+module and test exhaustion of each resource limit. Scores have no role in
+scheduling, compensation, review or merge decisions.
+
 ## Recommendation
 
 Start with the smallest experiment justified by demand after cutover.
 An organization with managed identities can test a read-only connector.
-A team accepting third-party tools can test a Wasm parser. For sustained
+An organization that needs custom scoring can replay the Wasm examples
+against the common policy before exposing any score. For sustained
 cluster demand, compare direct Substrate integration with AX and retain AX
 only if its workspace management saves enough operational work.
 
