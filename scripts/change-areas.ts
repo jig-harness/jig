@@ -184,7 +184,10 @@ export function planChange(
   doc: Document,
   tracked: string[],
   read: ReadFile,
-): Resolution & { validation: unknown; matrix: Matrix } {
+): Resolution & {
+  validation: ReturnType<typeof jigValidation>;
+  matrix: Matrix;
+} {
   const resolution = resolveAreas(files, doc.areas);
   const ctx = {
     changedFiles: slashes(files),
