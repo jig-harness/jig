@@ -24,6 +24,7 @@ test("incomplete or expired observations cannot certify the only blocker", () =>
   row.checking = false;
   row.state = "waiting";
   row.mergeReadiness = "ready";
+  (row as Record<string, unknown>).mergeableState = "clean";
   rejected({ row, serverTimeMs });
   row.approval.blockersComplete = true;
   expect(
@@ -89,4 +90,57 @@ test("only-blocker excludes competing blockers on primary and linked pulls", () 
     const linked = { ...approval.target, state, approval };
     rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
   }
+  for (const mergeableState of ["behind", "unknown"]) {
+    rejected({
+      row: { ...row, blockerKinds: [], mergeableState },
+      serverTimeMs,
+    });
+  }
+});
+
+test("linked approvals bind the same revision as their own pull summary", () => {
+  const { row, serverTimeMs } = structuredClone(example.payload);
+  const linked = {
+    ...row.approval.target,
+    state: "open",
+    linkSource: "dependency",
+    mergeTarget: { ...row.approval.target },
+    approval: { ...row.approval },
+  };
+  expect(
+    checkSharedRuntimeSemantics({
+      payload: { items: [{ linkedPulls: [linked] }], serverTimeMs },
+    }),
+  ).toEqual([]);
+  linked.mergeTarget.evidenceRevision += 1;
+  rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
+});
+
+test("a redacted history may be partial beside a complete current summary", () => {
+  const payload = structuredClone(example.payload);
+  payload.approvalHistory.coverage = "partial";
+  expect(checkSharedRuntimeSemantics({ kind: "work.show", payload })).toEqual(
+    [],
+  );
+});
+
+test("approval history snapshots mark only their final page complete", () => {
+  const payload = structuredClone(example.payload);
+  payload.approvalHistory.coverage = "partial";
+  const history = payload.approvalHistory as Record<string, unknown>;
+  history.historySnapshot = {
+    snapshotDigest: "sha256:" + "1".repeat(64),
+    page: 1,
+    totalPages: 2,
+    complete: true,
+  };
+  expect(checkSharedRuntimeSemantics({ kind: "work.show", payload })).toEqual(
+    [],
+  );
+  (history.historySnapshot as Record<string, unknown>).complete = false;
+  expect(
+    checkSharedRuntimeSemantics({ kind: "work.show", payload }).map(
+      (violation) => violation.rule,
+    ),
+  ).toContain("approval-history-snapshot");
 });

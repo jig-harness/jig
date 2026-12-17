@@ -488,6 +488,9 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "mergeTarget": {
+          "$ref": "#/$defs/viewerMergeTarget"
+        },
         "approval": {
           "$ref": "#/$defs/viewerApproval"
         },

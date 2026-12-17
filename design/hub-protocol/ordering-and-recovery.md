@@ -247,6 +247,14 @@ Preserve the disagreement and withhold affected conclusions until
 authoritative reconciliation. Do not infer deletions or use delivery
 order to break ties.
 
+For a bounded approval-history snapshot, retain slices under its
+`historySnapshot.snapshotDigest`. Require a common page count, one slice per
+page and a final-page `complete` marker before assembling it. Reject a page
+outside the declared count, a duplicate page with different content or a
+completion marker on any page other than the final one as `invalid-request`.
+The marker confirms delivery of that snapshot only; it does not upgrade the
+evidence's `coverage` from `partial`.
+
 Fence each trusted read against newer observations and grant changes.
 A delayed response cannot replace a newer decision. Keep unconfirmed
 claims separate and request a governed refresh. They cannot overwrite

@@ -177,6 +177,17 @@
         "requirementsDigest": {
           "$ref": "#/$defs/sha256Digest"
         },
+        "historySnapshot": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["snapshotDigest", "page", "totalPages", "complete"],
+          "properties": {
+            "snapshotDigest": { "$ref": "#/$defs/sha256Digest" },
+            "page": { "$ref": "#/$defs/nonNegSeq" },
+            "totalPages": { "$ref": "#/$defs/posSeq" },
+            "complete": { "type": "boolean" }
+          }
+        },
         "events": {
           "type": "array",
           "items": {

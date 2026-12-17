@@ -433,9 +433,15 @@ record. Omission supplies no evidence and never clears history.
 
 Fit up to 64 events per observation within the batch byte limit. Send
 longer histories in partial slices using fresh batch keys, increasing
-`sourceRevision` and current comparison facts. Never mark the last
-slice complete. Apply the [approval replay rules](ordering-and-recovery.md#approval-replay)
-and [storage boundaries](../hub-storage/evidence.md#pull-request-approvals).
+`sourceRevision` and current comparison facts. Each slice carries the same
+`historySnapshot` digest, its zero-based page and total page count; only the
+last page sets `complete: true`. `coverage` remains `partial`: the completion
+marker says the connector delivered every page of that bounded snapshot, not
+that the source history has no gaps. Retain the pages by snapshot digest and
+withhold assembled-history conclusions until every page arrives and the final
+marker is present. Never mark the last slice's coverage complete. Apply the
+[approval replay rules](ordering-and-recovery.md#approval-replay) and
+[storage boundaries](../hub-storage/evidence.md#pull-request-approvals).
 
 Keep the forge decision, any effective human approval on this exact head
 and Jig's own requirements independent. Evaluate the latter locally using

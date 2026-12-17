@@ -64,6 +64,27 @@ function checkHistory(
   out: SemanticViolation[],
 ): void {
   if (!isRecord(evidence) || !Array.isArray(evidence.events)) return;
+  const snapshot = evidence.historySnapshot;
+  if (isRecord(snapshot)) {
+    const page = snapshot.page;
+    const totalPages = snapshot.totalPages;
+    if (
+      typeof page !== "number" ||
+      typeof totalPages !== "number" ||
+      !Number.isInteger(page) ||
+      !Number.isInteger(totalPages) ||
+      typeof snapshot.complete !== "boolean" ||
+      page < 0 ||
+      totalPages < 1 ||
+      page >= totalPages ||
+      snapshot.complete !== (page === totalPages - 1)
+    ) {
+      out.push({
+        rule: "approval-history-snapshot",
+        message: "A history snapshot must have one bounded final page",
+      });
+    }
+  }
   const events = evidence.events.filter(isRecord);
   if (new Set(events.map((event) => event.eventId)).size !== events.length) {
     out.push({

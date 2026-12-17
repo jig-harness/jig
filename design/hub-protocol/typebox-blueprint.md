@@ -186,6 +186,12 @@ export const ApprovalEvidence = Type.Object({
   baseRef: BranchName,
   forgeDecision: ForgeDecision, coverage: ApprovalCoverage,
   decisionChangedAtMs: Type.Optional(EpochMs), requirementsDigest: Type.Optional(Sha256Digest),
+  historySnapshot: Type.Optional(Type.Object({
+    snapshotDigest: Sha256Digest,
+    page: NonNegSeq,
+    totalPages: PosSeq,
+    complete: Type.Boolean(),
+  }, { additionalProperties: false })),
   events: Type.Array(Type.Union([ApprovalReviewEvent, ApprovalRequestEvent, ApprovalRequirementEvent]),
     { minItems: 0, maxItems: 64 }),
 }, { additionalProperties: false });
@@ -1622,6 +1628,7 @@ export const LinkedPullSummary = Type.Object(
     ]),
     isDraft: Type.Optional(Type.Boolean()),
     author: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    mergeTarget: Type.Optional(ViewerMergeTarget),
     approval: Type.Optional(ViewerApproval),
     requestedReviewers: Type.Optional(
       Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 64 }),

@@ -32,7 +32,7 @@ function otherBlocker(row: Fields) {
     row.isDraft === true ||
     row.checking === true ||
     row.mergeReadiness === "checking" ||
-    row.mergeableState === "dirty" ||
+    row.mergeableState !== "clean" ||
     ["checking", "draft", "merged", "closed", "stopped"].includes(
       String(row.state),
     ) ||
@@ -79,8 +79,15 @@ function matchesRow(row: Fields, linked: boolean, serverTime: number) {
     !consistentWait(approval, row)
   )
     return false;
-  if (linked)
-    return target.forgeId === row.forgeId && target.pullId === row.pullId;
+  if (linked) {
+    const { mergeTarget } = row;
+    return (
+      target.forgeId === row.forgeId &&
+      target.pullId === row.pullId &&
+      isRecord(mergeTarget) &&
+      Object.keys(target).every((key) => target[key] === mergeTarget[key])
+    );
+  }
   return (
     target.evidenceRevision === row.evidenceRevision &&
     (!isRecord(mergeTarget) ||
@@ -115,7 +122,8 @@ function matchesHistory(row: unknown, history: unknown) {
     (history.coverage !== "complete" ||
       row.approval.humanHeadApproval !== "present" ||
       hasHumanReview(history.events, row.approval.target.headSha)) &&
-    row.approval.coverage === history.coverage &&
+    (history.coverage !== "complete" ||
+      row.approval.coverage === history.coverage) &&
     row.approval.forgeDecision === history.forgeDecision
   );
 }
