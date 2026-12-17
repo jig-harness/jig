@@ -1,0 +1,102 @@
+# Which facts can a change assessment use?
+
+A later assessment needs to know what the producer actually saw.
+For example, passing a check on a proposed change says nothing about
+a different tree that ultimately landed. Keep the inputs below, under
+their existing grants, even when no assessment is scheduled.
+
+## Capture boundaries
+
+The [cutover contract](../hub-protocol/README.md#common-schema-and-wire-rules)
+uses version 1 of the existing operations. Store available evidence
+before local pruning. Missing, incomplete and untrusted evidence must
+remain distinguishable from a measured zero or a clean result.
+
+| Fact and producer | Durable identity and clocks | Limits on interpretation |
+| --- | --- | --- |
+| Source deliveries and governed reads, `OP-SRC-01` through `04` | Persist delivery identity and extract each available source event, target, occurrence time, observation time and correction revision. Keep authorized per-area counts and classification revision locally when the landed comparison is available. | A notification can trigger refresh. It cannot certify history, acceptance or a complete diff. Keep feature gaps when a comparison is lost. |
+| Private tracker, `OP-SRC-05` | [Delivery history](../hub-protocol/catalog-identity-and-sources.md#delivery-history) binds workflow transitions and required pull sets to the issue and event. Keep the original and revised commitments. | Resolve source state names under a versioned mapping. Ambiguous order, missing history or unavailable members preclude a definitive start or completion. Links in inventory alone never define the required set. |
+| Private forge, `OP-SRC-06` | Preserve the merge event and actual before and after commits separately from the proposal base and head. Use the same event rules as the tracker. | Pull totals alone cannot assign edits to areas. A merge neither proves exposure to users nor confirms a defect. |
+| Check source and inventory, `OP-SRC-07`, `08` | Retain observed check identity, attempt and revision with the affected commit and time where reported. Inventory supplies presence and coverage. | Unknown intervening transitions remain gaps. A check status cannot identify exercised assertions. |
+| Claim, review read and acceptance duty, `OP-HOST-04`, `08`, `15` | Preserve forecast, routing, scope revision and times locally. Retain authorized review occurrences from source reads, including author, checked head, source revision, observation time, edits and dispositions where available. Pin each review page to its inventory. | A worker reply in `OP-WORK-04` records a proposal. A truncated page, missing summary, stale head or skipped review cannot establish convergence. An offer cannot prove launch or acceptance. Require a trusted verdict bound to the current scope. |
+| Dispatcher result, `OP-HOST-07` | Keep run evidence with the authenticated attempt, lease generation and host. Preserve token lines, price basis, parent relationships, procedure, model, applied context and advisory signals where known. | A check receipt cannot establish why a test applies. A reported bill cannot establish billing authority. See the reconciliation below. |
+
+Write typed, versioned details to [observation](inventory.sql) in the
+producer's partition with the accepting decision. Encode the canonical
+producer and target in `source` and the stable event key in `event_id`
+using unambiguous tuples. Store the source observation time independently
+of occurrence time. Leave `occurred_ms` null if only an observation
+is known. Preserve authenticated receipt time on the decision. Use
+[batch replay](../hub-protocol/ordering-and-recovery.md#source-batch-replay)
+and ordinary durable invalidations to bring source contributions into
+work. A refreshed projection must replace each superseded contribution
+exactly once even after recovery.
+
+Apply the intersection of current permissions for every referenced
+input before emitting any drill-down, count or derivative. Do not copy
+code, prompts, review text or credentials into analytics. Keep opaque
+identifiers and restricted artifact references. Apply the
+[measurement horizons](README.md#facts-to-keep-from-cutover), including
+open-work carryover, purge propagation and withdrawal on unrecoverable
+corrections. Keep the earlier scope and spent-to-date basis for open work
+within those rules. An unavailable baseline stays unavailable.
+
+## Folding work results
+
+Use the [work result](../hub-protocol/catalog-host-and-worker.md#op-host-07--workresult-v-1)
+replay key for the whole request. Separately deduplicate across proposal,
+terminal, historical and independently authorized reports.
+
+- A run is local to the authenticated instance, host, work and attempt.
+  A check adds `runId`, `checkId` and check attempt to that identity.
+  Keep the latest revision for that exact key. Distinct attempts survive.
+  An equal revision with conflicting evidence marks that check disputed.
+  Never transfer results to another base, head, tested tree, definition
+  or policy. Reassess whenever an input changes.
+- Keep provider reports as observations. Only fold confirmed charges in
+  the work partition after independently verifying account ownership,
+  work attribution and billing evidence. If that path is unavailable,
+  show reported amounts separately and withhold confirmed spend. Deduplicate
+  by provider, account and charge ID across hosts, parent and child runs.
+  A report for another binding, work item or currency cannot reassign a
+  charge. Quarantine discrepancies and withhold affected totals pending
+  reconciliation. Never combine currencies implicitly.
+- A matching revision and content is a duplicate. Conflicting amounts
+  or times at the same revision suppress the contribution until a higher
+  trusted revision settles it. Ignore stale corrections. Update both
+  charge-date and merge-period totals. Never add an estimate to a bill,
+  count inclusive parent totals alongside children or turn a missing
+  report into zero. Keep unknown coverage for an incomplete run graph.
+  This contract adds no billing fetch, paid call or new write authority.
+
+## Replay example
+
+Run `bun tools/design/verify-hub-storage.ts`. The
+[SQLite check](check-evidence.ts) uses the [scope](../hub-protocol/fixtures/accepted/delivery-scope.json),
+[merge](../hub-protocol/fixtures/accepted/delivery-merge.json),
+[failed check](../hub-protocol/fixtures/accepted/delivery-check.json)
+and [retry](../hub-protocol/fixtures/accepted/delivery-retry.json)
+from the [worked delivery](../hosted-hub.md#worked-delivery). The first
+merge occurs 60 minutes after entry. The revised scope still needs
+the second pull and independent acceptance. Those fixtures alone cannot
+establish the full 90-minute duration.
+
+Assuming verified account and work attribution, replaying the first
+dollar twice and adding the two-dollar retry yields a three-dollar
+subtotal. The missing earlier bill still blocks a full cost. A separate
+conflict example withholds even the subtotal until revision two changes
+the first charge to $1.50. Replaying a stale report leaves $3.50.
+The check exercises storage and fixture semantics. Adapter tests must
+still establish trusted intake, access revocation, actual history
+coverage, source replay and recovery after interruption.
+
+## Derived later
+
+Keep the [Delivery Unit](../hub-delivery-units.md) function,
+[verification obligations](../hub-verification-assessment.md),
+[quality judgments](../hub-quality-assessment.md) and
+[managed reviewer](../hub-managed-review.md) decisions outside these
+messages. Derive proposed measures locally from permitted records.
+Deployment exposure, attributed incidents, unavailable verification
+details, missing bills and independent review verdicts without an
+authorized producer stay unknown. A score grants no authority.

@@ -1,3 +1,5 @@
+import { checkReviewPage } from "./hub-review-evidence.ts";
+import { checkDeliveryEvidence } from "./hub-protocol-delivery.ts";
 import { createHash } from "node:crypto";
 import { isRecord } from "../../lib/record.ts";
 
@@ -413,8 +415,10 @@ function checkNestedFrames(
 export function checkSharedRuntimeSemantics(
   data: unknown,
 ): readonly SemanticViolation[] {
-  if (!isRecord(data) || !isRecord(data.payload)) return [];
   const violations: SemanticViolation[] = [];
+  checkReviewPage(data, violations);
+  if (!isRecord(data) || !isRecord(data.payload)) return violations;
+  checkDeliveryEvidence(data.kind, data.payload, violations);
   checkViewerEvidence(data.meta, data.payload, violations);
   checkTokenWindows(data.payload, violations);
   checkLeaseRenewAggregate(data.kind, data.payload, violations);

@@ -537,7 +537,11 @@ scope:
    capabilities. Any mismatch fails closed with `426 version-incompatible` (or
    local exit `4`) carrying reinstall instructions and the expected manifest
    digest; affected work stays pending, no message is acknowledged and no silent
-   downgrade occurs.
+   downgrade occurs. The [capture boundaries](../hub-storage/evidence.md#capture-boundaries)
+   form part of the unreleased cutover version 1. The registry still
+   names the same requests, replies and retry classes. Generate both
+   peers from the same definitions. After release, adding even an
+   optional field to a closed message requires version negotiation.
 10. **Exclusive authority at cutover.** Provision a fresh instance without
     importing previous hub or host stores. Verify the protected mode
     binding. Where earlier automation exists, fence previous writers and

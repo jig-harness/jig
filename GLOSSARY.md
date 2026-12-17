@@ -715,6 +715,9 @@ make, use the entry's term instead.
   build and test tasks by their dependencies and reuses matching
   results. The [hub proposal](design/hub-verification.md#how-to-build-and-release)
   uses it across packages managed together by Bun.
+- <a id="verification-obligation"></a>**Verification obligation** — a
+  specific, falsifiable claim about a change and the evidence required
+  to establish it. See [assessing verification](design/hub-verification-assessment.md).
 - **Verification leg** — one of the places a check runs for one change: the
   editor, a pre-commit or pre-push hook, a remote sandbox, CI. CI is the
   *authoritative leg*, the only one a merge waits for; the others give

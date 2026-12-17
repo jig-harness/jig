@@ -211,6 +211,19 @@ identifiers and complete reply in one source partition decision,
 including an outcome when every observation was stale. Replaying a
 confirmed append after a crash must restore that exact outcome.
 
+For [delivery history](catalog-identity-and-sources.md#delivery-history),
+apply the outer source fence before folding inner events. Key them by
+canonical source, target and event ID. Check that the event kind and
+target binding are immutable. Compare canonical event content within
+that identity. A smaller revision is historical, an equal identical
+revision adds nothing and conflicting content at the same revision
+rejects the batch with `invalid-request`. A higher correction replaces
+its prior measurement contribution, never an unrelated commitment.
+Commit event observations and coverage with the same decision. A
+connector backfilling an old event must send it in a fresh source
+revision with current source facts. Never use delivery order as the
+event clock.
+
 ### Cross-partition source-to-work shared ordering and invalidation obligation
 
 When any operation from `OP-SRC-01` through `OP-SRC-08` commits a source update in a repository or tracker

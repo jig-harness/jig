@@ -313,6 +313,38 @@ with distinct identifiers across partitions.
 Follow [batch replay ordering](ordering-and-recovery.md#source-batch-replay)
 for the entire request, including stale observations.
 
+### Delivery history
+
+Within an accepted tracker observation, optional `deliveryHistory`
+contains up to 64 events. Each has a stable `eventId` unique in that
+list, a positive correction `revision` and source `occurredAtMs`.
+A workflow event names the state entered. A scope event records a
+commitment, the digest of the criteria and the entire set of required
+pull requests at that change (up to 64 distinct identities). A new
+commitment gets a new identity. A correction reuses its identity.
+An empty set means confirmed empty. Resolve aliases before testing
+uniqueness. References are claims in the tracker partition only.
+They grant no repository access. Check both bindings before resolving
+or disclosing a relationship.
+
+`coverage: "complete"` means the authorized history from creation
+through the reported source revision is present. Use `partial` for
+a known gap and `unknown` when completeness cannot be assessed.
+Within the batch byte limit, send fewer observations if necessary.
+For longer histories send bounded partial lists at increasing source
+revisions. Never truncate a scope into a smaller commitment. Omit
+that event, report a gap and leave the metric unavailable. If no
+event can be supplied, omit history. Neither omission nor a partial
+list deletes retained events or proves first entry.
+
+On a forge observation, optional `landed` requires `state: "merged"`.
+It supplies the stable merge event, correction revision, actual
+occurrence time and target commits immediately before and after the
+merge. Do not substitute the proposed head or observation time.
+Neither observation authorizes mutation. Apply the
+[event revision rules](ordering-and-recovery.md#source-batch-replay)
+for both kinds.
+
 ### `OP-SRC-05` — `tracker.observed` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`

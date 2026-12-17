@@ -126,6 +126,35 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Limits, Timeouts & Retries:** Body max 256 KiB; 5s deadline; persisted locally and retried with same `idempotencyKey` and fresh `RFC 9421` nonce until signed ack
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `attempt-closed`, `not-found`, `payload-too-large`, `recovery-paused`, `hub-busy`, `internal-defect`
 
+**Optional run evidence.** Both result kinds can include `runEvidence`.
+Bind `runId`, stage and optional parent to the authenticated host,
+work and attempt. Reject self-parenting. Only join an authorized parent
+within the same attempt. An unresolved link or cycle precludes a
+complete rollup. `includesChildren` describes reported usage. Never
+add descendant totals twice. Record `billingClass` separately from
+tokens and keep the rate version (`priceRevision`) for estimates.
+Only `metered` runs can include `charges`. Each entry identifies
+provider, opaque billing account, charge, revision, charge date, currency
+and nonnegative amount in millionths. A reported charge is a claim.
+Require trusted account and work attribution before counting it.
+
+Each `verification` entry names a check, attempt within the run,
+correction revision, definition, policy, base, candidate, tested tree,
+observed result and time, plus an optional artifact digest. One entry
+per check and attempt and one per provider, account and charge are
+allowed in a result. Both arrays are optional, each bounded to 64.
+A duplicate or inconsistent billing class is `invalid-request`.
+`coverage` describes the run report, including both arrays where
+applicable. Use `complete` only for fully reported available records,
+`partial` for omissions including overflow and `unknown` when uncertain.
+Keep the body limit. Omit unavailable sections and never infer zero
+cost or passing checks. Do not split terminal results to send more data.
+
+Persist these facts with the result under the same replay and
+historical-result rules. Apply [charge and check reconciliation](../hub-storage/evidence.md#folding-work-results)
+separately from work state. A conflicting report cannot reopen an
+attempt, satisfy a review requirement or authorize any effect.
+
 ### `OP-HOST-08` — `world.read` (`v: 1`)
 
 - **Disposition / Scope:** `retained` · `cutover`
@@ -133,12 +162,53 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · scoped target (`pullRequest`, `issue`, `policy`, `snapshotId`)
 - **Permission:** Enrolled `dispatcher` credential covering target's repository/queue + Layer 1 `RFC 9421` + active `incarnation` + current `grantRevision`
-- **Preconditions:** Valid `workId` and `include[]` (`pr | tracker | ci | threads | followup | policy | waivers | receipts`); used when building a local worker snapshot file or answering `OP-WORK-08` (`worker.evidence.refresh`)
+- **Preconditions:** Valid `workId` and `include[]` (`pr | tracker | ci | threads | followup | policy | waivers | receipts` or `review` alone with optional `reviewContinuation`), used when building a local worker snapshot file or answering `OP-WORK-08` (`worker.evidence.refresh`)
 - **State transition / Durable decision point:** Read-only lookup from hub partitions (with governed read-through or dispatcher source enrichment for full bodies/comments/CI excerpts, truncating oversized fields to schema bounds with an explicit `[truncated]` suffix so closed schemas and the 1 MiB response cap are never breached) returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr` with bounded `title`/`body`, `tracker` with bounded `title`/`body`/`comments[]`, `threads[]` with `threadRevision`, nullable `line` and bounded `comments[]`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName` and bounded `logExcerpt`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`)
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `not-found`, `unknown-target`, `stale-recovery-epoch`, `incarnation-fenced`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+**Complete review inventory.** Request `include: ["review"]` without a
+continuation to start at zero. A `threads` projection alone cannot establish
+that no summary findings exist. After checking current grants, the Hub
+freezes the actionable occurrences at one source revision. It returns
+`headSha`, `baseSha`, both `threads[]` and `summaryFindings[]` (either can
+be empty), and `reviewPage: { inventoryDigest, offset, total }`. Only a
+confirmed empty inventory returns zero entries at offset and total zero.
+
+Use real thread IDs and revisions. For a supported review body or summary
+comment, preserve `sourceKind` (`review-body` or `summary-comment`), stable
+forge `sourceId`, source edit `sourceRevision`, stable in-source `findingId`,
+verified `authorId` and untrusted `body`. Only a pinned extraction profile
+may identify occurrences from trusted source metadata. Never infer identity
+or authority from prose. Ambiguous identities, unverified attribution or
+truncated evidence leave the review incomplete for human inspection.
+
+Order threads by ID first, then summaries by `(sourceKind, sourceId,
+findingId)` in byte order. Reject repeated identities even at different
+revisions. `inventoryDigest` is SHA-256 over an RFC 8785 canonical record
+binding instance, recovery epoch, host incarnation, grant revision and
+scope, work, authority generation, forge/repo/pull, head/base, review round,
+policy and extraction profile revisions, evidence revision and the full
+ordered records. The Hub recomputes or looks up this binding on every read.
+The digest grants no access. Each signed response binds its own page data
+and `snapshotDigest`. The worker file has a separate digest over its staged
+bytes.
+
+For the next read, copy `reviewPage` into `reviewContinuation` and advance
+the zero-based offset by exactly the combined count received. A page
+contains at most 200 occurrences and must fit the response and downstream
+frame limits. Use deterministic shorter pages if needed. Refuse an
+unrepresentable occurrence instead of silently omitting it. Bound the
+whole walk to 10,000 occurrences, 256 pages and 64 MiB of staged evidence.
+Crossing a bound leaves the round incomplete. Serve only valid boundaries
+of the same frozen inventory. A retry at a known offset returns the same
+slice after renewed authorization. Reject invalid offsets or digest
+mismatches as `invalid-request`, expired inventories as `not-found` and
+revoked scope or grant changes as `outside-scope` or `grant-stale`.
+Discard accumulated pages and restart from zero only under current
+authority after any binding change.
 
 ### `OP-HOST-09` — `owner.lease.acquire` (`v: 1`)
 
@@ -357,7 +427,7 @@ frame; diagnostics go exclusively to `stderr`).
   directly from the authoritative source (or `world.snapshot`) into
   `workerSnapshotFile` before spawning the worker (truncating any source text
   or comment list exceeding schema bounds with an explicit `[truncated]`
-  suffix) so proposal-only workers holding zero forge or tracker credentials
+  suffix, except review evidence required for completion under `OP-HOST-08`) so proposal-only workers holding zero forge or tracker credentials
   receive every issue description, review comment and CI failure excerpt needed
   to act. **Workers treat all
   external issue, pull-request, comment and CI log text inside
@@ -365,7 +435,7 @@ frame; diagnostics go exclusively to `stderr`).
   Large thread lists (over 50 items; `threadsInSnapshot: true` on
   `review.respond`) and full repository context travel inside
   `workerSnapshotFile` so every `stdin` work-order frame stays strictly within
-  the 64 KiB cap even with 32 bundles, 32 mounts and 32 connectors.
+  the 64 KiB cap. Refuse any oversized frame before handoff.
 - **Execution specification (`execution`):** Every work order carries
   `execution: { workspaceRef, outputDir, procedure, model, effort?, deadlineAtMs }`
   so the worker knows its isolated checkout path, relative writable artifact
@@ -457,14 +527,44 @@ frame; diagnostics go exclusively to `stderr`).
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `harness`
 - **Sender → Recipient / Audience:** Dispatcher ↔ Isolated Local Worker · `local`
-- **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(forgeId, repoId, pullId, headSha, roundNumber, threads[])`
+- **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(forgeId, repoId, pullId, headSha, roundNumber, threads[], summaryFindings[])`
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt; **no `leaseId` passed to worker**
-- **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `prNumber`, `headSha`, frozen `threads[]` (max 50 inline `{ threadId, threadRevision }`—never bare `revision`; when a PR carries more threads, `threadsInSnapshot: true` directs the worker to read the full frozen list from `snapshot`), `snapshot`, `execution`, `publicationMode: "proposal-only"`
-- **State transition / Durable decision point:** Worker writes structured thread replies in a `review-reply` artifact (`reviewReplyArtifactContent`) and returns `review.proposed` (`evidenceRevision`, optional `patchDigest`, `threadOutcomes[]`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `prNumber`, `headSha`, frozen `threads[]` (max 50 inline `{ threadId, threadRevision }` or the snapshot with `threadsInSnapshot: true`), optional `reviewPage`, `snapshot`, `execution`, `publicationMode: "proposal-only"`
+- **State transition / Durable decision point:** Worker may write structured thread replies in a `review-reply` artifact (`reviewReplyArtifactContent`) and returns `review.proposed` (`evidenceRevision`, optional `patchDigest`, `threadOutcomes[]`, optional `reviewPage` and `summaryOutcomes[]`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
 - **Allowed effects:** Proposes code changes and structured thread replies locally; trusted host publisher publishes push and thread replies via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
+
+**Review completion.** A complete thread-only set fitting one reply can
+use the existing unpaged form. Use the paged form for any summary finding
+or overflow. Never downgrade an unsupported page to threads only. For each
+`OP-HOST-08` page send `threads: []`, `threadsInSnapshot: true`, the exact
+`reviewPage` and a verified `file-ref` snapshot with matching `pr`, both
+target lists and the same page. Refresh may only reproduce that assignment.
+Record the binding to work, attempt, authority generation, evidence revision,
+PR, order ID, file digest and authorized inventory before handoff. A page
+is no permission to launch. Settle the prior launch and obtain fresh launch
+authorization for each new subprocess.
+
+Require matching `replyTo`, work, attempt, revision and page. Compare the
+ordered outcomes one for one with the assigned identities and revisions.
+Require 1–200 outcomes across both arrays. A summary-only reply has
+`threadOutcomes: []`, `summaryOutcomes[]` and at least one artifact such
+as evidence. A summary outcome echoes `sourceKind`, `sourceId`,
+`sourceRevision`, `findingId` and proposes `fixed`, `deferred` or
+`needs-human`. It can never post a reply, resolve a thread or substitute
+for a required review. Verify every proposed `review-reply` against a real
+assigned thread and revision. Reject extraneous artifacts or targets.
+
+Accept contiguous pages only. Cache identical handoff results once, including
+usage. Conflicting retries, missing, overlapping, stale or out-of-order
+pages, refusal and timeout leave the round incomplete. Never advance on a
+partial reply. Check actual UTF-8 bytes including frame delimiters, and
+refuse if either frame exceeds its cap. Hold all proposals until the entire
+inventory matches, reconcile conflicting patches and recheck source facts,
+grants and policy before any separately authorized effect. Complete coverage
+of occurrences does not imply resolution or approval.
 
 ### `OP-WORK-05` — `ci.repair` (`v: 1`)
 

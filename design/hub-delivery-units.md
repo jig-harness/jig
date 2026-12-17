@@ -152,19 +152,18 @@ revision clearly labeled. Never splice different policies into a trend.
 
 ## Before generating validators
 
-For the proposed [version 1 operations](hub-protocol/schemas/registry.json),
-trace each irreplaceable fact from its authoritative producer into the
-[storage design](hub-storage/README.md#facts-to-keep-from-cutover).
-At the shared contracts checkpoint, record a local derivation, a reviewed
-message change or an explicit limit on supported coverage for each gap.
+Trace each fact from the [version 1 operations](hub-protocol/schemas/registry.json)
+through the [capture boundaries](hub-storage/evidence.md#capture-boundaries).
+A producer may lack the history needed for a measurement. Withhold
+unsupported results even when every message validates.
 
 | Input today in the design | Evidence to keep or reconcile |
 | --- | --- |
 | `OP-SRC-01` through `OP-SRC-04` source deliveries and reads | Extract authenticated event times, stable identities, correction order, merge result and landed range at intake where available. Use [governed reads](outbound-calls.md) for missing evidence. Record gaps when a source cannot supply history. |
-| [Tracker and forge observations](hub-protocol/schemas/sources.schema.json) in `OP-SRC-05` and `OP-SRC-06` | `observedAtMs`, current state, optional closure, dependencies, revisions and optional pull totals cannot reconstruct first entry into Todo, changes in required scope, merge time or per-area edits. For private sources, propose bounded typed transition, link and merge evidence from the connector when only it can observe these facts. |
+| [Tracker and forge observations](hub-protocol/catalog-identity-and-sources.md#delivery-history) in `OP-SRC-05` and `OP-SRC-06` | Optional `deliveryHistory` supplies workflow transitions and revisions of the required scope. Require complete, unambiguous history for first entry. Optional `landed` supplies the merge time and actual target commits before and after the merge. Compute area features separately from the authorized comparison. |
 | `OP-SRC-07` check status and attempt, `OP-SRC-08` inventory | Capture check transitions and affected revision where observed. Reconciliation establishes presence. It cannot fill intervening waits, attest acceptance or confirm a defect. |
 | `OP-HOST-04` work claim and `OP-HOST-15` acceptance duty offer | Capture the forecast, units, routing and scope at pickup. Record grant, actual launch, waits and verdict separately. Persist a trusted acceptance result linked to the scope revision. An offer alone proves no outcome. |
-| [Work result](hub-protocol/schemas/host.schema.json) in `OP-HOST-07` and [usage](hub-protocol/schemas/common.schema.json) | Execution metadata and usage are optional. Token lines can carry a source event identifier and usage can carry an estimate. Bind parent and child run identities, billing class, provider charge key, inclusion in parent totals, price revision and coverage wherever known. Propose typed host evidence for facts lost at local pruning. Reconcile later bills by charge identity separately. |
+| [Work result](hub-protocol/schemas/host.schema.json) in `OP-HOST-07` and [usage](hub-protocol/schemas/common.schema.json) | Optional `runEvidence` supplies run and stage, coverage, billing class, parent relationships, price revision, checks and charge claims where available. [Reconcile](hub-storage/evidence.md#folding-work-results) verified charges across reporters and retries. Keep estimates separate. |
 | [Viewer](hub-protocol/schemas/viewer.schema.json) snapshots and changes in `OP-VIEW-02` and `OP-VIEW-03` | `linkedIssues` and `linkedPulls` show associations. Preserve authoritative required membership and its revisions separately. Derive scores, totals and clocks inside the hub, outside the live feed. |
 
 At merge, retain the comparison identities and permitted normalized
@@ -181,20 +180,22 @@ missing source transition. Never invent a start time. Corrections
 replace the earlier contribution by source event and revision. Reject
 conflicting duplicates. Keep measurement separate from work authority.
 
-No new fields are valid on the closed messages by virtue of this study.
-For any producer change, settle version compatibility, permissions,
-bounds, retention and replay behavior in the [protocol](hub-protocol/README.md)
-before generating clients. Update the catalog, schemas, fixtures,
-storage mapping and verification matrix together. Run
-`bun tools/design/verify-hub-protocol.ts` and
-`bun tools/design/verify-hub-storage.ts`.
+Check [the proposed contract](hub-protocol/README.md) with
+`bun tools/design/verify-hub-protocol.ts` and the
+[worked replay](hub-storage/evidence.md#replay-example) with
+`bun tools/design/verify-hub-storage.ts`. Keep scores local.
+A new producer needs reviewed permissions, bounds, retention and replay
+rules before its records can support a measurement.
 
 ## What a team could see
 
 Keep operational health in its existing view. A later Delivery view
 could open a selected period in Work, with the factors behind a score,
 the timeline, each attributable charge and the evidence for the verdict.
-Provide the same selections by keyboard and touch.
+Provide the same selections by keyboard and touch. Keep
+[verification coverage](hub-verification-assessment.md) and
+[quality judgments](hub-quality-assessment.md) separate. Neither
+changes how many units a team delivered.
 
 | View | Measurement |
 | --- | --- |

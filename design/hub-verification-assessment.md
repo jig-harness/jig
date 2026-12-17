@@ -66,8 +66,11 @@ of them for full credit.
 Use the [formal verification rules](hub-verification.md#which-rules-to-prove)
 for consequential protocols. A proof establishes its stated property of
 the model. Replay establishes agreement on exercised cases. Record gaps
-in each separately. A configuration parser can often be verified by
-focused examples alone under [the formal guidance](../formal/AGENTS.md).
+in each separately. A local configuration parser may need no proof
+under [the formal guidance](../formal/AGENTS.md). It still needs type
+checks and focused examples, plus rendered or installed checks where a
+user interacts with it. Apply every relevant row of the
+[evidence table](hub-verification.md#what-a-change-must-show).
 
 ### Run a specialist session when it adds evidence
 
@@ -128,12 +131,19 @@ test arguments, with the explicit full plan for each deep case.
 | The workflow plus a change in an area with its own tests | The deep obligation must survive combination with a narrower plan |
 | Area change alone, then a prose change alone | Negative controls against always choosing full validation |
 
-Confirm each input selects the intended profiles. Remove only the deep
-selection branch in an isolated variant of a conforming planner. The
-workflow cases must fail for the missing unrestricted test command, while
-the startup control still passes. Restore the branch and require a clean
-run. Exercise actual test discovery separately with a tiny fixture and
-known test identities. Comparing plans alone cannot show execution.
+Confirm each input selects the intended profiles. At
+[`7ef8981d8`](https://github.com/jig-harness/jig/blob/7ef8981d8/scripts/manual-gates.ts),
+the planner omitted the test stage for a new workflow file by itself
+despite the deep profile. The package manifest control still passed.
+Preserve that version as a known fault, separate from the policy above.
+
+For the experiment start with a conforming planner in a disposable copy.
+Require all the controls to pass. Remove only the deep selection branch.
+The workflow cases must now fail for the missing unrestricted test
+command, while the startup control still passes. Restore the branch
+and require a clean run. Exercise actual test discovery separately
+with a tiny fixture and known test identities. Comparing plans alone
+cannot show execution.
 
 ## Reporting the assessment
 
@@ -192,7 +202,8 @@ specific claim.
   check definition. In the [example report](hub-protocol/fixtures/accepted/delivery-check.json),
   the review check failed on its first attempt. Run coverage is partial.
   Neither the check identity nor its artifact digest attests to individual
-  assertions. Keep result, completeness, artifact identity and timing. Count a redelivery once, preserve a real retry and replace
+  assertions. Keep result, completeness, artifact identity and timing.
+  Count a redelivery once, preserve a real retry and replace
   a superseded contribution on correction. Late evidence may explain
   history but cannot restore authority.
 - [Local command records](../plugin/shared/evidence.ts) can distinguish
@@ -222,17 +233,23 @@ affected projections on revocation, correction or deletion.
    planner cases and a protocol case with a revoked and reissued grant.
    Keep the obligation map and reasons even when scores are withheld.
 3. Follow the [independent comparison procedure](../modules/M1-gates-enforcement-ladder/check-review.md).
-   Freeze the rubric, comparison population, budgets and criteria for
-   improvement. Compare ordinary review with and without this pass on
-   the same revisions. Keep known failures and matched clean controls
-   separate from everyday changes. Have independent reviewers grade
-   disputed claims without seeing the assessor's rating. Report
-   additional confirmed catches, false alarms, unknowns, agreement,
-   cost and latency. Reserve later changes for evaluation and compare
-   against a checklist alone.
-4. Trial score displays only if the rubric is repeatable and adds useful
-   information. Publish scope and uncertainty with each permitted result.
-   Keep the report qualitative when the trial falls short.
+   Freeze the rubric, population, eligible changes and budgets. Compare
+   ordinary review with and without this pass on identical revisions.
+   Keep known failures and matched clean controls separate from everyday
+   changes. Include random samples of untriggered changes, quiet reviews
+   and undisputed claims. Independent reviewers first enumerate the
+   obligations and grade the evidence without seeing either report.
+   Reconcile their judgments separately, then measure omitted obligations,
+   unknowns and false claims of sufficiency against that inventory.
+   Report agreement, unique confirmed catches, false alarms, cost and
+   latency. Compare with a checklist alone.
+4. Before grading, set minimum inventory coverage, reviewer agreement
+   and added value for displaying a score, with ceilings for serious
+   misses and cost. On held-out changes compare the obligation map alone
+   with the same map plus a score. At equal review capacity, require the
+   predeclared increase in independently confirmed gaps found. Show the
+   map without the score if any threshold fails or the evidence is too
+   sparse. Publish the scope and uncertainty with permitted results.
 
 ## Left out
 
@@ -242,4 +259,6 @@ individual performance target. A policy change needs separate approval.
 
 ## Review
 
-Independent review pending.
+On 2026-12-17 an independent Codex reviewer examined the evidence rules,
+scoring experiment and build order
+at `9337925f22aa518464f9b5f5d5ace7007e52cdcf`.

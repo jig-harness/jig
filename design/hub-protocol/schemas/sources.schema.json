@@ -3,6 +3,137 @@
   "$id": "https://jig-harness.dev/design/hub-protocol/schemas/sources.schema.json",
   "title": "Hosted Hub Protocol Boundary 2: Source Observations and Inventory Baseline",
   "$defs": {
+    "deliveryHistory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["coverage", "events"],
+      "properties": {
+        "coverage": {
+          "type": "string",
+          "enum": ["complete", "partial", "unknown"]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/workflowTransition"
+              },
+              {
+                "$ref": "#/$defs/scopeRevision"
+              }
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      }
+    },
+    "workflowTransition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["eventId", "revision", "occurredAtMs", "eventKind", "state"],
+      "properties": {
+        "eventId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "revision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "occurredAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "eventKind": {
+          "const": "workflow"
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "scopeRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eventId",
+        "revision",
+        "occurredAtMs",
+        "eventKind",
+        "criteriaDigest",
+        "requiredPulls"
+      ],
+      "properties": {
+        "eventId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "revision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "occurredAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "eventKind": {
+          "const": "scope"
+        },
+        "criteriaDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "requiredPulls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["forgeId", "repo", "prNumber"],
+            "properties": {
+              "forgeId": {
+                "$ref": "common.schema.json#/$defs/subjectId"
+              },
+              "repo": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "prNumber": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99999999
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "uniqueItems": true
+        }
+      }
+    },
+    "landedChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eventId",
+        "revision",
+        "occurredAtMs",
+        "beforeSha",
+        "afterSha"
+      ],
+      "properties": {
+        "eventId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "revision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "occurredAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "beforeSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "afterSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        }
+      }
+    },
     "trackerObservation": {
       "type": "object",
       "additionalProperties": false,
@@ -89,6 +220,9 @@
             "minLength": 1,
             "maxLength": 64
           }
+        },
+        "deliveryHistory": {
+          "$ref": "#/$defs/deliveryHistory"
         },
         "actorAttribution": {
           "$ref": "common.schema.json#/$defs/actorAttribution"
@@ -238,6 +372,9 @@
         },
         "requiredChecksPassed": {
           "type": "boolean"
+        },
+        "landed": {
+          "$ref": "#/$defs/landedChange"
         },
         "actorAttribution": {
           "$ref": "common.schema.json#/$defs/actorAttribution"

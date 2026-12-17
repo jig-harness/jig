@@ -9,6 +9,57 @@
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9._-]+$"
     },
+    "reviewPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inventoryDigest", "offset", "total"],
+      "properties": {
+        "inventoryDigest": {
+          "$ref": "#/$defs/sha256Digest"
+        },
+        "offset": {
+          "$ref": "#/$defs/nonNegSeq"
+        },
+        "total": {
+          "$ref": "#/$defs/nonNegSeq"
+        }
+      }
+    },
+    "reviewSummaryFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceKind",
+        "sourceId",
+        "sourceRevision",
+        "findingId",
+        "authorId",
+        "body"
+      ],
+      "properties": {
+        "sourceKind": {
+          "type": "string",
+          "enum": ["review-body", "summary-comment"]
+        },
+        "sourceId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "sourceRevision": {
+          "$ref": "#/$defs/posSeq"
+        },
+        "findingId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "authorId": {
+          "$ref": "#/$defs/subjectId"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        }
+      }
+    },
     "subjectId": {
       "type": "string",
       "minLength": 1,

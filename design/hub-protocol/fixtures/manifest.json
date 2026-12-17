@@ -1272,6 +1272,193 @@
       "expect": "reject",
       "description": "Options must remain distinct after answer normalization",
       "expectedSemanticRule": "viewer-decision-binding"
+    },
+    {
+      "path": "accepted/delivery-scope.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "accept",
+      "description": "Private source preserves the original state transition and two committed scope revisions"
+    },
+    {
+      "path": "rejected/delivery-duplicate-member.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "reject",
+      "description": "A required pull cannot occur twice in one scope",
+      "expectedKeywords": [
+        "uniqueItems"
+      ],
+      "expectedInstancePath": "/payload/observations/0/deliveryHistory/events/1/requiredPulls"
+    },
+    {
+      "path": "rejected/delivery-duplicate-event.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "reject",
+      "description": "Two assertions of the same event revision disagree",
+      "expectedSemanticRule": "delivery-event-identity"
+    },
+    {
+      "path": "accepted/delivery-merge.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "Merge event carries occurrence time and landed range distinct from checked head"
+    },
+    {
+      "path": "rejected/delivery-no-merge-time.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A source observation timestamp cannot make up a missing merge time",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/observations/0/landed"
+    },
+    {
+      "path": "accepted/delivery-check.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A failed work attempt still reports a revision-bound check and a metered charge"
+    },
+    {
+      "path": "accepted/delivery-retry.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A new authorized attempt has a separate run and charge identity"
+    },
+    {
+      "path": "rejected/delivery-self-parent.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "A reported run cannot include itself as parent",
+      "expectedSemanticRule": "run-evidence-parent"
+    },
+    {
+      "path": "rejected/delivery-no-policy.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Every reported verification check must identify its governing policy",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/runEvidence/verification/0"
+    },
+    {
+      "path": "rejected/delivery-unidentified-charge.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Unknown charges stay missing instead of entering provider totals",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/runEvidence/charges/0"
+    },
+    {
+      "path": "rejected/delivery-duplicate-charge.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "A run cannot double count a charge",
+      "expectedSemanticRule": "run-evidence-charge"
+    },
+    {
+      "path": "rejected/delivery-duplicate-check.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "A run cannot double count a check",
+      "expectedSemanticRule": "run-evidence-check"
+    },
+    {
+      "path": "rejected/delivery-estimated-charge.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Estimated usage cannot stand in for provider charges",
+      "expectedSemanticRule": "run-evidence-billing"
+    },
+    {
+      "path": "rejected/delivery-merge-open.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "Landed evidence requires an observed merge",
+      "expectedSemanticRule": "delivery-merge-state"
+    },
+    {
+      "path": "accepted/review-next.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadRequest",
+      "expect": "accept",
+      "description": "Continue a frozen review beyond 200 occurrences"
+    },
+    {
+      "path": "rejected/review-stalled.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadRequest",
+      "expect": "reject",
+      "description": "Reject a continuation that restarts at zero",
+      "expectedSemanticRule": "review-continuation"
+    },
+    {
+      "path": "accepted/review-snapshot.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "accept",
+      "description": "A worker snapshot holds one review-body finding and no thread"
+    },
+    {
+      "path": "accepted/review-last.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "accept",
+      "description": "Last occurrence at offset 200 of 201 is a summary finding"
+    },
+    {
+      "path": "rejected/review-overrun.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "reject",
+      "description": "Do not accept more records than the remaining inventory",
+      "expectedSemanticRule": "review-page-range"
+    },
+    {
+      "path": "rejected/review-duplicate.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "reject",
+      "description": "Two revisions cannot occupy distinct slots for one finding",
+      "expectedSemanticRule": "review-duplicate"
+    },
+    {
+      "path": "accepted/review-summary-order.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewRespondOrder",
+      "expect": "accept",
+      "description": "Page delivered solely by verified snapshot"
+    },
+    {
+      "path": "rejected/review-ambiguous.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewRespondOrder",
+      "expect": "reject",
+      "description": "A paged order has no competing inline targets",
+      "expectedSemanticRule": "review-order-binding"
+    },
+    {
+      "path": "accepted/review-summary.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "expect": "accept",
+      "description": "A summary finding receives a disposition without inventing a thread"
+    },
+    {
+      "path": "rejected/review-resolve.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "expect": "reject",
+      "description": "A summary outcome cannot resolve a forge thread",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/summaryOutcomes/0"
+    },
+    {
+      "path": "rejected/review-empty.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "expect": "reject",
+      "description": "A reply still requires at least one real outcome",
+      "expectedSemanticRule": "review-outcome-count"
+    },
+    {
+      "path": "accepted/review-mixed.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "expect": "accept",
+      "description": "One mixed page preserves the identity of both targets"
     }
   ]
 }

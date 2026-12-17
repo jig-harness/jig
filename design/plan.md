@@ -785,6 +785,16 @@ consider both database engines before implementation planning. Use
 SQLite at cutover. Production PostgreSQL is the first infrastructure
 priority afterwards. Serverless deployment requires a separate design.
 
+Before generating the shared validators, exercise the
+[capture boundaries](hub-storage/evidence.md#capture-boundaries) with
+producer and consumer examples. Preserve available evidence under the
+current grants and mark missing history. Use it later to evaluate
+[delivery estimates](hub-delivery-units.md), how well the checks
+[verify each change](hub-verification-assessment.md) and whether
+[quality judgments](hub-quality-assessment.md) agree with independent
+review and outcomes in use. Trial each measure separately. None
+authorizes a merge or determines whether a check must run.
+
 Every host that dispatches reads the forge and the tracker by itself, so
 hosts that dispatch for one team or one person spend one credential's
 limits several times over. One repository's pickups are dispatched from

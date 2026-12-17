@@ -184,9 +184,10 @@ its results can be trusted. No score field is required at cutover.
 
 Apply [storage and retention](hub-data.md#storage-and-retention) before
 joining, displaying or exporting evidence. Use restricted references
-rather than copies of private source or prompts. Suppress totals and missing counts that could reveal hidden work.
-Remove access on grant loss. Recompute or withdraw derived results after correction or deletion,
-including cached summaries. Individual numeric evidence expires after
+rather than copies of private source or prompts. Suppress totals and
+missing counts that could reveal hidden work.
+Remove access on grant loss. Recompute or withdraw derived results after
+correction or deletion, including cached summaries. Individual numeric evidence expires after
 28 days under the proposal. A seven-day window can still lose its inputs
 after a delayed deployment. Freeze permitted summaries before expiry
 or mark a gap. Do not reconstruct per-change results from daily totals
@@ -197,7 +198,13 @@ or promise longer follow-up without an approved retention design.
 Follow [the procedure study](procedures.md#measuring-the-judge).
 Freeze the case list, thresholds, costs, decision owner and comparison
 method before grading. Separate seeded faults and clean controls from
-ordinary work. Keep related changes together. Reserve unseen repositories
+ordinary work. Apply the same scope in both review groups. Count only
+weaknesses introduced or worsened by the change, or existing faults
+on which the changed behavior now depends. Require evidence of that
+connection. Record unrelated inherited faults separately, outside
+the comparison of additional findings.
+
+Keep related changes together. Reserve unseen repositories
 and a later time period. Test equivalent refactorings, superficial
 rewrites, hidden author changes, misleading descriptions and attempts to
 modify the rubric. A planted serious defect must never earn a number.
@@ -243,4 +250,6 @@ its own evidence. The study makes no change to the live review policy.
 
 ## Review
 
-Independent review pending.
+On 2026-12-17 an independent Codex reviewer examined the quality rubric,
+comparison criteria and build order
+at `9337925f22aa518464f9b5f5d5ace7007e52cdcf`.
