@@ -511,6 +511,10 @@ describe("a global, a root or a loader taken as a value", () => {
     ).toBe("");
   });
 
+  test("comparing the runtime's module passes", () => {
+    expect(problems("console.log(require.main === module);\n")).toBe("");
+  });
+
   test("a default naming module does not make it a parameter", () => {
     expect(
       problems('function f(x = 1) { module.require("node:net"); }\n'),
@@ -521,6 +525,10 @@ describe("a global, a root or a loader taken as a value", () => {
     "(function (module) { return module; })(module);",
     "new Thing(require.main);",
     "function f(module = require.main) { return module; }",
+    "function get() { return require.main; } ((module) => module.require('node:vm'))(get());",
+    "const all = [module];",
+    "const box = { at: process.mainModule };",
+    "const either = module || {};",
   ])
     test(`${hand} hands the runtime's module to another name`, () => {
       expect(problems(`${hand}\n`)).toContain("uses it as a value");

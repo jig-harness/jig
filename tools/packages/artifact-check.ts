@@ -242,18 +242,12 @@ function isReadShape(node: AstNode, parent: AstNode): boolean {
   return isName(node, parent);
 }
 
-/**
- * Whether `node` is handed on to another name there: a declaration's, an
- * assignment's or a default's value, or a call's argument.
- */
-function isBound(node: AstNode, parent: AstNode): boolean {
-  if (parent.type === "VariableDeclarator") return parent.init === node;
-  if (
-    parent.type === "AssignmentExpression" ||
-    parent.type === "AssignmentPattern"
-  )
-    return parent.right === node;
-  return Array.isArray(parent.arguments) && parent.arguments.includes(node);
+/** Whether `node` is compared there, as in `require.main === module`. */
+function isCompared(parent: AstNode): boolean {
+  return (
+    parent.type === "BinaryExpression" &&
+    (parent.operator === "===" || parent.operator === "!==")
+  );
 }
 
 /** A loader is also read where it is called, or bound to the bundler's own `__require`. */
@@ -289,9 +283,9 @@ function renameParameterModules(program: AstNode): void {
 }
 
 /**
- * A root, `import.meta` or a module loader used as a value (bound, passed,
- * spread), or a module object given another name: what is then reached through
- * it cannot be told from the syntax.
+ * A root, `import.meta`, a module object or a loader used as a value (bound,
+ * passed, returned, spread, stored): what is then reached through it cannot be
+ * told from the syntax.
  */
 function isUnreadableValue(
   node: AstNode,
@@ -299,8 +293,11 @@ function isUnreadableValue(
 ): boolean {
   if (!parent) return false;
   if (isLoader(node)) return !isLoaderShape(node, parent);
-  if (isModuleObject(node)) return isBound(node, parent);
-  return (isRoot(node) || isImportMeta(node)) && !isReadShape(node, parent);
+  if (isModuleObject(node) && isCompared(parent)) return false;
+  return (
+    (isRoot(node) || isImportMeta(node) || isModuleObject(node)) &&
+    !isReadShape(node, parent)
+  );
 }
 
 const reachMessage = (file: string): string =>
