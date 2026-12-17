@@ -31,7 +31,11 @@ const TEST_STARTUP_CONFIG = new Set([
   "scripts/test.ts",
 ]);
 
-function manualSelection(root: string, skipped: string[]): Selection {
+function manualSelection(
+  root: string,
+  skipped: string[],
+  env: Record<string, string | undefined>,
+): Selection {
   const files = changedFilesFromWorktree("origin/main", (args) =>
     defaultGitRunner(["-C", root, ...args]),
   );
@@ -51,6 +55,11 @@ function manualSelection(root: string, skipped: string[]): Selection {
     };
   if (files.some((file) => TEST_STARTUP_CONFIG.has(file)))
     return { full: true, reason: "the change affects test startup" };
+  // Bun also accepts preloads from BUN_OPTIONS. They are outside the
+  // repository startup graph, so selecting paths while one is present could
+  // omit tests that load the changed file before their own module runs.
+  if (/(?:^|\s)(?:--preload(?:[=\s]|$)|-r(?:\s|$))/.test(env.BUN_OPTIONS ?? ""))
+    return { full: true, reason: "test startup has an inherited preload" };
 
   // Include separate suites locally. CI runs them in their own jobs.
   const areas = validation.sourceAreas;
@@ -83,9 +92,13 @@ function manualSelection(root: string, skipped: string[]): Selection {
   };
 }
 
-export function manualScope(root: string, skipped: string[]): Selection {
+export function manualScope(
+  root: string,
+  skipped: string[],
+  env: Record<string, string | undefined> = process.env,
+): Selection {
   try {
-    return manualSelection(root, skipped);
+    return manualSelection(root, skipped, env);
   } catch (error) {
     swallow(error, "manual gate selection failed, running the full suite");
     // The catalog gate still reports malformed configuration. A partial

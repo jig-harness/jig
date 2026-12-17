@@ -165,6 +165,21 @@ test("a deleted transitive startup dependency keeps full coverage", () => {
   full(gateRun(false, undefined, root, {}));
 });
 
+test("an inherited Bun preload keeps full coverage", () => {
+  const root = fixture();
+  put(root, "README.md", "changed");
+  full(
+    gateRun(false, undefined, root, {
+      BUN_OPTIONS: "--preload=./scripts/preloaded.ts",
+    }),
+  );
+  full(
+    gateRun(false, undefined, root, {
+      BUN_OPTIONS: "-r ./scripts/preloaded.ts",
+    }),
+  );
+});
+
 test("manual scoping respects explicit modes, CI, and a dispatched opt-out", () => {
   const root = fixture();
   put(root, "README.md", "new");

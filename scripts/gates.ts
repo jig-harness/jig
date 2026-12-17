@@ -491,8 +491,9 @@ function manualRun(
   root: string,
   skipped: string[],
   notes: string[],
+  env: Record<string, string | undefined>,
 ): GateRun | null {
-  const scope = manualScope(root, skipped);
+  const scope = manualScope(root, skipped, env);
   if (scope.full) {
     notes.push(`manual gates: full run (${scope.reason})`);
     return null;
@@ -553,7 +554,7 @@ export function gateRun(
     ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
     : [];
   if (automatic && unreadable === undefined && isManual(env)) {
-    const manual = manualRun(repository, skipped, notes);
+    const manual = manualRun(repository, skipped, notes, env);
     if (manual) return manual;
   }
   const test: Stage =
