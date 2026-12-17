@@ -355,12 +355,11 @@ Detailed specifications for Boundaries 1, 2 and 3. See
      Connector submits `idempotencyKey`, `scanBoundaryId`, `grantRevision`,
      `pageSeq` (strictly contiguous `1..totalPages`), optional `totalPages`
      (required equal to `pageSeq` when `complete === true`), `complete`
-     (`boolean`), `consistencyMode` (`consistent-snapshot` |
-     `individually-confirmed`), `presentIds[]` (max **500** item IDs per page),
-     `providerSnapshotDigest` (provider-attested digest over the consistent
-     snapshot when `consistencyMode === "consistent-snapshot"`), plus two
-     mutually usable, Hub-verifiable deletion paths:
-     - **Mode A (`hub-direct-verification` for Hub-reachable sources):**
+     (`boolean`), `consistencyMode` (`individually-confirmed` for Mode A |
+     `consistent-snapshot` for Mode B), `presentIds[]` (max **500** item IDs
+     per page), `snapshotToken`, and strict `oneOf` payload discrimination
+     between two Hub-verifiable deletion modes:
+     - **Mode A (`consistencyMode: "individually-confirmed"` — Hub-reachable sources):**
        Connector submits optional `candidateDeletions[]` (`{ subjectId,
        lastKnownSourceRevision, observedAbsentAtMs, scanBoundaryId }`) without
        fabricating any Hub digest. After receiving the complete contiguous page
@@ -372,23 +371,33 @@ Detailed specifications for Boundaries 1, 2 and 3. See
        verifiedAtMs)`, and commits deletion **only** for Hub-confirmed absences
        (any unconfirmed, unreachable or ambiguous `403`/`404` candidate remains
        `stale-unverified`).
-     - **Mode B (`trusted-provider-snapshot` for private or offline sources):**
-       Connector submits optional `confirmedDeletions[]` carrying
-       `provenanceKind: "trusted-provider-snapshot"`, `providerId`,
-       `sourceStatus` (`deleted | closed | archived`), `coveredSourceRevision`,
-       `visibilityVerified: true`, `pageChainDigest`, `generatedAtMs`,
-       `providerSignature`, and `checkedAtMs`. Here `pageChainDigest =
-       sha256(page1Digest || ... || pageNDigest)` (each `pageKDigest =
-       sha256(RFC 8785({ scanBoundaryId, pageSeq: K, presentIds }))`) and
-       `providerSignature` signs the exact `RFC 8785` canonical JSON bytes of
-       `{ providerId, sourceInstanceId, scope, scanBoundaryId,
-       baselineEvidenceRevision, pageChainDigest, totalPages, generatedAtMs }`
-       under the Hub-pinned provider signing key.
-     Connector self-assertions (`verified-source-read`) are rejected by schema.
-     Partial scans (`complete: false`) never delete rows. Authorization loss or
+     - **Mode B (`consistencyMode: "consistent-snapshot"` — private or offline sources with provider-signed snapshot):**
+       Connector submits **zero unsigned per-row deletion claims** (schema
+       forbids `confirmedDeletions` and `candidateDeletions` on Mode B) and
+       attaches `providerSnapshotAttestation` (required when `complete: true`)
+       carrying `{ providerId, sourceInstanceId, scope, scanBoundaryId,
+       baselineEvidenceRevision, pageChainDigest, totalPages,
+       completenessScope: "full-scope-complete", generatedAtMs,
+       providerSignature }`. Here
+       `pageChainDigest = sha256(page1Digest || ... || pageNDigest)`
+       (each `pageKDigest = sha256(RFC 8785({ scanBoundaryId, pageSeq: K,
+       presentIds }))`) and `providerSignature` signs the exact `RFC 8785`
+       `RFC 8785` canonical JSON bytes of `{ baselineEvidenceRevision,
+       completenessScope: "full-scope-complete", generatedAtMs,
+       pageChainDigest, providerId, scanBoundaryId, scope, sourceInstanceId,
+       totalPages }` under the Hub-pinned provider signing key, cryptographically
+       attesting that the contiguous pages `1..totalPages` of `presentIds[]`
+       are the complete, visibility-verified live inventory for
+       `(sourceInstanceId, scope)` at `generatedAtMs`. The **Hub itself derives
+       deletions** strictly from the authenticated snapshot: any Hub-tracked
+       row in `(sourceInstanceId, scope)` with `evidenceRevision <=
+       baselineEvidenceRevision` absent from the verified union of `presentIds`
+       across `1..totalPages` is deleted by the Hub.
+     Unsigned connector per-row deletion claims are rejected by schema. Partial
+     scans (`complete: false`) never delete rows. Authorization loss or
      ambiguous `403`/`404` reads are treated as `unknown` and never submitted as
      deletions.
-- **State transition / Durable decision point:** Under partition lock: verify `scanBoundaryId` unexpired and `grantRevision` matches the issued scope and current enabled grant; record each page keyed by `(scanBoundaryId, pageSeq)`. On `complete: true`, **require** `totalPages === pageSeq`, verify every contiguous page `1..totalPages` was durably received with zero gaps (failing closed with `409 stale-revision` if any page is missing or reordered), and commit absent-row deletion **only** where `row.evidenceRevision <= baselineEvidenceRevision` and Hub-verifiable evidence confirms deletion: either (a) Mode A Hub-executed direct source read (`OP-SRC-03` / `OP-SRC-04`) confirming the candidate deletion and recording the internal `hubVerificationDigest`, or (b) Mode B Hub-verified `trusted-provider-snapshot` (`providerSignature` verified against the pinned provider key over the exact canonical snapshot bytes matching `pageChainDigest`, contiguous `1..totalPages`, `scanBoundaryId`, issued scope and live `grantRevision`). Where a private connector-only source lacks Mode B provider attestation and is unreachable by the Hub, the Hub **never** deletes on connector assertion—it marks absent rows `stale-unverified` and escalates for human confirmation.
+- **State transition / Durable decision point:** Under partition lock: verify `scanBoundaryId` unexpired and `grantRevision` matches the issued scope and current enabled grant; record each page keyed by `(scanBoundaryId, pageSeq)`. On `complete: true`, **require** `totalPages === pageSeq`, verify every contiguous page `1..totalPages` was durably received with zero gaps (failing closed with `409 stale-revision` if any page is missing or reordered), and commit absent-row deletion **only** where `row.evidenceRevision <= baselineEvidenceRevision` and either (a) Mode A Hub-executed direct source read (`OP-SRC-03` / `OP-SRC-04`) confirms the candidate deletion and records the internal `hubVerificationDigest`, or (b) Mode B Hub-verified `providerSnapshotAttestation` (`providerSignature` verified against the pinned provider key over the canonical `RFC 8785` snapshot with `completenessScope: "full-scope-complete"`, matching `pageChainDigest`, contiguous `1..totalPages`, `scanBoundaryId`, issued `scope`, and live `grantRevision`) proves the row is absent from the authenticated live `presentIds` union. Where a private connector-only source lacks Mode B provider attestation and is unreachable by the Hub, the Hub **never** deletes on connector assertion—it marks absent rows `stale-unverified` and escalates for human confirmation.
 - **Allowed effects:** Safely reconciles closed/deleted items without false deletion from shifting pagination, dropped pages or untrusted scans
 - **Transport / Route & Proof:** `POST /v1/intake/inventory/start` and `POST /v1/intake/inventory/submit` on `host` · Layer 1 `RFC 9421`; hub-signed replies
 - **Limits, Timeouts & Retries:** Body max 1 MiB (max 500 `presentIds` per page across contiguous multi-page chain); 10s deadline; idempotent by `(scanBoundaryId, pageSeq, idempotencyKey)`

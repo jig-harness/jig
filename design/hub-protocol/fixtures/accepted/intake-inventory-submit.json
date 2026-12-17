@@ -10,25 +10,19 @@
     "totalPages": 1,
     "complete": true,
     "consistencyMode": "consistent-snapshot",
-    "presentIds": [
-      "ENG-42",
-      "ENG-43"
-    ],
+    "presentIds": ["ENG-42", "ENG-43"],
     "snapshotToken": "snap-lin-01",
-    "providerSnapshotDigest": "sha256:9090909090909090909090909090909090909090909090909090909090909090",
-    "confirmedDeletions": [
-      {
-        "subjectId": "ENG-11",
-        "sourceStatus": "deleted",
-        "provenanceKind": "trusted-provider-snapshot",
-        "providerId": "linear-cloud",
-        "coveredSourceRevision": 120,
-        "visibilityVerified": true,
-        "pageChainDigest": "sha256:9191919191919191919191919191919191919191919191919191919191919191",
-        "generatedAtMs": 1765900009500,
-        "providerSignature": "cHJvdmlkZXJfc2lnbmVkX3NuYXBzaG90X2F0dGVzdGF0aW9uXzAx",
-        "checkedAtMs": 1765900010000
-      }
-    ]
+    "providerSnapshotAttestation": {
+      "providerId": "linear-cloud",
+      "sourceInstanceId": "linear-prod-1",
+      "scope": "team:ENG",
+      "scanBoundaryId": "11111111111111111111111111111111",
+      "baselineEvidenceRevision": 120,
+      "pageChainDigest": "sha256:9191919191919191919191919191919191919191919191919191919191919191",
+      "totalPages": 1,
+      "completenessScope": "full-scope-complete",
+      "generatedAtMs": 1765900009500,
+      "providerSignature": "cHJvdmlkZXJfc2lnbmVkX3NuYXBzaG90X2F0dGVzdGF0aW9uXzAx"
+    }
   }
 }

@@ -55,13 +55,19 @@ newline-delimited UTF-8 tuples:
 3. **`policyDigest`:** `sha256:<hex>` over `RFC 8785` canonicalization of the
    parsed repository policy document (`{ defaultBranchCommitSha, normalizedPolicy }`)
    supplied by `OP-ID-10` (`policy.sync`).
-4. **`localBurnAttestation` signature input:** Ed25519 signature computed with
-   the host's persistent signing key over exact UTF-8 bytes:
-   `jig-burn-v1\n<instanceId>\n<hostId>\n<incarnation>\n<reservationId>\n<invocationId>\n<anchoredTipSeq>\n<anchoredTipDigest>\n<journalSeq>\n<journalPrevDigest>\n<checkpointKind>\n<checkpointSeq>\n<checkpointTipDigest>\n<burnedAtMs>\nlocal-burn-unused`
-   (binding every burn attestation to the Hub-anchored journal tip
-   `(anchoredTipSeq, anchoredTipDigest)`, the hash-chain membership proof
-   `chainProof[]` through `journalSeq` to `(checkpointSeq, checkpointTipDigest)`,
-   and the host's independent local monotonic rollback guard).
+4. **`localBurnAttestation` & hash-chained journal digest inputs:**
+   - Empty journal (`seq = 0`) genesis digest:
+     `sha256(RFC 8785({ hostId, incarnation, instanceId, kind: "journal-genesis" }))`,
+     initialized in the Hub's retained per-incarnation anchor map
+     `(seq -> tipDigest)` at enrollment or incarnation advance.
+   - Each journal entry (`seq >= 1`) digest:
+     `entryDigest = "sha256:" + hex(SHA-256(RFC 8785({ entryKind, invocationId, prevDigest, recordedAtMs, reservationId, seq })))`.
+   - Ed25519 signature over exact UTF-8 bytes:
+     `jig-burn-v1\n<instanceId>\n<hostId>\n<incarnation>\n<reservationId>\n<invocationId>\n<baseAnchorSeq>\n<baseAnchorDigest>\n<anchoredTipSeq>\n<anchoredTipDigest>\n<journalSeq>\n<journalPrevDigest>\n<checkpointKind>\n<checkpointSeq>\n<checkpointTipDigest>\n<burnedAtMs>\nlocal-burn-unused`
+     (binding every burn attestation to the Hub-retained `baseAnchorSeq`, live
+     anchor `(anchoredTipSeq, anchoredTipDigest)`, canonical `chainProof[]`
+     through `journalSeq` to `(checkpointSeq, checkpointTipDigest)`, and the
+     host's independent local monotonic rollback guard).
 5. **`scopeDigest`:** `sha256:<hex>` over `RFC 8785` canonicalization of
    `{ fleetScope, repositories: sorted, teamIds: sorted, visibleHostIds: sorted, capabilities: sorted }`
    (using empty arrays `[]` where a viewer has no teams or no visible hosts,
@@ -320,32 +326,50 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      - **(a) Durable pre-handoff local-burn attestation (`local-burn-attestation`):**
        All local admission transitions (`consume-pending`, `handoff-started`,
        `burned-unused`) append to a single hash-chained per-host journal
-       (`journalSeq`, predecessor digest `journalPrevDigest`). Define
-       `checkpointSeq` as the `journalSeq` of the newest `handoff-started` or
-       `burned-unused` entry. At `OP-EFF-02` (`effect.consume`), the host sends
-       its current `journalTipSeq` and `journalTipDigest`, and the Hub durably
-       anchors `(lastAnchoredJournalSeq, lastAnchoredTipDigest)` at admission
-       (updating it on every verified `effect.reconcile` and exposing it in
-       `host.hello`, `effect.status` and `effect.reconciled`). Before signing a
-       `local-burn-attestation` (`jig-burn-v1` canonical bytes), the host
-       locally checks its independent monotonic rollback guard (outside the
-       workspace) and **refuses to attest** if the counter exceeds what the
-       journal holds (restored or cloned host images must be revoked per
-       `hub-interfaces.md`). On `OP-EFF-04`, the host supplies `chainProof[]`
-       linking sequentially from the Hub's `(anchoredTipSeq, anchoredTipDigest)`
-       through the `burned-unused` entry at `journalSeq` to `(checkpointSeq,
-       checkpointTipDigest)`. The Hub verifies `(anchoredTipSeq,
-       anchoredTipDigest)` against `(lastAnchoredJournalSeq,
-       lastAnchoredTipDigest)`, verifies the hash-chain membership links,
-       rejects reused or chain-inconsistent `journalSeq`, checks
-       `checkpointSeq >= journalSeq` and `checkpointSeq >=
-       lastJournalCheckpointSeq`, and advances the durable anchor. If parallel
-       lane A signed against an older Hub tip and lane B committed first, the
-       Hub returns `409 reconciliation-proof-invalid` with current
-       `{ lastAnchoredJournalSeq, lastAnchoredTipDigest }`; the host verifies
-       hash-chain continuity on its live journal and may **re-sign A once**
-       against the live tip with a fresh `idempotencyKey` before escalating via
-       `OP-EFF-09`.
+       initialized at `seq = 0` with genesis digest
+       `sha256(RFC 8785({ hostId, incarnation, instanceId, kind: "journal-genesis" }))`
+       in the Hub's retained per-incarnation anchor map `(seq -> tipDigest)`.
+       Every entry `seq >= 1` carries `{ seq, prevDigest, entryKind,
+       reservationId, invocationId, recordedAtMs, entryDigest }` where
+       `entryDigest = sha256(RFC 8785({ entryKind, invocationId, prevDigest,
+       recordedAtMs, reservationId, seq }))`, and `checkpointSeq` is the
+       `journalSeq` of the newest `handoff-started` or `burned-unused` entry.
+       At `OP-EFF-02` (`effect.consume`), the host sends `journalTipSeq` and
+       `journalTipDigest` (plus optional contiguous `anchorExtension[]`, max
+       256 entries, whenever `journalTipSeq > lastAnchoredJournalSeq`). Parallel
+       out-of-order consumes with `journalTipSeq <= lastAnchoredJournalSeq` are
+       **not** rejected—they record `reservation.consumeAnchorSeq =
+       lastAnchoredJournalSeq`; when `journalTipSeq > lastAnchoredJournalSeq`,
+       the Hub advances `(lastAnchoredJournalSeq, lastAnchoredTipDigest)` and
+       adds `(journalTipSeq -> journalTipDigest)` to the incarnation's retained
+       anchor map **only** after cryptographically verifying every hash link in
+       `anchorExtension[]`. Before signing a `local-burn-attestation`, the host
+       checks its independent monotonic rollback guard (outside the workspace)
+       and **refuses to attest** if the counter exceeds what the journal holds
+       (restored or cloned host images must be revoked per `hub-interfaces.md`).
+       On `OP-EFF-04`, the host supplies `baseAnchorSeq` (any Hub-retained
+       anchor with `baseAnchorSeq < journalSeq`, such as
+       `reservation.consumeAnchorSeq` or genesis `0`), `baseAnchorDigest`, and
+       contiguous `chainProof[]` (max 256 entries) from `baseAnchorSeq + 1`
+       through `checkpointSeq >= max(journalSeq, lastAnchoredJournalSeq)`. The
+       Hub verifies: (1) `(baseAnchorSeq -> baseAnchorDigest)` exists in the
+       incarnation's retained anchor map; (2) every link chains `prevDigest`
+       and matches recomputed `entryDigest`; (3) the entry at `journalSeq`
+       matches `entryKind: "burned-unused"`, `reservationId`, and
+       `invocationId`; (4) the Hub's live `(lastAnchoredJournalSeq,
+       lastAnchoredTipDigest)` lies on the verified chain (either
+       `baseAnchorSeq === lastAnchoredJournalSeq` or the link at
+       `lastAnchoredJournalSeq` has `entryDigest === lastAnchoredTipDigest`),
+       allowing an overtaken burn (e.g., lane A burned at `seq 10` after lane B
+       advanced the anchor to `seq 12`) to prove unbroken membership on the live
+       chain; and (5) if `checkpointSeq > lastAnchoredJournalSeq`, advances the
+       Hub's anchor and stores it in the retained anchor map. If lane A signed
+       before lane B advanced the live anchor, the Hub returns `409
+       reconciliation-proof-invalid` with `{ lastAnchoredJournalSeq,
+       lastAnchoredTipDigest }` and the host may **re-sign A once** against the
+       live anchor with a fresh `idempotencyKey`. If more than 256 unanchored
+       entries accumulate, the host escalates via `OP-EFF-09` rather than
+       truncating the chain.
      - **(b) For `launch` after crash/restart (`runtime-fence`):** Invocation-bound
        runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS isolation
        fence (`fenceKind`: `cgroup-exited | job-object-closed |

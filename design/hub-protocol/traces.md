@@ -669,18 +669,24 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
       "incarnation": "inc-20261216-01",
       "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0010",
       "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0010",
+      "baseAnchorSeq": 41,
+      "baseAnchorDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "anchoredTipSeq": 41,
       "anchoredTipDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "journalSeq": 42,
       "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "checkpointKind": "hub-highwater",
       "checkpointSeq": 42,
-      "checkpointTipDigest": "sha256:1313131313131313131313131313131313131313131313131313131313131313",
+      "checkpointTipDigest": "sha256:e7117be063337f1c4aefc9fe6991372587b8a34b1b4e2281675b19ab7aca7464",
       "chainProof": [
         {
           "seq": 42,
+          "prevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
           "entryKind": "burned-unused",
-          "entryDigest": "sha256:1313131313131313131313131313131313131313131313131313131313131313"
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0010",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0010",
+          "recordedAtMs": 1765900106000,
+          "entryDigest": "sha256:e7117be063337f1c4aefc9fe6991372587b8a34b1b4e2281675b19ab7aca7464"
         }
       ],
       "burnedAtMs": 1765900106000,

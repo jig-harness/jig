@@ -3,11 +3,6 @@ import { join } from "node:path";
 import type Ajv2020 from "ajv/dist/2020";
 import { isRecord } from "../../lib/record.ts";
 
-export interface SemanticViolation {
-  readonly rule: string;
-  readonly message: string;
-}
-
 export interface RegistryVerificationResult {
   readonly registryCount: number;
   readonly registeredRefs: ReadonlySet<string>;
@@ -61,183 +56,6 @@ const SUB_CATALOG_FILES = [
 const CATALOG_ROW_RE =
   /^\|\s*`(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`\s*\|\s*`([^`]+)`\s*\|\s*`[^`]+`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|/gm;
 
-function checkTokenWindows(
-  payload: Record<string, unknown>,
-  out: SemanticViolation[],
-): void {
-  const usage = payload.usage;
-  if (!isRecord(usage) || !Array.isArray(usage.tokenBreakdown)) return;
-  usage.tokenBreakdown.forEach((entry, index) => {
-    if (!isRecord(entry)) return;
-    const { startedAtMs, endedAtMs } = entry;
-    if (
-      typeof startedAtMs === "number" &&
-      typeof endedAtMs === "number" &&
-      endedAtMs < startedAtMs
-    ) {
-      out.push({
-        rule: "token-breakdown-window",
-        message: `payload.usage.tokenBreakdown[${index}] has endedAtMs (${endedAtMs}) < startedAtMs (${startedAtMs})`,
-      });
-    }
-  });
-}
-
-function checkLeaseRenewAggregate(
-  kind: unknown,
-  payload: Record<string, unknown>,
-  out: SemanticViolation[],
-): void {
-  if (kind !== "lease.renew") return;
-  const leases = Array.isArray(payload.leases) ? payload.leases.length : 0;
-  const ownerLeases = Array.isArray(payload.ownerLeases)
-    ? payload.ownerLeases.length
-    : 0;
-  const total = leases + ownerLeases;
-  if (total < 1 || total > 200) {
-    out.push({
-      rule: "lease-renew-aggregate-limit",
-      message: `lease.renew aggregate count (${total}) must be in 1..200`,
-    });
-  }
-}
-
-function checkReplyRetryConsistency(
-  data: Record<string, unknown>,
-  payload: Record<string, unknown>,
-  out: SemanticViolation[],
-): void {
-  if (!isRecord(data.meta)) return;
-  const metaRetry = data.meta.retryMs;
-  const payloadRetry = payload.retryMs;
-  if (
-    typeof metaRetry === "number" &&
-    typeof payloadRetry === "number" &&
-    metaRetry !== payloadRetry
-  ) {
-    out.push({
-      rule: "retry-ms-mismatch",
-      message: `${String(data.kind)} meta.retryMs (${metaRetry}) disagrees with payload.retryMs (${payloadRetry})`,
-    });
-  }
-}
-
-function checkDutyTargetKind(
-  kind: unknown,
-  payload: Record<string, unknown>,
-  out: SemanticViolation[],
-): void {
-  if (kind !== "duty.offered" || !isRecord(payload.target)) return;
-  const targetKind = payload.target.dutyKind;
-  if (typeof targetKind === "string" && payload.dutyKind !== targetKind) {
-    out.push({
-      rule: "duty-kind-mismatch",
-      message: `duty.offered target.dutyKind (${targetKind}) disagrees with payload.dutyKind (${String(payload.dutyKind)})`,
-    });
-  }
-}
-
-function checkInventoryCompletePages(
-  kind: unknown,
-  payload: Record<string, unknown>,
-  out: SemanticViolation[],
-): void {
-  if (kind !== "intake.inventory.submit" || payload.complete !== true) return;
-  if (
-    typeof payload.totalPages !== "number" ||
-    payload.totalPages !== payload.pageSeq
-  ) {
-    out.push({
-      rule: "inventory-complete-total-pages",
-      message: `intake.inventory.submit complete: true requires totalPages === pageSeq (${String(payload.pageSeq)})`,
-    });
-  }
-}
-
-function checkBurnChainProof(
-  ev: Record<string, unknown>,
-  journalSeq: number,
-  checkpointSeq: number,
-  out: SemanticViolation[],
-): void {
-  const { anchoredTipSeq, checkpointTipDigest, chainProof } = ev;
-  if (!Array.isArray(chainProof) || chainProof.length === 0) return;
-  const last = chainProof[chainProof.length - 1];
-  const hasBurn = chainProof.some(
-    (item) =>
-      isRecord(item) &&
-      item.seq === journalSeq &&
-      item.entryKind === "burned-unused",
-  );
-  const badAnchor =
-    typeof anchoredTipSeq === "number" && journalSeq <= anchoredTipSeq;
-  const badTip =
-    !isRecord(last) ||
-    last.seq !== checkpointSeq ||
-    last.entryDigest !== checkpointTipDigest;
-  if (badAnchor || !hasBurn || badTip) {
-    out.push({
-      rule: "burn-chain-proof-invalid",
-      message:
-        "local-burn-attestation chainProof must link from anchoredTipSeq through burned-unused journalSeq to checkpointSeq/checkpointTipDigest",
-    });
-  }
-}
-
-function checkBurnCheckpointOrder(
-  kind: unknown,
-  payload: Record<string, unknown>,
-  out: SemanticViolation[],
-): void {
-  if (kind !== "effect.reconcile" || payload.resolution !== "confirmed-absent")
-    return;
-  const ev = payload.absenceEvidence;
-  if (!isRecord(ev) || ev.kind !== "local-burn-attestation") return;
-  const { checkpointSeq, journalSeq } = ev;
-  if (typeof checkpointSeq !== "number" || typeof journalSeq !== "number")
-    return;
-  if (checkpointSeq < journalSeq) {
-    out.push({
-      rule: "burn-checkpoint-below-journal-seq",
-      message: `local-burn-attestation checkpointSeq (${checkpointSeq}) must be >= journalSeq (${journalSeq})`,
-    });
-    return;
-  }
-  checkBurnChainProof(ev, journalSeq, checkpointSeq, out);
-}
-
-function checkNestedFrames(
-  kind: unknown,
-  payload: Record<string, unknown>,
-  out: SemanticViolation[],
-): void {
-  const list =
-    kind === "host.batch"
-      ? payload.events
-      : kind === "host.resync"
-        ? payload.activeOffers
-        : undefined;
-  if (!Array.isArray(list)) return;
-  for (const item of list) {
-    out.push(...checkSharedRuntimeSemantics(item));
-  }
-}
-
-export function checkSharedRuntimeSemantics(
-  data: unknown,
-): readonly SemanticViolation[] {
-  if (!isRecord(data) || !isRecord(data.payload)) return [];
-  const violations: SemanticViolation[] = [];
-  checkTokenWindows(data.payload, violations);
-  checkLeaseRenewAggregate(data.kind, data.payload, violations);
-  checkReplyRetryConsistency(data, data.payload, violations);
-  checkDutyTargetKind(data.kind, data.payload, violations);
-  checkInventoryCompletePages(data.kind, data.payload, violations);
-  checkBurnCheckpointOrder(data.kind, data.payload, violations);
-  checkNestedFrames(data.kind, data.payload, violations);
-  return violations;
-}
-
 function parseCatalogRows(catalogText: string): Map<string, CatalogRow> {
   const rows = new Map<string, CatalogRow>();
   for (const match of catalogText.matchAll(CATALOG_ROW_RE)) {
@@ -254,10 +72,11 @@ function parseCatalogRows(catalogText: string): Map<string, CatalogRow> {
   return rows;
 }
 
-function lookupSchemaKindConst(
+function lookupSchemaPropertyConst(
   schemaRef: string,
+  propName: string,
   schemaDocsByFile: ReadonlyMap<string, Record<string, unknown>>,
-): string | undefined {
+): unknown {
   const [file, fragment] = schemaRef.split("#");
   const defName = fragment?.replace(/^\/\$defs\//, "");
   if (file === undefined || defName === undefined) return undefined;
@@ -265,10 +84,16 @@ function lookupSchemaKindConst(
   if (doc === undefined || !isRecord(doc.$defs)) return undefined;
   const def = doc.$defs[defName];
   if (!isRecord(def) || !isRecord(def.properties)) return undefined;
-  const kindProp = def.properties.kind;
-  return isRecord(kindProp) && typeof kindProp.const === "string"
-    ? kindProp.const
-    : undefined;
+  const prop = def.properties[propName];
+  return isRecord(prop) ? prop.const : undefined;
+}
+
+function lookupSchemaKindConst(
+  schemaRef: string,
+  schemaDocsByFile: ReadonlyMap<string, Record<string, unknown>>,
+): string | undefined {
+  const val = lookupSchemaPropertyConst(schemaRef, "kind", schemaDocsByFile);
+  return typeof val === "string" ? val : undefined;
 }
 
 interface RouteBinding {
@@ -395,6 +220,30 @@ function validateBindingVersionAndDirection(
   }
 }
 
+function expectedAudiencesForRoute(
+  route: string,
+): readonly string[] | undefined {
+  if (route.includes(" /v1/")) return ["host"];
+  if (route.includes(" /feed/") || route === "GET /health")
+    return ["feed", "auth"];
+  if (route.includes(" /webhooks/")) return ["webhooks"];
+  if (route === "POST /mcp") return ["feed"];
+  return undefined;
+}
+
+function checkRouteAudienceNamespace(
+  label: string,
+  binding: RouteBinding,
+  failures: string[],
+): void {
+  const allowed = expectedAudiencesForRoute(binding.route);
+  if (allowed !== undefined && !allowed.includes(binding.audience)) {
+    failures.push(
+      `registry ${label}: route "${binding.route}" cannot bind to audience "${binding.audience}" (expected ${allowed.join("|")})`,
+    );
+  }
+}
+
 function validateOneBinding(
   opId: string,
   label: string,
@@ -417,6 +266,7 @@ function validateOneBinding(
       `registry ${label}: invalid direction "${binding.direction}"`,
     );
   }
+  checkRouteAudienceNamespace(label, binding, ctx.failures);
   validateBindingVersionAndDirection(
     label,
     binding,
@@ -554,14 +404,22 @@ function checkCatalogMcpBinding(
   }
 }
 
-function addStringPropKinds(
+function addVerifiedReplyKinds(
   list: unknown,
-  prop: string,
+  kindProp: string,
+  refProp: string,
   out: Set<string>,
 ): void {
   if (!Array.isArray(list)) return;
   for (const item of list) {
-    if (isRecord(item) && typeof item[prop] === "string") out.add(item[prop]);
+    if (
+      isRecord(item) &&
+      typeof item[kindProp] === "string" &&
+      typeof item[refProp] === "string" &&
+      item[refProp].length > 0
+    ) {
+      out.add(item[kindProp]);
+    }
   }
 }
 
@@ -569,9 +427,20 @@ function collectRegisteredReplyKinds(
   entry: Record<string, unknown>,
 ): Set<string> {
   const kinds = new Set<string>();
-  if (typeof entry.replyKind === "string") kinds.add(entry.replyKind);
-  addStringPropKinds(entry.alternateReplies, "kind", kinds);
-  addStringPropKinds(entry.subOperations, "replyKind", kinds);
+  if (
+    typeof entry.replyKind === "string" &&
+    typeof entry.replySchemaRef === "string" &&
+    entry.replySchemaRef.length > 0
+  ) {
+    kinds.add(entry.replyKind);
+  }
+  addVerifiedReplyKinds(entry.alternateReplies, "kind", "schemaRef", kinds);
+  addVerifiedReplyKinds(
+    entry.subOperations,
+    "replyKind",
+    "replySchemaRef",
+    kinds,
+  );
   return kinds;
 }
 
@@ -662,16 +531,60 @@ function resolveFullSchemaRef(
   return baseId !== undefined ? `${baseId}#${fragment}` : undefined;
 }
 
+function lookupSchemaVersionConst(
+  schemaRef: string,
+  schemaDocsByFile: ReadonlyMap<string, Record<string, unknown>>,
+): number | undefined {
+  const val = lookupSchemaPropertyConst(schemaRef, "v", schemaDocsByFile);
+  return typeof val === "number" ? val : undefined;
+}
+
+function checkSchemaKindAndVersion(
+  label: string,
+  role: string,
+  schemaRef: string,
+  expectedKind: unknown,
+  expectedVersion: number | undefined,
+  ctx: RegistryContext,
+): void {
+  if (typeof expectedKind === "string") {
+    const actualKind = lookupSchemaKindConst(schemaRef, ctx.schemaDocsByFile);
+    if (actualKind !== expectedKind) {
+      ctx.failures.push(
+        `registry ${label}: ${role}Kind "${expectedKind}" mismatches schema const "${actualKind ?? "(none)"}" in ${schemaRef}`,
+      );
+    }
+  }
+  if (expectedVersion !== undefined) {
+    const actualV = lookupSchemaVersionConst(schemaRef, ctx.schemaDocsByFile);
+    if (actualV !== undefined && actualV !== expectedVersion) {
+      ctx.failures.push(
+        `registry ${label}: ${role} schema ${schemaRef} version ${actualV} mismatches operation version ${expectedVersion}`,
+      );
+    }
+  }
+}
+
 function checkRefAndKind(
   label: string,
   role: string,
   schemaRef: unknown,
   expectedKind: unknown,
+  expectedVersion: number | undefined,
   ctx: RegistryContext,
 ): void {
-  if (schemaRef === undefined) return;
-  if (typeof schemaRef !== "string") {
-    ctx.failures.push(`registry ${label}: ${role}SchemaRef must be a string`);
+  if (schemaRef === undefined) {
+    if (typeof expectedKind === "string") {
+      ctx.failures.push(
+        `registry ${label}: ${role}Kind "${expectedKind}" missing required ${role}SchemaRef`,
+      );
+    }
+    return;
+  }
+  if (typeof schemaRef !== "string" || schemaRef.length === 0) {
+    ctx.failures.push(
+      `registry ${label}: ${role}SchemaRef must be a non-empty string`,
+    );
     return;
   }
   const fullRef = resolveFullSchemaRef(schemaRef, ctx.schemaIdByFile);
@@ -682,13 +595,14 @@ function checkRefAndKind(
     return;
   }
   ctx.registeredRefs.add(schemaRef);
-  if (typeof expectedKind !== "string") return;
-  const actualKind = lookupSchemaKindConst(schemaRef, ctx.schemaDocsByFile);
-  if (actualKind !== expectedKind) {
-    ctx.failures.push(
-      `registry ${label}: ${role}Kind "${expectedKind}" mismatches schema const "${actualKind ?? "(none)"}" in ${schemaRef}`,
-    );
-  }
+  checkSchemaKindAndVersion(
+    label,
+    role,
+    schemaRef,
+    expectedKind,
+    expectedVersion,
+    ctx,
+  );
 }
 
 function checkCatalogRowParity(
@@ -717,19 +631,41 @@ function checkNamedRefList(
   opId: string,
   listName: string,
   list: unknown,
+  expectedVersion: number | undefined,
   ctx: RegistryContext,
 ): void {
   if (!Array.isArray(list)) return;
   list.forEach((item, index) => {
     if (!isRecord(item)) return;
+    const label = `${opId}.${listName}[${index}]`;
+    if (typeof item.schemaRef !== "string" || item.schemaRef.length === 0) {
+      ctx.failures.push(`registry ${label}: missing required schemaRef`);
+      return;
+    }
     checkRefAndKind(
-      `${opId}.${listName}[${index}]`,
+      label,
       listName,
       item.schemaRef,
       item.kind,
+      expectedVersion,
       ctx,
     );
   });
+}
+
+function checkSubOpRouteOwnership(
+  label: string,
+  subRoute: string,
+  binding: RouteBinding,
+  failures: string[],
+): void {
+  const isSpecial =
+    binding.route === "admin-cli" || binding.route === "POST /mcp";
+  if (!isSpecial && subRoute.length > 0 && binding.route !== subRoute) {
+    failures.push(
+      `registry ${label}: binding route "${binding.route}" (${binding.audience}) does not match sub-operation route "${subRoute}"`,
+    );
+  }
 }
 
 function checkSubOperations(
@@ -749,9 +685,11 @@ function checkSubOperations(
     ) {
       ctx.failures.push(`registry ${label}: invalid idempotencyClass`);
     }
+    const subRoute = readStr(sub, "route");
     const subDir = readStr(sub, "direction");
     const subBindings = extractBindings(sub, parentVersion);
     for (const binding of subBindings) {
+      checkSubOpRouteOwnership(label, subRoute, binding, ctx.failures);
       validateOneBinding(
         opId,
         label,
@@ -768,9 +706,17 @@ function checkSubOperations(
       "request",
       sub.requestSchemaRef,
       sub.requestKind,
+      parentVersion,
       ctx,
     );
-    checkRefAndKind(label, "reply", sub.replySchemaRef, sub.replyKind, ctx);
+    checkRefAndKind(
+      label,
+      "reply",
+      sub.replySchemaRef,
+      sub.replyKind,
+      parentVersion,
+      ctx,
+    );
   });
 }
 
@@ -812,11 +758,25 @@ function verifyRegistryEntry(
     "request",
     entry.requestSchemaRef,
     entry.requestKind,
+    opVersion,
     ctx,
   );
-  checkRefAndKind(opId, "reply", entry.replySchemaRef, entry.replyKind, ctx);
-  checkNamedRefList(opId, "alternateReplies", entry.alternateReplies, ctx);
-  checkNamedRefList(opId, "feedEvents", entry.feedEvents, ctx);
+  checkRefAndKind(
+    opId,
+    "reply",
+    entry.replySchemaRef,
+    entry.replyKind,
+    opVersion,
+    ctx,
+  );
+  checkNamedRefList(
+    opId,
+    "alternateReplies",
+    entry.alternateReplies,
+    opVersion,
+    ctx,
+  );
+  checkNamedRefList(opId, "feedEvents", entry.feedEvents, opVersion, ctx);
   checkSubOperations(opId, entry.subOperations, opVersion, allBindings, ctx);
   checkCatalogRouteBindings(opId, entry, allBindings, ctx);
 }
@@ -875,7 +835,7 @@ export function verifyOperationRegistry(
     schemaDocsByFile,
     failures,
   };
-  checkNamedRefList("sharedFrames", "shared", raw.sharedFrames, ctx);
+  checkNamedRefList("sharedFrames", "shared", raw.sharedFrames, undefined, ctx);
   raw.operations.forEach((entry, index) => {
     verifyRegistryEntry(entry, index, ctx);
   });

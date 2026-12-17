@@ -729,6 +729,43 @@
         }
       }
     },
+    "journalChainEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "prevDigest",
+        "entryKind",
+        "reservationId",
+        "invocationId",
+        "recordedAtMs",
+        "entryDigest"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "prevDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "entryKind": {
+          "type": "string",
+          "enum": ["consume-pending", "handoff-started", "burned-unused"]
+        },
+        "reservationId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "invocationId": {
+          "$ref": "common.schema.json#/$defs/hex128"
+        },
+        "recordedAtMs": {
+          "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "entryDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        }
+      }
+    },
     "effectConsumeRequest": {
       "type": "object",
       "additionalProperties": false,
@@ -784,6 +821,14 @@
             },
             "journalTipDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "anchorExtension": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {
+                "$ref": "#/$defs/journalChainEntry"
+              }
             },
             "patchDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -1316,6 +1361,8 @@
         "incarnation",
         "reservationId",
         "invocationId",
+        "baseAnchorSeq",
+        "baseAnchorDigest",
         "anchoredTipSeq",
         "anchoredTipDigest",
         "journalSeq",
@@ -1346,6 +1393,12 @@
         "invocationId": {
           "$ref": "common.schema.json#/$defs/hex128"
         },
+        "baseAnchorSeq": {
+          "$ref": "common.schema.json#/$defs/nonNegSeq"
+        },
+        "baseAnchorDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
         "anchoredTipSeq": {
           "$ref": "common.schema.json#/$defs/nonNegSeq"
         },
@@ -1371,23 +1424,9 @@
         "chainProof": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 64,
+          "maxItems": 256,
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["seq", "entryKind", "entryDigest"],
-            "properties": {
-              "seq": {
-                "$ref": "common.schema.json#/$defs/posSeq"
-              },
-              "entryKind": {
-                "type": "string",
-                "enum": ["consume-pending", "handoff-started", "burned-unused"]
-              },
-              "entryDigest": {
-                "$ref": "common.schema.json#/$defs/sha256Digest"
-              }
-            }
+            "$ref": "#/$defs/journalChainEntry"
           }
         },
         "burnedAtMs": {

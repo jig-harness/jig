@@ -488,136 +488,178 @@
           "$ref": "common.schema.json#/$defs/idToken"
         },
         "payload": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "idempotencyKey",
-            "scanBoundaryId",
-            "grantRevision",
-            "pageSeq",
-            "complete",
-            "consistencyMode",
-            "presentIds",
-            "snapshotToken"
-          ],
-          "properties": {
-            "idempotencyKey": {
-              "$ref": "common.schema.json#/$defs/subjectId"
-            },
-            "scanBoundaryId": {
-              "$ref": "common.schema.json#/$defs/hex128"
-            },
-            "grantRevision": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "pageSeq": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "totalPages": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "complete": {
-              "type": "boolean"
-            },
-            "consistencyMode": {
-              "type": "string",
-              "enum": ["consistent-snapshot", "individually-confirmed"]
-            },
-            "providerSnapshotDigest": {
-              "$ref": "common.schema.json#/$defs/sha256Digest"
-            },
-            "presentIds": {
-              "type": "array",
-              "maxItems": 500,
-              "items": {
-                "$ref": "common.schema.json#/$defs/subjectId"
-              }
-            },
-            "snapshotToken": {
-              "$ref": "common.schema.json#/$defs/idToken"
-            },
-            "candidateDeletions": {
-              "type": "array",
-              "maxItems": 100,
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "subjectId",
-                  "lastKnownSourceRevision",
-                  "observedAbsentAtMs",
-                  "scanBoundaryId"
-                ],
-                "properties": {
-                  "subjectId": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "scanBoundaryId",
+                "grantRevision",
+                "pageSeq",
+                "complete",
+                "consistencyMode",
+                "presentIds",
+                "snapshotToken"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "scanBoundaryId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "pageSeq": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "totalPages": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "complete": {
+                  "type": "boolean"
+                },
+                "consistencyMode": {
+                  "const": "individually-confirmed"
+                },
+                "presentIds": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": {
                     "$ref": "common.schema.json#/$defs/subjectId"
-                  },
-                  "lastKnownSourceRevision": {
-                    "$ref": "common.schema.json#/$defs/posSeq"
-                  },
-                  "observedAbsentAtMs": {
-                    "$ref": "common.schema.json#/$defs/epochMs"
-                  },
-                  "scanBoundaryId": {
-                    "$ref": "common.schema.json#/$defs/hex128"
+                  }
+                },
+                "snapshotToken": {
+                  "$ref": "common.schema.json#/$defs/idToken"
+                },
+                "candidateDeletions": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "subjectId",
+                      "lastKnownSourceRevision",
+                      "observedAbsentAtMs",
+                      "scanBoundaryId"
+                    ],
+                    "properties": {
+                      "subjectId": {
+                        "$ref": "common.schema.json#/$defs/subjectId"
+                      },
+                      "lastKnownSourceRevision": {
+                        "$ref": "common.schema.json#/$defs/posSeq"
+                      },
+                      "observedAbsentAtMs": {
+                        "$ref": "common.schema.json#/$defs/epochMs"
+                      },
+                      "scanBoundaryId": {
+                        "$ref": "common.schema.json#/$defs/hex128"
+                      }
+                    }
                   }
                 }
               }
             },
-            "confirmedDeletions": {
-              "type": "array",
-              "maxItems": 100,
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "subjectId",
-                  "provenanceKind",
-                  "providerId",
-                  "sourceStatus",
-                  "coveredSourceRevision",
-                  "visibilityVerified",
-                  "pageChainDigest",
-                  "generatedAtMs",
-                  "providerSignature",
-                  "checkedAtMs"
-                ],
-                "properties": {
-                  "subjectId": {
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "scanBoundaryId",
+                "grantRevision",
+                "pageSeq",
+                "complete",
+                "consistencyMode",
+                "presentIds",
+                "snapshotToken"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "scanBoundaryId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "grantRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "pageSeq": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "totalPages": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "complete": {
+                  "type": "boolean"
+                },
+                "consistencyMode": {
+                  "const": "consistent-snapshot"
+                },
+                "presentIds": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": {
                     "$ref": "common.schema.json#/$defs/subjectId"
-                  },
-                  "provenanceKind": {
-                    "const": "trusted-provider-snapshot"
-                  },
-                  "providerId": {
-                    "$ref": "common.schema.json#/$defs/subjectId"
-                  },
-                  "sourceStatus": {
-                    "type": "string",
-                    "enum": ["deleted", "closed", "archived"]
-                  },
-                  "coveredSourceRevision": {
-                    "$ref": "common.schema.json#/$defs/posSeq"
-                  },
-                  "visibilityVerified": {
-                    "const": true
-                  },
-                  "pageChainDigest": {
-                    "$ref": "common.schema.json#/$defs/sha256Digest"
-                  },
-                  "generatedAtMs": {
-                    "$ref": "common.schema.json#/$defs/epochMs"
-                  },
-                  "providerSignature": {
-                    "$ref": "common.schema.json#/$defs/base64UrlToken"
-                  },
-                  "checkedAtMs": {
-                    "$ref": "common.schema.json#/$defs/epochMs"
+                  }
+                },
+                "snapshotToken": {
+                  "$ref": "common.schema.json#/$defs/idToken"
+                },
+                "providerSnapshotAttestation": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "providerId",
+                    "sourceInstanceId",
+                    "scope",
+                    "scanBoundaryId",
+                    "baselineEvidenceRevision",
+                    "pageChainDigest",
+                    "totalPages",
+                    "completenessScope",
+                    "generatedAtMs",
+                    "providerSignature"
+                  ],
+                  "properties": {
+                    "providerId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "sourceInstanceId": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "scope": {
+                      "$ref": "common.schema.json#/$defs/subjectId"
+                    },
+                    "scanBoundaryId": {
+                      "$ref": "common.schema.json#/$defs/hex128"
+                    },
+                    "baselineEvidenceRevision": {
+                      "$ref": "common.schema.json#/$defs/posSeq"
+                    },
+                    "pageChainDigest": {
+                      "$ref": "common.schema.json#/$defs/sha256Digest"
+                    },
+                    "totalPages": {
+                      "$ref": "common.schema.json#/$defs/posSeq"
+                    },
+                    "completenessScope": {
+                      "const": "full-scope-complete"
+                    },
+                    "generatedAtMs": {
+                      "$ref": "common.schema.json#/$defs/epochMs"
+                    },
+                    "providerSignature": {
+                      "$ref": "common.schema.json#/$defs/base64UrlToken"
+                    }
                   }
                 }
               }
             }
-          }
+          ]
         }
       }
     },

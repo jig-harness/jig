@@ -14,8 +14,10 @@
       "incarnation": "inc-20261216-01",
       "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
       "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
-      "anchoredTipSeq": 40,
-      "anchoredTipDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "baseAnchorSeq": 41,
+      "baseAnchorDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+      "anchoredTipSeq": 41,
+      "anchoredTipDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "journalSeq": 42,
       "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "checkpointKind": "hub-highwater",
@@ -24,8 +26,12 @@
       "chainProof": [
         {
           "seq": 42,
+          "prevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
           "entryKind": "burned-unused",
-          "entryDigest": "sha256:1313131313131313131313131313131313131313131313131313131313131313"
+          "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+          "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+          "recordedAtMs": 1765900057000,
+          "entryDigest": "sha256:dabe9e1224a6fd7217f99125031eaaef106a0522fb740af540c45a078b19761a"
         }
       ],
       "burnedAtMs": 1765900057000,

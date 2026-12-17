@@ -77,8 +77,8 @@ describe("verifyHubProtocolDesign", () => {
     expect(summary.schemaCount).toBe(7);
     expect(summary.definitionCount).toBeGreaterThanOrEqual(100);
     expect(summary.registryCount).toBe(96);
-    expect(summary.acceptedCount).toBe(97);
-    expect(summary.rejectedCount).toBe(64);
+    expect(summary.acceptedCount).toBe(98);
+    expect(summary.rejectedCount).toBe(66);
     expect(summary.traceBlockCount).toBeGreaterThanOrEqual(54);
     expect(summary.operationCount).toBe(96);
   });
@@ -170,6 +170,75 @@ describe("verifyHubProtocolDesign", () => {
       expect(
         hasFailure(
           'OP-EFF-02: catalog declares reply "effect.refused" missing from operation replies/alternateReplies',
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("fails on OP-EFF-02 feed audience, version 2 with v1 schema, stripped effect.refused schemaRef, or misplaced token-list auth tuple", () => {
+    const tempRoot = copyProtocolTree();
+    try {
+      mutateRegistry(tempRoot, (ops) => {
+        for (const op of ops) {
+          if (op.opId === "OP-EFF-02") {
+            op.audience = "feed";
+            op.version = 2;
+            op.alternateReplies = [{ kind: "effect.refused" }];
+          }
+          if (op.opId === "OP-ID-13" && Array.isArray(op.subOperations)) {
+            for (const sub of op.subOperations as Array<
+              Record<string, unknown>
+            >) {
+              if (sub.requestKind === "viewer.token.refresh") {
+                const list = Array.isArray(sub.bindings) ? sub.bindings : [];
+                list.push({
+                  route: "POST /feed/tokens/list",
+                  audience: "auth",
+                  direction: "client-to-hub",
+                  version: 1,
+                });
+                sub.bindings = list;
+              }
+              if (sub.requestKind === "viewer.token.list") {
+                sub.bindings = [
+                  {
+                    route: "POST /feed/tokens/list",
+                    audience: "feed",
+                    direction: "client-to-hub",
+                    version: 1,
+                  },
+                ];
+              }
+            }
+          }
+        }
+      });
+      const summary = verifyHubProtocolDesign(tempRoot);
+      const hasFailure = (needle: string) =>
+        summary.failures.some((line) => line.includes(needle));
+      expect(
+        hasFailure(
+          'OP-EFF-02: route "POST /v1/effect/consume" cannot bind to audience "feed"',
+        ),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          "OP-EFF-02: request schema effects.schema.json#/$defs/effectConsumeRequest version 1 mismatches operation version 2",
+        ),
+      ).toBe(true);
+      expect(
+        hasFailure("OP-EFF-02.alternateReplies[0]: missing required schemaRef"),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          'OP-EFF-02: catalog declares reply "effect.refused" missing from operation replies/alternateReplies',
+        ),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          'OP-ID-13.subOperations[0]: binding route "POST /feed/tokens/list" (auth) does not match sub-operation route "POST /feed/tokens/refresh"',
         ),
       ).toBe(true);
     } finally {

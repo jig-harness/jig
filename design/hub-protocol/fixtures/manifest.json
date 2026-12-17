@@ -778,11 +778,11 @@
       "path": "rejected/inventory-deletion-unverified-visibility.json",
       "schemaRef": "sources.schema.json#/$defs/intakeInventorySubmitRequest",
       "expect": "reject",
-      "description": "Rejects inventory confirmedDeletion with visibilityVerified: false",
+      "description": "Rejects unsigned connector confirmedDeletions array on Mode B consistent-snapshot inventory submit",
       "expectedKeywords": [
-        "const"
+        "oneOf"
       ],
-      "expectedInstancePath": "/payload/confirmedDeletions/0/visibilityVerified"
+      "expectedInstancePath": "/payload"
     },
     {
       "path": "accepted/error-with-tracing-meta.json",
@@ -1161,11 +1161,11 @@
       "path": "rejected/inventory-deletion-connector-self-asserted.json",
       "schemaRef": "sources.schema.json#/$defs/intakeInventorySubmitRequest",
       "expect": "reject",
-      "description": "Rejects intake.inventory.submit confirmedDeletion using connector self-asserted verified-source-read",
+      "description": "Rejects unsigned connector confirmedDeletions array on Mode A individually-confirmed inventory submit",
       "expectedKeywords": [
-        "const"
+        "oneOf"
       ],
-      "expectedInstancePath": "/payload/confirmedDeletions/0/provenanceKind"
+      "expectedInstancePath": "/payload"
     },
     {
       "path": "rejected/reconcile-burn-checkpoint-below-seq.json",
@@ -1215,6 +1215,26 @@
       "expect": "reject",
       "description": "Rejects local-burn-attestation whose chainProof does not prove burned-unused at journalSeq",
       "expectedSemanticRule": "burn-chain-proof-invalid"
+    },
+    {
+      "path": "accepted/effect-reconcile-local-burn-overtaken.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "accept",
+      "description": "Overtaken local-burn-attestation (baseAnchorSeq 8, journalSeq 10 burned, anchoredTipSeq 12, checkpointSeq 12) cryptographically linking lane A burn through lane B anchor"
+    },
+    {
+      "path": "rejected/reconcile-burn-broken-prev-digest.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "Rejects local-burn-attestation with a tampered prevDigest link in chainProof",
+      "expectedSemanticRule": "burn-chain-proof-invalid"
+    },
+    {
+      "path": "rejected/inventory-mode-b-missing-attestation.json",
+      "schemaRef": "sources.schema.json#/$defs/intakeInventorySubmitRequest",
+      "expect": "reject",
+      "description": "Rejects Mode B consistent-snapshot complete: true submit missing providerSnapshotAttestation",
+      "expectedSemanticRule": "inventory-mode-b-attestation-required"
     }
   ]
 }

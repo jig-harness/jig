@@ -1285,62 +1285,67 @@ export const IntakeInventoryBoundaryReply = ReplyEnvelope(
 
 export const IntakeInventorySubmitRequest = RequestEnvelope(
   "intake.inventory.submit",
-  Type.Object(
-    {
-      idempotencyKey: SubjectId,
-      scanBoundaryId: Hex128,
-      grantRevision: PosSeq,
-      pageSeq: PosSeq,
-      totalPages: Type.Optional(PosSeq),
-      complete: Type.Boolean(),
-      consistencyMode: Type.Union([
-        Type.Literal("consistent-snapshot"),
-        Type.Literal("individually-confirmed"),
-      ]),
-      presentIds: Type.Array(SubjectId, { maxItems: 500 }),
-      snapshotToken: IdToken,
-      providerSnapshotDigest: Type.Optional(Sha256Digest),
-      candidateDeletions: Type.Optional(
-        Type.Array(
-          Type.Object(
-            {
-              subjectId: SubjectId,
-              lastKnownSourceRevision: PosSeq,
-              observedAbsentAtMs: EpochMs,
-              scanBoundaryId: Hex128,
-            },
-            { additionalProperties: false },
+  Type.Union([
+    Type.Object(
+      {
+        idempotencyKey: SubjectId,
+        scanBoundaryId: Hex128,
+        grantRevision: PosSeq,
+        pageSeq: PosSeq,
+        totalPages: Type.Optional(PosSeq),
+        complete: Type.Boolean(),
+        consistencyMode: Type.Literal("individually-confirmed"),
+        presentIds: Type.Array(SubjectId, { maxItems: 500 }),
+        snapshotToken: IdToken,
+        candidateDeletions: Type.Optional(
+          Type.Array(
+            Type.Object(
+              {
+                subjectId: SubjectId,
+                lastKnownSourceRevision: PosSeq,
+                observedAbsentAtMs: EpochMs,
+                scanBoundaryId: Hex128,
+              },
+              { additionalProperties: false },
+            ),
+            { maxItems: 100 },
           ),
-          { maxItems: 100 },
         ),
-      ),
-      confirmedDeletions: Type.Optional(
-        Type.Array(
+      },
+      { additionalProperties: false },
+    ),
+    Type.Object(
+      {
+        idempotencyKey: SubjectId,
+        scanBoundaryId: Hex128,
+        grantRevision: PosSeq,
+        pageSeq: PosSeq,
+        totalPages: Type.Optional(PosSeq),
+        complete: Type.Boolean(),
+        consistencyMode: Type.Literal("consistent-snapshot"),
+        presentIds: Type.Array(SubjectId, { maxItems: 500 }),
+        snapshotToken: IdToken,
+        providerSnapshotAttestation: Type.Optional(
           Type.Object(
             {
-              subjectId: SubjectId,
-              provenanceKind: Type.Literal("trusted-provider-snapshot"),
               providerId: SubjectId,
-              sourceStatus: Type.Union([
-                Type.Literal("deleted"),
-                Type.Literal("closed"),
-                Type.Literal("archived"),
-              ]),
-              coveredSourceRevision: PosSeq,
-              visibilityVerified: Type.Literal(true),
+              sourceInstanceId: SubjectId,
+              scope: SubjectId,
+              scanBoundaryId: Hex128,
+              baselineEvidenceRevision: PosSeq,
               pageChainDigest: Sha256Digest,
+              totalPages: PosSeq,
+              completenessScope: Type.Literal("full-scope-complete"),
               generatedAtMs: EpochMs,
               providerSignature: Base64UrlToken,
-              checkedAtMs: EpochMs,
             },
             { additionalProperties: false },
           ),
-          { maxItems: 100 },
         ),
-      ),
-    },
-    { additionalProperties: false },
-  ),
+      },
+      { additionalProperties: false },
+    ),
+  ]),
 );
 
 export const IntakeAcceptedReply = ReplyEnvelope(
@@ -4002,6 +4007,23 @@ export const EffectReservedReply = ReplyEnvelope(
   ),
 );
 
+export const JournalChainEntry = Type.Object(
+  {
+    seq: PosSeq,
+    prevDigest: Sha256Digest,
+    entryKind: Type.Union([
+      Type.Literal("consume-pending"),
+      Type.Literal("handoff-started"),
+      Type.Literal("burned-unused"),
+    ]),
+    reservationId: Hex128,
+    invocationId: Hex128,
+    recordedAtMs: EpochMs,
+    entryDigest: Sha256Digest,
+  },
+  { additionalProperties: false },
+);
+
 export const EffectConsumeRequest = RequestEnvelope(
   "effect.consume",
   Type.Object(
@@ -4015,6 +4037,9 @@ export const EffectConsumeRequest = RequestEnvelope(
       invocationId: Hex128,
       journalTipSeq: NonNegSeq,
       journalTipDigest: Sha256Digest,
+      anchorExtension: Type.Optional(
+        Type.Array(JournalChainEntry, { minItems: 1, maxItems: 256 }),
+      ),
       patchDigest: Type.Optional(Sha256Digest),
       ownerLeaseId: Type.Optional(Hex128),
       ownerGeneration: Type.Optional(PosSeq),
@@ -4190,6 +4215,8 @@ export const LocalBurnAttestation = Type.Object(
     incarnation: IdToken,
     reservationId: Hex128,
     invocationId: Hex128,
+    baseAnchorSeq: NonNegSeq,
+    baseAnchorDigest: Sha256Digest,
     anchoredTipSeq: NonNegSeq,
     anchoredTipDigest: Sha256Digest,
     journalSeq: PosSeq,
@@ -4200,21 +4227,7 @@ export const LocalBurnAttestation = Type.Object(
     ]),
     checkpointSeq: NonNegSeq,
     checkpointTipDigest: Sha256Digest,
-    chainProof: Type.Array(
-      Type.Object(
-        {
-          seq: PosSeq,
-          entryKind: Type.Union([
-            Type.Literal("consume-pending"),
-            Type.Literal("handoff-started"),
-            Type.Literal("burned-unused"),
-          ]),
-          entryDigest: Sha256Digest,
-        },
-        { additionalProperties: false },
-      ),
-      { minItems: 1, maxItems: 64 },
-    ),
+    chainProof: Type.Array(JournalChainEntry, { minItems: 1, maxItems: 256 }),
     burnedAtMs: EpochMs,
     signature: Base64UrlToken,
   },

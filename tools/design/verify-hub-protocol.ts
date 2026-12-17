@@ -21,10 +21,8 @@ import Ajv2020, { type ErrorObject } from "ajv/dist/2020";
 import { cli } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 import { verifyProtocolMarkdownAnchors } from "./hub-protocol-anchors.ts";
-import {
-  checkSharedRuntimeSemantics,
-  verifyOperationRegistry,
-} from "./hub-protocol-registry.ts";
+import { verifyOperationRegistry } from "./hub-protocol-registry.ts";
+import { checkSharedRuntimeSemantics } from "./hub-protocol-semantics.ts";
 
 export interface VerificationSummary {
   readonly schemaCount: number;
