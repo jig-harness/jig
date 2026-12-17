@@ -86,6 +86,15 @@ newline-delimited UTF-8 tuples:
      transport framing).
    - `workspaceDigest`: `sha256:<hex>` over `RFC 8785` canonicalization of
      `{ repo, baseSha, headSha, dirtyTrackedFileHashes: sorted }`.
+7. **Review page digests:**
+   - `assignmentDigest`: `sha256:<hex>` over `RFC 8785` canonicalization of
+     `{ workId, attempt, inventoryDigest, offset, count, total, orderId, targets }`,
+     where `targets` lists the page's occurrences in inventory order: each
+     thread as `{ threadId, threadRevision }` and each summary finding as
+     `{ sourceKind, sourceId, sourceRevision, findingId }`. The Hub computes
+     it from its own frozen inventory, never from the dispatcher's copy.
+   - `resultDigest`: `sha256:<hex>` over `RFC 8785` canonicalization of the
+     `review.proposed` payload the dispatcher verified for that page.
 
 ## Protocol idempotency classes
 
@@ -351,14 +360,47 @@ stateDiagram-v2
 
 **Successive review launches (`OP-WORK-04`).** Only a paged review may
 take the `LaunchSettled` → `LaunchReserved` loop. Keep the same live lease
-and attempt. The dispatcher must have a successful `launch-exited` settlement
-for the preceding worker, a verified proposal covering exactly that assigned
-page and another contiguous page in the same authorized inventory. Persist
-the validated result and its page binding before advancing. Recheck the
-binding and all normal admission conditions. Each page requires a fresh
-reservation key, reservation, invocation, journal entry and one-use launch
-receipt under `OP-EFF-01` and `OP-EFF-02`. A replay can recover an existing
+and attempt. Every launch of a paged review names its page in
+`target.reviewAssignment`, so the `effectDigest` and the one-use launch
+receipt bind that page. Before advancing, the dispatcher verifies the
+preceding worker's proposal against exactly its assigned page and persists
+the result with its page binding. Each page requires a fresh reservation
+key, reservation, invocation, journal entry and one-use launch receipt
+under `OP-EFF-01` and `OP-EFF-02`. A replay can recover an existing
 decision only. It cannot authorize another handoff.
+
+**Review page admission.** The Hub decides each page launch from its own
+records: the frozen inventory it served through `OP-HOST-08` and the launch
+effects it recorded for the attempt. A `reviewContinuation`, a locally held
+page proposal or a dispatcher's account of earlier pages is never authority.
+Under the work-partition writer lock, `effect.reserve` and again
+`effect.consume` refuse a `launch` unless every condition holds:
+
+1. A launch without `reviewAssignment` is the attempt's first consumed
+   launch. Every later launch in the attempt names a review page.
+2. `inventoryDigest` names an inventory the Hub retains for this work,
+   whose binding is still current. `total` equals its size, and `offset`
+   with `count` is a page boundary the Hub served from it.
+3. The Hub recomputes `assignmentDigest` over its own ordered occurrences in
+   that page, and the result matches.
+4. At offset zero, `predecessorReservationId` is `null` and the attempt has
+   no consumed launch. Past zero, it names the attempt's most recently
+   consumed launch. That launch assigned the page of the same inventory
+   ending exactly at `offset`, and it settled through `launch-exited` with
+   exit code zero and a recorded `reviewPageResult`.
+5. No other consumed launch in the attempt holds the same page. A
+   reservation that expired or was abandoned unconsumed does not count, and
+   of two reservations for one page only the first consume is admitted.
+
+A changed or expired inventory binding is refused as `stale-revision`, any
+other failed condition as `effect-forbidden`. The Hub records a
+`reviewPageResult` only from the `launch-exited` settlement of a launch that
+assigned a page, and only when its `assignmentDigest` matches that
+assignment. A settlement without it, a non-zero exit, `definite-refusal` or
+`confirmed-absent` leaves the page unfinished, so no later page can be
+admitted in the attempt. `work.result (proposal)` for a paged review
+requires recorded page results covering offsets zero through `total` without
+a gap.
 
 Hold page proposals locally until the full round is verified. Only then
 can the dispatcher submit a combined proposal or publish, or report a
