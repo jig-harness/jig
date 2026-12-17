@@ -111,14 +111,16 @@ const middlePageHoldsMerge: Condition = (c) => {
   );
 };
 
-/** A push is refused in an attempt without a patch, though an earlier one had it. */
+/** A push is refused in an attempt without a patch, though an earlier one had it accepted. */
 const earlierPatch: Condition = (c) => {
   const restart = steps(c, "restart").at(-1);
   const patches = steps(c, "propose").filter((p) => p.disposition === "fixed");
   return (
     restart !== undefined &&
-    patches.length > 0 &&
     patches.every((p) => p.at < restart.at) &&
+    patches.some(
+      (p) => !p.reply && c.expect.refusals.every((r) => r.at !== p.at),
+    ) &&
     refusedSteps(c, "write", "proposal-mismatch").some(
       (w) => w.kind === "push" && w.at > restart.at,
     )
@@ -142,21 +144,31 @@ const BEFORE_HANDOFF: (keyof Change)[] = [
   "authorityGeneration",
 ];
 
-/** Each fact, changed alone after a read, stops the first handoff and the old continuation. */
+/**
+ * Each fact, changed alone after a fresh read, stops the old continuation and
+ * the first handoff. A new authority stops it even after another fresh read,
+ * until a later attempt.
+ */
 const changedBeforeHandoff: Condition = (c) =>
   completes(c) &&
   BEFORE_HANDOFF.every((field) =>
     steps(c, "change").some((s, i, all) => {
-      const next = all[i + 1]?.at ?? Infinity;
-      const stopped = (kind: "read" | "handoff") =>
-        steps(c, kind).some(
-          (n) =>
-            n.at > s.at &&
-            n.at < next &&
-            c.expect.refusals.some((r) => r.at === n.at),
+      const authority = field === "authorityGeneration";
+      const until = all[i + 1]?.at ?? firstAt(steps(c, "restart"));
+      const stale = authority ? "stale-generation" : "stale-revision";
+      const fresh = (after: number, before: number) =>
+        steps(c, "read").find(
+          (r) => r.offset === undefined && r.at > after && r.at < before,
         );
+      const stopped = (kind: "read" | "handoff", code: string, after: number) =>
+        refusedSteps(c, kind, code).some((n) => n.at > after && n.at < until);
+      const again = fresh(s.at, until)?.at ?? Infinity;
       return (
-        only(altered(c, s), field) && stopped("read") && stopped("handoff")
+        only(altered(c, s), field) &&
+        fresh(all[i - 1]?.at ?? -1, s.at) !== undefined &&
+        stopped("read", "invalid-request", s.at) &&
+        stopped("handoff", stale, s.at) &&
+        (!authority || stopped("handoff", stale, again))
       );
     }),
   );
@@ -382,8 +394,15 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
   "push on an earlier attempt's patch": earlierPatch,
   "reply no proposal drafted": undraftedReply,
   "facts changed before the first handoff": changedBeforeHandoff,
-  "one identity at two revisions": (c) =>
-    refuses(c, "read", "identity-repeated") && admitsNothing(c),
+  "one identity at two revisions": (c) => {
+    const ids = source(c).map((name) => name.split("@")[0]);
+    return (
+      refuses(c, "read", "identity-repeated") &&
+      new Set(source(c)).size === ids.length &&
+      new Set(ids).size < ids.length &&
+      admitsNothing(c)
+    );
+  },
   "push without a patch": (c) =>
     refuses(c, "write", "proposal-mismatch") &&
     c.expect.findings.length > 0 &&

@@ -179,8 +179,9 @@ review result for the required purpose and the current head, base, policy
 and reviewer profile does. A merge needs both, and every thread of the
 inventory resolved at its current revision. A push needs an accepted
 proposal of the same attempt that carries a patch. A resolution needs a
-thread the worker answered, and a reply also needs the worker's draft. None of them goes ahead on an
-incomplete round or after a fact it rests on has changed.
+thread the worker answered, and a reply also needs the worker's draft. None
+of them goes ahead on an incomplete round or after a fact it rests on has
+changed.
 
 A worker may draft thread replies with its proposal. A draft on a page that
 holds only summaries breaks the shared message rules (`invalid-request`).
@@ -200,14 +201,18 @@ contract may still change these:
   `proposal-mismatch`, and a second handoff under one order ID is
   `key-reused`.
 - The [dispatcher's own reasons](../../tools/design/hub-parity/review-cases.ts)
-  (`LOCAL_REASONS`) have no protocol code. Two of them answer a read, so
-  the hub would need a code for each: `inventory-over-limit`, when an
-  inventory is past the walk's limit, and `identity-repeated`, when it names
-  one finding twice. Another is `attempt-spent`: after a worker was launched,
-  a changed inventory may be read, but handing off its pages needs a new
-  attempt.
-- An answered thread may be resolved whatever its disposition, `needs-human`
-  included.
+  (`LOCAL_REASONS`) have no protocol code. A read is refused with
+  `inventory-over-limit` when the inventory is past the walk's limit and
+  `identity-repeated` when it names one finding twice, so the hub would need
+  a code for each. `binding-mismatch` is a proposal that echoes another
+  order, work, attempt or page, and `page-mismatch` one whose outcomes are
+  not exactly the page's. `attempt-spent` is a handoff from a changed
+  inventory after the attempt launched a worker: the new inventory may be
+  read, but its pages need a new attempt.
+- A new authority generation ends the attempt. A fresh read does not revive
+  it, and a handoff stays `stale-generation` until a later attempt.
+- Whether a thread answered `needs-human` may be resolved is left open. The
+  model does not stop it, and no case tests it.
 - The protocol has no message for a review result, so the model keeps it as
   a plain record. A complete current result keeps counting when a partial
   one follows it, and no case tests that. Whether a complete review that

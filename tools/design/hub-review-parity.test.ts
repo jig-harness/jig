@@ -100,6 +100,7 @@ const CAUGHT_BY: Record<Fault, string> = {
   "handoff-ignores-scope": "next-page-scope",
   "handoff-ignores-grant": "next-page-grant",
   "handoff-ignores-authority": "next-page-authority",
+  "keep-attempt-across-authority": "changed-before-handoff",
   "handoff-ignores-head": "next-page-head",
   "handoff-ignores-base": "next-page-base",
   "handoff-ignores-policy": "next-page-policy",
@@ -242,6 +243,47 @@ const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
     "overflow past two hundred threads",
     "overflow",
     (c) => (c.inventory.findings[1] = "thread 1000..1199@1"),
+  ],
+  [
+    "facts changed before the first handoff",
+    "changed-before-handoff",
+    // Without a fresh read, an earlier change explains the later refusals.
+    (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "read", 40)), 1),
+  ],
+  [
+    "facts changed before the first handoff",
+    "changed-before-handoff",
+    // Nothing is handed off between the fresh read and the restart.
+    (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "handoff", 203)), 1),
+  ],
+  [
+    "push on an earlier attempt's patch",
+    "reopened-thread",
+    (c) => (stepAt(c, "propose", 20).reply = "lost"),
+  ],
+  [
+    "one identity at two revisions",
+    "repeated-identity",
+    (c) => (c.inventory.findings[2] = "review-body body-1/f-1@1"),
+  ],
+  [
+    "merge held by a thread on a middle page",
+    "short-pages",
+    (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "write", 180)), 1),
+  ],
+  [
+    "reply no proposal drafted",
+    "mixed-page",
+    (c) => (stepAt(c, "propose", 20).replies = ["thread th-9@1"]),
+  ],
+  [
+    "summaries answered in place of others",
+    "summary-swapped",
+    (c) =>
+      (stepAt(c, "propose", 30).findings = [
+        "review-body body-1/f-1@3",
+        "thread th-1@1",
+      ]),
   ],
   [
     "walk stopped between pages",

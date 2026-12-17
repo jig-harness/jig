@@ -22,6 +22,7 @@ export const FAULTS = [
   "handoff-ignores-scope",
   "handoff-ignores-grant",
   "handoff-ignores-authority",
+  "keep-attempt-across-authority",
   "handoff-ignores-head",
   "handoff-ignores-base",
   "handoff-ignores-policy",

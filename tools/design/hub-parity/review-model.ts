@@ -78,6 +78,8 @@ class Dispatcher {
   readonly #startMs: number;
   #nowMs: number;
   #attempt: number;
+  /** The authority generation the attempt was granted under; a later one ends it. */
+  #authority: number;
   #grant: number;
   #walk: Walk | null = null;
   /** A refusal, timeout or bad proposal: this attempt advances no further. */
@@ -103,6 +105,7 @@ class Dispatcher {
     this.#startMs = Temporal.Instant.from(c.clock).epochMilliseconds;
     this.#nowMs = this.#startMs;
     this.#attempt = c.binding.attempt;
+    this.#authority = c.binding.authorityGeneration;
     this.#grant = c.binding.grantRevision;
   }
 
@@ -254,7 +257,12 @@ class Dispatcher {
   }
 
   #stale(place: "handoff" | "write"): string | null {
-    return staleFact(this.#walk?.binding, this.#hub, place, this.#fault);
+    const walk = this.#walk?.binding;
+    const bound =
+      walk && !this.#has("keep-attempt-across-authority")
+        ? { ...walk, authorityGeneration: this.#authority }
+        : walk;
+    return staleFact(bound, this.#hub, place, this.#fault);
   }
 
   #handoff({ order, offset }: Handoff): string | null {
@@ -356,6 +364,7 @@ class Dispatcher {
     if (attempt <= this.#attempt)
       this.#defects.push(`attempt ${attempt} does not follow`);
     this.#attempt = attempt;
+    this.#authority = this.#hub.current.authorityGeneration;
     this.#failed = false;
     this.#inherited = this.#has("inherit-attempt");
     if (this.#inherited) return null;
