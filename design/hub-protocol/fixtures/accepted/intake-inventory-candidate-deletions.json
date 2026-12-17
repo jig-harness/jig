@@ -1,0 +1,24 @@
+{
+  "kind": "intake.inventory.submit",
+  "v": 1,
+  "id": "inv-cand-1",
+  "payload": {
+    "idempotencyKey": "inv:scan2:p1",
+    "scanBoundaryId": "22222222222222222222222222222222",
+    "grantRevision": 5,
+    "pageSeq": 1,
+    "totalPages": 1,
+    "complete": true,
+    "consistencyMode": "individually-confirmed",
+    "presentIds": ["ENG-42", "ENG-43"],
+    "snapshotToken": "snap-gh-02",
+    "candidateDeletions": [
+      {
+        "subjectId": "ENG-11",
+        "lastKnownSourceRevision": 119,
+        "observedAbsentAtMs": 1765900010000,
+        "scanBoundaryId": "22222222222222222222222222222222"
+      }
+    ]
+  }
+}

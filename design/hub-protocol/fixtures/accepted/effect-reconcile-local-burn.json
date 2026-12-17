@@ -14,10 +14,20 @@
       "incarnation": "inc-20261216-01",
       "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
       "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+      "anchoredTipSeq": 41,
+      "anchoredTipDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "journalSeq": 42,
       "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "checkpointKind": "hub-highwater",
       "checkpointSeq": 42,
+      "checkpointTipDigest": "sha256:1313131313131313131313131313131313131313131313131313131313131313",
+      "chainProof": [
+        {
+          "seq": 42,
+          "entryKind": "burned-unused",
+          "entryDigest": "sha256:1313131313131313131313131313131313131313131313131313131313131313"
+        }
+      ],
       "burnedAtMs": 1765900057000,
       "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fMDE"
     }

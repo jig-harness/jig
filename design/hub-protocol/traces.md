@@ -193,7 +193,9 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
     "grantRevision": 4,
     "expectedEvidenceRevision": 81,
     "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
-    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001"
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "journalTipSeq": 40,
+    "journalTipDigest": "sha256:1010101010101010101010101010101010101010101010101010101010101010"
   }
 }
 ```
@@ -499,6 +501,8 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
     "expectedEvidenceRevision": 81,
     "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002",
     "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0002",
+    "journalTipSeq": 41,
+    "journalTipDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
     "patchDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
   }
 }
@@ -665,10 +669,20 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
       "incarnation": "inc-20261216-01",
       "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0010",
       "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0010",
+      "anchoredTipSeq": 41,
+      "anchoredTipDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "journalSeq": 42,
       "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "checkpointKind": "hub-highwater",
       "checkpointSeq": 42,
+      "checkpointTipDigest": "sha256:1313131313131313131313131313131313131313131313131313131313131313",
+      "chainProof": [
+        {
+          "seq": 42,
+          "entryKind": "burned-unused",
+          "entryDigest": "sha256:1313131313131313131313131313131313131313131313131313131313131313"
+        }
+      ],
       "burnedAtMs": 1765900106000,
       "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fdG9rZW5fMDE"
     }
@@ -855,9 +869,9 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
     "operatorId": "admin-alice",
     "decision": "absent",
     "senderExclusionProof": "Host h1 rebooted to inc-20261216-02 and installation token tok-4491 revoked at 1765900350000.",
-    "destinationExclusionProof": "Target ref refs/heads/jig/feat-12 frozen under branch-update ruleset rs-901 at 1765900380000 blocking all pushes, and forge authoritative receive-pack audit log verified zero commits for expectedNewHeadSha through 1765900395000.",
-    "externalCheckSummary": "Verified sender token revocation, destination branch-update freeze fence, and authoritative forge audit log confirming invocation 3b3b...0020 never landed.",
-    "reason": "Both sender exclusion and authoritative invocation outcome plus destination freeze fence established; safe to release branch lock.",
+    "destinationExclusionProof": "Target ref refs/heads/jig/feat-12 frozen under branch-update ruleset rs-901 at 1765900380000 blocking all pushes; forge ref state remained at expectedHeadSha past the destination request timeout window and org push audit log confirmed zero commits for expectedNewHeadSha.",
+    "externalCheckSummary": "Verified sender token revocation, destination branch-update freeze fence, expired request window, and forge ref/audit state confirming invocation 3b3b...0020 never landed.",
+    "reason": "Both sender exclusion and authoritative absence plus destination freeze fence established; safe to release branch lock.",
     "resolvedAtMs": 1765900400000
   }
 }

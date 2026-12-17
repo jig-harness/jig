@@ -536,90 +536,85 @@
             "snapshotToken": {
               "$ref": "common.schema.json#/$defs/idToken"
             },
+            "candidateDeletions": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "subjectId",
+                  "lastKnownSourceRevision",
+                  "observedAbsentAtMs",
+                  "scanBoundaryId"
+                ],
+                "properties": {
+                  "subjectId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "lastKnownSourceRevision": {
+                    "$ref": "common.schema.json#/$defs/posSeq"
+                  },
+                  "observedAbsentAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  },
+                  "scanBoundaryId": {
+                    "$ref": "common.schema.json#/$defs/hex128"
+                  }
+                }
+              }
+            },
             "confirmedDeletions": {
               "type": "array",
               "maxItems": 100,
               "items": {
-                "oneOf": [
-                  {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "subjectId",
-                      "provenanceKind",
-                      "sourceStatus",
-                      "coveredSourceRevision",
-                      "visibilityVerified",
-                      "pageChainDigest",
-                      "providerSignature",
-                      "checkedAtMs"
-                    ],
-                    "properties": {
-                      "subjectId": {
-                        "$ref": "common.schema.json#/$defs/subjectId"
-                      },
-                      "provenanceKind": {
-                        "const": "trusted-provider-snapshot"
-                      },
-                      "sourceStatus": {
-                        "type": "string",
-                        "enum": ["deleted", "closed", "archived"]
-                      },
-                      "coveredSourceRevision": {
-                        "$ref": "common.schema.json#/$defs/posSeq"
-                      },
-                      "visibilityVerified": {
-                        "const": true
-                      },
-                      "pageChainDigest": {
-                        "$ref": "common.schema.json#/$defs/sha256Digest"
-                      },
-                      "providerSignature": {
-                        "$ref": "common.schema.json#/$defs/base64UrlToken"
-                      },
-                      "checkedAtMs": {
-                        "$ref": "common.schema.json#/$defs/epochMs"
-                      }
-                    }
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "subjectId",
+                  "provenanceKind",
+                  "providerId",
+                  "sourceStatus",
+                  "coveredSourceRevision",
+                  "visibilityVerified",
+                  "pageChainDigest",
+                  "generatedAtMs",
+                  "providerSignature",
+                  "checkedAtMs"
+                ],
+                "properties": {
+                  "subjectId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
                   },
-                  {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "subjectId",
-                      "provenanceKind",
-                      "sourceStatus",
-                      "coveredSourceRevision",
-                      "visibilityVerified",
-                      "hubVerificationDigest",
-                      "checkedAtMs"
-                    ],
-                    "properties": {
-                      "subjectId": {
-                        "$ref": "common.schema.json#/$defs/subjectId"
-                      },
-                      "provenanceKind": {
-                        "const": "hub-direct-verification"
-                      },
-                      "sourceStatus": {
-                        "type": "string",
-                        "enum": ["deleted", "closed", "archived"]
-                      },
-                      "coveredSourceRevision": {
-                        "$ref": "common.schema.json#/$defs/posSeq"
-                      },
-                      "visibilityVerified": {
-                        "const": true
-                      },
-                      "hubVerificationDigest": {
-                        "$ref": "common.schema.json#/$defs/sha256Digest"
-                      },
-                      "checkedAtMs": {
-                        "$ref": "common.schema.json#/$defs/epochMs"
-                      }
-                    }
+                  "provenanceKind": {
+                    "const": "trusted-provider-snapshot"
+                  },
+                  "providerId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "sourceStatus": {
+                    "type": "string",
+                    "enum": ["deleted", "closed", "archived"]
+                  },
+                  "coveredSourceRevision": {
+                    "$ref": "common.schema.json#/$defs/posSeq"
+                  },
+                  "visibilityVerified": {
+                    "const": true
+                  },
+                  "pageChainDigest": {
+                    "$ref": "common.schema.json#/$defs/sha256Digest"
+                  },
+                  "generatedAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  },
+                  "providerSignature": {
+                    "$ref": "common.schema.json#/$defs/base64UrlToken"
+                  },
+                  "checkedAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
                   }
-                ]
+                }
               }
             }
           }

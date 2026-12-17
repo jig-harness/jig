@@ -1,0 +1,20 @@
+{
+  "kind": "epoch.current",
+  "v": 1,
+  "id": "ep-bad-retry-01",
+  "replyTo": "ep-req-01",
+  "meta": {
+    "serverTimeMs": 1765900050000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "retryMs": 200
+  },
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "recoveryEpoch": 4,
+    "quarantineActive": true,
+    "quarantineEndsAtMs": 1765900150000,
+    "issuedAtMs": 1765900050000,
+    "challenge": "Y2hhbGxlbmdlX2Vwb2NoXzAx",
+    "retryMs": 100
+  }
+}

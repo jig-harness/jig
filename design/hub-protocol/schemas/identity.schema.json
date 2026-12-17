@@ -618,6 +618,12 @@
             "lastJournalCheckpointSeq": {
               "$ref": "common.schema.json#/$defs/nonNegSeq"
             },
+            "lastAnchoredJournalSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "lastAnchoredTipDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
@@ -1165,6 +1171,9 @@
             },
             "tokenId": {
               "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "clientCorrelationId": {
+              "$ref": "common.schema.json#/$defs/idToken"
             }
           }
         }

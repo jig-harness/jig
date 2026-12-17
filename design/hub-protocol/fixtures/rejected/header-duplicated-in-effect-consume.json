@@ -10,6 +10,8 @@
     "expectedEvidenceRevision": 81,
     "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
     "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "journalTipSeq": 41,
+    "journalTipDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
     "recoveryEpoch": 3
   }
 }

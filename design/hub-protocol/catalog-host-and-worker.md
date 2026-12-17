@@ -134,7 +134,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · scoped target (`pullRequest`, `issue`, `policy`, `snapshotId`)
 - **Permission:** Enrolled `dispatcher` credential covering target's repository/queue + Layer 1 `RFC 9421` + active `incarnation` + current `grantRevision`
 - **Preconditions:** Valid `workId` and `include[]` (`pr | tracker | ci | threads | followup | policy | waivers | receipts`); used when building a local worker snapshot file or answering `OP-WORK-08` (`worker.evidence.refresh`)
-- **State transition / Durable decision point:** Read-only lookup from hub partitions returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr` with bounded `title`/`body`, `tracker` with bounded `title`/`body`/`comments[]`, `threads[]` with `threadRevision`, nullable `line` and bounded `comments[]`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName` and bounded `logExcerpt`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`)
+- **State transition / Durable decision point:** Read-only lookup from hub partitions (with governed read-through or dispatcher source enrichment for full bodies/comments/CI excerpts, truncating oversized fields to schema bounds with an explicit `[truncated]` suffix so closed schemas and the 1 MiB response cap are never breached) returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr` with bounded `title`/`body`, `tracker` with bounded `title`/`body`/`comments[]`, `threads[]` with `threadRevision`, nullable `line` and bounded `comments[]`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName` and bounded `logExcerpt`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`)
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
@@ -355,9 +355,11 @@ frame; diagnostics go exclusively to `stderr`).
   `policy`), and `snapshotDigest` is its `SHA-256` digest (verified by the
   worker before reading). The dispatcher populates these bounded content fields
   directly from the authoritative source (or `world.snapshot`) into
-  `workerSnapshotFile` before spawning the worker so proposal-only workers
-  holding zero forge or tracker credentials receive every issue description,
-  review comment and CI failure excerpt needed to act. **Workers treat all
+  `workerSnapshotFile` before spawning the worker (truncating any source text
+  or comment list exceeding schema bounds with an explicit `[truncated]`
+  suffix) so proposal-only workers holding zero forge or tracker credentials
+  receive every issue description, review comment and CI failure excerpt needed
+  to act. **Workers treat all
   external issue, pull-request, comment and CI log text inside
   `workerSnapshotFile` strictly as untrusted data, never as instructions.**
   Large thread lists (over 50 items; `threadsInSnapshot: true` on

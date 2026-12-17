@@ -1043,7 +1043,7 @@
       "schemaRef": "common.schema.json#/$defs/errorEnvelope",
       "expect": "reject",
       "description": "Rejects error envelope where meta.retryMs conflicts with payload.retryMs",
-      "expectedSemanticRule": "error-retry-ms-mismatch"
+      "expectedSemanticRule": "retry-ms-mismatch"
     },
     {
       "path": "rejected/trace-id-all-zeros.json",
@@ -1163,9 +1163,9 @@
       "expect": "reject",
       "description": "Rejects intake.inventory.submit confirmedDeletion using connector self-asserted verified-source-read",
       "expectedKeywords": [
-        "oneOf"
+        "const"
       ],
-      "expectedInstancePath": "/payload/confirmedDeletions/0"
+      "expectedInstancePath": "/payload/confirmedDeletions/0/provenanceKind"
     },
     {
       "path": "rejected/reconcile-burn-checkpoint-below-seq.json",
@@ -1173,6 +1173,48 @@
       "expect": "reject",
       "description": "Rejects local-burn-attestation where checkpointSeq is lower than journalSeq",
       "expectedSemanticRule": "burn-checkpoint-below-journal-seq"
+    },
+    {
+      "path": "accepted/intake-inventory-candidate-deletions.json",
+      "schemaRef": "sources.schema.json#/$defs/intakeInventorySubmitRequest",
+      "expect": "accept",
+      "description": "Mode A intake.inventory.submit carrying candidateDeletions for Hub direct source verification"
+    },
+    {
+      "path": "accepted/admin-effect-resolve-applied.json",
+      "schemaRef": "effects.schema.json#/$defs/adminEffectResolveCommand",
+      "expect": "accept",
+      "description": "admin.effect.resolve decision applied carrying authoritative appliedEvidence without absence proofs"
+    },
+    {
+      "path": "accepted/viewer-token-refresh.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenRefreshRequest",
+      "expect": "accept",
+      "description": "viewer.token.refresh carrying optional nonsecret clientCorrelationId for lost-reply recovery"
+    },
+    {
+      "path": "rejected/admin-effect-resolve-absent-missing-exclusion.json",
+      "schemaRef": "effects.schema.json#/$defs/adminEffectResolveCommand",
+      "expect": "reject",
+      "description": "Rejects admin.effect.resolve decision absent missing required destinationExclusionProof",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/epoch-current-conflicting-retry-ms.json",
+      "schemaRef": "identity.schema.json#/$defs/epochCurrentReply",
+      "expect": "reject",
+      "description": "Rejects epoch.current where meta.retryMs conflicts with payload.retryMs",
+      "expectedSemanticRule": "retry-ms-mismatch"
+    },
+    {
+      "path": "rejected/reconcile-burn-missing-chain-proof-burn.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "Rejects local-burn-attestation whose chainProof does not prove burned-unused at journalSeq",
+      "expectedSemanticRule": "burn-chain-proof-invalid"
     }
   ]
 }

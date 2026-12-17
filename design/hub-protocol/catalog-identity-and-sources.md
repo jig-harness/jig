@@ -84,7 +84,7 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · enrolled `(hostId, incarnation)`
 - **Permission:** Enrolled credential (`dispatcher` or `integration` role) + Layer 1 `RFC 9421` signature + current `recoveryEpoch`
 - **Preconditions:** Caller supplies `hostMode` (`dispatcher | integration`), `packageDigest`, `protocolVersions[]`, `capabilities[]`, `ownerEligible`, optional `hostKind` (`personal | shared`), optional `totalSlots` (`0..200`), optional `localHeldSummary`, and optional `previousIncarnation` when cleanly restarting under a new boot incarnation with an intact persistent Ed25519 signing key
-- **State transition / Durable decision point:** Checks tested-set compatibility, active `grantRevision`, `authorityGeneration`, `ownerEligible` and quarantine state. If `previousIncarnation` is supplied and matches the host's currently active incarnation (with a valid Ed25519 proof), runs the two-phase directory-to-work fencing protocol ([ordering-and-recovery.md § Host incarnation restart and fencing](ordering-and-recovery.md#host-incarnation-restart-and-fencing)) promoting Layer 1 `X-Jig-Incarnation` as the active incarnation and fencing `previousIncarnation` (`409 incarnation-fenced` on any subsequent call using the old incarnation; retired incarnations can never be reused). Retrying a committed advance after a lost reply is `state-idempotent` and returns `200 host.hello`. Returns reply `kind: "host.hello"` carrying `instanceId`, `hostId`, `incarnation`, optional `fencedIncarnation`, `grantRevision`, `grantExpiresAtMs`, `authorityGeneration`, optional `bindingAuthorityGenerations`, `recoveryEpoch`, `quarantineActive`, `quarantineEndsAtMs` (`null` if open), `scope`, `manifestDigest`, optional `lastJournalCheckpointSeq` (the hub's durable per-host journal rollback checkpoint sequence), and `serverTimeMs`.
+- **State transition / Durable decision point:** Checks tested-set compatibility, active `grantRevision`, `authorityGeneration`, `ownerEligible` and quarantine state. If `previousIncarnation` is supplied and matches the host's currently active incarnation (with a valid Ed25519 proof), runs the two-phase directory-to-work fencing protocol ([ordering-and-recovery.md § Host incarnation restart and fencing](ordering-and-recovery.md#host-incarnation-restart-and-fencing)) promoting Layer 1 `X-Jig-Incarnation` as the active incarnation and fencing `previousIncarnation` (`409 incarnation-fenced` on any subsequent call using the old incarnation; retired incarnations can never be reused). Retrying a committed advance after a lost reply is `state-idempotent` and returns `200 host.hello`. Returns reply `kind: "host.hello"` carrying `instanceId`, `hostId`, `incarnation`, optional `fencedIncarnation`, `grantRevision`, `grantExpiresAtMs`, `authorityGeneration`, optional `bindingAuthorityGenerations`, `recoveryEpoch`, `quarantineActive`, `quarantineEndsAtMs` (`null` if open), `scope`, `manifestDigest`, optional `lastJournalCheckpointSeq`, optional `lastAnchoredJournalSeq` and `lastAnchoredTipDigest` (exposing the hub's durable per-host journal chain anchor), and `serverTimeMs`.
 - **Allowed effects:** Authorizes caller to run `OP-HOST-20` (`host.held-state`), `OP-HOST-19` (`host.resync`), `OP-HOST-01` (`host.feed`) or intake (`OP-SRC-05`–`OP-SRC-08`) within `approvedScope` and `grantRevision`. Incompatible version fails closed (`426`) and leaves work pending.
 - **Transport / Route & Proof:** `POST /v1/hello` on `host` · Layer 1 `RFC 9421`; hub-signed reply
 - **Limits, Timeouts & Retries:** Body max 32 KiB; 2s deadline; safe idempotent retry with fresh `RFC 9421` nonce; honors signed `503 hub-busy` `retryMs`
@@ -217,7 +217,7 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Preconditions:** Requested `capabilities[]` and optional `repositories[]` must be a subset of the issuer's active grant; raw token secret is returned **once** at issue/refresh and stored hashed (`SHA-256`) in the directory partition (never recoverable on replay)
 - **State transition / Durable decision point:** Directory partition commits hashed token row (and write-ahead authorization ledger on revoke); supports four sub-operations:
   - `POST /feed/tokens/issue` (`viewer.token.issue` → `viewer.token.issued`, `at-most-once-no-retry`): accepts optional nonsecret `clientCorrelationId` (echoed in `viewer.token.issued` and `viewer.token.list` so concurrent issues with identical scope can be disambiguated after a lost reply), mints one token, and returns raw `token` once alongside `tokenId`, optional `clientCorrelationId`, `tokenClass`, `capabilities[]`, optional `repositories[]`, `grantRevision`, `expiresAtMs`, `serverTimeMs`.
-  - `POST /feed/tokens/refresh` (`viewer.token.refresh` → `viewer.token.issued`, `at-most-once-no-retry`): rotates an unexpired token and returns the new raw `token` once. On a lost reply, the **previous token remains valid** until its short rotation grace window ends (or its original expiry, whichever comes first) or until explicitly revoked via `viewer.token.revoke`, allowing the caller to call `viewer.token.list`, revoke the orphaned replacement token, and issue a fresh token cleanly.
+  - `POST /feed/tokens/refresh` (`viewer.token.refresh` → `viewer.token.issued`, `at-most-once-no-retry`): accepts `idempotencyKey`, `tokenId`, and optional nonsecret `clientCorrelationId` (echoed in `viewer.token.issued` and `viewer.token.list` so concurrent or lost refreshes are disambiguated unambiguously), rotates an unexpired token, and returns the new raw `token` once. On a lost reply, the **previous token remains valid** during a bounded rotation grace window of at most **`60_000` ms** (`min(refreshedAtMs + 60_000, priorTokenExpiresAtMs)`), strictly constrained to the same-or-narrower scope and immediately invalidated by `viewer.token.revoke` or any `grantRevision` narrowing; during that grace window the caller may call `viewer.token.list` and `viewer.token.revoke` to identify the orphaned replacement by `clientCorrelationId`, revoke it, and issue a fresh token cleanly.
   - `POST /feed/tokens/revoke` (`viewer.token.revoke` → `viewer.token.revoked`, `state-idempotent`): revokes `tokenId` in the authorization ledger and returns `tokenId`, `revokedAtMs`, `alreadyRevoked`.
   - `POST /feed/tokens/list` (`viewer.token.list` → `viewer.token.list`, `read-idempotent`): returns the caller's paged token metadata (`items[]` of `{ tokenId, clientCorrelationId?, tokenClass, capabilities, repositories?, createdAtMs, expiresAtMs, revokedAtMs }`, `page`, `serverTimeMs`) with zero raw secrets so a caller recovering from a lost issue/refresh reply can identify any orphaned `tokenId` by `clientCorrelationId`, revoke it, and issue a fresh token.
 - **Allowed effects:** Authenticates `jig hub` CLI and `/mcp` tool calls strictly within the intersection of the token's declared scope (`capabilities[]`, `repositories[]`) and the principal's current live grant
@@ -358,22 +358,37 @@ Detailed specifications for Boundaries 1, 2 and 3. See
      (`boolean`), `consistencyMode` (`consistent-snapshot` |
      `individually-confirmed`), `presentIds[]` (max **500** item IDs per page),
      `providerSnapshotDigest` (provider-attested digest over the consistent
-     snapshot when `consistencyMode === "consistent-snapshot"`), and optional
-     `confirmedDeletions[]` where **every** deletion entry carries
-     Hub-verifiable evidence (`oneOf`): either (a) `provenanceKind:
-     "trusted-provider-snapshot"` with `{ subjectId, sourceStatus,
-     coveredSourceRevision, visibilityVerified: true, pageChainDigest,
-     providerSignature, checkedAtMs }` cryptographically bound by the source
-     provider to the exact submitted `1..totalPages` chain, `scanBoundaryId`,
-     issued scope and live `grantRevision`, or (b) `provenanceKind:
-     "hub-direct-verification"` with `{ subjectId, sourceStatus,
-     coveredSourceRevision, visibilityVerified: true, hubVerificationDigest,
-     checkedAtMs }` referencing a Hub-executed direct source verification read
-     for Hub-reachable sources. Connector self-assertions are rejected by
-     schema. Partial scans (`complete: false`) never delete rows. Authorization
-     loss or ambiguous `403`/`404` reads are treated as `unknown` and never
-     submitted as deletions.
-- **State transition / Durable decision point:** Under partition lock: verify `scanBoundaryId` unexpired and `grantRevision` matches the issued scope and current enabled grant; record each page keyed by `(scanBoundaryId, pageSeq)`. On `complete: true`, **require** `totalPages === pageSeq`, verify every contiguous page `1..totalPages` was durably received with zero gaps (failing closed with `409 stale-revision` if any page is missing or reordered), and commit absent-row deletion **only** where `row.evidenceRevision <= baselineEvidenceRevision` and Hub-verifiable evidence confirms deletion: either (a) a Hub-verified `trusted-provider-snapshot` (`providerSignature` + `pageChainDigest` matching the exact submitted contiguous page chain `1..totalPages`, `scanBoundaryId`, issued scope and live `grantRevision`), or (b) a Hub-executed direct source verification read (`hub-direct-verification` matching `hubVerificationDigest` and `coveredSourceRevision >= row.sourceRevision`). Where a private connector-only source lacks Hub-verifiable deletion provenance, the Hub **never** deletes on connector assertion—it marks the row `stale-unverified` and escalates for human confirmation.
+     snapshot when `consistencyMode === "consistent-snapshot"`), plus two
+     mutually usable, Hub-verifiable deletion paths:
+     - **Mode A (`hub-direct-verification` for Hub-reachable sources):**
+       Connector submits optional `candidateDeletions[]` (`{ subjectId,
+       lastKnownSourceRevision, observedAbsentAtMs, scanBoundaryId }`) without
+       fabricating any Hub digest. After receiving the complete contiguous page
+       chain (`1..totalPages`), the **Hub itself** executes a governed direct
+       source read (`OP-SRC-03` / `OP-SRC-04`) for each candidate deletion
+       against the issued `scanBoundaryId`, scope and live `grantRevision`,
+       records its internal `hubVerificationDigest` over `(scanBoundaryId,
+       subjectId, sourceStatus, verifiedSourceRevision, grantRevision,
+       verifiedAtMs)`, and commits deletion **only** for Hub-confirmed absences
+       (any unconfirmed, unreachable or ambiguous `403`/`404` candidate remains
+       `stale-unverified`).
+     - **Mode B (`trusted-provider-snapshot` for private or offline sources):**
+       Connector submits optional `confirmedDeletions[]` carrying
+       `provenanceKind: "trusted-provider-snapshot"`, `providerId`,
+       `sourceStatus` (`deleted | closed | archived`), `coveredSourceRevision`,
+       `visibilityVerified: true`, `pageChainDigest`, `generatedAtMs`,
+       `providerSignature`, and `checkedAtMs`. Here `pageChainDigest =
+       sha256(page1Digest || ... || pageNDigest)` (each `pageKDigest =
+       sha256(RFC 8785({ scanBoundaryId, pageSeq: K, presentIds }))`) and
+       `providerSignature` signs the exact `RFC 8785` canonical JSON bytes of
+       `{ providerId, sourceInstanceId, scope, scanBoundaryId,
+       baselineEvidenceRevision, pageChainDigest, totalPages, generatedAtMs }`
+       under the Hub-pinned provider signing key.
+     Connector self-assertions (`verified-source-read`) are rejected by schema.
+     Partial scans (`complete: false`) never delete rows. Authorization loss or
+     ambiguous `403`/`404` reads are treated as `unknown` and never submitted as
+     deletions.
+- **State transition / Durable decision point:** Under partition lock: verify `scanBoundaryId` unexpired and `grantRevision` matches the issued scope and current enabled grant; record each page keyed by `(scanBoundaryId, pageSeq)`. On `complete: true`, **require** `totalPages === pageSeq`, verify every contiguous page `1..totalPages` was durably received with zero gaps (failing closed with `409 stale-revision` if any page is missing or reordered), and commit absent-row deletion **only** where `row.evidenceRevision <= baselineEvidenceRevision` and Hub-verifiable evidence confirms deletion: either (a) Mode A Hub-executed direct source read (`OP-SRC-03` / `OP-SRC-04`) confirming the candidate deletion and recording the internal `hubVerificationDigest`, or (b) Mode B Hub-verified `trusted-provider-snapshot` (`providerSignature` verified against the pinned provider key over the exact canonical snapshot bytes matching `pageChainDigest`, contiguous `1..totalPages`, `scanBoundaryId`, issued scope and live `grantRevision`). Where a private connector-only source lacks Mode B provider attestation and is unreachable by the Hub, the Hub **never** deletes on connector assertion—it marks absent rows `stale-unverified` and escalates for human confirmation.
 - **Allowed effects:** Safely reconciles closed/deleted items without false deletion from shifting pagination, dropped pages or untrusted scans
 - **Transport / Route & Proof:** `POST /v1/intake/inventory/start` and `POST /v1/intake/inventory/submit` on `host` · Layer 1 `RFC 9421`; hub-signed replies
 - **Limits, Timeouts & Retries:** Body max 1 MiB (max 500 `presentIds` per page across contiguous multi-page chain); 10s deadline; idempotent by `(scanBoundaryId, pageSeq, idempotencyKey)`

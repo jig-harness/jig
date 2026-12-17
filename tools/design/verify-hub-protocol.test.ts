@@ -22,6 +22,24 @@ function copyProtocolTree(): string {
   return tempRoot;
 }
 
+function mutateRegistry(
+  tempRoot: string,
+  mutator: (ops: Array<Record<string, unknown>>) => void,
+): void {
+  const regPath = join(
+    tempRoot,
+    "design",
+    "hub-protocol",
+    "schemas",
+    "registry.json",
+  );
+  const reg = JSON.parse(readFileSync(regPath, "utf8")) as {
+    operations: Array<Record<string, unknown>>;
+  };
+  mutator(reg.operations);
+  writeFileSync(regPath, JSON.stringify(reg, null, 2));
+}
+
 function injectProtocolViolations(tempRoot: string): void {
   const protoDir = join(tempRoot, "design", "hub-protocol");
   writeFileSync(
@@ -59,8 +77,8 @@ describe("verifyHubProtocolDesign", () => {
     expect(summary.schemaCount).toBe(7);
     expect(summary.definitionCount).toBeGreaterThanOrEqual(100);
     expect(summary.registryCount).toBe(96);
-    expect(summary.acceptedCount).toBe(94);
-    expect(summary.rejectedCount).toBe(61);
+    expect(summary.acceptedCount).toBe(97);
+    expect(summary.rejectedCount).toBe(64);
     expect(summary.traceBlockCount).toBeGreaterThanOrEqual(54);
     expect(summary.operationCount).toBe(96);
   });
@@ -85,43 +103,73 @@ describe("verifyHubProtocolDesign", () => {
     }
   });
 
-  test("fails when a cutover auth or MCP route binding is dropped from registry.json", () => {
+  test("fails on tampered route, version, direction, token-list auth binding, or missing alternate reply", () => {
     const tempRoot = copyProtocolTree();
     try {
-      const regPath = join(
-        tempRoot,
-        "design",
-        "hub-protocol",
-        "schemas",
-        "registry.json",
-      );
-      const reg = JSON.parse(readFileSync(regPath, "utf8")) as {
-        operations: Array<Record<string, unknown>>;
-      };
-      for (const op of reg.operations) {
-        if (op.opId === "OP-VIEW-15") {
-          op.bindings = [
-            {
-              route: "POST /feed/fleet/hosts",
-              audience: "feed",
-              direction: "client-to-hub",
-              version: 1,
-            },
-          ];
+      mutateRegistry(tempRoot, (ops) => {
+        for (const op of ops) {
+          if (op.opId === "OP-VIEW-15") {
+            op.bindings = [
+              {
+                route: "POST /feed/fleet/hosts",
+                audience: "feed",
+                direction: "hub-to-client",
+                version: 2,
+              },
+              {
+                route: "POST /feed/hello",
+                audience: "auth",
+                direction: "client-to-hub",
+                version: 1,
+              },
+            ];
+          }
+          if (op.opId === "OP-ID-13" && Array.isArray(op.subOperations)) {
+            for (const sub of op.subOperations as Array<
+              Record<string, unknown>
+            >) {
+              if (sub.requestKind === "viewer.token.list") {
+                sub.bindings = [
+                  {
+                    route: "POST /feed/tokens/list",
+                    audience: "feed",
+                    direction: "client-to-hub",
+                    version: 1,
+                  },
+                ];
+              }
+            }
+          }
+          if (op.opId === "OP-EFF-02") {
+            op.alternateReplies = [];
+          }
         }
-      }
-      writeFileSync(regPath, JSON.stringify(reg, null, 2));
+      });
       const summary = verifyHubProtocolDesign(tempRoot);
+      const hasFailure = (needle: string) =>
+        summary.failures.some((line) => line.includes(needle));
+      expect(hasFailure("OP-VIEW-15: binding version 2 mismatches")).toBe(true);
       expect(
-        summary.failures.some((line) =>
-          line.includes("OP-VIEW-15: catalog declares feed/auth transport"),
+        hasFailure('OP-VIEW-15: binding direction "hub-to-client" mismatches'),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          'OP-VIEW-15: binding route "POST /feed/hello" (auth) is not declared',
         ),
       ).toBe(true);
       expect(
-        summary.failures.some((line) =>
-          line.includes(
-            'OP-VIEW-15: catalog declares MCP tool "hub_host_capacity"',
-          ),
+        hasFailure(
+          'OP-VIEW-15: catalog declares MCP tool "hub_host_capacity" missing exact POST /mcp binding tuple',
+        ),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          'OP-ID-13: missing exact auth binding tuple for "POST /feed/tokens/list"',
+        ),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          'OP-EFF-02: catalog declares reply "effect.refused" missing from operation replies/alternateReplies',
         ),
       ).toBe(true);
     } finally {

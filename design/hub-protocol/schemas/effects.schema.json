@@ -753,7 +753,9 @@
             "grantRevision",
             "expectedEvidenceRevision",
             "reservationId",
-            "invocationId"
+            "invocationId",
+            "journalTipSeq",
+            "journalTipDigest"
           ],
           "properties": {
             "workId": {
@@ -776,6 +778,12 @@
             },
             "invocationId": {
               "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "journalTipSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "journalTipDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
             },
             "patchDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -1131,6 +1139,12 @@
             "lastJournalCheckpointSeq": {
               "$ref": "common.schema.json#/$defs/nonNegSeq"
             },
+            "lastAnchoredJournalSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "lastAnchoredTipDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
@@ -1302,10 +1316,14 @@
         "incarnation",
         "reservationId",
         "invocationId",
+        "anchoredTipSeq",
+        "anchoredTipDigest",
         "journalSeq",
         "journalPrevDigest",
         "checkpointKind",
         "checkpointSeq",
+        "checkpointTipDigest",
+        "chainProof",
         "burnedAtMs",
         "signature"
       ],
@@ -1328,6 +1346,12 @@
         "invocationId": {
           "$ref": "common.schema.json#/$defs/hex128"
         },
+        "anchoredTipSeq": {
+          "$ref": "common.schema.json#/$defs/nonNegSeq"
+        },
+        "anchoredTipDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
         "journalSeq": {
           "$ref": "common.schema.json#/$defs/posSeq"
         },
@@ -1340,6 +1364,31 @@
         },
         "checkpointSeq": {
           "$ref": "common.schema.json#/$defs/nonNegSeq"
+        },
+        "checkpointTipDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "chainProof": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["seq", "entryKind", "entryDigest"],
+            "properties": {
+              "seq": {
+                "$ref": "common.schema.json#/$defs/posSeq"
+              },
+              "entryKind": {
+                "type": "string",
+                "enum": ["consume-pending", "handoff-started", "burned-unused"]
+              },
+              "entryDigest": {
+                "$ref": "common.schema.json#/$defs/sha256Digest"
+              }
+            }
+          }
         },
         "burnedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
@@ -1593,6 +1642,12 @@
             "exclusivityReleased": {
               "type": "boolean"
             },
+            "lastAnchoredJournalSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
+            "lastAnchoredTipDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
             "recordedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
@@ -1721,65 +1776,142 @@
           "$ref": "common.schema.json#/$defs/idToken"
         },
         "payload": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "idempotencyKey",
-            "reservationId",
-            "invocationId",
-            "resolution",
-            "operatorId",
-            "decision",
-            "senderExclusionProof",
-            "destinationExclusionProof",
-            "externalCheckSummary",
-            "reason",
-            "resolvedAtMs"
-          ],
-          "properties": {
-            "idempotencyKey": {
-              "$ref": "common.schema.json#/$defs/subjectId"
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "reservationId",
+                "invocationId",
+                "resolution",
+                "operatorId",
+                "decision",
+                "appliedEvidence",
+                "externalCheckSummary",
+                "reason",
+                "resolvedAtMs"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "operator-resolved"
+                },
+                "operatorId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "decision": {
+                  "const": "applied"
+                },
+                "appliedEvidence": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["proofKind", "targetRef", "observedAtMs"],
+                  "properties": {
+                    "proofKind": {
+                      "type": "string",
+                      "enum": [
+                        "commit-sha",
+                        "forge-record-id",
+                        "tracker-revision",
+                        "merge-sha",
+                        "runtime-exit"
+                      ]
+                    },
+                    "targetRef": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "observedAtMs": {
+                      "$ref": "common.schema.json#/$defs/epochMs"
+                    }
+                  }
+                },
+                "externalCheckSummary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "resolvedAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                }
+              }
             },
-            "reservationId": {
-              "$ref": "common.schema.json#/$defs/hex128"
-            },
-            "invocationId": {
-              "$ref": "common.schema.json#/$defs/hex128"
-            },
-            "resolution": {
-              "const": "operator-resolved"
-            },
-            "operatorId": {
-              "$ref": "common.schema.json#/$defs/subjectId"
-            },
-            "decision": {
-              "type": "string",
-              "enum": ["applied", "absent"]
-            },
-            "senderExclusionProof": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            "destinationExclusionProof": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            "externalCheckSummary": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            "reason": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            "resolvedAtMs": {
-              "$ref": "common.schema.json#/$defs/epochMs"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idempotencyKey",
+                "reservationId",
+                "invocationId",
+                "resolution",
+                "operatorId",
+                "decision",
+                "senderExclusionProof",
+                "destinationExclusionProof",
+                "externalCheckSummary",
+                "reason",
+                "resolvedAtMs"
+              ],
+              "properties": {
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reservationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "invocationId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "resolution": {
+                  "const": "operator-resolved"
+                },
+                "operatorId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "decision": {
+                  "const": "absent"
+                },
+                "senderExclusionProof": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "destinationExclusionProof": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "externalCheckSummary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "resolvedAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                }
+              }
             }
-          }
+          ]
         }
       }
     }

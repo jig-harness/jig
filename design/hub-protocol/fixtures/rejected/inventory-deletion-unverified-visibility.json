@@ -16,9 +16,11 @@
         "subjectId": "ENG-11",
         "sourceStatus": "deleted",
         "provenanceKind": "trusted-provider-snapshot",
+        "providerId": "linear-cloud",
         "coveredSourceRevision": 120,
         "visibilityVerified": false,
         "pageChainDigest": "sha256:9191919191919191919191919191919191919191919191919191919191919191",
+        "generatedAtMs": 1765900009500,
         "providerSignature": "cHJvdmlkZXJfc2lnbmVkX3NuYXBzaG90X2F0dGVzdGF0aW9uXzAx",
         "checkedAtMs": 1765900010000
       }

@@ -1,0 +1,21 @@
+{
+  "kind": "admin.effect.resolve",
+  "v": 1,
+  "id": "adm-applied-1",
+  "payload": {
+    "idempotencyKey": "adm:res2:applied",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0002",
+    "resolution": "operator-resolved",
+    "operatorId": "admin-alice",
+    "decision": "applied",
+    "appliedEvidence": {
+      "proofKind": "commit-sha",
+      "targetRef": "cccccccccccccccccccccccccccccccccccccccc",
+      "observedAtMs": 1765900390000
+    },
+    "externalCheckSummary": "Observed expectedNewHeadSha cccc... committed on refs/heads/jig/feat-12.",
+    "reason": "Escalated push confirmed landed at destination; safe to mark applied and release lock.",
+    "resolvedAtMs": 1765900400000
+  }
+}

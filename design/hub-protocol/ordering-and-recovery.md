@@ -57,11 +57,11 @@ newline-delimited UTF-8 tuples:
    supplied by `OP-ID-10` (`policy.sync`).
 4. **`localBurnAttestation` signature input:** Ed25519 signature computed with
    the host's persistent signing key over exact UTF-8 bytes:
-   `jig-burn-v1\n<instanceId>\n<hostId>\n<incarnation>\n<reservationId>\n<invocationId>\n<journalSeq>\n<journalPrevDigest>\n<checkpointKind>\n<checkpointSeq>\n<burnedAtMs>\nlocal-burn-unused`
-   (binding every burn attestation to the protected single-writer local
-   journal's monotonic `journalSeq`, predecessor digest `journalPrevDigest`,
-   and rollback-resistant checkpoint `(checkpointKind, checkpointSeq)` verified
-   against the hub's durable per-host high-water mark).
+   `jig-burn-v1\n<instanceId>\n<hostId>\n<incarnation>\n<reservationId>\n<invocationId>\n<anchoredTipSeq>\n<anchoredTipDigest>\n<journalSeq>\n<journalPrevDigest>\n<checkpointKind>\n<checkpointSeq>\n<checkpointTipDigest>\n<burnedAtMs>\nlocal-burn-unused`
+   (binding every burn attestation to the Hub-anchored journal tip
+   `(anchoredTipSeq, anchoredTipDigest)`, the hash-chain membership proof
+   `chainProof[]` through `journalSeq` to `(checkpointSeq, checkpointTipDigest)`,
+   and the host's independent local monotonic rollback guard).
 5. **`scopeDigest`:** `sha256:<hex>` over `RFC 8785` canonicalization of
    `{ fleetScope, repositories: sorted, teamIds: sorted, visibleHostIds: sorted, capabilities: sorted }`
    (using empty arrays `[]` where a viewer has no teams or no visible hosts,
@@ -319,28 +319,33 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      unverified self-assertion or point-in-time read alone:
      - **(a) Durable pre-handoff local-burn attestation (`local-burn-attestation`):**
        All local admission transitions (`consume-pending`, `handoff-started`,
-       `burned-unused`) append to a single hash-chained per-host
-       journal (`journalSeq`, predecessor digest `journalPrevDigest`) anchored
-       by an independently persisted, rollback-resistant `checkpointSeq`
-       (`checkpointKind: "hub-highwater" | "os-monotonic-counter"`) that
-       advances atomically on **both** `handoff-started` and `burned-unused`
-       and is tracked by the hub as `lastJournalCheckpointSeq` (exposed to the
-       host in `host.hello` and `effect.status`). `invocationId` must have
-       transitioned atomically from `consume-pending` to `burned-unused`
-       **before** any handoff could start (mutually exclusive with
-       `handoff-started`), signed with the persistent Ed25519 signing key
-       (`jig-burn-v1` canonical bytes) carrying the host's live
-       `checkpointSeq >= journalSeq`. The hub rejects any reused or
-       hash-chain-inconsistent `journalSeq`, verifies
-       `checkpointSeq >= journalSeq`, and enforces the monotonic rollback check
-       strictly on `checkpointSeq >= lastJournalCheckpointSeq` (updating
-       `lastJournalCheckpointSeq = max(lastJournalCheckpointSeq, checkpointSeq)`
-       rather than requiring strict ascending `journalSeq` across concurrent
-       lanes). Parallel lanes burning A at `seq 10` and B at `seq 12` therefore
-       reconcile cleanly in either order without stranding A, while a restored
-       or rolled-back local journal that dropped `handoff-started` fails the
-       `checkpointSeq` or hash-chain verification (`409 reconciliation-proof-invalid`,
-       keeping exclusivity held).
+       `burned-unused`) append to a single hash-chained per-host journal
+       (`journalSeq`, predecessor digest `journalPrevDigest`). Define
+       `checkpointSeq` as the `journalSeq` of the newest `handoff-started` or
+       `burned-unused` entry. At `OP-EFF-02` (`effect.consume`), the host sends
+       its current `journalTipSeq` and `journalTipDigest`, and the Hub durably
+       anchors `(lastAnchoredJournalSeq, lastAnchoredTipDigest)` at admission
+       (updating it on every verified `effect.reconcile` and exposing it in
+       `host.hello`, `effect.status` and `effect.reconciled`). Before signing a
+       `local-burn-attestation` (`jig-burn-v1` canonical bytes), the host
+       locally checks its independent monotonic rollback guard (outside the
+       workspace) and **refuses to attest** if the counter exceeds what the
+       journal holds (restored or cloned host images must be revoked per
+       `hub-interfaces.md`). On `OP-EFF-04`, the host supplies `chainProof[]`
+       linking sequentially from the Hub's `(anchoredTipSeq, anchoredTipDigest)`
+       through the `burned-unused` entry at `journalSeq` to `(checkpointSeq,
+       checkpointTipDigest)`. The Hub verifies `(anchoredTipSeq,
+       anchoredTipDigest)` against `(lastAnchoredJournalSeq,
+       lastAnchoredTipDigest)`, verifies the hash-chain membership links,
+       rejects reused or chain-inconsistent `journalSeq`, checks
+       `checkpointSeq >= journalSeq` and `checkpointSeq >=
+       lastJournalCheckpointSeq`, and advances the durable anchor. If parallel
+       lane A signed against an older Hub tip and lane B committed first, the
+       Hub returns `409 reconciliation-proof-invalid` with current
+       `{ lastAnchoredJournalSeq, lastAnchoredTipDigest }`; the host verifies
+       hash-chain continuity on its live journal and may **re-sign A once**
+       against the live tip with a fresh `idempotencyKey` before escalating via
+       `OP-EFF-09`.
      - **(b) For `launch` after crash/restart (`runtime-fence`):** Invocation-bound
        runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS isolation
        fence (`fenceKind`: `cgroup-exited | job-object-closed |
@@ -362,18 +367,23 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        must call `effect.escalate` (`OP-EFF-09`) and keep exclusivity held.
   4. **`operator-resolved` (Server Admin CLI only — `admin.effect.resolve`, never accepted on `/v1/*`):**
      Authenticated hub administrator runs `jig hub resolve-effect <reservationId>`
-     only after establishing **both** verified sender exclusion
-     (`senderExclusionProof`: host/process dead or credential revoked so no
-     queued write can still depart) **and** authoritative invocation outcome
-     plus destination exclusion (`destinationExclusionProof`: first freezing
-     updates and confirming from authoritative destination audit/push logs that
-     the target invocation's commit did not already land—never deleting a ref
-     before verifying outcome—together with an invocation-bound destination
-     fence excluding any already-accepted in-flight write, never merely token
-     revocation plus a point-in-time ref/reflog read) alongside
-     `externalCheckSummary`, `operatorId`, `decision` (`applied | absent`),
-     `reason`, and `resolvedAtMs`. When either proof is inconclusive, the
-     operator keeps exclusivity held.
+     under a strict mutually exclusive `decision` contract:
+     - **`decision: "applied"`:** Supplies authoritative application evidence
+       (`appliedEvidence`: `{ proofKind, targetRef, observedAtMs }` recording
+       the observed commit SHA, created PR/comment/issue ID, tracker revision,
+       merge SHA or runtime exit) alongside `externalCheckSummary`,
+       `operatorId`, `reason` and `resolvedAtMs`—never requires absence proofs.
+     - **`decision: "absent"`:** Establishes **both** verified sender exclusion
+       (`senderExclusionProof`: host/process dead or credential revoked so no
+       queued write can still depart) **and** authoritative absence plus
+       destination exclusion (`destinationExclusionProof`: concrete source or
+       runtime proof such as branch-update freeze/protection ruleset plus forge
+       ref state and expired destination request window or push audit log, or
+       verified non-existence of the created artifact plus fenced writer—never
+       deleting a ref before verifying outcome and never relying on token
+       revocation plus a point-in-time read alone) alongside
+       `externalCheckSummary`, `operatorId`, `reason` and `resolvedAtMs`. When
+       either proof is inconclusive, the operator keeps exclusivity held.
 
 ## Host incarnation restart and fencing
 

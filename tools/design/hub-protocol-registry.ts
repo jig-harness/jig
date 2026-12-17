@@ -102,12 +102,12 @@ function checkLeaseRenewAggregate(
   }
 }
 
-function checkErrorRetryConsistency(
+function checkReplyRetryConsistency(
   data: Record<string, unknown>,
   payload: Record<string, unknown>,
   out: SemanticViolation[],
 ): void {
-  if (data.kind !== "error" || !isRecord(data.meta)) return;
+  if (!isRecord(data.meta)) return;
   const metaRetry = data.meta.retryMs;
   const payloadRetry = payload.retryMs;
   if (
@@ -116,8 +116,8 @@ function checkErrorRetryConsistency(
     metaRetry !== payloadRetry
   ) {
     out.push({
-      rule: "error-retry-ms-mismatch",
-      message: `error meta.retryMs (${metaRetry}) disagrees with payload.retryMs (${payloadRetry})`,
+      rule: "retry-ms-mismatch",
+      message: `${String(data.kind)} meta.retryMs (${metaRetry}) disagrees with payload.retryMs (${payloadRetry})`,
     });
   }
 }
@@ -154,6 +154,36 @@ function checkInventoryCompletePages(
   }
 }
 
+function checkBurnChainProof(
+  ev: Record<string, unknown>,
+  journalSeq: number,
+  checkpointSeq: number,
+  out: SemanticViolation[],
+): void {
+  const { anchoredTipSeq, checkpointTipDigest, chainProof } = ev;
+  if (!Array.isArray(chainProof) || chainProof.length === 0) return;
+  const last = chainProof[chainProof.length - 1];
+  const hasBurn = chainProof.some(
+    (item) =>
+      isRecord(item) &&
+      item.seq === journalSeq &&
+      item.entryKind === "burned-unused",
+  );
+  const badAnchor =
+    typeof anchoredTipSeq === "number" && journalSeq <= anchoredTipSeq;
+  const badTip =
+    !isRecord(last) ||
+    last.seq !== checkpointSeq ||
+    last.entryDigest !== checkpointTipDigest;
+  if (badAnchor || !hasBurn || badTip) {
+    out.push({
+      rule: "burn-chain-proof-invalid",
+      message:
+        "local-burn-attestation chainProof must link from anchoredTipSeq through burned-unused journalSeq to checkpointSeq/checkpointTipDigest",
+    });
+  }
+}
+
 function checkBurnCheckpointOrder(
   kind: unknown,
   payload: Record<string, unknown>,
@@ -164,16 +194,16 @@ function checkBurnCheckpointOrder(
   const ev = payload.absenceEvidence;
   if (!isRecord(ev) || ev.kind !== "local-burn-attestation") return;
   const { checkpointSeq, journalSeq } = ev;
-  if (
-    typeof checkpointSeq === "number" &&
-    typeof journalSeq === "number" &&
-    checkpointSeq < journalSeq
-  ) {
+  if (typeof checkpointSeq !== "number" || typeof journalSeq !== "number")
+    return;
+  if (checkpointSeq < journalSeq) {
     out.push({
       rule: "burn-checkpoint-below-journal-seq",
       message: `local-burn-attestation checkpointSeq (${checkpointSeq}) must be >= journalSeq (${journalSeq})`,
     });
+    return;
   }
+  checkBurnChainProof(ev, journalSeq, checkpointSeq, out);
 }
 
 function checkNestedFrames(
@@ -200,7 +230,7 @@ export function checkSharedRuntimeSemantics(
   const violations: SemanticViolation[] = [];
   checkTokenWindows(data.payload, violations);
   checkLeaseRenewAggregate(data.kind, data.payload, violations);
-  checkErrorRetryConsistency(data, data.payload, violations);
+  checkReplyRetryConsistency(data, data.payload, violations);
   checkDutyTargetKind(data.kind, data.payload, violations);
   checkInventoryCompletePages(data.kind, data.payload, violations);
   checkBurnCheckpointOrder(data.kind, data.payload, violations);
@@ -344,10 +374,33 @@ function checkRouteCollision(
   ctx.routeKeys.set(routeKey, opId);
 }
 
+function validateBindingVersionAndDirection(
+  label: string,
+  binding: RouteBinding,
+  expectedVersion: number,
+  expectedDirection: string,
+  failures: string[],
+): void {
+  if (binding.version !== expectedVersion) {
+    failures.push(
+      `registry ${label}: binding version ${binding.version} mismatches operation version ${expectedVersion}`,
+    );
+  }
+  const allowedDir =
+    binding.route === "admin-cli" ? "admin-cli-to-hub" : expectedDirection;
+  if (binding.direction !== allowedDir) {
+    failures.push(
+      `registry ${label}: binding direction "${binding.direction}" mismatches expected "${allowedDir}"`,
+    );
+  }
+}
+
 function validateOneBinding(
   opId: string,
   label: string,
   binding: RouteBinding,
+  expectedVersion: number,
+  expectedDirection: string,
   requestKind: unknown,
   ctx: RegistryContext,
 ): void {
@@ -364,27 +417,114 @@ function validateOneBinding(
       `registry ${label}: invalid direction "${binding.direction}"`,
     );
   }
+  validateBindingVersionAndDirection(
+    label,
+    binding,
+    expectedVersion,
+    expectedDirection,
+    ctx.failures,
+  );
   checkRouteCollision(opId, label, binding, requestKind, ctx);
 }
 
 const HTTP_ROUTE_RE = /`((?:GET|POST) \/(?:v1|feed|health|webhooks)[^`]*)`/g;
 const MCP_TOOL_RE = /`POST \/mcp`\s*\(`(hub_[a-z_]+)`\)/;
+const TRANSPORT_REPLY_PAIR_RE = /reply \(`([a-z0-9.-]+)` or `([a-z0-9.-]+)`\)/;
 
-function checkCatalogHttpRoutes(
+function hasExactTuple(
+  bindings: readonly RouteBinding[],
+  route: string,
+  audience: string,
+  version: number,
+  direction: string,
+): boolean {
+  return bindings.some(
+    (b) =>
+      b.route === route &&
+      b.audience === audience &&
+      b.version === version &&
+      b.direction === direction,
+  );
+}
+
+function extractDeclaredHttpRoutes(transportLine: string): Set<string> {
+  const routes = new Set<string>();
+  for (const match of transportLine.matchAll(HTTP_ROUTE_RE)) {
+    const route = match[1];
+    if (route !== undefined && !route.includes("{")) routes.add(route);
+  }
+  return routes;
+}
+
+function checkOneCatalogRoute(
   opId: string,
-  transportLine: string,
-  routes: ReadonlySet<string>,
+  route: string,
+  needsFeedAuth: boolean,
+  version: number,
+  direction: string,
+  bindings: readonly RouteBinding[],
   failures: string[],
 ): void {
-  for (const match of transportLine.matchAll(HTTP_ROUTE_RE)) {
-    const expectedRoute = match[1];
-    if (
-      expectedRoute !== undefined &&
-      !expectedRoute.includes("{") &&
-      !routes.has(expectedRoute)
-    ) {
+  const isFeedPath = route.startsWith("POST /feed/") || route === "GET /health";
+  if (needsFeedAuth && isFeedPath) {
+    for (const aud of ["feed", "auth"]) {
+      if (!hasExactTuple(bindings, route, aud, version, direction)) {
+        failures.push(
+          `registry ${opId}: missing exact ${aud} binding tuple for "${route}"`,
+        );
+      }
+    }
+    return;
+  }
+  const matched = bindings.some(
+    (b) =>
+      b.route === route && b.version === version && b.direction === direction,
+  );
+  if (!matched) {
+    failures.push(
+      `registry ${opId}: catalog route "${route}" missing matching binding tuple`,
+    );
+  }
+}
+
+function checkCatalogRouteTuples(
+  opId: string,
+  transportLine: string,
+  version: number,
+  direction: string,
+  bindings: readonly RouteBinding[],
+  failures: string[],
+): void {
+  const declaredRoutes = extractDeclaredHttpRoutes(transportLine);
+  const needsFeedAuth = transportLine.includes("`feed`/`auth`");
+  for (const route of declaredRoutes) {
+    checkOneCatalogRoute(
+      opId,
+      route,
+      needsFeedAuth,
+      version,
+      direction,
+      bindings,
+      failures,
+    );
+  }
+  checkNoStrayHttpBindings(opId, declaredRoutes, bindings, failures);
+}
+
+function checkNoStrayHttpBindings(
+  opId: string,
+  declaredRoutes: ReadonlySet<string>,
+  bindings: readonly RouteBinding[],
+  failures: string[],
+): void {
+  if (declaredRoutes.size === 0) return;
+  for (const b of bindings) {
+    const isHttp =
+      (b.route.startsWith("POST /") || b.route.startsWith("GET /")) &&
+      b.route !== "POST /mcp";
+    if (isHttp && !declaredRoutes.has(b.route)) {
       failures.push(
-        `registry ${opId}: catalog route "${expectedRoute}" missing from registry bindings`,
+        `registry ${opId}: binding route "${b.route}" (${b.audience}) is not declared in catalog transport`,
       );
     }
   }
@@ -393,43 +533,123 @@ function checkCatalogHttpRoutes(
 function checkCatalogMcpBinding(
   opId: string,
   transportLine: string,
+  version: number,
   bindings: readonly RouteBinding[],
   failures: string[],
 ): void {
   const mcpTool = MCP_TOOL_RE.exec(transportLine)?.[1];
   if (mcpTool === undefined) return;
   const matched = bindings.some(
-    (b) => b.route === "POST /mcp" && b.mcpTool === mcpTool,
+    (b) =>
+      b.route === "POST /mcp" &&
+      b.audience === "feed" &&
+      b.version === version &&
+      b.direction === "client-to-hub" &&
+      b.mcpTool === mcpTool,
   );
   if (!matched) {
     failures.push(
-      `registry ${opId}: catalog declares MCP tool "${mcpTool}" missing from registry bindings`,
+      `registry ${opId}: catalog declares MCP tool "${mcpTool}" missing exact POST /mcp binding tuple`,
     );
   }
 }
 
+function addStringPropKinds(
+  list: unknown,
+  prop: string,
+  out: Set<string>,
+): void {
+  if (!Array.isArray(list)) return;
+  for (const item of list) {
+    if (isRecord(item) && typeof item[prop] === "string") out.add(item[prop]);
+  }
+}
+
+function collectRegisteredReplyKinds(
+  entry: Record<string, unknown>,
+): Set<string> {
+  const kinds = new Set<string>();
+  if (typeof entry.replyKind === "string") kinds.add(entry.replyKind);
+  addStringPropKinds(entry.alternateReplies, "kind", kinds);
+  addStringPropKinds(entry.subOperations, "replyKind", kinds);
+  return kinds;
+}
+
+function checkExpectedBodyReply(
+  opId: string,
+  body: string,
+  needle: string,
+  replyKind: string,
+  registered: ReadonlySet<string>,
+  failures: string[],
+): void {
+  if (body.includes(needle) && !registered.has(replyKind)) {
+    failures.push(
+      `registry ${opId}: catalog declares ${replyKind} missing from alternateReplies`,
+    );
+  }
+}
+
+function checkCatalogDeclaredReplies(
+  opId: string,
+  section: SubCatalogSection,
+  entry: Record<string, unknown>,
+  failures: string[],
+): void {
+  const registered = collectRegisteredReplyKinds(entry);
+  const pair = TRANSPORT_REPLY_PAIR_RE.exec(section.transportLine);
+  for (const kind of [pair?.[1], pair?.[2]]) {
+    if (kind !== undefined && !registered.has(kind)) {
+      failures.push(
+        `registry ${opId}: catalog declares reply "${kind}" missing from operation replies/alternateReplies`,
+      );
+    }
+  }
+  checkExpectedBodyReply(
+    opId,
+    section.body,
+    "or `worker.refused`",
+    "worker.refused",
+    registered,
+    failures,
+  );
+  checkExpectedBodyReply(
+    opId,
+    section.body,
+    "returns `worker.evidence.superseded`",
+    "worker.evidence.superseded",
+    registered,
+    failures,
+  );
+}
+
 function checkCatalogRouteBindings(
   opId: string,
-  scope: unknown,
+  entry: Record<string, unknown>,
   bindings: readonly RouteBinding[],
   ctx: RegistryContext,
 ): void {
-  if (scope !== "cutover") return;
+  if (entry.scope !== "cutover") return;
   const section = ctx.subCatalogSections.get(opId);
   if (section === undefined) return;
-  const { transportLine } = section;
-  const audiences = new Set(bindings.map((b) => b.audience));
-  if (
-    transportLine.includes("`feed`/`auth`") &&
-    (!audiences.has("feed") || !audiences.has("auth"))
-  ) {
-    ctx.failures.push(
-      `registry ${opId}: catalog declares feed/auth transport but registry lacks feed or auth binding`,
-    );
-  }
-  const routes = new Set(bindings.map((b) => b.route));
-  checkCatalogHttpRoutes(opId, transportLine, routes, ctx.failures);
-  checkCatalogMcpBinding(opId, transportLine, bindings, ctx.failures);
+  const version = typeof entry.version === "number" ? entry.version : 1;
+  const direction = readStr(entry, "direction");
+  checkCatalogRouteTuples(
+    opId,
+    section.transportLine,
+    version,
+    direction,
+    bindings,
+    ctx.failures,
+  );
+  checkCatalogMcpBinding(
+    opId,
+    section.transportLine,
+    version,
+    bindings,
+    ctx.failures,
+  );
+  checkCatalogDeclaredReplies(opId, section, entry, ctx.failures);
 }
 
 function resolveFullSchemaRef(
@@ -515,6 +735,7 @@ function checkNamedRefList(
 function checkSubOperations(
   opId: string,
   list: unknown,
+  parentVersion: number,
   allBindings: RouteBinding[],
   ctx: RegistryContext,
 ): void {
@@ -528,9 +749,18 @@ function checkSubOperations(
     ) {
       ctx.failures.push(`registry ${label}: invalid idempotencyClass`);
     }
-    const subBindings = extractBindings(sub, 1);
+    const subDir = readStr(sub, "direction");
+    const subBindings = extractBindings(sub, parentVersion);
     for (const binding of subBindings) {
-      validateOneBinding(opId, label, binding, sub.requestKind, ctx);
+      validateOneBinding(
+        opId,
+        label,
+        binding,
+        parentVersion,
+        subDir,
+        sub.requestKind,
+        ctx,
+      );
       allBindings.push(binding);
     }
     checkRefAndKind(
@@ -553,7 +783,7 @@ function verifyRegistryEntry(
     ctx.failures.push(`registry.json[${index}]: missing string opId`);
     return;
   }
-  const { opId, idempotencyClass, scope } = entry;
+  const { opId, idempotencyClass } = entry;
   if (ctx.seen.has(opId)) ctx.failures.push(`registry.json: duplicate ${opId}`);
   ctx.seen.add(opId);
   if (
@@ -562,9 +792,19 @@ function verifyRegistryEntry(
   ) {
     ctx.failures.push(`registry ${opId}: invalid idempotencyClass`);
   }
-  const allBindings = extractBindings(entry, 1);
+  const opVersion = typeof entry.version === "number" ? entry.version : 1;
+  const opDir = readStr(entry, "direction");
+  const allBindings = extractBindings(entry, opVersion);
   for (const binding of allBindings) {
-    validateOneBinding(opId, opId, binding, entry.requestKind, ctx);
+    validateOneBinding(
+      opId,
+      opId,
+      binding,
+      opVersion,
+      opDir,
+      entry.requestKind,
+      ctx,
+    );
   }
   checkCatalogRowParity(opId, entry, ctx);
   checkRefAndKind(
@@ -577,8 +817,8 @@ function verifyRegistryEntry(
   checkRefAndKind(opId, "reply", entry.replySchemaRef, entry.replyKind, ctx);
   checkNamedRefList(opId, "alternateReplies", entry.alternateReplies, ctx);
   checkNamedRefList(opId, "feedEvents", entry.feedEvents, ctx);
-  checkSubOperations(opId, entry.subOperations, allBindings, ctx);
-  checkCatalogRouteBindings(opId, scope, allBindings, ctx);
+  checkSubOperations(opId, entry.subOperations, opVersion, allBindings, ctx);
+  checkCatalogRouteBindings(opId, entry, allBindings, ctx);
 }
 
 function isVersionedEnvelopeDef(def: unknown): boolean {

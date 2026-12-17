@@ -606,11 +606,11 @@ export function assertSharedRuntimeSemantics(message: unknown): readonly string[
       }
     });
   }
-  if (record.kind === "error" && typeof record.meta === "object" && record.meta !== null) {
+  if (typeof record.meta === "object" && record.meta !== null) {
     const metaRetry = (record.meta as Record<string, unknown>).retryMs;
     const payloadRetry = payload.retryMs;
     if (typeof metaRetry === "number" && typeof payloadRetry === "number" && metaRetry !== payloadRetry) {
-      errors.push("error reply meta.retryMs must equal payload.retryMs when both are present");
+      errors.push("reply meta.retryMs must equal payload.retryMs when both are present");
     }
   }
   if (record.kind === "duty.offered" && typeof payload.target === "object" && payload.target !== null) {
@@ -837,6 +837,8 @@ export const HostHelloReply = ReplyEnvelope(
       scope: HostScope,
       manifestDigest: Sha256Digest,
       lastJournalCheckpointSeq: Type.Optional(NonNegSeq),
+      lastAnchoredJournalSeq: Type.Optional(NonNegSeq),
+      lastAnchoredTipDigest: Type.Optional(Sha256Digest),
       serverTimeMs: EpochMs,
     },
     { additionalProperties: false },
@@ -1023,7 +1025,14 @@ export const ViewerTokenIssuedReply = ReplyEnvelope(
 
 export const ViewerTokenRefreshRequest = RequestEnvelope(
   "viewer.token.refresh",
-  Type.Object({ idempotencyKey: SubjectId, tokenId: Hex128 }, { additionalProperties: false }),
+  Type.Object(
+    {
+      idempotencyKey: SubjectId,
+      tokenId: Hex128,
+      clientCorrelationId: Type.Optional(IdToken),
+    },
+    { additionalProperties: false },
+  ),
 );
 
 export const ViewerTokenRevokeRequest = RequestEnvelope(
@@ -1291,43 +1300,41 @@ export const IntakeInventorySubmitRequest = RequestEnvelope(
       presentIds: Type.Array(SubjectId, { maxItems: 500 }),
       snapshotToken: IdToken,
       providerSnapshotDigest: Type.Optional(Sha256Digest),
+      candidateDeletions: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              subjectId: SubjectId,
+              lastKnownSourceRevision: PosSeq,
+              observedAbsentAtMs: EpochMs,
+              scanBoundaryId: Hex128,
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 100 },
+        ),
+      ),
       confirmedDeletions: Type.Optional(
         Type.Array(
-          Type.Union([
-            Type.Object(
-              {
-                subjectId: SubjectId,
-                provenanceKind: Type.Literal("trusted-provider-snapshot"),
-                sourceStatus: Type.Union([
-                  Type.Literal("deleted"),
-                  Type.Literal("closed"),
-                  Type.Literal("archived"),
-                ]),
-                coveredSourceRevision: PosSeq,
-                visibilityVerified: Type.Literal(true),
-                pageChainDigest: Sha256Digest,
-                providerSignature: Base64UrlToken,
-                checkedAtMs: EpochMs,
-              },
-              { additionalProperties: false },
-            ),
-            Type.Object(
-              {
-                subjectId: SubjectId,
-                provenanceKind: Type.Literal("hub-direct-verification"),
-                sourceStatus: Type.Union([
-                  Type.Literal("deleted"),
-                  Type.Literal("closed"),
-                  Type.Literal("archived"),
-                ]),
-                coveredSourceRevision: PosSeq,
-                visibilityVerified: Type.Literal(true),
-                hubVerificationDigest: Sha256Digest,
-                checkedAtMs: EpochMs,
-              },
-              { additionalProperties: false },
-            ),
-          ]),
+          Type.Object(
+            {
+              subjectId: SubjectId,
+              provenanceKind: Type.Literal("trusted-provider-snapshot"),
+              providerId: SubjectId,
+              sourceStatus: Type.Union([
+                Type.Literal("deleted"),
+                Type.Literal("closed"),
+                Type.Literal("archived"),
+              ]),
+              coveredSourceRevision: PosSeq,
+              visibilityVerified: Type.Literal(true),
+              pageChainDigest: Sha256Digest,
+              generatedAtMs: EpochMs,
+              providerSignature: Base64UrlToken,
+              checkedAtMs: EpochMs,
+            },
+            { additionalProperties: false },
+          ),
           { maxItems: 100 },
         ),
       ),
@@ -4006,6 +4013,8 @@ export const EffectConsumeRequest = RequestEnvelope(
       expectedEvidenceRevision: PosSeq,
       reservationId: Hex128,
       invocationId: Hex128,
+      journalTipSeq: NonNegSeq,
+      journalTipDigest: Sha256Digest,
       patchDigest: Type.Optional(Sha256Digest),
       ownerLeaseId: Type.Optional(Hex128),
       ownerGeneration: Type.Optional(PosSeq),
@@ -4111,6 +4120,8 @@ export const EffectStatusReply = ReplyEnvelope(
       hubFenceDigest: Type.Optional(Sha256Digest),
       hubFenceVerifiedAtMs: Type.Optional(EpochMs),
       lastJournalCheckpointSeq: Type.Optional(NonNegSeq),
+      lastAnchoredJournalSeq: Type.Optional(NonNegSeq),
+      lastAnchoredTipDigest: Type.Optional(Sha256Digest),
       serverTimeMs: EpochMs,
     },
     { additionalProperties: false },
@@ -4179,6 +4190,8 @@ export const LocalBurnAttestation = Type.Object(
     incarnation: IdToken,
     reservationId: Hex128,
     invocationId: Hex128,
+    anchoredTipSeq: NonNegSeq,
+    anchoredTipDigest: Sha256Digest,
     journalSeq: PosSeq,
     journalPrevDigest: Sha256Digest,
     checkpointKind: Type.Union([
@@ -4186,6 +4199,22 @@ export const LocalBurnAttestation = Type.Object(
       Type.Literal("os-monotonic-counter"),
     ]),
     checkpointSeq: NonNegSeq,
+    checkpointTipDigest: Sha256Digest,
+    chainProof: Type.Array(
+      Type.Object(
+        {
+          seq: PosSeq,
+          entryKind: Type.Union([
+            Type.Literal("consume-pending"),
+            Type.Literal("handoff-started"),
+            Type.Literal("burned-unused"),
+          ]),
+          entryDigest: Sha256Digest,
+        },
+        { additionalProperties: false },
+      ),
+      { minItems: 1, maxItems: 64 },
+    ),
     burnedAtMs: EpochMs,
     signature: Base64UrlToken,
   },
@@ -4279,6 +4308,8 @@ export const EffectReconciledReply = ReplyEnvelope(
         Type.Literal("confirmed-absent"),
       ]),
       exclusivityReleased: Type.Boolean(),
+      lastAnchoredJournalSeq: Type.Optional(NonNegSeq),
+      lastAnchoredTipDigest: Type.Optional(Sha256Digest),
       recordedAtMs: EpochMs,
     },
     { additionalProperties: false },
@@ -4322,22 +4353,52 @@ export const EffectEscalateReply = ReplyEnvelope(
 /** Accepted only via the Server Admin CLI (never exposed on `/v1/*`). */
 export const AdminEffectResolveCommand = RequestEnvelope(
   "admin.effect.resolve",
-  Type.Object(
-    {
-      idempotencyKey: SubjectId,
-      reservationId: Hex128,
-      invocationId: Hex128,
-      resolution: Type.Literal("operator-resolved"),
-      operatorId: SubjectId,
-      decision: Type.Union([Type.Literal("applied"), Type.Literal("absent")]),
-      senderExclusionProof: Type.String({ minLength: 1, maxLength: 512 }),
-      destinationExclusionProof: Type.String({ minLength: 1, maxLength: 512 }),
-      externalCheckSummary: Type.String({ minLength: 1, maxLength: 512 }),
-      reason: Type.String({ minLength: 1, maxLength: 512 }),
-      resolvedAtMs: EpochMs,
-    },
-    { additionalProperties: false },
-  ),
+  Type.Union([
+    Type.Object(
+      {
+        idempotencyKey: SubjectId,
+        reservationId: Hex128,
+        invocationId: Hex128,
+        resolution: Type.Literal("operator-resolved"),
+        operatorId: SubjectId,
+        decision: Type.Literal("applied"),
+        appliedEvidence: Type.Object(
+          {
+            proofKind: Type.Union([
+              Type.Literal("commit-sha"),
+              Type.Literal("forge-record-id"),
+              Type.Literal("tracker-revision"),
+              Type.Literal("merge-sha"),
+              Type.Literal("runtime-exit"),
+            ]),
+            targetRef: Type.String({ minLength: 1, maxLength: 256 }),
+            observedAtMs: EpochMs,
+          },
+          { additionalProperties: false },
+        ),
+        externalCheckSummary: Type.String({ minLength: 1, maxLength: 512 }),
+        reason: Type.String({ minLength: 1, maxLength: 512 }),
+        resolvedAtMs: EpochMs,
+      },
+      { additionalProperties: false },
+    ),
+    Type.Object(
+      {
+        idempotencyKey: SubjectId,
+        reservationId: Hex128,
+        invocationId: Hex128,
+        resolution: Type.Literal("operator-resolved"),
+        operatorId: SubjectId,
+        decision: Type.Literal("absent"),
+        senderExclusionProof: Type.String({ minLength: 1, maxLength: 512 }),
+        destinationExclusionProof: Type.String({ minLength: 1, maxLength: 512 }),
+        externalCheckSummary: Type.String({ minLength: 1, maxLength: 512 }),
+        reason: Type.String({ minLength: 1, maxLength: 512 }),
+        resolvedAtMs: EpochMs,
+      },
+      { additionalProperties: false },
+    ),
+  ]),
 );
 ```
 
@@ -4380,7 +4441,7 @@ export interface OperationRegistryEntry {
 }
 ```
 
-The authoritative 93-operation registry lives in
+The authoritative operation registry lives in
 [schemas/registry.json](schemas/registry.json) and is mechanically checked
 against `catalog.md`, the catalog sub-chapters, `verification-matrix.md`, and
 the JSON Schemas by `tools/design/verify-hub-protocol.ts`.
