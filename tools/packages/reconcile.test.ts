@@ -183,7 +183,7 @@ test("an obligation whose evidence was weakened under the same id fails", () => 
   const [o] = candidate.map.obligations;
   if (o) o.evidence = "build";
   expect(obligationProblems(workspace(), candidate).map((f) => f.rule)).toEqual(
-    ["obligation-evidence-changed"],
+    ["obligation-evidence-changed", "handler-evidence"],
   );
   // A retirement does not excuse an obligation that is still kept.
   candidate.map.retirements = [
@@ -193,7 +193,7 @@ test("an obligation whose evidence was weakened under the same id fails", () => 
     },
   ];
   expect(obligationProblems(workspace(), candidate).map((f) => f.rule)).toEqual(
-    ["obligation-live-and-retired"],
+    ["obligation-live-and-retired", "handler-evidence"],
   );
 });
 
@@ -278,7 +278,10 @@ test("a replacement with a weaker evidence task fails unless the old id is retir
       },
     ];
   };
-  expect(edited(weaker)).toEqual(["obligation-replacement-weaker"]);
+  expect(edited(weaker)).toEqual([
+    "obligation-replacement-weaker",
+    "handler-evidence",
+  ]);
   expect(
     edited((c) => {
       weaker(c);
@@ -289,7 +292,7 @@ test("a replacement with a weaker evidence task fails unless the old id is retir
         },
       ];
     }),
-  ).toEqual([]);
+  ).toEqual(["handler-evidence"]);
 });
 
 test("a handler file with no obligation fails", () => {
@@ -320,4 +323,23 @@ test("a build whose recorded output is not what dist/ holds fails", () => {
   expect(rules(input)).toEqual(["build-output-changed"]);
   input.outputDigests["@jig/app"] = undefined;
   expect(rules(input)).toEqual(["build-output-changed"]);
+});
+
+test("a handler is proved by a replay, not by a typecheck", () => {
+  expect(
+    edited((c) => {
+      const [o] = c.map.obligations;
+      if (o) o.evidence = "typecheck";
+    }),
+  ).toContain("handler-evidence");
+});
+
+test("every script extension counts as a handler; a test file does not", () => {
+  for (const ext of ["tsx", "mts", "cts", "js", "jsx", "mjs"])
+    expect(
+      edited((c) => c.files.push(`packages/dispatcher/src/handlers/x.${ext}`)),
+    ).toEqual(["handler-without-obligation"]);
+  expect(
+    edited((c) => c.files.push("packages/dispatcher/src/handlers/x.test.tsx")),
+  ).toEqual([]);
 });

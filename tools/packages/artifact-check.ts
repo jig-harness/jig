@@ -94,7 +94,24 @@ const isAllowed = (specifier: string): boolean =>
 
 /** A load whose module name is not a literal, and the ways to reach a built-in without an import. */
 const COMPUTED_LOAD =
-  /\b(?:import|require)\s*\(\s*[^"'`\s)]|\bcreateRequire\b|\bgetBuiltinModule\b|\bprocess\s*\.\s*binding\b/;
+  /\b(?:import|require|__require|import\.meta\.require)\s*\(\s*[^"'`\s)]|\bcreateRequire\b|\bgetBuiltinModule\b|\bprocess\s*\.\s*binding\b/;
+
+/** Literal loads the scanner does not report: the bundler writes a CommonJS `require` as `__require`. */
+const LITERAL_LOAD =
+  /(?:\b__require|\brequire|\bimport\.meta\.require)\s*\(\s*(["'`])([^"'`]+)\1/g;
+
+/** Taking names out of `Bun` (`const { fetch } = Bun`) reaches what the preload cannot replace. */
+const BUN_DESTRUCTURE = /\b(?:const|let|var)\s*\{[^}]*\}\s*=\s*Bun\b/;
+
+function requireProblems(file: string, text: string): string[] {
+  const off = [...text.matchAll(LITERAL_LOAD)]
+    .map((m) => m[2] ?? "")
+    .filter((spec) => !isAllowed(spec));
+  return [...new Set(off)].map(
+    (spec) =>
+      `${file} requires ${spec}; only these built-in modules may be loaded: ${[...ALLOWED_MODULES].join(", ")}`,
+  );
+}
 
 /** What is wrong with the artifact in `dir`; empty when it is as it should be. */
 export function artifactProblems(
@@ -127,6 +144,11 @@ function fileProblems(
   if (file === "package.json") return [...problems, ...manifestProblems(text)];
   if (!/\.(c|m)?js$/.test(file)) return problems;
   problems.push(...importProblems(file, text));
+  problems.push(...requireProblems(file, text));
+  if (BUN_DESTRUCTURE.test(text))
+    problems.push(
+      `${file} takes names out of Bun by destructuring; use them as Bun.<name> so the install test can deny them`,
+    );
   if (COMPUTED_LOAD.test(text))
     problems.push(
       `${file} loads a module by a computed name or reaches a built-in without an import (import(), require(), createRequire or getBuiltinModule with a non-literal)`,

@@ -10,7 +10,7 @@ import {
   samePath,
 } from "./task.ts";
 import { digestFiles, inputDigest } from "./evidence.ts";
-import { turboEnv } from "./turbo.ts";
+import { runArguments, turboEnv } from "./turbo.ts";
 
 const REPORT = `<?xml version="1.0"?>
 <testsuites>
@@ -136,4 +136,20 @@ test("tsc's listing is reduced to repository files relative to the root, on eith
   expect(
     listedInputs("C:/Work/packages/app/src/main.ts\r\n", "c:\\work", true),
   ).toEqual(["packages/app/src/main.ts"]);
+});
+
+test("a nested describe reports its outermost suite", () => {
+  const nested = `<testsuites><testsuite name="f"><testsuite name="id.one">
+    <testcase name="a" classname="id.one" />
+    <testsuite name="inner"><testcase name="b" classname="inner &gt; id.one" />
+      <testsuite name="deep"><testcase name="c" classname="deep &gt; inner &gt; id.one" /></testsuite>
+    </testsuite></testsuite></testsuite></testsuites>`;
+  expect(junitCounts(nested).suites).toEqual(["id.one"]);
+});
+
+test("the run continues past a failing task and filters by package", () => {
+  expect(runArguments(undefined)).toContain("--continue");
+  expect(runArguments(["@jig/app"])).toEqual(
+    expect.arrayContaining(["--continue", "--filter=@jig/app"]),
+  );
 });

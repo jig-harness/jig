@@ -121,16 +121,28 @@ export function parseCache(output: string): Record<string, string> {
   return statuses;
 }
 
+/**
+ * The arguments of the run. `--continue` keeps a failing task from stopping
+ * unrelated packages, so one failure does not report them as missing.
+ */
+export function runArguments(packages: string[] | undefined): string[] {
+  return ["run", ...RUN_TASKS, ROOT, "--continue", ...filters(packages)];
+}
+
 /** Run the tasks for these packages (all when undefined). */
 export function runTasks(
   root: string,
   packages: string[] | undefined,
   options: { quiet?: boolean } = {},
 ): RunResult {
-  const [bin = "", ...rest] = turboCommand(root);
   const done = Bun.spawnSync(
-    [bin, ...rest, "run", ...RUN_TASKS, ROOT, ...filters(packages)],
-    { cwd: root, env: turboEnv(), stdout: "pipe", stderr: "pipe" },
+    [...turboCommand(root), ...runArguments(packages)],
+    {
+      cwd: root,
+      env: turboEnv(),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
   );
   const output = `${done.stdout.toString()}${done.stderr.toString()}`;
   if (!options.quiet) process.stdout.write(output);

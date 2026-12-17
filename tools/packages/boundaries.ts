@@ -73,6 +73,8 @@ export interface PackageInfo {
   dir: string;
   /** Workspace packages it depends on, by name. */
   deps: string[];
+  /** Registry packages it declares (`dependencies` that are not `workspace:`). */
+  npmDeps: string[];
   /** The evidence tasks its scripts define. */
   tasks: EvidenceTask[];
   /** Every script name it defines. */
@@ -218,17 +220,18 @@ export function parsePackage(source: string, dir: string): PackageInfo {
   if (!isRecord(doc))
     throw new SnapshotError(`${dir}/package.json must be an object`);
   const scripts = isRecord(doc.scripts) ? Object.keys(doc.scripts) : [];
-  const deps = Object.entries(
+  const declared = Object.entries(
     isRecord(doc.dependencies) ? doc.dependencies : {},
-  )
-    .filter(
-      ([, spec]) => typeof spec === "string" && spec.startsWith("workspace:"),
-    )
-    .map(([name]) => name);
+  ).filter(([, spec]) => typeof spec === "string");
+  const isWorkspace = ([, spec]: [string, unknown]) =>
+    typeof spec === "string" && spec.startsWith("workspace:");
+  const deps = declared.filter(isWorkspace).map(([name]) => name);
+  const npmDeps = declared.filter((d) => !isWorkspace(d)).map(([name]) => name);
   return {
     name: text(doc.name, `${dir}/package.json name`),
     dir,
     deps,
+    npmDeps,
     scripts,
     tasks: EVIDENCE_TASKS.filter((task) => scripts.includes(task)),
   };

@@ -4,7 +4,7 @@
 // absolute paths, so the same inputs give the same bytes in any directory.
 import { mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { artifactDigest, listPackages } from "./evidence.ts";
+import { artifactDigest, listPackages, npmAllowed } from "./evidence.ts";
 import {
   allowedDirs,
   outsideInputs,
@@ -69,6 +69,7 @@ export async function buildPackage(
   const outside = outsideInputs(
     rootRelative(root, Object.keys(result.metafile?.inputs ?? {})),
     allowed,
+    npmAllowed(root, packages, self?.name ?? ""),
   );
   if (outside.length || !result.metafile) {
     rmSync(out, { recursive: true, force: true });

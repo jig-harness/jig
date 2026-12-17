@@ -62,13 +62,31 @@ function owner(dirs: Map<string, string>, path: string): string | undefined {
   return undefined;
 }
 
+/** What a release line demands of every package on it, whatever its scripts say. */
+const LINE_MINIMUM = ["typecheck", "build", "install-test"];
+const INTERNAL_MINIMUM = ["typecheck"];
+
+/** The tasks the package's release line demands: all three for a tagged line, typecheck for the internal one. */
+function minimumTasks(
+  pkg: Snapshot["packages"][number],
+  candidate: Snapshot,
+): string[] {
+  const line = Object.values(candidate.map.lines).find((l) =>
+    l.packages.includes(pkg.name),
+  );
+  return line?.tagPrefix ? LINE_MINIMUM : INTERNAL_MINIMUM;
+}
+
 /**
- * The tasks a package owes: those its scripts define at either revision, so
- * a script deleted from a package that remains is still owed (and reported
- * as missing evidence) rather than dropped silently. The base package is
- * found by name or by directory, so renaming a package in place keeps what
- * it owed. A task retired with a reason, that the package no longer defines,
- * is not owed (a handler that moved to another package).
+ * The tasks a package owes: the minimum its release line demands (a tagged
+ * line: typecheck, build and install-test; the internal one: typecheck),
+ * with those its scripts define at either revision, so a script deleted from
+ * a package that remains is still owed (and reported as missing evidence)
+ * rather than dropped silently. The base package is found by name or by
+ * directory, so renaming a package in place keeps what it owed. Only a
+ * justified `taskRetirements` entry lifts a task: for one the package no
+ * longer defines (a handler that moved to another package), or one that is
+ * only the line's minimum.
  */
 function owed(
   pkg: Snapshot["packages"][number],
@@ -84,12 +102,19 @@ function owed(
       (r.package === pkg.name ||
         (base?.packages ?? []).some(
           (p) => p.dir === pkg.dir && p.name === r.package,
-        )) &&
-      !pkg.tasks.includes(r.task),
+        )),
   );
-  return [...new Set([...before, ...pkg.tasks])]
-    .filter((task) => !retired.some((r) => r.task === task))
-    .map((task) => ({ package: pkg.name, task }));
+  const lifted = (task: string, defined: boolean) =>
+    retired.some((r) => r.task === task) && !defined;
+  const tasks = [
+    ...[...before, ...pkg.tasks].filter(
+      (t) => !lifted(t, pkg.tasks.includes(t as never)),
+    ),
+    ...minimumTasks(pkg, candidate).filter(
+      (t) => !retired.some((r) => r.task === t),
+    ),
+  ];
+  return [...new Set(tasks)].map((task) => ({ package: pkg.name, task }));
 }
 
 function everything(

@@ -230,3 +230,79 @@ test("a task retired with a reason is no longer owed; a thin reason keeps it", (
   );
   expect(moved("moved")).toContain("@jig/dispatcher#replay");
 });
+
+/** The tasks a candidate package owes in the stand-in workspace's selection of everything. */
+const owedBy = (
+  edit: (snap: ReturnType<typeof workspace>) => void,
+  name: string,
+) => {
+  const candidate = workspace();
+  edit(candidate);
+  return selectEvidence({
+    base: workspace(),
+    candidate,
+    changes: [],
+    unavailable: ["test"],
+  })
+    .required.filter((k) => k.package === name)
+    .map((k) => k.task)
+    .sort();
+};
+
+const extra = (
+  candidate: ReturnType<typeof workspace>,
+  tasks: string[],
+  name = "@jig/extra",
+  dir = "packages/extra",
+) => {
+  candidate.packages.push({
+    name,
+    dir,
+    deps: [],
+    npmDeps: [],
+    tasks: tasks as never,
+    scripts: tasks,
+  });
+  candidate.map.lines.hub?.packages.push(name);
+};
+
+test("a package on a tagged line owes typecheck, build and install-test whatever its scripts define", () => {
+  const all = ["build", "install-test", "typecheck"];
+  expect(owedBy((c) => extra(c, ["build"]), "@jig/extra")).toEqual(all);
+  expect(owedBy((c) => extra(c, []), "@jig/extra")).toEqual(all);
+  // Renamed together with its directory: nothing links it to the base, the line still decides.
+  expect(
+    owedBy(
+      (c) => extra(c, [], "@jig/renamed", "packages/renamed"),
+      "@jig/renamed",
+    ),
+  ).toEqual(all);
+});
+
+test("an internal package owes typecheck; a justified task retirement lifts a task", () => {
+  expect(
+    owedBy((c) => {
+      c.packages.push({
+        name: "@jig/lib",
+        dir: "packages/lib",
+        deps: [],
+        npmDeps: [],
+        tasks: [],
+        scripts: [],
+      });
+      c.map.lines.internal?.packages.push("@jig/lib");
+    }, "@jig/lib"),
+  ).toEqual(["typecheck"]);
+  const retire = (reason: string) =>
+    owedBy((c) => {
+      extra(c, ["build"]);
+      c.map.taskRetirements = [
+        { package: "@jig/extra", task: "install-test", reason },
+      ];
+    }, "@jig/extra");
+  expect(retire("it is a library the hub embeds")).toEqual([
+    "build",
+    "typecheck",
+  ]);
+  expect(retire("short")).toEqual(["build", "install-test", "typecheck"]);
+});

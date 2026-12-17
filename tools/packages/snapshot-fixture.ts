@@ -19,6 +19,7 @@ function pkg(name: string): PackageInfo {
           ...(name === "dispatcher" ? (["replay"] as const) : []),
         ]
       : ["generate", "typecheck"],
+    npmDeps: [],
     scripts: [],
   };
 }

@@ -15,8 +15,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
-import { walk } from "../../lib/files.ts";
+import { repoFiles, walk } from "../../lib/files.ts";
 import { type PackageInfo, parsePackage, TURBO_JSON } from "./boundaries.ts";
+import { declaredNpm } from "./inputs.ts";
 
 export const EVIDENCE_DIR = ".evidence";
 
@@ -84,9 +85,27 @@ export function listPackages(root: string): PackageInfo[] {
     .sort((a, b) => a.dir.localeCompare(b.dir));
 }
 
+/** The registry packages a package may bundle, read against the repository's `bun.lock`. */
+export function npmAllowed(
+  root: string,
+  packages: PackageInfo[],
+  name: string,
+): Set<string> {
+  const lock = join(root, "bun.lock");
+  return declaredNpm(
+    packages,
+    name,
+    existsSync(lock) ? readFileSync(lock, "utf8") : "",
+  );
+}
+
 /** Files under `dir` (relative), less the output directories, sorted. */
 function inputFiles(dir: string): string[] {
-  return walk(dir, OUTPUT_DIRS).sort();
+  // As git lists them (tracked and untracked, not ignored): Turborepo's key
+  // skips ignored files, so the digest must too.
+  return repoFiles(dir)
+    .filter((f) => !OUTPUT_DIRS.some((o) => f === o || f.startsWith(`${o}/`)))
+    .sort();
 }
 
 /** The digest of a directory's files: names and contents, in order. */

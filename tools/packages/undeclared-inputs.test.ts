@@ -4,6 +4,7 @@
 // Real builds in a scratch copy of the workspace (the checkout is never written).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -25,6 +26,18 @@ let scratch: string;
 beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-inputs-")));
   copyWorkspace(root, scratch);
+  // The scratch links node_modules entries to the checkout; the registry
+  // packages the tests bundle are real copies, so their paths are the scratch's.
+  for (const name of ["js-yaml", "argparse"]) {
+    rmSync(join(scratch, "node_modules", name), { force: true });
+    cpSync(
+      join(root, "node_modules", name),
+      join(scratch, "node_modules", name),
+      {
+        recursive: true,
+      },
+    );
+  }
   Bun.spawnSync(["bun", "run", "--cwd", "packages/protocol", "generate"], {
     cwd: scratch,
     stdout: "pipe",
@@ -133,6 +146,45 @@ describe.skipIf(
           );
         },
       );
+    },
+    SLOW,
+  );
+
+  const usingYaml = () =>
+    `import { dump } from "js-yaml";\nconsole.log(dump({ a: 1 }));\n${read("packages/app/src/main.ts")}`;
+  const withDependency = () => {
+    const manifest = JSON.parse(read("packages/app/package.json")) as {
+      dependencies: Record<string, string>;
+    };
+    manifest.dependencies["js-yaml"] = "4.3.2";
+    return JSON.stringify(manifest);
+  };
+
+  test(
+    "a declared registry dependency, and what bun.lock records beneath it, may be bundled",
+    async () => {
+      await edited(
+        {
+          "packages/app/src/main.ts": usingYaml(),
+          "packages/app/package.json": withDependency(),
+        },
+        async () => {
+          const built = await buildPackage(scratch, "packages/app");
+          expect(built.files).toEqual(["main.js", "package.json"]);
+        },
+      );
+    },
+    SLOW,
+  );
+
+  test(
+    "a registry package the manifest does not declare fails the build",
+    async () => {
+      await edited({ "packages/app/src/main.ts": usingYaml() }, async () => {
+        await expect(buildPackage(scratch, "packages/app")).rejects.toThrow(
+          /node_modules\/js-yaml/,
+        );
+      });
     },
     SLOW,
   );

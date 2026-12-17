@@ -85,7 +85,7 @@ function changedEvidenceProblems(
       finding(
         "obligation-evidence-changed",
         `obligation ${o.id} was proved by ${old.evidence} and now names ${o.evidence}`,
-        "keep the evidence task, or retire the obligation with a reason, or replace it under a new id with `replaces`",
+        "keep the evidence task, or give the obligation a new id that `replaces` this one and retire the old id with a reason",
         MAP_PATH,
       ),
     ];
@@ -156,22 +156,37 @@ function retirementProblems(candidate: Snapshot): Finding[] {
   ];
 }
 
-const HANDLER_FILE = /^packages\/[^/]+\/src\/handlers\/.+\.ts$/;
+/** A handler file: any script file under a package's `src/handlers/`, tests excepted. */
+const HANDLER_FILE = /^packages\/[^/]+\/src\/handlers\/.+\.[cm]?[jt]sx?$/;
+const HANDLER_TEST = /\.test\.[cm]?[jt]sx?$/;
 
-/** Handler files that no obligation names. */
+/** Handler files that no obligation names, or that an obligation proves by anything but a replay. */
 function unprovenHandlerProblems(candidate: Snapshot): Finding[] {
-  const named = new Set(candidate.map.obligations.map((o) => o.handler));
+  const obligations = candidate.map.obligations;
   return candidate.files
-    .filter((f) => HANDLER_FILE.test(f) && !/\.test\.ts$/.test(f))
-    .filter((f) => !named.has(f))
-    .map((f) =>
-      finding(
-        "handler-without-obligation",
-        `${f} is a handler and no obligation names it`,
-        "add an obligation for it in the boundary map, with a replay that imports it",
-        MAP_PATH,
-      ),
-    );
+    .filter((f) => HANDLER_FILE.test(f) && !HANDLER_TEST.test(f))
+    .flatMap((f) => {
+      const named = obligations.filter((o) => o.handler === f);
+      if (!named.length)
+        return [
+          finding(
+            "handler-without-obligation",
+            `${f} is a handler and no obligation names it`,
+            "add an obligation for it in the boundary map, with a replay that imports it",
+            MAP_PATH,
+          ),
+        ];
+      return named
+        .filter((o) => o.evidence !== "replay")
+        .map((o) =>
+          finding(
+            "handler-evidence",
+            `obligation ${o.id} proves the handler ${f} by ${o.evidence}; a handler is proved by a replay`,
+            'set "evidence": "replay" and add a replay that imports the handler',
+            MAP_PATH,
+          ),
+        );
+    });
 }
 
 /** What is wrong with one candidate obligation: its handler, its package, its task. */

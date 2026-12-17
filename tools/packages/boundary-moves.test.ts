@@ -185,7 +185,7 @@ test("weakening an obligation's evidence under the same id fails", () => {
     for (const o of list) o.evidence = "build";
   });
   commitAll(repo, "prove the handler by its build only");
-  expect(judge()).toEqual(["obligation-evidence-changed"]);
+  expect(judge()).toEqual(["obligation-evidence-changed", "handler-evidence"]);
 });
 
 test("retiring an obligation that is still kept fails", () => {
@@ -208,7 +208,10 @@ test("replacing an obligation with a weaker proof fails", () => {
     }
   });
   commitAll(repo, "replace the replay with a build");
-  expect(judge()).toEqual(["obligation-replacement-weaker"]);
+  expect(judge()).toEqual([
+    "obligation-replacement-weaker",
+    "handler-evidence",
+  ]);
 });
 
 test("a handler that leaves a package passes only with its task retired for a reason", () => {
@@ -235,4 +238,27 @@ test("a handler that leaves a package passes only with its task retired for a re
   };
   expect(leave("the replay moved with the handler")).toEqual([]);
   expect(leave("moved")).toContain("evidence-missing");
+});
+
+test("a new package on a tagged line owes typecheck and install-test even with only a build script", () => {
+  reset();
+  const dir = join(repo, "packages", "extra");
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({
+      name: "@jig/extra",
+      version: "0.0.0",
+      scripts: { build: "true" },
+    }),
+  );
+  writeFileSync(join(dir, "src", "main.ts"), "export {};\n");
+  editMap((map) => {
+    const lines = map.lines as Record<string, { packages: string[] }>;
+    lines.hub?.packages.push("@jig/extra");
+  });
+  commitAll(repo, "a new package with only a build script");
+  const rules = judge();
+  expect(rules).toContain("evidence-missing");
+  expect(rules.filter((r) => r === "evidence-missing")).toHaveLength(2);
 });

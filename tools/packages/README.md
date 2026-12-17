@@ -33,12 +33,16 @@ unreadable configuration), as the gates do.
    compare, and under `CI` the check runs everything.
 3. Selects the evidence the change owes (`select.ts`), clears every package's
    old evidence, and runs the pinned Turborepo for the selected packages.
-4. Reconciles required, selected and completed evidence (`reconcile.ts`).
+4. Reconciles required, selected and completed evidence (`reconcile.ts`). The
+   run passes `--continue` to Turborepo, so one failing task does not report
+   unrelated packages as missing; a failure still exits 1.
 
 ## Selection
 
 The selection is the union of what the base and the candidate say, for the
-required tasks as well: a package that still exists owes every task either
+required tasks as well. A package owes at least what its release line demands:
+`typecheck`, `build` and `install-test` on a line with a tag prefix, `typecheck`
+for an internal package. A package that still exists also owes every task either
 revision defines (a deleted `install-test`, `replay` or `build` script is
 reported as missing evidence). A package is
 selected when it owns a changed path (old or new), when the catalog reaches it
@@ -77,9 +81,12 @@ digest of the inputs it ran on. The reconciliation fails on:
   reason, and, in selection, a task the base package owed that the candidate
   dropped without such a retirement (the base package is found by name or by
   directory, so a rename in place keeps what it owed);
-- a file in a package's `src/handlers/` that no obligation names, and an
-  obligation whose handler is not among the files the replay's tests import
-  (read from the bundler's list of inputs, not from the test's text);
+- a script file in a package's `src/handlers/` (any of `.ts`, `.tsx`, `.mts`,
+  `.cts`, `.js`, `.jsx`, `.mjs`, tests excepted) that no obligation names, or
+  that an obligation proves by anything but `replay`, and an obligation whose
+  handler is not among the files the replay's tests import (read from the
+  bundler's list of inputs, not from the test's text). A replay suite counts
+  by its outermost `describe`, so nested suites do not hide it;
 - a build whose recorded output digest is not the digest of `dist/` now;
 - release lines (`lines.ts`) that do not add up: a package in no line or in
   two, a line naming a package that does not exist, two lines sharing a tag
@@ -95,14 +102,21 @@ A bundle, a typecheck and a replay may read their own package's files and
 those of the workspace packages it declares as dependencies (and theirs),
 because the cache key and the input digest hold exactly those. The build
 takes the real list of inputs from the bundler's metafile and fails on any
-input outside; the typecheck does the same with tsc's file listing, and the
+input outside. A registry package under `node_modules` is not outside when the
+package, or a workspace package it bundles, lists its name in `dependencies`,
+or when `bun.lock` records it as a dependency, at any depth, of a listed one;
+`bun.lock` is part of the cache key. An import of a registry package that
+nobody lists fails. Digests list a package's files as git does (tracked and
+untracked, not ignored), as Turborepo's key does; the typecheck does the same with tsc's file listing, and the
 replay with the metafile of its tests. The replay's tests also run under
 `bun test`, which can read any file at run time; only the imports are
 checked, not what a test reads by path.
 
 ## What the check does not cover
 
-Review covers what no automatic check can judge: which release line a package
+A package that is deleted needs no explanation: the files go, its evidence is
+no longer required, and the check asks nothing more. Review covers what no
+automatic check can judge: which release line a package
 belongs to, the quality of a replay's assertions, and the number of cases it
 runs (a replay that imports its handler and passes with a case or two is
 accepted). A passing run says the proofs exist, ran, are current and reach the
@@ -134,7 +148,8 @@ proof tool, a `node_modules` directory, an import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
-`getBuiltinModule`) and the checkout's own path in the bytes. The program runs
+`getBuiltinModule`), a literal `require` (the bundler writes it `__require`) of a
+module off the list, destructuring from `Bun` (`const { fetch } = Bun`) and the checkout's own path in the bytes. The program runs
 under `bun --no-install`, so a missing module is an error, never a download. The install test then copies it to a
 fresh directory outside the checkout and runs it with temporary home and XDG
 directories and no inherited variable. A preload (`deny-network.ts`) replaces

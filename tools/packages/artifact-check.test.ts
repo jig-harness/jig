@@ -322,3 +322,33 @@ console.log(JSON.stringify({ problems: run.problems, stdout: run.stdout }));`;
     expect(seen.env.HOME).not.toContain(process.env.HOME ?? "\0");
   });
 });
+
+describe("bundled loads", () => {
+  const problems = (program: string) =>
+    artifactProblems(artifact(undefined, program)).join("\n");
+
+  for (const load of [
+    'var __require = import.meta.require; __require("undici");',
+    'require("undici");',
+    'import.meta.require("ws");',
+    '__require("node:net");',
+  ])
+    test(`${load} is rejected`, () => {
+      expect(problems(`${load}\n`)).toContain(
+        "only these built-in modules may be loaded",
+      );
+    });
+
+  test("a bundled CommonJS dependency that requires an allowed built-in passes", () => {
+    expect(
+      problems(
+        'var __require = import.meta.require;\nvar fs = __require("node:fs"), p = require("path");\nconsole.log(1);\n',
+      ),
+    ).toBe("");
+  });
+
+  for (const take of ["const { fetch } = Bun;", "let {\n spawn, $ } = Bun;"])
+    test(`${take.replace("\n", " ")} is rejected`, () => {
+      expect(problems(`${take}\n`)).toContain("destructuring");
+    });
+});

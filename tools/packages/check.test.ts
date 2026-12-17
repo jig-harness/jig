@@ -247,6 +247,26 @@ describe.skipIf(
     SLOW,
   );
 
+  test(
+    "a failing task exits 1 and does not report unrelated packages as missing",
+    () => {
+      branch("failing");
+      const display = join(ws, "packages", "app", "src", "display.ts");
+      writeFileSync(
+        display,
+        `${readFileSync(display, "utf8")}\nexport const bad: number = "text";\n`,
+      );
+      commitAll(ws, "a type error in the app");
+      const run = check(ws, "--base", "main", "--all");
+      expectSpawnExit(run, 1, "check");
+      expect(run.text).toContain("[task-failed]");
+      expect(run.text).toContain("@jig/app#typecheck");
+      expect(run.text).not.toContain("@jig/hub#build left no evidence");
+      expect(run.text).not.toContain("@jig/harness#build left no evidence");
+    },
+    SLOW,
+  );
+
   test("the comparison status: 0 when compared, 2 under CI when not", () => {
     expect(comparisonStatus(undefined, { CI: "1" })).toBe(0);
     expect(comparisonStatus("why", {})).toBe(0);

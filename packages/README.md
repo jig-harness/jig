@@ -35,8 +35,9 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   `bun run replay` for the dispatcher). [Turborepo](../GLOSSARY.md#turborepo) only orders them and reuses
   results; no script needs it.
 - `protocol` has a `generate` step that writes `generated/messages.ts` from
-  `schema/messages.json`. Each consumer's `typecheck` and `build` need it, and
-  run it first when it is missing.
+  `schema/messages.json`. Each consumer's `typecheck` and `build` run it first,
+  every time, so a stale file never stands in; it also removes any file in
+  `generated/` it no longer produces.
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
   no scripts and no dependencies. The install test copies it to a fresh
@@ -69,12 +70,21 @@ input of the task that made it, and the cache stops matching.
   `reason` a reviewer can judge. Without a replacement or a retirement, a
   removed obligation fails the check, and so does one left pointing at a path
   where the handler no longer is. Changing an obligation's `evidence` task
-  under the same id fails too, unless it is replaced or retired.
+  under the same id fails: give the obligation a new id that `replaces` the old
+  one, and retire the old id with a reason. An id that is both kept and
+  retired fails.
 
-Every file in a package's `src/handlers/` needs an obligation, and the
-obligation's replay must import it. Each package may read only its own
+Every script file in a package's `src/handlers/` (`.ts`, `.tsx`, `.mts`,
+`.cts`, `.js`, `.jsx`, `.mjs`; tests excepted) needs an obligation proved by
+`replay`, and the replay must import it. A package on a line with a tag prefix
+owes `typecheck`, `build` and `install-test`, and an internal package owes
+`typecheck`, whatever its scripts define; only a justified `taskRetirements`
+entry lifts one. Each package may read only its own
 directory and those of the workspace packages it declares; a build, typecheck
-or replay that reads another file fails. No package has its own
+or replay that reads another file fails. A registry package under
+`node_modules` is allowed when the package, or a workspace package it bundles,
+lists it in `dependencies`, and so is any package `bun.lock` records beneath
+one that is listed; an import of a registry package nobody lists fails. No package has its own
 `turbo.json`, and the root `workspaces` stays `["packages/*"]`.
 
 ## Changing the packages

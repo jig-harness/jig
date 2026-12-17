@@ -31,6 +31,7 @@ import {
   findRoot,
   inputDigest,
   listPackages,
+  npmAllowed,
   writeEvidence,
 } from "./evidence.ts";
 
@@ -201,7 +202,10 @@ export function junitCounts(xml: string): {
     tests: cases.length,
     skipped: cases.filter((c) => /<skipped\b/.test(c[0])).length,
     failed: cases.filter((c) => /<(failure|error)\b/.test(c[0])).length,
-    suites: [...new Set(cases.map((c) => c[1] ?? ""))].sort(),
+    // A nested `describe` reports `inner > outer`: the outermost suite counts.
+    suites: [
+      ...new Set(cases.map((c) => (c[1] ?? "").split(" &gt; ").pop() ?? "")),
+    ].sort(),
   };
 }
 
@@ -273,7 +277,11 @@ async function replay(
     ...imports.problems,
     ...outsideProblem(
       "the replay",
-      outsideInputs(imports.files, allowed),
+      outsideInputs(
+        imports.files,
+        allowed,
+        npmAllowed(root, listPackages(root), pkg.name),
+      ),
       allowed,
     ),
   ];
