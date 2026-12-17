@@ -1405,6 +1405,14 @@
       "description": "Last occurrence at offset 200 of 201 is a summary finding"
     },
     {
+      "path": "rejected/review-oversized.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "reject",
+      "description": "A bounded slice cannot belong to an oversized review inventory",
+      "expectedKeywords": ["maximum"],
+      "expectedInstancePath": "/payload/reviewPage/total"
+    },
+    {
       "path": "rejected/review-overrun.json",
       "schemaRef": "host.schema.json#/$defs/worldReadReply",
       "expect": "reject",
@@ -1459,6 +1467,13 @@
       "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
       "expect": "accept",
       "description": "One mixed page preserves the identity of both targets"
+    },
+    {
+      "path": "rejected/delivery-history-gap.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "reject",
+      "description": "Complete history must agree with the observed current workflow state",
+      "expectedSemanticRule": "delivery-history-gap"
     }
   ]
 }

@@ -12,6 +12,7 @@ function hasRoom(page: unknown, count: number): boolean {
     isRecord(page) &&
     typeof page.offset === "number" &&
     typeof page.total === "number" &&
+    page.total <= 10_000 &&
     page.offset <= page.total - count
   );
 }
@@ -168,44 +169,78 @@ function identities(threads: unknown, summaries: unknown): string[] {
   ];
 }
 
+interface Assignment {
+  readonly orderId: string;
+  readonly offset: number;
+  readonly count: number;
+}
+
+interface FrozenReview {
+  readonly workId: string;
+  readonly attempt: number;
+  readonly evidenceRevision: number;
+  readonly reviewPage: { inventoryDigest: string; total: number };
+  readonly threads: readonly Fields[];
+  readonly summaryFindings: readonly Fields[];
+  readonly assignments: readonly Assignment[];
+}
+
 function matchesAssignment(
-  inventory: Fields,
+  inventory: FrozenReview,
   reply: Fields,
-  offset: number,
+  assignment: Assignment,
 ): boolean {
   const page = reply.reviewPage;
   return (
     isRecord(page) &&
-    isRecord(inventory.reviewPage) &&
-    page.offset === offset &&
+    page.offset === assignment.offset &&
     page.total === inventory.reviewPage.total &&
     page.inventoryDigest === inventory.reviewPage.inventoryDigest &&
     reply.workId === inventory.workId &&
+    reply.attempt === inventory.attempt &&
     reply.evidenceRevision === inventory.evidenceRevision
   );
 }
 
-// Reference check on ordered, individually validated and deduplicated
-// proposal payloads against a complete, currently authorized inventory.
+function matchesSlice(
+  expected: readonly string[],
+  assignment: Assignment,
+  reply: Fields,
+): boolean {
+  const actual = identities(reply.threadOutcomes, reply.summaryOutcomes);
+  return (
+    actual.length > 0 &&
+    actual.length <= 200 &&
+    actual.length === assignment.count &&
+    actual.every((id, i) => expected[assignment.offset + i] === id)
+  );
+}
+
+// Compare validated, deduplicated proposal frames to the dispatcher's
+// authorized inventory and page assignments recorded before each handoff.
 export function coversReview(
-  inventory: Fields,
-  replies: readonly Fields[],
+  inventory: FrozenReview,
+  replies: readonly { replyTo: string; payload: Fields }[],
 ): boolean {
   const expected = identities(inventory.threads, inventory.summaryFindings);
   if (
-    !isRecord(inventory.reviewPage) ||
     inventory.reviewPage.total !== expected.length ||
     expected.length > 10_000 ||
-    replies.length > 256
+    replies.length > 256 ||
+    replies.length !== inventory.assignments.length
   )
     return false;
   let offset = 0;
-  for (const reply of replies) {
-    if (!matchesAssignment(inventory, reply, offset)) return false;
-    const actual = identities(reply.threadOutcomes, reply.summaryOutcomes);
-    if (!actual.length || actual.some((id, i) => expected[offset + i] !== id))
+  for (const [index, assignment] of inventory.assignments.entries()) {
+    const reply = replies[index];
+    if (
+      assignment.offset !== offset ||
+      reply?.replyTo !== assignment.orderId ||
+      !matchesAssignment(inventory, reply.payload, assignment) ||
+      !matchesSlice(expected, assignment, reply.payload)
+    )
       return false;
-    offset += actual.length;
+    offset += assignment.count;
   }
   return offset === expected.length;
 }

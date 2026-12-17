@@ -12,21 +12,24 @@ function checkCharges(db: Database) {
   // Only fold after authenticating the billing account and work binding.
   const fold = db.prepare(`INSERT INTO charge
     (p,provider,account_id,charge_id,revision,binding,work_id,occurred_ms,amount_micro,currency)
-    VALUES ('work',?,?,?,?,?,'item',?,?,?)
+    VALUES ('work',?,?,?,?,?,?,?,?,?)
     ON CONFLICT(p,provider,account_id,charge_id) DO UPDATE SET
-      conflicted=CASE WHEN excluded.revision=charge.revision THEN 1 ELSE 0 END,
+      conflicted=CASE WHEN excluded.revision>charge.revision AND excluded.binding=charge.binding
+          AND excluded.work_id=charge.work_id AND excluded.currency=charge.currency
+        THEN 0 ELSE 1 END,
       revision=excluded.revision, amount_micro=excluded.amount_micro, occurred_ms=excluded.occurred_ms
-    WHERE excluded.binding=charge.binding AND excluded.work_id=charge.work_id
-      AND excluded.currency=charge.currency AND (excluded.revision>charge.revision OR
-        (excluded.revision=charge.revision AND charge.conflicted=0 AND
-          (excluded.amount_micro<>charge.amount_micro OR excluded.occurred_ms<>charge.occurred_ms)))`);
-  const report = (bill: typeof first, binding = "scope") =>
+    WHERE excluded.revision>charge.revision OR
+      (excluded.revision=charge.revision AND charge.conflicted=0 AND
+        (excluded.amount_micro<>charge.amount_micro OR excluded.occurred_ms<>charge.occurred_ms OR
+         excluded.binding<>charge.binding OR excluded.work_id<>charge.work_id OR excluded.currency<>charge.currency))`);
+  const report = (bill: typeof first, binding = "scope", workId = "item") =>
     fold.run(
       bill.provider,
       bill.accountId,
       bill.chargeId,
       bill.revision,
       binding,
+      workId,
       bill.occurredAtMs,
       bill.amountMicros,
       bill.currency,
@@ -41,22 +44,71 @@ function checkCharges(db: Database) {
   assert.equal(report(first), 0);
   assert.equal(report(second), 1);
   assert.equal(subtotal(), 3_000_000);
-  // A known subtotal cannot establish a full cost with a missing bill.
-  const completeCost = (reports: string[]) =>
-    reports.every((coverage) => coverage === "complete") ? subtotal() : null;
+  // The trusted launch ledger supplies the expected set independently.
+  const expected = [
+    "earlier",
+    failed.payload.runEvidence.runId,
+    retry.payload.runEvidence.runId,
+  ];
+  // Separately require full, independently verified billing for each run.
+  const verified = new Set([
+    failed.payload.runEvidence.runId,
+    retry.payload.runEvidence.runId,
+  ]);
+  const completeCost = (reports: Map<string, string>) =>
+    verified.size === expected.length &&
+    reports.size === expected.length &&
+    expected.every((id) => verified.has(id) && reports.get(id) === "complete")
+      ? subtotal()
+      : null;
+  const reports = new Map([
+    [failed.payload.runEvidence.runId, failed.payload.runEvidence.coverage],
+    [retry.payload.runEvidence.runId, retry.payload.runEvidence.coverage],
+  ]);
+  assert.equal(completeCost(new Map()), null);
+  assert.equal(completeCost(reports), null);
+  reports.set("earlier", "unknown");
+  assert.equal(completeCost(reports), null);
+  reports.set(failed.payload.runEvidence.runId, "complete");
+  reports.delete("earlier");
+  assert.equal(completeCost(reports), null);
+  reports.set("earlier", "complete");
+  assert.equal(completeCost(reports), null);
+  // Only a separate, trusted confirmation of zero closes this hypothetical gap.
   assert.equal(
-    completeCost([
-      "unknown",
-      failed.payload.runEvidence.coverage,
-      retry.payload.runEvidence.coverage,
-    ]),
-    null,
+    report({ ...first, chargeId: "earlier-zero", amountMicros: 0 }),
+    1,
   );
-  assert.equal(report({ ...first, amountMicros: 5 }), 1);
+  verified.add("earlier");
+  assert.equal(completeCost(new Map()), null);
+  const missing = new Map(reports);
+  missing.delete("earlier");
+  assert.equal(completeCost(missing), null);
+  missing.set("unknown-run", "complete");
+  assert.equal(completeCost(missing), null);
+  assert.equal(completeCost(new Map(reports).set("earlier", "partial")), null);
+  assert.equal(completeCost(reports), 3_000_000);
+  // A contradictory verified report cannot silently move the charge.
+  assert.equal(report({ ...first, revision: 2, currency: "EUR" }), 1);
+  assert.equal(subtotal(), null);
+  assert.equal(report({ ...first, revision: 3 }, "other"), 1);
+  assert.equal(report({ ...first, revision: 4 }, "scope", "other-work"), 1);
+  assert.equal(report({ ...first, revision: 3 }), 0);
+  assert.equal(subtotal(), null);
+  assert.deepEqual(
+    db
+      .query(
+        "SELECT binding,work_id,currency FROM charge WHERE charge_id='charge1'",
+      )
+      .values(),
+    [["scope", "item", "USD"]],
+  );
+  assert.equal(report({ ...first, revision: 5 }), 1);
+  assert.equal(subtotal(), 3_000_000);
+  assert.equal(report({ ...first, revision: 5, amountMicros: 5 }), 1);
   assert.equal(report(first), 0);
-  assert.equal(completeCost(["complete"]), null);
-  const correction = { ...first, revision: 2, amountMicros: 1_500_000 };
-  assert.equal(report(correction, "other"), 0);
+  assert.equal(completeCost(reports), null);
+  const correction = { ...first, revision: 6, amountMicros: 1_500_000 };
   assert.equal(report(correction), 1);
   assert.equal(report(first), 0);
   assert.equal(report(correction), 0);

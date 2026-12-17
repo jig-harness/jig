@@ -224,6 +224,13 @@ connector backfilling an old event must send it in a fresh source
 revision with current source facts. Never use delivery order as the
 event clock.
 
+Never treat an omitted event as a deletion. A claim of complete
+history that drops a retained event or regresses its correction
+revision disputes coverage. So does a different merge event ID for
+the same pull. Keep the conflicting observations under retention,
+count at most one merge per canonical pull and withhold affected
+measurements until an authoritative read reconciles the disagreement.
+
 ### Cross-partition source-to-work shared ordering and invalidation obligation
 
 When any operation from `OP-SRC-01` through `OP-SRC-08` commits a source update in a repository or tracker
@@ -284,7 +291,8 @@ stateDiagram-v2
   LaunchReserved --> Running : effect.consume (launch) + launch-started
   LaunchReserved --> Uncertain : effect.consume reply lost (possibly-started)
   Running --> LaunchSettled : effect.reconcile (launch-exited, zeroLiveProcesses)
-  LaunchSettled --> Proposed : work.result (resultKind: proposal, patchDigest)
+  LaunchSettled --> LaunchReserved : next assigned review page only, fresh effect.reserve (launch)
+  LaunchSettled --> Proposed : work.result (proposal, complete review if paged)
   LaunchSettled --> Closed : work.result (terminal, no publication effects)
   Proposed --> PublishReserved : effect.reserve (git.push / forge.write / tracker.write / pr.merge)
   PublishReserved --> PublishSettled : effect.consume -> confirmed-applied / definite-refusal
@@ -294,6 +302,23 @@ stateDiagram-v2
   Uncertain --> Escalated : effect.escalate / proof invalid
   Escalated --> Closed : Admin CLI operator-resolved
 ```
+
+**Successive review launches (`OP-WORK-04`).** Only a paged review may
+take the `LaunchSettled` → `LaunchReserved` loop. Keep the same live lease
+and attempt. The dispatcher must have a successful `launch-exited` settlement
+for the preceding worker, a verified proposal covering exactly that assigned
+page and another contiguous page in the same authorized inventory. Persist
+the validated result and its page binding before advancing. Recheck the
+binding and all normal admission conditions. Each page requires a fresh
+reservation key, reservation, invocation, journal entry and one-use launch
+receipt under `OP-EFF-01` and `OP-EFF-02`. A replay can recover an existing
+decision only. It cannot authorize another handoff.
+
+Hold page proposals locally until the full round is verified. Only then
+can the dispatcher submit a combined proposal or publish, or report a
+completed terminal outcome. A missing, ambiguous or stale binding prevents
+advancement. Reconcile uncertain effects before closing the incomplete
+attempt. A later attempt starts at offset zero and inherits no outcomes.
 
 **Strict `work.claim` replay and freshness ordering (`OP-HOST-04`):**
 
@@ -342,8 +367,8 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
   idempotent **`effect.reconcile` (`confirmed-applied` with `launch-exited`:
   `{ workerRunId, exitCode, zeroLiveProcesses: true, exitedAtMs }`)**, which
   transitions the launch effect from `running` to `settled` and releases the
-  launch lock while keeping the attempt open for `work.result (proposal)` and
-  subsequent publication effects (`git.push`, `forge.write`, `tracker.write`,
+  launch lock while keeping the attempt open for the guarded next review
+  page above or for `work.result (proposal)` and subsequent publication effects (`git.push`, `forge.write`, `tracker.write`,
   `pr.merge`). Under the same work-partition lock, `work.result (terminal)` and
   `lease.release` verify that no unsettled launch (`possibly-started`/`running`)
   or publication (`possibly-sent`/`escalated`) remains before releasing attempt

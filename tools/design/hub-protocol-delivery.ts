@@ -20,18 +20,34 @@ function checkUnique(
   }
 }
 
+function matchesCurrentState(events: unknown, state: unknown): boolean {
+  if (!Array.isArray(events)) return false;
+  const transitions = events
+    .filter((event) => isRecord(event) && event.eventKind === "workflow")
+    .sort((a, b) => a.occurredAtMs - b.occurredAtMs);
+  const times = new Set(transitions.map((event) => event.occurredAtMs));
+  return (
+    times.size === transitions.length && transitions.at(-1)?.state === state
+  );
+}
+
 function checkSourceObservation(
   kind: unknown,
   observation: Record<string, unknown>,
   out: SemanticViolation[],
 ): void {
   if (kind === "tracker.observed" && isRecord(observation.deliveryHistory)) {
-    checkUnique(
-      observation.deliveryHistory.events,
-      ["eventId"],
-      "delivery-event-identity",
-      out,
-    );
+    const history = observation.deliveryHistory;
+    if (
+      history.coverage === "complete" &&
+      !matchesCurrentState(history.events, observation.state)
+    ) {
+      out.push({
+        rule: "delivery-history-gap",
+        message: "Complete history must establish the current workflow state",
+      });
+    }
+    checkUnique(history.events, ["eventId"], "delivery-event-identity", out);
   }
   if (
     kind === "forge.observed" &&

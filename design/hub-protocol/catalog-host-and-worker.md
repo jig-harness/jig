@@ -150,6 +150,19 @@ applicable. Use `complete` only for fully reported available records,
 Keep the body limit. Omit unavailable sections and never infer zero
 cost or passing checks. Do not split terminal results to send more data.
 
+One result can describe one run in detail. A dispatcher with several
+runs in an attempt, including a paged review that ends in refusal,
+keeps the separate local records under the ordinary retention limits.
+Report an actual run and mark coverage `partial` if any run is omitted.
+Do not invent a proposal, combine unrelated run IDs or silently drop
+the cost of failed pages. Missing per-run details are a cutover coverage
+gap. Independently compare reported identities with the full set of
+expected launches and known child runs before deriving any total.
+Bind the top-level `runId` to the launch's `workerRunId` in
+`OP-EFF-04`. An empty, unmatched, unresolved or incomplete set cannot
+establish a full cost. Even a complete run report needs independently
+verified billing, including explicit confirmation of any zero.
+
 Persist these facts with the result under the same replay and
 historical-result rules. Apply [charge and check reconciliation](../hub-storage/evidence.md#folding-work-results)
 separately from work state. A conflicting report cannot reopen an
@@ -542,13 +555,16 @@ or overflow. Never downgrade an unsupported page to threads only. For each
 `OP-HOST-08` page send `threads: []`, `threadsInSnapshot: true`, the exact
 `reviewPage` and a verified `file-ref` snapshot with matching `pr`, both
 target lists and the same page. Refresh may only reproduce that assignment.
-Record the binding to work, attempt, authority generation, evidence revision,
-PR, order ID, file digest and authorized inventory before handoff. A page
-is no permission to launch. Settle the prior launch and obtain fresh launch
-authorization for each new subprocess.
+Before each handoff, persist the exact offset and count from the authorized
+snapshot with work, attempt, authority generation, evidence revision, PR,
+unique order ID, file digest, inventory digest and launch reservation.
+Keep one attempt throughout the round. Follow the [guarded next-page
+transition](ordering-and-recovery.md#work-attempt-state-machine) for each
+new subprocess. A continuation grants no launch authority.
 
 Require matching `replyTo`, work, attempt, revision and page. Compare the
 ordered outcomes one for one with the assigned identities and revisions.
+Reject changed page boundaries even when the overall target set matches.
 Require 1–200 outcomes across both arrays. A summary-only reply has
 `threadOutcomes: []`, `summaryOutcomes[]` and at least one artifact such
 as evidence. A summary outcome echoes `sourceKind`, `sourceId`,

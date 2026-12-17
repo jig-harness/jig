@@ -21,7 +21,9 @@
           "$ref": "#/$defs/nonNegSeq"
         },
         "total": {
-          "$ref": "#/$defs/nonNegSeq"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
         }
       }
     },

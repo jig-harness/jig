@@ -153,7 +153,7 @@ export const NullableLineNumber = Type.Union([
 ]);
 
 export const ReviewPage = Type.Object(
-  { inventoryDigest: Sha256Digest, offset: NonNegSeq, total: NonNegSeq },
+  { inventoryDigest: Sha256Digest, offset: NonNegSeq, total: Type.Integer({ minimum: 0, maximum: 10_000 }) },
   { additionalProperties: false },
 );
 
@@ -606,12 +606,14 @@ export function assertSharedRuntimeSemantics(message: unknown): readonly string[
     typeof record.payload === "object" && record.payload !== null
       ? (record.payload as Record<string, unknown>)
       : undefined;
+  // Port checkReviewPage and checkDeliveryEvidence from
+  // tools/design/hub-review-evidence.ts and hub-protocol-delivery.ts.
+  // Validate raw worker snapshot files even without a payload envelope.
+  const evidence: { rule: string; message: string }[] = [];
+  checkReviewPage(message, evidence);
+  if (payload) checkDeliveryEvidence(record.kind, payload, evidence);
+  errors.push(...evidence.map((entry) => entry.rule));
   if (payload === undefined) return errors;
-  // Port checkDeliveryEvidence from tools/design/hub-protocol-delivery.ts
-  // with the same rule identities. Apply it to nested frames as well.
-  const delivery: { rule: string; message: string }[] = [];
-  checkDeliveryEvidence(record.kind, payload, delivery);
-  errors.push(...delivery.map((entry) => entry.rule));
   // Use the retained parseAddress, formatAddress and checkParkedDecision
   // implementations from the shared address and decision modules.
   const meta = record.meta as Record<string, unknown> | undefined;

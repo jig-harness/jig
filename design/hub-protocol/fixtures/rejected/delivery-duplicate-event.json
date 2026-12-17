@@ -10,7 +10,7 @@
         "itemId": "item",
         "sourceRevision": 3,
         "observedAtMs": 1202000,
-        "state": "Doing",
+        "state": "Todo",
         "deliveryHistory": {
           "coverage": "complete",
           "events": [

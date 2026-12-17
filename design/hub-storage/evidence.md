@@ -84,7 +84,7 @@ establish the full 90-minute duration.
 Assuming verified account and work attribution, replaying the first
 dollar twice and adding the two-dollar retry yields a three-dollar
 subtotal. The missing earlier bill still blocks a full cost. A separate
-conflict example withholds even the subtotal until revision two changes
+conflict example withholds even the subtotal until a newer trusted revision changes
 the first charge to $1.50. Replaying a stale report leaves $3.50.
 The check exercises storage and fixture semantics. Adapter tests must
 still establish trusted intake, access revocation, actual history

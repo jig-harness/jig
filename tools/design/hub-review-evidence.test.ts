@@ -15,49 +15,49 @@ const first = {
   summaryOutcomes: undefined,
 };
 const final = { ...summary.payload, reviewPage: last.payload.reviewPage };
-const inventory = { ...last.payload, threads };
+const inventory = {
+  ...last.payload,
+  threads,
+  attempt: 4,
+  assignments: [
+    { orderId: "order-a", offset: 0, count: 200 },
+    { orderId: "order-b", offset: 200, count: 1 },
+  ],
+};
+
+const firstReply = { replyTo: "order-a", payload: first };
+const lastReply = { replyTo: "order-b", payload: final };
 
 test("a 201st summary completes a frozen 200-thread review only in sequence", () => {
-  expect(coversReview(inventory, [first, final])).toBe(true);
-  expect(coversReview(inventory, [first])).toBe(false);
-  expect(coversReview(inventory, [final, first])).toBe(false);
-  expect(coversReview(inventory, [first, first, final])).toBe(false);
+  expect(coversReview(inventory, [firstReply, lastReply])).toBe(true);
+  expect(coversReview(inventory, [firstReply])).toBe(false);
+  expect(coversReview(inventory, [lastReply, firstReply])).toBe(false);
+  expect(coversReview(inventory, [firstReply, firstReply, lastReply])).toBe(
+    false,
+  );
+  const partial = { ...first, threadOutcomes: first.threadOutcomes.slice(1) };
   expect(
-    coversReview(inventory, [
-      { ...first, threadOutcomes: first.threadOutcomes.slice(1) },
-      final,
-    ]),
+    coversReview(inventory, [{ ...firstReply, payload: partial }, lastReply]),
   ).toBe(false);
 });
 
 test("reject an edited source, changed grant binding or stale evidence", () => {
-  expect(
-    coversReview(inventory, [
-      first,
-      {
-        ...final,
-        summaryOutcomes: final.summaryOutcomes.map((item) => ({
-          ...item,
-          sourceRevision: 4,
-        })),
-      },
-    ]),
-  ).toBe(false);
-  expect(
-    coversReview(inventory, [
-      first,
-      {
-        ...final,
-        reviewPage: {
-          ...final.reviewPage,
-          inventoryDigest: `sha256:${"1".repeat(64)}`,
-        },
-      },
-    ]),
-  ).toBe(false);
-  expect(
-    coversReview(inventory, [first, { ...final, evidenceRevision: 81 }]),
-  ).toBe(false);
+  const edited = final.summaryOutcomes.map((item) => ({
+    ...item,
+    sourceRevision: 4,
+  }));
+  const changed = {
+    ...final.reviewPage,
+    inventoryDigest: `sha256:${"1".repeat(64)}`,
+  };
+  for (const mutation of [
+    { summaryOutcomes: edited },
+    { reviewPage: changed },
+    { evidenceRevision: 81 },
+  ]) {
+    const forged = { ...lastReply, payload: { ...final, ...mutation } };
+    expect(coversReview(inventory, [firstReply, forged])).toBe(false);
+  }
 });
 
 test("enforce aggregate bounds and real thread authority after schema validation", () => {
@@ -82,4 +82,47 @@ test("enforce aggregate bounds and real thread authority after schema validation
       payload: { ...last.payload, threads: [], summaryFindings: [] },
     }),
   ).toContain("review-page-range");
+});
+
+test("replies cannot redistribute outcomes across frozen page boundaries", () => {
+  const shortened = {
+    ...first,
+    threadOutcomes: first.threadOutcomes.slice(0, 199),
+  };
+  const extended = {
+    ...final,
+    reviewPage: { ...final.reviewPage, offset: 199 },
+    threadOutcomes: first.threadOutcomes.slice(199),
+  };
+  expect(
+    coversReview(inventory, [
+      { ...firstReply, payload: shortened },
+      { ...lastReply, payload: extended },
+    ]),
+  ).toBe(false);
+});
+
+test("each reply must belong to this attempt and order", () => {
+  expect(
+    coversReview(inventory, [
+      firstReply,
+      { ...lastReply, payload: { ...final, attempt: 5 } },
+    ]),
+  ).toBe(false);
+  expect(
+    coversReview(inventory, [firstReply, { ...lastReply, replyTo: "order-a" }]),
+  ).toBe(false);
+});
+
+test("the walk limit also applies to a single valid slice", () => {
+  const checkTotal = (total: number) =>
+    checkSharedRuntimeSemantics({
+      ...last,
+      payload: {
+        ...last.payload,
+        reviewPage: { ...last.payload.reviewPage, total },
+      },
+    }).map((v) => v.rule);
+  expect(checkTotal(10_000)).toEqual([]);
+  expect(checkTotal(10_001)).toContain("review-page-range");
 });

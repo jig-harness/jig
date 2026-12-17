@@ -328,7 +328,10 @@ They grant no repository access. Check both bindings before resolving
 or disclosing a relationship.
 
 `coverage: "complete"` means the authorized history from creation
-through the reported source revision is present. Use `partial` for
+through the reported source revision is present. Include the initial
+state entry and every later transition with distinct occurrence
+times. Reject a complete history with missing or ambiguous transitions
+or a final entry that disagrees with `state`. Use `partial` for
 a known gap and `unknown` when completeness cannot be assessed.
 Within the batch byte limit, send fewer observations if necessary.
 For longer histories send bounded partial lists at increasing source

@@ -1,0 +1,31 @@
+{
+  "kind": "world.snapshot",
+  "v": 1,
+  "id": "world",
+  "replyTo": "read-review",
+  "payload": {
+    "workId": "w7",
+    "repo": "acme/app",
+    "evidenceRevision": 82,
+    "snapshotDigest": "sha256:16b68d0faab1db2805c4e81971b54cde5fcb77339b1a03308bf2e7fe962df36b",
+    "serverTimeMs": 1765900000010,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "reviewPage": {
+      "inventoryDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "offset": 200,
+      "total": 10001
+    },
+    "threads": [],
+    "summaryFindings": [
+      {
+        "sourceKind": "review-body",
+        "sourceId": "body-1",
+        "sourceRevision": 3,
+        "findingId": "finding-1",
+        "authorId": "reviewer-1",
+        "body": "A late retry can overwrite the result."
+      }
+    ]
+  }
+}

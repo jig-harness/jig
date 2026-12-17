@@ -470,7 +470,7 @@ scope:
    / `maxLength` and character pattern (forbidding control/format characters
    `[\p{Cc}\p{Cf}]` in identifiers and single-line text), array `maxItems`, map
    `maxProperties`, integer `minimum`/`maximum`, raw HTTP body caps (1 MiB
-   `/v1/*` and `/feed/*`, 25 MiB `/webhooks/*`, 16 KiB local work orders, 64 KiB
+   `/v1/*` and `/feed/*`, 25 MiB `/webhooks/*`, 64 KiB local work orders, 64 KiB
    worker result frames) and maximum JSON nesting depth of 16.
 4. **Missing vs `null` tri-state.** For optional nullable fields (such as
    `assignee`, `priority`, `mergeCommitSha`, `ownerHostId`), omitting the key
