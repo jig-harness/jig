@@ -56,6 +56,55 @@ function settle(store: Store, record: SettlementRecord): Settled {
   return reconciled.ok ? first : reconciled;
 }
 
+/** Why a pair is settled without this report, when that is known before the store sees it; `null` when it can be settled whole. */
+function withoutReport(
+  { arm }: About,
+  { response, reason }: Attempt,
+  checkReportDigest: string | null,
+): string | null {
+  if (response === null) return reason ?? "no response was recorded";
+  return arm === "judge" && checkReportDigest === null
+    ? "the store holds no report of its check"
+    : null;
+}
+
+/** Settle an attempt that has ended, with its report when the store takes it. */
+function settleEnded(
+  store: Store,
+  about: About,
+  made: Attempt,
+  endedMs: number,
+  checkReportDigest: string | null,
+): Settled {
+  const record = {
+    version: 1,
+    ...about,
+    number: 1,
+    type: "settlement",
+    finishedAt: isoFromMs(endedMs),
+    elapsedMs: Math.min(Math.max(0, endedMs - made.startedMs), DAY_MS),
+    // A check asks nobody, so it costs nothing.
+    chargeMicroUsd: about.arm === "check" ? 0 : made.chargedMicros,
+    checkReportDigest,
+  } as const;
+  const without = (reason: string) =>
+    settle(store, { ...record, outcome: "incomplete", reason, report: null });
+  const lacking = withoutReport(about, made, checkReportDigest);
+  if (lacking !== null) return without(lacking);
+  const report = JSON.parse(made.response?.text ?? "null");
+  const whole = {
+    ...record,
+    outcome: "complete",
+    reason: null,
+    report,
+  } as const;
+  const settled = settle(store, whole);
+  // One report the store calls unsafe costs its own pair and not the study.
+  return !settled.ok && settled.failure.code === "unsanitized"
+    ? without("the store refused its words as unsafe")
+    : settled;
+}
+
 /**
  * Copy one attempt; the digest of the report it settled, which the judge's
  * record names. One that has not ended is left for a later copy: it may still
@@ -72,51 +121,17 @@ function copyAttempt(
 ): Outcome<string | null, StoreCode> {
   const { startedMs, endedMs, response, reason } = made;
   if (endedMs === null) return ok(null);
-  const key = { version: 1, ...about, number: 1 } as const;
   const reserved = store.record({
-    ...key,
+    version: 1,
+    ...about,
+    number: 1,
     type: "reservation",
     startedAt: isoFromMs(startedMs),
     reservedMicroUsd: made.reservedMicros,
   });
   if (!reserved.ok) return reserved;
-  const whole = response !== null;
-  if (!whole && reason === null && pending()) return ok(null);
-  const record = {
-    ...key,
-    type: "settlement" as const,
-    finishedAt: isoFromMs(endedMs),
-    elapsedMs: Math.min(Math.max(0, endedMs - startedMs), DAY_MS),
-    // A check asks nobody, so it costs nothing.
-    chargeMicroUsd: about.arm === "check" ? 0 : made.chargedMicros,
-    checkReportDigest,
-  };
-  const without = (why: string) =>
-    settle(store, {
-      ...record,
-      outcome: "incomplete",
-      reason: why,
-      report: null,
-    });
-  if (!whole) {
-    const ended = without(reason ?? "no response was recorded");
-    return ended.ok ? ok(null) : ended;
-  }
-  if (about.arm === "judge" && checkReportDigest === null) {
-    const ended = without("the store holds no report of its check");
-    return ended.ok ? ok(null) : ended;
-  }
-  const reported = settle(store, {
-    ...record,
-    outcome: "complete",
-    reason: null,
-    report: JSON.parse(response.text),
-  });
-  // One report the store calls unsafe costs its own pair and not the study.
-  const settled =
-    !reported.ok && reported.failure.code === "unsanitized"
-      ? without("the store refused its words as unsafe")
-      : reported;
+  if (response === null && reason === null && pending()) return ok(null);
+  const settled = settleEnded(store, about, made, endedMs, checkReportDigest);
   return settled.ok ? ok(settled.value.reportDigest ?? null) : settled;
 }
 
