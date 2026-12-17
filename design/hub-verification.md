@@ -1,0 +1,301 @@
+# Building and verifying the hosted hub
+
+A dispatcher checks permission to launch. An operator revokes that
+permission and later grants access again. Can the old launch go through?
+Checking whether the dispatcher has access today would let it run.
+Checking which grant authorized that launch would stop it.
+
+This chapter of the [hosted hub proposal](hosted-hub.md) makes
+[formal verification](../GLOSSARY.md#formal-verification) a condition of
+changing consequential protocol behavior. The developer states what must
+stay true, checks the model and shows that the running code obeys the
+same rule. The evidence travels with the change.
+
+## What a change must show
+
+Today [Jig's models](../formal/README.md) include [Lean 4](../GLOSSARY.md#lean)
+proofs for delegated merge and drive leases. Their generated examples
+run against real [TypeScript](../GLOSSARY.md). The dashboard settlement proofs have no
+such replay yet. The [Linux job](../.github/workflows/gates.yml) checks
+proofs and fresh examples when the formal area is selected. The
+[Quint](../GLOSSARY.md#quint) check for delegated merge can already
+[replay a crash](../tools/formal/delegated-merge-traces.test.ts) across
+processes. Running [the checker](../tools/formal/check-quint.sh) itself
+is a separate step outside that job. Contributors can replay the examples
+with `bun test ./tools/formal/` without installing the proof tools.
+
+Keep the [existing gates](../CONTRIBUTING.md#quality-gates). In continuous
+integration ([CI](../GLOSSARY.md)), require every applicable row below on
+the pull request, including changes to shared dependencies and adapters.
+
+| What might break | Required evidence before merge |
+| --- | --- |
+| Local computation, display or argument parsing | Type checks and focused examples, plus a rendered or installed test where a user interacts with it. |
+| A message, persisted record or package boundary | Regeneration checks, valid and hostile inputs, real readers and writers from the tested package set, installation outside the checkout. |
+| The order of protocol steps across requests, restarts or hosts changes visible data, work or progress | A Quint model, bounded search over event orderings, deliberate faults and replay against the implementation. |
+| A multi-step rule grants or revokes authority, excludes another writer, settles a decision or admits an irreversible action | Also prove the safety rule in Lean over arbitrary reachable histories and run its generated examples against the implementation. |
+
+Classify by behavior. Changing when a browser clears revoked data still
+touches authority. Isolate a [pure decision](../formal/AGENTS.md) from
+storage and network calls so the same inputs always give the same answer.
+For each rule, register its operation versions, source paths, model
+actions, properties, proof names where required, replay tests and owners
+in a checked index under `formal/`. Require a mapping for every transition
+and a reason for a change that leaves its model unchanged. Reject missing
+entries, stale references and unclassified operations.
+
+Use the [shared protocol package](hub-interfaces.md#one-definition-for-each-message)
+for internal calls too. Take types, validators and
+[generated chapters](../docs/adr/ADR-0020-protocol-chapters-are-generated-and-gated.md)
+from the same versioned declarations. Type-check each replay adapter
+against `packages/protocol` and validate its inputs and results at runtime.
+Keep the model's decision independent of the production function.
+A shared implementation could agree with its own bug.
+
+Before publishing, check [names](hub-interfaces.md#field-names-and-operation-names)
+in schemas, generated chapters, client bindings and examples. Fail if
+two fields, operations or generated names collide in the same scope.
+Run each valid example through installed readers and writers. In a
+closed object try `work_id` alone and alongside `workId`. Require
+refusal in both cases. Separately, verify that an opaque map key
+survives unchanged.
+
+## Which rules to prove
+
+Model the state before and after each step, including failed writes,
+duplicate and reordered messages, cancellation and restart. Split steps
+where another actor can intervene. Record what the model assumes about
+clocks, storage and other services. Test each assumption at its adapter.
+Refuse the operation where a required guarantee cannot be enforced.
+
+| Boundary | Rule to check | Deliberate fault the check must catch |
+| --- | --- | --- |
+| [Instance boundaries](hub-data.md#instance-boundaries) | Reads and effects stay within the authenticated instance and current grant. | Share an answer cache across hubs keyed only by caller and work ID. |
+| [Access](hub-interfaces.md#changing-access-across-partitions) | Admission requires the checked grant revision to equal the enabled revision in the deciding partition. Confirm revocation only after all affected partitions close. | Check only whether some grant is enabled. |
+| [Scheduling](hosted-hub.md#what-makes-work-eligible) | An older evaluation cannot publish eligibility or clear a newer pending generation. | Check the generation only when clearing pending. |
+| [Publication](hosted-hub.md#who-may-publish) | At most one attempt holds a shared source branch. Each permission admits at most one handoff for its bound operation. | Allow a rival after lease expiry while a send is unresolved. |
+| [Recovery](hub-data.md#storage-and-retention) | A restore preserves every outstanding obligation or stays paused. A late result cannot settle a later attempt. | Resume on a higher authority generation despite a gap in the independent log. |
+| [Decisions](dispatch-dashboard.md) | An answer applies only to its own occurrence. An answer racing expiry yields at most one terminal outcome. | Reuse an answer for the next occurrence. |
+
+Use Quint with Apalache to check all paths within declared limits. Name
+the actors, possible values and step bound for each run. Include a path
+that completes useful work and show the bound reaches each deliberate
+fault. Report sampled runs separately. In Lean, prove the rule initially
+and show every transition preserves it. Keep the [proof rules](../formal/AGENTS.md)
+against placeholders and added axioms. State any finite domains even
+when the proof has no length bound.
+
+These [methods](https://quint.sh/guides/formal-verification-tools) establish
+properties of the model. Replay checks only the cases it executes.
+It cannot establish that the implementation always matches the model.
+A safety proof alone says nothing about eventual completion.
+For progress claims, state which actors must eventually run and which
+services must recover. Test deadlines and starvation under load.
+
+## How to replay a failure
+
+A small Quint experiment on 2026-12-16 modeled one host, one partition
+and a delayed launch. Checking only for enabled access admitted this
+stale launch in six steps.
+
+1. Check access under revision 1 and pause the launch.
+2. Block new admissions in the directory.
+3. Disable revision 1 in the partition.
+4. Confirm revocation.
+5. Issue and enable revision 2 for the same host.
+6. Resume the launch with revision 1. The faulty check accepts it.
+
+Comparing revisions prevented that failure through eight steps in this
+model. It covered neither crashes nor message delivery. The hub still
+needs its own model and replay. Run the same sequence against the real
+partition transaction. Expect refusal and zero launches, then show that
+a fresh request under revision 2 can succeed.
+
+<details>
+<summary>Reproduce the grant experiment</summary>
+
+Save this example as `hubRevocation.qnt` in a temporary directory.
+Each action represents one indivisible step. Only revision 1 can issue a
+ticket. Reissuing access changes the directory and partition together.
+
+```quint
+module hubRevocation {
+  type State = { directory: str, enabled: int, ticket: int, staleLaunch: bool }
+  var s: State
+  action init = s' = { directory: "active", enabled: 1, ticket: 0, staleLaunch: false }
+  action other = any {
+    all { s.ticket == 0, s.directory == "active", s' = { ...s, ticket: 1 } },
+    all { s.directory == "active", s' = { ...s, directory: "revoking" } },
+    all { s.directory == "revoking", s.enabled == 1, s' = { ...s, enabled: 0 } },
+    all { s.directory == "revoking", s.enabled == 0,
+          s' = { ...s, directory: "revoked" } },
+    all { s.directory == "revoked", s' = { ...s, directory: "newGrant", enabled: 2 } },
+    s' = s,
+  }
+  action consume(checkRevision: bool): bool = all {
+    s.ticket == 1,
+    s.enabled != 0,
+    not(checkRevision) or s.enabled == s.ticket,
+    s' = { ...s, ticket: 0,
+           staleLaunch: s.staleLaunch or Set("revoked", "newGrant").contains(s.directory) },
+  }
+  action step = any { other, consume(true) }
+  action checkEnabledOnly = any { other, consume(false) }
+  val noStaleLaunch = not(s.staleLaunch)
+}
+```
+
+With Bun, Node.js and Java 21, run the bounded check. Expect success.
+Run it again with `--step=checkEnabledOnly --out-itf=counterexample.json`
+appended. Expect a violation and inspect the resulting sequence of states.
+
+```sh
+bunx --package @informalsystems/quint@0.35.0 quint verify hubRevocation.qnt \
+  --backend=apalache --apalache-version=0.62.4 --max-steps=8 \
+  --invariant=noStaleLaunch
+```
+
+</details>
+
+The example illustrates the race. Its safe model disables the sixth
+step, so a sequence of states alone cannot replay the refused request.
+
+For a push, model permission consumption, receipt delivery, the durable
+local record preventing reuse, transport handoff and outcome separately.
+No database transaction spans the hub and a remote process. Lose the
+receipt and expect no handoff. Deliver the same receipt twice and expect
+only one handoff. Lose the reply to that push and restore an older backup.
+Expect a durable **possibly sent** record, blocked reassignment
+and no second push, even after lease expiry. Keep the block until the
+[source and sender evidence](hub-reliability.md#when-to-call-again)
+settles the attempt. A missing log entry must keep recovery paused.
+
+For implementation replay, capture an ordered list of attempted actions
+with stable identifiers, arguments and controlled inputs such as time,
+delivery order, random choices and crash points. Include refused calls
+that leave state unchanged. Feed those inputs back through the safe
+model to compute the expected decision, next state and effects at every
+step. Model refusal explicitly. An unexplained disabled action or
+unchanged state cannot stand in for refusal. Use a faulty model's
+counterexample only to supply inputs. When both Quint and Lean cover
+the rule, execute the same cases against the proved transition and
+block on disagreement.
+
+Replay those inputs through the real TypeScript handlers, SQLite and
+separate processes with a controlled external peer. Compare each reply,
+stored state and effect to the safe model. Reject unknown or skipped
+steps. Break the implementation guard independently and require replay
+to catch that fault. A checker crash or an empty trace cannot count as
+finding it. Keep reproducible cases in the ordinary Bun suite and
+check them against fresh model output in CI.
+
+### Checking storage adapters
+
+Extend the [storage contract tests](../plugin/hub/storage/__tests__/contract.ts)
+with the same inputs, races and failure points on each real engine.
+Replay the same model traces against each adapter and compare allowed
+outcomes, durable records, externally visible effects and refusals.
+Test migrations, interrupted transfers and recovery from backups.
+A proof assumes an atomic operation. Use independent connections and
+process failures to check that each database actually provides it.
+Apply these checks to the [stage 3a prototype](hub-data.md#database-design)
+for its selected operations. Require full coverage before supporting
+an adapter.
+
+Give two isolated instances identical local user, host, work and
+request IDs. Submit the same key in each and require separate receipts.
+Swap credentials, cursors, signed deliveries and backup images.
+Expect refusal without disclosure or effects. Revoke a grant with a
+read and a claim pending in one instance. The other must continue
+unaffected. Point both at the same real branch and verify only its
+[authorized coordinator](hosted-hub.md#who-may-publish) may admit a write.
+
+Give each instance its own destination repository linked to the same
+tracker assignment. Race first activation at the tracker. Require one
+binding and at most one launch. Pause the winner after its source
+check, transfer the binding and resume the stale admission. Expect
+refusal. Repeat with an admitted send whose result is unknown. The
+transfer must wait.
+
+Force a database rollback after a confirmed recovery log append.
+Recover the original sequence once before allowing a fresh attempt.
+Check that a duplicate cannot issue a second permission. During
+transfer, broaden one grant while preserving its key, revision and
+row count. Repeat by dropping a stop older than the retained log.
+Neither destination may activate.
+
+## Which tests can go
+
+A proof and its replay may replace a table of unit tests for the same
+pure decision. Map each retired assertion to the theorem and a replay
+that exercises the production branch. Show that the same deliberate
+[mutation](../GLOSSARY.md) still fails. Keep any case with distinct
+coverage and preserve every required gate and regression guarantee.
+
+Before retirement, extend the [compiled proof check](../tools/formal/check-formal.ts)
+beyond `sorryAx`. Record the expected theorem type, allowed assumptions
+and dependencies with each property. Check the type during compilation,
+reject unapproved axioms in compiled dependencies and require review
+for any change to these obligations.
+
+Keep negative tests for malformed or oversized input, wrong signatures,
+expired access, stale revisions and corrupt records. Check that rejection
+changes no protected state and advances no cursor. Keep end-to-end tests
+with installed packages, real browser reconnects, crashes, migrations
+and [cutover comparisons](hosted-hub.md#proving-parity-before-the-cutover).
+Test the [selected package set](hub-interfaces.md#one-definition-for-each-message)
+after removing temporary ports. Require refusal for a stale client,
+wrong digest or missing operation. Confirm retained obligations
+survive migration. Old fixtures establish a comparison baseline only.
+
+## How to build and release
+
+Use [Bun workspaces](https://bun.sh/docs/pm/workspaces) for the split
+packages, one installer and one frozen lockfile for that workspace.
+Run a pinned [Turborepo](../GLOSSARY.md#turborepo) behind `bun run gates`.
+Declare [task dependencies and outputs](https://turborepo.dev/docs/reference/configuration)
+in `turbo.json`. Run `generate` before each consumer's `typecheck` and
+`build`. Feed built packages into `install-test` and fresh results of
+`prove` and `model-check` into `replay`. Keep build and proof tools out
+of shipped packages.
+
+Combine package dependencies, the rule index and
+[Jig's change areas](../.config/change-areas.yaml). Take the union
+of mappings and dependencies at the base and candidate revisions,
+including old paths on moves and deletions. The required `gates` check
+must reconcile required, selected and completed evidence. A removed
+obligation needs a replacement or a justified retirement. An unexplained
+omission fails even if the full candidate suite passes. Test this by
+moving a handler and dropping its proof mapping.
+
+When scope is uncertain, run everything. Compare selection with full
+runs on the same commits. Compare clean and cached artifacts byte for
+byte. Record missed tasks, elapsed time with cold and warm caches and
+the slowest chain of dependent tasks. Require a
+protocol edit to reach every consumer and a display edit to leave the
+harness artifact unchanged.
+
+Cache only deterministic, non-sensitive outputs and logs. Include source,
+generated inputs, lockfile, tool versions, platform, configuration and
+relevant environment values in the key. Isolate untrusted builds.
+Disable [caching](https://turborepo.dev/docs/crafting-your-repository/caching)
+for live checks, secret-bearing tasks, release verification, signing and
+publication. Keep each Bun command runnable without the task runner.
+
+Pin and verify the checkers and their dependencies. Bound each required
+job. A missing tool, timeout, inconclusive result, unexpected skip or
+stale output blocks the change. Run larger populations, deeper searches,
+restore drills and [load tests](hub-data.md#deployment-and-acceptance)
+nightly and on release candidates. Require passing release evidence
+for the exact candidate. Record source commit, tool and input digests,
+bounds, checks and selected package digests. Promote only the
+[immutable bytes that passed](../docs/adr/ADR-0004-change-notes-released-after-the-merge.md).
+
+## Review
+
+On 2026-12-16 independent Codex reviewers examined proof and replay,
+the build checks and cutover comparisons at
+`ba3b5200c86f4a4edf6d854e2c7ac154d6790fe1`.
+On 2026-12-16 an independent Codex reviewer examined the storage and
+instance isolation checks at
+`47c1ebea823d8a2d5eb3b4a33b732b4cf49ca7cb`.

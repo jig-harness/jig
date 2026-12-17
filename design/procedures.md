@@ -81,7 +81,7 @@ selection: {source: changes, paths_from: paths}
 context: [changed_paths, test_ownership, validation_plan, workflow_scope]
 check: {program: check.ts, runtime: bun}
 agent: {profile: investigator, instructions: judge.md}
-access: [snapshot.read]
+access: [snapshot.read, judge.send]
 budget: {timeout: 10m}
 outputs: [local]
 outcomes: {metric: runner_minutes_per_merge}
@@ -93,6 +93,9 @@ discovery:
   docs: README.md
   example: examples/report.md
 ```
+
+A procedure with an agent asks for `judge.send` too, so a listing shows that its
+evidence goes to a model. Asking grants nothing.
 
 `discovery` is optional, descriptive and excluded from execution. The
 [Exchange design](exchange.md) owns its fields and validation. The pilot
@@ -133,7 +136,7 @@ procedures:
         context: [changed_paths, configuration_reference, setting_behavior]
         check: {program: defaults.ts, runtime: bun}
         agent: {profile: investigator, instructions: defaults.md}
-        access: [snapshot.read]
+        access: [snapshot.read, judge.send]
         budget: {timeout: 5m}
         outputs: [local]
         outcomes: {metric: claim_matches_behavior}

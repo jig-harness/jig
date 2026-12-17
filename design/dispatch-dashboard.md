@@ -26,6 +26,13 @@ opens it in its own browser. A dashboard that names the person's
 serves behind a shared host filter. The page talks to its own server through
 one protocol, and a dashboard reads the hub through a second, the source feed.
 
+The [hosted hub proposal](hosted-hub.md) keeps these views, phone
+requirements and access checks. At cutover it replaces the server
+placement and source feed path below with a page and a dedicated
+viewer feed served directly by the hub. Operator chat remains in the local
+dashboard or a local companion opened from the hosted page; the hub does not
+ingest its conversation data or imply an inbound route to an execution host.
+
 **Phone access is a first-class requirement.** A person away from a
 computer must be able to open the dashboard in a phone browser, see what
 waits for them, read enough to decide their next act and answer a parked

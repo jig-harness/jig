@@ -388,7 +388,7 @@ export function world(): World {
               ? null
               : {
                   ...found,
-                  parent: null,
+                  parent: found.parent ?? null,
                   relatesTo: conn([]),
                   blockedBy: conn([]),
                   blocking: conn([]),
@@ -398,12 +398,28 @@ export function world(): World {
         },
       };
     }
-    if (op === "TrackerComments")
+    if (op === "TrackerDispatchChildren") {
+      const children = issues.filter(
+        (n) =>
+          (n.parent as { number?: number } | undefined)?.number === v.number,
+      );
       return {
         repository: {
-          issue: { id: `i-${String(v.number)}`, comments: conn([]) },
+          issue: { subIssues: conn(children) },
         },
       };
+    }
+    if (op === "TrackerComments") {
+      const found = issues.find((n) => n.number === v.number);
+      return {
+        repository: {
+          issue: {
+            id: `i-${String(v.number)}`,
+            comments: found?.comments ?? conn([]),
+          },
+        },
+      };
+    }
     if (op === "TrackerAssignedBy") {
       const found = issues.find((n) => n.number === v.number);
       const by = assigners.get(Number(v.number));

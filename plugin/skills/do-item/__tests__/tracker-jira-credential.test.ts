@@ -661,10 +661,16 @@ describe("JIRA_TOKEN_COMMAND", () => {
       ];
       const first = jiraAuthorization({ kind: "command", argv });
       const second = jiraAuthorization({ kind: "command", argv });
+      const separateIdentity = jiraAuthorization({
+        kind: "command",
+        argv,
+        appIdentity: "other-app",
+      });
       const wanted = { ok: true as const, value: "Bearer shared-token" };
       expect(await first.header()).toEqual(wanted);
       expect(await second.header()).toEqual(wanted);
-      expect(readFileSync(counter, "utf8")).toBe("x");
+      expect(await separateIdentity.header()).toEqual(wanted);
+      expect(readFileSync(counter, "utf8")).toBe("xx");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

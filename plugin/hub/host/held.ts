@@ -9,8 +9,12 @@
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { isRecord } from "../../shared/guards.ts";
+import { CHECK_SUMMARY_LIMIT } from "../../shared/reviewer-profiles.ts";
+import type { CheckRun as HeldCheckRun } from "../../skills/drive-pr/scripts/lib/status/commit-observations.ts";
 import { READ_DEFERRED, READ_OVERSIZED } from "../core/host-read-size.ts";
 import { PULL_READ_INCOMPLETE } from "../core/world-operations.ts";
+
+export type { HeldCheckRun };
 
 /** One fact of the hub's copy as `read` answers it. */
 export interface HubHeldFact {
@@ -154,6 +158,137 @@ export function heldComments(held: HubHeld): Record<string, unknown>[] | null {
     out.push(comment);
   }
   return out.sort((a, b) => (a.id as number) - (b.id as number));
+}
+
+/** Why a family the copy holds in part or malformed cannot be served. */
+export type HeldFamilyWhy = "fields-missing" | "not-whole" | "malformed";
+
+/** What the copy says of one family: the value, or why it is not held. */
+export type HeldFamily<T> =
+  | { ok: true; value: T }
+  | { ok: false; why: HeldFamilyWhy };
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const isFlag = (value: unknown): value is boolean => typeof value === "boolean";
+const holds = (value: Record<string, unknown>, fields: readonly string[]) =>
+  fields.every((field) => field in value);
+
+const CHECK_FIELDS = [
+  "name",
+  "status",
+  "conclusion",
+  "url",
+  "suite",
+  "app",
+  "title",
+  "summary",
+  "summaryGaveUp",
+  "startedAt",
+  "completedAt",
+] as const;
+
+function checkRunOf(
+  id: string,
+  check: Record<string, unknown>,
+): HeldCheckRun | HeldFamilyWhy {
+  if (!holds(check, CHECK_FIELDS)) return "fields-missing";
+  const number = Number(id);
+  const suite = check.suite === null ? null : Number(check.suite);
+  if (
+    !Number.isSafeInteger(number) ||
+    !isText(check.name) ||
+    !isText(check.status) ||
+    (suite !== null && !Number.isSafeInteger(suite)) ||
+    (check.summary !== null && !isText(check.summary)) ||
+    !isFlag(check.summaryGaveUp)
+  )
+    return "malformed";
+  return {
+    name: check.name,
+    status: check.status,
+    conclusion: text(check.conclusion),
+    app: text(check.app) ?? "",
+    title: text(check.title) ?? "",
+    ...(isText(check.summary) && check.summary.trim() !== ""
+      ? { summary: check.summary.slice(0, CHECK_SUMMARY_LIMIT) }
+      : {}),
+    ...(check.summaryGaveUp ? { summaryGaveUp: true as const } : {}),
+    id: number,
+    started: text(check.startedAt),
+    completed: text(check.completedAt),
+    suiteId: suite,
+  };
+}
+
+/**
+ * The check runs on `head`, the latest of each name in each suite (the
+ * highest id, as GitHub numbers a re-run), which is what the forge's
+ * listing gives by default; not held when one lacks a field this release
+ * keeps, or two of one name have no suite to tell a re-run from another
+ * check.
+ */
+export function heldCheckRuns(
+  held: HubHeld,
+  head: string,
+): HeldFamily<HeldCheckRun[]> {
+  if (heldIncomplete(held) !== null) return { ok: false, why: "not-whole" };
+  const checks = heldFamily(held, "check:");
+  if (checks === null) return { ok: false, why: "malformed" };
+  const latest = new Map<string, HeldCheckRun>();
+  for (const [id, check] of checks) {
+    if (check.head !== head) continue;
+    const run = checkRunOf(id, check);
+    if (typeof run === "string") return { ok: false, why: run };
+    const key = JSON.stringify([run.suiteId, run.name]);
+    const known = latest.get(key);
+    if (run.suiteId === null && known !== undefined)
+      return { ok: false, why: "not-whole" };
+    if (known === undefined || known.id < run.id) latest.set(key, run);
+  }
+  return { ok: true, value: [...latest.values()].sort((a, b) => a.id - b.id) };
+}
+
+/**
+ * Every submitted review in the reviews listing's shape, oldest first; not
+ * held when the copy was held at its limits, one lacks a field this release
+ * keeps, or its state or submission time is not a string, or its commit or
+ * text is neither a string nor null.
+ */
+export function heldReviews(
+  held: HubHeld,
+): HeldFamily<Record<string, unknown>[]> {
+  if (heldIncomplete(held) !== null) return { ok: false, why: "not-whole" };
+  const listed = heldFamily(held, "review:");
+  if (listed === null) return { ok: false, why: "malformed" };
+  const out: Record<string, unknown>[] = [];
+  for (const [id, review] of listed) {
+    if (!holds(review, ["state", "author", "commit", "submittedAt", "body"]))
+      return { ok: false, why: "fields-missing" };
+    const number = Number(id);
+    const state = text(review.state);
+    if (
+      !Number.isSafeInteger(number) ||
+      state === null ||
+      state === "" ||
+      (review.commit !== null && !isText(review.commit)) ||
+      !isText(review.submittedAt) ||
+      (review.body !== null && !isText(review.body))
+    )
+      return { ok: false, why: "malformed" };
+    out.push({
+      id: number,
+      // A review whose author is gone is no one's, as the forge lists it.
+      user: { login: text(review.author) ?? "ghost" },
+      state: state.toUpperCase(),
+      commit_id: review.commit,
+      submitted_at: review.submittedAt,
+      body: review.body ?? "",
+    });
+  }
+  return {
+    ok: true,
+    value: out.sort((a, b) => (a.id as number) - (b.id as number)),
+  };
 }
 
 /** One held comment (`comment:<id>`) in the comment listing's shape; null when it is not served (`heldComments`). */

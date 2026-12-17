@@ -483,12 +483,13 @@ function leasedSender(
   bound: AbortSignal,
   fetchImpl: typeof fetch,
   governor: BudgetGovernor | undefined,
+  appIdentity: string | null | undefined,
 ): () => Promise<Read> {
   const what = `${request.method} ${request.path}`;
   const url = requestUrl(base, request);
   let header = headerOf(lease.header, bound);
   const once = (): Promise<Read> => {
-    const keys = jiraBudgetKeys(base, header);
+    const keys = jiraBudgetKeys(base, header, appIdentity);
     const observation: Attempt = {
       system: "jira",
       credential: keys.credential,
@@ -560,8 +561,9 @@ function leasedSender(
  * refused before the request is acted on, so a write is not doubled. With
  * `governor` (the machine's request budget), a call is refused locally while
  * the credential is rate limited, and an HTTP 429 limits it until its
- * `Retry-After`. The budget names the credential by the header it resolves to,
- * however it was supplied; it is hashed, never stored.
+ * `Retry-After`. A credential with a stable identity keeps the same app-quota
+ * pool across sites and token rotations; the header it resolves to keys the
+ * site pool. Both are hashed, never stored.
  */
 export function httpTransport(
   base: string,
@@ -592,6 +594,7 @@ export function httpTransport(
       bound,
       fetchImpl,
       governor,
+      authorization.appIdentity,
     );
     let tookMs = 0;
     // Once an attempt has begun, a cancellation may have cut a request that

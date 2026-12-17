@@ -4,9 +4,11 @@ import {
   repositoryAuthorTrust,
 } from "../../../shared/trusted-authors.ts";
 import {
+  candidateParkComment,
   parkAnswers,
   threadComments,
-} from "../../../skills/drive-pr/scripts/lib/driver/rearm.ts";
+  type ThreadComments,
+} from "../../../skills/drive-pr/scripts/lib/driver/park-answers.ts";
 import {
   answeredChoice,
   answerKeepsStopped,
@@ -41,6 +43,18 @@ export type ParkReading =
     }
   | { unreadable: string; failure?: ReadFailure };
 
+function hubThreadsFor(
+  ledger: Ledger,
+  freshThreadState: boolean,
+  hub?: {
+    threads?: ReadonlyMap<string, ThreadComments> | undefined;
+  },
+): ReadonlyMap<string, ThreadComments> | undefined {
+  if (freshThreadState || !ledger.parked.some((p) => p.kind === "thread"))
+    return undefined;
+  return hub?.threads;
+}
+
 export async function readPark(
   pr: number,
   ledger: Ledger,
@@ -49,6 +63,10 @@ export async function readPark(
   loaders: Parameters<typeof parkAnswers>[4] = {},
   bound?: TickBound,
   freshThreadState = false,
+  hub?: {
+    threads?: ReadonlyMap<string, ThreadComments> | undefined;
+    login?: string | null | undefined;
+  },
 ): Promise<ParkReading | undefined> {
   if (
     ledger.driver.state !== "stopped" ||
@@ -57,10 +75,14 @@ export async function readPark(
     return undefined;
   // A thread whose read failed is kept with the failed call's class, which decides whether the tick waits it out.
   const failures = new Map<string, ReadFailure | undefined>();
+  const hubThreads = hubThreadsFor(ledger, freshThreadState, hub);
+  const needsForgeThread = ledger.parked.some(
+    (p) => p.kind === "thread" && hubThreads?.get(p.key) === undefined,
+  );
   const kept =
     !freshThreadState &&
     loaders.threadComments === undefined &&
-    ledger.parked.some((p) => p.kind === "thread")
+    needsForgeThread
       ? await keptParkThreads(slug, pr, bound)
       : null;
   const left = secondsLeft(bound);
@@ -69,30 +91,56 @@ export async function readPark(
     ...(bound === undefined ? {} : { signal: bound.signal }),
   };
   const authorTrust = repositoryAuthorTrust(slug, credentialOptions);
-  let viewer: Promise<string | null> | undefined;
-  const found = await parkAnswers(pr, ledger.parked, slug, listing, {
-    acceptResolvedThreads: freshThreadState,
-    // No thread is read once the tick's bound has ended; one in flight gets only the time the bound has left.
-    threadComments: async (key) => {
-      if (ended(bound)) {
-        failures.set(key, CUT_AT_BOUND);
-        return null;
-      }
-      const held = kept?.held(key) ?? null;
-      if (held !== null) {
-        viewer ??= readGitHubRepositoryLogin(slug, credentialOptions);
-        const self = await viewer;
-        return {
-          comments: await Promise.all(
-            held.map(async (comment) => ({
+  let viewer: Promise<string | null> | undefined =
+    hub?.login === undefined ? undefined : Promise.resolve(hub.login);
+  const verifyCandidates = async (
+    key: string,
+    comments: ThreadComments["comments"],
+  ) => {
+    const items = ledger.parked.filter(
+      (p) => p.kind === "thread" && p.key === key,
+    );
+    const needed = comments.some((comment) =>
+      candidateParkComment(items, comment, "thread"),
+    );
+    if (!needed) return comments;
+    viewer ??= readGitHubRepositoryLogin(slug, credentialOptions);
+    const self = await viewer;
+    return Promise.all(
+      comments.map(async (comment) =>
+        !candidateParkComment(items, comment, "thread")
+          ? comment
+          : {
               ...comment,
               authorRepositoryWriter: await authorTrust(
                 comment.author,
                 comment.association,
                 self,
               ),
-            })),
-          ),
+            },
+      ),
+    );
+  };
+  const found = await parkAnswers(pr, ledger.parked, slug, listing, {
+    acceptResolvedThreads: freshThreadState,
+    ...(hub?.login === undefined ? {} : { login: hub.login }),
+    trust: authorTrust,
+    // No thread is read once the tick's bound has ended; one in flight gets only the time the bound has left.
+    threadComments: async (key) => {
+      if (ended(bound)) {
+        failures.set(key, CUT_AT_BOUND);
+        return null;
+      }
+      const served = hubThreads?.get(key);
+      if (served !== undefined)
+        return {
+          ...served,
+          comments: await verifyCandidates(key, served.comments),
+        };
+      const held = kept?.held(key) ?? null;
+      if (held !== null) {
+        return {
+          comments: await verifyCandidates(key, held),
           isResolved: false,
         };
       }

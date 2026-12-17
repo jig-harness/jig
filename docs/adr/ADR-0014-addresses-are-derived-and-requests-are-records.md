@@ -1,11 +1,11 @@
 ---
 title: "ADR-0014: An address is derived from records, and a request is a record"
 type: adr
-status: draft
-description: "Every station of the execution line on a piece of work has an address that is derived from the records the station leaves, never declared or held; asking reads those records and telling writes one record the line already acts on, so no resident agent, daemon or queue holds an address or a request; a person's conversation with the operator is kept apart, on one machine, and never read as a request"
+status: amended
+description: "Station addresses are derived from records. In managed mode the hub can own a typed request. A conversation or inbox message grants no authority."
 lifecycle: permanent
-version: "1.2"
-last_updated: 2026-11-22
+version: "1.3"
+last_updated: 2026-12-16
 owner: maintainers
 decision_date: 2026-11-05
 supersedes: ~
@@ -15,7 +15,7 @@ tags: [adr, records, addresses, dispatcher, drive, dark-factory, dashboard]
 
 # ADR-0014: An address is derived from records, and a request is a record
 
-**Status:** Draft · **Date:** 2026-11-05 · **Deciders:** Jig's maintainers through pull-request review
+**Status:** Amended · **Date:** 2026-11-05 · **Deciders:** Jig's maintainers through pull-request review
 
 ## Context
 
@@ -58,6 +58,9 @@ and a daemon drains. These constraints weigh against it.
   them.
 
 ## Decision
+
+The [managed mode amendment](#2026-12-16--requests-in-managed-mode-v13)
+adds a place a request can live. Addresses remain derived.
 
 An address is derived from the records its station leaves, never declared:
 the station is one of a closed list in code, the repository and the key name
@@ -149,3 +152,33 @@ reads only through the exports of the components that own each record. That
 forge that answers reads only and find every forge call a read. That no
 command keeps a store of addresses or requests, and that no station and not
 `ask` reads an `operator-conversation` record, is review's to hold.
+
+## Amendments
+
+### 2026-12-16 · Requests in managed mode (v1.3)
+
+A retry requested while a host is offline needs an answer after the
+client disconnects. In [managed mode](../../GLOSSARY.md#managed-mode)
+the [hosted hub](../../design/hosted-hub.md) may own a durable, typed
+workflow request and its outcome. The dashboard, the installed
+[`jig` command-line interface](../../design/hub-interfaces.md#the-local-cli-as-a-hub-client)
+and private [Model Context Protocol](../../GLOSSARY.md#mcp-model-context-protocol) (MCP)
+tools share one set of operations. The command can read work, submit
+a request and watch progress from a saved cursor, with JSON output
+for scripts. Installation grants no additional rights.
+
+Bind the request to the authenticated caller, permitted scope, target,
+expected revision and a key for safe retries. Recheck access before
+returning a receipt, including the original identifier for a retry.
+Reject reuse of that key for different content.
+Check authority again before acting.
+
+An inbox message addressed to work or an attempt supplies context only.
+It cannot request a retry, authorize a write or answer a decision. A
+person's operator conversation remains local. Their forge and tracker
+actions keep the paths in
+[ADR-0019](ADR-0019-the-dashboard-page-answers-as-the-person.md) and
+[ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md).
+Test duplicate delivery across clients, revocation after acceptance,
+a resumed watch after revocation and a message containing the text of
+a valid request.

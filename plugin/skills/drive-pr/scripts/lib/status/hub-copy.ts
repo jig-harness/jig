@@ -13,7 +13,7 @@
  * | `pull` | the header: state, draft, head and base with their branches, mergeability and merge state | its mergeability is null (GitHub is computing it) or was read for another head or base, or a field is missing |
  * | `checks` | the head's check runs, the latest of each name in each suite, as the listing's default filter gives them | asked for another commit, a run lacks a field the copy keeps since this release, or two runs of one name have no suite |
  * | `statuses` | the head's commit statuses | asked for another commit, a status lacks its description or link, names no commit, or two contexts differ only in case |
- * | `reviews` | every submitted review with its author, commit, time and text | a review lacks a field the copy keeps since this release, or its state, commit, submission time or text is not a string |
+ * | `reviews` | every submitted review with its author, commit, time and text | a review lacks a field the copy keeps since this release, or its state or submission time is not a string, or its commit or text is neither a string nor null |
  * | `comments` | every conversation comment with its author and text | the copy holds none of them (`commentsHeld` not true) or one without its link |
  *
  * The copy is used only when its header is held: every other family is
@@ -51,11 +51,12 @@ import type { Outcome } from "../../../../../shared/outcome.ts";
 import { credentialKey } from "../../../../../shared/outbound/budget.ts";
 import { outboundOf } from "../../../../../shared/outbound/failure.ts";
 import { recordCall } from "../../../../../shared/outbound/ledger.ts";
-import { CHECK_SUMMARY_LIMIT } from "../../../../../shared/reviewer-profiles.ts";
 import {
+  heldCheckRuns,
   heldComments,
   heldFact,
   heldFamily,
+  heldReviews,
   type HubHeld,
 } from "../../../../../hub/host/held.ts";
 import {
@@ -166,78 +167,6 @@ function header(held: HubHeld): Held<PrSnapshot> {
   };
 }
 
-const CHECK_FIELDS = [
-  "name",
-  "status",
-  "conclusion",
-  "url",
-  "suite",
-  "app",
-  "title",
-  "summary",
-  "summaryGaveUp",
-  "startedAt",
-  "completedAt",
-] as const;
-
-/** One held check run (`check:<id>`) as the listing reads it; why not, when it does not read. */
-function checkRunOf(
-  id: string,
-  check: Record<string, unknown>,
-): CheckRun | FamilyWhy {
-  if (!holds(check, CHECK_FIELDS)) return "fields-missing";
-  const number = Number(id);
-  const suite = check.suite === null ? null : Number(check.suite);
-  if (
-    !Number.isSafeInteger(number) ||
-    !isText(check.name) ||
-    !isText(check.status) ||
-    (suite !== null && !Number.isSafeInteger(suite)) ||
-    (check.summary !== null && !isText(check.summary)) ||
-    !isFlag(check.summaryGaveUp)
-  )
-    return "malformed";
-  return {
-    name: check.name,
-    status: check.status,
-    conclusion: text(check.conclusion),
-    app: text(check.app) ?? "",
-    title: text(check.title) ?? "",
-    ...(isText(check.summary) && check.summary.trim() !== ""
-      ? { summary: check.summary.slice(0, CHECK_SUMMARY_LIMIT) }
-      : {}),
-    ...(check.summaryGaveUp ? { summaryGaveUp: true as const } : {}),
-    id: number,
-    started: text(check.startedAt),
-    completed: text(check.completedAt),
-    suiteId: suite,
-  };
-}
-
-/**
- * The check runs on `head`, the latest of each name in each suite (the
- * highest id, as GitHub numbers a re-run), which is what the forge's
- * listing gives by default; not held when one lacks a field this release
- * keeps, or two of one name have no suite to tell a re-run from another
- * check.
- */
-function checkRuns(held: HubHeld, head: string): Held<CheckRun[]> {
-  const checks = heldFamily(held, "check:");
-  if (checks === null) return notHeld("malformed");
-  const latest = new Map<string, CheckRun>();
-  for (const [id, check] of checks) {
-    if (check.head !== head) continue;
-    const run = checkRunOf(id, check);
-    if (typeof run === "string") return notHeld(run);
-    const key = JSON.stringify([run.suiteId, run.name]);
-    const known = latest.get(key);
-    if (run.suiteId === null && known !== undefined)
-      return notHeld("not-whole");
-    if (known === undefined || known.id < run.id) latest.set(key, run);
-  }
-  return { ok: true, value: [...latest.values()].sort((a, b) => a.id - b.id) };
-}
-
 /**
  * The commit statuses on `head`, the newest of each context, as the
  * combined status gives them; not held when one lacks its description or
@@ -264,41 +193,6 @@ function statuses(held: HubHeld, head: string): Held<CommitStatus[]> {
     });
   }
   return { ok: true, value: out };
-}
-
-/** Every review in the reviews listing's shape, oldest first; not held when one lacks a field this release keeps, or one whose state, commit, submission time or text is not a string. */
-function reviews(held: HubHeld): Held<Record<string, unknown>[]> {
-  const listed = heldFamily(held, "review:");
-  if (listed === null) return notHeld("malformed");
-  const out: Record<string, unknown>[] = [];
-  for (const [id, review] of listed) {
-    if (!holds(review, ["state", "author", "commit", "submittedAt", "body"]))
-      return notHeld("fields-missing");
-    const number = Number(id);
-    const state = text(review.state);
-    if (
-      !Number.isSafeInteger(number) ||
-      state === null ||
-      state === "" ||
-      !isText(review.commit) ||
-      !isText(review.submittedAt) ||
-      !isText(review.body)
-    )
-      return notHeld("malformed");
-    out.push({
-      id: number,
-      // A review whose author is gone is no one's, as the forge lists it.
-      user: { login: text(review.author) ?? "ghost" },
-      state: state.toUpperCase(),
-      commit_id: review.commit,
-      submitted_at: review.submittedAt,
-      body: review.body,
-    });
-  }
-  return {
-    ok: true,
-    value: out.sort((a, b) => (a.id as number) - (b.id as number)),
-  };
 }
 
 /**
@@ -332,7 +226,7 @@ export class HubCopy {
   /** The check runs on `sha`, as the evaluation's listing reads them. */
   checkRuns(owner: string, repo: string, sha: string): CheckRun[] | null {
     return this.serve("checks", owner, repo, sha, (head) =>
-      checkRuns(this.held, head),
+      heldCheckRuns(this.held, head),
     );
   }
 
@@ -345,7 +239,7 @@ export class HubCopy {
 
   /** Every review of pull request `pr`, in the reviews listing's shape. */
   reviews(owner: string, repo: string, pr: string): unknown[] | null {
-    return this.serve("reviews", owner, repo, pr, () => reviews(this.held));
+    return this.serve("reviews", owner, repo, pr, () => heldReviews(this.held));
   }
 
   /** Every conversation comment of pull request `pr`, in the comment listing's shape. */

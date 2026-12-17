@@ -20,9 +20,12 @@ const input: CaseInput = {
 const history = (changes: ReturnType<History["changedPaths"]>): History => ({
   base: input.base,
   head: input.head,
+  trees: { base: "3".repeat(40), head: "4".repeat(40) },
   gitVersion: "2.53.0",
   changedPaths: () => changes,
+  listFiles: async () => ok([]),
   readFile: async () => failed("not-found", "no such file"),
+  readFiles: async () => ok(new Map()),
   gitFailure: () => null,
   close: () => undefined,
 });

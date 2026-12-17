@@ -24,6 +24,11 @@ import {
 } from "../../../skills/do-item/scripts/lib/tracker/github/refs.ts";
 import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import { pullRequestFiles } from "../forge-files.ts";
+import {
+  heldLinkedPullView,
+  heldMergeProof,
+  type HubPullLookup,
+} from "../hub-pull-reads.ts";
 import type { Pool } from "../pool.ts";
 import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import {
@@ -54,6 +59,8 @@ export interface MergeContext {
   onFailure?(error: OutboundError): void;
   /** The limit on merge proofs in flight, when they run in a tick. */
   pool?: Pool | undefined;
+  /** Hub copy lookup for one pull request, consulted before the forge when enrolled. */
+  hubPull?: HubPullLookup | undefined;
 }
 export interface MergeReads {
   links: LinkedPrReads;
@@ -61,8 +68,39 @@ export interface MergeReads {
 }
 
 function defaultReads(tracker: Tracker, context: MergeContext): MergeReads {
+  const direct = forgeReads(tracker, context.root, context.repository);
+  const { hubPull } = context;
+  const links: LinkedPrReads =
+    hubPull === undefined
+      ? direct
+      : {
+          comments: direct.comments,
+          search: direct.search,
+          async view(pr, options) {
+            const held = await hubPull(pr, "plan-merge");
+            const served =
+              held === null
+                ? null
+                : heldLinkedPullView(held, context.repository);
+            if (served !== null) return served;
+            if (ended(context.bound)) {
+              options?.onFailure?.(
+                new OutboundError(
+                  "unreachable",
+                  passedBefore("a linked-pull-request view"),
+                ),
+              );
+              return null;
+            }
+            const timeoutSec = secondsLeft(context.bound);
+            return direct.view(pr, {
+              ...options,
+              ...(timeoutSec === undefined ? {} : { timeoutSec }),
+            });
+          },
+        };
   return {
-    links: forgeReads(tracker, context.root, context.repository),
+    links,
     fact: (pr) => directFact(context, pr),
   };
 }
@@ -119,6 +157,13 @@ async function directFact(
 ): Promise<MergeFact | null> {
   const kept = readMergeFact(context.repository, pr);
   if (kept !== null) return kept;
+  if (ended(context.bound)) return passedBound(context, "a merge proof");
+  const held = await context.hubPull?.(pr, "plan-merge");
+  const served = held == null ? null : heldMergeProof(held);
+  // Do not persist a hub-served proof into local `merge_facts`: launch-time
+  // `freshParentHold` runs without `hubPull` and must verify `mergedAt`,
+  // `base`, and `files` directly on the forge before caching them (ADR-0016).
+  if (served !== null) return served;
   if (ended(context.bound)) return passedBound(context, "a merge proof");
   const timeoutSec = secondsLeft(context.bound);
   const result = await ghCall(

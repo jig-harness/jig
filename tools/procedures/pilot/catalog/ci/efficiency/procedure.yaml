@@ -1,0 +1,23 @@
+version: 1
+name: ci/efficiency
+requires: { procedure_api: 1 }
+parameters:
+  paths: { type: paths, required: true }
+overridable: [budget.timeout]
+triggers: [manual]
+selection: { source: changes, paths_from: paths }
+context: [changed_paths, test_ownership, validation_plan, workflow_scope]
+check: { program: check.ts, runtime: bun }
+agent: { profile: investigator, instructions: judge.md }
+# A request, not a grant: the host decides on both.
+access: [snapshot.read, judge.send]
+budget: { timeout: 10m }
+outputs: [local]
+outcomes: { metric: runner_minutes_per_merge }
+discovery:
+  version: 1
+  title: Find unnecessary full test runs
+  summary: Identify changes that would select every test because no area owns them.
+  topics: [testing]
+  docs: README.md
+  example: examples/report.md

@@ -273,6 +273,11 @@ changes are marked **Breaking** and say what a consumer changes.
   are still under design.
 - An experimental, advisory, read-only local study in [tools/pre-pr-simplification/](tools/pre-pr-simplification/README.md) ([design](design/pre-pr-simplification-study.md)) comparing ordinary semantic review against a pre-pull-request simplification challenge built on Jig's review-lens contract and an isolated fresh-reader comprehension check, linked from [M7](modules/M7-pr-lifecycle-review/README.md#help-the-next-person-take-responsibility-for-the-change). No review gate, maturity rule, audit criterion or merge policy changes.
 - Added the experimental, read-only [review finding cost study](tools/review-finding-cost/README.md) with a reproducible local example, separating reviewer spend, responding agent spend, observed human effort, and elapsed wait, reporting totals and cost per independently confirmed finding by severity, and replaying an advisory evidence requirement for actionable patches, linked from [M11](modules/M11-process-observability/README.md#measure-the-work-behind-a-review-finding) and [M8](modules/M8-learning-loop/README.md#count-the-work-a-review-creates).
+- The [glossary](GLOSSARY.md#managed-mode) describes the
+  [proposed hosted hub](design/hosted-hub.md), which would schedule
+  automated work while people could still use the local skills directly.
+  The proposal separates agent extensions, local tools and hub releases.
+  Installed behavior is unchanged.
 
 ### Changed
 
@@ -493,6 +498,24 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.442.0] - 2026-12-17
+
+Enrolled dispatchers now read parked review threads, reviewer-failure check runs and reviews, execution-plan merge proofs, and pickup-condition pull-request liveness from the hub's world-view copy without adding GitHub App permissions.
+
+### Added
+
+- The hub keeps diff review comments (`reviewComment:<id>`, guarded by `reviewCommentsHeld`) and each review thread's root comment id (`rootCommentId`) for active and thread-parked open pull requests, applies `pull_request_review_comment` replies and edits directly from webhooks, preserves a delivery invalidation against an overlapping read even at the same millisecond, rebuilds independent deleted-root thread groups independently, and keeps changed files (`files`) once per immutable merged pull request ([hub README](plugin/hub/README.md)). **Consumer action:** none.
+- Enrolled dispatchers read parked review threads, `review_object` reviewer-failure check runs and reviews, execution-plan linked pull-request views and merge proofs, and `pr-merged` pickup-condition liveness from the hub's copy, falling back to the forge for an incomplete reply chain, an untrusted-association non-bot comment, an over-cap reply delivery, explicit `jig:rearm` fresh checks, or whenever the copy is unavailable ([ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-16--remaining-app-covered-tick-reads-served-from-the-hub-v112)). **Consumer action:** none.
+
+### Fixed
+
+- A corrupt saved Jira probe queue reading is rejected as unreadable instead of watching an undefined issue.
+- A corrupt saved Jira repository scope or queue reading no longer stops the Jira change probe from probing other valid repositories and projects; the affected repository path is reported in the probe's report and shown as dropped, and a corrupt saved queue's failure reason is shown with it.
+- Jira's global app quota is shared across sites for the same credential identity and no longer shared between independent Jira credentials, so a rate limit on one credential no longer holds another.
+- An expired legacy Jira app quota window or hold is no longer copied into a new identity's record; a live legacy hold still migrates without its expired window.
+- A newly installed macOS Jira change probe job keeps the variables a person added to the installed dispatch job until the Jira probe job has a job file of its own; Jig's managed variables and `--env` values still replace them.
+- `jig dispatch probe --service forge` runs only the forge probe, without a Jira dry run, Jira preview or Jira exit status; a dry run with no `--service` still previews Jira.
 
 ## [0.441.0] - 2026-12-16
 
@@ -15868,7 +15891,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.441.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.0...HEAD
+[0.442.0]: https://github.com/jig-harness/jig/compare/v0.441.0...v0.442.0
 [0.441.0]: https://github.com/jig-harness/jig/compare/v0.440.1...v0.441.0
 [0.440.1]: https://github.com/jig-harness/jig/compare/v0.440.0...v0.440.1
 [0.440.0]: https://github.com/jig-harness/jig/compare/v0.439.0...v0.440.0

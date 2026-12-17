@@ -435,6 +435,44 @@ export function githubIssueWrite(
   };
 }
 
+function commentFields(
+  comment: Record<string, unknown>,
+  body: string,
+): Record<string, JsonValue> {
+  const login = record(comment.user)?.login;
+  return {
+    author: typeof login === "string" ? login : null,
+    association: text(comment.author_association),
+    body,
+    createdAt: text(comment.created_at),
+    updatedAt: text(comment.updated_at),
+    url: text(comment.html_url),
+  };
+}
+
+function commentBase(
+  prefix: "comment" | "reviewComment",
+  value: unknown,
+  deletedAt?: number,
+):
+  | {
+      fact: string;
+      comment: Record<string, unknown>;
+      body: string;
+      version: number;
+    }
+  | FactWrite
+  | null {
+  const comment = record(value);
+  const id = itemKey(comment?.id);
+  if (comment === null || id === null) return null;
+  const fact = `${prefix}:${id}`;
+  if (deletedAt !== undefined) return { fact, value: null, version: deletedAt };
+  const version = observedVersion([comment.updated_at, comment.created_at]);
+  if (version === null || typeof comment.body !== "string") return null;
+  return { fact, comment, body: comment.body, version };
+}
+
 /**
  * One comment on a pull request or an issue, which carries the drive
  * ledgers and the follow-up markers: its author and the author's
@@ -446,29 +484,41 @@ export function commentFact(
   value: unknown,
   deletedAt?: number,
 ): FactWrite | null {
-  const comment = record(value);
-  const id = itemKey(comment?.id);
-  if (comment === null || id === null) return null;
-  if (deletedAt !== undefined)
-    return { fact: `comment:${id}`, value: null, version: deletedAt };
-  const version = observedVersion([comment.updated_at, comment.created_at]);
-  if (version === null || typeof comment.body !== "string") return null;
-  const login = record(comment.user)?.login;
+  const base = commentBase("comment", value, deletedAt);
+  if (base === null || "value" in base) return base;
   return {
-    fact: `comment:${id}`,
+    fact: base.fact,
+    value: commentFields(base.comment, base.body),
+    version: base.version,
+  };
+}
+
+/**
+ * One review comment on a pull request's diff thread, which carries replies to
+ * parked review threads: its author and the author's association with the
+ * repository, its body, times, link, and the comment it replies to (`null` for
+ * a thread's root comment), at its `updated_at`. A deleted review comment
+ * clears its fact at `deletedAt`, the time the deletion was received.
+ */
+export function reviewCommentFact(
+  value: unknown,
+  deletedAt?: number,
+): FactWrite | null {
+  const base = commentBase("reviewComment", value, deletedAt);
+  if (base === null || "value" in base) return base;
+  const reply = base.comment.in_reply_to_id;
+  if (
+    reply !== undefined &&
+    reply !== null &&
+    (typeof reply !== "number" || !Number.isSafeInteger(reply) || reply <= 0)
+  )
+    return null;
+  return {
+    fact: base.fact,
     value: {
-      author: typeof login === "string" ? login : null,
-      association:
-        typeof comment.author_association === "string"
-          ? comment.author_association
-          : null,
-      body: comment.body,
-      createdAt:
-        typeof comment.created_at === "string" ? comment.created_at : null,
-      updatedAt:
-        typeof comment.updated_at === "string" ? comment.updated_at : null,
-      url: typeof comment.html_url === "string" ? comment.html_url : null,
+      ...commentFields(base.comment, base.body),
+      inReplyToId: typeof reply === "number" ? reply : null,
     },
-    version,
+    version: base.version,
   };
 }
