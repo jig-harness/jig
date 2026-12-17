@@ -22,6 +22,7 @@ import {
   allowedDirs,
   lockClosure,
   observedInput,
+  OUTPUTS_MANIFEST,
   outsideInputs,
   outsideProblem,
   rootRelative,
@@ -67,7 +68,10 @@ async function run(
       output: done.output,
     };
   if (!done.reported)
-    return { problem: `${what} ended without a status`, output: done.output };
+    return {
+      problem: `${what} ended without a status, or its output was not read to its end`,
+      output: done.output,
+    };
   return {
     problem: exitProblem(what, { exitCode: done.code }),
     output: done.output,
@@ -77,9 +81,16 @@ async function run(
 /** The generate script has run (`bun scripts/generate.ts`); count what it left. */
 function generate(cwd: string): Outcome {
   const dir = join(cwd, "generated");
-  if (!existsSync(dir))
-    return { cases: 0, problems: ["the generate script left no generated/"] };
-  return { cases: readdirSync(dir).length };
+  if (!existsSync(join(dir, OUTPUTS_MANIFEST)))
+    return {
+      cases: 0,
+      problems: [
+        `the generate script left no generated/${OUTPUTS_MANIFEST} listing its outputs`,
+      ],
+    };
+  return {
+    cases: readdirSync(dir).filter((f) => f !== OUTPUTS_MANIFEST).length,
+  };
 }
 
 /** A path with forward slashes, as tsc prints it on every platform. */
@@ -127,6 +138,24 @@ export function ownFiles(
 }
 
 /**
+ * tsc names a dependency by its real path. When that is where one of the
+ * checkout's own `node_modules` entries links to, the path under
+ * `node_modules`; any other directory of that name stays outside.
+ */
+function linkedDependency(
+  path: string,
+  root: string,
+  windows: boolean,
+): string | undefined {
+  const name = /\/node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(path)?.[1];
+  if (name === undefined) return undefined;
+  const entry = join(root, "node_modules", name);
+  if (!existsSync(entry)) return undefined;
+  const rest = relativeTo(path, realpathSync(entry), windows);
+  return rest === undefined ? undefined : `node_modules/${name}/${rest}`;
+}
+
+/**
  * The files tsc listed, relative to `root` (a file outside it keeps its
  * full path).
  */
@@ -135,7 +164,10 @@ export function listedInputs(
   root: string,
   windows = false,
 ): string[] {
-  return tscPaths(listing).map((l) => relativeTo(l, root, windows) ?? l);
+  return tscPaths(listing).map(
+    (l) =>
+      relativeTo(l, root, windows) ?? linkedDependency(l, root, windows) ?? l,
+  );
 }
 
 /** The compiler's own standard libraries, which every typecheck reads. */

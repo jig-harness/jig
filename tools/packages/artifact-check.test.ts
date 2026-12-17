@@ -269,6 +269,24 @@ describe.skipIf(
       ).toContain("uses Bun.fetch");
   });
 
+  test("Bun read by a computed name or used as a value is rejected", () => {
+    for (const reach of [
+      'const k = "fetch";\nBun[k]("http://x")',
+      'const k = "Bun";\nglobalThis[k].fetch("http://x")',
+      'const B = Bun;\nconst k = "fetch";\nB[k]("http://x")',
+      'Reflect.get(Bun, "fetch")("http://x")',
+      "const all = { ...Bun }",
+    ])
+      expect(
+        artifactProblems(artifact(undefined, `${reach};\n`)).join("\n"),
+      ).toContain("reads Bun by a computed name");
+    expect(
+      artifactProblems(
+        artifact(undefined, "console.log(typeof Bun, Bun.version);\n"),
+      ),
+    ).toEqual([]);
+  });
+
   test("a comment or string holding a require-like example passes", () => {
     expect(
       artifactProblems(

@@ -26,6 +26,36 @@ class SchemaError extends Error {
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const FIELD_TYPES = new Set(["string", "number"]);
+// Words TypeScript refuses as an interface name.
+const RESERVED = new Set(
+  `any as await bigint boolean break case catch class const continue debugger
+  default delete do else enum export extends false finally for function if
+  implements import in instanceof interface let never new null number object
+  package private protected public return static string super switch symbol
+  this throw true try typeof undefined unknown var void while with yield`.split(
+    /\s+/,
+  ),
+);
+
+/**
+ * The first key an object in `text` lists twice. `JSON.parse` keeps only the
+ * last, so the source is read; `text` must already have parsed as JSON.
+ */
+function duplicateKey(text: string): string | undefined {
+  const objects: Set<string>[] = [];
+  for (const [token, string, colon] of text.matchAll(
+    /("(?:[^"\\]|\\.)*")(\s*:)?|[{}]/g,
+  )) {
+    if (token === "{") objects.push(new Set());
+    else if (token === "}") objects.pop();
+    else if (string !== undefined && colon !== undefined) {
+      const key = JSON.parse(string) as string;
+      if (objects.at(-1)?.has(key)) return key;
+      objects.at(-1)?.add(key);
+    }
+  }
+  return undefined;
+}
 
 /** Why `schema/messages.json` is not a schema, or undefined when it is. */
 const isPlain = (value: unknown): value is Record<string, unknown> =>
@@ -47,11 +77,7 @@ function fieldsProblem(
   message: string,
   fields: Record<string, unknown>,
 ): string | undefined {
-  const seen = new Set<string>();
   for (const [field, type] of Object.entries(fields)) {
-    if (seen.has(field))
-      return `schema/messages.json is not a schema: message ${message} field ${field} is listed twice`;
-    seen.add(field);
     const problem = fieldProblem(message, field, type);
     if (problem !== undefined) return problem;
   }
@@ -66,8 +92,8 @@ function messageProblem(
   if (!isPlain(message))
     return `schema/messages.json is not a schema: message ${i} must be an object`;
   const name = message.name;
-  if (typeof name !== "string" || !IDENTIFIER.test(name))
-    return `schema/messages.json is not a schema: message ${i} name must be a TypeScript identifier`;
+  if (typeof name !== "string" || !IDENTIFIER.test(name) || RESERVED.has(name))
+    return `schema/messages.json is not a schema: message ${i} name must be a TypeScript identifier that is not a reserved word`;
   if (names.has(name))
     return `schema/messages.json is not a schema: message ${name} is listed twice`;
   names.add(name);
@@ -115,14 +141,19 @@ function render(schema: Schema): string {
   return `${lines.join("\n")}\n`;
 }
 
-const parsed: unknown = JSON.parse(
-  readFileSync(join(root, "schema", "messages.json"), "utf8"),
-);
-const problem = schemaProblem(parsed);
+const source = readFileSync(join(root, "schema", "messages.json"), "utf8");
+const parsed: unknown = JSON.parse(source);
+const twice = duplicateKey(source);
+const problem =
+  twice === undefined
+    ? schemaProblem(parsed)
+    : `schema/messages.json is not a schema: ${JSON.stringify(twice)} is listed twice in one object`;
 if (problem !== undefined) throw new SchemaError(problem);
 const schema = parsed as Schema;
 const dir = join(root, "generated");
 const outputs: Record<string, string> = { "messages.ts": render(schema) };
+// The package check lets a task read only the generated files listed here.
+outputs["outputs.json"] = `${JSON.stringify(Object.keys(outputs))}\n`;
 mkdirSync(dir, { recursive: true });
 for (const [name, text] of Object.entries(outputs)) {
   const out = join(dir, name);

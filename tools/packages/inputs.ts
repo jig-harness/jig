@@ -6,6 +6,7 @@
 // under `node_modules` is held by `bun.lock`, which the key holds, so it is
 // allowed when the package (or a workspace dependency it bundles) declares
 // its name, or when `bun.lock` records it beneath a declared one. Pure.
+import { readFileSync } from "node:fs";
 import * as nodePath from "node:path";
 import { posix } from "node:path";
 import { repoFiles } from "../../lib/files.ts";
@@ -133,13 +134,7 @@ function lockDependencies(entry: unknown): string[] {
 }
 
 function nodeModuleParts(path: string): string[] | undefined {
-  const normalized = clean(path);
-  const all = normalized.split("/");
-  const at = /^(\/|[A-Za-z]:\/)/.test(normalized)
-    ? all.indexOf("node_modules")
-    : 0;
-  if (at === -1) return undefined;
-  const parts = all.slice(at);
+  const parts = clean(path).split("/");
   return parts[0] === "node_modules" ? parts : undefined;
 }
 
@@ -156,7 +151,7 @@ function pathSegment(
     : { name: `${part}/${scope}`, next: i + 2 };
 }
 
-/** The lockfile key of a file path under `node_modules`, with its nested package instances, or undefined elsewhere. */
+/** The lockfile key of a path under the checkout's own `node_modules`, with its nested package instances, or undefined elsewhere. */
 export function lockKey(path: string): string | undefined {
   const parts = nodeModuleParts(path);
   if (parts === undefined) return undefined;
@@ -200,9 +195,29 @@ export function outsideInputs(
     .sort();
 }
 
+/** The file a generator writes in `generated/`: a JSON list of its outputs there. */
+export const OUTPUTS_MANIFEST = "outputs.json";
+
+/** The paths a generator says it wrote, under `dir`; none when it says nothing readable. */
+function generatorOutputs(root: string, dir: string): string[] {
+  const generated = `${dir}/generated`;
+  try {
+    const listed: unknown = JSON.parse(
+      readFileSync(nodePath.join(root, generated, OUTPUTS_MANIFEST), "utf8"),
+    );
+    if (!Array.isArray(listed)) return [];
+    return [OUTPUTS_MANIFEST, ...listed]
+      .filter((name): name is string => typeof name === "string")
+      .map((name) => posix.join(generated, name));
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Whether a file's content is in the input digest, or it is an output of a
- * package's declared generator task (the one output a task may read unhashed).
+ * Whether a file's content is in the input digest, or a package's declared
+ * generator task lists it among its outputs (the one output a task may read
+ * unhashed).
  */
 export function observedInput(
   root: string,
@@ -210,12 +225,14 @@ export function observedInput(
   dirs: string[],
 ): (path: string) => boolean {
   const hashed = new Set(repoFiles(root));
-  const generated = packages
-    .filter((p) => dirs.includes(p.dir) && p.tasks.includes("generate"))
-    .map((p) => `${p.dir}/generated/`);
+  const generated = new Set(
+    packages
+      .filter((p) => dirs.includes(p.dir) && p.tasks.includes("generate"))
+      .flatMap((p) => generatorOutputs(root, p.dir)),
+  );
   return (path) => {
     const f = clean(path);
-    return hashed.has(f) || generated.some((g) => f.startsWith(g));
+    return hashed.has(f) || generated.has(f);
   };
 }
 

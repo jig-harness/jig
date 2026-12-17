@@ -75,8 +75,14 @@ test("an invalid schema is rejected before the generated file changes", () => {
     },
     { ...valid, messages: [{ name: "good", fields: { enabled: "boolean" } }] },
     { ...valid, messages: [{ name: "9bad", fields: {} }] },
+    { ...valid, messages: [{ name: "class", fields: {} }] },
+    { ...valid, messages: [{ name: "string", fields: {} }] },
+    '{"version":1,"messages":[{"name":"a","fields":{"id":"string","id":"number"}}]}',
   ]) {
-    writeFileSync(schemaFile, JSON.stringify(bad));
+    writeFileSync(
+      schemaFile,
+      typeof bad === "string" ? bad : JSON.stringify(bad),
+    );
     const done = Bun.spawnSync(
       [process.execPath, join(dir(), "scripts", "generate.ts")],
       { cwd: dir(), stdout: "pipe", stderr: "pipe" },

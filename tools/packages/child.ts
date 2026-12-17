@@ -9,6 +9,7 @@ export interface ChildRun {
   stderr: string;
   output: string;
   code: number;
+  /** A status arrived and both streams were read to their end. */
   reported: boolean;
   timedOut: boolean;
   timeoutMs: number;
@@ -30,20 +31,27 @@ export async function runRooted(
     stderr: "pipe",
     timeoutSec: seconds,
   });
-  const [stdout, stderr] = await Promise.all([
-    readBounded(tree.child.stdout, tree.ended),
-    readBounded(tree.child.stderr, tree.ended),
+  // The tree's root holds the pipes until the tree is ended, so it is ended as
+  // the command reports and the streams are then read to their end.
+  let timedOut = false;
+  const finished = tree.ended.then((end) => {
+    timedOut = tree.timedOut();
+    tree.end("SIGKILL");
+    return end;
+  });
+  const [stdout, stderr, ended] = await Promise.all([
+    readBounded(tree.child.stdout, finished),
+    readBounded(tree.child.stderr, finished),
+    finished,
   ]);
-  const ended = await tree.ended;
-  const timedOut = tree.timedOut();
-  tree.end("SIGKILL");
   tree.release();
   return {
     stdout: stdout.text,
     stderr: stderr.text,
     output: `${stdout.text}${stderr.text}`,
     code: ended.code,
-    reported: ended.reported,
+    // Output cut short can hide a file or a task, so it is no result.
+    reported: ended.reported && stdout.complete && stderr.complete,
     timedOut,
     timeoutMs: seconds * 1000,
   };

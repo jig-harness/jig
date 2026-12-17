@@ -17,7 +17,6 @@ import {
   openSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -308,13 +307,15 @@ function claimLock(lock: string): boolean {
   }
 }
 
-function clearStaleLock(lock: string): boolean {
+/** Whether the lock is gone and worth claiming again at once; otherwise wait. */
+export function clearStaleLock(lock: string): boolean {
   try {
-    if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return false;
+    if (Date.now() - lstatSync(lock).mtimeMs <= LOCK_STALE_MS) return false;
     rmSync(lock, { force: true });
     return true;
-  } catch {
-    return true;
+  } catch (error) {
+    // Only a lock another run removed; any other failure waits out the deadline.
+    return isRecord(error) && error.code === "ENOENT";
   }
 }
 

@@ -208,6 +208,44 @@ function bunAliases(program: AstNode): Set<string> {
   return aliases;
 }
 
+const isGlobalThis = (node: AstNode): boolean =>
+  node.type === "Identifier" && node.name === "globalThis";
+
+/** A member read of `Bun` or `globalThis` under a name only run time knows. */
+function isComputedReach(node: AstNode, aliases: Set<string>): boolean {
+  const { object, property, computed } = node;
+  return (
+    node.type === "MemberExpression" &&
+    computed === true &&
+    literalValue(property) === undefined &&
+    isNode(object) &&
+    (isGlobalThis(object) || isBun(object, aliases))
+  );
+}
+
+/** Whether `node` names a property or key there, rather than reading a value. */
+function isPropertyName(node: AstNode, parent: AstNode): boolean {
+  if (parent.computed === true || parent.shorthand === true) return false;
+  return parent.type === "MemberExpression"
+    ? parent.property === node
+    : parent.key === node;
+}
+
+/**
+ * `Bun` used as a value (bound, passed, spread): what is read from it then
+ * cannot be told from the syntax, so only `Bun.<name>` and `typeof Bun` pass.
+ */
+function isBunValue(node: AstNode, parent: AstNode | undefined): boolean {
+  if (!parent || !isBun(node, new Set(["Bun"]))) return false;
+  if (parent.type === "MemberExpression" && parent.object === node)
+    return false;
+  if (parent.type === "UnaryExpression" && parent.operator === "typeof")
+    return false;
+  return !isPropertyName(node, parent);
+}
+
+const reachMessage = (file: string): string =>
+  `${file} reads Bun by a computed name or uses it as a value, which the install test cannot check; use it as Bun.<name>`;
 const computedMessage = (file: string): string =>
   `${file} loads a module by a computed name or reaches a built-in without an import (import(), require(), createRequire or getBuiltinModule with a non-literal)`;
 const fetchMessage = (file: string): string =>
@@ -305,9 +343,11 @@ function staticProblems(file: string, text: string): string[] {
   const aliases = bunAliases(program);
   const allowed = [...ALLOWED_MODULES].join(", ");
   const problems = new Set<string>();
-  walkAst(program, (node) => {
+  walkAst(program, (node, parent) => {
     for (const problem of nodeProblems(file, node, aliases, allowed))
       problems.add(problem);
+    if (isComputedReach(node, aliases) || isBunValue(node, parent))
+      problems.add(reachMessage(file));
   });
   return [...problems];
 }

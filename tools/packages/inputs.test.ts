@@ -1,13 +1,17 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
 import {
   allowedDirs,
   declaredNpm,
   lockKey,
+  observedInput,
   outsideInputs,
   outsideProblem,
   rootRelative,
 } from "./inputs.ts";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { workspace } from "./snapshot-fixture.ts";
 
 test("a package's allowed directories are its own and its declared dependencies', transitively", () => {
@@ -185,6 +189,23 @@ test("a file inside the allowed directories must be hashed or a declared generat
   ).toEqual(["packages/app/src/local.ts"]);
 });
 
+test("only the generated files a generator lists are observed", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "jig-inputs-"));
+  try {
+    expectSpawnExit(Bun.spawnSync(["git", "init", "-q", root]), 0, "git init");
+    writeFileSync(path.join(root, ".gitignore"), "generated/\n");
+    const generated = path.join(root, "packages", "a", "generated");
+    mkdirSync(generated, { recursive: true });
+    writeFileSync(path.join(generated, "outputs.json"), '["schema.ts"]');
+    const packages = [{ dir: "packages/a", tasks: ["generate"] }];
+    const observed = observedInput(root, packages as never, ["packages/a"]);
+    expect(observed("packages/a/generated/schema.ts")).toBe(true);
+    expect(observed("packages/a/generated/local.ts")).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a nested package key names the package instance, not a basename", () => {
   expect(lockKey("node_modules/js-yaml/dist/x.mjs")).toBe("js-yaml");
   expect(lockKey("node_modules/@s/scoped/i.js")).toBe("@s/scoped");
@@ -192,6 +213,9 @@ test("a nested package key names the package instance, not a basename", () => {
     "tsx/esbuild",
   );
   expect(lockKey("packages/app/src/main.ts")).toBeUndefined();
+  // Only the checkout's own dependency tree is held by its lockfile.
+  expect(lockKey("/tmp/other/node_modules/js-yaml/index.d.ts")).toBeUndefined();
+  expect(lockKey("C:/other/node_modules/js-yaml/index.d.ts")).toBeUndefined();
 });
 
 test("a lockfile that does not parse is an error, never an empty lockfile", () => {

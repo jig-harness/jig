@@ -86,7 +86,7 @@ function parsePlan(done: Awaited<ReturnType<typeof runRooted>>): unknown {
     );
   if (!done.reported)
     throw new TurboError(
-      `turbo could not plan the run (ended without a status): ${done.stderr.trim()}`,
+      `turbo could not plan the run (no status, or output not read to its end): ${done.stderr.trim()}`,
     );
   if (done.code !== 0)
     throw new TurboError(
@@ -158,7 +158,9 @@ export async function runTasks(
       `turbo did not finish within its time limit: ${done.output.trim()}`,
     );
   if (!done.reported)
-    throw new TurboError(`turbo ended without a status: ${done.output.trim()}`);
+    throw new TurboError(
+      `turbo ended without a status, or its output was not read to its end: ${done.output.trim()}`,
+    );
   return {
     status: done.code,
     cache: parseCache(done.output),

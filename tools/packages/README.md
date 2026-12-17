@@ -107,7 +107,8 @@ A bundle, a typecheck and a replay may read their own package's files and
 those of the workspace packages it declares as dependencies (and theirs),
 because the cache key and the input digest hold exactly those. A file inside
 those directories must be one git lists (tracked or untracked, not ignored)
-or an output of a package's declared `generate` task. The build takes the
+or one a package's declared `generate` task lists in its `generated/outputs.json`
+(the generator writes that JSON list of the files it made). The build takes the
 real list of inputs from the bundler's metafile and fails on any input
 outside that. A registry package under `node_modules` is not outside when the
 package, or a workspace package it bundles, declares its name (or a workspace

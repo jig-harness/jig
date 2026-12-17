@@ -9,6 +9,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { git } from "../plugin/artifact.ts";
-import { checkPackages, comparisonStatus } from "./check.ts";
+import { checkPackages, clearStaleLock, comparisonStatus } from "./check.ts";
 import { commitAll, copyWorkspace } from "./scratch-workspace.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -52,6 +53,20 @@ function branch(name: string): void {
   git(ws, ["checkout", "-q", "main"]);
   git(ws, ["checkout", "-q", "-B", name]);
 }
+
+test("a lock that cannot be cleared is waited on, never retried at once", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-lock-"));
+  try {
+    const lock = join(dir, "lock");
+    expect(clearStaleLock(lock)).toBe(true);
+    // A directory past its age cannot be removed as a file.
+    mkdirSync(lock);
+    utimesSync(lock, new Date(0), new Date(0));
+    expect(clearStaleLock(lock)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe.skipIf(
   skipsOnWindows(
