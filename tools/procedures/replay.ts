@@ -86,7 +86,7 @@ async function prepare(flags: Flags, host: StudyHost): Promise<number> {
   const { ready, blockers } = made.value;
   const about = {
     procedures: selected.value.selections,
-    notes: notesOn(selected.value),
+    notes: notesOn(selected.value, ready?.runs),
     blockers,
   };
   if (ready === null) {

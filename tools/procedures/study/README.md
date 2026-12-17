@@ -139,6 +139,7 @@ beside them.
 | --- | --- |
 | `sealed.json` | The cases, the exclusions and the digest of every input. No evidence text |
 | `run.json` | When each procedure last ran, and why a case was not begun or not sent |
+| `running.json` | The process of a run that is going on |
 | `packet.json` | What the grader reads, claims and evidence included |
 | `key.json` | Which report each item is in, without its text |
 | `grades.json` | The grades as they were first taken |

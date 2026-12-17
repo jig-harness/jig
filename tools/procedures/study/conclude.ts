@@ -57,6 +57,9 @@ export function gradeStudy(
   raw: unknown,
   host: StudyHost,
 ): Outcome<{ study: string; created: boolean }, GradeCode> {
+  // Before the copy too: a run that dies after it would leave a pair behind unseen.
+  const free = notRunning(study.directory);
+  if (!free.ok) return free;
   const copied = copyEnded(study, host);
   return copied.ok
     ? study.store.exclusively(() => takeGrades(study, raw, host.now()))

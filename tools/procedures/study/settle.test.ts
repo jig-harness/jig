@@ -100,11 +100,11 @@ function reserved(): string {
 }
 
 /** A check that reported, and the judge's request up to where its charge is settled. */
-function asked(usage: typeof USAGE | null): string {
+function asked(usage: typeof USAGE | null, report = CHECKED): string {
   return here(() => {
     const { limits } = authority();
     const check = settled(beginCheck(attempts, KEY, MANIFEST, limits));
-    settled(recordOutcome(attempts, check, frozen(CHECKED)));
+    settled(recordOutcome(attempts, check, frozen(report)));
     const judge = reserved();
     markSending(attempts, judge);
     settleJudge(attempts, judge, usage);
@@ -204,6 +204,19 @@ describe("the attempts of a run", () => {
         reason: "the store refused its words as unsafe",
         chargeMicroUsd: 6_000,
       },
+    ]);
+  });
+
+  test("settle a judge whose check's report the store calls unsafe, with its charge", () => {
+    const said = `token=${"ghp_"}${"a1B2".repeat(9)}`;
+    const unsafe = checkReport("T", [finding("A", { claim: said })]);
+    const judge = asked(USAGE, unsafe);
+    settled(recordOutcome(attempts, judge, frozen(JUDGED)));
+    copied();
+    copied();
+    expect(facts().settlements).toMatchObject([
+      { arm: "check", outcome: "incomplete" },
+      { arm: "judge", outcome: "incomplete", chargeMicroUsd: 6_000 },
     ]);
   });
 

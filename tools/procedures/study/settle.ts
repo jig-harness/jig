@@ -102,6 +102,10 @@ function copyAttempt(
     const ended = without(reason ?? "no response was recorded");
     return ended.ok ? ok(null) : ended;
   }
+  if (about.arm === "judge" && checkReportDigest === null) {
+    const ended = without("the store holds no report of its check");
+    return ended.ok ? ok(null) : ended;
+  }
   const reported = settle(store, {
     ...record,
     outcome: "complete",

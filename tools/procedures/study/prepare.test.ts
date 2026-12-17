@@ -81,6 +81,33 @@ describe("the notes on a selection", () => {
     ]);
   });
 
+  test("count no case whose frozen evidence has a gap", () => {
+    const least = study.criteria.minimum_pairs;
+    const ordinary = Array.from({ length: least }, (_, at) => ({
+      case: `c-${at}`,
+      cohort: "ordinary",
+      eligibility: "eligible",
+    }));
+    const selected = {
+      study,
+      archive: null,
+      selections: [{ ...selection(0), cases: ordinary } as never],
+    };
+    const runs = (instance: string) => [
+      {
+        input: { instance: { id: instance } },
+        cases: ordinary.map((one, at) => ({
+          snapshot: { manifest: one },
+          incomplete: at === 0 ? { code: "partial-evidence" } : null,
+        })),
+      } as never,
+    ];
+    expect(notesOn(selected, runs("another"))).toEqual([]);
+    expect(notesOn(selected, runs("service-tests"))).toEqual([
+      expect.stringContaining(`${least - 1} of the ${least} ordinary cases`),
+    ]);
+  });
+
   test("name an incident with no clean change beside it", () => {
     const selections = [selection(20, ["c-0123456789abcdef"]) as never];
     expect(notesOn({ study, archive: null, selections })).toEqual([

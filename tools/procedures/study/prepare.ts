@@ -324,13 +324,23 @@ export async function readyStudy(
   );
 }
 
-/** What a person should know of a selection before the study runs, which keeps nothing from running. */
-export function notesOn({ study, selections }: Selected): string[] {
+/** What a person should know of a selection before the study runs, which keeps nothing from running. Once the cases are frozen, `runs` says which of them hold all their evidence. */
+export function notesOn(
+  { study, selections }: Selected,
+  runs: readonly PreparedRun[] = [],
+): string[] {
   const { minimum_pairs: minimum } = study.criteria;
   return selections.flatMap(({ instance, cases, unmatched, unread }) => {
     const ordinary = cases.filter(({ cohort }) => cohort === "ordinary");
+    const lacking = new Set(
+      runs
+        .filter(({ input }) => input.instance.id === instance)
+        .flatMap((run) => run.cases)
+        .filter(({ incomplete }) => incomplete !== null)
+        .map(({ snapshot }) => snapshot.manifest.case),
+    );
     const usable = ordinary.filter(
-      ({ eligibility }) => eligibility === "eligible",
+      (one) => one.eligibility === "eligible" && !lacking.has(one.case),
     ).length;
     return [
       ...(unread.length > 0
