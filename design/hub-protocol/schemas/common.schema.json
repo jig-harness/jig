@@ -184,7 +184,7 @@
           "properties": {
             "snapshotDigest": { "$ref": "#/$defs/sha256Digest" },
             "page": { "$ref": "#/$defs/nonNegSeq" },
-            "totalPages": { "$ref": "#/$defs/posSeq" },
+            "totalPages": { "type": "integer", "minimum": 1, "maximum": 1024 },
             "complete": { "type": "boolean" }
           }
         },

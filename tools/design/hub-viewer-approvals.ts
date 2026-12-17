@@ -32,7 +32,10 @@ function otherBlocker(row: Fields) {
     row.isDraft === true ||
     row.checking === true ||
     row.mergeReadiness === "checking" ||
-    row.mergeableState !== "clean" ||
+    // A forge reports BLOCKED while it waits for required approval. That state
+    // is not an independent blocker when the complete blocker inventory says
+    // review is the sole outstanding condition.
+    ["dirty", "behind", "unknown"].includes(String(row.mergeableState)) ||
     ["checking", "draft", "merged", "closed", "stopped"].includes(
       String(row.state),
     ) ||
@@ -84,8 +87,8 @@ function matchesRow(row: Fields, linked: boolean, serverTime: number) {
     return (
       target.forgeId === row.forgeId &&
       target.pullId === row.pullId &&
-      isRecord(mergeTarget) &&
-      Object.keys(target).every((key) => target[key] === mergeTarget[key])
+      (!isRecord(mergeTarget) ||
+        Object.keys(target).every((key) => target[key] === mergeTarget[key]))
     );
   }
   return (

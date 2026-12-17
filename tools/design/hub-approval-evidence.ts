@@ -3,6 +3,63 @@ import type { SemanticViolation } from "./hub-protocol-semantics.ts";
 
 type Fields = Record<string, unknown>;
 
+type SnapshotSlice = {
+  digest: string;
+  page: number;
+  totalPages: number;
+  content: string;
+};
+
+function snapshotSlice(slice: unknown): SnapshotSlice | undefined {
+  if (!isRecord(slice) || slice.coverage !== "partial") return;
+  const snapshot = slice.historySnapshot;
+  if (!isRecord(snapshot)) return;
+  const { snapshotDigest, page, complete, totalPages } = snapshot;
+  const valid = [
+    typeof snapshotDigest === "string",
+    typeof page === "number" && Number.isInteger(page) && page >= 0,
+    typeof totalPages === "number" &&
+      Number.isInteger(totalPages) &&
+      totalPages >= 1 &&
+      totalPages <= 1024,
+    typeof complete === "boolean" &&
+      complete === (Number(page) === Number(totalPages) - 1),
+    Number(page) < Number(totalPages),
+  ].every(Boolean);
+  if (!valid) return;
+  return {
+    digest: String(snapshotDigest),
+    page: Number(page),
+    totalPages: Number(totalPages),
+    content: JSON.stringify(slice),
+  };
+}
+
+/**
+ * Checks the retained slices for one approval-history snapshot. Callers must
+ * not derive assembled-history conclusions unless this returns true.
+ */
+export function hasCompleteApprovalHistorySnapshot(slices: unknown[]): boolean {
+  const retained = slices.map(snapshotSlice);
+  if (!retained.length || retained.some((slice) => slice === undefined))
+    return false;
+  const first = retained[0];
+  if (!first) return false;
+  const pages = new Map<number, string>();
+  for (const slice of retained) {
+    if (
+      !slice ||
+      slice.digest !== first.digest ||
+      slice.totalPages !== first.totalPages
+    )
+      return false;
+    const existing = pages.get(slice.page);
+    if (existing !== undefined && existing !== slice.content) return false;
+    pages.set(slice.page, slice.content);
+  }
+  return pages.size === first.totalPages;
+}
+
 // Request removal and review withdrawal keep the subject's identity.
 // A renewal, like a reapproval, starts a new record.
 function checkLifecycle(
@@ -74,6 +131,7 @@ function checkHistory(
       !Number.isInteger(page) ||
       !Number.isInteger(totalPages) ||
       typeof snapshot.complete !== "boolean" ||
+      evidence.coverage !== "partial" ||
       page < 0 ||
       totalPages < 1 ||
       page >= totalPages ||
@@ -81,7 +139,8 @@ function checkHistory(
     ) {
       out.push({
         rule: "approval-history-snapshot",
-        message: "A history snapshot must have one bounded final page",
+        message:
+          "A paged history must remain partial and have one bounded final page",
       });
     }
   }

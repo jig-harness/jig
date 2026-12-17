@@ -575,10 +575,11 @@ read supplies neither a merge target nor a way to submit a review.
   events are missing.
 
 Only `work.show` includes the optional `approvalHistory` for the primary
-pull at that same revision. Match its base branch, decision and history
-`coverage` to the row. Apply source visibility and viewer grants before
-projecting events, identities, roles, digests and summaries. Mark bounded
-or redacted history partial, or omit it if disclosure would reveal hidden
+pull at that same revision. Match its base branch and decision to the row.
+The row may retain complete current evidence while a bounded or redacted
+history is partial; never promote that history's coverage to make it match.
+Apply source visibility and viewer grants before projecting events, identities,
+roles, digests and summaries. Omit history if disclosure would reveal hidden
 activity. Omission clears prior detail. See the [dismissal example](fixtures/accepted/viewer-approval.json).
 
 #### Evidence for personal actions

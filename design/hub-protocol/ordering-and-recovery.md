@@ -234,7 +234,10 @@ measurements until an authoritative read reconciles the disagreement.
 ### Approval replay
 
 For [approval evidence](catalog-identity-and-sources.md#pull-request-approval-evidence)
-apply the outer source fence before comparing event revisions. Scope
+assemble a paged snapshot before applying the outer source fence: a delayed
+page for the same snapshot must not be discarded merely because a later page
+advanced the source revision. Once assembled, apply the outer source fence and
+compare event revisions. Scope
 the event key to the producer, immutable repository and pull. A report
 can contain an event ID once. Ignore older revisions and exact repeats.
 Reject conflicting equal revisions or changed identity as
@@ -247,13 +250,18 @@ Preserve the disagreement and withhold affected conclusions until
 authoritative reconciliation. Do not infer deletions or use delivery
 order to break ties.
 
-For a bounded approval-history snapshot, retain slices under its
-`historySnapshot.snapshotDigest`. Require a common page count, one slice per
-page and a final-page `complete` marker before assembling it. Reject a page
-outside the declared count, a duplicate page with different content or a
-completion marker on any page other than the final one as `invalid-request`.
-The marker confirms delivery of that snapshot only; it does not upgrade the
-evidence's `coverage` from `partial`.
+For a bounded approval-history snapshot, retain at most 1,024 slices under its
+`historySnapshot.snapshotDigest`. The digest is SHA-256 over the canonical
+JSON encoding of the immutable source identity, base ref, effective decision,
+requirements digest (or null), and the ordered complete event sequence;
+recompute it before retaining or assembling any slice. Require a common page
+count, one slice per page and a final-page `complete` marker before assembling
+it. Reject a page outside the declared count, a duplicate page with different
+content, inconsistent page counts, a digest mismatch, or a completion marker
+on any page other than the final one as `invalid-request`. Withhold all
+assembled-history conclusions until every page and the final marker are
+present. The marker confirms delivery of that snapshot only; every paged
+slice remains `coverage: "partial"`.
 
 Fence each trusted read against newer observations and grant changes.
 A delayed response cannot replace a newer decision. Keep unconfirmed

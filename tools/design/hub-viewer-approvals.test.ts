@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import example from "../../design/hub-protocol/fixtures/accepted/viewer-approval.json";
+import { hasCompleteApprovalHistorySnapshot } from "./hub-approval-evidence.ts";
 import { checkSharedRuntimeSemantics } from "./hub-protocol-semantics.ts";
 
 function rejected(payload: unknown) {
@@ -96,6 +97,18 @@ test("only-blocker excludes competing blockers on primary and linked pulls", () 
       serverTimeMs,
     });
   }
+  expect(
+    checkSharedRuntimeSemantics({
+      payload: {
+        row: {
+          ...row,
+          blockerKinds: ["review-needed"],
+          mergeableState: "blocked",
+        },
+        serverTimeMs,
+      },
+    }),
+  ).toEqual([]);
 });
 
 test("linked approvals bind the same revision as their own pull summary", () => {
@@ -114,6 +127,12 @@ test("linked approvals bind the same revision as their own pull summary", () => 
   ).toEqual([]);
   linked.mergeTarget.evidenceRevision += 1;
   rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
+  delete (linked as Record<string, unknown>).mergeTarget;
+  expect(
+    checkSharedRuntimeSemantics({
+      payload: { items: [{ linkedPulls: [linked] }], serverTimeMs },
+    }),
+  ).toEqual([]);
 });
 
 test("a redacted history may be partial beside a complete current summary", () => {
@@ -143,4 +162,47 @@ test("approval history snapshots mark only their final page complete", () => {
       (violation) => violation.rule,
     ),
   ).toContain("approval-history-snapshot");
+  history.historySnapshot = {
+    snapshotDigest: "sha256:" + "1".repeat(64),
+    page: 0,
+    totalPages: 1,
+    complete: true,
+  };
+  history.coverage = "complete";
+  expect(
+    checkSharedRuntimeSemantics({ kind: "work.show", payload }).map(
+      (violation) => violation.rule,
+    ),
+  ).toContain("approval-history-snapshot");
+});
+
+test("approval history waits for every consistent retained page", () => {
+  const first = structuredClone(example.payload.approvalHistory) as Record<
+    string,
+    unknown
+  >;
+  const second = structuredClone(first);
+  first.coverage = "partial";
+  second.coverage = "partial";
+  first.historySnapshot = {
+    snapshotDigest: "sha256:" + "2".repeat(64),
+    page: 0,
+    totalPages: 2,
+    complete: false,
+  };
+  second.historySnapshot = {
+    snapshotDigest: "sha256:" + "2".repeat(64),
+    page: 1,
+    totalPages: 2,
+    complete: true,
+  };
+  expect(hasCompleteApprovalHistorySnapshot([second])).toBe(false);
+  expect(hasCompleteApprovalHistorySnapshot([second, first])).toBe(true);
+  const conflicting = structuredClone(first);
+  conflicting.events = [];
+  expect(hasCompleteApprovalHistorySnapshot([first, conflicting, second])).toBe(
+    false,
+  );
+  (second.historySnapshot as Record<string, unknown>).totalPages = 3;
+  expect(hasCompleteApprovalHistorySnapshot([first, second])).toBe(false);
 });

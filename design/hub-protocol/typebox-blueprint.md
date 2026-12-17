@@ -189,7 +189,7 @@ export const ApprovalEvidence = Type.Object({
   historySnapshot: Type.Optional(Type.Object({
     snapshotDigest: Sha256Digest,
     page: NonNegSeq,
-    totalPages: PosSeq,
+    totalPages: Type.Integer({ minimum: 1, maximum: 1024 }),
     complete: Type.Boolean(),
   }, { additionalProperties: false })),
   events: Type.Array(Type.Union([ApprovalReviewEvent, ApprovalRequestEvent, ApprovalRequirementEvent]),
