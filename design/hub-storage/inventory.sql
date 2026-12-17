@@ -8,6 +8,15 @@ CREATE TABLE source_item (
   comments BIGINT, unresolved BIGINT, mergeable_state TEXT, ci_status TEXT,
   additions BIGINT, deletions BIGINT, changed_files BIGINT,
   head_sha TEXT, base_sha TEXT, presence TEXT NOT NULL, readiness_expires BIGINT,
+  -- Only a confirmed comparison can have a live approval deadline.
+  approval_base_ref TEXT, approval_rev BIGINT, approval_observed_ms BIGINT, approval_expires BIGINT,
+  approval_coverage TEXT CHECK(approval_coverage IN ('complete','partial','unknown')),
+  forge_decision TEXT CHECK(forge_decision IN ('approved','changes-requested','review-required','none','unavailable')),
+  CHECK(approval_expires IS NULL OR (source_kind='pull' AND head_sha IS NOT NULL AND base_sha IS NOT NULL
+    AND approval_base_ref IS NOT NULL AND approval_rev IS NOT NULL AND approval_observed_ms IS NOT NULL
+    AND forge_decision IS NOT NULL AND forge_decision<>'unavailable'
+    AND approval_coverage IS NOT NULL
+    AND approval_expires BETWEEN approval_observed_ms AND approval_observed_ms+600000)),
   PRIMARY KEY(p,item), UNIQUE(p,repo,pr_number), CHECK((source_kind='issue' AND source_state IS NOT NULL AND pr_number IS NULL)
     OR (source_kind='pull' AND repo IS NOT NULL AND pr_number IS NOT NULL))
 );
@@ -45,7 +54,7 @@ CREATE TABLE stream_delta (
 );
 CREATE TABLE observation (
   p TEXT NOT NULL, source TEXT NOT NULL, event_id TEXT NOT NULL, revision BIGINT NOT NULL,
-  binding TEXT NOT NULL, occurred_ms BIGINT NOT NULL, observed_ms BIGINT NOT NULL, coverage TEXT NOT NULL,
+  binding TEXT NOT NULL, occurred_ms BIGINT, observed_ms BIGINT NOT NULL, coverage TEXT NOT NULL,
   work_id TEXT, attempt_no BIGINT, generation BIGINT, host_id TEXT, run_id TEXT, parent_id TEXT,
   external_actor_id TEXT, principal_id TEXT, details TEXT NOT NULL, PRIMARY KEY(p,source,event_id,revision)
 );
@@ -73,9 +82,11 @@ CREATE TABLE learning_signal (
   FOREIGN KEY(p,source,event_id,revision) REFERENCES observation ON DELETE CASCADE
 );
 CREATE TABLE charge (
-  p TEXT NOT NULL CHECK(p='work'), provider TEXT NOT NULL, charge_id TEXT NOT NULL, revision BIGINT NOT NULL,
-  binding TEXT NOT NULL, work_id TEXT, occurred_ms BIGINT NOT NULL, merge_ms BIGINT,
-  amount_micro BIGINT, coverage TEXT NOT NULL, PRIMARY KEY(p,provider,charge_id)
+  p TEXT NOT NULL CHECK(p='work'), provider TEXT NOT NULL, account_id TEXT NOT NULL, charge_id TEXT NOT NULL,
+  revision BIGINT NOT NULL CHECK(revision>0), binding TEXT NOT NULL, work_id TEXT,
+  occurred_ms BIGINT NOT NULL, merge_ms BIGINT, amount_micro BIGINT NOT NULL CHECK(amount_micro>=0),
+  currency TEXT NOT NULL CHECK(length(currency)=3),
+  conflicted INTEGER NOT NULL DEFAULT 0 CHECK(conflicted IN (0,1)), PRIMARY KEY(p,provider,account_id,charge_id)
 );
 CREATE TABLE period_summary (
   p TEXT NOT NULL, binding TEXT NOT NULL, resolution TEXT NOT NULL, start_ms BIGINT NOT NULL,

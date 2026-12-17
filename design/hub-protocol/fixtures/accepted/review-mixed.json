@@ -1,0 +1,57 @@
+{
+  "kind": "review.proposed",
+  "v": 1,
+  "id": "reply",
+  "replyTo": "ord-rev-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 4,
+    "evidenceRevision": 82,
+    "reviewPage": {
+      "inventoryDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "offset": 0,
+      "total": 2
+    },
+    "threadOutcomes": [
+      {
+        "threadId": "th1",
+        "threadRevision": 2,
+        "disposition": "deferred"
+      }
+    ],
+    "summaryOutcomes": [
+      {
+        "sourceKind": "review-body",
+        "sourceId": "body-1",
+        "sourceRevision": 3,
+        "findingId": "finding-1",
+        "disposition": "needs-human"
+      }
+    ],
+    "artifacts": [
+      {
+        "artifactId": "note",
+        "kind": "evidence",
+        "relativePath": "summary.txt",
+        "digest": "sha256:ad12ff4e5744426fc22b89b31fa7a37a9050b9100c3279d30f80b3f8d9f4975a",
+        "sizeBytes": 11
+      }
+    ],
+    "usage": {
+      "inputTokens": 8,
+      "outputTokens": 3,
+      "tokenBreakdown": [
+        {
+          "provider": "engine",
+          "model": "sample",
+          "stage": "review.respond",
+          "inputTokens": 8,
+          "outputTokens": 3,
+          "startedAtMs": 1765900000030,
+          "endedAtMs": 1765900000050
+        }
+      ]
+    },
+    "summary": "Needs an independent reproduction."
+  }
+}

@@ -67,8 +67,18 @@ amount may contribute, once. A real retry with a distinct charge must
 still count. For proposed [managed review](hub-managed-review.md),
 try to satisfy a required review with a partial result for the right
 revision or a complete result for a superseded one. Both must fail.
+Check the [worked replay](hub-storage/evidence.md#replay-example) and
+[summary-only responses](hub-managed-review.md#before-generating-validators)
+against the proposed messages. In implementation tests, interrupt a
+paged response and change the inventory before retry. Neither a partial
+page set nor a stale continuation may authorize a write.
+
 A proof about accounting or admission cannot establish that a score
 estimates complexity well or that a reviewer found every defect.
+Evaluate [verification coverage](hub-verification-assessment.md) against
+an independently prepared inventory of claims and evidence. Evaluate
+[change quality](hub-quality-assessment.md) separately against confirmed
+defects. Neither advisory assessment can replace a required check.
 
 ## Which rules to prove
 

@@ -638,10 +638,12 @@ examples before building the replacements.
 A pull request may change several times before it merges. Its final
 diff cannot tell a team which earlier revision a reviewer checked, how
 much a failed attempt cost or when the team committed to the work.
-Before generating the shared clients and validators, review the
-[delivery measurements](hub-delivery-units.md#before-generating-validators)
-and [review evidence](hub-managed-review.md#before-generating-validators)
-together against the [protocol](hub-protocol/README.md#specification-map).
+Before generating the shared clients and validators, compare the
+[capture boundaries](hub-storage/evidence.md#capture-boundaries) with
+the evidence needed for [delivery measurement](hub-delivery-units.md#before-generating-validators),
+[review response](hub-managed-review.md#before-generating-validators),
+[verification coverage](hub-verification-assessment.md#before-generating-validators)
+and [change quality](hub-quality-assessment.md#before-generating-validators).
 
 1. For each fact, name its producer, stable identity, event and observation
    times, revision, access and retention rules, and how to represent gaps.
@@ -658,8 +660,9 @@ together against the [protocol](hub-protocol/README.md#specification-map).
    before proceeding.
 
 This checkpoint concerns evidence available from the first deployment.
-Scoring, a separate review budget and new authority to request reviews
-remain proposals. None is needed to cut over the existing workflows.
+The proposed assessment trials run offline. Their results cannot change
+permissions, satisfy a required check or authorize a merge. Scoring,
+paid reviews and new scheduling authority can wait until after cutover.
 
 ### Worked delivery
 
@@ -683,19 +686,22 @@ cost and cost per delivered unit while the bill for A is missing.
 If the first transition time is unavailable, the duration is unknown
 even when the latest tracker state is complete.
 
-**Readiness for generation.** The current
-[source observations](hub-protocol/schemas/sources.schema.json)
-can report the current state and when it was observed. They cannot
-alone reproduce the first transition, changes to required scope or
-actual merge times. The [usage records](hub-protocol/schemas/common.schema.json)
-allow a cost estimate and an optional source event identifier.
-Neither establishes a provider charge across reporters. The
-[storage design](hub-storage/README.md#facts-to-keep-from-cutover)
-can retain those facts once supplied. The contract still needs a
-demonstrated intake path or an explicit coverage gap for each source
-before generating the affected validators. The protocol verifier
-checks the specified messages. Verifying historical coverage takes
-a separate replay of the delivery.
+### What the examples establish
+
+The [protocol verifier](../tools/design/verify-hub-protocol.ts) checks the
+message examples. The proposed [source history](hub-protocol/catalog-identity-and-sources.md#delivery-history)
+can carry scope revisions, transitions and actual merge ranges.
+The [work result](hub-protocol/catalog-host-and-worker.md#op-host-07--workresult-v-1)
+can carry check receipts and charge claims. Neither optional report
+guarantees complete history.
+
+The [SQLite replay](hub-storage/evidence.md#replay-example) covers the
+scope change, the first merge at minute 60 and the failed check and
+retry on B. With confirmed billing and attribution, it can establish
+the $3 subtotal. Without the second merge and acceptance records it
+cannot establish the 90-minute duration. Require implementation tests
+for real source coverage, authentication, revocation and interrupted
+replay before trusting such results.
 
 ## Build order
 
@@ -705,14 +711,14 @@ proceed in parallel where the table identifies separate tracks.
 | Step | Work and completion condition |
 | --- | --- |
 | Foundations | Land the reviewed designs and shared contract together. Then check [isolated package builds](hub-verification.md#how-to-build-and-release) and record [workflow parity](#proving-parity-before-the-cutover) cases in parallel. Include both clean startup and exclusion of overlapping writers. |
-| Evidence review | Reconcile [delivery and review evidence](#evidence-before-generating-validators) with the shared contract. Keep existing review and merge requirements in force. |
+| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. |
 | Shared contracts | Generate validators and clients for each audience while independently modeling interleavings and proving the [safety rules](hub-verification.md#which-rules-to-prove). Replay those cases against each implementation as it arrives. |
 | Authority | Build SQLite decisions, the independent recovery log and replay controls alongside enrollment, grants and extraction of the standalone harness. Exercise recovery before accepting live state. |
 | Live state | Build source intake, Work and Merge projections and authorized feeds. Compare [read models](hub-storage/README.md#choosing-a-snapshot-representation) on both engines before settling the physical layout. In parallel capture the original measurements and attribution. |
 | Execution and Relay | Exercise scheduling, launch, publication and reconciliation while building Work, Merge, Inbox and Fleet Health against the same feeds. Verify current grants across both paths. |
 | Rehearsal | Exercise parity, release, clean startup, exclusion, live devices, load and recovery against the same signed candidate. |
 | Activation | Require operator authorization and the [mode change checks](#changing-mode-and-recovering-authority). Start with an independent instance and enable automation only where it holds exclusive authority. |
-| After activation | Prioritize PostgreSQL and verified transfer of the hosted hub's own state. Plan organization features, [score calibration](hub-delivery-units.md#calibrating-the-score) and [managed review](hub-managed-review.md#build-order) separately. |
+| After activation | Prioritize PostgreSQL and verified transfer of the hosted hub's own state. Plan organization features, [score calibration](hub-delivery-units.md#calibrating-the-score), [managed review](hub-managed-review.md#build-order) and the [verification](hub-verification-assessment.md#build-order) and [quality](hub-quality-assessment.md#build-order) trials separately. |
 
 The [cutover](#proving-parity-before-the-cutover) requires the
 [signed, tested package set](#what-each-installation-includes) to

@@ -1,0 +1,67 @@
+{
+  "kind": "tracker.observed",
+  "v": 1,
+  "id": "scope",
+  "payload": {
+    "idempotencyKey": "scope",
+    "observations": [
+      {
+        "sourceInstanceId": "tracker",
+        "itemId": "item",
+        "sourceRevision": 3,
+        "observedAtMs": 1202000,
+        "state": "Todo",
+        "deliveryHistory": {
+          "coverage": "complete",
+          "events": [
+            {
+              "eventId": "entered",
+              "revision": 1,
+              "occurredAtMs": 1000,
+              "eventKind": "workflow",
+              "state": "Todo"
+            },
+            {
+              "eventId": "scope-1",
+              "revision": 1,
+              "occurredAtMs": 1001,
+              "eventKind": "scope",
+              "criteriaDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "requiredPulls": [
+                {
+                  "forgeId": "forge",
+                  "repo": "sample/app",
+                  "prNumber": 1
+                },
+                {
+                  "forgeId": "forge",
+                  "repo": "sample/app",
+                  "prNumber": 1
+                }
+              ]
+            },
+            {
+              "eventId": "scope-2",
+              "revision": 1,
+              "occurredAtMs": 1201000,
+              "eventKind": "scope",
+              "criteriaDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "requiredPulls": [
+                {
+                  "forgeId": "forge",
+                  "repo": "sample/app",
+                  "prNumber": 1
+                },
+                {
+                  "forgeId": "forge",
+                  "repo": "sample/app",
+                  "prNumber": 2
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
