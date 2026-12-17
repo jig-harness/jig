@@ -212,6 +212,23 @@ export function planChange(
   return { ...resolution, areas, validation, matrix };
 }
 
+/** The catalog-only part of a local plan, without CI reachability scanning. */
+export function manualPlanChange(
+  files: string[],
+  doc: Document,
+): Resolution & {
+  validation: ReturnType<typeof jigValidation>;
+} {
+  const resolution = resolveAreas(files, doc.areas);
+  const validation = jigValidation({
+    changedFiles: slashes(files),
+    catalog: doc,
+    seed: new Set(resolution.seedAreas),
+    resolved: new Set(resolution.areas),
+  });
+  return { ...resolution, validation };
+}
+
 /** The gate: a valid catalog that every repository file belongs to. */
 export function checkChangeAreas(root = "."): number {
   let doc: unknown;

@@ -279,17 +279,24 @@ describe("working-tree files", () => {
     const git: GitRunner = (args) => {
       calls.push(args);
       if (args[0] === "merge-base") return "abc123\n";
-      if (args[0] === "diff") return "src/café.ts\0docs/a b.md\0";
+      if (args.includes("--cached")) return "staged.ts\0src/café.ts\0";
+      if (args[0] === "diff" && args.includes("abc123"))
+        return "src/café.ts\0docs/a b.md\0";
+      if (args[0] === "diff") return "unstaged.ts\0docs/a b.md\0";
       return "docs/new.md\0src/café.ts\0";
     };
     expect(changedFilesFromWorktree("origin/main", git)).toEqual([
       "src/café.ts",
       "docs/a b.md",
+      "staged.ts",
+      "unstaged.ts",
       "docs/new.md",
     ]);
     expect(calls).toEqual([
       ["merge-base", "origin/main", "HEAD"],
-      ["diff", "-z", "--no-renames", "--name-only", "abc123", "--"],
+      ["diff", "-z", "--no-renames", "--name-only", "abc123", "HEAD", "--"],
+      ["diff", "-z", "--no-renames", "--name-only", "--cached", "--"],
+      ["diff", "-z", "--no-renames", "--name-only", "--"],
       ["ls-files", "-z", "--others", "--exclude-standard"],
     ]);
   });

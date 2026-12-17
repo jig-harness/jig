@@ -157,7 +157,9 @@ function testConfig(
 export function runnableTests(tracked: string[], read: ReadFile): string[] {
   const ignored = testConfig(new Set(tracked), read)?.ignored ?? [];
   return tracked.filter(
-    (file) => /\.test\.tsx?$/.test(file) && !ignored.some((g) => g.match(file)),
+    (file) =>
+      /(?:\.(?:test|spec)|_(?:test|spec))\.[cm]?[jt]sx?$/.test(file) &&
+      !ignored.some((g) => g.match(file)),
   );
 }
 
@@ -224,6 +226,38 @@ function readEdges(
     }
   }
   return edges;
+}
+
+/** Files every test run loads, scanned only from the test startup chain. */
+export function testStartupFiles(
+  tracked: string[],
+  read: ReadFile,
+): string[] | undefined {
+  const known = new Set(tracked);
+  const config = testConfig(known, read);
+  if (config === undefined) return undefined;
+  const loaded = new Set([BUNFIG, LAUNCHER, ...config.preload]);
+  const pending = [...loaded];
+  try {
+    while (pending.length) {
+      const file = pending.pop() as string;
+      if (!known.has(file) || loaderOf(file) === undefined) continue;
+      for (const specifier of scanSpecifiers(file, read(file))) {
+        const target = resolveSpecifier(specifier, file, known);
+        if (target !== undefined && !loaded.has(target)) {
+          loaded.add(target);
+          pending.push(target);
+        }
+      }
+    }
+  } catch (error) {
+    swallow(
+      error,
+      "test startup unreadable: every test run counts as affected",
+    );
+    return undefined;
+  }
+  return [...loaded];
 }
 
 /** How many of `files` carry each file name. */

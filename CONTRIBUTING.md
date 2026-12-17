@@ -448,13 +448,15 @@ origin’s `main` branch, staged and unstaged changes, and untracked files that 
 does not ignore. This also applies to a drive armed by hand. The command
 prints the selected areas and test paths or the reason for a full run.
 
-- Documentation changes run the fast checks. Changed test files still run
+- Changes that select only the `docs` profile run the fast checks. Changed test files still run
   even outside an area's test directories.
 - For areas with their own suites, run the fast checks, dead code checks,
   audit, quality, build and the directly affected areas' tests. Overlapping
   directories run once. The normal resource lock applies.
 - Deep changes, unmatched paths, changes to shared test startup code,
-  an empty diff or an unavailable base or catalog select the full set.
+  an empty diff or an unavailable base or catalog select the full set. When
+  `JIG_GATES_SKIP_SEPARATE_SUITES=1` prevents the catalog from loading, the
+  test stage reports that it could not check while the other stages still run.
   Invalid configuration still fails the catalog check.
 
 Use `bun run gates --fast` during iteration and `bun run gates --full` to

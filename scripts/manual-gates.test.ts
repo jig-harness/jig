@@ -56,7 +56,7 @@ const names = (run: ReturnType<typeof gateRun>) =>
 const testNames = (run: ReturnType<typeof gateRun>) =>
   names(run).filter((n) => n.startsWith("bun run test"));
 const full = (run: ReturnType<typeof gateRun>) =>
-  expect(testNames(run)).toEqual(testNames(gateRun(false, "tests", ".", {})));
+  expect(names(run)).toEqual(names(gateRun(false, undefined, ".", {}, true)));
 
 test("a manual docs change runs the fast checks without an empty test command", () => {
   const root = fixture();
@@ -88,10 +88,20 @@ test("manual gates include branch commits, staged deletions, edits and untracked
   expect(names(run)).toContain("bun run build");
   const tests = testNames(run);
   expect(tests).toHaveLength(1);
-  expect(tests[0]).toContain("./scripts/");
-  expect(tests[0]).toContain("./tools/");
-  expect(tests[0]).toContain("./plugin/skills/drive-pr/");
-  expect(tests[0]).not.toContain("./website/");
+  expect(tests).toEqual([
+    "bun run test ./plugin/skills/drive-pr/ ./scripts/ ./tools/",
+  ]);
+});
+
+test("manual gates retain a staged path hidden by a later worktree edit", () => {
+  const root = fixture();
+  put(root, "scripts/example.test.ts", "export const staged = true;\n");
+  git(root, "add", "scripts/example.test.ts");
+  put(root, "scripts/example.test.ts");
+  put(root, "README.md", "changed");
+  expect(testNames(gateRun(false, undefined, root, {}))).toContain(
+    "bun run test ./scripts/",
+  );
 });
 
 test("the touched area's suites run once, even with nested directories", () => {
@@ -99,16 +109,29 @@ test("the touched area's suites run once, even with nested directories", () => {
   put(root, "tools/formal/new.ts");
   const tests = testNames(gateRun(false, undefined, root, {}));
   expect(tests).toHaveLength(1);
-  expect(tests[0]).toContain("./tools/");
-  expect(tests[0]).not.toContain("./tools/formal/");
+  expect(tests).toEqual(["bun run test ./tools/"]);
 });
 
-test("a changed test under a docs path still runs", () => {
+test("a changed test under a docs path still runs across discovery forms", () => {
   const root = fixture();
-  put(root, "design/new.test.ts");
-  expect(testNames(gateRun(false, undefined, root, {}))[0]).toContain(
-    "./design/new.test.ts",
-  );
+  for (const file of [
+    "design/new.test.ts",
+    "design/new.spec.ts",
+    "design/new_test.js",
+    "design/new_spec.tsx",
+  ]) {
+    put(root, file);
+    expect(testNames(gateRun(false, undefined, root, {}))).toContain(
+      `bun run test ./${file}`,
+    );
+    rmSync(join(root, file));
+  }
+});
+
+test("an executable path with only docs coverage runs the full set", () => {
+  const root = fixture();
+  put(root, "design/prototype.ts");
+  full(gateRun(false, undefined, root, {}));
 });
 
 test("no diff, unknown, deep, shared preload or unavailable base keeps full coverage", () => {

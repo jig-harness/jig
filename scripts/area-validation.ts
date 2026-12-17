@@ -44,7 +44,7 @@ const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
 const DIR = String.raw`\./(?:${STEP})+`;
 
 /** One test file as `./dir/name.test.ts`. */
-const FILE = String.raw`\./(?:${STEP})*(?!\.)[A-Za-z0-9._-]+\.test\.tsx?`;
+const FILE = String.raw`\./(?:${STEP})*(?!\.)[A-Za-z0-9._-]+(?:\.(?:test|spec)|_(?:test|spec))\.[cm]?[jt]sx?`;
 
 /** What the gate set's environment confines a test run to: a directory or a test file. */
 export const TEST_PATH = new RegExp(`^(?:${DIR}|${FILE})$`);
@@ -64,6 +64,9 @@ export const FILES_PER_SHARD = 80;
  * in the job output; a longer list runs the whole suite instead.
  */
 export const MAX_TEST_PATHS_LENGTH = 64 * 1024;
+
+/** A conservative Windows-safe bound for test arguments, below cmd.exe's limit. */
+export const MAX_TEST_COMMAND_PATHS_LENGTH = 24 * 1024;
 
 type Area = SharedCatalog["areas"][string];
 

@@ -333,14 +333,31 @@ export function changedFilesFromWorktree(
   const ancestor = git(["merge-base", base, "HEAD"]).trim();
   if (!ancestor || ancestor.startsWith("-") || /\s/.test(ancestor))
     throw new GitError("git merge-base returned no usable revision");
-  const tracked = git([
+  const committed = git([
     "diff",
     "-z",
     "--no-renames",
     "--name-only",
     ancestor,
+    "HEAD",
     "--",
   ]);
+  const staged = git([
+    "diff",
+    "-z",
+    "--no-renames",
+    "--name-only",
+    "--cached",
+    "--",
+  ]);
+  const unstaged = git(["diff", "-z", "--no-renames", "--name-only", "--"]);
   const untracked = git(["ls-files", "-z", "--others", "--exclude-standard"]);
-  return [...new Set([...splitPaths(tracked), ...splitPaths(untracked)])];
+  return [
+    ...new Set([
+      ...splitPaths(committed),
+      ...splitPaths(staged),
+      ...splitPaths(unstaged),
+      ...splitPaths(untracked),
+    ]),
+  ];
 }
