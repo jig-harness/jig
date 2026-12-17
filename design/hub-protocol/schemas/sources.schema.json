@@ -103,6 +103,16 @@
           "minItems": 0,
           "maxItems": 64,
           "uniqueItems": true
+        },
+        "actor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
         }
       }
     },

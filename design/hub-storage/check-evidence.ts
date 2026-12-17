@@ -37,7 +37,7 @@ function checkCharges(db: Database) {
   const subtotal = () =>
     db
       .query(
-        "SELECT CASE WHEN max(conflicted)=0 THEN sum(amount_micro) END FROM charge WHERE binding='scope' AND currency='USD'",
+        "SELECT CASE WHEN max(conflicted)=0 THEN sum(amount_micro) END FROM charge WHERE binding='scope' AND work_id='item' AND currency='USD'",
       )
       .values()[0]?.[0];
   assert.equal(report(first), 1);
@@ -87,6 +87,15 @@ function checkCharges(db: Database) {
   missing.set("unknown-run", "complete");
   assert.equal(completeCost(missing), null);
   assert.equal(completeCost(new Map(reports).set("earlier", "partial")), null);
+  assert.equal(completeCost(reports), 3_000_000);
+  assert.equal(
+    report(
+      { ...second, chargeId: "other-work", amountMicros: 1_000_000 },
+      "scope",
+      "other-work",
+    ),
+    1,
+  );
   assert.equal(completeCost(reports), 3_000_000);
   // A contradictory verified report cannot silently move the charge.
   assert.equal(report({ ...first, revision: 2, currency: "EUR" }), 1);

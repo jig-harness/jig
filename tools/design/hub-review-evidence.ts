@@ -225,6 +225,7 @@ export function coversReview(
   const expected = identities(inventory.threads, inventory.summaryFindings);
   if (
     inventory.reviewPage.total !== expected.length ||
+    new Set(expected).size !== expected.length ||
     expected.length > 10_000 ||
     replies.length > 256 ||
     replies.length !== inventory.assignments.length

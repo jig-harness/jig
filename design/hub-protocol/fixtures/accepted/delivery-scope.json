@@ -27,6 +27,8 @@
               "occurredAtMs": 1001,
               "eventKind": "scope",
               "criteriaDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "actor": "planner",
+              "reason": "initial delivery scope",
               "requiredPulls": [
                 {
                   "forgeId": "forge",
@@ -41,6 +43,8 @@
               "occurredAtMs": 1201000,
               "eventKind": "scope",
               "criteriaDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "actor": "planner",
+              "reason": "added required change",
               "requiredPulls": [
                 {
                   "forgeId": "forge",

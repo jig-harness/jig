@@ -102,6 +102,26 @@ test("replies cannot redistribute outcomes across frozen page boundaries", () =>
   ).toBe(false);
 });
 
+test("a frozen inventory cannot repeat an identity across page assignments", () => {
+  const firstThread = threads[0];
+  const firstOutcome = first.threadOutcomes[0];
+  if (!firstThread || !firstOutcome) throw new Error("missing first target");
+  const duplicate = {
+    ...inventory,
+    threads: [...threads.slice(0, 199), firstThread],
+  };
+  const repeatedFirst = {
+    ...first,
+    threadOutcomes: [...first.threadOutcomes.slice(0, 199), firstOutcome],
+  };
+  expect(
+    coversReview(duplicate, [
+      { ...firstReply, payload: repeatedFirst },
+      lastReply,
+    ]),
+  ).toBe(false);
+});
+
 test("each reply must belong to this attempt and order", () => {
   expect(
     coversReview(inventory, [

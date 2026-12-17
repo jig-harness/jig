@@ -1210,6 +1210,8 @@ export const ScopeRevision = Type.Object({
   ...eventStamp,
   eventKind: Type.Literal("scope"),
   criteriaDigest: Sha256Digest,
+  actor: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+  reason: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
   requiredPulls: Type.Array(Type.Object({
     forgeId: SubjectId, repo: RepoSlug, prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
   }, { additionalProperties: false }), { minItems: 0, maxItems: 64, uniqueItems: true }),
