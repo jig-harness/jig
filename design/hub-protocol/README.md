@@ -175,7 +175,7 @@ signed reply headers:
 | --- | --- |
 | `X-Jig-Instance-Id` | Authenticated hub instance ID |
 | `X-Jig-Recovery-Epoch` | Hub's active recovery epoch at signing time |
-| `X-Jig-Nonce` | Exact echo of the request `RFC 9421` `nonce` (or client `challenge` on `POST /v1/epoch` and `/v1/join*`) |
+| `X-Jig-Nonce` | Exact echo of the request `RFC 9421` `nonce` (or client `challenge` on `POST /v1/epoch`, `POST /v1/join` and `POST /v1/join-status`, or `redeemChallenge` on `POST /v1/join-redeem`) |
 | `X-Jig-Op` | Logical reply `kind` (for example, `work.granted`, `effect.refused`, `error`) |
 | `X-Jig-Version` | Integer schema version `v` of the reply (`1`) |
 | `X-Jig-Public-Key` | Hub Ed25519 public key (base64url) matching the client's [pinned hub identity](../../GLOSSARY.md#pinned-hub-identity) |
@@ -196,8 +196,10 @@ grant), clients must:
    `recoveryEpoch` where carried in body such as `epoch.current`) agree with
    the verified headers.
 
-On `/v1/*`, clients honor only the signed `payload.retryMs` and ignore unsigned
-HTTP `Retry-After` headers.
+On `/v1/*`, clients honor the signed Layer 2 `meta.retryMs` as the canonical
+retry delay (falling back to signed `payload.retryMs` only when `meta.retryMs`
+is absent or `null`, and rejecting conflicting values when both are present)
+and ignore unsigned HTTP `Retry-After` headers.
 
 #### Transport framing on `feed`, `auth`, `webhooks` and local harness
 
@@ -222,7 +224,7 @@ HTTP `Retry-After` headers.
   non-protocol text on `stdout`; diagnostics go strictly to `stderr`). Large
   thread lists (over 50 items) and full repository/PR context travel inside an
   immutable local snapshot file (`workerSnapshotFile`) referenced by
-  `snapshot.snapshotPath`, keeping every stdio work-order frame well below the
+  `snapshot.snapshotRef`, keeping every stdio work-order frame well below the
   64 KiB limit even with 32 bundles, 32 mounts and 32 connectors.
 
 ### Layer 2: Common JSON envelope
@@ -254,7 +256,7 @@ work-order frame uses one closed top-level JSON envelope:
 | `id` | String, `^[A-Za-z0-9._-]{1,128}$` | Stable logical message identifier chosen by the sender; reused unchanged across retries of the same logical message |
 | `replyTo` | Optional string, `^[A-Za-z0-9._-]{1,128}$` | Present on direct replies and coded error responses to correlate the answered request `id`; omitted on requests and unsolicited feed events; never `null` |
 | `payload` | Closed JSON object (`additionalProperties: false`) | Operation-specific fields for `(kind, v)`; contains no duplicated Layer 1 request headers |
-| `meta` | Optional closed JSON object (`additionalProperties: false`) on replies and errors only | Standardized tracing and clock envelope: `{ serverTimeMs, traceId, spanId?, requestId?, retryMs? }` where `traceId` is a non-zero 32-char lowercase hex `W3C` trace identifier, `spanId` is a non-zero 16-char lowercase hex span identifier, `requestId` is an optional correlation token, and `retryMs` is a non-negative integer duration or `null`. Layer 1 `traceparent` is an unsigned transport hint (all-zero trace or span IDs are rejected); Layer 2 `meta` sits inside the signed `/v1/*` response body and is authoritative for `serverTimeMs`, `traceId` and `retryMs`. When both `meta.retryMs` (non-null) and `payload.retryMs` appear on an `error` reply, they must be equal (enforced by the shared runtime validator); when both `meta.serverTimeMs` and `payload.serverTimeMs` appear, they report the same hub clock instant. |
+| `meta` | Optional closed JSON object (`additionalProperties: false`) on replies and errors only | Standardized tracing and clock envelope: `{ serverTimeMs, traceId, spanId?, requestId?, retryMs? }` where `traceId` is a non-zero 32-char lowercase hex `W3C` trace identifier, `spanId` is a non-zero 16-char lowercase hex span identifier, `requestId` is an optional correlation token, and `retryMs` is a non-negative integer duration or `null`. Layer 1 `traceparent` is an unsigned transport hint (all-zero trace or span IDs are rejected); Layer 2 `meta` sits inside the signed `/v1/*` response body and is the single canonical signed location for `serverTimeMs`, `traceId` and `retryMs`. Consumers honor signed `meta.retryMs` whenever it is non-null (including metadata-only replies without `payload.retryMs`), fall back to signed `payload.retryMs` only when `meta.retryMs` is omitted or `null`, and reject any reply where both `meta.retryMs` (non-null) and `payload.retryMs` appear with different values (enforced by the shared runtime validator). When both `meta.serverTimeMs` and `payload.serverTimeMs` appear, they report the same hub clock instant. |
 
 Error responses use `kind: "error"`, `v: 1` (with `replyTo` set to the request
 `id` whenever the request envelope parsed far enough to provide one), and

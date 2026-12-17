@@ -216,6 +216,20 @@
       "idempotencyClass": "read-idempotent",
       "replyKind": "health.status",
       "replySchemaRef": "identity.schema.json#/$defs/healthCheckReply",
+      "bindings": [
+        {
+          "route": "GET /health",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "GET /health",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ],
       "subOperations": [
         {
           "route": "POST /v1/health",
@@ -240,6 +254,26 @@
       "requestSchemaRef": "identity.schema.json#/$defs/viewerTokenIssueRequest",
       "replyKind": "viewer.token.issued",
       "replySchemaRef": "identity.schema.json#/$defs/viewerTokenIssuedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/tokens/issue",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/tokens/issue",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "admin-cli",
+          "audience": "local",
+          "direction": "admin-cli-to-hub",
+          "version": 1
+        }
+      ],
       "subOperations": [
         {
           "route": "POST /feed/tokens/refresh",
@@ -249,7 +283,21 @@
           "requestKind": "viewer.token.refresh",
           "requestSchemaRef": "identity.schema.json#/$defs/viewerTokenRefreshRequest",
           "replyKind": "viewer.token.issued",
-          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenIssuedReply"
+          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenIssuedReply",
+          "bindings": [
+            {
+              "route": "POST /feed/tokens/refresh",
+              "audience": "feed",
+              "direction": "client-to-hub",
+              "version": 1
+            },
+            {
+              "route": "POST /feed/tokens/refresh",
+              "audience": "auth",
+              "direction": "client-to-hub",
+              "version": 1
+            }
+          ]
         },
         {
           "route": "POST /feed/tokens/revoke",
@@ -259,7 +307,27 @@
           "requestKind": "viewer.token.revoke",
           "requestSchemaRef": "identity.schema.json#/$defs/viewerTokenRevokeRequest",
           "replyKind": "viewer.token.revoked",
-          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenRevokedReply"
+          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenRevokedReply",
+          "bindings": [
+            {
+              "route": "POST /feed/tokens/revoke",
+              "audience": "feed",
+              "direction": "client-to-hub",
+              "version": 1
+            },
+            {
+              "route": "POST /feed/tokens/revoke",
+              "audience": "auth",
+              "direction": "client-to-hub",
+              "version": 1
+            },
+            {
+              "route": "admin-cli",
+              "audience": "local",
+              "direction": "admin-cli-to-hub",
+              "version": 1
+            }
+          ]
         },
         {
           "route": "POST /feed/tokens/list",
@@ -269,7 +337,21 @@
           "requestKind": "viewer.token.list",
           "requestSchemaRef": "identity.schema.json#/$defs/viewerTokenListRequest",
           "replyKind": "viewer.token.list",
-          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenListReply"
+          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenListReply",
+          "bindings": [
+            {
+              "route": "POST /feed/tokens/list",
+              "audience": "feed",
+              "direction": "client-to-hub",
+              "version": 1
+            },
+            {
+              "route": "POST /feed/tokens/list",
+              "audience": "auth",
+              "direction": "client-to-hub",
+              "version": 1
+            }
+          ]
         }
       ]
     },
@@ -415,7 +497,21 @@
       "requestKind": "viewer.hello",
       "requestSchemaRef": "viewer.schema.json#/$defs/viewerHelloRequest",
       "replyKind": "viewer.hello",
-      "replySchemaRef": "viewer.schema.json#/$defs/viewerHelloReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/viewerHelloReply",
+      "bindings": [
+        {
+          "route": "POST /feed/hello",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/hello",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-02",
@@ -429,7 +525,28 @@
       "requestKind": "viewer.snapshot",
       "requestSchemaRef": "viewer.schema.json#/$defs/viewerSnapshotRequest",
       "replyKind": "viewer.snapshot",
-      "replySchemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "bindings": [
+        {
+          "route": "POST /feed/snapshot",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/snapshot",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_snapshot"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-03",
@@ -443,7 +560,21 @@
       "requestKind": "viewer.changes",
       "requestSchemaRef": "viewer.schema.json#/$defs/viewerChangesRequest",
       "replyKind": "viewer.batch",
-      "replySchemaRef": "viewer.schema.json#/$defs/viewerBatchReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/viewerBatchReply",
+      "bindings": [
+        {
+          "route": "POST /feed/changes",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/changes",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-04",
@@ -457,7 +588,28 @@
       "requestKind": "work.list",
       "requestSchemaRef": "viewer.schema.json#/$defs/workListRequest",
       "replyKind": "work.list",
-      "replySchemaRef": "viewer.schema.json#/$defs/workListReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/workListReply",
+      "bindings": [
+        {
+          "route": "POST /feed/work/list",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/work/list",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_work_list"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-05",
@@ -471,7 +623,28 @@
       "requestKind": "work.show",
       "requestSchemaRef": "viewer.schema.json#/$defs/workShowRequest",
       "replyKind": "work.show",
-      "replySchemaRef": "viewer.schema.json#/$defs/workShowReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "bindings": [
+        {
+          "route": "POST /feed/work/show",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/work/show",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_work_show"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-06",
@@ -482,7 +655,33 @@
       "version": 1,
       "scope": "cutover",
       "idempotencyClass": "read-idempotent",
-      "replySchemaRef": "viewer.schema.json#/$defs/watchRecord"
+      "replySchemaRef": "viewer.schema.json#/$defs/watchRecord",
+      "bindings": [
+        {
+          "route": "POST /feed/snapshot",
+          "audience": "feed",
+          "direction": "hub-to-client",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/snapshot",
+          "audience": "auth",
+          "direction": "hub-to-client",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/changes",
+          "audience": "feed",
+          "direction": "hub-to-client",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/changes",
+          "audience": "auth",
+          "direction": "hub-to-client",
+          "version": 1
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-07",
@@ -496,7 +695,28 @@
       "requestKind": "receipt.get",
       "requestSchemaRef": "viewer.schema.json#/$defs/feedReceiptGetRequest",
       "replyKind": "receipt.detail",
-      "replySchemaRef": "viewer.schema.json#/$defs/feedReceiptGetReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/feedReceiptGetReply",
+      "bindings": [
+        {
+          "route": "POST /feed/receipt/get",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/receipt/get",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_receipt_get"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-08",
@@ -510,7 +730,28 @@
       "requestKind": "thread.get",
       "requestSchemaRef": "viewer.schema.json#/$defs/feedThreadGetRequest",
       "replyKind": "thread.detail",
-      "replySchemaRef": "viewer.schema.json#/$defs/feedThreadGetReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/feedThreadGetReply",
+      "bindings": [
+        {
+          "route": "POST /feed/thread/get",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/thread/get",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_thread_get"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-09",
@@ -524,7 +765,28 @@
       "requestKind": "work.retry",
       "requestSchemaRef": "viewer.schema.json#/$defs/workRetryRequest",
       "replyKind": "request.recorded",
-      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/requests/retry",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/requests/retry",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_work_retry"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-10",
@@ -538,7 +800,28 @@
       "requestKind": "work.hold",
       "requestSchemaRef": "viewer.schema.json#/$defs/workHoldRequest",
       "replyKind": "request.recorded",
-      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/requests/hold",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/requests/hold",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_work_hold"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-11",
@@ -552,7 +835,28 @@
       "requestKind": "work.release",
       "requestSchemaRef": "viewer.schema.json#/$defs/workReleaseRequest",
       "replyKind": "request.recorded",
-      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/requests/release",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/requests/release",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_work_release"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-12",
@@ -566,7 +870,28 @@
       "requestKind": "work.stop",
       "requestSchemaRef": "viewer.schema.json#/$defs/workStopRequest",
       "replyKind": "request.recorded",
-      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/requestRecordedReply",
+      "bindings": [
+        {
+          "route": "POST /feed/requests/stop",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/requests/stop",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_work_stop"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-13",
@@ -580,7 +905,28 @@
       "requestKind": "request.show",
       "requestSchemaRef": "viewer.schema.json#/$defs/requestShowRequest",
       "replyKind": "request.status",
-      "replySchemaRef": "viewer.schema.json#/$defs/requestStatusReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/requestStatusReply",
+      "bindings": [
+        {
+          "route": "POST /feed/requests/show",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/requests/show",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_request_show"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-14",
@@ -604,7 +950,28 @@
       "requestKind": "host.capacity",
       "requestSchemaRef": "viewer.schema.json#/$defs/hostCapacityRequest",
       "replyKind": "host.capacity",
-      "replySchemaRef": "viewer.schema.json#/$defs/hostCapacityReply"
+      "replySchemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "bindings": [
+        {
+          "route": "POST /feed/fleet/hosts",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/fleet/hosts",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_host_capacity"
+        }
+      ]
     },
     {
       "opId": "OP-HOST-01",
@@ -666,7 +1033,21 @@
       "requestKind": "host.ack",
       "requestSchemaRef": "host.schema.json#/$defs/hostAckRequest",
       "replyKind": "host.acked",
-      "replySchemaRef": "host.schema.json#/$defs/hostAckReply"
+      "replySchemaRef": "host.schema.json#/$defs/hostAckReply",
+      "bindings": [
+        {
+          "route": "POST /v1/ack",
+          "audience": "host",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /v1/feed",
+          "audience": "host",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
     },
     {
       "opId": "OP-HOST-03",
@@ -1356,7 +1737,34 @@
       "direction": "client-to-hub",
       "version": 1,
       "scope": "later",
-      "idempotencyClass": "read-idempotent"
+      "idempotencyClass": "read-idempotent",
+      "bindings": [
+        {
+          "route": "POST /feed/inbox/list",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/inbox/list",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /v1/inbox/list",
+          "audience": "host",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /mcp",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1,
+          "mcpTool": "hub_inbox_list"
+        }
+      ]
     },
     {
       "opId": "OP-EXT-14",
@@ -1366,7 +1774,33 @@
       "direction": "client-to-hub",
       "version": 1,
       "scope": "later",
-      "idempotencyClass": "read-idempotent"
+      "idempotencyClass": "read-idempotent",
+      "bindings": [
+        {
+          "route": "POST /feed/analytics/query",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/analytics/query",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/analytics/export",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/analytics/export",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
     },
     {
       "opId": "OP-EXT-15",
@@ -1407,6 +1841,20 @@
       "version": 1,
       "scope": "later",
       "idempotencyClass": "keyed-replay",
+      "bindings": [
+        {
+          "route": "POST /feed/fleet/hosts/:hostId/config",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/fleet/hosts/:hostId/config",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ],
       "subOperations": [
         {
           "route": "POST /v1/config/get",
@@ -1424,7 +1872,21 @@
       "direction": "client-to-hub",
       "version": 1,
       "scope": "later",
-      "idempotencyClass": "keyed-replay"
+      "idempotencyClass": "keyed-replay",
+      "bindings": [
+        {
+          "route": "POST /feed/fleet/hosts/:hostId/ownership",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "version": 1
+        },
+        {
+          "route": "POST /feed/fleet/hosts/:hostId/ownership",
+          "audience": "auth",
+          "direction": "client-to-hub",
+          "version": 1
+        }
+      ]
     }
   ]
 }

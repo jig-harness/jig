@@ -6,6 +6,7 @@
   "payload": {
     "instanceId": "hub-prod-eu1",
     "hostId": "22222222222222222222222222222222",
+    "activeIncarnation": "inc-20261216-h1-01",
     "credentialId": "cred-h2-01",
     "sealedCredential": "eDI1NTE5X3NlYWxlZF9jcmVkZW50aWFsX2gyXzAx",
     "grantRevision": 1,

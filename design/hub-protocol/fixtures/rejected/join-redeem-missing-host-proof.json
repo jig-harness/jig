@@ -5,6 +5,7 @@
   "payload": {
     "joinGrantToken": "signed-grant-v1_h1_9a9a0001_hub-ed25519-sig",
     "redeemChallenge": "cmVkZWVtX2NoYWxsZW5nZV8wMQ",
+    "initialIncarnation": "inc-20261216-h1-01",
     "hostKeyFingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
     "encryptionKeyFingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
     "hubKeyFingerprint": "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"

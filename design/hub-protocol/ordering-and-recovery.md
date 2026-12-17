@@ -63,7 +63,14 @@ newline-delimited UTF-8 tuples:
    and rollback-resistant checkpoint `(checkpointKind, checkpointSeq)` verified
    against the hub's durable per-host high-water mark).
 5. **`scopeDigest`:** `sha256:<hex>` over `RFC 8785` canonicalization of
-   `{ fleetScope, repositories: sorted, ownedHosts: sorted, capabilities: sorted }`.
+   `{ fleetScope, repositories: sorted, teamIds: sorted, visibleHostIds: sorted, capabilities: sorted }`
+   (using empty arrays `[]` where a viewer has no teams or no visible hosts,
+   where `visibleHostIds` is the sorted canonical set of every host visible
+   under the viewer's `fleetScope`—owned hosts, authorized shared hosts and
+   post-cutover team hosts). Cursor validation, `OP-EFF-07` (`grant.propagate`)
+   and `OP-EXT-19` (`host.ownership.reassign`) all derive `scopeDigest` from
+   this single canonical input so any repository, team, capability or
+   visible-host transition deterministically changes the digest.
 6. **Content & bundle digests (`contextBundle`, `body`, `workspace`, `summary`):**
    - `contextBundle.digest`: `sha256:<hex>` over the deterministic sorted-path
      manifest of `(relativePath, fileMode, sha256(fileBytes))` for all regular
@@ -311,18 +318,29 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      when sender impossibility and absence are proved without relying on an
      unverified self-assertion or point-in-time read alone:
      - **(a) Durable pre-handoff local-burn attestation (`local-burn-attestation`):**
-       Under the host's protected single-writer admission journal (chained by
-       monotonic `journalSeq`, predecessor digest `journalPrevDigest`, and a
-       rollback-resistant checkpoint `(checkpointKind: "hub-highwater" |
-       "os-monotonic-counter", checkpointSeq)` with crash-unknown state),
-       `invocationId` transitioned atomically from `consume-pending` to
-       `burned-unused` **before** any handoff could start (mutually exclusive
-       with `handoff-started`), signed with the persistent Ed25519 signing key
-       (`jig-burn-v1` canonical bytes). The hub compares `journalSeq` and
-       `checkpointSeq` against its durable per-host high-water mark
-       (`lastBurnJournalSeq`, `lastBurnCheckpointSeq`) and fails closed
-       (`409 reconciliation-proof-invalid`, keeping exclusivity held) if a
-       restored or rolled-back local journal prefix is presented.
+       All local admission transitions (`consume-pending`, `handoff-started`,
+       `burned-unused`) append to a single hash-chained per-host
+       journal (`journalSeq`, predecessor digest `journalPrevDigest`) anchored
+       by an independently persisted, rollback-resistant `checkpointSeq`
+       (`checkpointKind: "hub-highwater" | "os-monotonic-counter"`) that
+       advances atomically on **both** `handoff-started` and `burned-unused`
+       and is tracked by the hub as `lastJournalCheckpointSeq` (exposed to the
+       host in `host.hello` and `effect.status`). `invocationId` must have
+       transitioned atomically from `consume-pending` to `burned-unused`
+       **before** any handoff could start (mutually exclusive with
+       `handoff-started`), signed with the persistent Ed25519 signing key
+       (`jig-burn-v1` canonical bytes) carrying the host's live
+       `checkpointSeq >= journalSeq`. The hub rejects any reused or
+       hash-chain-inconsistent `journalSeq`, verifies
+       `checkpointSeq >= journalSeq`, and enforces the monotonic rollback check
+       strictly on `checkpointSeq >= lastJournalCheckpointSeq` (updating
+       `lastJournalCheckpointSeq = max(lastJournalCheckpointSeq, checkpointSeq)`
+       rather than requiring strict ascending `journalSeq` across concurrent
+       lanes). Parallel lanes burning A at `seq 10` and B at `seq 12` therefore
+       reconcile cleanly in either order without stranding A, while a restored
+       or rolled-back local journal that dropped `handoff-started` fails the
+       `checkpointSeq` or hash-chain verification (`409 reconciliation-proof-invalid`,
+       keeping exclusivity held).
      - **(b) For `launch` after crash/restart (`runtime-fence`):** Invocation-bound
        runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS isolation
        fence (`fenceKind`: `cgroup-exited | job-object-closed |
@@ -332,11 +350,13 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        Hub-verified destination exclusion (`hubVerifiedAtMs`,
        `hubVerificationDigest` issued via `OP-EFF-03` `effect.status`, with
        `fenceKind` in `destination-token-revoked | pr-closed-before-push |
-       branch-deleted-and-protected`) proving that even an already-accepted
-       in-flight request for this `invocationId` can no longer commit at the
-       destination. Token revocation combined with a point-in-time ref or
-       reflog read alone does **not** exclude an already-accepted request; a
-       plain point-in-time forge read (such as observing the remote head moved
+       branch-deleted-and-protected`) paired with authoritative invocation
+       outcome evidence proving both that the target invocation did not already
+       commit and that no already-accepted in-flight request for this
+       `invocationId` can still commit at the destination. Token revocation
+       combined with a point-in-time ref or reflog read alone—or deleting a ref
+       before proving whether the original push already landed—never qualifies.
+       A plain point-in-time forge read (such as observing the remote head moved
        past expected) or a self-asserted new `incarnation` after a post-handoff
        crash is **never** sufficient to clear an uncertain push or merge—those
        must call `effect.escalate` (`OP-EFF-09`) and keep exclusivity held.
@@ -344,14 +364,16 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      Authenticated hub administrator runs `jig hub resolve-effect <reservationId>`
      only after establishing **both** verified sender exclusion
      (`senderExclusionProof`: host/process dead or credential revoked so no
-     queued write can still depart) **and** verified destination exclusion
-     (`destinationExclusionProof`: an invocation-bound destination fence that
-     excludes already-accepted in-flight writes, such as branch deletion plus
-     protection or a confirmed destination commit fence—never merely token
+     queued write can still depart) **and** authoritative invocation outcome
+     plus destination exclusion (`destinationExclusionProof`: first freezing
+     updates and confirming from authoritative destination audit/push logs that
+     the target invocation's commit did not already land—never deleting a ref
+     before verifying outcome—together with an invocation-bound destination
+     fence excluding any already-accepted in-flight write, never merely token
      revocation plus a point-in-time ref/reflog read) alongside
      `externalCheckSummary`, `operatorId`, `decision` (`applied | absent`),
-     `reason`, and `resolvedAtMs`. When evidence is inconclusive, the operator
-     keeps exclusivity held.
+     `reason`, and `resolvedAtMs`. When either proof is inconclusive, the
+     operator keeps exclusivity held.
 
 ## Host incarnation restart and fencing
 

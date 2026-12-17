@@ -1615,49 +1615,137 @@
           "minItems": 1,
           "maxItems": 50,
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["sourceInstanceId", "itemId", "action"],
-            "properties": {
-              "sourceInstanceId": {
-                "$ref": "common.schema.json#/$defs/subjectId"
-              },
-              "itemId": {
-                "$ref": "common.schema.json#/$defs/subjectId"
-              },
-              "action": {
-                "type": "string",
-                "enum": [
-                  "assign",
-                  "state-transition",
-                  "label-set",
-                  "comment",
-                  "create-followup"
-                ]
-              },
-              "state": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 64
-              },
-              "assignee": {
-                "$ref": "common.schema.json#/$defs/nullableString"
-              },
-              "labels": {
-                "type": "array",
-                "maxItems": 64,
-                "items": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 64
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceInstanceId",
+                  "itemId",
+                  "action",
+                  "assignee"
+                ],
+                "properties": {
+                  "sourceInstanceId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "itemId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "action": {
+                    "const": "assign"
+                  },
+                  "assignee": {
+                    "$ref": "common.schema.json#/$defs/nullableString"
+                  }
                 }
               },
-              "comment": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 16384
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sourceInstanceId", "itemId", "action", "state"],
+                "properties": {
+                  "sourceInstanceId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "itemId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "action": {
+                    "const": "state-transition"
+                  },
+                  "state": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sourceInstanceId", "itemId", "action", "labels"],
+                "properties": {
+                  "sourceInstanceId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "itemId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "action": {
+                    "const": "label-set"
+                  },
+                  "labels": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sourceInstanceId", "itemId", "action", "comment"],
+                "properties": {
+                  "sourceInstanceId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "itemId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "action": {
+                    "const": "comment"
+                  },
+                  "comment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sourceInstanceId", "itemId", "action", "title"],
+                "properties": {
+                  "sourceInstanceId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "itemId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "action": {
+                    "const": "create-followup"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "comment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  },
+                  "assignee": {
+                    "$ref": "common.schema.json#/$defs/nullableString"
+                  },
+                  "labels": {
+                    "type": "array",
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  }
+                }
               }
-            }
+            ]
           }
         }
       }
@@ -1723,6 +1811,15 @@
             "mergeableState": {
               "type": "string",
               "enum": ["clean", "dirty", "blocked", "behind", "unknown"]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "body": {
+              "type": "string",
+              "maxLength": 32768
             }
           }
         },
@@ -1750,6 +1847,22 @@
                 "minLength": 1,
                 "maxLength": 64
               }
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "body": {
+              "type": "string",
+              "maxLength": 32768
+            },
+            "comments": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "$ref": "common.schema.json#/$defs/sourceComment"
+              }
             }
           }
         },
@@ -1770,8 +1883,18 @@
               "path": {
                 "$ref": "common.schema.json#/$defs/relativePath"
               },
+              "line": {
+                "$ref": "common.schema.json#/$defs/nullableLineNumber"
+              },
               "resolved": {
                 "type": "boolean"
+              },
+              "comments": {
+                "type": "array",
+                "maxItems": 50,
+                "items": {
+                  "$ref": "common.schema.json#/$defs/sourceComment"
+                }
               }
             }
           }
@@ -1797,6 +1920,10 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128
+              },
+              "logExcerpt": {
+                "type": "string",
+                "maxLength": 16384
               }
             }
           }

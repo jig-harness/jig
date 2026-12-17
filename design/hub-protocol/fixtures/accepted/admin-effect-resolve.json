@@ -10,9 +10,9 @@
     "operatorId": "admin-alice",
     "decision": "absent",
     "senderExclusionProof": "Host h1 rebooted to inc-20261216-02 and installation token tok-4491 revoked at 1765900350000.",
-    "destinationExclusionProof": "Branch jig/feat-12 head unchanged after token revocation and reflog shows zero pushes.",
-    "externalCheckSummary": "Verified sender token revocation and post-revocation origin reflog; no push recorded.",
-    "reason": "Both sender and destination exclusion verified externally.",
+    "destinationExclusionProof": "Target ref refs/heads/jig/feat-12 frozen under branch-update ruleset rs-901 at 1765900380000, and forge authoritative receive-pack audit log verified zero commits for expectedNewHeadSha.",
+    "externalCheckSummary": "Verified sender token revocation, destination branch-update freeze fence, and authoritative forge audit log confirming invocation never landed.",
+    "reason": "Both sender exclusion and authoritative invocation outcome plus destination freeze fence verified externally.",
     "resolvedAtMs": 1765900400000
   }
 }

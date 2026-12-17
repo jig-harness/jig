@@ -28,6 +28,36 @@ const VALID_IDEMPOTENCY = new Set([
   "local-one-use-handoff",
 ]);
 
+const VALID_AUDIENCES = new Set([
+  "host",
+  "feed",
+  "auth",
+  "webhooks",
+  "local",
+  "outbound",
+  "internal",
+]);
+
+const VALID_DIRECTIONS = new Set([
+  "client-to-hub",
+  "hub-to-client",
+  "source-to-hub",
+  "hub-to-source",
+  "client-to-source",
+  "admin-cli-to-hub",
+  "hub-internal",
+  "dispatcher-to-worker",
+  "worker-to-dispatcher",
+  "person-to-harness",
+  "retired",
+]);
+
+const SUB_CATALOG_FILES = [
+  "catalog-identity-and-sources.md",
+  "catalog-host-and-worker.md",
+  "catalog-effects-and-extensions.md",
+] as const;
+
 const CATALOG_ROW_RE =
   /^\|\s*`(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`\s*\|\s*`([^`]+)`\s*\|\s*`[^`]+`\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|/gm;
 
@@ -124,6 +154,45 @@ function checkInventoryCompletePages(
   }
 }
 
+function checkBurnCheckpointOrder(
+  kind: unknown,
+  payload: Record<string, unknown>,
+  out: SemanticViolation[],
+): void {
+  if (kind !== "effect.reconcile" || payload.resolution !== "confirmed-absent")
+    return;
+  const ev = payload.absenceEvidence;
+  if (!isRecord(ev) || ev.kind !== "local-burn-attestation") return;
+  const { checkpointSeq, journalSeq } = ev;
+  if (
+    typeof checkpointSeq === "number" &&
+    typeof journalSeq === "number" &&
+    checkpointSeq < journalSeq
+  ) {
+    out.push({
+      rule: "burn-checkpoint-below-journal-seq",
+      message: `local-burn-attestation checkpointSeq (${checkpointSeq}) must be >= journalSeq (${journalSeq})`,
+    });
+  }
+}
+
+function checkNestedFrames(
+  kind: unknown,
+  payload: Record<string, unknown>,
+  out: SemanticViolation[],
+): void {
+  const list =
+    kind === "host.batch"
+      ? payload.events
+      : kind === "host.resync"
+        ? payload.activeOffers
+        : undefined;
+  if (!Array.isArray(list)) return;
+  for (const item of list) {
+    out.push(...checkSharedRuntimeSemantics(item));
+  }
+}
+
 export function checkSharedRuntimeSemantics(
   data: unknown,
 ): readonly SemanticViolation[] {
@@ -134,6 +203,8 @@ export function checkSharedRuntimeSemantics(
   checkErrorRetryConsistency(data, data.payload, violations);
   checkDutyTargetKind(data.kind, data.payload, violations);
   checkInventoryCompletePages(data.kind, data.payload, violations);
+  checkBurnCheckpointOrder(data.kind, data.payload, violations);
+  checkNestedFrames(data.kind, data.payload, violations);
   return violations;
 }
 
@@ -170,14 +241,195 @@ function lookupSchemaKindConst(
     : undefined;
 }
 
+interface RouteBinding {
+  readonly route: string;
+  readonly audience: string;
+  readonly direction: string;
+  readonly version: number;
+  readonly mcpTool?: string;
+}
+
+interface SubCatalogSection {
+  readonly transportLine: string;
+  readonly body: string;
+}
+
 interface RegistryContext {
   readonly catalogRows: ReadonlyMap<string, CatalogRow>;
+  readonly subCatalogSections: ReadonlyMap<string, SubCatalogSection>;
   readonly seen: Set<string>;
   readonly registeredRefs: Set<string>;
+  readonly routeKeys: Map<string, string>;
   readonly ajv: Ajv2020;
   readonly schemaIdByFile: ReadonlyMap<string, string>;
   readonly schemaDocsByFile: ReadonlyMap<string, Record<string, unknown>>;
   readonly failures: string[];
+}
+
+function parseSubCatalogSections(
+  protocolDir: string,
+): Map<string, SubCatalogSection> {
+  const sections = new Map<string, SubCatalogSection>();
+  const headingRe =
+    /^### `(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`[^\n]*$/gm;
+  for (const file of SUB_CATALOG_FILES) {
+    const text = readFileSync(join(protocolDir, file), "utf8");
+    const matches = [...text.matchAll(headingRe)];
+    matches.forEach((match, idx) => {
+      const opId = match[1];
+      const start = match.index ?? 0;
+      const end = matches[idx + 1]?.index ?? text.length;
+      if (opId === undefined) return;
+      const body = text.slice(start, end);
+      const transportMatch =
+        /^- \*\*Transport \/ Route & Proof:\*\* (.+)$/m.exec(body);
+      sections.set(opId, {
+        transportLine: transportMatch?.[1] ?? "",
+        body,
+      });
+    });
+  }
+  return sections;
+}
+
+function readStr(obj: Record<string, unknown>, key: string): string {
+  const val = obj[key];
+  return typeof val === "string" ? val : "";
+}
+
+function toRouteBinding(
+  item: Record<string, unknown>,
+  defaultVersion: number,
+): RouteBinding {
+  const version =
+    typeof item.version === "number" ? item.version : defaultVersion;
+  const mcpTool = typeof item.mcpTool === "string" ? item.mcpTool : undefined;
+  return {
+    route: readStr(item, "route"),
+    audience: readStr(item, "audience"),
+    direction: readStr(item, "direction"),
+    version,
+    ...(mcpTool !== undefined ? { mcpTool } : {}),
+  };
+}
+
+function extractBindings(
+  entry: Record<string, unknown>,
+  defaultVersion: number,
+): RouteBinding[] {
+  const rawBindings = Array.isArray(entry.bindings) ? entry.bindings : [entry];
+  return rawBindings
+    .filter(isRecord)
+    .map((item) => toRouteBinding(item, defaultVersion));
+}
+
+function checkRouteCollision(
+  opId: string,
+  label: string,
+  binding: RouteBinding,
+  requestKind: unknown,
+  ctx: RegistryContext,
+): void {
+  const isHttp =
+    binding.route.startsWith("POST /") || binding.route.startsWith("GET /");
+  if (binding.direction !== "client-to-hub" || !isHttp) return;
+  const reqKey = typeof requestKind === "string" ? requestKind : "*";
+  const routeKey = `${binding.audience}|${binding.route}|${binding.mcpTool ?? ""}|v${binding.version}|${reqKey}`;
+  const owner = ctx.routeKeys.get(routeKey);
+  if (owner !== undefined && owner !== opId) {
+    ctx.failures.push(
+      `registry ${label}: route binding "${routeKey}" collides with ${owner}`,
+    );
+  }
+  ctx.routeKeys.set(routeKey, opId);
+}
+
+function validateOneBinding(
+  opId: string,
+  label: string,
+  binding: RouteBinding,
+  requestKind: unknown,
+  ctx: RegistryContext,
+): void {
+  if (binding.route.length === 0) {
+    ctx.failures.push(`registry ${label}: missing non-empty route`);
+  }
+  if (!VALID_AUDIENCES.has(binding.audience)) {
+    ctx.failures.push(
+      `registry ${label}: invalid audience "${binding.audience}"`,
+    );
+  }
+  if (!VALID_DIRECTIONS.has(binding.direction)) {
+    ctx.failures.push(
+      `registry ${label}: invalid direction "${binding.direction}"`,
+    );
+  }
+  checkRouteCollision(opId, label, binding, requestKind, ctx);
+}
+
+const HTTP_ROUTE_RE = /`((?:GET|POST) \/(?:v1|feed|health|webhooks)[^`]*)`/g;
+const MCP_TOOL_RE = /`POST \/mcp`\s*\(`(hub_[a-z_]+)`\)/;
+
+function checkCatalogHttpRoutes(
+  opId: string,
+  transportLine: string,
+  routes: ReadonlySet<string>,
+  failures: string[],
+): void {
+  for (const match of transportLine.matchAll(HTTP_ROUTE_RE)) {
+    const expectedRoute = match[1];
+    if (
+      expectedRoute !== undefined &&
+      !expectedRoute.includes("{") &&
+      !routes.has(expectedRoute)
+    ) {
+      failures.push(
+        `registry ${opId}: catalog route "${expectedRoute}" missing from registry bindings`,
+      );
+    }
+  }
+}
+
+function checkCatalogMcpBinding(
+  opId: string,
+  transportLine: string,
+  bindings: readonly RouteBinding[],
+  failures: string[],
+): void {
+  const mcpTool = MCP_TOOL_RE.exec(transportLine)?.[1];
+  if (mcpTool === undefined) return;
+  const matched = bindings.some(
+    (b) => b.route === "POST /mcp" && b.mcpTool === mcpTool,
+  );
+  if (!matched) {
+    failures.push(
+      `registry ${opId}: catalog declares MCP tool "${mcpTool}" missing from registry bindings`,
+    );
+  }
+}
+
+function checkCatalogRouteBindings(
+  opId: string,
+  scope: unknown,
+  bindings: readonly RouteBinding[],
+  ctx: RegistryContext,
+): void {
+  if (scope !== "cutover") return;
+  const section = ctx.subCatalogSections.get(opId);
+  if (section === undefined) return;
+  const { transportLine } = section;
+  const audiences = new Set(bindings.map((b) => b.audience));
+  if (
+    transportLine.includes("`feed`/`auth`") &&
+    (!audiences.has("feed") || !audiences.has("auth"))
+  ) {
+    ctx.failures.push(
+      `registry ${opId}: catalog declares feed/auth transport but registry lacks feed or auth binding`,
+    );
+  }
+  const routes = new Set(bindings.map((b) => b.route));
+  checkCatalogHttpRoutes(opId, transportLine, routes, ctx.failures);
+  checkCatalogMcpBinding(opId, transportLine, bindings, ctx.failures);
 }
 
 function resolveFullSchemaRef(
@@ -263,6 +515,7 @@ function checkNamedRefList(
 function checkSubOperations(
   opId: string,
   list: unknown,
+  allBindings: RouteBinding[],
   ctx: RegistryContext,
 ): void {
   if (!Array.isArray(list)) return;
@@ -274,6 +527,11 @@ function checkSubOperations(
       !VALID_IDEMPOTENCY.has(sub.idempotencyClass)
     ) {
       ctx.failures.push(`registry ${label}: invalid idempotencyClass`);
+    }
+    const subBindings = extractBindings(sub, 1);
+    for (const binding of subBindings) {
+      validateOneBinding(opId, label, binding, sub.requestKind, ctx);
+      allBindings.push(binding);
     }
     checkRefAndKind(
       label,
@@ -295,17 +553,18 @@ function verifyRegistryEntry(
     ctx.failures.push(`registry.json[${index}]: missing string opId`);
     return;
   }
-  const { opId, idempotencyClass, route } = entry;
+  const { opId, idempotencyClass, scope } = entry;
   if (ctx.seen.has(opId)) ctx.failures.push(`registry.json: duplicate ${opId}`);
   ctx.seen.add(opId);
-  if (typeof route !== "string" || route.length === 0) {
-    ctx.failures.push(`registry ${opId}: missing non-empty route`);
-  }
   if (
     typeof idempotencyClass !== "string" ||
     !VALID_IDEMPOTENCY.has(idempotencyClass)
   ) {
     ctx.failures.push(`registry ${opId}: invalid idempotencyClass`);
+  }
+  const allBindings = extractBindings(entry, 1);
+  for (const binding of allBindings) {
+    validateOneBinding(opId, opId, binding, entry.requestKind, ctx);
   }
   checkCatalogRowParity(opId, entry, ctx);
   checkRefAndKind(
@@ -318,7 +577,8 @@ function verifyRegistryEntry(
   checkRefAndKind(opId, "reply", entry.replySchemaRef, entry.replyKind, ctx);
   checkNamedRefList(opId, "alternateReplies", entry.alternateReplies, ctx);
   checkNamedRefList(opId, "feedEvents", entry.feedEvents, ctx);
-  checkSubOperations(opId, entry.subOperations, ctx);
+  checkSubOperations(opId, entry.subOperations, allBindings, ctx);
+  checkCatalogRouteBindings(opId, scope, allBindings, ctx);
 }
 
 function isVersionedEnvelopeDef(def: unknown): boolean {
@@ -366,8 +626,10 @@ export function verifyOperationRegistry(
   );
   const ctx: RegistryContext = {
     catalogRows,
+    subCatalogSections: parseSubCatalogSections(protocolDir),
     seen: new Set<string>(),
     registeredRefs: new Set<string>(),
+    routeKeys: new Map<string, string>(),
     ajv,
     schemaIdByFile,
     schemaDocsByFile,

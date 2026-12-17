@@ -92,28 +92,24 @@
         }
       ]
     },
-    "dutyOfferTarget": {
+    "dutyNoticeTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind", "noticeKey", "occurrenceId"],
+      "properties": {
+        "dutyKind": { "const": "notice" },
+        "noticeKey": { "$ref": "common.schema.json#/$defs/subjectId" },
+        "occurrenceId": { "$ref": "common.schema.json#/$defs/subjectId" },
+        "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 },
+        "itemId": { "$ref": "common.schema.json#/$defs/subjectId" }
+      }
+    },
+    "dutyLabelsTarget": {
       "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["dutyKind", "noticeKey", "occurrenceId"],
-          "properties": {
-            "dutyKind": { "const": "notice" },
-            "noticeKey": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "occurrenceId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "prNumber": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 99999999
-            },
-            "itemId": { "$ref": "common.schema.json#/$defs/subjectId" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind", "labelDelta"],
+          "required": ["dutyKind", "prNumber", "labelDelta"],
           "properties": {
             "dutyKind": { "const": "labels" },
             "prNumber": {
@@ -144,94 +140,127 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["dutyKind", "itemId", "boardState"],
+          "required": ["dutyKind", "itemId", "labelDelta"],
           "properties": {
-            "dutyKind": { "const": "board" },
+            "dutyKind": { "const": "labels" },
             "itemId": { "$ref": "common.schema.json#/$defs/subjectId" },
-            "boardState": { "type": "string", "minLength": 1, "maxLength": 64 }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind", "prNumber"],
-          "properties": {
-            "dutyKind": { "const": "steward" },
-            "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind"],
-          "properties": {
-            "dutyKind": { "const": "reflection" },
-            "prNumber": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 99999999
-            },
-            "itemId": { "$ref": "common.schema.json#/$defs/subjectId" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind", "epicId"],
-          "properties": {
-            "dutyKind": { "const": "epic-accept" },
-            "epicId": { "$ref": "common.schema.json#/$defs/subjectId" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind", "prNumber"],
-          "properties": {
-            "dutyKind": { "const": "followup-settle" },
-            "prNumber": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 99999999
-            },
-            "itemId": { "$ref": "common.schema.json#/$defs/subjectId" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind", "defaultBranchSha"],
-          "properties": {
-            "dutyKind": { "const": "red-base-check" },
-            "defaultBranchSha": { "$ref": "common.schema.json#/$defs/gitSha40" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind", "prNumber"],
-          "properties": {
-            "dutyKind": { "const": "release-tag" },
-            "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind"],
-          "properties": {
-            "dutyKind": { "const": "progress-review" },
-            "epicId": { "$ref": "common.schema.json#/$defs/subjectId" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["dutyKind"],
-          "properties": {
-            "dutyKind": { "const": "conflict-rate-refresh" }
+            "labelDelta": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["add", "remove"],
+              "properties": {
+                "add": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+                },
+                "remove": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+                }
+              }
+            }
           }
         }
+      ]
+    },
+    "dutyBoardTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind", "itemId", "boardState"],
+      "properties": {
+        "dutyKind": { "const": "board" },
+        "itemId": { "$ref": "common.schema.json#/$defs/subjectId" },
+        "boardState": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "dutyStewardTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind", "prNumber"],
+      "properties": {
+        "dutyKind": { "const": "steward" },
+        "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 }
+      }
+    },
+    "dutyReflectionTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind"],
+      "properties": {
+        "dutyKind": { "const": "reflection" },
+        "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 },
+        "itemId": { "$ref": "common.schema.json#/$defs/subjectId" }
+      }
+    },
+    "dutyEpicAcceptTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind", "epicId"],
+      "properties": {
+        "dutyKind": { "const": "epic-accept" },
+        "epicId": { "$ref": "common.schema.json#/$defs/subjectId" }
+      }
+    },
+    "dutyFollowupSettleTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind", "prNumber"],
+      "properties": {
+        "dutyKind": { "const": "followup-settle" },
+        "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 },
+        "itemId": { "$ref": "common.schema.json#/$defs/subjectId" }
+      }
+    },
+    "dutyRedBaseCheckTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind", "defaultBranchSha"],
+      "properties": {
+        "dutyKind": { "const": "red-base-check" },
+        "defaultBranchSha": { "$ref": "common.schema.json#/$defs/gitSha40" }
+      }
+    },
+    "dutyReleaseTagTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind", "prNumber"],
+      "properties": {
+        "dutyKind": { "const": "release-tag" },
+        "prNumber": { "type": "integer", "minimum": 1, "maximum": 99999999 }
+      }
+    },
+    "dutyProgressReviewTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind"],
+      "properties": {
+        "dutyKind": { "const": "progress-review" },
+        "epicId": { "$ref": "common.schema.json#/$defs/subjectId" }
+      }
+    },
+    "dutyConflictRateRefreshTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dutyKind"],
+      "properties": {
+        "dutyKind": { "const": "conflict-rate-refresh" }
+      }
+    },
+    "dutyOfferTarget": {
+      "oneOf": [
+        { "$ref": "#/$defs/dutyNoticeTarget" },
+        { "$ref": "#/$defs/dutyLabelsTarget" },
+        { "$ref": "#/$defs/dutyBoardTarget" },
+        { "$ref": "#/$defs/dutyStewardTarget" },
+        { "$ref": "#/$defs/dutyReflectionTarget" },
+        { "$ref": "#/$defs/dutyEpicAcceptTarget" },
+        { "$ref": "#/$defs/dutyFollowupSettleTarget" },
+        { "$ref": "#/$defs/dutyRedBaseCheckTarget" },
+        { "$ref": "#/$defs/dutyReleaseTagTarget" },
+        { "$ref": "#/$defs/dutyProgressReviewTarget" },
+        { "$ref": "#/$defs/dutyConflictRateRefreshTarget" }
       ]
     },
     "prChangedEvent": {
@@ -443,70 +472,580 @@
           "$ref": "common.schema.json#/$defs/idToken"
         },
         "payload": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "streamSeq",
-            "offerId",
-            "workId",
-            "repo",
-            "dutyKind",
-            "target",
-            "ownerGeneration",
-            "evidenceRevision",
-            "evaluationGeneration",
-            "grantRevision",
-            "offerExpiresAtMs"
-          ],
-          "properties": {
-            "streamSeq": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "offerId": {
-              "$ref": "common.schema.json#/$defs/hex128"
-            },
-            "workId": {
-              "$ref": "common.schema.json#/$defs/subjectId"
-            },
-            "repo": {
-              "$ref": "common.schema.json#/$defs/repoSlug"
-            },
-            "dutyKind": {
-              "$ref": "common.schema.json#/$defs/dutyKind"
-            },
-            "target": {
-              "$ref": "#/$defs/dutyOfferTarget"
-            },
-            "ownerGeneration": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "evidenceRevision": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "evaluationGeneration": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "grantRevision": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "offerExpiresAtMs": {
-              "$ref": "common.schema.json#/$defs/epochMs"
-            },
-            "contextBundles": {
-              "type": "array",
-              "maxItems": 32,
-              "items": {
-                "$ref": "common.schema.json#/$defs/contextBundleRef"
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "notice" },
+                "target": { "$ref": "#/$defs/dutyNoticeTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
               }
             },
-            "requiredConnectors": {
-              "type": "array",
-              "maxItems": 32,
-              "items": {
-                "$ref": "common.schema.json#/$defs/connectorProfileId"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "labels" },
+                "target": { "$ref": "#/$defs/dutyLabelsTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "board" },
+                "target": { "$ref": "#/$defs/dutyBoardTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "steward" },
+                "target": { "$ref": "#/$defs/dutyStewardTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "reflection" },
+                "target": { "$ref": "#/$defs/dutyReflectionTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "epic-accept" },
+                "target": { "$ref": "#/$defs/dutyEpicAcceptTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "followup-settle" },
+                "target": { "$ref": "#/$defs/dutyFollowupSettleTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "red-base-check" },
+                "target": { "$ref": "#/$defs/dutyRedBaseCheckTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "release-tag" },
+                "target": { "$ref": "#/$defs/dutyReleaseTagTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "progress-review" },
+                "target": { "$ref": "#/$defs/dutyProgressReviewTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "streamSeq",
+                "offerId",
+                "workId",
+                "repo",
+                "dutyKind",
+                "target",
+                "ownerGeneration",
+                "evidenceRevision",
+                "evaluationGeneration",
+                "grantRevision",
+                "offerExpiresAtMs"
+              ],
+              "properties": {
+                "streamSeq": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerId": { "$ref": "common.schema.json#/$defs/hex128" },
+                "workId": { "$ref": "common.schema.json#/$defs/subjectId" },
+                "repo": { "$ref": "common.schema.json#/$defs/repoSlug" },
+                "dutyKind": { "const": "conflict-rate-refresh" },
+                "target": { "$ref": "#/$defs/dutyConflictRateRefreshTarget" },
+                "ownerGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evidenceRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "evaluationGeneration": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "grantRevision": { "$ref": "common.schema.json#/$defs/posSeq" },
+                "offerExpiresAtMs": {
+                  "$ref": "common.schema.json#/$defs/epochMs"
+                },
+                "contextBundles": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/contextBundleRef"
+                  }
+                },
+                "requiredConnectors": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/connectorProfileId"
+                  }
+                }
               }
             }
-          }
+          ]
         }
       }
     },
@@ -2320,6 +2859,15 @@
                 "mergeableState": {
                   "type": "string",
                   "enum": ["clean", "dirty", "blocked", "behind", "unknown"]
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "body": {
+                  "type": "string",
+                  "maxLength": 32768
                 }
               }
             },
@@ -2354,6 +2902,22 @@
                   "items": {
                     "$ref": "common.schema.json#/$defs/subjectId"
                   }
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "body": {
+                  "type": "string",
+                  "maxLength": 32768
+                },
+                "comments": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/sourceComment"
+                  }
                 }
               }
             },
@@ -2374,8 +2938,18 @@
                   "path": {
                     "$ref": "common.schema.json#/$defs/relativePath"
                   },
+                  "line": {
+                    "$ref": "common.schema.json#/$defs/nullableLineNumber"
+                  },
                   "resolved": {
                     "type": "boolean"
+                  },
+                  "comments": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/sourceComment"
+                    }
                   }
                 }
               }
@@ -2401,6 +2975,10 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128
+                  },
+                  "logExcerpt": {
+                    "type": "string",
+                    "maxLength": 16384
                   }
                 }
               }

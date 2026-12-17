@@ -1,0 +1,38 @@
+{
+  "kind": "host.batch",
+  "v": 1,
+  "id": "hb-bad-duty-01",
+  "replyTo": "hf-01",
+  "payload": {
+    "cursor": "cur-hb-1412",
+    "latestStreamSeq": 1412,
+    "grantRevision": 4,
+    "grantExpiresAtMs": 1766500000000,
+    "authorityGeneration": 7,
+    "serverTimeMs": 1765900800000,
+    "reset": false,
+    "events": [
+      {
+        "kind": "duty.offered",
+        "v": 1,
+        "id": "duty-batch-mismatch-01",
+        "payload": {
+          "streamSeq": 1412,
+          "offerId": "99999999999999999999999999990012",
+          "workId": "w7",
+          "repo": "acme/app",
+          "dutyKind": "labels",
+          "target": {
+            "dutyKind": "steward",
+            "prNumber": 7
+          },
+          "ownerGeneration": 3,
+          "evidenceRevision": 85,
+          "evaluationGeneration": 14,
+          "grantRevision": 4,
+          "offerExpiresAtMs": 1765900900000
+        }
+      }
+    ]
+  }
+}

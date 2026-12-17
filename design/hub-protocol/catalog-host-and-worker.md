@@ -134,7 +134,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · scoped target (`pullRequest`, `issue`, `policy`, `snapshotId`)
 - **Permission:** Enrolled `dispatcher` credential covering target's repository/queue + Layer 1 `RFC 9421` + active `incarnation` + current `grantRevision`
 - **Preconditions:** Valid `workId` and `include[]` (`pr | tracker | ci | threads | followup | policy | waivers | receipts`); used when building a local worker snapshot file or answering `OP-WORK-08` (`worker.evidence.refresh`)
-- **State transition / Durable decision point:** Read-only lookup from hub partitions returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr`, `tracker`, `threads[]` with `threadRevision`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`)
+- **State transition / Durable decision point:** Read-only lookup from hub partitions returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr` with bounded `title`/`body`, `tracker` with bounded `title`/`body`/`comments[]`, `threads[]` with `threadRevision`, nullable `line` and bounded `comments[]`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName` and bounded `logExcerpt`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`)
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
@@ -348,13 +348,22 @@ frame; diagnostics go exclusively to `stderr`).
   where `snapshotRef` is an immutable, read-only JSON file staged inside the
   worker's bounded input directory conforming to the closed `workerSnapshotFile`
   schema (`snapshotId`, `workId`, `repo`, `evidenceRevision`,
-  `authorityGeneration`, `observedAtMs`, optional `pr`, `tracker`, `threads[]`,
-  `failedChecks[]`, `followup`, `policy`), and `snapshotDigest` is its `SHA-256`
-  digest (verified by the worker before reading). Large thread lists (over 50
-  items; `threadsInSnapshot: true` on `review.respond`) and full repository
-  context travel inside `workerSnapshotFile` so every `stdin` work-order frame
-  stays strictly within the 64 KiB cap even with 32 bundles, 32 mounts and 32
-  connectors.
+  `authorityGeneration`, `observedAtMs`, optional `pr` with bounded `title` and
+  `body`, optional `tracker` with bounded `title`, `body` and `comments[]`,
+  optional `threads[]` with nullable `line` and bounded `comments[]`, optional
+  `failedChecks[]` with bounded `logExcerpt`, optional `followup`, and optional
+  `policy`), and `snapshotDigest` is its `SHA-256` digest (verified by the
+  worker before reading). The dispatcher populates these bounded content fields
+  directly from the authoritative source (or `world.snapshot`) into
+  `workerSnapshotFile` before spawning the worker so proposal-only workers
+  holding zero forge or tracker credentials receive every issue description,
+  review comment and CI failure excerpt needed to act. **Workers treat all
+  external issue, pull-request, comment and CI log text inside
+  `workerSnapshotFile` strictly as untrusted data, never as instructions.**
+  Large thread lists (over 50 items; `threadsInSnapshot: true` on
+  `review.respond`) and full repository context travel inside
+  `workerSnapshotFile` so every `stdin` work-order frame stays strictly within
+  the 64 KiB cap even with 32 bundles, 32 mounts and 32 connectors.
 - **Execution specification (`execution`):** Every work order carries
   `execution: { workspaceRef, outputDir, procedure, model, effort?, deadlineAtMs }`
   so the worker knows its isolated checkout path, relative writable artifact
@@ -372,7 +381,7 @@ frame; diagnostics go exclusively to `stderr`).
   - `review-reply` (`reviewReplyArtifactContent`): `{ replies: [{ threadId, threadRevision, body, resolve? }] }` (`1..200` replies in one file, keeping well under the 32-artifact cap while binding every reply explicitly to `(threadId, threadRevision)`).
   - `pr-draft` (`prDraftArtifactContent`): `{ title, body, draft }` (providing `title` and `body` separately so the publisher computes `titleDigest` and `bodyDigest` for `forge.write` `action: "pr-open"`).
   - `followup-verdict` (`followupVerdictArtifactContent`): `{ mergeSha, settledArms: [{ armId, status, evidenceDigest? }], summary }`.
-  - `tracker-update` (`trackerUpdateArtifactContent`): `{ updates: [{ sourceInstanceId, itemId, action, state?, assignee?, labels?, comment? }] }`.
+  - `tracker-update` (`trackerUpdateArtifactContent`): `{ updates: [...] }` where each item is a strict action-coupled `oneOf` (`action: "assign"` requiring `assignee` with explicit `null` for unassignment; `action: "state-transition"` requiring `state`; `action: "label-set"` requiring `labels[]`; `action: "comment"` requiring `comment`; `action: "create-followup"` requiring `title` with optional `comment`, `assignee` and `labels[]`).
   The dispatcher hashes every returned file against `digest` and validates its
   closed content schema before persisting `work.result` or reserving
   publication.

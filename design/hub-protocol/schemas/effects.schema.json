@@ -165,42 +165,184 @@
       ]
     },
     "trackerWriteTarget": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "sourceInstanceId",
-        "itemId",
-        "action",
-        "bodyDigest",
-        "bindingAuthorityGeneration"
-      ],
-      "properties": {
-        "sourceInstanceId": {
-          "$ref": "common.schema.json#/$defs/subjectId"
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "assignee",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "assign"
+            },
+            "assignee": {
+              "$ref": "common.schema.json#/$defs/nullableString"
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
         },
-        "itemId": {
-          "$ref": "common.schema.json#/$defs/subjectId"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "targetState",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "state-transition"
+            },
+            "targetState": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
         },
-        "action": {
-          "type": "string",
-          "enum": [
-            "assign",
-            "state-transition",
-            "label-set",
-            "comment",
-            "create-followup"
-          ]
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "labels",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "label-set"
+            },
+            "labels": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
         },
-        "assignee": {
-          "$ref": "common.schema.json#/$defs/nullableString"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "comment"
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
         },
-        "bodyDigest": {
-          "$ref": "common.schema.json#/$defs/sha256Digest"
-        },
-        "bindingAuthorityGeneration": {
-          "$ref": "common.schema.json#/$defs/posSeq"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "titleDigest",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "const": "create-followup"
+            },
+            "titleDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "assignee": {
+              "$ref": "common.schema.json#/$defs/nullableString"
+            },
+            "labels": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          }
         }
-      }
+      ]
     },
     "prMergeTarget": {
       "type": "object",
@@ -985,6 +1127,9 @@
             },
             "hubFenceVerifiedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "lastJournalCheckpointSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
             },
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"

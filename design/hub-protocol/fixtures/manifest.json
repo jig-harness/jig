@@ -1059,8 +1059,11 @@
       "path": "rejected/duty-offered-mismatched-kind.json",
       "schemaRef": "host.schema.json#/$defs/dutyOfferedEvent",
       "expect": "reject",
-      "description": "Rejects duty.offered where target.dutyKind disagrees with payload.dutyKind",
-      "expectedSemanticRule": "duty-kind-mismatch"
+      "description": "Rejects duty.offered structurally where target.dutyKind disagrees with payload.dutyKind",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload"
     },
     {
       "path": "rejected/inventory-complete-missing-total-pages.json",
@@ -1078,6 +1081,98 @@
         "required"
       ],
       "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/worker-snapshot-file-populated.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "accept",
+      "description": "workerSnapshotFile populated with bounded PR, tracker, review-thread and CI log content"
+    },
+    {
+      "path": "accepted/credential-refresh-request.json",
+      "schemaRef": "identity.schema.json#/$defs/credentialRefreshRequest",
+      "expect": "accept",
+      "description": "credential.refresh supplying fresh ephemeral X25519 encryptionPublicKey and fingerprint"
+    },
+    {
+      "path": "accepted/credential-refreshed-reply.json",
+      "schemaRef": "identity.schema.json#/$defs/credentialRefreshedReply",
+      "expect": "accept",
+      "description": "credential.refreshed returning sealedCredential sealed to the supplied X25519 key"
+    },
+    {
+      "path": "accepted/artifact-tracker-update-create-followup.json",
+      "schemaRef": "worker.schema.json#/$defs/trackerUpdateArtifactContent",
+      "expect": "accept",
+      "description": "trackerUpdateArtifactContent demonstrating create-followup with title and explicit null unassign"
+    },
+    {
+      "path": "rejected/host-batch-mismatched-duty-target.json",
+      "schemaRef": "host.schema.json#/$defs/hostBatchReply",
+      "expect": "reject",
+      "description": "Rejects host.batch containing a duty.offered whose outer dutyKind disagrees with target.dutyKind",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/events/0/payload"
+    },
+    {
+      "path": "rejected/join-status-pending-with-grant.json",
+      "schemaRef": "identity.schema.json#/$defs/joinStatusReply",
+      "expect": "reject",
+      "description": "Rejects join.status with status pending carrying joinGrantToken",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/work-stop-stage-missing-stage.json",
+      "schemaRef": "viewer.schema.json#/$defs/workStopRequest",
+      "expect": "reject",
+      "description": "Rejects work.stop with scope stage missing required stage field",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/tracker-write-assign-missing-assignee.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "Rejects effect.reserve tracker.write action assign missing required assignee field",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target"
+    },
+    {
+      "path": "rejected/duty-labels-missing-target-id.json",
+      "schemaRef": "host.schema.json#/$defs/dutyOfferedEvent",
+      "expect": "reject",
+      "description": "Rejects duty.offered dutyKind labels missing both prNumber and itemId",
+      "expectedKeywords": [
+        "anyOf",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target"
+    },
+    {
+      "path": "rejected/inventory-deletion-connector-self-asserted.json",
+      "schemaRef": "sources.schema.json#/$defs/intakeInventorySubmitRequest",
+      "expect": "reject",
+      "description": "Rejects intake.inventory.submit confirmedDeletion using connector self-asserted verified-source-read",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/confirmedDeletions/0"
+    },
+    {
+      "path": "rejected/reconcile-burn-checkpoint-below-seq.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "Rejects local-burn-attestation where checkpointSeq is lower than journalSeq",
+      "expectedSemanticRule": "burn-checkpoint-below-journal-seq"
     }
   ]
 }

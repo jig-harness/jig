@@ -17,7 +17,7 @@
       "journalSeq": 42,
       "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "checkpointKind": "hub-highwater",
-      "checkpointSeq": 41,
+      "checkpointSeq": 42,
       "burnedAtMs": 1765900057000,
       "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fMDE"
     }

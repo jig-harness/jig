@@ -68,11 +68,11 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Joining host or integration runtime → Hub · `host`
 - **Hub instance / Subject:** Listener-bound `instanceId` · approved `joinGrantToken`
-- **Permission:** Host Ed25519 signature (`hostProofSignature` in payload) over canonical UTF-8 bytes `jig-join-redeem-v1\n<instanceId>\n<recoveryEpoch>\n<sha256Hex(joinGrantToken)>\n<redeemChallenge>\n<hostKeyFingerprint>\n<encryptionKeyFingerprint>` verified against `publicKey` bound in `joinGrantToken`
-- **Preconditions:** Active `recoveryEpoch` in `X-Jig-Recovery-Epoch` header matches anchor (post-restore cancels in-flight grants), `joinGrantToken` unexpired and unconsumed, `hostKeyFingerprint`, `encryptionKeyFingerprint` and `hubKeyFingerprint` match the approved join, and access/uniqueness/host-cap checks re-verify atomically
-- **State transition / Durable decision point:** Under directory writer lock: validate, append to authorization ledger, then atomically consume `joinGrantToken`, write `hub_enrollments` with `grantRevision: 1`, `hostKind`, `totalSlots` and active `incarnation`, record `publicKey`, seal the new `credentialId` secret to `encryptionPublicKey` into `sealedCredential`, propagate `grantRevision: 1` to affected partitions, and return `join.redeemed` (`instanceId`, `hostId`, `credentialId`, `sealedCredential`, `grantRevision`, `grantExpiresAtMs`, `scope`)
-- **Allowed effects:** Host decrypts `sealedCredential` with ephemeral X25519 private key, wipes ephemeral private key, persists credential (mode `0600`) outside workspaces/backups, and proceeds to `OP-ID-06`
-- **Transport / Route & Proof:** `POST /v1/join-redeem` on `host` · `X-Jig-Recovery-Epoch` header + payload `hostProofSignature` over `redeemChallenge`; hub-signed reply (`join.redeemed`)
+- **Permission:** Host Ed25519 signature (`hostProofSignature` in payload) over canonical UTF-8 bytes `jig-join-redeem-v1\n<instanceId>\n<recoveryEpoch>\n<sha256Hex(joinGrantToken)>\n<redeemChallenge>\n<hostKeyFingerprint>\n<encryptionKeyFingerprint>\n<initialIncarnation>` verified against `publicKey` bound in `joinGrantToken`
+- **Preconditions:** Active `recoveryEpoch` in `X-Jig-Recovery-Epoch` header matches anchor (post-restore cancels in-flight grants), `joinGrantToken` unexpired and unconsumed, `initialIncarnation` is a fresh host boot incarnation token, `hostKeyFingerprint`, `encryptionKeyFingerprint` and `hubKeyFingerprint` match the approved join, and access/uniqueness/host-cap checks re-verify atomically
+- **State transition / Durable decision point:** Under directory writer lock: validate, append to authorization ledger, then atomically consume `joinGrantToken`, write `hub_enrollments` with `grantRevision: 1`, `hostKind`, `totalSlots` and `activeIncarnation = initialIncarnation`, record `publicKey`, seal the new `credentialId` secret to `encryptionPublicKey` into `sealedCredential`, propagate `grantRevision: 1` to affected partitions, and return `join.redeemed` (`instanceId`, `hostId`, `activeIncarnation`, `credentialId`, `sealedCredential`, `grantRevision`, `grantExpiresAtMs`, `scope`)
+- **Allowed effects:** Host decrypts `sealedCredential` with ephemeral X25519 private key, wipes ephemeral private key, persists credential (mode `0600`) and agreed `activeIncarnation` outside workspaces/backups, and proceeds to `OP-ID-06` using Layer 1 `X-Jig-Incarnation: <activeIncarnation>`
+- **Transport / Route & Proof:** `POST /v1/join-redeem` on `host` · `X-Jig-Recovery-Epoch` header + payload `hostProofSignature` over `redeemChallenge` and `initialIncarnation`; hub-signed reply (`join.redeemed`, echoing `redeemChallenge` in `X-Jig-Nonce`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 5s deadline; `at-most-once-no-retry` single-use redemption (on lost reply, operator revokes the stale enrollment via `OP-ID-09` and host runs a fresh `OP-ID-02` `join.start`)
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `stale-recovery-epoch`, `host-conflict`, `outside-scope`, `not-found`, `recovery-paused`, `internal-defect`
 
@@ -84,7 +84,7 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · enrolled `(hostId, incarnation)`
 - **Permission:** Enrolled credential (`dispatcher` or `integration` role) + Layer 1 `RFC 9421` signature + current `recoveryEpoch`
 - **Preconditions:** Caller supplies `hostMode` (`dispatcher | integration`), `packageDigest`, `protocolVersions[]`, `capabilities[]`, `ownerEligible`, optional `hostKind` (`personal | shared`), optional `totalSlots` (`0..200`), optional `localHeldSummary`, and optional `previousIncarnation` when cleanly restarting under a new boot incarnation with an intact persistent Ed25519 signing key
-- **State transition / Durable decision point:** Checks tested-set compatibility, active `grantRevision`, `authorityGeneration`, `ownerEligible` and quarantine state. If `previousIncarnation` is supplied and matches the host's currently active incarnation (with a valid Ed25519 proof), runs the two-phase directory-to-work fencing protocol ([ordering-and-recovery.md § Host incarnation restart and fencing](ordering-and-recovery.md#host-incarnation-restart-and-fencing)) promoting Layer 1 `X-Jig-Incarnation` as the active incarnation and fencing `previousIncarnation` (`409 incarnation-fenced` on any subsequent call using the old incarnation; retired incarnations can never be reused). Retrying a committed advance after a lost reply is `state-idempotent` and returns `200 host.hello`. Returns reply `kind: "host.hello"` carrying `instanceId`, `hostId`, `incarnation`, optional `fencedIncarnation`, `grantRevision`, `grantExpiresAtMs`, `authorityGeneration`, optional `bindingAuthorityGenerations`, `recoveryEpoch`, `quarantineActive`, `quarantineEndsAtMs` (`null` if open), `scope`, `manifestDigest`, and `serverTimeMs`.
+- **State transition / Durable decision point:** Checks tested-set compatibility, active `grantRevision`, `authorityGeneration`, `ownerEligible` and quarantine state. If `previousIncarnation` is supplied and matches the host's currently active incarnation (with a valid Ed25519 proof), runs the two-phase directory-to-work fencing protocol ([ordering-and-recovery.md § Host incarnation restart and fencing](ordering-and-recovery.md#host-incarnation-restart-and-fencing)) promoting Layer 1 `X-Jig-Incarnation` as the active incarnation and fencing `previousIncarnation` (`409 incarnation-fenced` on any subsequent call using the old incarnation; retired incarnations can never be reused). Retrying a committed advance after a lost reply is `state-idempotent` and returns `200 host.hello`. Returns reply `kind: "host.hello"` carrying `instanceId`, `hostId`, `incarnation`, optional `fencedIncarnation`, `grantRevision`, `grantExpiresAtMs`, `authorityGeneration`, optional `bindingAuthorityGenerations`, `recoveryEpoch`, `quarantineActive`, `quarantineEndsAtMs` (`null` if open), `scope`, `manifestDigest`, optional `lastJournalCheckpointSeq` (the hub's durable per-host journal rollback checkpoint sequence), and `serverTimeMs`.
 - **Allowed effects:** Authorizes caller to run `OP-HOST-20` (`host.held-state`), `OP-HOST-19` (`host.resync`), `OP-HOST-01` (`host.feed`) or intake (`OP-SRC-05`–`OP-SRC-08`) within `approvedScope` and `grantRevision`. Incompatible version fails closed (`426`) and leaves work pending.
 - **Transport / Route & Proof:** `POST /v1/hello` on `host` · Layer 1 `RFC 9421`; hub-signed reply
 - **Limits, Timeouts & Retries:** Body max 32 KiB; 2s deadline; safe idempotent retry with fresh `RFC 9421` nonce; honors signed `503 hub-busy` `retryMs`
@@ -96,10 +96,10 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** Enrolled dispatcher or integration runtime → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · enrolled `credentialId`
-- **Permission:** Active unexpired credential in its final 14-day rotation window (of 90-day lifetime) + Layer 1 `RFC 9421` signature + `idempotencyKey` (and optional `newPublicKey` + `newKeyFingerprint` when rotating the host signing key)
-- **Preconditions:** Enrollment not revoked/suspended; Layer 1 `X-Jig-Incarnation` matches active incarnation; owner scope still valid
-- **State transition / Durable decision point:** Under directory writer lock: validate, append to authorization ledger, then stage **one** replacement `credentialId` (with new 90-day expiry, never extending old expiry) and return `credential.refreshed` (`credentialId`, `grantRevision`, `grantExpiresAtMs`, `rotatedKey`, optional `sealedCredential`, optional `priorCredentialGraceEndsAtMs`); predecessor is atomically invalidated on first authenticated use of the replacement
-- **Allowed effects:** Host decrypts optional `sealedCredential` (when credential material rotated), persists atomically, and switches on next request; lost reply re-calls `credential.refresh` within window with a new `idempotencyKey` to overwrite the unactivated staged replacement
+- **Permission:** Active unexpired credential in its final 14-day rotation window (of 90-day lifetime) + Layer 1 `RFC 9421` signature + `idempotencyKey` (optional `newPublicKey` + `newKeyFingerprint` when rotating the host signing key, and optional fresh ephemeral X25519 `encryptionPublicKey` + `encryptionKeyFingerprint` when requesting sealed credential material)
+- **Preconditions:** Enrollment not revoked/suspended; Layer 1 `X-Jig-Incarnation` matches active incarnation; owner scope still valid; `newPublicKey`/`newKeyFingerprint` and `encryptionPublicKey`/`encryptionKeyFingerprint` are paired (`dependentRequired`)
+- **State transition / Durable decision point:** Under directory writer lock: validate, append to authorization ledger, then stage **one** replacement `credentialId` (with new 90-day expiry, never extending old expiry), seal any rotated credential secret to the supplied `encryptionPublicKey` into `sealedCredential` (omitting `sealedCredential` when no `encryptionPublicKey` was provided), and return `credential.refreshed` (`credentialId`, `grantRevision`, `grantExpiresAtMs`, `rotatedKey`, optional `sealedCredential`, optional `priorCredentialGraceEndsAtMs`); predecessor is atomically invalidated on first authenticated use of the replacement
+- **Allowed effects:** Host decrypts optional `sealedCredential` with its fresh ephemeral X25519 private key, wipes the ephemeral private key immediately, persists the staged credential atomically, and switches on next request; lost reply re-calls `credential.refresh` within window with a new `idempotencyKey` and fresh ephemeral X25519 key pair to overwrite the unactivated staged replacement
 - **Transport / Route & Proof:** `POST /v1/refresh` on `host` · Layer 1 `RFC 9421`; hub-signed reply
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; max 6 refreshes/hour per host
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `credential-suspended`, `stale-recovery-epoch`, `incarnation-fenced`, `outside-scope`, `rate-limited`, `recovery-paused`, `internal-defect`
@@ -216,10 +216,10 @@ Detailed specifications for Boundaries 1, 2 and 3. See
   - **Revocation:** `POST /feed/tokens/revoke` (by owning viewer with CSRF, or token self-revoke) or `OP-ID-09` (`jig hub revoke token <tokenId>` / `jig hub revoke viewer <viewer>`), persisted in the write-ahead authorization ledger; revoked tokens fail immediately with `401 token-revoked`.
 - **Preconditions:** Requested `capabilities[]` and optional `repositories[]` must be a subset of the issuer's active grant; raw token secret is returned **once** at issue/refresh and stored hashed (`SHA-256`) in the directory partition (never recoverable on replay)
 - **State transition / Durable decision point:** Directory partition commits hashed token row (and write-ahead authorization ledger on revoke); supports four sub-operations:
-  - `POST /feed/tokens/issue` (`viewer.token.issue` → `viewer.token.issued`, `at-most-once-no-retry`): mints one token and returns raw `token` once alongside `tokenId`, `tokenClass`, `capabilities[]`, optional `repositories[]`, `grantRevision`, `expiresAtMs`, `serverTimeMs`.
-  - `POST /feed/tokens/refresh` (`viewer.token.refresh` → `viewer.token.issued`, `at-most-once-no-retry`): rotates an unexpired token and returns the new raw `token` once.
+  - `POST /feed/tokens/issue` (`viewer.token.issue` → `viewer.token.issued`, `at-most-once-no-retry`): accepts optional nonsecret `clientCorrelationId` (echoed in `viewer.token.issued` and `viewer.token.list` so concurrent issues with identical scope can be disambiguated after a lost reply), mints one token, and returns raw `token` once alongside `tokenId`, optional `clientCorrelationId`, `tokenClass`, `capabilities[]`, optional `repositories[]`, `grantRevision`, `expiresAtMs`, `serverTimeMs`.
+  - `POST /feed/tokens/refresh` (`viewer.token.refresh` → `viewer.token.issued`, `at-most-once-no-retry`): rotates an unexpired token and returns the new raw `token` once. On a lost reply, the **previous token remains valid** until its short rotation grace window ends (or its original expiry, whichever comes first) or until explicitly revoked via `viewer.token.revoke`, allowing the caller to call `viewer.token.list`, revoke the orphaned replacement token, and issue a fresh token cleanly.
   - `POST /feed/tokens/revoke` (`viewer.token.revoke` → `viewer.token.revoked`, `state-idempotent`): revokes `tokenId` in the authorization ledger and returns `tokenId`, `revokedAtMs`, `alreadyRevoked`.
-  - `POST /feed/tokens/list` (`viewer.token.list` → `viewer.token.list`, `read-idempotent`): returns the caller's paged token metadata (`items[]` of `{ tokenId, tokenClass, capabilities, repositories?, createdAtMs, expiresAtMs, revokedAtMs }`, `page`, `serverTimeMs`) with zero raw secrets so a caller recovering from a lost issue/refresh reply can discover any orphaned `tokenId`, revoke it, and issue a fresh token.
+  - `POST /feed/tokens/list` (`viewer.token.list` → `viewer.token.list`, `read-idempotent`): returns the caller's paged token metadata (`items[]` of `{ tokenId, clientCorrelationId?, tokenClass, capabilities, repositories?, createdAtMs, expiresAtMs, revokedAtMs }`, `page`, `serverTimeMs`) with zero raw secrets so a caller recovering from a lost issue/refresh reply can identify any orphaned `tokenId` by `clientCorrelationId`, revoke it, and issue a fresh token.
 - **Allowed effects:** Authenticates `jig hub` CLI and `/mcp` tool calls strictly within the intersection of the token's declared scope (`capabilities[]`, `repositories[]`) and the principal's current live grant
 - **Transport / Route & Proof:** `POST /feed/tokens/issue`, `POST /feed/tokens/refresh`, `POST /feed/tokens/revoke`, `POST /feed/tokens/list` (`feed`/`auth` with CSRF for browser writes) and local server admin CLI
 - **Limits, Timeouts & Retries:** Max 20 active tokens per viewer; 2s deadline; `issue` and `refresh` are `at-most-once-no-retry` (on lost reply, call `viewer.token.list`, revoke any orphaned token via `viewer.token.revoke`, and issue a fresh token); `revoke` is `state-idempotent`; `list` is `read-idempotent`
@@ -357,16 +357,23 @@ Detailed specifications for Boundaries 1, 2 and 3. See
      (required equal to `pageSeq` when `complete === true`), `complete`
      (`boolean`), `consistencyMode` (`consistent-snapshot` |
      `individually-confirmed`), `presentIds[]` (max **500** item IDs per page),
-     `snapshotToken`, optional `providerSnapshotDigest` (provider-attested
-     digest over the consistent snapshot when `consistencyMode ===
-     "consistent-snapshot"`), and optional `confirmedDeletions[]` where each
-     deletion entry carries `{ subjectId, provenanceKind:
-     "trusted-provider-snapshot" | "verified-source-read", sourceStatus:
-     "deleted" | "closed" | "archived", coveredSourceRevision,
-     visibilityVerified: true, checkedAtMs }`. Partial scans (`complete: false`)
-     never delete rows. Authorization loss or ambiguous `403`/`404` reads are
-     treated as `unknown` and never submitted as deletions.
-- **State transition / Durable decision point:** Under partition lock: verify `scanBoundaryId` unexpired and `grantRevision` matches the issued scope and current enabled grant; record each page keyed by `(scanBoundaryId, pageSeq)`. On `complete: true`, **require** `totalPages === pageSeq`, verify every contiguous page `1..totalPages` was durably received with zero gaps (failing closed with `409 stale-revision` if any page is missing or reordered), and commit absent-row deletion **only** where `row.evidenceRevision <= baselineEvidenceRevision` and either (a) `consistencyMode === "consistent-snapshot"` with a Hub-verified `providerSnapshotDigest` covering the complete issued scope and live grant, or (b) the row has a matching `confirmedDeletions[]` entry with `visibilityVerified: true` and `coveredSourceRevision >= row.sourceRevision` (or Hub-verified per-row source check); unverified connectors mark absent rows `pending-confirmation` until a trusted source read confirms deletion
+     `providerSnapshotDigest` (provider-attested digest over the consistent
+     snapshot when `consistencyMode === "consistent-snapshot"`), and optional
+     `confirmedDeletions[]` where **every** deletion entry carries
+     Hub-verifiable evidence (`oneOf`): either (a) `provenanceKind:
+     "trusted-provider-snapshot"` with `{ subjectId, sourceStatus,
+     coveredSourceRevision, visibilityVerified: true, pageChainDigest,
+     providerSignature, checkedAtMs }` cryptographically bound by the source
+     provider to the exact submitted `1..totalPages` chain, `scanBoundaryId`,
+     issued scope and live `grantRevision`, or (b) `provenanceKind:
+     "hub-direct-verification"` with `{ subjectId, sourceStatus,
+     coveredSourceRevision, visibilityVerified: true, hubVerificationDigest,
+     checkedAtMs }` referencing a Hub-executed direct source verification read
+     for Hub-reachable sources. Connector self-assertions are rejected by
+     schema. Partial scans (`complete: false`) never delete rows. Authorization
+     loss or ambiguous `403`/`404` reads are treated as `unknown` and never
+     submitted as deletions.
+- **State transition / Durable decision point:** Under partition lock: verify `scanBoundaryId` unexpired and `grantRevision` matches the issued scope and current enabled grant; record each page keyed by `(scanBoundaryId, pageSeq)`. On `complete: true`, **require** `totalPages === pageSeq`, verify every contiguous page `1..totalPages` was durably received with zero gaps (failing closed with `409 stale-revision` if any page is missing or reordered), and commit absent-row deletion **only** where `row.evidenceRevision <= baselineEvidenceRevision` and Hub-verifiable evidence confirms deletion: either (a) a Hub-verified `trusted-provider-snapshot` (`providerSignature` + `pageChainDigest` matching the exact submitted contiguous page chain `1..totalPages`, `scanBoundaryId`, issued scope and live `grantRevision`), or (b) a Hub-executed direct source verification read (`hub-direct-verification` matching `hubVerificationDigest` and `coveredSourceRevision >= row.sourceRevision`). Where a private connector-only source lacks Hub-verifiable deletion provenance, the Hub **never** deletes on connector assertion—it marks the row `stale-unverified` and escalates for human confirmation.
 - **Allowed effects:** Safely reconciles closed/deleted items without false deletion from shifting pagination, dropped pages or untrusted scans
 - **Transport / Route & Proof:** `POST /v1/intake/inventory/start` and `POST /v1/intake/inventory/submit` on `host` · Layer 1 `RFC 9421`; hub-signed replies
 - **Limits, Timeouts & Retries:** Body max 1 MiB (max 500 `presentIds` per page across contiguous multi-page chain); 10s deadline; idempotent by `(scanBoundaryId, pageSeq, idempotencyKey)`
@@ -376,12 +383,14 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 
 All `OP-VIEW-*` operations (except direct browser writes `OP-VIEW-14`) serve the
 web/mobile app, the installed `jig hub` CLI and private MCP tools (`POST /mcp`
-exposing JSON-RPC tool bindings over the exact same schemas: `hub_snapshot`,
-`hub_inbox_list`, `hub_host_capacity`, `hub_work_list`, `hub_work_show`,
-`hub_receipt_get`, `hub_thread_get`, `hub_work_retry`, `hub_work_hold`,
-`hub_work_release`, `hub_work_stop`, `hub_request_show`) through one shared set
-of hub operations. Every response sets `Cache-Control: no-store` and carries
-`grantRevision`, `grantExpiresAtMs` and `serverTimeMs`.
+exposing JSON-RPC tool bindings over the exact same cutover schemas:
+`hub_snapshot`—which also serves cutover Inbox reads via `views: ["inbox"]`—
+`hub_host_capacity`, `hub_work_list`, `hub_work_show`, `hub_receipt_get`,
+`hub_thread_get`, `hub_work_retry`, `hub_work_hold`, `hub_work_release`,
+`hub_work_stop`, `hub_request_show`; dedicated `hub_inbox_list` is deferred to
+post-cutover `OP-EXT-13`) through one shared set of hub operations. Every
+response sets `Cache-Control: no-store` and carries `grantRevision`,
+`grantExpiresAtMs` and `serverTimeMs`.
 
 Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 

@@ -1,0 +1,62 @@
+{
+  "snapshotId": "55555555555555555555555555550085",
+  "workId": "w410",
+  "repo": "acme/app",
+  "evidenceRevision": 85,
+  "authorityGeneration": 7,
+  "observedAtMs": 1765903100000,
+  "pr": {
+    "prNumber": 7,
+    "branch": "jig/feat-7",
+    "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "mergeableState": "clean",
+    "title": "Add cache-aware retry window guard",
+    "body": "Implements bounded retry backoff and adds unit tests for cache hits."
+  },
+  "tracker": {
+    "sourceInstanceId": "linear-prod-1",
+    "itemId": "JIG-410",
+    "state": "In Progress",
+    "labels": ["area:hub", "size:s"],
+    "title": "Emit per-model cache token metrics on work results",
+    "body": "Capture input, output, cacheReadTokens, and cacheWriteTokens per model run.",
+    "comments": [
+      {
+        "author": "alice",
+        "body": "Keep omitted cache fields distinct from confirmed zero.",
+        "createdAtMs": 1765902000000
+      }
+    ]
+  },
+  "threads": [
+    {
+      "threadId": "thr-901",
+      "threadRevision": 3,
+      "path": "src/retry.ts",
+      "line": 42,
+      "resolved": false,
+      "comments": [
+        {
+          "author": "bob",
+          "body": "Should this clamp negative retry durations before returning?",
+          "createdAtMs": 1765902900000
+        }
+      ]
+    }
+  ],
+  "failedChecks": [
+    {
+      "provider": "github-actions",
+      "runId": "gha-run-8812",
+      "runAttempt": 1,
+      "checkName": "unit-tests",
+      "logExcerpt": "FAIL src/retry.test.ts: expected 0 to be greater than or equal to 1"
+    }
+  ],
+  "policy": {
+    "policyDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+    "policyVersion": 1,
+    "mergeDelegated": false
+  }
+}

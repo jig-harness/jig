@@ -23,6 +23,8 @@
         "provenanceKind": "trusted-provider-snapshot",
         "coveredSourceRevision": 120,
         "visibilityVerified": true,
+        "pageChainDigest": "sha256:9191919191919191919191919191919191919191919191919191919191919191",
+        "providerSignature": "cHJvdmlkZXJfc2lnbmVkX3NuYXBzaG90X2F0dGVzdGF0aW9uXzAx",
         "checkedAtMs": 1765900010000
       }
     ]

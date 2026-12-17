@@ -147,6 +147,20 @@ export const SortDirection = Type.Union([
   Type.Literal("desc"),
 ]);
 
+export const NullableLineNumber = Type.Union([
+  Type.Integer({ minimum: 1, maximum: 10_000_000 }),
+  Type.Null(),
+]);
+
+export const SourceComment = Type.Object(
+  {
+    author: Type.String({ minLength: 1, maxLength: 128 }),
+    body: Type.String({ minLength: 1, maxLength: 8192 }),
+    createdAtMs: EpochMs,
+  },
+  { additionalProperties: false },
+);
+
 export const LabelFilter = Type.Object(
   {
     any: Type.Optional(
@@ -610,6 +624,28 @@ export function assertSharedRuntimeSemantics(message: unknown): readonly string[
       errors.push("intake.inventory.submit with complete: true requires totalPages === pageSeq");
     }
   }
+  if (
+    record.kind === "effect.reconcile" &&
+    payload.resolution === "confirmed-absent" &&
+    typeof payload.absenceEvidence === "object" &&
+    payload.absenceEvidence !== null
+  ) {
+    const ev = payload.absenceEvidence as Record<string, unknown>;
+    if (
+      ev.kind === "local-burn-attestation" &&
+      typeof ev.checkpointSeq === "number" &&
+      typeof ev.journalSeq === "number" &&
+      ev.checkpointSeq < ev.journalSeq
+    ) {
+      errors.push("local-burn-attestation checkpointSeq must be >= journalSeq");
+    }
+  }
+  if (record.kind === "host.batch" && Array.isArray(payload.events)) {
+    for (const ev of payload.events) errors.push(...validateProtocolSemantics(ev));
+  }
+  if (record.kind === "host.resync" && Array.isArray(payload.activeOffers)) {
+    for (const offer of payload.activeOffers) errors.push(...validateProtocolSemantics(offer));
+  }
   return errors;
 }
 ```
@@ -692,22 +728,32 @@ export const JoinStatusRequest = RequestEnvelope(
 
 export const JoinStatusReply = ReplyEnvelope(
   "join.status",
-  Type.Object(
-    {
-      joinId: Hex128,
-      status: Type.Union([
-        Type.Literal("pending"),
-        Type.Literal("approved"),
-        Type.Literal("denied"),
-        Type.Literal("expired"),
-      ]),
-      challenge: Base64UrlToken,
-      joinGrantToken: Type.Optional(CursorToken),
-      redeemChallenge: Type.Optional(Base64UrlToken),
-      retryMs: Type.Optional(DurationMs),
-    },
-    { additionalProperties: false },
-  ),
+  Type.Union([
+    Type.Object(
+      {
+        joinId: Hex128,
+        status: Type.Literal("approved"),
+        challenge: Base64UrlToken,
+        joinGrantToken: CursorToken,
+        redeemChallenge: Base64UrlToken,
+        retryMs: Type.Optional(DurationMs),
+      },
+      { additionalProperties: false },
+    ),
+    Type.Object(
+      {
+        joinId: Hex128,
+        status: Type.Union([
+          Type.Literal("pending"),
+          Type.Literal("denied"),
+          Type.Literal("expired"),
+        ]),
+        challenge: Base64UrlToken,
+        retryMs: Type.Optional(DurationMs),
+      },
+      { additionalProperties: false },
+    ),
+  ]),
 );
 
 export const JoinRedeemRequest = RequestEnvelope(
@@ -716,6 +762,7 @@ export const JoinRedeemRequest = RequestEnvelope(
     {
       joinGrantToken: CursorToken,
       redeemChallenge: Base64UrlToken,
+      initialIncarnation: IdToken,
       hostKeyFingerprint: Sha256Digest,
       encryptionKeyFingerprint: Sha256Digest,
       hubKeyFingerprint: Sha256Digest,
@@ -731,6 +778,7 @@ export const JoinRedeemedReply = ReplyEnvelope(
     {
       instanceId: IdToken,
       hostId: Hex128,
+      activeIncarnation: IdToken,
       credentialId: IdToken,
       sealedCredential: Base64UrlToken,
       grantRevision: PosSeq,
@@ -788,6 +836,7 @@ export const HostHelloReply = ReplyEnvelope(
       quarantineEndsAtMs: Type.Optional(NullableEpochMs),
       scope: HostScope,
       manifestDigest: Sha256Digest,
+      lastJournalCheckpointSeq: Type.Optional(NonNegSeq),
       serverTimeMs: EpochMs,
     },
     { additionalProperties: false },
@@ -801,8 +850,18 @@ export const CredentialRefreshRequest = RequestEnvelope(
       idempotencyKey: SubjectId,
       newPublicKey: Type.Optional(Base64UrlToken),
       newKeyFingerprint: Type.Optional(Sha256Digest),
+      encryptionPublicKey: Type.Optional(Base64UrlToken),
+      encryptionKeyFingerprint: Type.Optional(Sha256Digest),
     },
-    { additionalProperties: false },
+    {
+      additionalProperties: false,
+      dependentRequired: {
+        newPublicKey: ["newKeyFingerprint"],
+        newKeyFingerprint: ["newPublicKey"],
+        encryptionPublicKey: ["encryptionKeyFingerprint"],
+        encryptionKeyFingerprint: ["encryptionPublicKey"],
+      },
+    },
   ),
 );
 
@@ -938,6 +997,7 @@ export const ViewerTokenIssueRequest = RequestEnvelope(
       capabilities: Type.Array(ViewerCapability, { minItems: 1, maxItems: 8 }),
       repositories: Type.Optional(Type.Array(RepoSlug, { maxItems: 500 })),
       ttlMs: DurationMs,
+      clientCorrelationId: Type.Optional(IdToken),
     },
     { additionalProperties: false },
   ),
@@ -953,6 +1013,7 @@ export const ViewerTokenIssuedReply = ReplyEnvelope(
       capabilities: Type.Array(ViewerCapability, { minItems: 1, maxItems: 8 }),
       repositories: Type.Optional(Type.Array(RepoSlug, { maxItems: 500 })),
       grantRevision: PosSeq,
+      clientCorrelationId: Type.Optional(IdToken),
       expiresAtMs: EpochMs,
       serverTimeMs: EpochMs,
     },
@@ -997,6 +1058,7 @@ export const ViewerTokenListReply = ReplyEnvelope(
         Type.Object(
           {
             tokenId: Hex128,
+            clientCorrelationId: Type.Optional(IdToken),
             tokenClass: Type.Union([
               Type.Literal("human-cli"),
               Type.Literal("human-mcp"),
@@ -1231,24 +1293,41 @@ export const IntakeInventorySubmitRequest = RequestEnvelope(
       providerSnapshotDigest: Type.Optional(Sha256Digest),
       confirmedDeletions: Type.Optional(
         Type.Array(
-          Type.Object(
-            {
-              subjectId: SubjectId,
-              provenanceKind: Type.Union([
-                Type.Literal("trusted-provider-snapshot"),
-                Type.Literal("verified-source-read"),
-              ]),
-              sourceStatus: Type.Union([
-                Type.Literal("deleted"),
-                Type.Literal("closed"),
-                Type.Literal("archived"),
-              ]),
-              coveredSourceRevision: PosSeq,
-              visibilityVerified: Type.Literal(true),
-              checkedAtMs: EpochMs,
-            },
-            { additionalProperties: false },
-          ),
+          Type.Union([
+            Type.Object(
+              {
+                subjectId: SubjectId,
+                provenanceKind: Type.Literal("trusted-provider-snapshot"),
+                sourceStatus: Type.Union([
+                  Type.Literal("deleted"),
+                  Type.Literal("closed"),
+                  Type.Literal("archived"),
+                ]),
+                coveredSourceRevision: PosSeq,
+                visibilityVerified: Type.Literal(true),
+                pageChainDigest: Sha256Digest,
+                providerSignature: Base64UrlToken,
+                checkedAtMs: EpochMs,
+              },
+              { additionalProperties: false },
+            ),
+            Type.Object(
+              {
+                subjectId: SubjectId,
+                provenanceKind: Type.Literal("hub-direct-verification"),
+                sourceStatus: Type.Union([
+                  Type.Literal("deleted"),
+                  Type.Literal("closed"),
+                  Type.Literal("archived"),
+                ]),
+                coveredSourceRevision: PosSeq,
+                visibilityVerified: Type.Literal(true),
+                hubVerificationDigest: Sha256Digest,
+                checkedAtMs: EpochMs,
+              },
+              { additionalProperties: false },
+            ),
+          ]),
           { maxItems: 100 },
         ),
       ),
@@ -1963,28 +2042,34 @@ export const WorkReleaseRequest = RequestEnvelope(
 
 export const WorkStopRequest = RequestEnvelope(
   "work.stop",
-  Type.Object(
-    {
-      scope: Type.Union([
-        Type.Literal("attempt"),
-        Type.Literal("drive"),
-        Type.Literal("stage"),
-      ]),
-      stage: Type.Optional(
-        Type.Union([
+  Type.Union([
+    Type.Object(
+      {
+        scope: Type.Literal("stage"),
+        stage: Type.Union([
           Type.Literal("pickup"),
           Type.Literal("drive"),
           Type.Literal("followup"),
           Type.Literal("steward"),
         ]),
-      ),
-      workId: SubjectId,
-      attempt: Type.Optional(PosSeq),
-      idempotencyKey: SubjectId,
-      reason: Type.String({ minLength: 1, maxLength: 256 }),
-    },
-    { additionalProperties: false },
-  ),
+        workId: SubjectId,
+        attempt: Type.Optional(PosSeq),
+        idempotencyKey: SubjectId,
+        reason: Type.String({ minLength: 1, maxLength: 256 }),
+      },
+      { additionalProperties: false },
+    ),
+    Type.Object(
+      {
+        scope: Type.Union([Type.Literal("attempt"), Type.Literal("drive")]),
+        workId: SubjectId,
+        attempt: Type.Optional(PosSeq),
+        idempotencyKey: SubjectId,
+        reason: Type.String({ minLength: 1, maxLength: 256 }),
+      },
+      { additionalProperties: false },
+    ),
+  ]),
 );
 
 export const RequestRecordedReply = ReplyEnvelope(
@@ -2128,86 +2213,120 @@ export const WorkOfferTarget = Type.Union([
   ),
 ]);
 
-export const DutyOfferTarget = Type.Union([
+export const DutyNoticeTarget = Type.Object(
+  {
+    dutyKind: Type.Literal("notice"),
+    noticeKey: SubjectId,
+    occurrenceId: SubjectId,
+    prNumber: Type.Optional(Type.Integer({ minimum: 1, maximum: 99_999_999 })),
+    itemId: Type.Optional(SubjectId),
+  },
+  { additionalProperties: false },
+);
+
+const DutyLabelDelta = Type.Object(
+  {
+    add: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 32 }),
+    remove: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 32 }),
+  },
+  { additionalProperties: false },
+);
+
+export const DutyLabelsTarget = Type.Union([
   Type.Object(
     {
-      dutyKind: Type.Literal("notice"),
-      noticeKey: SubjectId,
-      occurrenceId: SubjectId,
-      prNumber: Type.Optional(Type.Integer({ minimum: 1, maximum: 99_999_999 })),
+      dutyKind: Type.Literal("labels"),
+      prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
       itemId: Type.Optional(SubjectId),
+      labelDelta: DutyLabelDelta,
     },
     { additionalProperties: false },
   ),
   Type.Object(
     {
       dutyKind: Type.Literal("labels"),
-      prNumber: Type.Optional(Type.Integer({ minimum: 1, maximum: 99_999_999 })),
-      itemId: Type.Optional(SubjectId),
-      labelDelta: Type.Object(
-        {
-          add: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 32 }),
-          remove: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 32 }),
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      dutyKind: Type.Literal("board"),
       itemId: SubjectId,
-      boardState: Type.String({ minLength: 1, maxLength: 64 }),
+      labelDelta: DutyLabelDelta,
     },
     { additionalProperties: false },
   ),
-  Type.Object(
-    {
-      dutyKind: Type.Literal("steward"),
-      prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      dutyKind: Type.Literal("reflection"),
-      prNumber: Type.Optional(Type.Integer({ minimum: 1, maximum: 99_999_999 })),
-      itemId: Type.Optional(SubjectId),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    { dutyKind: Type.Literal("epic-accept"), epicId: SubjectId },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      dutyKind: Type.Literal("followup-settle"),
-      prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
-      itemId: Type.Optional(SubjectId),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    { dutyKind: Type.Literal("red-base-check"), defaultBranchSha: GitSha40 },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      dutyKind: Type.Literal("release-tag"),
-      prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    { dutyKind: Type.Literal("progress-review"), epicId: Type.Optional(SubjectId) },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    { dutyKind: Type.Literal("conflict-rate-refresh") },
-    { additionalProperties: false },
-  ),
+]);
+
+export const DutyBoardTarget = Type.Object(
+  {
+    dutyKind: Type.Literal("board"),
+    itemId: SubjectId,
+    boardState: Type.String({ minLength: 1, maxLength: 64 }),
+  },
+  { additionalProperties: false },
+);
+
+export const DutyStewardTarget = Type.Object(
+  {
+    dutyKind: Type.Literal("steward"),
+    prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
+  },
+  { additionalProperties: false },
+);
+
+export const DutyReflectionTarget = Type.Object(
+  {
+    dutyKind: Type.Literal("reflection"),
+    prNumber: Type.Optional(Type.Integer({ minimum: 1, maximum: 99_999_999 })),
+    itemId: Type.Optional(SubjectId),
+  },
+  { additionalProperties: false },
+);
+
+export const DutyEpicAcceptTarget = Type.Object(
+  { dutyKind: Type.Literal("epic-accept"), epicId: SubjectId },
+  { additionalProperties: false },
+);
+
+export const DutyFollowupSettleTarget = Type.Object(
+  {
+    dutyKind: Type.Literal("followup-settle"),
+    prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
+    itemId: Type.Optional(SubjectId),
+  },
+  { additionalProperties: false },
+);
+
+export const DutyRedBaseCheckTarget = Type.Object(
+  { dutyKind: Type.Literal("red-base-check"), defaultBranchSha: GitSha40 },
+  { additionalProperties: false },
+);
+
+export const DutyReleaseTagTarget = Type.Object(
+  {
+    dutyKind: Type.Literal("release-tag"),
+    prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
+  },
+  { additionalProperties: false },
+);
+
+export const DutyProgressReviewTarget = Type.Object(
+  { dutyKind: Type.Literal("progress-review"), epicId: Type.Optional(SubjectId) },
+  { additionalProperties: false },
+);
+
+export const DutyConflictRateRefreshTarget = Type.Object(
+  { dutyKind: Type.Literal("conflict-rate-refresh") },
+  { additionalProperties: false },
+);
+
+export const DutyOfferTarget = Type.Union([
+  DutyNoticeTarget,
+  DutyLabelsTarget,
+  DutyBoardTarget,
+  DutyStewardTarget,
+  DutyReflectionTarget,
+  DutyEpicAcceptTarget,
+  DutyFollowupSettleTarget,
+  DutyRedBaseCheckTarget,
+  DutyReleaseTagTarget,
+  DutyProgressReviewTarget,
+  DutyConflictRateRefreshTarget,
 ]);
 
 export const PrChangedEvent = RequestEnvelope(
@@ -2275,26 +2394,35 @@ export const WorkOfferedEvent = RequestEnvelope(
   ),
 );
 
+const dutyOfferCommonFields = {
+  streamSeq: PosSeq,
+  offerId: Hex128,
+  workId: SubjectId,
+  repo: RepoSlug,
+  ownerGeneration: PosSeq,
+  evidenceRevision: PosSeq,
+  evaluationGeneration: PosSeq,
+  grantRevision: PosSeq,
+  offerExpiresAtMs: EpochMs,
+  contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
+  requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
+};
+
 export const DutyOfferedEvent = RequestEnvelope(
   "duty.offered",
-  Type.Object(
-    {
-      streamSeq: PosSeq,
-      offerId: Hex128,
-      workId: SubjectId,
-      repo: RepoSlug,
-      dutyKind: DutyKind,
-      target: DutyOfferTarget,
-      ownerGeneration: PosSeq,
-      evidenceRevision: PosSeq,
-      evaluationGeneration: PosSeq,
-      grantRevision: PosSeq,
-      offerExpiresAtMs: EpochMs,
-      contextBundles: Type.Optional(Type.Array(ContextBundleRef, { maxItems: 32 })),
-      requiredConnectors: Type.Optional(Type.Array(ConnectorProfileId, { maxItems: 32 })),
-    },
-    { additionalProperties: false },
-  ),
+  Type.Union([
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("notice"), target: DutyNoticeTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("labels"), target: DutyLabelsTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("board"), target: DutyBoardTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("steward"), target: DutyStewardTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("reflection"), target: DutyReflectionTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("epic-accept"), target: DutyEpicAcceptTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("followup-settle"), target: DutyFollowupSettleTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("red-base-check"), target: DutyRedBaseCheckTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("release-tag"), target: DutyReleaseTagTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("progress-review"), target: DutyProgressReviewTarget }, { additionalProperties: false }),
+    Type.Object({ ...dutyOfferCommonFields, dutyKind: Type.Literal("conflict-rate-refresh"), target: DutyConflictRateRefreshTarget }, { additionalProperties: false }),
+  ]),
 );
 
 export const WorkStoppedEvent = RequestEnvelope(
@@ -2936,6 +3064,8 @@ export const WorldReadReply = ReplyEnvelope(
               Type.Literal("behind"),
               Type.Literal("unknown"),
             ]),
+            title: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+            body: Type.Optional(Type.String({ maxLength: 32_768 })),
           },
           { additionalProperties: false },
         ),
@@ -2948,6 +3078,9 @@ export const WorldReadReply = ReplyEnvelope(
             state: Type.String({ minLength: 1, maxLength: 64 }),
             labels: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 64 }),
             subjects: Type.Optional(Type.Array(SubjectId, { maxItems: 50 })),
+            title: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+            body: Type.Optional(Type.String({ maxLength: 32_768 })),
+            comments: Type.Optional(Type.Array(SourceComment, { maxItems: 50 })),
           },
           { additionalProperties: false },
         ),
@@ -2959,7 +3092,9 @@ export const WorldReadReply = ReplyEnvelope(
               threadId: SubjectId,
               threadRevision: PosSeq,
               path: Type.Optional(RelativePath),
+              line: Type.Optional(NullableLineNumber),
               resolved: Type.Boolean(),
+              comments: Type.Optional(Type.Array(SourceComment, { maxItems: 50 })),
             },
             { additionalProperties: false },
           ),
@@ -2974,6 +3109,7 @@ export const WorldReadReply = ReplyEnvelope(
               runId: IdToken,
               runAttempt: PosSeq,
               checkName: Type.String({ minLength: 1, maxLength: 128 }),
+              logExcerpt: Type.Optional(Type.String({ maxLength: 16_384 })),
             },
             { additionalProperties: false },
           ),
@@ -3564,26 +3700,58 @@ export const FollowupVerdictArtifactContent = Type.Object(
 export const TrackerUpdateArtifactContent = Type.Object(
   {
     updates: Type.Array(
-      Type.Object(
-        {
-          sourceInstanceId: SubjectId,
-          itemId: SubjectId,
-          action: Type.Union([
-            Type.Literal("assign"),
-            Type.Literal("state-transition"),
-            Type.Literal("label-set"),
-            Type.Literal("comment"),
-            Type.Literal("create-followup"),
-          ]),
-          state: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-          assignee: Type.Optional(NullableString),
-          labels: Type.Optional(
-            Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 64 }),
-          ),
-          comment: Type.Optional(Type.String({ minLength: 1, maxLength: 16_384 })),
-        },
-        { additionalProperties: false },
-      ),
+      Type.Union([
+        Type.Object(
+          {
+            sourceInstanceId: SubjectId,
+            itemId: SubjectId,
+            action: Type.Literal("assign"),
+            assignee: NullableString,
+          },
+          { additionalProperties: false },
+        ),
+        Type.Object(
+          {
+            sourceInstanceId: SubjectId,
+            itemId: SubjectId,
+            action: Type.Literal("state-transition"),
+            state: Type.String({ minLength: 1, maxLength: 64 }),
+          },
+          { additionalProperties: false },
+        ),
+        Type.Object(
+          {
+            sourceInstanceId: SubjectId,
+            itemId: SubjectId,
+            action: Type.Literal("label-set"),
+            labels: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 64 }),
+          },
+          { additionalProperties: false },
+        ),
+        Type.Object(
+          {
+            sourceInstanceId: SubjectId,
+            itemId: SubjectId,
+            action: Type.Literal("comment"),
+            comment: Type.String({ minLength: 1, maxLength: 16_384 }),
+          },
+          { additionalProperties: false },
+        ),
+        Type.Object(
+          {
+            sourceInstanceId: SubjectId,
+            itemId: SubjectId,
+            action: Type.Literal("create-followup"),
+            title: Type.String({ minLength: 1, maxLength: 256 }),
+            comment: Type.Optional(Type.String({ minLength: 1, maxLength: 16_384 })),
+            assignee: Type.Optional(NullableString),
+            labels: Type.Optional(
+              Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 64 }),
+            ),
+          },
+          { additionalProperties: false },
+        ),
+      ]),
       { minItems: 1, maxItems: 50 },
     ),
   },
@@ -3687,23 +3855,66 @@ export const ForgePrWriteTarget = Type.Object(
 
 export const ForgeWriteTarget = Type.Union([ForgePrOpenTarget, ForgePrWriteTarget]);
 
-export const TrackerWriteTarget = Type.Object(
-  {
-    sourceInstanceId: SubjectId,
-    itemId: SubjectId,
-    action: Type.Union([
-      Type.Literal("assign"),
-      Type.Literal("state-transition"),
-      Type.Literal("label-set"),
-      Type.Literal("comment"),
-      Type.Literal("create-followup"),
-    ]),
-    assignee: Type.Optional(NullableString),
-    bodyDigest: Sha256Digest,
-    bindingAuthorityGeneration: PosSeq,
-  },
-  { additionalProperties: false },
-);
+export const TrackerWriteTarget = Type.Union([
+  Type.Object(
+    {
+      sourceInstanceId: SubjectId,
+      itemId: SubjectId,
+      action: Type.Literal("assign"),
+      assignee: NullableString,
+      bodyDigest: Sha256Digest,
+      bindingAuthorityGeneration: PosSeq,
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      sourceInstanceId: SubjectId,
+      itemId: SubjectId,
+      action: Type.Literal("state-transition"),
+      targetState: Type.String({ minLength: 1, maxLength: 64 }),
+      bodyDigest: Sha256Digest,
+      bindingAuthorityGeneration: PosSeq,
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      sourceInstanceId: SubjectId,
+      itemId: SubjectId,
+      action: Type.Literal("label-set"),
+      labels: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 64 }),
+      bodyDigest: Sha256Digest,
+      bindingAuthorityGeneration: PosSeq,
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      sourceInstanceId: SubjectId,
+      itemId: SubjectId,
+      action: Type.Literal("comment"),
+      bodyDigest: Sha256Digest,
+      bindingAuthorityGeneration: PosSeq,
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      sourceInstanceId: SubjectId,
+      itemId: SubjectId,
+      action: Type.Literal("create-followup"),
+      titleDigest: Sha256Digest,
+      bodyDigest: Sha256Digest,
+      assignee: Type.Optional(NullableString),
+      labels: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 64 }),
+      ),
+      bindingAuthorityGeneration: PosSeq,
+    },
+    { additionalProperties: false },
+  ),
+]);
 
 export const PrMergeTarget = Type.Object(
   {
@@ -3899,6 +4110,7 @@ export const EffectStatusReply = ReplyEnvelope(
       evidenceDeadlineAtMs: Type.Optional(EpochMs),
       hubFenceDigest: Type.Optional(Sha256Digest),
       hubFenceVerifiedAtMs: Type.Optional(EpochMs),
+      lastJournalCheckpointSeq: Type.Optional(NonNegSeq),
       serverTimeMs: EpochMs,
     },
     { additionalProperties: false },

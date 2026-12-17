@@ -279,30 +279,59 @@
           "$ref": "common.schema.json#/$defs/replyMeta"
         },
         "payload": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["joinId", "status", "challenge"],
-          "properties": {
-            "joinId": {
-              "$ref": "common.schema.json#/$defs/hex128"
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "joinId",
+                "status",
+                "challenge",
+                "joinGrantToken",
+                "redeemChallenge"
+              ],
+              "properties": {
+                "joinId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "status": {
+                  "const": "approved"
+                },
+                "challenge": {
+                  "$ref": "common.schema.json#/$defs/base64UrlToken"
+                },
+                "joinGrantToken": {
+                  "$ref": "common.schema.json#/$defs/cursorToken"
+                },
+                "redeemChallenge": {
+                  "$ref": "common.schema.json#/$defs/base64UrlToken"
+                },
+                "retryMs": {
+                  "$ref": "common.schema.json#/$defs/durationMs"
+                }
+              }
             },
-            "status": {
-              "type": "string",
-              "enum": ["pending", "approved", "denied", "expired"]
-            },
-            "challenge": {
-              "$ref": "common.schema.json#/$defs/base64UrlToken"
-            },
-            "joinGrantToken": {
-              "$ref": "common.schema.json#/$defs/cursorToken"
-            },
-            "redeemChallenge": {
-              "$ref": "common.schema.json#/$defs/base64UrlToken"
-            },
-            "retryMs": {
-              "$ref": "common.schema.json#/$defs/durationMs"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["joinId", "status", "challenge"],
+              "properties": {
+                "joinId": {
+                  "$ref": "common.schema.json#/$defs/hex128"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": ["pending", "denied", "expired"]
+                },
+                "challenge": {
+                  "$ref": "common.schema.json#/$defs/base64UrlToken"
+                },
+                "retryMs": {
+                  "$ref": "common.schema.json#/$defs/durationMs"
+                }
+              }
             }
-          }
+          ]
         }
       }
     },
@@ -326,6 +355,7 @@
           "required": [
             "joinGrantToken",
             "redeemChallenge",
+            "initialIncarnation",
             "hostKeyFingerprint",
             "encryptionKeyFingerprint",
             "hubKeyFingerprint",
@@ -337,6 +367,9 @@
             },
             "redeemChallenge": {
               "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "initialIncarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
             },
             "hostKeyFingerprint": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -380,6 +413,7 @@
           "required": [
             "instanceId",
             "hostId",
+            "activeIncarnation",
             "credentialId",
             "sealedCredential",
             "grantRevision",
@@ -392,6 +426,9 @@
             },
             "hostId": {
               "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "activeIncarnation": {
+              "$ref": "common.schema.json#/$defs/idToken"
             },
             "credentialId": {
               "$ref": "common.schema.json#/$defs/idToken"
@@ -578,6 +615,9 @@
             "manifestDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
+            "lastJournalCheckpointSeq": {
+              "$ref": "common.schema.json#/$defs/nonNegSeq"
+            },
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
@@ -603,6 +643,12 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["idempotencyKey"],
+          "dependentRequired": {
+            "newPublicKey": ["newKeyFingerprint"],
+            "newKeyFingerprint": ["newPublicKey"],
+            "encryptionPublicKey": ["encryptionKeyFingerprint"],
+            "encryptionKeyFingerprint": ["encryptionPublicKey"]
+          },
           "properties": {
             "idempotencyKey": {
               "$ref": "common.schema.json#/$defs/subjectId"
@@ -611,6 +657,12 @@
               "$ref": "common.schema.json#/$defs/base64UrlToken"
             },
             "newKeyFingerprint": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "encryptionPublicKey": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "encryptionKeyFingerprint": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             }
           }
@@ -1007,6 +1059,9 @@
             },
             "ttlMs": {
               "$ref": "common.schema.json#/$defs/durationMs"
+            },
+            "clientCorrelationId": {
+              "$ref": "common.schema.json#/$defs/idToken"
             }
           }
         }
@@ -1072,6 +1127,9 @@
             },
             "grantRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
+            },
+            "clientCorrelationId": {
+              "$ref": "common.schema.json#/$defs/idToken"
             },
             "expiresAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
@@ -1251,6 +1309,9 @@
                 "properties": {
                   "tokenId": {
                     "$ref": "common.schema.json#/$defs/hex128"
+                  },
+                  "clientCorrelationId": {
+                    "$ref": "common.schema.json#/$defs/idToken"
                   },
                   "tokenClass": {
                     "type": "string",

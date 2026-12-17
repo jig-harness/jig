@@ -131,6 +131,22 @@
     "nullableNonNegSeq": {
       "oneOf": [{ "$ref": "#/$defs/nonNegSeq" }, { "type": "null" }]
     },
+    "nullableLineNumber": {
+      "oneOf": [
+        { "type": "integer", "minimum": 1, "maximum": 10000000 },
+        { "type": "null" }
+      ]
+    },
+    "sourceComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["author", "body", "createdAtMs"],
+      "properties": {
+        "author": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "createdAtMs": { "$ref": "#/$defs/epochMs" }
+      }
+    },
     "replyMeta": {
       "type": "object",
       "additionalProperties": false,

@@ -1,0 +1,26 @@
+{
+  "kind": "intake.inventory.submit",
+  "v": 1,
+  "id": "inv-bad-self-assert",
+  "payload": {
+    "idempotencyKey": "inv:scan1:selfassert",
+    "scanBoundaryId": "11111111111111111111111111111111",
+    "grantRevision": 5,
+    "pageSeq": 1,
+    "totalPages": 1,
+    "complete": true,
+    "consistencyMode": "individually-confirmed",
+    "presentIds": ["ENG-42"],
+    "snapshotToken": "snap-lin-01",
+    "confirmedDeletions": [
+      {
+        "subjectId": "ENG-11",
+        "sourceStatus": "deleted",
+        "provenanceKind": "verified-source-read",
+        "coveredSourceRevision": 120,
+        "visibilityVerified": true,
+        "checkedAtMs": 1765900010000
+      }
+    ]
+  }
+}

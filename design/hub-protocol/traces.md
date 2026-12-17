@@ -541,9 +541,9 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
 }
 ```
 
-### Branch B (`m11` concurrent human push): `effect.consume` refused → terminal `superseded` + `lease.release`
+### Branch B (`m11` concurrent human push): `effect.consume` refused → terminal `aborted` + `lease.release`
 
-Before `con-push-w7-a3` commits, a human pushes `dddd...` to `jig/feat-7`, advancing `evidenceRevision` monotonically from `81` to `82`. The hub refuses `effect.consume` with HTTP `409` (`effect.refused`); the host never runs `git push`, sends terminal `work.result` (`outcome: "superseded"`), and releases `leaseId`.
+Before `con-push-w7-a3` commits, a human pushes `dddd...` to `jig/feat-7`, advancing `evidenceRevision` monotonically from `81` to `82`. The hub refuses `effect.consume` with HTTP `409` (`effect.refused`); the host never runs `git push`, sends terminal `work.result` (`resultKind: "terminal"`, `outcome: "aborted"`), and releases `leaseId` with `reason: "superseded"`.
 
 <!-- schema: effects.schema.json#/$defs/effectRefusedReply -->
 ```json
@@ -560,6 +560,25 @@ Before `con-push-w7-a3` commits, a human pushes `dddd...` to `jig/feat-7`, advan
     "currentEvidenceRevision": 82,
     "code": "stale-revision",
     "currentHeadSha": "dddddddddddddddddddddddddddddddddddddddd"
+  }
+}
+```
+
+<!-- schema: host.schema.json#/$defs/workResultRequest -->
+```json
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "res-term-aborted-w7-a3",
+  "payload": {
+    "idempotencyKey": "result:w7:3:terminal-aborted",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "terminal",
+    "outcome": "aborted",
+    "evidenceRevision": 82,
+    "completedAtMs": 1765900056500
   }
 }
 ```
@@ -649,7 +668,7 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
       "journalSeq": 42,
       "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
       "checkpointKind": "hub-highwater",
-      "checkpointSeq": 41,
+      "checkpointSeq": 42,
       "burnedAtMs": 1765900106000,
       "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fdG9rZW5fMDE"
     }
@@ -786,7 +805,7 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
 
 ### Path 3B (Crash after handoff): `effect.escalate` (`OP-EFF-09`) → Admin CLI `operator-resolved`
 
-Host `h1` crashes *after* starting `git push` and before receiving the remote reply. On restart, a point-in-time read of the forge or a new host incarnation is **not** sufficient to prove the push cannot still land—nor is token revocation combined with a point-in-time ref/reflog read alone, because a request accepted by the forge before revocation can still commit afterward. `h1` calls `effect.escalate`, keeping exclusivity held and creating an Inbox alert. Only after an operator establishes both **sender exclusion** (host rebooted/fenced and installation token revoked so no new request can depart) and an invocation-bound **destination exclusion fence** that excludes already-accepted in-flight writes (here, deleting `refs/heads/jig/feat-12` and applying a branch-creation protection rule so an already-accepted non-create push can never commit) may the Server Admin CLI resolve the effect as `absent`; whenever destination exclusion is inconclusive, exclusivity stays held.
+Host `h1` crashes *after* starting `git push` and before receiving the remote reply. On restart, a point-in-time read of the forge or a new host incarnation is **not** sufficient to prove the push cannot still land—nor is token revocation combined with a point-in-time ref/reflog read alone, because a request accepted by the forge before revocation can still commit afterward. An operator must also **never** delete the target ref before proving whether the original push already landed, because deleting the ref destroys evidence of an already-applied push. `h1` calls `effect.escalate`, keeping exclusivity held and creating an Inbox alert. Only after an operator establishes both **sender exclusion** (host rebooted/fenced and installation token revoked so no new request can depart) and **authoritative invocation outcome plus destination exclusion** (freezing `refs/heads/jig/feat-12` under a branch-update lock/ruleset so no already-accepted in-flight update can commit, and then confirming from the forge's authoritative receive-pack/audit log that invocation `3b3b...0020` never landed and the ref remained at `expectedHeadSha`) may the Server Admin CLI resolve the effect as `absent`; whenever authoritative outcome or destination exclusion is inconclusive, exclusivity stays held.
 
 <!-- schema: effects.schema.json#/$defs/effectEscalateRequest -->
 ```json
@@ -836,9 +855,9 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
     "operatorId": "admin-alice",
     "decision": "absent",
     "senderExclusionProof": "Host h1 rebooted to inc-20261216-02 and installation token tok-4491 revoked at 1765900350000.",
-    "destinationExclusionProof": "Target ref refs/heads/jig/feat-12 deleted and locked under branch protection rule bp-901 at 1765900380000, excluding any already-accepted in-flight update for invocation 3b3b...0020.",
-    "externalCheckSummary": "Verified sender token revocation and destination branch-delete + protection fence excluding already-accepted writes.",
-    "reason": "Both sender exclusion and invocation-bound destination exclusion fence established; safe to release branch lock.",
+    "destinationExclusionProof": "Target ref refs/heads/jig/feat-12 frozen under branch-update ruleset rs-901 at 1765900380000 blocking all pushes, and forge authoritative receive-pack audit log verified zero commits for expectedNewHeadSha through 1765900395000.",
+    "externalCheckSummary": "Verified sender token revocation, destination branch-update freeze fence, and authoritative forge audit log confirming invocation 3b3b...0020 never landed.",
+    "reason": "Both sender exclusion and authoritative invocation outcome plus destination freeze fence established; safe to release branch lock.",
     "resolvedAtMs": 1765900400000
   }
 }
@@ -1495,6 +1514,7 @@ After `launch-exited`, durable proposal recording, and settled `git.push` of `ji
   "payload": {
     "joinGrantToken": "signed-grant-v1_h2_9a9a0002_hub-ed25519-sig",
     "redeemChallenge": "cmVkZWVtX2NoYWxsZW5nZV9oMl8wMg",
+    "initialIncarnation": "inc-20261216-h2-01",
     "hostKeyFingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
     "encryptionKeyFingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
     "hubKeyFingerprint": "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
@@ -1513,6 +1533,7 @@ After `launch-exited`, durable proposal recording, and settled `git.push` of `ji
   "payload": {
     "instanceId": "hub-prod-eu1",
     "hostId": "22222222222222222222222222222222",
+    "activeIncarnation": "inc-20261216-h2-01",
     "credentialId": "cred-h2-01",
     "sealedCredential": "eDI1NTE5X3NlYWxlZF9jcmVkZW50aWFsX2gyXzAx",
     "grantRevision": 1,

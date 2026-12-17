@@ -2054,33 +2054,67 @@
           "$ref": "common.schema.json#/$defs/idToken"
         },
         "payload": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["scope", "workId", "idempotencyKey", "reason"],
-          "properties": {
-            "scope": {
-              "type": "string",
-              "enum": ["attempt", "drive", "stage"]
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "scope",
+                "stage",
+                "workId",
+                "idempotencyKey",
+                "reason"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "stage"
+                },
+                "stage": {
+                  "type": "string",
+                  "enum": ["pickup", "drive", "followup", "steward"]
+                },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              }
             },
-            "stage": {
-              "type": "string",
-              "enum": ["pickup", "drive", "followup", "steward"]
-            },
-            "workId": {
-              "$ref": "common.schema.json#/$defs/subjectId"
-            },
-            "attempt": {
-              "$ref": "common.schema.json#/$defs/posSeq"
-            },
-            "idempotencyKey": {
-              "$ref": "common.schema.json#/$defs/subjectId"
-            },
-            "reason": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["scope", "workId", "idempotencyKey", "reason"],
+              "properties": {
+                "scope": {
+                  "type": "string",
+                  "enum": ["attempt", "drive"]
+                },
+                "workId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "attempt": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
+                },
+                "idempotencyKey": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              }
             }
-          }
+          ]
         }
       }
     },
