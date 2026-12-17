@@ -332,8 +332,10 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        Every entry `seq >= 1` carries `{ seq, prevDigest, entryKind,
        reservationId, invocationId, recordedAtMs, entryDigest }` where
        `entryDigest = sha256(RFC 8785({ entryKind, invocationId, prevDigest,
-       recordedAtMs, reservationId, seq }))`, and `checkpointSeq` is the
-       `journalSeq` of the newest `handoff-started` or `burned-unused` entry.
+       recordedAtMs, reservationId, seq }))`, and `checkpointSeq` /
+       `checkpointTipDigest` identify the newest entry (chain tip) of the
+       host's local handoff journal that the proof ends at (any entry kind:
+       `consume-pending`, `handoff-started`, or `burned-unused`).
        At `OP-EFF-02` (`effect.consume`), the host sends `journalTipSeq` and
        `journalTipDigest` (plus optional contiguous `anchorExtension[]`, max
        256 entries, whenever `journalTipSeq > lastAnchoredJournalSeq`). Parallel
@@ -342,8 +344,13 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        lastAnchoredJournalSeq`; when `journalTipSeq > lastAnchoredJournalSeq`,
        the Hub advances `(lastAnchoredJournalSeq, lastAnchoredTipDigest)` and
        adds `(journalTipSeq -> journalTipDigest)` to the incarnation's retained
-       anchor map **only** after cryptographically verifying every hash link in
-       `anchorExtension[]`. Before signing a `local-burn-attestation`, the host
+       anchor map **only** after cryptographically verifying that
+       `anchorExtension[]` starts from a Hub-retained anchor (either
+       `lastAnchoredJournalSeq` or an earlier retained anchor), recomputes every
+       `entryDigest` cleanly, and passes contiguously through
+       `(lastAnchoredJournalSeq, lastAnchoredTipDigest)` to
+       `(journalTipSeq, journalTipDigest)` (matching burn rule 4 so overlapping
+       concurrent consumes never fail needlessly). Before signing a `local-burn-attestation`, the host
        checks its independent monotonic rollback guard (outside the workspace)
        and **refuses to attest** if the counter exceeds what the journal holds
        (restored or cloned host images must be revoked per `hub-interfaces.md`).

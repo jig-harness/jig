@@ -382,7 +382,7 @@ Detailed specifications for Boundaries 1, 2 and 3. See
        `pageChainDigest = sha256(page1Digest || ... || pageNDigest)`
        (each `pageKDigest = sha256(RFC 8785({ scanBoundaryId, pageSeq: K,
        presentIds }))`) and `providerSignature` signs the exact `RFC 8785`
-       `RFC 8785` canonical JSON bytes of `{ baselineEvidenceRevision,
+       canonical JSON bytes of `{ baselineEvidenceRevision,
        completenessScope: "full-scope-complete", generatedAtMs,
        pageChainDigest, providerId, scanBoundaryId, scope, sourceInstanceId,
        totalPages }` under the Hub-pinned provider signing key, cryptographically

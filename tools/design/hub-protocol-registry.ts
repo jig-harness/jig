@@ -280,6 +280,9 @@ function validateOneBinding(
 const HTTP_ROUTE_RE = /`((?:GET|POST) \/(?:v1|feed|health|webhooks)[^`]*)`/g;
 const MCP_TOOL_RE = /`POST \/mcp`\s*\(`(hub_[a-z_]+)`\)/;
 const TRANSPORT_REPLY_PAIR_RE = /reply \(`([a-z0-9.-]+)` or `([a-z0-9.-]+)`\)/;
+const SUBOP_TUPLE_RE =
+  /`((?:GET|POST) \/[^`]+)` \(`([a-z0-9.-]+)` → `([a-z0-9.-]+)`, `([a-z-]+)`\)/g;
+const ROUTE_REPLY_RE = /`((?:GET|POST) \/[^`]+)` → `([a-z0-9.-]+)`/g;
 
 function hasExactTuple(
   bindings: readonly RouteBinding[],
@@ -492,6 +495,97 @@ function checkCatalogDeclaredReplies(
   );
 }
 
+type OwnerSlice = {
+  readonly route: string;
+  readonly requestKind: string;
+  readonly replyKind: string;
+  readonly idempotencyClass: string;
+  readonly direction: string;
+  readonly bindings: readonly RouteBinding[];
+};
+
+function toOwnerSlice(
+  record: Record<string, unknown>,
+  version: number,
+): OwnerSlice {
+  return {
+    route: readStr(record, "route"),
+    requestKind: readStr(record, "requestKind"),
+    replyKind: readStr(record, "replyKind"),
+    idempotencyClass: readStr(record, "idempotencyClass"),
+    direction: readStr(record, "direction"),
+    bindings: extractBindings(record, version),
+  };
+}
+
+function buildOwnerSlices(
+  entry: Record<string, unknown>,
+  version: number,
+): OwnerSlice[] {
+  const slices = [toOwnerSlice(entry, version)];
+  if (!Array.isArray(entry.subOperations)) return slices;
+  for (const sub of entry.subOperations) {
+    if (isRecord(sub)) slices.push(toOwnerSlice(sub, version));
+  }
+  return slices;
+}
+
+function checkCatalogSubOpTuples(
+  opId: string,
+  section: SubCatalogSection,
+  slices: readonly OwnerSlice[],
+  version: number,
+  failures: string[],
+): void {
+  const needsFeedAuth = section.transportLine.includes("`feed`/`auth`");
+  for (const match of section.body.matchAll(SUBOP_TUPLE_RE)) {
+    const [, route, reqKind, repKind, idem] = match;
+    if (!route || !reqKind || !repKind || !idem) continue;
+    const owner = slices.find(
+      (s) =>
+        s.route === route &&
+        s.requestKind === reqKind &&
+        s.replyKind === repKind &&
+        s.idempotencyClass === idem,
+    );
+    if (owner === undefined) {
+      failures.push(
+        `registry ${opId}: catalog sub-operation "${reqKind}" -> "${repKind}" (${idem}) missing exact route "${route}"`,
+      );
+      continue;
+    }
+    checkOneCatalogRoute(
+      opId,
+      route,
+      needsFeedAuth,
+      version,
+      owner.direction,
+      owner.bindings,
+      failures,
+    );
+  }
+}
+
+function checkCatalogRouteReplies(
+  opId: string,
+  section: SubCatalogSection,
+  slices: readonly OwnerSlice[],
+  failures: string[],
+): void {
+  for (const match of section.body.matchAll(ROUTE_REPLY_RE)) {
+    const [, route, repKind] = match;
+    if (!route || !repKind) continue;
+    const matched = slices.some(
+      (s) => s.route === route && s.replyKind === repKind,
+    );
+    if (!matched) {
+      failures.push(
+        `registry ${opId}: catalog route "${route}" -> "${repKind}" missing matching owner slice`,
+      );
+    }
+  }
+}
+
 function checkCatalogRouteBindings(
   opId: string,
   entry: Record<string, unknown>,
@@ -519,6 +613,11 @@ function checkCatalogRouteBindings(
     ctx.failures,
   );
   checkCatalogDeclaredReplies(opId, section, entry, ctx.failures);
+  if (Array.isArray(entry.subOperations) && entry.subOperations.length > 0) {
+    const slices = buildOwnerSlices(entry, version);
+    checkCatalogSubOpTuples(opId, section, slices, version, ctx.failures);
+    checkCatalogRouteReplies(opId, section, slices, ctx.failures);
+  }
 }
 
 function resolveFullSchemaRef(
@@ -655,15 +754,20 @@ function checkNamedRefList(
 
 function checkSubOpRouteOwnership(
   label: string,
-  subRoute: string,
+  ownerKind: "parent operation" | "sub-operation",
+  expectedRoute: string,
   binding: RouteBinding,
   failures: string[],
 ): void {
   const isSpecial =
     binding.route === "admin-cli" || binding.route === "POST /mcp";
-  if (!isSpecial && subRoute.length > 0 && binding.route !== subRoute) {
+  if (
+    !isSpecial &&
+    expectedRoute.length > 0 &&
+    binding.route !== expectedRoute
+  ) {
     failures.push(
-      `registry ${label}: binding route "${binding.route}" (${binding.audience}) does not match sub-operation route "${subRoute}"`,
+      `registry ${label}: binding route "${binding.route}" (${binding.audience}) does not match ${ownerKind} route "${expectedRoute}"`,
     );
   }
 }
@@ -689,7 +793,13 @@ function checkSubOperations(
     const subDir = readStr(sub, "direction");
     const subBindings = extractBindings(sub, parentVersion);
     for (const binding of subBindings) {
-      checkSubOpRouteOwnership(label, subRoute, binding, ctx.failures);
+      checkSubOpRouteOwnership(
+        label,
+        "sub-operation",
+        subRoute,
+        binding,
+        ctx.failures,
+      );
       validateOneBinding(
         opId,
         label,
@@ -720,6 +830,40 @@ function checkSubOperations(
   });
 }
 
+function validateParentBindings(
+  opId: string,
+  entry: Record<string, unknown>,
+  opVersion: number,
+  ctx: RegistryContext,
+): RouteBinding[] {
+  const opDir = readStr(entry, "direction");
+  const opRoute = readStr(entry, "route");
+  const hasSubOps =
+    Array.isArray(entry.subOperations) && entry.subOperations.length > 0;
+  const allBindings = extractBindings(entry, opVersion);
+  for (const binding of allBindings) {
+    if (hasSubOps) {
+      checkSubOpRouteOwnership(
+        opId,
+        "parent operation",
+        opRoute,
+        binding,
+        ctx.failures,
+      );
+    }
+    validateOneBinding(
+      opId,
+      opId,
+      binding,
+      opVersion,
+      opDir,
+      entry.requestKind,
+      ctx,
+    );
+  }
+  return allBindings;
+}
+
 function verifyRegistryEntry(
   entry: unknown,
   index: number,
@@ -739,19 +883,7 @@ function verifyRegistryEntry(
     ctx.failures.push(`registry ${opId}: invalid idempotencyClass`);
   }
   const opVersion = typeof entry.version === "number" ? entry.version : 1;
-  const opDir = readStr(entry, "direction");
-  const allBindings = extractBindings(entry, opVersion);
-  for (const binding of allBindings) {
-    validateOneBinding(
-      opId,
-      opId,
-      binding,
-      opVersion,
-      opDir,
-      entry.requestKind,
-      ctx,
-    );
-  }
+  const allBindings = validateParentBindings(opId, entry, opVersion, ctx);
   checkCatalogRowParity(opId, entry, ctx);
   checkRefAndKind(
     opId,

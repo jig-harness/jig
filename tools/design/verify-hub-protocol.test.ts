@@ -245,4 +245,90 @@ describe("verifyHubProtocolDesign", () => {
       rmSync(tempRoot, { recursive: true, force: true });
     }
   });
+
+  test("fails when a sub-operation auth binding tuple is moved onto its parent operation", () => {
+    const tempRoot = copyProtocolTree();
+    try {
+      mutateRegistry(tempRoot, (ops) => {
+        const op = ops.find((item) => item.opId === "OP-ID-13");
+        if (
+          !op ||
+          !Array.isArray(op.bindings) ||
+          !Array.isArray(op.subOperations)
+        )
+          return;
+        op.bindings.push({
+          route: "POST /feed/tokens/list",
+          audience: "auth",
+          direction: "client-to-hub",
+          version: 1,
+        });
+        const listSub = (
+          op.subOperations as Array<Record<string, unknown>>
+        ).find((sub) => sub.requestKind === "viewer.token.list");
+        if (listSub) {
+          listSub.bindings = [
+            {
+              route: "POST /feed/tokens/list",
+              audience: "feed",
+              direction: "client-to-hub",
+              version: 1,
+            },
+          ];
+        }
+      });
+      const summary = verifyHubProtocolDesign(tempRoot);
+      const hasFailure = (needle: string) =>
+        summary.failures.some((line) => line.includes(needle));
+      expect(
+        hasFailure(
+          'OP-ID-13: binding route "POST /feed/tokens/list" (auth) does not match parent operation route "POST /feed/tokens/issue"',
+        ),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          'OP-ID-13: missing exact auth binding tuple for "POST /feed/tokens/list"',
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("fails when viewer.token.list and viewer.token.refresh routes are swapped under unchanged schemas", () => {
+    const tempRoot = copyProtocolTree();
+    try {
+      mutateRegistry(tempRoot, (ops) => {
+        const op = ops.find((item) => item.opId === "OP-ID-13");
+        if (!op || !Array.isArray(op.subOperations)) return;
+        const subs = op.subOperations as Array<Record<string, unknown>>;
+        const refresh = subs.find(
+          (s) => s.requestKind === "viewer.token.refresh",
+        );
+        const list = subs.find((s) => s.requestKind === "viewer.token.list");
+        if (!refresh || !list) return;
+        const refreshRoute = refresh.route;
+        const refreshBindings = refresh.bindings;
+        refresh.route = list.route;
+        refresh.bindings = list.bindings;
+        list.route = refreshRoute;
+        list.bindings = refreshBindings;
+      });
+      const summary = verifyHubProtocolDesign(tempRoot);
+      const hasFailure = (needle: string) =>
+        summary.failures.some((line) => line.includes(needle));
+      expect(
+        hasFailure(
+          'OP-ID-13: catalog sub-operation "viewer.token.refresh" -> "viewer.token.issued" (at-most-once-no-retry) missing exact route "POST /feed/tokens/refresh"',
+        ),
+      ).toBe(true);
+      expect(
+        hasFailure(
+          'OP-ID-13: catalog sub-operation "viewer.token.list" -> "viewer.token.list" (read-idempotent) missing exact route "POST /feed/tokens/list"',
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
 });
