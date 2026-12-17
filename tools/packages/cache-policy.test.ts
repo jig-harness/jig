@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TURBO_JSON } from "./boundaries.ts";
-import { cachePolicyProblems } from "./cache-policy.ts";
+import {
+  cachePolicyProblems,
+  packageTurboProblems,
+  rootWorkspaceProblems,
+} from "./cache-policy.ts";
 import { listPackages } from "./evidence.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -90,4 +94,88 @@ test("an undeclared task, a remote cache, a daemon and a shared cache directory 
   expect(edited((t) => delete t.remoteCache)).toEqual(["cache-remote"]);
   expect(edited((t) => (t.daemon = true))).toEqual(["cache-daemon"]);
   expect(edited((t) => (t.cacheDir = ".turbo/cache"))).toEqual(["cache-dir"]);
+});
+
+test("a package's own turbo.json or turbo.jsonc is rejected", () => {
+  const present = new Set([
+    "packages/app/turbo.json",
+    "packages/hub/turbo.jsonc",
+  ]);
+  const found = packageTurboProblems(
+    ["packages/app", "packages/hub", "packages/harness"],
+    (path) => present.has(path),
+  );
+  expect(found.map((f) => f.file)).toEqual([
+    "packages/app/turbo.json",
+    "packages/hub/turbo.jsonc",
+  ]);
+  expect(found.every((f) => f.rule === "cache-package-turbo")).toBe(true);
+  expect(packageTurboProblems(["packages/app"], () => false)).toEqual([]);
+});
+
+test("envMode must be strict", () => {
+  expect(edited((t) => (t.envMode = "loose"))).toEqual(["cache-env-mode"]);
+  expect(edited((t) => delete t.envMode)).toEqual(["cache-env-mode"]);
+});
+
+test("environment variables on a cached task or the key come from the allow-list, with no wildcard", () => {
+  expect(
+    edited((t) => (t.globalEnv = ["JIG_PACKAGES_PLATFORM", "HOME"])),
+  ).toEqual(["cache-env-not-allowed"]);
+  expect(edited((t) => (t.globalEnv = ["JIG_PACKAGES_PLATFORM", "*"]))).toEqual(
+    ["cache-env-not-allowed"],
+  );
+  expect(edited((t) => (t.globalPassThroughEnv = ["HOME"]))).toEqual([
+    "cache-env-not-allowed",
+  ]);
+  expect(
+    edited((t) => (t.tasks.build = { ...t.tasks.build, env: ["PATH"] })),
+  ).toEqual(["cache-env-not-allowed"]);
+  expect(
+    edited(
+      (t) =>
+        (t.tasks.typecheck = { ...t.tasks.typecheck, passThroughEnv: ["!X"] }),
+    ),
+  ).toEqual(["cache-env-not-allowed"]);
+  // A task that is never cached may read what it needs.
+  expect(
+    edited((t) => (t.tasks.replay = { ...t.tasks.replay, env: ["HOME"] })),
+  ).toEqual([]);
+});
+
+test("the key must hold its named parts", () => {
+  expect(
+    edited(
+      (t) =>
+        (t.globalDependencies = (t.globalDependencies as string[]).filter(
+          (f) => f !== "bun.lock",
+        )),
+    ),
+  ).toEqual(["cache-key-missing"]);
+  expect(edited((t) => (t.globalEnv = []))).toEqual(["cache-key-missing"]);
+  expect(
+    edited(
+      (t) => (t.tasks.build = { ...t.tasks.build, dependsOn: ["generate"] }),
+    ),
+  ).toEqual(["cache-key-missing"]);
+  expect(
+    edited(
+      (t) => (t.tasks.typecheck = { ...t.tasks.typecheck, dependsOn: [] }),
+    ),
+  ).toEqual(["cache-key-missing", "cache-key-missing"]);
+});
+
+test("the root workspaces must be exactly packages/*", () => {
+  expect(rootWorkspaceProblems({ workspaces: ["packages/*"] })).toEqual([]);
+  for (const workspaces of [
+    undefined,
+    ["packages/*", "website"],
+    ["packages/*", "packages/*"],
+    ["website"],
+    { packages: ["packages/*"] },
+  ])
+    expect(rootWorkspaceProblems({ workspaces }).map((f) => f.rule)).toEqual([
+      "workspaces-root",
+    ]);
+  expect(rootWorkspaceProblems(null).length).toBe(1);
 });

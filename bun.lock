@@ -37,22 +37,37 @@
     "packages/app": {
       "name": "@jig/app",
       "version": "0.0.0",
+      "dependencies": {
+        "@jig/protocol": "workspace:*",
+      },
     },
     "packages/dispatcher": {
       "name": "@jig/dispatcher",
       "version": "0.0.0",
+      "dependencies": {
+        "@jig/protocol": "workspace:*",
+      },
     },
     "packages/harness": {
       "name": "@jig/harness",
       "version": "0.0.0",
+      "dependencies": {
+        "@jig/protocol": "workspace:*",
+      },
     },
     "packages/hub": {
       "name": "@jig/hub",
       "version": "0.0.0",
+      "dependencies": {
+        "@jig/protocol": "workspace:*",
+      },
     },
     "packages/integration": {
       "name": "@jig/integration",
       "version": "0.0.0",
+      "dependencies": {
+        "@jig/protocol": "workspace:*",
+      },
     },
     "packages/protocol": {
       "name": "@jig/protocol",

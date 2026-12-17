@@ -23,8 +23,13 @@ import {
   type Snapshot,
   TURBO_JSON,
 } from "./boundaries.ts";
-import { cachePolicyProblems } from "./cache-policy.ts";
 import {
+  cachePolicyProblems,
+  packageTurboProblems,
+  rootWorkspaceProblems,
+} from "./cache-policy.ts";
+import {
+  artifactDigest,
   clearEvidence,
   inputDigest,
   listPackages,
@@ -33,6 +38,7 @@ import {
 import {
   type Change,
   changesSince,
+  headCommit,
   mergeBase,
   revisionSource,
   worktreeSource,
@@ -100,6 +106,7 @@ export function comparisonStatus(
 function readScope(
   root: string,
   options: { base?: string; all?: boolean },
+  env: Record<string, string | undefined>,
 ): Scope {
   const reasons: string[] = [];
   const candidate = attempt(
@@ -109,18 +116,18 @@ function readScope(
   );
   if (options.all) reasons.push("--all was given");
   const ref = options.base ?? DEFAULT_BASE;
-  const mb = mergeBase(root, ref);
-  if (!mb) {
-    const why = `no merge base with ${ref}`;
-    reasons.push(why);
-    return {
-      candidate,
-      base: undefined,
-      changes: undefined,
-      reasons,
-      uncompared: why,
-    };
+  let mb: string | undefined;
+  try {
+    mb = mergeBase(root, ref);
+  } catch (error) {
+    const why = `the merge base with ${ref} cannot be found: ${error instanceof Error ? error.message : String(error)}`;
+    return noBase(candidate, reasons, why);
   }
+  if (!mb) return noBase(candidate, reasons, `no merge base with ${ref}`);
+  if (inCi(env) && attempt(() => headCommit(root), "HEAD", reasons) === mb)
+    reasons.push(
+      "HEAD is the merge base, so there is no change to compare; running everything",
+    );
   const base = readBase(root, mb, reasons);
   return {
     candidate,
@@ -135,18 +142,42 @@ function readScope(
   };
 }
 
+function noBase(
+  candidate: Snapshot | undefined,
+  reasons: string[],
+  why: string,
+): Scope {
+  reasons.push(why);
+  return {
+    candidate,
+    base: undefined,
+    changes: undefined,
+    reasons,
+    uncompared: why,
+  };
+}
+
 /** The base snapshot; a base from before the boundary map is not an error. */
 function readBase(
   root: string,
   mb: string,
   reasons: string[],
 ): { snapshot: Snapshot | undefined; uncompared?: string } {
-  if (revisionSource(root, mb).read(MAP_PATH) === undefined) {
+  const source = revisionSource(root, mb);
+  let files: string[];
+  try {
+    files = source.files();
+  } catch (error) {
+    const why = `the base is unreadable: ${error instanceof Error ? error.message : String(error)}`;
+    reasons.push(why);
+    return { snapshot: undefined, uncompared: why };
+  }
+  if (!files.includes(MAP_PATH)) {
     reasons.push(`the base revision predates ${MAP_PATH}`);
     return { snapshot: undefined };
   }
   const snapshot = attempt(
-    () => readSnapshot(revisionSource(root, mb)),
+    () => readSnapshot(source),
     "the base is unreadable",
     reasons,
   );
@@ -190,10 +221,20 @@ function preflight(root: string): number | undefined {
       NAME,
       "the pinned Turborepo is not installed; run bun install",
     );
-  const policy = cachePolicyProblems(
-    JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
-    Object.fromEntries(listPackages(root).map((p) => [p.name, p.scripts])),
-  );
+  const packages = listPackages(root);
+  const policy = [
+    ...cachePolicyProblems(
+      JSON.parse(readFileSync(turboJson, "utf8")) as unknown,
+      Object.fromEntries(packages.map((p) => [p.name, p.scripts])),
+    ),
+    ...packageTurboProblems(
+      packages.map((p) => p.dir),
+      (path) => existsSync(join(root, path)),
+    ),
+    ...rootWorkspaceProblems(
+      JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as unknown,
+    ),
+  ];
   if (!policy.length) return undefined;
   reportFindings(policy);
   return 1;
@@ -215,6 +256,14 @@ function judge(
     unreadable: found.unreadable,
     digests: Object.fromEntries(
       packages.map((p) => [p.name, inputDigest(root, p.name, packages)]),
+    ),
+    outputDigests: Object.fromEntries(
+      packages.map((p) => [
+        p.name,
+        existsSync(join(root, p.dir, "dist"))
+          ? artifactDigest(join(root, p.dir, "dist"))
+          : undefined,
+      ]),
     ),
     base: scope.base,
     candidate: scope.candidate,
@@ -239,7 +288,8 @@ export async function checkPackages(
 ): Promise<number> {
   const stopped = preflight(root);
   if (stopped !== undefined) return stopped;
-  const scope = readScope(root, options);
+  const { env = process.env } = options;
+  const scope = readScope(root, options, env);
   const { candidate } = scope;
   if (!candidate) return couldNotCheck(NAME, scope.reasons.join("; "));
   const selection = selectEvidence({
@@ -260,7 +310,6 @@ export async function checkPackages(
     );
   }
   const findings = judge(root, { ...scope, candidate }, selection, ran);
-  const { env = process.env } = options;
   if (!findings.length) {
     console.log(
       `packages: ${selection.required.length} required task(s) complete and current`,

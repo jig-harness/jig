@@ -304,10 +304,15 @@ dispatcher handler with a replay. `bun run packages`
 - selects from the base and the candidate, and runs everything when the
   scope is uncertain;
 - reconciles required, selected and completed evidence;
-- enforces the cache policy and checks the release lines;
+- enforces the cache policy, checks the release lines, and fails a build,
+  typecheck or replay that reads a file outside its package and declared
+  dependencies;
 - installs each artifact outside the checkout and runs it with network
   access, shells and workers denied. This checks Jig's own artifacts. It
   is not a sandbox.
+
+Review covers what the checks cannot judge: which release line a package
+belongs to, the quality of a replay's assertions and its case counts.
 
 Still to come are the real packages, the workflow inventory, the `prove`
 and `model-check` tasks, release verification, signing and publication,

@@ -5,6 +5,7 @@
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
 import { TURBO_JSON } from "./boundaries.ts";
+import { exitProblem } from "./exit-status.ts";
 import type { EvidenceKey } from "./select.ts";
 
 /** Turborepo could not plan the run or gave an answer the check cannot read. */
@@ -76,11 +77,19 @@ export function plannedTasks(
     ],
     { cwd: root, env: turboEnv(), stdout: "pipe", stderr: "pipe" },
   );
-  if (done.exitCode !== 0)
+  const ended = exitProblem("turbo", done);
+  if (ended)
     throw new TurboError(
-      `turbo could not plan the run: ${done.stderr.toString().trim()}`,
+      `turbo could not plan the run (${ended}): ${done.stderr.toString().trim()}`,
     );
-  const plan: unknown = JSON.parse(done.stdout.toString());
+  let plan: unknown;
+  try {
+    plan = JSON.parse(done.stdout.toString());
+  } catch (error) {
+    throw new TurboError(
+      `turbo's dry run is not JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   if (!isRecord(plan) || !Array.isArray(plan.tasks))
     throw new TurboError("turbo's dry run has no task list");
   return plan.tasks.flatMap((t: unknown) =>
@@ -98,6 +107,8 @@ export interface RunResult {
   status: number;
   /** `HIT`, `MISS` or `BYPASS` by `package#task`, as turbo's log lines say. */
   cache: Record<string, string>;
+  /** What turbo printed (stdout then stderr). */
+  output: string;
 }
 
 /** The cache line of each task in turbo's output. */
@@ -123,5 +134,12 @@ export function runTasks(
   );
   const output = `${done.stdout.toString()}${done.stderr.toString()}`;
   if (!options.quiet) process.stdout.write(output);
-  return { status: done.exitCode ?? 2, cache: parseCache(output) };
+  // A run turbo did not finish (a signal, a timeout) has no status to report.
+  if (done.exitCode === null) {
+    const ended = exitProblem("turbo", done);
+    throw new TurboError(
+      `${ended ?? "turbo did not finish"}: ${output.trim()}`,
+    );
+  }
+  return { status: done.exitCode, cache: parseCache(output), output };
 }

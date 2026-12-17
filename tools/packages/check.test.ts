@@ -200,6 +200,53 @@ describe.skipIf(
     SLOW,
   );
 
+  test(
+    "HEAD at the merge base runs everything under CI and nothing locally",
+    () => {
+      git(ws, ["checkout", "-q", "main"]);
+      const ci = checkIn(ws, "true", "--base", "main");
+      expectSpawnExit(ci, 0, "CI");
+      expect(ci.text).toContain("HEAD is the merge base");
+      expect(ci.text).toContain("running everything");
+      expect(ci.text).toContain("18 required task(s) complete and current");
+      const local = checkIn(ws, "", "--base", "main");
+      expectSpawnExit(local, 0, "local");
+      expect(local.text).not.toContain("HEAD is the merge base");
+      expect(local.text).toContain("no package is affected");
+    },
+    SLOW,
+  );
+
+  test(
+    "a base whose map cannot be read is not compared: exit 2 under CI, never taken for absent",
+    () => {
+      git(ws, ["checkout", "-q", "main"]);
+      git(ws, ["checkout", "-q", "-B", "unreadable"]);
+      const map = join(ws, "packages", "boundaries.json");
+      writeFileSync(map, `${readFileSync(map, "utf8")}\n\n`);
+      commitAll(ws, "a boundary map with its own blob");
+      const blob = git(ws, [
+        "rev-parse",
+        "HEAD:packages/boundaries.json",
+      ]).trim();
+      git(ws, ["checkout", "-q", "-B", "reader"]);
+      git(ws, [
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "reader",
+        "--no-gpg-sign",
+      ]);
+      rmSync(join(ws, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+      const ci = checkIn(ws, "true", "--base", "unreadable");
+      expectSpawnExit(ci, 2, "CI");
+      expect(ci.text).toContain("not compared with a base");
+      expect(ci.text).not.toContain("predates");
+    },
+    SLOW,
+  );
+
   test("the comparison status: 0 when compared, 2 under CI when not", () => {
     expect(comparisonStatus(undefined, { CI: "1" })).toBe(0);
     expect(comparisonStatus("why", {})).toBe(0);

@@ -26,7 +26,7 @@ function complete(): ReconcileInput {
     cases: 3,
     skipped: 0,
     ...(key.task === "replay"
-      ? { covered: ["dispatcher.route-work-order"] }
+      ? { covered: ["dispatcher.route-work-order"], reached: [HANDLER] }
       : {}),
   }));
   return {
@@ -109,7 +109,10 @@ test("an obligation dropped with its handler moved fails with nothing else wrong
   input.candidate.files = input.candidate.files
     .filter((f) => f !== HANDLER)
     .concat("packages/dispatcher/src/handlers/route.ts");
-  expect(rules(input)).toEqual(["obligation-removed"]);
+  expect(rules(input)).toEqual([
+    "obligation-removed",
+    "handler-without-obligation",
+  ]);
 });
 
 test("an obligation left pointing at the moved handler fails", () => {
@@ -118,7 +121,7 @@ test("an obligation left pointing at the moved handler fails", () => {
     .filter((f) => f !== HANDLER)
     .concat("packages/dispatcher/src/handlers/route.ts");
   expect(obligationProblems(workspace(), candidate).map((f) => f.rule)).toEqual(
-    ["obligation-handler-missing"],
+    ["handler-without-obligation", "obligation-handler-missing"],
   );
 });
 
@@ -140,7 +143,7 @@ test("a deleted handler fails; a justified retirement excuses it", () => {
     { id: "dispatcher.route-work-order", reason: "no" },
   ];
   expect(obligationProblems(workspace(), candidate).map((f) => f.rule)).toEqual(
-    ["obligation-removed"],
+    ["obligation-removed", "retirement-unjustified"],
   );
 });
 
@@ -182,14 +185,16 @@ test("an obligation whose evidence was weakened under the same id fails", () => 
   expect(obligationProblems(workspace(), candidate).map((f) => f.rule)).toEqual(
     ["obligation-evidence-changed"],
   );
-  // A retirement with a reason, or a replacement, excuses the change.
+  // A retirement does not excuse an obligation that is still kept.
   candidate.map.retirements = [
     {
       id: "dispatcher.route-work-order",
       reason: "proved by the hub's replay now",
     },
   ];
-  expect(obligationProblems(workspace(), candidate)).toEqual([]);
+  expect(obligationProblems(workspace(), candidate).map((f) => f.rule)).toEqual(
+    ["obligation-live-and-retired"],
+  );
 });
 
 test("a task whose script was deleted is still owed and reported missing", () => {
@@ -215,4 +220,104 @@ test("the reconciliation reports a broken release-line map", () => {
     packages: ["@jig/hub", "@jig/app", "@jig/dispatcher"],
   };
   expect(reconcile(input).map((f) => f.rule)).toContain("line-unassigned");
+});
+
+const edited = (edit: (candidate: ReconcileInput["candidate"]) => void) => {
+  const candidate = workspace();
+  edit(candidate);
+  return obligationProblems(workspace(), candidate).map((f) => f.rule);
+};
+
+test("a retirement with a thin reason excuses nothing, wherever it is used", () => {
+  const rules = edited((c) => {
+    c.map.retirements = [{ id: "dispatcher.route-work-order", reason: "no" }];
+    c.map.obligations = [];
+  });
+  expect(rules).toContain("obligation-removed");
+  expect(rules).toContain("retirement-unjustified");
+  // A kept obligation with a thin retirement is not skipped by it either.
+  const kept = edited((c) => {
+    c.map.retirements = [{ id: "dispatcher.route-work-order", reason: "no" }];
+    c.files = c.files.filter((f) => f !== HANDLER);
+  });
+  expect(kept).toContain("obligation-handler-missing");
+  expect(kept).toContain("obligation-live-and-retired");
+});
+
+test("an id that is both live and retired fails, however good the reason", () => {
+  expect(
+    edited((c) => {
+      c.map.retirements = [
+        {
+          id: "dispatcher.route-work-order",
+          reason: "the proof moved to the hub's replay",
+        },
+      ];
+    }),
+  ).toEqual(["obligation-live-and-retired"]);
+});
+
+test("an obligation that replaces itself fails", () => {
+  expect(
+    edited((c) => {
+      const [o] = c.map.obligations;
+      if (o) o.replaces = [o.id];
+    }),
+  ).toEqual(["obligation-replaces-self"]);
+});
+
+test("a replacement with a weaker evidence task fails unless the old id is retired with a reason", () => {
+  const weaker = (c: ReconcileInput["candidate"]) => {
+    c.map.obligations = [
+      {
+        id: "dispatcher.route-work-order-v2",
+        handler: HANDLER,
+        package: "@jig/dispatcher",
+        evidence: "build",
+        replaces: ["dispatcher.route-work-order"],
+      },
+    ];
+  };
+  expect(edited(weaker)).toEqual(["obligation-replacement-weaker"]);
+  expect(
+    edited((c) => {
+      weaker(c);
+      c.map.retirements = [
+        {
+          id: "dispatcher.route-work-order",
+          reason: "the replay is covered by the build's golden output",
+        },
+      ];
+    }),
+  ).toEqual([]);
+});
+
+test("a handler file with no obligation fails", () => {
+  expect(
+    edited((c) => {
+      c.files.push("packages/dispatcher/src/handlers/other.ts");
+      c.files.push("packages/dispatcher/src/handlers/other.test.ts");
+    }),
+  ).toEqual(["handler-without-obligation"]);
+});
+
+test("a replay that does not import the handler fails", () => {
+  const input = complete();
+  const replay = input.evidence.find((e) => e.task === "replay");
+  if (replay) replay.reached = ["packages/dispatcher/replay/x.test.ts"];
+  expect(rules(input)).toEqual(["obligation-handler-not-reached"]);
+});
+
+test("a build whose recorded output is not what dist/ holds fails", () => {
+  const input = complete();
+  for (const e of input.evidence)
+    if (e.task === "build") e.outputDigest = `out-${e.package}`;
+  input.outputDigests = Object.fromEntries(
+    input.candidate.packages.map((p) => [p.name, `out-${p.name}`]),
+  );
+  expect(rules(input)).toEqual([]);
+  input.outputDigests["@jig/app"] = "tampered";
+  expect(rules(input)).toEqual(["build-output-changed"]);
+  input.outputDigests["@jig/app"] = undefined;
+  expect(rules(input)).toEqual(["build-output-changed"]);
 });

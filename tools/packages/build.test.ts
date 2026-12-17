@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../plugin/artifact.ts";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { readSnapshot } from "./boundaries.ts";
 import { inputDigest } from "./evidence.ts";
@@ -44,10 +45,14 @@ let edits: string;
 let head: string;
 
 let last: RunResult;
-/** Run from clear evidence, remember the cache lines; turbo's status. */
-const run = (dir: string, packages?: string[]): number => {
+/** Run from clear evidence and remember the cache lines; fails with turbo's output unless it exits 0. */
+const run = (dir: string, packages?: string[]): void => {
   last = runFresh(dir, packages);
-  return last.status;
+  expectSpawnExit(
+    { exitCode: last.status, stdout: last.output, stderr: null },
+    0,
+    `turbo in ${dir}`,
+  );
 };
 /** The tasks of this name the last run restored from the cache. */
 const hits = (task: string) =>
@@ -78,7 +83,7 @@ describe.skipIf(
   test(
     "a clean build runs every task and reconciles clean",
     () => {
-      expect(run(first)).toBe(0);
+      run(first);
       const evidence = evidenceById(first);
       expect(Object.keys(evidence).sort()).toEqual(
         allRequired(first)
@@ -97,7 +102,7 @@ describe.skipIf(
       const clean = artifactBytes(first);
       expect(Object.keys(clean).sort()).toEqual([...CONSUMERS].sort());
       // Cached: drop the outputs; turbo restores them from its cache.
-      expect(run(first)).toBe(0);
+      run(first);
       expect(hits("build")).toEqual(
         [...CONSUMERS].sort().map((n) => `${n}#build`),
       );
@@ -105,7 +110,7 @@ describe.skipIf(
       expect(artifactBytes(first)).toEqual(clean);
       expect(reconcileDisk(first)).toEqual([]);
       // A second directory has its own cache: every cacheable task runs.
-      expect(run(second)).toBe(0);
+      run(second);
       expect(hits("build")).toEqual([]);
       expect(artifactBytes(second)).toEqual(clean);
       expect(artifactDigests(second)).toEqual(artifactDigests(first));
@@ -116,7 +121,7 @@ describe.skipIf(
   test(
     "a protocol edit selects every consumer and changes every artifact",
     () => {
-      expect(run(edits)).toBe(0);
+      run(edits);
       const before = artifactDigests(edits);
       const schema = join(
         edits,
@@ -139,7 +144,7 @@ describe.skipIf(
       expect(selection.packages.toSorted()).toEqual(
         ["@jig/protocol", ...CONSUMERS].toSorted(),
       );
-      expect(run(edits, selection.packages)).toBe(0);
+      run(edits, selection.packages);
       expect(reconcileDisk(edits, selection.required)).toEqual([]);
       const after = artifactDigests(edits);
       for (const name of CONSUMERS) expect(after[name]).not.toBe(before[name]);
@@ -152,7 +157,7 @@ describe.skipIf(
     "an app-only edit leaves the harness artifact digest unchanged",
     () => {
       // Back at the base inputs the cache restores the first build.
-      expect(run(edits)).toBe(0);
+      run(edits);
       const before = artifactDigests(edits);
       expect(before).toEqual(artifactDigests(first));
       const harnessInputs = inputDigest(edits, "@jig/harness");
@@ -167,7 +172,7 @@ describe.skipIf(
         changes: changesSince(edits, head),
       });
       expect(selection.packages).toEqual(["@jig/app"]);
-      expect(run(edits)).toBe(0);
+      run(edits);
       const after = artifactDigests(edits);
       expect(after["@jig/harness"]).toBe(before["@jig/harness"]);
       expect(after["@jig/app"]).not.toBe(before["@jig/app"]);

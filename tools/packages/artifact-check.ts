@@ -8,7 +8,6 @@
 // with network access, name lookups, shells, workers and child processes
 // denied (a check on our own artifacts, not a sandbox), and checks that it left
 // its files as they were.
-import { builtinModules } from "node:module";
 import {
   cpSync,
   mkdirSync,
@@ -22,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { walk } from "../../lib/files.ts";
 import { isRecord } from "../../lib/record.ts";
+import { exitProblem } from "./exit-status.ts";
 
 /** What an artifact holds: the program and its manifest. */
 export const EXPECTED_FILES = ["main.js", "package.json"];
@@ -53,11 +53,48 @@ export interface ArtifactOptions {
   forbiddenPaths?: string[];
 }
 
-const isBuiltin = (specifier: string): boolean =>
-  specifier.startsWith("node:") ||
-  specifier.startsWith("bun:") ||
-  specifier === "bun" ||
-  builtinModules.includes(specifier);
+/**
+ * The modules an installed artifact may import: built-ins that neither reach
+ * the network nor start a process or a worker nor load another module by a
+ * computed name. A list of what is allowed, so a module nobody thought of
+ * (`bun`, `undici`, `ws`, `node:dgram`) is refused.
+ */
+export const ALLOWED_MODULES = new Set([
+  "assert",
+  "assert/strict",
+  "buffer",
+  "crypto",
+  "events",
+  "fs",
+  "fs/promises",
+  "os",
+  "path",
+  "path/posix",
+  "path/win32",
+  "perf_hooks",
+  "process",
+  "querystring",
+  "stream",
+  "stream/promises",
+  "string_decoder",
+  "timers",
+  "timers/promises",
+  "url",
+  "util",
+  "util/types",
+  "zlib",
+]);
+
+/** The module without a `node:` prefix. */
+const moduleName = (specifier: string): string =>
+  specifier.startsWith("node:") ? specifier.slice(5) : specifier;
+
+const isAllowed = (specifier: string): boolean =>
+  ALLOWED_MODULES.has(moduleName(specifier));
+
+/** A load whose module name is not a literal, and the ways to reach a built-in without an import. */
+const COMPUTED_LOAD =
+  /\b(?:import|require)\s*\(\s*[^"'`\s)]|\bcreateRequire\b|\bgetBuiltinModule\b|\bprocess\s*\.\s*binding\b/;
 
 /** What is wrong with the artifact in `dir`; empty when it is as it should be. */
 export function artifactProblems(
@@ -90,6 +127,10 @@ function fileProblems(
   if (file === "package.json") return [...problems, ...manifestProblems(text)];
   if (!/\.(c|m)?js$/.test(file)) return problems;
   problems.push(...importProblems(file, text));
+  if (COMPUTED_LOAD.test(text))
+    problems.push(
+      `${file} loads a module by a computed name or reaches a built-in without an import (import(), require(), createRequire or getBuiltinModule with a non-literal)`,
+    );
   if (BUN_FETCH.test(text))
     problems.push(`${file} uses Bun.fetch, which the install test cannot deny`);
   return problems;
@@ -120,13 +161,9 @@ function importProblems(file: string, text: string): string[] {
   for (const entry of new Bun.Transpiler({ loader: "js" }).scanImports(
     text.replace(/^#!.*/, ""),
   )) {
-    if (!isBuiltin(entry.path))
+    if (!isAllowed(entry.path))
       problems.push(
-        `${file} imports ${entry.path}; only built-ins may be imported at run time`,
-      );
-    if (/^(node:)?worker_threads$/.test(entry.path))
-      problems.push(
-        `${file} imports ${entry.path}; its named exports cannot be denied at run time, so an artifact may not start workers`,
+        `${file} imports ${entry.path}; only these built-in modules may be imported: ${[...ALLOWED_MODULES].join(", ")}`,
       );
     if (BUILD_TOOLS.test(entry.path))
       problems.push(`${file} imports the build or proof tool ${entry.path}`);
@@ -195,6 +232,8 @@ export function installAndRun(
       [
         process.execPath,
         "--no-env-file",
+        // A missing module is an error, never a download.
+        "--no-install",
         "--preload",
         DENY_PRELOAD,
         join(prefix, options.file ?? "main.js"),
@@ -209,10 +248,12 @@ export function installAndRun(
       },
     );
     const stdout = run.stdout.toString();
-    if (run.exitCode !== 0)
-      problems.push(
-        `the installed program exited ${run.exitCode}: ${run.stderr.toString().trim()}`,
-      );
+    const ended = exitProblem(
+      "the installed program",
+      run,
+      options.timeoutMs ?? 30_000,
+    );
+    if (ended) problems.push(`${ended}: ${run.stderr.toString().trim()}`);
     if (existsSync(log))
       problems.push(
         `the installed program tried to reach the network or start a process: ${readFileSync(log, "utf8").trim().split("\n").join(", ")}`,

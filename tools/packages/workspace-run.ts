@@ -2,7 +2,7 @@
 // the tests that build real packages: the same steps the command takes (clear
 // the evidence, run the pinned Turborepo, read the evidence back, reconcile),
 // without the base comparison, so a test can edit between the steps.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
 import { readSnapshot } from "./boundaries.ts";
@@ -53,6 +53,14 @@ export function reconcileDisk(
     unreadable: found.unreadable,
     digests: Object.fromEntries(
       packages.map((p) => [p.name, inputDigest(root, p.name, packages)]),
+    ),
+    outputDigests: Object.fromEntries(
+      packages.map((p) => [
+        p.name,
+        existsSync(join(root, p.dir, "dist"))
+          ? artifactDigest(join(root, p.dir, "dist"))
+          : undefined,
+      ]),
     ),
     candidate: readSnapshot(worktreeSource(root)),
   });

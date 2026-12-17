@@ -81,7 +81,12 @@ function judge(): string[] {
     status: "passed",
     cases: 2,
     skipped: 0,
-    ...(key.task === "replay" ? { covered: [ID] } : {}),
+    ...(key.task === "replay"
+      ? {
+          covered: [ID],
+          reached: candidate.map.obligations.map((o) => o.handler),
+        }
+      : {}),
   }));
   return reconcile({
     required: selection.required,
@@ -116,14 +121,17 @@ test("moving the handler and dropping its mapping fails although every task pass
     map.obligations = [];
   });
   commitAll(repo, "move the handler, drop the mapping");
-  expect(judge()).toEqual(["obligation-removed"]);
+  expect(judge()).toEqual(["obligation-removed", "handler-without-obligation"]);
 });
 
 test("moving the handler and leaving the mapping at the old path fails", () => {
   reset();
   renameSync(join(repo, HANDLER), join(repo, MOVED));
   commitAll(repo, "move the handler only");
-  expect(judge()).toEqual(["obligation-handler-missing"]);
+  expect(judge()).toEqual([
+    "handler-without-obligation",
+    "obligation-handler-missing",
+  ]);
 });
 
 test("moving the handler and following it in the map passes", () => {
@@ -178,4 +186,53 @@ test("weakening an obligation's evidence under the same id fails", () => {
   });
   commitAll(repo, "prove the handler by its build only");
   expect(judge()).toEqual(["obligation-evidence-changed"]);
+});
+
+test("retiring an obligation that is still kept fails", () => {
+  reset();
+  editMap((map) => {
+    map.retirements = [{ id: ID, reason: "a reason that is long enough" }];
+  });
+  commitAll(repo, "retire a kept obligation");
+  expect(judge()).toEqual(["obligation-live-and-retired"]);
+});
+
+test("replacing an obligation with a weaker proof fails", () => {
+  reset();
+  editMap((map) => {
+    const list = map.obligations as Record<string, unknown>[];
+    for (const o of list) {
+      o.id = `${ID}-v2`;
+      o.evidence = "build";
+      o.replaces = [ID];
+    }
+  });
+  commitAll(repo, "replace the replay with a build");
+  expect(judge()).toEqual(["obligation-replacement-weaker"]);
+});
+
+test("a handler that leaves a package passes only with its task retired for a reason", () => {
+  const leave = (reason: string) => {
+    reset();
+    rmSync(join(repo, HANDLER));
+    const file = join(repo, "packages", "dispatcher", "package.json");
+    const doc = JSON.parse(readFileSync(file, "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    delete doc.scripts.replay;
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+    editMap((map) => {
+      map.obligations = [];
+      map.retirements = [
+        { id: ID, reason: "the hub package routes orders now" },
+      ];
+      map.taskRetirements = [
+        { package: "@jig/dispatcher", task: "replay", reason },
+      ];
+    });
+    commitAll(repo, "the handler moves to another package");
+    return judge();
+  };
+  expect(leave("the replay moved with the handler")).toEqual([]);
+  expect(leave("moved")).toContain("evidence-missing");
 });

@@ -191,3 +191,42 @@ test("a change outside packages/ that no area reaches selects nothing", () => {
   expect(selection.packages).toEqual([]);
   expect(selection.required).toEqual([]);
 });
+
+test("renaming a package in place keeps the tasks the base owed", () => {
+  const candidate = workspace();
+  const dispatcher = candidate.packages.find(
+    (p) => p.dir === "packages/dispatcher",
+  );
+  if (dispatcher) {
+    dispatcher.name = "@jig/router";
+    dispatcher.tasks = ["typecheck", "build", "install-test"];
+  }
+  const selection = selectEvidence({
+    base: workspace(),
+    candidate,
+    changes: [{ path: "packages/dispatcher/package.json" }],
+  });
+  expect(selection.required.map(keyId)).toContain("@jig/router#replay");
+});
+
+test("a task retired with a reason is no longer owed; a thin reason keeps it", () => {
+  const moved = (reason: string) => {
+    const candidate = workspace();
+    const dispatcher = candidate.packages.find(
+      (p) => p.name === "@jig/dispatcher",
+    );
+    if (dispatcher) dispatcher.tasks = ["typecheck", "build", "install-test"];
+    candidate.map.taskRetirements = [
+      { package: "@jig/dispatcher", task: "replay", reason },
+    ];
+    return selectEvidence({
+      base: workspace(),
+      candidate,
+      changes: [{ path: "packages/dispatcher/package.json" }],
+    }).required.map(keyId);
+  };
+  expect(moved("the handler moved to the hub package")).not.toContain(
+    "@jig/dispatcher#replay",
+  );
+  expect(moved("moved")).toContain("@jig/dispatcher#replay");
+});

@@ -12,9 +12,17 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { cli } from "../../lib/cli.ts";
+import { walk } from "../../lib/files.ts";
 import { isRecord } from "../../lib/record.ts";
 import { artifactProblems, installAndRun } from "./artifact-check.ts";
 import type { PackageInfo } from "./boundaries.ts";
+import { exitProblem } from "./exit-status.ts";
+import {
+  allowedDirs,
+  outsideInputs,
+  outsideProblem,
+  rootRelative,
+} from "./inputs.ts";
 import { buildPackage } from "./build-package.ts";
 import {
   EVIDENCE_DIR,
@@ -35,19 +43,22 @@ interface Outcome {
   problems?: string[];
   outputDigest?: string;
   covered?: string[];
+  reached?: string[];
 }
 
+/** A child's output, and what is wrong with how it ended (a timeout or signal included). */
 function run(
   command: string[],
   cwd: string,
-): { status: number; output: string } {
+  what: string,
+): { problem: string | undefined; output: string } {
   const result = Bun.spawnSync(command, {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
   });
   return {
-    status: result.exitCode ?? 2,
+    problem: exitProblem(what, result),
     output: `${result.stdout.toString()}${result.stderr.toString()}`,
   };
 }
@@ -89,20 +100,79 @@ export function ownFiles(
     );
 }
 
-function typecheck(root: string, cwd: string): Outcome {
+/**
+ * The repository files tsc listed: those not under a `node_modules`
+ * directory, relative to `root` (a file outside it keeps its full path).
+ */
+export function listedInputs(
+  listing: string,
+  root: string,
+  windows = false,
+): string[] {
+  const prefix = `${posixPath(root).replace(/\/$/, "")}/`;
+  const fold = (path: string) => (windows ? path.toLowerCase() : path);
+  return listing
+    .split(/\r?\n/)
+    .map((l) => posixPath(l.trim()))
+    .filter((l) => /^(\/|[A-Za-z]:\/)/.test(l) && !l.includes("/node_modules/"))
+    .map((l) =>
+      fold(l).startsWith(fold(prefix)) ? l.slice(prefix.length) : l,
+    );
+}
+
+function typecheck(root: string, cwd: string, pkg: PackageInfo): Outcome {
   const tsc = join(root, "node_modules", "typescript", "bin", "tsc");
   const done = run(
     [process.execPath, tsc, "-p", ".", "--noEmit", "--listFiles"],
     cwd,
+    "tsc",
   );
-  const mine = ownFiles(done.output, cwd, process.platform === "win32").length;
-  if (done.status !== 0) return { cases: mine, problems: [done.output.trim()] };
-  return { cases: mine };
+  const windows = process.platform === "win32";
+  const mine = ownFiles(done.output, cwd, windows).length;
+  const allowed = allowedDirs(listPackages(root), pkg.name) ?? [pkg.dir];
+  const problems = [
+    ...(done.problem ? [`${done.problem}: ${done.output.trim()}`] : []),
+    ...outsideProblem(
+      "the typecheck",
+      outsideInputs(listedInputs(done.output, root, windows), allowed),
+      allowed,
+    ),
+  ];
+  return { cases: mine, ...(problems.length ? { problems } : {}) };
 }
 
 async function build(root: string, dir: string): Promise<Outcome> {
   const built = await buildPackage(root, dir);
   return { cases: built.files.length, outputDigest: built.digest };
+}
+
+/** What the program printed against what its manifest names; a bad manifest and bad output are told apart. */
+function reportProblems(stdout: string, dist: string): string[] {
+  let named: unknown;
+  try {
+    const manifest: unknown = JSON.parse(
+      readFileSync(join(dist, "package.json"), "utf8"),
+    );
+    named = isRecord(manifest) ? manifest.name : undefined;
+  } catch (error) {
+    return [
+      `the artifact's manifest cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+  let printed: unknown;
+  try {
+    printed = JSON.parse(stdout);
+  } catch (error) {
+    return [
+      `the installed program did not print one JSON object: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+  const said = isRecord(printed) ? printed.package : undefined;
+  return said === named
+    ? []
+    : [
+        `the program reports ${String(said)}, the manifest names ${String(named)}`,
+      ];
 }
 
 function installTest(root: string, cwd: string): Outcome {
@@ -111,20 +181,7 @@ function installTest(root: string, cwd: string): Outcome {
   const problems = artifactProblems(dist, { forbiddenPaths: forbidden });
   const installed = installAndRun(dist, root, { forbiddenPaths: forbidden });
   problems.push(...installed.problems);
-  try {
-    const printed: unknown = JSON.parse(installed.stdout);
-    const manifest: unknown = JSON.parse(
-      readFileSync(join(dist, "package.json"), "utf8"),
-    );
-    const said = isRecord(printed) ? printed.package : undefined;
-    const named = isRecord(manifest) ? manifest.name : undefined;
-    if (said !== named)
-      problems.push(
-        `the program reports ${String(said)}, the manifest names ${String(named)}`,
-      );
-  } catch {
-    problems.push("the installed program did not print one JSON object");
-  }
+  problems.push(...reportProblems(installed.stdout, dist));
   return { cases: installed.checked + 1, problems };
 }
 
@@ -148,7 +205,41 @@ export function junitCounts(xml: string): {
   };
 }
 
-function replay(cwd: string): Outcome {
+/** The repository files the replay's tests import, by bundling them (nothing is written). */
+async function replayImports(
+  root: string,
+  cwd: string,
+): Promise<{ files: string[]; problems: string[] }> {
+  const tests = walk(join(cwd, "replay"), []).filter((f) =>
+    /\.test\.[cm]?[jt]s$/.test(f),
+  );
+  const built = await Bun.build({
+    entrypoints: tests.map((f) => join(cwd, "replay", f)),
+    root,
+    target: "bun",
+    external: ["bun:test"],
+    env: "disable",
+    metafile: true,
+    throw: false,
+  });
+  if (!built.success || !built.metafile)
+    return {
+      files: [],
+      problems: [
+        `the replay's imports cannot be listed: ${built.logs.map(String).join("; ")}`,
+      ],
+    };
+  return {
+    files: rootRelative(root, Object.keys(built.metafile.inputs)).sort(),
+    problems: [],
+  };
+}
+
+async function replay(
+  root: string,
+  cwd: string,
+  pkg: PackageInfo,
+): Promise<Outcome> {
   mkdirSync(join(cwd, EVIDENCE_DIR), { recursive: true });
   const report = join(cwd, EVIDENCE_DIR, "replay.junit.xml");
   const done = run(
@@ -160,24 +251,37 @@ function replay(cwd: string): Outcome {
       `--reporter-outfile=${report}`,
     ],
     cwd,
+    "the replay",
   );
   let counts: ReturnType<typeof junitCounts>;
   try {
     counts = junitCounts(readFileSync(report, "utf8"));
-  } catch {
+  } catch (error) {
     return {
       cases: 0,
-      problems: [`the replay wrote no report: ${done.output.trim()}`],
+      problems: [
+        `the replay wrote no report (${error instanceof Error ? error.message : String(error)}): ${done.output.trim()}`,
+      ],
     };
   }
-  const problems =
-    done.status === 0 && counts.failed === 0
-      ? []
-      : [`replay failed: ${done.output.trim()}`];
+  const imports = await replayImports(root, cwd);
+  const allowed = allowedDirs(listPackages(root), pkg.name) ?? [pkg.dir];
+  const problems = [
+    ...(done.problem || counts.failed > 0
+      ? [`replay failed: ${done.problem ?? ""} ${done.output.trim()}`.trim()]
+      : []),
+    ...imports.problems,
+    ...outsideProblem(
+      "the replay",
+      outsideInputs(imports.files, allowed),
+      allowed,
+    ),
+  ];
   return {
     cases: counts.tests - counts.skipped,
     skipped: counts.skipped,
     covered: counts.suites,
+    reached: imports.files,
     problems,
   };
 }
@@ -193,13 +297,13 @@ async function runTask(
     case "generate":
       return generate(cwd);
     case "typecheck":
-      return typecheck(root, cwd);
+      return typecheck(root, cwd, pkg);
     case "build":
       return build(root, pkg.dir);
     case "install-test":
       return installTest(root, cwd);
     default:
-      return replay(cwd);
+      return replay(root, cwd, pkg);
   }
 }
 
@@ -218,6 +322,7 @@ function toEvidence(
     skipped: outcome.skipped ?? 0,
     ...(outcome.outputDigest ? { outputDigest: outcome.outputDigest } : {}),
     ...(outcome.covered ? { covered: outcome.covered } : {}),
+    ...(outcome.reached ? { reached: outcome.reached } : {}),
   };
 }
 

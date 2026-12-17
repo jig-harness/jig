@@ -4,8 +4,8 @@
 // both ends.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { swallow } from "../../plugin/shared/errors.ts";
-import { git } from "../plugin/artifact.ts";
+import { gitEnv, git } from "../plugin/artifact.ts";
+import { exitProblem } from "./exit-status.ts";
 import type { Source } from "./boundaries.ts";
 
 /** A changed file: its path now, and where it was when it moved. */
@@ -17,21 +17,32 @@ export interface Change {
   deleted?: boolean;
 }
 
-/** The source of the files at `rev`, read from git's objects. */
+/**
+ * The source of the files at `rev`, read from git's objects. Whether a file
+ * exists comes from the tree listing; any other failure of `git show` throws,
+ * so an unreadable file is never taken for an absent one.
+ */
 export function revisionSource(repo: string, rev: string): Source {
+  let listing: string[] | undefined;
+  const files = (): string[] => {
+    listing ??= git(repo, [
+      "ls-tree",
+      "-r",
+      "-z",
+      "--name-only",
+      "--full-tree",
+      rev,
+    ])
+      .split("\0")
+      .filter(Boolean);
+    return listing;
+  };
   return {
-    files: () =>
-      git(repo, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev])
-        .split("\0")
-        .filter(Boolean),
-    read: (path) => {
-      try {
-        return git(repo, ["show", `${rev}:${path}`]);
-      } catch (error) {
-        swallow(error, `${path} does not exist at ${rev}`);
-        return undefined;
-      }
-    },
+    files,
+    read: (path) =>
+      files().includes(path)
+        ? git(repo, ["show", `${rev}:${path}`])
+        : undefined,
   };
 }
 
@@ -59,14 +70,31 @@ export function worktreeSource(repo: string): Source {
   };
 }
 
-/** The merge base of HEAD and `ref`, or undefined when there is none. */
+/** Git failed in a way that is not an answer (not "no common ancestor"). */
+class GitSourceError extends Error {
+  override name = "GitSourceError";
+}
+
+/**
+ * The merge base of HEAD and `ref`, or undefined when they share no
+ * ancestor (git exits 1). Any other failure throws with git's message.
+ */
 export function mergeBase(repo: string, ref: string): string | undefined {
-  try {
-    return git(repo, ["merge-base", "HEAD", ref]).trim() || undefined;
-  } catch (error) {
-    swallow(error, `no merge base of HEAD and ${ref}`);
-    return undefined;
-  }
+  const done = Bun.spawnSync(["git", "-C", repo, "merge-base", "HEAD", ref], {
+    env: gitEnv(),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (done.exitCode === 1) return undefined;
+  const problem = exitProblem(`git merge-base HEAD ${ref}`, done);
+  if (problem)
+    throw new GitSourceError(`${problem}: ${done.stderr.toString().trim()}`);
+  return done.stdout.toString().trim() || undefined;
+}
+
+/** The commit HEAD names. */
+export function headCommit(repo: string): string {
+  return git(repo, ["rev-parse", "HEAD"]).trim();
 }
 
 /**

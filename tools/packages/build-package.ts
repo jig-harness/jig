@@ -4,11 +4,22 @@
 // absolute paths, so the same inputs give the same bytes in any directory.
 import { mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { artifactDigest } from "./evidence.ts";
+import { artifactDigest, listPackages } from "./evidence.ts";
+import {
+  allowedDirs,
+  outsideInputs,
+  outsideProblem,
+  rootRelative,
+} from "./inputs.ts";
 
 /** A bundle that did not build. */
 export class BuildError extends Error {
   override name = "BuildError";
+}
+
+/** The build's inputs: files outside the package and its declared dependencies. */
+export class UndeclaredInputError extends BuildError {
+  override name = "UndeclaredInputError";
 }
 
 /** The files a build wrote, and their combined digest. */
@@ -25,6 +36,13 @@ export async function buildPackage(
   root: string,
   dir: string,
 ): Promise<BuildResult> {
+  const packages = listPackages(root);
+  const self = packages.find((p) => p.dir === dir);
+  const allowed = self ? allowedDirs(packages, self.name) : undefined;
+  if (!allowed)
+    throw new BuildError(
+      `${dir}: not a workspace package, or it depends on one that is missing`,
+    );
   const out = join(root, dir, "dist");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -40,11 +58,28 @@ export async function buildPackage(
     naming: "[name].js",
     // The bundle must not read build-time variables from the environment.
     env: "disable",
+    metafile: true,
+    // Report a failed bundle through `success` and `logs`, not by throwing.
+    throw: false,
   });
   if (!result.success)
     throw new BuildError(
       `${dir}: the bundle failed: ${result.logs.map(String).join("; ")}`,
     );
+  const outside = outsideInputs(
+    rootRelative(root, Object.keys(result.metafile?.inputs ?? {})),
+    allowed,
+  );
+  if (outside.length || !result.metafile) {
+    rmSync(out, { recursive: true, force: true });
+    throw new UndeclaredInputError(
+      `${dir}: ${
+        result.metafile
+          ? outsideProblem("the bundle", outside, allowed).join(" ")
+          : "the bundler gave no list of inputs"
+      }`,
+    );
+  }
   const source: unknown = JSON.parse(
     readFileSync(join(root, dir, "package.json"), "utf8"),
   );

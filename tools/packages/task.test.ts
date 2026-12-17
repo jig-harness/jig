@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { junitCounts, ownFiles, posixPath, samePath } from "./task.ts";
+import {
+  junitCounts,
+  listedInputs,
+  ownFiles,
+  posixPath,
+  samePath,
+} from "./task.ts";
 import { digestFiles, inputDigest } from "./evidence.ts";
 import { turboEnv } from "./turbo.ts";
 
@@ -112,4 +118,22 @@ test("paths are compared in one form", () => {
   expect(samePath("C:\\a\\b", "c:/A/b", true)).toBe(true);
   expect(samePath("C:\\a\\b", "c:/A/b")).toBe(false);
   expect(samePath("/a/b", "/a/c")).toBe(false);
+});
+
+test("tsc's listing is reduced to repository files relative to the root, on either path form", () => {
+  const listing = [
+    "/work/node_modules/typescript/lib/lib.d.ts",
+    "/work/packages/app/src/main.ts",
+    "/work/shared/zz.ts",
+    "/elsewhere/q.ts",
+    "not a path",
+  ].join("\n");
+  expect(listedInputs(listing, "/work")).toEqual([
+    "packages/app/src/main.ts",
+    "shared/zz.ts",
+    "/elsewhere/q.ts",
+  ]);
+  expect(
+    listedInputs("C:/Work/packages/app/src/main.ts\r\n", "c:\\work", true),
+  ).toEqual(["packages/app/src/main.ts"]);
 });

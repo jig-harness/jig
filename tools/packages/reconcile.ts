@@ -6,13 +6,17 @@
 // pointing at a moved handler without a replacement or a justified
 // retirement, even when every task that ran passed. Pure.
 import type { Finding } from "../../lib/findings.ts";
-import { MAP_PATH, type Obligation, type Snapshot } from "./boundaries.ts";
+import {
+  justified,
+  justifiedRetirements,
+  MAP_PATH,
+  MIN_REASON_LENGTH,
+  type Obligation,
+  type Snapshot,
+} from "./boundaries.ts";
 import type { Evidence } from "./evidence.ts";
 import { releaseLineProblems } from "./lines.ts";
 import { type EvidenceKey, keyId } from "./select.ts";
-
-/** What a retirement must say before it excuses a removed obligation. */
-export const MIN_REASON_LENGTH = 10;
 
 export interface ReconcileInput {
   required: EvidenceKey[];
@@ -24,6 +28,8 @@ export interface ReconcileInput {
   unreadable?: string[];
   /** The digest of each package's inputs now. */
   digests: Record<string, string>;
+  /** The digest of each package's `dist/` now (absent when it has none); unset skips the comparison. */
+  outputDigests?: Record<string, string | undefined>;
   /** The base snapshot; absent when scope was uncertain. */
   base?: Snapshot | undefined;
   candidate: Snapshot;
@@ -43,26 +49,24 @@ function removedProblems(
 ): Finding[] {
   const map = candidate.map;
   const retired = new Map(map.retirements.map((r) => [r.id, r.reason]));
+  const excused = justifiedRetirements(map);
   const replaced = new Set(map.obligations.flatMap((o) => o.replaces ?? []));
   const gone = (base?.map.obligations ?? []).filter(
     (old) =>
       !map.obligations.some((o) => o.id === old.id) && !replaced.has(old.id),
   );
-  return gone.flatMap((old) => {
-    const reason = retired.get(old.id);
-    if (reason !== undefined && reason.trim().length >= MIN_REASON_LENGTH)
-      return [];
-    return [
+  return gone
+    .filter((old) => !excused.has(old.id))
+    .map((old) =>
       finding(
         "obligation-removed",
-        reason === undefined
-          ? `obligation ${old.id} (handler ${old.handler}) is gone with no replacement and no retirement`
-          : `obligation ${old.id} is retired without a reason a reader can judge`,
+        retired.has(old.id)
+          ? `obligation ${old.id} is retired without a reason a reader can judge`
+          : `obligation ${old.id} (handler ${old.handler}) is gone with no replacement and no retirement`,
         "keep the obligation with its new handler path, name its successor in `replaces`, or add a retirement with the reason",
         MAP_PATH,
       ),
-    ];
-  });
+    );
 }
 
 /** Obligations kept under their id whose evidence task is not the base's. */
@@ -71,11 +75,7 @@ function changedEvidenceProblems(
   candidate: Snapshot,
 ): Finding[] {
   const map = candidate.map;
-  const retired = new Set(
-    map.retirements
-      .filter((r) => r.reason.trim().length >= MIN_REASON_LENGTH)
-      .map((r) => r.id),
-  );
+  const retired = justifiedRetirements(map);
   const replaced = new Set(map.obligations.flatMap((o) => o.replaces ?? []));
   return map.obligations.flatMap((o) => {
     const old = base?.map.obligations.find((b) => b.id === o.id);
@@ -90,6 +90,88 @@ function changedEvidenceProblems(
       ),
     ];
   });
+}
+
+/** `replaces` that takes over itself, or takes over a stronger proof with a weaker one. */
+function replacesProblems(
+  base: Snapshot | undefined,
+  candidate: Snapshot,
+): Finding[] {
+  const retired = justifiedRetirements(candidate.map);
+  return candidate.map.obligations.flatMap((o) =>
+    (o.replaces ?? []).flatMap((id) => {
+      if (id === o.id)
+        return [
+          finding(
+            "obligation-replaces-self",
+            `obligation ${o.id} replaces itself`,
+            "name the obligation it takes over, not its own id",
+            MAP_PATH,
+          ),
+        ];
+      const old = base?.map.obligations.find((b) => b.id === id);
+      if (!old || old.evidence === o.evidence || retired.has(id)) return [];
+      return [
+        finding(
+          "obligation-replacement-weaker",
+          `obligation ${o.id} replaces ${id}, which was proved by ${old.evidence}, with ${o.evidence}`,
+          `prove it by ${old.evidence}, or retire ${id} with a reason a reader can judge`,
+          MAP_PATH,
+        ),
+      ];
+    }),
+  );
+}
+
+/** Retirements whose reason is too thin, and ids that are both live and retired. */
+function retirementProblems(candidate: Snapshot): Finding[] {
+  const map = candidate.map;
+  const live = new Set(map.obligations.map((o) => o.id));
+  const thin = [
+    ...map.retirements.map((r) => ({ what: `retirement of ${r.id}`, ...r })),
+    ...map.taskRetirements.map((r) => ({
+      what: `retirement of ${r.package}#${r.task}`,
+      ...r,
+    })),
+  ].filter((r) => !justified(r.reason));
+  return [
+    ...thin.map((r) =>
+      finding(
+        "retirement-unjustified",
+        `the ${r.what} has no reason a reader can judge (at least ${MIN_REASON_LENGTH} characters)`,
+        "say why the proof is no longer owed",
+        MAP_PATH,
+      ),
+    ),
+    ...map.retirements
+      .filter((r) => live.has(r.id))
+      .map((r) =>
+        finding(
+          "obligation-live-and-retired",
+          `obligation ${r.id} is both kept and retired`,
+          "remove the retirement, or remove the obligation",
+          MAP_PATH,
+        ),
+      ),
+  ];
+}
+
+const HANDLER_FILE = /^packages\/[^/]+\/src\/handlers\/.+\.ts$/;
+
+/** Handler files that no obligation names. */
+function unprovenHandlerProblems(candidate: Snapshot): Finding[] {
+  const named = new Set(candidate.map.obligations.map((o) => o.handler));
+  return candidate.files
+    .filter((f) => HANDLER_FILE.test(f) && !/\.test\.ts$/.test(f))
+    .filter((f) => !named.has(f))
+    .map((f) =>
+      finding(
+        "handler-without-obligation",
+        `${f} is a handler and no obligation names it`,
+        "add an obligation for it in the boundary map, with a replay that imports it",
+        MAP_PATH,
+      ),
+    );
 }
 
 /** What is wrong with one candidate obligation: its handler, its package, its task. */
@@ -127,13 +209,15 @@ export function obligationProblems(
   base: Snapshot | undefined,
   candidate: Snapshot,
 ): Finding[] {
-  const retired = new Set(candidate.map.retirements.map((r) => r.id));
-  const pointing = candidate.map.obligations
-    .filter((o) => !retired.has(o.id))
-    .flatMap((o) => pointingProblem(o, candidate) ?? []);
+  const pointing = candidate.map.obligations.flatMap(
+    (o) => pointingProblem(o, candidate) ?? [],
+  );
   return [
     ...removedProblems(base, candidate),
     ...changedEvidenceProblems(base, candidate),
+    ...replacesProblems(base, candidate),
+    ...retirementProblems(candidate),
+    ...unprovenHandlerProblems(candidate),
     ...pointing,
   ];
 }
@@ -189,20 +273,49 @@ function replayProblems(
 ): Finding[] {
   if (key.task !== "replay" || !record) return [];
   const covered = new Set(record.covered ?? []);
-  return input.candidate.map.obligations
-    .filter(
-      (o) =>
-        o.package === key.package &&
-        o.evidence === "replay" &&
-        !covered.has(o.id),
-    )
-    .map((o) =>
-      finding(
-        "obligation-not-replayed",
-        `${keyId(key)} did not replay obligation ${o.id}`,
-        "add a replay suite named for the obligation id",
+  const reached = new Set(record.reached ?? []);
+  const owed = input.candidate.map.obligations.filter(
+    (o) => o.package === key.package && o.evidence === "replay",
+  );
+  return [
+    ...owed
+      .filter((o) => !covered.has(o.id))
+      .map((o) =>
+        finding(
+          "obligation-not-replayed",
+          `${keyId(key)} did not replay obligation ${o.id}`,
+          "add a replay suite named for the obligation id",
+        ),
       ),
-    );
+    ...owed
+      .filter((o) => !reached.has(o.handler))
+      .map((o) =>
+        finding(
+          "obligation-handler-not-reached",
+          `the replay of ${key.package} does not import ${o.handler}, the handler of obligation ${o.id}`,
+          "import the handler in the replay test that runs the obligation",
+        ),
+      ),
+  ];
+}
+
+/** A build whose recorded output is not what `dist/` holds now. */
+function outputProblems(
+  key: EvidenceKey,
+  record: Evidence | undefined,
+  input: ReconcileInput,
+): Finding[] {
+  if (key.task !== "build" || !record || !input.outputDigests) return [];
+  const now = input.outputDigests[key.package];
+  if (record.outputDigest !== undefined && record.outputDigest === now)
+    return [];
+  return [
+    finding(
+      "build-output-changed",
+      `${keyId(key)} recorded ${record.outputDigest ?? "no output digest"} and dist/ holds ${now ?? "nothing"} now`,
+      "rebuild; the artifact the install test and a release use must be the one the build recorded",
+    ),
+  ];
 }
 
 /** Every way the completed evidence falls short of what was required. */
@@ -211,9 +324,8 @@ export function reconcile(input: ReconcileInput): Finding[] {
   const unreadable = (input.unreadable ?? []).map((file) =>
     finding(
       "evidence-unreadable",
-      "an evidence file cannot be read as evidence",
+      `an evidence file cannot be read as evidence: ${file}`,
       "rerun the package check; it rewrites the evidence",
-      file,
     ),
   );
   const perKey = input.required.flatMap((key) => {
@@ -233,6 +345,7 @@ export function reconcile(input: ReconcileInput): Finding[] {
       ...unselected,
       ...recordProblems(key, record, input),
       ...replayProblems(key, record, input),
+      ...outputProblems(key, record, input),
     ];
   });
   return [

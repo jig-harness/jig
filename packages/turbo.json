@@ -15,7 +15,9 @@
     "tools/packages/task.ts",
     "tools/packages/build-package.ts",
     "tools/packages/evidence.ts",
-    "tools/packages/boundaries.ts"
+    "tools/packages/boundaries.ts",
+    "tools/packages/inputs.ts",
+    "tools/packages/exit-status.ts"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],
   "tasks": {

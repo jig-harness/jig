@@ -41,11 +41,31 @@ export interface Line {
   packages: string[];
 }
 
+/** A task given up on purpose: a package that no longer owes it, with the reason. */
+export interface TaskRetirement {
+  package: string;
+  task: EvidenceTask;
+  reason: string;
+}
+
 export interface BoundaryMap {
   lines: Record<string, Line>;
   obligations: Obligation[];
   retirements: Retirement[];
+  /** Tasks a package gave up on purpose (a handler moved to another package). */
+  taskRetirements: TaskRetirement[];
 }
+
+/** What a retirement's reason must say before it excuses anything. */
+export const MIN_REASON_LENGTH = 10;
+
+/** The one rule for a justified retirement: a reason a reader can judge. */
+export const justified = (reason: string): boolean =>
+  reason.trim().length >= MIN_REASON_LENGTH;
+
+/** The ids of obligations retired with a justified reason. */
+export const justifiedRetirements = (map: BoundaryMap): Set<string> =>
+  new Set(map.retirements.filter((r) => justified(r.reason)).map((r) => r.id));
 
 /** A package fact the checks need: where it is, what it needs, what it runs. */
 export interface PackageInfo {
@@ -140,6 +160,23 @@ function parseRetirement(entry: unknown, i: number): Retirement {
   };
 }
 
+function parseTaskRetirement(entry: unknown, i: number): TaskRetirement {
+  if (!isRecord(entry))
+    throw new SnapshotError(
+      `${MAP_PATH}: task retirement ${i} must be an object`,
+    );
+  const task = text(entry.task, `task retirement ${i} task`);
+  if (!(EVIDENCE_TASKS as readonly string[]).includes(task))
+    throw new SnapshotError(
+      `${MAP_PATH}: task retirement ${i} task must be one of ${EVIDENCE_TASKS.join(", ")}`,
+    );
+  return {
+    package: text(entry.package, `task retirement ${i} package`),
+    task: task as EvidenceTask,
+    reason: text(entry.reason, `task retirement ${i} reason`),
+  };
+}
+
 /** Parse and validate the boundary map; throws `SnapshotError` when invalid. */
 export function parseBoundaryMap(source: string): BoundaryMap {
   let doc: unknown;
@@ -152,12 +189,19 @@ export function parseBoundaryMap(source: string): BoundaryMap {
   }
   if (!isRecord(doc) || doc.schema !== 1)
     throw new SnapshotError(`${MAP_PATH} must be an object with "schema": 1`);
-  const list = (value: unknown): unknown[] =>
-    Array.isArray(value) ? value : [];
+  const list = (value: unknown, what: string, optional = false): unknown[] => {
+    if (value === undefined && optional) return [];
+    if (!Array.isArray(value))
+      throw new SnapshotError(`${MAP_PATH}: "${what}" must be a list`);
+    return value;
+  };
   return {
     lines: parseLines(doc.lines),
-    obligations: list(doc.obligations).map(parseObligation),
-    retirements: list(doc.retirements).map(parseRetirement),
+    obligations: list(doc.obligations, "obligations").map(parseObligation),
+    retirements: list(doc.retirements, "retirements").map(parseRetirement),
+    taskRetirements: list(doc.taskRetirements, "taskRetirements", true).map(
+      parseTaskRetirement,
+    ),
   };
 }
 
@@ -166,8 +210,10 @@ export function parsePackage(source: string, dir: string): PackageInfo {
   let doc: unknown;
   try {
     doc = JSON.parse(source);
-  } catch {
-    throw new SnapshotError(`${dir}/package.json is not JSON`);
+  } catch (error) {
+    throw new SnapshotError(
+      `${dir}/package.json is not JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   if (!isRecord(doc))
     throw new SnapshotError(`${dir}/package.json must be an object`);

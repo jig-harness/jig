@@ -6,8 +6,10 @@
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -54,12 +56,20 @@ const parsed: unknown = JSON.parse(
 if (!isSchema(parsed))
   throw new SchemaError("schema/messages.json is not a schema");
 const schema = parsed;
-const out = join(root, "generated", "messages.ts");
-const text = render(schema);
-mkdirSync(join(root, "generated"), { recursive: true });
-if (!existsSync(out) || readFileSync(out, "utf8") !== text) {
+const dir = join(root, "generated");
+const outputs: Record<string, string> = { "messages.ts": render(schema) };
+mkdirSync(dir, { recursive: true });
+for (const [name, text] of Object.entries(outputs)) {
+  const out = join(dir, name);
+  if (existsSync(out) && readFileSync(out, "utf8") === text) continue;
   // Written beside the file and renamed over it, so a reader never sees half.
   const partial = `${out}.${process.pid}.tmp`;
   writeFileSync(partial, text);
   renameSync(partial, out);
 }
+// Anything else here is left from an output that is no longer generated: a
+// renamed file must not hide behind its predecessor. Another run's
+// half-written `.tmp` file is not ours to remove.
+for (const entry of readdirSync(dir))
+  if (!(entry in outputs) && !entry.endsWith(".tmp"))
+    rmSync(join(dir, entry), { recursive: true, force: true });

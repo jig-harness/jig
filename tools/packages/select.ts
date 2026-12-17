@@ -5,7 +5,7 @@
 // and every dependent of those at either revision. When the scope cannot be
 // known it selects everything and says why. Pure: no file or process access.
 import { matchesGlob } from "../../plugin/shared/glob.ts";
-import type { Snapshot } from "./boundaries.ts";
+import { justified, type Snapshot } from "./boundaries.ts";
 import type { Change } from "./git-source.ts";
 
 /** One piece of required evidence: a task of a package. */
@@ -65,17 +65,31 @@ function owner(dirs: Map<string, string>, path: string): string | undefined {
 /**
  * The tasks a package owes: those its scripts define at either revision, so
  * a script deleted from a package that remains is still owed (and reported
- * as missing evidence) rather than dropped silently.
+ * as missing evidence) rather than dropped silently. The base package is
+ * found by name or by directory, so renaming a package in place keeps what
+ * it owed. A task retired with a reason, that the package no longer defines,
+ * is not owed (a handler that moved to another package).
  */
 function owed(
   pkg: Snapshot["packages"][number],
   base: Snapshot | undefined,
+  candidate: Snapshot,
 ): EvidenceKey[] {
-  const before = base?.packages.find((p) => p.name === pkg.name)?.tasks ?? [];
-  return [...new Set([...before, ...pkg.tasks])].map((task) => ({
-    package: pkg.name,
-    task,
-  }));
+  const before = (base?.packages ?? [])
+    .filter((p) => p.name === pkg.name || p.dir === pkg.dir)
+    .flatMap((p) => p.tasks);
+  const retired = candidate.map.taskRetirements.filter(
+    (r) =>
+      justified(r.reason) &&
+      (r.package === pkg.name ||
+        (base?.packages ?? []).some(
+          (p) => p.dir === pkg.dir && p.name === r.package,
+        )) &&
+      !pkg.tasks.includes(r.task),
+  );
+  return [...new Set([...before, ...pkg.tasks])]
+    .filter((task) => !retired.some((r) => r.task === task))
+    .map((task) => ({ package: pkg.name, task }));
 }
 
 function everything(
@@ -87,7 +101,7 @@ function everything(
     all: true,
     reasons,
     packages: candidate.packages.map((p) => p.name),
-    required: candidate.packages.flatMap((p) => owed(p, base)),
+    required: candidate.packages.flatMap((p) => owed(p, base, candidate)),
   };
 }
 
@@ -217,6 +231,6 @@ export function selectEvidence(input: SelectionInput): Selection {
     all: false,
     reasons: [],
     packages: present.map((p) => p.name),
-    required: present.flatMap((p) => owed(p, base)),
+    required: present.flatMap((p) => owed(p, base, candidate)),
   };
 }

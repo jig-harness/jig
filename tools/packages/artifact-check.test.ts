@@ -178,6 +178,70 @@ describe.skipIf(
       );
     });
 
+  describe("module allow-list", () => {
+    const problems = (program: string) =>
+      artifactProblems(artifact(undefined, program)).join("\n");
+
+    for (const spec of [
+      'import { fetch } from "bun";',
+      'import { connect } from "bun:sqlite";',
+      'import { request } from "undici";',
+      'import WebSocket from "ws";',
+      'import { createSocket } from "node:dgram";',
+      'import { createServer } from "node:http";',
+      'import { connect } from "node:net";',
+      'import { execSync } from "node:child_process";',
+      'import { createRequire } from "node:module";',
+      'import "typescript";',
+    ])
+      test(`${spec} is rejected`, () => {
+        expect(problems(`${spec}\n`)).toContain("only these built-in modules");
+      });
+
+    for (const spec of [
+      'import { join } from "node:path";',
+      'import fs from "fs";',
+    ])
+      test(`${spec} is allowed`, () => {
+        expect(problems(`${spec}\nconsole.log(1);\n`)).toBe("");
+      });
+
+    for (const load of [
+      'const m = "type" + "script"; await import(m);',
+      'const m = "type" + "script"; require(m);',
+      'import { createRequire } from "node:path"; createRequire("x");',
+      'process.getBuiltinModule("node:net");',
+    ])
+      test(`a computed load is rejected: ${load.slice(0, 40)}`, () => {
+        expect(problems(`${load}\n`)).toContain("computed name");
+      });
+
+    test("a literal dynamic import of a module off the list is rejected", () => {
+      expect(problems('await import("undici");\n')).toContain(
+        "only these built-in modules",
+      );
+    });
+  });
+
+  test("a missing module is an error, never a download", () => {
+    // A computed name the static check would reject; the run itself must not fetch it.
+    const dir = artifact(
+      undefined,
+      'const m = "type" + "script"; try { await import(m); console.log("loaded"); } catch (e) { console.log(JSON.stringify({ package: "@jig/probe" })); }\n',
+    );
+    const run = installAndRun(dir, root);
+    expect(run.stdout).not.toContain("loaded");
+  });
+
+  test("a run that does not finish is reported as a timeout, not as an exit code", () => {
+    const dir = artifact(undefined, "while (true) {}\n");
+    const run = installAndRun(dir, root, { timeoutMs: 300 });
+    expect(run.problems.join("\n")).toContain(
+      "did not finish within 300 ms and was killed",
+    );
+    expect(run.problems.join("\n")).not.toContain("exited null");
+  });
+
   test("importing worker_threads is rejected statically", () => {
     expect(
       artifactProblems(

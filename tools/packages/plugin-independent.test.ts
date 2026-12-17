@@ -57,6 +57,17 @@ test("the plugin runs from the copy with no packages/ and no node_modules", () =
   expect(run.stdout.toString()).toContain("Usage: jig");
 });
 
+/** Whether a path (with either separator) is a test, a fixture or a dependency. */
+const isTestSupport = (file: string): boolean =>
+  /(^|\/)(__tests__|fixtures|node_modules)\//.test(file.replaceAll("\\", "/"));
+
+test("test support is recognised with either path separator", () => {
+  expect(isTestSupport("shared/fixtures/a.ts")).toBe(true);
+  expect(isTestSupport("shared\\fixtures\\a.ts")).toBe(true);
+  expect(isTestSupport("shared\\__tests__\\a.ts")).toBe(true);
+  expect(isTestSupport("shared\\fixture.ts")).toBe(false);
+});
+
 /** The plugin's shipped text files, by path under plugin/. */
 function shippedText(): [string, string][] {
   const base = join(root, "plugin");
@@ -64,7 +75,7 @@ function shippedText(): [string, string][] {
     readdirSync(base, { recursive: true, encoding: "utf8" })
       .filter((file) => /\.(ts|mts|js|mjs|json|md|ya?ml|sh|ps1)$/.test(file))
       // Tests and fixtures describe other repositories' layouts.
-      .filter((file) => !/(^|\/)(__tests__|fixtures|node_modules)\//.test(file))
+      .filter((file) => !isTestSupport(file))
       .map((file) => [file, readFileSync(join(base, file), "utf8")])
   );
 }

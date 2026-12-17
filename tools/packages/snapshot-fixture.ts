@@ -1,5 +1,5 @@
 // Scope: in-memory snapshots for the selection and reconciliation tests: the
-// stand-in workspace's shape (a protocol and five consumers, one obligation,
+// stand-in workspace's shape (a protocol and its consumers, one obligation,
 // one catalog area per package) that each test then edits.
 import type { PackageInfo, Snapshot } from "./boundaries.ts";
 
@@ -53,6 +53,7 @@ export function workspace(): Snapshot {
         },
       ],
       retirements: [],
+      taskRetirements: [],
     },
     packages: names.map(pkg),
     areas: Object.fromEntries([

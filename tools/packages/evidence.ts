@@ -15,7 +15,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
-import { swallow } from "../../plugin/shared/errors.ts";
 import { walk } from "../../lib/files.ts";
 import { type PackageInfo, parsePackage, TURBO_JSON } from "./boundaries.ts";
 
@@ -50,6 +49,8 @@ export interface Evidence {
   outputDigest?: string;
   /** The obligations a replay ran. */
   covered?: string[];
+  /** The repository files the replay's tests import, directly or not. */
+  reached?: string[];
 }
 
 const sha256 = (data: string | Uint8Array): string =>
@@ -175,14 +176,15 @@ function isEvidence(doc: unknown): doc is Evidence {
   );
 }
 
-/** One evidence file's record; undefined when it is not evidence. */
-function readRecord(file: string): Evidence | undefined {
+/** One evidence file's record, or why it is not evidence. */
+function readRecord(file: string): { record?: Evidence; why?: string } {
   try {
     const doc: unknown = JSON.parse(readFileSync(file, "utf8"));
-    return isEvidence(doc) ? doc : undefined;
+    return isEvidence(doc)
+      ? { record: doc }
+      : { why: "not an evidence record" };
   } catch (error) {
-    swallow(error, `${file} is not JSON`);
-    return undefined;
+    return { why: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -198,9 +200,9 @@ export function readEvidence(root: string): {
     if (!existsSync(dir)) continue;
     for (const file of readdirSync(dir).sort()) {
       if (!file.endsWith(".record")) continue;
-      const record = readRecord(join(dir, file));
+      const { record, why } = readRecord(join(dir, file));
       if (record) evidence.push(record);
-      else unreadable.push(`${pkg.dir}/${EVIDENCE_DIR}/${file}`);
+      else unreadable.push(`${pkg.dir}/${EVIDENCE_DIR}/${file}: ${why ?? ""}`);
     }
   }
   return { evidence, unreadable };

@@ -4,7 +4,8 @@ This directory holds the stand-in packages for Jig's hosted hub work. They
 ship nothing. They exist so the build checks (see
 [tools/packages](../tools/packages/README.md)) have real boundaries to
 exercise before any real runtime is built on top of them: a shared contract,
-five consumers of it, one handler with a proof, and a map of who releases what.
+the packages that consume it, one handler with a proof, and a map of who
+releases what.
 
 **These are stand-ins.** Each package's source is a few lines that print which
 protocol it was built against. When the real packages land (the standalone
@@ -31,7 +32,7 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 - `package.json` names the package, lists `@jig/protocol` as a `workspace:*`
   dependency (the consumers) and defines scripts that run directly under Bun:
   `bun run typecheck`, `bun run build`, `bun run install-test` (and
-  `bun run replay` for the dispatcher). Turborepo only orders them and reuses
+  `bun run replay` for the dispatcher). [Turborepo](../GLOSSARY.md#turborepo) only orders them and reuses
   results; no script needs it.
 - `protocol` has a `generate` step that writes `generated/messages.ts` from
   `schema/messages.json`. Each consumer's `typecheck` and `build` need it, and
@@ -61,11 +62,20 @@ input of the task that made it, and the cache stops matching.
 - `obligations`: each handler that owes a proof, with its `id`, the `handler`
   path, the `package` that owns it and the `evidence` task that proves it. An
   obligation may list the ids it takes over in `replaces`.
+- `taskRetirements`: a task a package gives up on purpose (a handler moved to
+  another package, so the old one no longer replays), with `package`, `task`
+  and `reason`. The reason rule is the same as for `retirements`.
 - `retirements`: an obligation given up on purpose, with the `id` and the
   `reason` a reviewer can judge. Without a replacement or a retirement, a
   removed obligation fails the check, and so does one left pointing at a path
   where the handler no longer is. Changing an obligation's `evidence` task
   under the same id fails too, unless it is replaced or retired.
+
+Every file in a package's `src/handlers/` needs an obligation, and the
+obligation's replay must import it. Each package may read only its own
+directory and those of the workspace packages it declares; a build, typecheck
+or replay that reads another file fails. No package has its own
+`turbo.json`, and the root `workspaces` stays `["packages/*"]`.
 
 ## Changing the packages
 
