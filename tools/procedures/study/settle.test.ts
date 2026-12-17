@@ -6,6 +6,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import { withLedgerPath } from "../../../plugin/shared/outbound/ledger.ts";
+import {
+  encodeIdentity,
+  ownIdentity,
+} from "../../../plugin/shared/liveness.ts";
 import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import { sha256 } from "../canonical.ts";
 import { currentAuthority } from "../grants.ts";
@@ -17,6 +21,7 @@ import {
   openAttempts,
   reconcile,
   recordOutcome,
+  releaseAttempt,
   reserveJudge,
   settleJudge,
 } from "../spend.ts";
@@ -79,21 +84,27 @@ const frozen = (report: Overrides) => {
   return ok({ text, digest: sha256(text), redactions: 0 });
 };
 
+const authority = () => settled(currentAuthority(host.request, host.sources));
+
+/** The judge's request, reserved and not sent. */
+function reserved(): string {
+  const { limits, route } = authority();
+  const charge = {
+    repository: REPOSITORY,
+    route,
+    limits,
+    worstMicros: 90_000,
+  };
+  return settled(reserveJudge(attempts, KEY, MANIFEST, charge));
+}
+
 /** A check that reported, and the judge's request up to where its charge is settled. */
 function asked(usage: typeof USAGE | null): string {
-  const { limits, route } = settled(
-    currentAuthority(host.request, host.sources),
-  );
   return here(() => {
+    const { limits } = authority();
     const check = settled(beginCheck(attempts, KEY, MANIFEST, limits));
     settled(recordOutcome(attempts, check, frozen(CHECKED)));
-    const charge = {
-      repository: REPOSITORY,
-      route,
-      limits,
-      worstMicros: 90_000,
-    };
-    const judge = settled(reserveJudge(attempts, KEY, MANIFEST, charge));
+    const judge = reserved();
     markSending(attempts, judge);
     settleJudge(attempts, judge, usage);
     return judge;
@@ -146,6 +157,34 @@ describe("the attempts of a run", () => {
     settled(recordOutcome(attempts, judge, frozen(JUDGED)));
     copied();
     expect(judges()).toMatchObject([{ outcome: "complete" }]);
+  });
+
+  test("leave no trace of a request that was given back before it left, so the one made later is the first", () => {
+    const judge = here(reserved);
+    copied();
+    copied(true);
+    expect(facts().reservations).toEqual([]);
+    expect(here(() => releaseAttempt(attempts, judge, "denied"))).toBe(true);
+    copied();
+    settled(recordOutcome(attempts, asked(USAGE), frozen(JUDGED)));
+    copied();
+    expect(judges()).toMatchObject([{ outcome: "complete" }]);
+  });
+
+  test("of another process wait for its answer while it lives, whoever else is done", () => {
+    asked(USAGE);
+    // No start time, so only whether the process is there can be told.
+    const own = { ...ownIdentity(), start: "" };
+    const owned = (pid: number) =>
+      attempts.db.run("UPDATE attempt SET owner = ?", [
+        encodeIdentity({ ...own, pid }),
+      ]);
+    owned(process.ppid);
+    copied(true);
+    const alive = judges();
+    owned(2 ** 22 + 1);
+    copied();
+    expect([alive, judges()]).toMatchObject([[], [{ outcome: "incomplete" }]]);
   });
 
   test("of a run that is over are settled without the answer nobody stored", () => {

@@ -81,10 +81,20 @@ async function settingsIn(
 
 /** What the workflow reader's facts say of the run that is recorded for a change. */
 interface Recorded {
-  execution?: { state?: string; held?: boolean; mirrored?: boolean };
+  execution?: {
+    state?: string;
+    held?: boolean;
+    mirrored?: boolean;
+    /** What the record does not say. */
+    unknown?: string[];
+  };
 }
 
-/** A change for a procedure over CI: a record that is its own run's tells whether the run was a full one of its kind. */
+/**
+ * A change for a procedure over CI. A record that is its own run's can leave it
+ * out. It stands for that run only when the record also says whether somebody
+ * asked for every test; until then the change is a simulation of selection.
+ */
 async function runOf(
   history: History,
   source: Source,
@@ -94,10 +104,17 @@ async function runOf(
   if (archive === null) return known;
   const asked = { repository: source.repository } as CaseInput;
   const read = await workflowScopeReader({ archive }).read(history, asked);
-  const facts = read.coverage === "unavailable" ? {} : (read.facts as Recorded);
-  const { state, held, mirrored } = facts.execution ?? {};
+  if (read.coverage === "unavailable")
+    return { ...known, state: "unknown", reason: read.gap };
+  const { execution = {} } = read.facts as Recorded;
+  const { state, held, mirrored, unknown = [] } = execution;
   if (state !== "recorded") return known;
-  const verified: Eligibility = { ...known, basis: "event-verified" };
+  const verified: Eligibility = {
+    ...known,
+    basis: unknown.includes("deliberately-full")
+      ? "simulated"
+      : "event-verified",
+  };
   if (held)
     return {
       ...verified,

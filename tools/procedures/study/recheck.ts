@@ -12,7 +12,7 @@ import { settingBehaviorReader } from "../pilot/settings-behavior.ts";
 import { type MappedSetting, SETTING_MAP } from "../pilot/settings-map.ts";
 import { configurationReferenceReader } from "../pilot/settings-reference.ts";
 import { changedPathsReader, type EvidenceReader } from "../readers.ts";
-import { type PreparedRun, runCheck } from "../run.ts";
+import { authorityStill, type PreparedRun, runCheck } from "../run.ts";
 import { buildSnapshot } from "../snapshot.ts";
 import type { InterventionFact, StoredSettlement } from "../store/facts.ts";
 import { normalizeScope } from "../store/identity.ts";
@@ -256,6 +256,8 @@ async function compareAt(
     const settings = before.map(({ setting }) => ({ setting, probes: [] }));
     return ok({ ...covered, settings });
   }
+  const authority = authorityStill(run);
+  if (!authority.ok) return failed("blocked", authority.failure.reason);
   const check = await runCheck({ prepared: run, runner }, frozen.value);
   if (!check.ok) return failed("no-evidence", check.failure.reason);
   const now = new Map(

@@ -83,7 +83,7 @@ export interface Store {
   writePacket(
     study: string,
     asOfMs: number,
-    make: (facts: Facts) => Outcome<string, "expired-text">,
+    make: (facts: Facts) => Outcome<string, StoreCode>,
   ): Outcome<string, StoreCode>;
   expire(
     asOfMs: number,

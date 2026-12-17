@@ -46,6 +46,7 @@ const pairRows = (groups: readonly Group[]): string[][] =>
     String(group.effects.unknownDifferences),
     tally(group.effects.retained),
     String(group.ungraded),
+    String(group.unpacked),
   ]);
 
 const judgeRows = (groups: readonly Group[]): string[][] =>
@@ -99,6 +100,7 @@ function procedureLines(one: ProcedureReport): string[] {
         "Unknown differences",
         "Retained (confirmed / refuted / unknown)",
         "Ungraded items",
+        "Pairs in no packet",
       ],
       pairRows(groups),
     ),
@@ -144,6 +146,8 @@ function procedureLines(one: ProcedureReport): string[] {
 const GRADING = {
   "nothing-to-grade": "There is nothing to grade yet.",
   waiting: "The packet is not graded yet.",
+  "no-packet":
+    "The packet is not graded, and its words have expired, so it cannot be made again. Only a copy of it can still be graded.",
   graded: "Graded.",
 } as const;
 
@@ -165,12 +169,19 @@ function gradingLines({ grading }: StudyReport): string[] {
 /** The report as Markdown. */
 export function renderStudyReport(report: StudyReport): string {
   const { study, sealed_at, as_of, model_knowledge_ends: knows } = report;
+  const { departures } = report;
   return [
     `# Study ${study}`,
     "",
     `Sealed ${sealed_at}, as of ${as_of}. Private: it names changes and reasons that no other place may show.`,
     "",
     "A verdict authorizes nothing to run by itself.",
+    ...(departures.length === 0
+      ? []
+      : [
+          "",
+          `**Not the pilot's study.** Its own: ${departures.join(", ")}. No verdict below is one of the pilot protocol.`,
+        ]),
     ...report.procedures.flatMap(procedureLines),
     ...gradingLines(report),
     "",

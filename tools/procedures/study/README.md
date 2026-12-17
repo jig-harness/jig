@@ -26,16 +26,24 @@ bun tools/procedures/replay.ts recheck --study-id <id> --case <case> --corrected
 ```
 
 Each prints one JSON object. Exit 0 means done. Exit 1 means refused, with
-`{"ok": false, "code", "reason"}` on stderr. Exit 2 is a usage error. Only `run`
-asks a model anything.
+`{"ok": false, "code", "reason"}` on stderr. Exit 2 is a usage error. A `prepare`
+with a blocker, a `run` that ended early, a `verify` that found a difference and
+a `recheck` without a correction exit 1 too, and print what they found on stdout
+all the same.
+
+Only `run` asks a model anything. It sends the cleared evidence of each case to the
+account the host grants, outside this machine, and only there does a study cost
+money.
 
 1. **Write the study file.** Copy [`../pilot/study/`](../pilot/study/) to a
    private directory outside every Git working tree, and append its
    `study.template.yaml` to the copy of `study.yaml`. The template holds the
-   numbers and commits the protocol fixes. Fill in the commit the catalog is
-   pinned to, where it and the repository lie, who grades, the last day the judge
-   model may know of, the changes with a known answer, and the values of this
-   machine that may not leave it, such as its host name. The home directory, the
+   numbers and commits the protocol fixes, and a study with other numbers is not
+   the pilot's. Commit [`../pilot/catalog/`](../pilot/catalog/) to a repository of
+   its own and put that commit in place of the zeros in `study.yaml`. Fill in
+   where it and the repository lie, who grades, the last day the judge model may
+   know of, the changes with a known answer, and the values of this machine that
+   may not leave it, such as its host name. The home directory, the
    Jig home and the paths in the file are added for you. A key nobody knows is
    refused.
 2. **`prepare`** selects the cases from what each change edits, then looks at the
@@ -49,11 +57,14 @@ asks a model anything.
    asked twice, and a request that was cut short stays the first attempt. It
    ends by writing `packet.json` for the grader.
 4. **`verify`** builds every case again, runs each completed check again and
-   compares both with what was frozen. It records no attempt.
+   compares both with what was frozen. It records no attempt. When it is stopped
+   it says nothing of the rest.
 5. **`grade`** takes the grader's file. The first grades stand, and a graded study
-   takes no more attempts.
+   takes no more attempts. A packet is graded whole: once a later run has completed
+   more pairs, grades of the earlier packet are refused.
 6. **`report`** writes `report.json` and `report.md`. It works at any time, also
-   after a run that was cut short and before anybody graded.
+   after a run that was cut short and before anybody graded. Until then it also
+   makes the packet again from every pair that is complete.
 7. **`recheck`** compares a past case of a machine setting with the commit that
    corrected it: leaving the setting out and supplying it must each agree with the
    entry as it is now and behave as before. With `--intervention <key>` the result
@@ -64,16 +75,19 @@ asks a model anything.
 
 `prepare`, `run`, `verify` and `recheck` all need every procedure of the study
 granted in `procedures/host.yaml`, and a machine that
-[confines a check](../README.md#can-this-machine-run-a-check). Run the command
-from a checkout that does not contain the host's credential command. What a grant
-says is in [Granting a replay](../README.md#granting-a-replay). Grant only what
-you would let the study spend: `prepare` prints the most each procedure can cost
-as `costs`, and a run ends once a request no longer fits the procedure's ceiling
-or the account's day.
+[confines a check](../README.md#can-this-machine-run-a-check). What a grant says is
+in [Granting a replay](../README.md#granting-a-replay). Grant only what you would
+let the study spend, since a run ends once a request no longer fits the
+procedure's ceiling or the account's day. Once the study is sealed, `prepare`
+prints the most each procedure can cost as `costs`. Nothing is spent before `run`.
 
-A study belongs to the route it was sealed under. Another model, price or limit
-is refused as `route-drift`, and any change of the study file, a procedure, the
-protocol or the rubric as `changed`. Either needs a new study.
+A study belongs to the route it was sealed under. `run` refuses another model,
+price or limit as `route-drift`. It, `verify` and `recheck` refuse a change of the
+study file, a procedure, an evidence reader, the protocol or the rubric as
+`changed`.
+Either needs a new study: `prepare` the same file again, and it gets attempts of
+its own. `prepare` answers `conflict` when nothing but the evidence came out
+otherwise.
 
 ## How to grade
 
@@ -82,7 +96,8 @@ them `packet.json` and nothing else of the study's directory: `key.json` says
 which report each item came from, and `report.md` counts the items by it. The
 packet holds the two commits and the evidence of every case, what was observed,
 what was advised, and the rubric. Evidence whose `text` is `null` was too long to
-keep or has expired, and is in the two commits all the same.
+keep, was refused as unsafe or has expired, and is in the two commits all the
+same. `prepare` lists the first two kinds as `texts_left_out`.
 
 Their file names the packet's digest, themselves and their time, and gives every
 item exactly one grade. `confirmed` and `refuted` name the evidence, and `unknown`
@@ -113,8 +128,9 @@ says whether it was in time.
 
 ## What stays private
 
-Everything a study keeps is in `studies/<id>/` of the repository's findings
-store, under the Jig home. Publish none of it.
+A study keeps its files in `studies/<id>/` of the repository's findings store,
+under `procedures/` in the Jig home. Publish none of it, nor the two databases
+beside them.
 
 | File | What it holds |
 | --- | --- |
@@ -124,17 +140,29 @@ store, under the Jig home. Publish none of it.
 | `key.json` | Which report each item is in, without its text |
 | `grades.json` | The grades as they were first taken |
 | `report.json`, `report.md` | What the study came to. They quote no claim |
+| the store's `state.sqlite` | The evidence and the claims of every study of the repository |
+| `procedures/attempts.sqlite` | Both reports of every attempt on this host, as they were first given |
 
 The store's [`expire`](../store/README.md#expiry) clears the evidence and the
-claims, and removes every packet. Grade before that: a packet whose words have
-expired cannot be made again. The counts, the digests and the grades stay.
+claims in the store and removes the packet of every study of the repository, also
+of one whose words are still kept. It has no dry run and cannot be undone. Grade
+before that: a packet whose words have expired cannot be made again, and such a
+study takes no more attempts. The counts, the digests and the grades stay.
+
+`expire` does not reach `attempts.sqlite`, which keeps the reports so that no
+request is made twice. Delete that file, and only while nothing runs, when no
+study of this host is to go on. The spend it counts against each procedure's
+ceiling is gone with it.
 
 ## What a verdict rests on
 
 Only ordinary cases decide, and the protocol's rules apply in order. Incidents and
 controls are counted apart, and so are cases whose CI run is on record and those
-that only simulate one. When a procedure has ordinary cases of both kinds, those
-with more complete pairs decide and the report shows the other as well.
+that only simulate one. A record has to say whether somebody asked for every test,
+and the archive does not, so every CI case counts as a simulation for now. Should a
+procedure have ordinary cases of both kinds, the kind with more complete pairs has
+to reach the number of pairs and of additions, and a loss, a false alarm or an
+open grade counts from either.
 
 - **No saving is claimed.** Nothing here measures runner-minutes.
 - **The judge may remember.** The report lists every case that is no newer than

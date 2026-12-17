@@ -24,11 +24,11 @@ import {
 import type { HostPolicy, ResolvedProcedure } from "../resolve/types.ts";
 import { type PreparedRun, prepareRun } from "../run.ts";
 import type { SanitizePolicy } from "../sanitize.ts";
-import { type Blocker, blockersOf } from "./blockers.ts";
+import { authorityFor, type Blocker, blockersOf } from "./blockers.ts";
 import { chooseCases, subjectOf } from "./choose.ts";
 import { freezeCases, type Freezer, studyReaders } from "./freeze.ts";
 import type { StudyHost } from "./host.ts";
-import { type Plan, planOf, tokenOf } from "./plan.ts";
+import { type HostAuthority, type Plan, planOf, tokenOf } from "./plan.ts";
 import type { Selection } from "./select.ts";
 import type { Study } from "./study-file.ts";
 
@@ -190,6 +190,8 @@ const blocked = (blockers: Blocker[]): Readiness => ({
 /** A study that is sealed, and the one case of it that is wanted; every case when none is named. */
 export interface Expected {
   token: string;
+  /** What the host gave it. Whether that still holds is asked of each run. */
+  host: HostAuthority;
   only?: CaseName | undefined;
 }
 
@@ -213,6 +215,34 @@ const narrowed = (
         ),
       }));
 
+/** What the host gives each of `procedures` at this moment. */
+function hostAuthority(
+  procedures: readonly ResolvedProcedure[],
+  runner: CheckRunner,
+  { grants }: StudyHost,
+): Outcome<HostAuthority, "inference"> {
+  const routes: HostAuthority["routes"] = [];
+  for (const resolved of procedures) {
+    const authority = authorityFor(resolved, grants);
+    if (!authority.ok) return failed("inference", authority.failure.reason);
+    routes.push({ instance: resolved.id, binding: authority.value.binding });
+  }
+  return ok({ runner: runner.identity, routes });
+}
+
+/** A procedure that resolves now and did not when the cases were chosen has none, so it would be left out in silence. */
+const unselected = (
+  procedures: readonly ResolvedProcedure[],
+  selections: readonly Selection[],
+): Blocker[] =>
+  procedures
+    .filter(({ id }) => !selections.some(({ instance }) => instance === id))
+    .map(({ id }) => ({
+      kind: "procedure",
+      instance: id,
+      reason: "it could not be resolved when the cases were chosen",
+    }));
+
 /**
  * Verify the host, freeze every case and prepare every run. Nothing of a
  * study that is `expected` to be a sealed one is frozen unless it still is.
@@ -229,20 +259,40 @@ export async function readyStudy(
   const { procedures } = resolved;
   const blockers = [
     ...resolved.blockers,
+    ...unselected(procedures, selections),
     ...blockersOf(study, procedures, examination, host.grants),
   ];
   if (blockers.length > 0 || !runner.ok) return ok(blocked(blockers));
-  const plan = planOf(study, procedures, selections, archive, policy);
+  const given =
+    expected === undefined
+      ? hostAuthority(procedures, runner.value, host)
+      : ok(expected.host);
+  if (!given.ok)
+    return ok(
+      blocked([
+        { kind: "inference", instance: null, reason: given.failure.reason },
+      ]),
+    );
+  const readers = studyReaders(runner.value, archive);
+  const plan = planOf(
+    study,
+    procedures,
+    selections,
+    archive,
+    policy,
+    given.value,
+    readers,
+  );
   const token = tokenOf(plan);
   if (expected !== undefined && token !== expected.token)
     return failed(
       "changed",
-      "the study file, a procedure, the archive, the rubric or the protocol is no longer what was sealed: a change starts a new study",
+      "the study file, a procedure, the archive, an evidence reader, the rubric or the protocol is no longer what was sealed: a change starts a new study",
     );
   const freezer: Freezer = {
     study,
     token,
-    readers: studyReaders(runner.value, archive),
+    readers,
     policy,
   };
   const runs: PreparedRun[] = [];
@@ -277,7 +327,12 @@ export async function readyStudy(
 /** What a person should know of a selection before the study runs, which keeps nothing from running. */
 export function notesOn({ study, selections }: Selected): string[] {
   const { minimum_pairs: minimum } = study.criteria;
-  return selections.flatMap(({ instance, counts, unmatched }) => [
+  return selections.flatMap(({ instance, counts, unmatched, unread }) => [
+    ...(unread.length > 0
+      ? [
+          `${instance} has ${unread.length} changes that could not be read and stay in the pool, the first ${unread[0]?.case}: ${unread[0]?.reason}`,
+        ]
+      : []),
     ...(counts.ordinary < minimum
       ? [
           `${instance} has ${counts.ordinary} ordinary cases and a verdict on the judge needs ${minimum} complete pairs, so it can only end in collecting evidence`,

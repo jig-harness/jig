@@ -64,6 +64,13 @@ function bed(cases: Overrides[]) {
     runs,
     plan: {
       study: {
+        seed: "pilot-v1",
+        sample: 30,
+        range: {
+          end: "e".repeat(40),
+          base: "b".repeat(40),
+          count: 500,
+        },
         criteria: {
           minimum_pairs: 1,
           most_introduced_alarms: 1,
@@ -99,6 +106,7 @@ function bed(cases: Overrides[]) {
       logs: [],
       key: keyAt(nowMs),
       grades: null,
+      packet: true,
       nowMs,
       ...over,
     });
@@ -216,14 +224,88 @@ describe("a study's report", () => {
       unclosed: 0,
     };
     const { stopped, incomplete, decision } = only(report({ logs: [log] }));
-    expect(stopped).toBe("1 of 4 cases were not begun, the ceiling is reached");
+    expect(stopped).toBe("1 of 4 cases were not done, the ceiling is reached");
     expect(decision).toMatchObject({ verdict: "collect-evidence", rule: 1 });
-    expect(decision.reasons[0]).toContain("before every case was begun");
+    expect(decision.reasons[0]).toContain("before every case was done");
     const reasons = new Map(incomplete.map((one) => [one.case, one.reasons]));
     expect([...reasons.keys()].sort()).toEqual(["F", "N", "S"]);
     expect(reasons.get("F")?.join()).toContain("the answer was no report");
     expect(reasons.get("N")).toContain("denied: the ceiling is reached");
     expect(reasons.get("S")).toContain("unsafe: a path of this machine");
+  });
+
+  test("is stopped when its last check reported and nobody asked the judge, unless it never could be asked", () => {
+    const { store, id, report } = bed([studyCase("D"), studyCase("F")]);
+    ran(store, id, "D");
+    const found = checkReport("F", [finding("A")]);
+    const over = { case: "F", chargeMicroUsd: 0 };
+    settle(store, settlement(id, "check", found, over));
+    const saying = (code: string) =>
+      only(
+        report({
+          logs: [
+            {
+              instance: INSTANCE,
+              started_at: "2026-12-16T01:00:00.000Z",
+              finished_at: "2026-12-16T01:04:00.000Z",
+              reasons: [{ case: "F", code, reason: "an example reason" }],
+              unclosed: 0,
+            },
+          ],
+        }),
+      );
+    const stopped = "1 of 2 cases were not done";
+    expect(only(report()).stopped).toBe(stopped);
+    for (const code of ["route-drift", "denied", "provider-failure"])
+      expect(saying(code)).toMatchObject({
+        stopped: `${stopped}, an example reason`,
+        decision: { verdict: "collect-evidence", rule: 1 },
+      });
+    expect(saying("too-large").stopped).toBeNull();
+  });
+
+  test("takes no pair for graded that its packet leaves out, and no grades of another packet", () => {
+    const { store, id, report, keyAt } = bed([studyCase("D"), studyCase("F")]);
+    ran(store, id, "D");
+    const key = keyAt(LAST);
+    const graded = (items: readonly { item: string }[]) =>
+      items.map(({ item }) => ({
+        item,
+        verdict: "confirmed" as const,
+        evidence: ["the two commits"],
+      }));
+    const grades = {
+      version: 1 as const,
+      packet: key.packet,
+      grader: "Example Grader",
+      produced_neither_report: true as const,
+      started_at: isoFromMs(LAST),
+      finished_at: isoFromMs(LAST),
+      minutes: 1,
+      observations: graded(key.observations),
+      recommendations: graded(key.recommendations),
+    };
+    ran(store, id, "F");
+    const stale = report({ key, grades });
+    expect(only(stale)).toMatchObject({
+      groups: [{ complete: 2, unpacked: 1, ungraded: 0 }],
+      decision: { verdict: "collect-evidence", rule: 1 },
+    });
+    expect(only(stale).decision.reasons).toContain(
+      "1 complete pair that no grader was given",
+    );
+    expect(only(report({ key: null })).groups[0]?.unpacked).toBe(2);
+    const other = report({ grades });
+    expect(other.grading.state).toBe("waiting");
+    expect(only(other).groups[0]).toMatchObject({ unpacked: 0, ungraded: 4 });
+  });
+
+  test("says so when the packet is gone and nobody graded it", () => {
+    const { store, id, report } = bed([studyCase("D")]);
+    ran(store, id, "D");
+    const gone = report({ packet: false });
+    expect(gone.grading.state).toBe("no-packet");
+    expect(renderStudyReport(gone)).toContain("cannot be made again");
   });
 
   test("names a case the judge may remember up to the last second its model may know of", () => {
@@ -334,6 +416,8 @@ describe("a study's report", () => {
     expect(page).toContain("- 2 items without a grade");
     expect(page).toContain("| ordinary, simulated | 1 of 1 |");
     expect(page).toContain("- c-unmatched");
+    expect(made.departures).toEqual(["range", "criteria"]);
+    expect(page).toContain("Its own: range, criteria.");
     expect(page).toContain(
       "Example Grader has until 2026-12-23T01:04:00.000Z.",
     );

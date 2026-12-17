@@ -2,9 +2,14 @@
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import type { Finding } from "../responses.ts";
 import type { Facts, StoredFinding } from "../store/facts.ts";
-import { deriveAttempts, derivePairs } from "../store/pairs.ts";
+import {
+  type AttemptRow,
+  deriveAttempts,
+  derivePairs,
+} from "../store/pairs.ts";
 import type { StudyCase, StudyRecord } from "../store/records.ts";
 import { assistedReport, type PairReports } from "./packet.ts";
+import type { SealedRun } from "./seal.ts";
 
 /** Why a case makes no pair, by `<instance>/<case>`; a case that does has no entry. */
 export function incompletePairs(
@@ -23,6 +28,51 @@ export function incompletePairs(
       ),
   );
 }
+
+/** The reasons that keep a request from ever being made. For any other one a later run asks again. */
+const NEVER_ASKED: ReadonlySet<string> = new Set([
+  "too-large",
+  "unsafe-evidence",
+  "unsafe-output",
+]);
+
+/**
+ * The cases of a run that a later run would go on with: those without a check,
+ * and those whose check reported and whose judge was not asked. `reasons` says
+ * what the last run made of them. A case whose evidence is incomplete has
+ * nothing to begin.
+ */
+export function unfinishedCases(
+  { cases }: SealedRun,
+  attempts: readonly AttemptRow[],
+  reasons: readonly { case: string; code: string }[],
+): string[] {
+  const firstOf = (name: string, arm: AttemptRow["arm"]) =>
+    attempts.find(
+      (one) => one.case === name && one.arm === arm && one.number === 1,
+    );
+  const unfinished = (name: string): boolean => {
+    const check = firstOf(name, "check");
+    if (check === undefined) return true;
+    if (check.status !== "complete" || firstOf(name, "judge") !== undefined)
+      return false;
+    const why = reasons.find((one) => one.case === name)?.code;
+    return why === undefined || !NEVER_ASKED.has(why);
+  };
+  return cases
+    .filter((one) => one.incomplete === null && unfinished(one.case))
+    .map((one) => one.case);
+}
+
+/** The attempts of one procedure of the study. */
+export const attemptsIn = (
+  facts: Facts,
+  study: string,
+  instance: string,
+): AttemptRow[] =>
+  deriveAttempts(facts).filter(
+    (one) => one.study === study && one.instance === instance,
+  );
 
 /** What the first attempt of one arm settled. */
 export const settledReport = (
@@ -88,16 +138,25 @@ function reportsOf(
   };
 }
 
+/** The cases of the study that have both reports. */
+export function completeCases(
+  facts: Facts,
+  study: string,
+  { cases }: StudyRecord,
+): StudyCase[] {
+  const incomplete = incompletePairs(facts, study);
+  return cases.filter((one) => !incomplete.has(`${one.instance}/${one.case}`));
+}
+
 /** Both reports of every complete pair of the study, whichever cohort it is in. */
 export function completePairs(
   facts: Facts,
   study: string,
-  { cases }: StudyRecord,
+  record: StudyRecord,
 ): Outcome<PairReports[], "expired-text"> {
-  const incomplete = incompletePairs(facts, study);
-  const pairs = cases
-    .filter((one) => !incomplete.has(`${one.instance}/${one.case}`))
-    .map((one) => reportsOf(facts, study, one));
+  const pairs = completeCases(facts, study, record).map((one) =>
+    reportsOf(facts, study, one),
+  );
   const whole = pairs.filter((pair) => pair !== null);
   return whole.length === pairs.length
     ? ok(whole)

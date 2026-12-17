@@ -368,13 +368,14 @@ const fresh = <T>(outcome: Outcome<T, IncompleteReason>): ArmResult<T> => ({
   fresh: true,
 });
 
-/** The authority the run was prepared with, read from disk again. */
-const authorityNow = ({ prepared }: Run) =>
-  preparedAuthority(
-    requestOf(prepared.input),
-    prepared.input.grants,
-    prepared.binding,
-  );
+/** The authority a run was prepared with, read from disk again. Whoever launches a check of it outside a run asks this first too. */
+export const authorityStill = ({
+  input,
+  binding,
+}: Pick<PreparedRun, "input" | "binding">) =>
+  preparedAuthority(requestOf(input), input.grants, binding);
+
+const authorityNow = ({ prepared }: Run) => authorityStill(prepared);
 
 /**
  * What an attempt at the case is stored under: its evidence, and everything

@@ -61,6 +61,8 @@ export interface Selection {
   /** In the order they run. */
   cases: Chosen[];
   exclusions: { case: string; head: string; reason: string }[];
+  /** The changes of the pool that could not be read, and why. */
+  unread: { case: string; reason: string }[];
   /** The incidents without a clean change beside them. */
   unmatched: string[];
 }
@@ -131,7 +133,16 @@ function matchIncidents(
   available: (head: string) => boolean,
 ): Incident[] {
   const used = new Set<string>();
-  const clean = new Set(known.clean.filter(available));
+  const clean = new Set(
+    changes
+      .filter(
+        ({ head, eligibility }) =>
+          known.clean.includes(head) &&
+          available(head) &&
+          eligibility.state !== "excluded",
+      )
+      .map(({ head }) => head),
+  );
   return changes.flatMap((incident, at) => {
     if (!known.incidents.includes(incident.head)) return [];
     if (!available(incident.head)) return [];
@@ -248,6 +259,10 @@ export function selectCases(
       case: caseNameOf(head),
       head,
       reason,
+    })),
+    unread: unknown.map(({ head, eligibility }) => ({
+      case: caseNameOf(head),
+      reason: eligibility.reason ?? "it could not be read",
     })),
     unmatched,
   });

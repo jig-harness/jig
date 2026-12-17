@@ -49,6 +49,7 @@ describe("the notes on a selection", () => {
     counts: { changes: 40, excluded: 0, eligible: 40, ordinary },
     cases: [],
     exclusions: [],
+    unread: [] as { case: string; reason: string }[],
     unmatched,
   });
 
@@ -70,6 +71,22 @@ describe("the notes on a selection", () => {
     const selections = [selection(20, ["c-0123456789abcdef"]) as never];
     expect(notesOn({ study, archive: null, selections })).toEqual([
       expect.stringContaining("c-0123456789abcdef"),
+    ]);
+  });
+});
+
+describe("the notes on changes nobody could read", () => {
+  test("say how many stay in the pool, and why the first one does", () => {
+    const study = settled(readStudy(privateCopy()));
+    const one = {
+      instance: "service-tests",
+      counts: { ordinary: study.criteria.minimum_pairs },
+      unread: [{ case: "c-1", reason: "git gave no answer in time" }],
+      unmatched: [],
+    };
+    const selections = [one as never];
+    expect(notesOn({ study, archive: null, selections })).toEqual([
+      "service-tests has 1 changes that could not be read and stay in the pool, the first c-1: git gave no answer in time",
     ]);
   });
 });

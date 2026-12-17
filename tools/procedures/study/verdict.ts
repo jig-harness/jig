@@ -14,10 +14,12 @@ export type StudyVerdict =
 
 /** What is known of a procedure's ordinary pairs under one basis. */
 export interface Measured {
-  /** Why its run ended before every case was begun; `null` when it did not. */
+  /** Why its run ended before every case was done; `null` when it did not. */
   stopped: string | null;
   /** Complete pairs. */
   complete: number;
+  /** Those of them that are in no packet a grader was given. */
+  unpacked: number;
   /** Items of those pairs without a grade. */
   ungraded: number;
   effects: Effects;
@@ -36,16 +38,19 @@ const some = (count: number, one: string, more = `${one}s`): string =>
 
 /** What is lacking before the judge can be measured at all. */
 function lacking(
-  { stopped, complete, ungraded, effects }: Measured,
+  { stopped, complete, unpacked, ungraded, effects }: Measured,
   { minimum_pairs: minimum }: Criteria,
 ): string[] {
   const unknown = effects.unknownDifferences;
   return [
     ...(stopped === null
       ? []
-      : [`the run ended before every case was begun: ${stopped}`]),
+      : [`the run ended before every case was done: ${stopped}`]),
     ...(complete < minimum
       ? [`${some(complete, "complete pair")} of the ${minimum} it takes`]
+      : []),
+    ...(unpacked > 0
+      ? [`${some(unpacked, "complete pair")} that no grader was given`]
       : []),
     ...(ungraded > 0
       ? [`${some(ungraded, "item")} without a grade`]
@@ -90,6 +95,35 @@ export function decide(given: Measured, criteria: Criteria): Decision {
       `${some(avoided, "false alarm")} avoided beside ${introduced} introduced`,
     ],
   };
+}
+
+/**
+ * What a procedure's ordinary pairs say together. One basis has to carry the
+ * number of pairs and what the judge is credited with, since pairs of two
+ * kinds are not added up. What speaks against a verdict counts wherever it was
+ * seen: a lost finding is lost in a small group too.
+ */
+export function decideOver<T extends Measured & { basis: string }>(
+  bases: readonly T[],
+  criteria: Criteria,
+): (Decision & { basis: T["basis"] }) | null {
+  const deciding = decidingBasis(bases);
+  if (deciding === undefined) return null;
+  const all = (count: (one: T) => number): number =>
+    bases.reduce((total, one) => total + count(one), 0);
+  const given: Measured = {
+    stopped: deciding.stopped,
+    complete: deciding.complete,
+    unpacked: all((one) => one.unpacked),
+    ungraded: all((one) => one.ungraded),
+    effects: {
+      ...deciding.effects,
+      losses: all(({ effects }) => effects.losses),
+      introduced: all(({ effects }) => effects.introduced),
+      unknownDifferences: all(({ effects }) => effects.unknownDifferences),
+    },
+  };
+  return { ...decide(given, criteria), basis: deciding.basis };
 }
 
 /** Of a procedure's ordinary pairs under each basis, those that decide: the ones with more complete pairs, and of two with as many the verified ones. */

@@ -1,7 +1,8 @@
 # The study section of a paired run, with the values docs/procedure-pilot.md
 # fixes. Copy this directory to a private place outside every checkout and
 # append this file to the copy of study.yaml there. A path may be relative to
-# that copy. What the person who runs the study decides is null or empty here.
+# that copy. What the person who runs the study decides is null or empty here,
+# and each /path/to and the example catalog stand for their own.
 study:
   version: 1
   repository: jig-harness/jig
@@ -47,6 +48,7 @@ study:
       incidents: []
       clean: []
       controls: []
-  # Changes to leave out, each as {instance, head, reason}, such as a run
-  # somebody made full on purpose.
+  # Changes to leave out, each as {instance, head, reason}. A run somebody made
+  # full on purpose belongs here only with a record that says so. Without one
+  # it stays in as a simulation.
   exclude: []

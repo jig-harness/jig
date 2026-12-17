@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { CEILINGS } from "../contract.ts";
 import { settled } from "../pilot/test-pilot.ts";
 import { scratchRepo } from "../test-repo.ts";
-import { readStudy } from "./study-file.ts";
+import { departures, readStudy } from "./study-file.ts";
 import { privateCopy } from "./test-study.ts";
 
 const PILOT = join(import.meta.dir, "../pilot/study");
@@ -64,6 +64,25 @@ describe("the template beside the pilot's study", () => {
     expect(study.grader).toBeNull();
     expect(study.model_knowledge_ends).toBeNull();
     expect(study.instances).toEqual(["service-tests", "machine-defaults"]);
+  });
+});
+
+describe("a study's departures from the pilot protocol", () => {
+  const study = settled(readStudy(privateCopy()));
+
+  test("are none in the template, whatever order its numbers are in", () => {
+    expect(departures(study)).toEqual([]);
+    const { minimum_pairs, ...others } = study.criteria;
+    const criteria = { ...others, minimum_pairs };
+    expect(departures({ ...study, criteria })).toEqual([]);
+  });
+
+  test("are named, so a lowered threshold cannot pass for the pilot's", () => {
+    const criteria = { ...study.criteria, minimum_pairs: 1 };
+    expect(departures({ ...study, criteria, sample: 5 })).toEqual([
+      "sample",
+      "criteria",
+    ]);
   });
 });
 

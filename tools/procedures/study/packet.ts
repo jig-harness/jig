@@ -5,7 +5,8 @@
  *
  * The packet is the union of both reports of every complete pair, as two
  * lists: what was observed and what was advised. Claims that say the same in
- * other spacing or capitals are one item. It names no report, no decision, no
+ * other spacing or capitals are one item. The kind a report gave a finding is
+ * left out, since nothing is scored by it and the two arms choose it freely. It names no report, no decision, no
  * author, no reason a change was chosen and no identifier a report used, and
  * its order comes from a digest over the study and the content, so none of
  * those can be read from a place in a list either.
@@ -44,7 +45,6 @@ interface Observation {
   case: string;
   scope: string;
   cause: string;
-  kind: string;
   evidence: string[];
   claim: string;
 }
@@ -138,7 +138,6 @@ const PREFIX: Readonly<Record<Words, string>> = {
 interface Entry {
   key: KeyItem;
   texts: Set<string>;
-  kinds: Set<string>;
   evidence: Set<string>;
   about: Set<string>;
 }
@@ -178,14 +177,12 @@ class Items {
         arms: { check: false, assisted: false },
       },
       texts: new Set(),
-      kinds: new Set(),
       evidence: new Set(),
       about: new Set(),
     };
     this.entries.set(item, entry);
     entry.key.arms[arm] = true;
     entry.texts.add(finding[this.words]);
-    entry.kinds.add(finding.kind);
     for (const id of finding.evidence) entry.evidence.add(id);
     return entry;
   }
@@ -246,12 +243,11 @@ export function buildPacket(
         text,
       })),
     })),
-    observations: observed.map(({ key, kinds, evidence, texts }) => ({
+    observations: observed.map(({ key, evidence, texts }) => ({
       item: key.item,
       case: caseName(key),
       scope: key.scope,
       cause: key.cause,
-      kind: first(kinds),
       evidence: [...evidence].sort(byCodeUnit),
       claim: first(texts),
     })),

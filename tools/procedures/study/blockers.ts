@@ -47,12 +47,29 @@ const ungiven = ({ capabilities }: ResolvedProcedure): string[] =>
     /^(?:context|output|ceiling):/.test(one),
   );
 
+/** What the host gives a procedure now. */
+export function authorityFor(
+  { id: instance, repository, capabilities }: ResolvedProcedure,
+  grants: GrantSources,
+): ReturnType<typeof currentAuthority> {
+  const { access, agentProfile, limits } = capabilities.requested;
+  return currentAuthority(
+    {
+      repository,
+      instance,
+      access,
+      limits,
+      ...(agentProfile === null ? {} : { profile: agentProfile }),
+    },
+    grants,
+  );
+}
+
 function procedureBlockers(
   resolved: ResolvedProcedure,
   grants: GrantSources,
 ): Blocker[] {
-  const { id: instance, repository, capabilities } = resolved;
-  const { access, agentProfile, limits } = capabilities.requested;
+  const { id: instance } = resolved;
   const missing = ungiven(resolved);
   const own: Blocker[] =
     missing.length === 0
@@ -64,16 +81,7 @@ function procedureBlockers(
             reason: `the host does not allow ${missing.join(", ")}`,
           },
         ];
-  const authority = currentAuthority(
-    {
-      repository,
-      instance,
-      access,
-      limits,
-      ...(agentProfile === null ? {} : { profile: agentProfile }),
-    },
-    grants,
-  );
+  const authority = authorityFor(resolved, grants);
   if (!authority.ok)
     return [
       ...own,

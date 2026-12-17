@@ -11,11 +11,13 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import { grantPilot } from "../pilot/test-pilot.ts";
 import { confinementSuite, TIMEOUT } from "../test-confinement.ts";
+import { digestOf } from "../canonical.ts";
 import { stored } from "../store/facts.ts";
 import { findingId } from "../store/identity.ts";
 import { REPOSITORY } from "../test-host.ts";
@@ -57,10 +59,8 @@ async function done<C extends keyof Prints>(
   ...args: string[]
 ): Promise<Prints[C]> {
   const said = await replay(command, ...args);
-  expect({ exit: said.exit, stderr: said.stderr }).toEqual({
-    exit: 0,
-    stderr: "",
-  });
+  expectSpawnExit(said, 0, command);
+  expect(said.stderr).toBe("");
   return said.out as Prints[C];
 }
 
@@ -132,7 +132,7 @@ describe("prepare", () => {
         "--study",
         file,
       ]).said;
-      expect(said).toMatchObject({ exit: 1, refusal: { code: "blocked" } });
+      expect(said).toMatchObject({ exitCode: 1, refusal: { code: "blocked" } });
       const { procedures, notes, blockers, study } =
         said.out as Prints["prepare"];
       expect(study).toBeNull();
@@ -172,17 +172,17 @@ describe("prepare", () => {
     const range = { end: bed.heads.unowned, base: bed.base, count: 4 };
     const said = await replay("prepare", "--study", bed.study({ range }));
     expect(said).toMatchObject({
-      exit: 1,
+      exitCode: 1,
       out: null,
       refusal: { code: "range" },
     });
   });
 
   test("without its study, and an unknown command, are usage errors", async () => {
-    expect((await replay("prepare")).exit).toBe(2);
-    expect((await replay("perform")).exit).toBe(2);
+    expectSpawnExit(await replay("prepare"), 2);
+    expectSpawnExit(await replay("perform"), 2);
     expect(await replay("run", "--study-id", "f".repeat(64))).toMatchObject({
-      exit: 1,
+      exitCode: 1,
       refusal: { code: "unknown-study" },
     });
   });
@@ -206,10 +206,31 @@ describe("a sealed study", () => {
         path,
         seal.replace('"least_additions": 2', '"least_additions": 0'),
       );
-      expect(await replay("report", "--study-id", first.study)).toMatchObject({
-        exit: 1,
-        refusal: { code: "damaged" },
-      });
+      const damaged = { exitCode: 1, refusal: { code: "damaged" } };
+      expect(await replay("report", "--study-id", first.study)).toMatchObject(
+        damaged,
+      );
+      // Nor is it enough to make the store's record agree with the file.
+      const { plan, runs } = read<Sealed>(path);
+      const db = new Database(
+        join(dirname(dirname(first.directory)), "state.sqlite"),
+      );
+      const { body } = db
+        .query<{ body: string }, [string]>(
+          "SELECT body FROM studies WHERE id = ?",
+        )
+        .get(first.study) as { body: string };
+      const record = JSON.parse(body);
+      for (const source of record.sources)
+        if (source.name === "seal") source.revision = digestOf({ plan, runs });
+      db.run("UPDATE studies SET body = ? WHERE id = ?", [
+        JSON.stringify(record),
+        first.study,
+      ]);
+      db.close();
+      expect(await replay("report", "--study-id", first.study)).toMatchObject(
+        damaged,
+      );
     },
     TIMEOUT,
   );
@@ -224,7 +245,10 @@ describe("a sealed study", () => {
       });
       try {
         const said = await replay("run", "--study-id", id);
-        expect(said).toMatchObject({ exit: 1, refusal: { code: "blocked" } });
+        expect(said).toMatchObject({
+          exitCode: 1,
+          refusal: { code: "blocked" },
+        });
         expect(said.refusal?.reason).toContain("inference: service-tests");
         expect(server.requests).toHaveLength(asked);
       } finally {
@@ -237,7 +261,9 @@ describe("a sealed study", () => {
   confinedTest(
     "is not run on another route than the sealed one",
     async () => {
-      const { study: id } = await sealed("drifted");
+      judging(server, "confirm");
+      const file = bed.study({ seed: "drifted" });
+      const { study: id } = await done("prepare", "--study", file);
       const asked = server.requests.length;
       bed.host.machine((doc) => {
         const [account] = doc.accounts;
@@ -246,13 +272,29 @@ describe("a sealed study", () => {
       });
       try {
         expect(await replay("run", "--study-id", id)).toMatchObject({
-          exit: 1,
+          exitCode: 1,
           refusal: { code: "route-drift" },
         });
         expect(server.requests).toHaveLength(asked);
+        // What it probes is the same on every route.
+        expect(await done("verify", "--study-id", id)).toMatchObject({
+          manifests: 7,
+          different: [],
+        });
+        // The same file is another study on this route, with attempts of its own.
+        const other = await done("prepare", "--study", file);
+        expect(other).toMatchObject({ created: true });
+        expect(other.study).not.toBe(id);
+        const { procedures } = await done("run", "--study-id", other.study);
+        expect(procedures.map(({ complete }) => complete)).toEqual([5, 2]);
+        expect(server.requests).toHaveLength(asked + 7);
+        await done("report", "--study-id", other.study);
       } finally {
         bed.host.machine();
       }
+      const own = await done("run", "--study-id", id);
+      expect(own.procedures.map(({ complete }) => complete)).toEqual([5, 2]);
+      expect(server.requests).toHaveLength(asked + 14);
     },
     TIMEOUT,
   );
@@ -268,7 +310,7 @@ describe("a sealed study", () => {
       );
       for (const command of ["run", "verify"])
         expect(await replay(command, "--study-id", id)).toMatchObject({
-          exit: 1,
+          exitCode: 1,
           refusal: {
             code: "changed",
             reason: expect.stringContaining("starts a new study"),
@@ -281,7 +323,8 @@ describe("a sealed study", () => {
   confinedTest(
     "is neither run nor verified when Git gives other evidence than was sealed",
     async () => {
-      const { study: id } = await sealed("tampered");
+      const file = bed.study({ seed: "tampered" });
+      const { study: id } = await done("prepare", "--study", file);
       const asked = server.requests.length;
       const { repo, heads } = bed;
       const blob = repo.git("rev-parse", `${heads.right}:${REFERENCE}`);
@@ -303,18 +346,26 @@ describe("a sealed study", () => {
       try {
         const named = `c-${heads.right.slice(0, 16)}`;
         const ran = await replay("run", "--study-id", id);
-        expect(ran).toMatchObject({ exit: 1, refusal: { code: "changed" } });
+        expect(ran).toMatchObject({
+          exitCode: 1,
+          refusal: { code: "changed" },
+        });
         expect(ran.refusal?.reason).toContain(named);
         expect(server.requests).toHaveLength(asked);
         const verified = await replay("verify", "--study-id", id);
         expect(verified).toMatchObject({
-          exit: 1,
+          exitCode: 1,
           refusal: { code: "different" },
         });
         expect((verified.out as Prints["verify"]).different).toContainEqual({
           instance: "machine-defaults",
           case: named,
           what: "the evidence is not what was sealed",
+        });
+        // Sealed beside the first, it would take up the first one's attempts.
+        expect(await replay("prepare", "--study", file)).toMatchObject({
+          exitCode: 1,
+          refusal: { code: "conflict", reason: expect.stringContaining(id) },
         });
       } finally {
         rmSync(object);
@@ -339,12 +390,12 @@ describe("a sealed study", () => {
         "--retention-days",
         "0",
       ]).said;
-      expect(expired.exit).toBe(0);
+      expectSpawnExit(expired, 0, "expire");
       expect(existsSync(packet)).toBe(false);
       const { json } = await done("report", "--study-id", id);
       expect(existsSync(packet)).toBe(false);
       const { procedures, grading } = read<StudyReport>(json);
-      expect(grading.state).toBe("waiting");
+      expect(grading.state).toBe("no-packet");
       expect(procedures[1]?.groups[0]).toMatchObject({ complete: 2 });
       const held = privateFiles()
         .filter((name) => /\.(?:json|md)$/.test(name))
@@ -353,7 +404,7 @@ describe("a sealed study", () => {
         );
       expect(held.filter((text) => text.includes(claim))).toEqual([]);
       expect(await replay("run", "--study-id", id)).toMatchObject({
-        exit: 1,
+        exitCode: 1,
         refusal: { code: "expired-text" },
       });
     },
@@ -378,7 +429,7 @@ describe("a sealed study", () => {
       };
       const ran = await running.said;
       server.respond = respond;
-      expect(ran).toMatchObject({ exit: 1, refusal: { code: "stopped" } });
+      expect(ran).toMatchObject({ exitCode: 1, refusal: { code: "stopped" } });
       expect((ran.out as Prints["run"]).procedures).toMatchObject([
         { instance: "service-tests", complete: 1, ended: false },
         { instance: "machine-defaults", complete: 0, ended: false },
@@ -391,10 +442,14 @@ describe("a sealed study", () => {
           verdict: "collect-evidence",
           rule: 1,
         });
-        expect(reasons[0]).toContain("before every case was begun");
+        expect(reasons[0]).toContain("before every case was done");
       }
       const [ci] = read<StudyReport>(report.json).procedures;
       expect(ci?.charges.held).toBeGreaterThan(0);
+
+      const packet = join(dirname(report.json), "packet.json");
+      const files = [packet, join(dirname(report.json), "key.json")] as const;
+      const early = files.map((path) => readFileSync(path, "utf8"));
 
       const on = await done("run", "--study-id", id);
       expect(on.procedures).toMatchObject([
@@ -407,6 +462,51 @@ describe("a sealed study", () => {
       ]);
       // Seven cases, each asked about once, the one that was cut short too.
       expect(server.requests).toHaveLength(asked + 7);
+
+      // A packet that an interrupted run left behind is neither graded nor reported on.
+      const whole = read<Packet>(packet).digest;
+      for (const [at, path] of files.entries())
+        writeFileSync(path, early[at] ?? "");
+      const old = read<Packet>(packet);
+      expect(old.digest).not.toBe(whole);
+      const grades = join(dirname(packet), "..", "graded-early.json");
+      writeFileSync(grades, JSON.stringify(gradesFor(old, "confirmed")));
+      const grading = ["--study-id", id, "--verdicts", grades];
+      const refused = { exitCode: 1, refusal: { code: "other-packet" } };
+      expect(await replay("grade", ...grading)).toMatchObject(refused);
+      await done("report", "--study-id", id);
+      expect(read<Packet>(packet).digest).toBe(whole);
+      expect(await replay("grade", ...grading)).toMatchObject(refused);
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "asks nobody more once the words of its first pairs have expired",
+    async () => {
+      judging(server, "confirm");
+      const { study: id } = await sealed("expired-early");
+      const { respond } = server;
+      const asked = server.requests.length;
+      const running = start(bed.host, "replay.ts", ["run", "--study-id", id]);
+      server.respond = async (name) => {
+        if (server.requests.length === asked + 6) {
+          running.stop();
+          await running.said;
+        }
+        return respond(name);
+      };
+      expect(await running.said).toMatchObject({ exitCode: 1 });
+      server.respond = respond;
+      const expired = await start(bed.host, "store/cli.ts", [
+        ...["expire", "--repository", REPOSITORY, "--retention-days", "0"],
+      ]).said;
+      expectSpawnExit(expired, 0, "expire");
+      expect(await replay("run", "--study-id", id)).toMatchObject({
+        exitCode: 1,
+        refusal: { code: "expired-text" },
+      });
+      expect(server.requests).toHaveLength(asked + 6);
     },
     TIMEOUT,
   );
@@ -460,10 +560,7 @@ describe("recheck", () => {
       "--file",
       file,
     ]).said;
-    expect({ exit: said.exit, stderr: said.stderr }).toEqual({
-      exit: 0,
-      stderr: "",
-    });
+    expectSpawnExit(said, 0, "record");
     return (said.out as { id: string }).id;
   }
 
@@ -489,7 +586,7 @@ describe("recheck", () => {
           ...["--corrected", commit, ...more],
         );
       expect(await at(heads.right)).toMatchObject({
-        exit: 1,
+        exitCode: 1,
         refusal: { code: "no-report" },
       });
       await done("run", "--study-id", id);
@@ -507,7 +604,7 @@ describe("recheck", () => {
       const key = await corrected();
       const held = await at(heads.right, "--intervention", key);
       expect(held).toMatchObject({
-        exit: 0,
+        exitCode: 0,
         out: {
           ok: true,
           coverage: "complete",
@@ -517,16 +614,16 @@ describe("recheck", () => {
       });
       // A later commit that does not touch the setting is looked at all the same.
       expect(await at(heads.unowned)).toMatchObject({
-        exit: 0,
+        exitCode: 0,
         out: { recorded: false, settings: probes("pass") },
       });
       expect(await at(heads.wrong)).toMatchObject({
-        exit: 1,
+        exitCode: 1,
         out: { settings: probes("cause-found") },
         refusal: { code: "not-corrected" },
       });
       expect(await at(heads.right, "--intervention", "none")).toMatchObject({
-        exit: 1,
+        exitCode: 1,
         refusal: { code: "unknown-intervention" },
       });
       expect(server.requests).toHaveLength(asked);
@@ -576,7 +673,7 @@ describe("a study", () => {
       const whole = [
         { instance: "service-tests", cases: 5, complete: 5 },
         { instance: "machine-defaults", cases: 2, complete: 2 },
-      ].map((one) => ({ ...one, ended: true, reasons: [] }));
+      ].map((one) => ({ ...one, ended: true, unclosed: 0, reasons: [] }));
       expect(ran.procedures).toEqual(whole);
       expect(server.requests).toHaveLength(asked + 7);
 
@@ -618,11 +715,11 @@ describe("a study", () => {
       writeFileSync(grades, JSON.stringify(graded));
       const other = ["--study-id", id, "--verdicts", grades];
       expect(await replay("grade", ...other)).toMatchObject({
-        exit: 1,
+        exitCode: 1,
         refusal: { code: "conflict" },
       });
       expect(await replay("run", "--study-id", id)).toMatchObject({
-        exit: 1,
+        exitCode: 1,
         refusal: { code: "graded" },
       });
 

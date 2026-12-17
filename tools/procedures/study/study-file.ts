@@ -13,6 +13,7 @@ import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import { type Infer, matches, s } from "../../../plugin/shared/shapes.ts";
 import { isCalendarDate, parseMs } from "../../../plugin/shared/time.ts";
+import { canonicalJson } from "../canonical.ts";
 import { filePlaceProblem } from "../grants.ts";
 import { readTrustedStudyFile } from "../resolve/resolve.ts";
 import { parseStudyProcedures } from "../resolve/schema.ts";
@@ -92,6 +93,28 @@ const sectionShape = s.object(
   },
   closed,
 );
+
+/** The numbers the pilot protocol fixes (docs/procedure-pilot.md). */
+const PROTOCOL = {
+  seed: "pilot-v1",
+  sample: 30,
+  range: {
+    end: "798f8b3f1c6648dcc5431ab5128c7ddee6328eda",
+    base: "d0658a99a7cc0878c174fb8d9dcaa511cd42940d",
+    count: 500,
+  },
+  criteria: {
+    minimum_pairs: 20,
+    most_introduced_alarms: 1,
+    least_additions: 2,
+  },
+} as const;
+
+/** The parts of a study that are not the pilot protocol's. A verdict over such a study is its own. */
+export const departures = (study: Pick<Study, keyof typeof PROTOCOL>) =>
+  (Object.keys(PROTOCOL) as (keyof typeof PROTOCOL)[]).filter(
+    (name) => canonicalJson(study[name]) !== canonicalJson(PROTOCOL[name]),
+  );
 
 export type Criteria = Infer<typeof criteriaShape>;
 export type Known = Infer<typeof knownShape>;

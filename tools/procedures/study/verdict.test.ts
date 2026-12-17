@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { NO_EFFECTS } from "./score.ts";
-import { decide, decidingBasis, type Measured } from "./verdict.ts";
+import { decide, decideOver, decidingBasis, type Measured } from "./verdict.ts";
 
 const CRITERIA = {
   minimum_pairs: 20,
@@ -15,6 +15,7 @@ const measured = (
 ): Measured => ({
   stopped: null,
   complete: 20,
+  unpacked: 0,
   ungraded: 0,
   effects: { ...NO_EFFECTS, gains: 2, ...effects },
   ...over,
@@ -39,6 +40,7 @@ describe("rule 1, missing evidence", () => {
       verdictOf(measured({}, { stopped: "its grant was withdrawn" })),
     ).toBe("1 collect-evidence");
     expect(verdictOf(measured({}, { ungraded: 1 }))).toBe("1 collect-evidence");
+    expect(verdictOf(measured({}, { unpacked: 1 }))).toBe("1 collect-evidence");
     expect(verdictOf(measured({ unknownDifferences: 1 }))).toBe(
       "1 collect-evidence",
     );
@@ -91,6 +93,35 @@ describe("two bases", () => {
     expect(decidingBasis([basis("event-verified", 20), simulated])).toBe(
       simulated,
     );
+  });
+  test("what speaks against the judge counts from the smaller one too, and what speaks for it does not", () => {
+    const over = (
+      small: Partial<Measured["effects"]>,
+      large: Partial<Measured["effects"]> = {},
+      more: Partial<Measured> = {},
+    ) => {
+      const bases = [
+        { ...measured(large, { complete: 21 }), basis: "simulated" },
+        {
+          ...measured({ gains: 0, ...small }, { complete: 5, ...more }),
+          basis: "event-verified",
+        },
+      ];
+      const made = decideOver(bases, CRITERIA);
+      return `${made?.rule} ${made?.verdict} ${made?.basis}`;
+    };
+    expect(over({})).toBe("3 evaluate-judge-further simulated");
+    expect(over({ losses: 1 })).toBe("2 checks-alone simulated");
+    expect(over({ introduced: 1 }, { introduced: 1, avoided: 2 })).toBe(
+      "2 checks-alone simulated",
+    );
+    expect(over({ unknownDifferences: 1 })).toBe(
+      "1 collect-evidence simulated",
+    );
+    expect(over({}, {}, { ungraded: 1 })).toBe("1 collect-evidence simulated");
+    expect(over({}, {}, { unpacked: 1 })).toBe("1 collect-evidence simulated");
+    expect(over({ gains: 9 }, { gains: 1 })).toBe("3 checks-alone simulated");
+    expect(decideOver([], CRITERIA)).toBeNull();
   });
   test("of two with as many, the verified one does", () => {
     const verified = basis("event-verified", 20);

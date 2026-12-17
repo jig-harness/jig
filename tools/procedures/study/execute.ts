@@ -14,6 +14,7 @@ import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import { isoFromMs } from "../../../plugin/shared/time.ts";
 import {
   type CaseResult,
+  authorityStill,
   type PreparedRun,
   type RunReport,
   runCheck,
@@ -30,7 +31,12 @@ import type { StoreCode } from "../store/store.ts";
 import type { StudyHost } from "./host.ts";
 import { GRADES_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
 import { buildPacket, type PacketKey } from "./packet.ts";
-import { completePairs, settledReport } from "./pairs.ts";
+import {
+  attemptsIn,
+  completePairs,
+  settledReport,
+  unfinishedCases,
+} from "./pairs.ts";
 import {
   type CaseName,
   readArchive,
@@ -55,6 +61,7 @@ export type StepCode =
   | "changed"
   | "route-drift"
   | "graded"
+  | "stopped"
   | "damaged"
   | "unrecorded";
 
@@ -88,7 +95,8 @@ export async function rebuildStudy(
   if (!archive.ok) return archive;
   const { selections } = plan;
   const selected = { study: study.value, archive: archive.value, selections };
-  const made = await readyStudy(selected, host, { token, only });
+  const expected = { token, host: plan.host, only };
+  const made = await readyStudy(selected, host, expected);
   if (!made.ok) return made;
   const { ready, blockers } = made.value;
   return ready === null
@@ -185,7 +193,7 @@ function logOf(
   };
 }
 
-/** Make the packet from the store again and write it, with the key that stays. A packet that is there says the same. */
+/** Make the packet from the store again and write it, with the key that stays. The key is written first and under the same lock, so a packet never lies beside an older key. */
 export function writeStudyPacket(
   { store, sealed, record, directory }: SealedStudy,
   nowMs: number,
@@ -195,14 +203,15 @@ export function writeStudyPacket(
     const pairs = completePairs(facts, sealed.id, record);
     if (!pairs.ok) return pairs;
     const made = buildPacket(sealed.id, pairs.value);
+    const kept = writeOwn(directory, KEY_FILE, made.key);
+    if (!kept.ok) return kept;
     key = made.key;
     return ok(`${JSON.stringify(made.packet, null, 2)}\n`);
   });
   if (!path.ok) return path;
-  if (key === undefined)
-    return failed("write-failed", "the packet has no key to write");
-  const written = writeOwn(directory, KEY_FILE, key);
-  return written.ok ? ok({ path: path.value, key }) : written;
+  return key === undefined
+    ? failed("write-failed", "the packet has no key")
+    : ok({ path: path.value, key });
 }
 
 export interface ProcedureSummary {
@@ -210,8 +219,10 @@ export interface ProcedureSummary {
   cases: number;
   /** Cases with both reports. */
   complete: number;
-  /** Whether every case was begun. */
+  /** Whether no case is left that a later run would go on with. */
   ended: boolean;
+  /** Ended attempts whose reservation is still held; `null` when that could not be read. */
+  unclosed: number | null;
   /** Why the others have fewer. */
   reasons: CaseReason[];
 }
@@ -229,39 +240,34 @@ interface Made {
   report: RunReport;
 }
 
-/** What to say of a run that just returned. A case that left no attempt although its evidence is whole was not begun, unless it has one reason of its own. */
+/** What to say of a run that just returned. */
 function summaryOf(
-  { instance, cases }: SealedRun,
-  { report }: Made,
+  { store, sealed }: SealedStudy,
+  run: SealedRun,
+  { report, log }: Made,
   complete: PacketKey["cases"],
-  begun: ReadonlySet<string>,
+  nowMs: number,
 ): ProcedureSummary {
-  const left = cases.filter(
-    (one) => one.incomplete === null && !begun.has(one.case),
-  );
+  const { instance, cases } = run;
+  const attempts = attemptsIn(store.facts(nowMs), sealed.id, instance);
   return {
     instance,
     cases: cases.length,
     complete: complete.filter((one) => one.instance === instance).length,
-    ended: left.length === 0,
+    ended: unfinishedCases(run, attempts, log.reasons).length === 0,
+    unclosed: report.unclosed,
     reasons: report.cases.flatMap(reasonIn).map(({ arm: _arm, ...why }) => why),
   };
 }
 
-/** The cases of one procedure of the study that an attempt was recorded for. */
-const begunIn = (
-  { store, sealed }: SealedStudy,
-  instance: string,
-  nowMs: number,
-): Set<string> =>
-  new Set(
-    store
-      .facts(nowMs)
-      .reservations.filter(
-        (one) => one.study === sealed.id && one.instance === instance,
-      )
-      .map((one) => one.case),
-  );
+/** Refuses a study that has its grades: they are about one packet, and an attempt more would make another. */
+function ungraded(directory: string): Outcome<void, StepCode> {
+  const graded = readOwn(directory, GRADES_FILE);
+  if (!graded.ok) return graded;
+  return graded.value === null
+    ? ok(undefined)
+    : failed("graded", "the study is graded, so it takes no more attempts");
+}
 
 /** Make the missing attempts of every procedure, one procedure after the other, and keep what came of each before the next. */
 async function makeAttempts(
@@ -270,9 +276,11 @@ async function makeAttempts(
   attempts: Attempts,
   host: StudyHost,
   signal?: AbortSignal,
-): Promise<Outcome<Made[], StoreCode>> {
+): Promise<Outcome<Made[], StepCode>> {
   const made: Made[] = [];
   for (const run of runs) {
+    const open = ungraded(study.directory);
+    if (!open.ok) return open;
     const started = host.now();
     const report = await runPrepared(run, {
       attempts,
@@ -293,18 +301,15 @@ async function makeAttempts(
   return ok(made);
 }
 
-/** Build the study again for a run, and refuse one that is graded or is no longer what was sealed. */
+/** Build the study again for a run, and refuse one that is graded, whose packet can no longer be made or that is no longer what was sealed. */
 async function readyToRun(
-  { sealed, directory }: SealedStudy,
+  { sealed, record, store, directory }: SealedStudy,
   host: StudyHost,
 ): Promise<Outcome<Ready, StepCode>> {
-  const graded = readOwn(directory, GRADES_FILE);
-  if (!graded.ok) return graded;
-  if (graded.value !== null)
-    return failed(
-      "graded",
-      "the study is graded, so it takes no more attempts",
-    );
+  const open = ungraded(directory);
+  if (!open.ok) return open;
+  const words = completePairs(store.facts(host.now()), sealed.id, record);
+  if (!words.ok) return words;
   const ready = await rebuildStudy(sealed, host);
   if (!ready.ok) return ready;
   return driftIn(ready.value.runs, sealed.runs) ?? ready;
@@ -329,6 +334,8 @@ export async function runStudy(
     signal,
   );
   if (!made.ok) return made;
+  const open = ungraded(study.directory);
+  if (!open.ok) return open;
   const packet = writeStudyPacket(study, host.now());
   if (!packet.ok) return packet;
   const { path, key } = packet.value;
@@ -337,8 +344,9 @@ export async function runStudy(
     packet: path,
     procedures: sealed.runs.flatMap((run) => {
       const own = made.value.find(({ log }) => log.instance === run.instance);
-      const begun = begunIn(study, run.instance, host.now());
-      return own === undefined ? [] : [summaryOf(run, own, key.cases, begun)];
+      return own === undefined
+        ? []
+        : [summaryOf(study, run, own, key.cases, host.now())];
     }),
   });
 }
@@ -353,14 +361,14 @@ export interface Verification {
   different: { instance: string; case: string; what: string }[];
 }
 
-/** Run again every check of `run` that completed; those whose report is another one, or is none. */
+/** Run again every check of `run` that completed; those whose report is another one, or is none. Each launch needs the grant, and a stop says nothing of the checks that are left. */
 async function recheckRun(
   { sealed, store }: SealedStudy,
   run: PreparedRun,
   { runner }: Ready,
   nowMs: number,
   signal?: AbortSignal,
-): Promise<{ checks: number; different: Verification["different"] }> {
+): Promise<Outcome<Pick<Verification, "checks" | "different">, StepCode>> {
   const facts = store.facts(nowMs);
   const instance = run.input.instance.id;
   const different: Verification["different"] = [];
@@ -369,7 +377,8 @@ async function recheckRun(
     const about = { instance, case: snapshot.manifest.case };
     const frozen = settledReport(facts, sealed.id, about, "check");
     if (frozen?.reportDigest == null) continue;
-    checks += 1;
+    const authority = authorityStill(run);
+    if (!authority.ok) return failed("blocked", authority.failure.reason);
     const again = await runCheck(
       {
         prepared: run,
@@ -378,15 +387,21 @@ async function recheckRun(
       },
       snapshot,
     );
+    if (signal?.aborted)
+      return failed(
+        "stopped",
+        `it was stopped after ${checks} checks of ${instance}, which settles nothing`,
+      );
+    checks += 1;
     if (!again.ok)
       different.push({
         ...about,
-        what: `the check gave no report: ${again.failure.reason}`,
+        what: `the check gave no report (${again.failure.code}): ${again.failure.reason}`,
       });
     else if (storedDigest(JSON.parse(again.value.text)) !== frozen.reportDigest)
       different.push({ ...about, what: "the check gave another report" });
   }
-  return { checks, different };
+  return ok({ checks, different });
 }
 
 /** Build every case again and run every completed check again. It records no attempt. */
@@ -416,15 +431,10 @@ export async function verifyStudy(
         what: "the evidence is not what was sealed",
       })),
     );
-    const { checks, different } = await recheckRun(
-      study,
-      run,
-      ready.value,
-      host.now(),
-      signal,
-    );
-    found.checks += checks;
-    found.different.push(...different);
+    const again = await recheckRun(study, run, ready.value, host.now(), signal);
+    if (!again.ok) return again;
+    found.checks += again.value.checks;
+    found.different.push(...again.value.different);
   }
   return ok(found);
 }

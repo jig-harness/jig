@@ -792,6 +792,21 @@ function ownerDied(row: Row): boolean {
   return false;
 }
 
+/**
+ * Whether somebody may still store what came of an attempt whose charge is
+ * settled. The process that made it says so of its own run with `over`, and
+ * another one's attempt waits for as long as its process lives.
+ */
+export function mayStillEnd(
+  store: Attempts,
+  launch: string,
+  over: boolean,
+): boolean {
+  const row = rowOf(store, launch);
+  if (row === null) return true;
+  return row.owner === encodeIdentity(ownIdentity()) ? !over : !ownerDied(row);
+}
+
 /** What `recover` did. */
 export interface Recovered {
   /** How many attempts of dead processes it ended. */

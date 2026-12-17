@@ -9,7 +9,7 @@
  * it.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isMapping, jigHome } from "../../../plugin/shared/config-layers.ts";
 import {
   attempt,
@@ -63,6 +63,7 @@ export interface Sealed {
   token: string;
   plan: Plan;
   runs: SealedRun[];
+  texts_left_out: LeftOut[];
 }
 
 /** A sealed study, its store open. The caller closes the store. */
@@ -217,20 +218,28 @@ const REFUSED: ReadonlySet<StoreCode> = new Set([
   "unsanitized",
 ]);
 
-/** Put the evidence into the store; how many texts it does not take. They are rebuilt from Git like the others. */
+/** A text the store did not take, by its digest, and the store's reason. */
+export interface LeftOut {
+  digest: string;
+  code: string;
+  reason: string;
+}
+
+/** Put the evidence into the store; the texts it does not take. They are rebuilt from Git like the others. */
 function keepTexts(
   store: Store,
   id: string,
   at: string,
   texts: ReadonlyMap<string, string>,
-): Outcome<number, StoreCode> {
-  let left = 0;
+): Outcome<LeftOut[], StoreCode> {
+  const left: LeftOut[] = [];
   for (const [digest, content] of texts) {
     const bundle = { version: 1, type: "bundle", study: id, digest, at };
     const kept = store.record({ ...bundle, content });
     if (kept.ok) continue;
-    if (!REFUSED.has(kept.failure.code)) return kept;
-    left += 1;
+    const { code, reason } = kept.failure;
+    if (!REFUSED.has(code)) return kept;
+    left.push({ digest, code, reason });
   }
   return ok(left);
 }
@@ -240,8 +249,22 @@ export interface SealResult {
   directory: string;
   /** Whether the study was not sealed before. */
   created: boolean;
-  /** Pieces of evidence the store did not take. */
-  texts_left_out: number;
+  /** Pieces of evidence the store did not take, which the grader's packet has no text of. */
+  texts_left_out: LeftOut[];
+}
+
+/** Another study of `directory`'s store that keeps its attempts under `token`. */
+function sharing(directory: string, token: string): string | null {
+  const root = dirname(directory);
+  if (!existsSync(root)) return null;
+  return (
+    readdirSync(root).find((name) => {
+      const other = readOwn<Sealed>(join(root, name), SEAL_FILE);
+      return (
+        name !== basename(directory) && other.ok && other.value?.token === token
+      );
+    }) ?? null
+  );
 }
 
 /** Seal `ready`. A study that differs in nothing but the time is the one that was sealed first. */
@@ -250,7 +273,7 @@ export function sealStudy(
   ready: Ready,
   env: Record<string, string | undefined>,
   nowMs: number,
-): Outcome<SealResult, StoreCode> {
+): Outcome<SealResult, StoreCode | "damaged"> {
   const sealedAt = isoFromMs(nowMs);
   const runs = ready.runs.map(sealedRun);
   const record = recordOf(study, ready, sealedAt, runs);
@@ -262,8 +285,21 @@ export function sealStudy(
   try {
     const id = studyId(record);
     const directory = studyDirectory(store.directory, id);
-    if (existsSync(join(directory, SEAL_FILE)))
-      return ok({ study: id, directory, created: false, texts_left_out: 0 });
+    const before = readOwn<Sealed>(directory, SEAL_FILE);
+    if (!before.ok) return before;
+    if (before.value !== null)
+      return ok({
+        study: id,
+        directory,
+        created: false,
+        texts_left_out: before.value.texts_left_out,
+      });
+    const other = sharing(directory, ready.token);
+    if (other !== null)
+      return failed(
+        "conflict",
+        `${other} is sealed over the same choices with other evidence, so a reader or Git no longer answers as it did, and both would share their attempts. Run that one from the Jig revision that sealed it`,
+      );
     const kept = store.record(record);
     if (!kept.ok) return kept;
     const left = keepTexts(store, id, sealedAt, textsOf(ready));
@@ -277,6 +313,7 @@ export function sealStudy(
       token: ready.token,
       plan: ready.plan,
       runs,
+      texts_left_out: left.value,
     };
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     // Last, so a study that has this file has everything else.
@@ -329,7 +366,11 @@ function directoryOf(
 }
 
 /** Whether `value` is what was sealed under `record`: its digest is in the record, and the record's is the study. */
-function isSealed(value: unknown, record: StudyRecord): value is Sealed {
+function isSealed(
+  id: string,
+  value: unknown,
+  record: StudyRecord,
+): value is Sealed {
   if (!isMapping(value)) return false;
   const { plan, runs } = value as unknown as Sealed;
   const digest = attempt("damaged", "the seal", () =>
@@ -337,6 +378,7 @@ function isSealed(value: unknown, record: StudyRecord): value is Sealed {
   );
   return (
     digest.ok &&
+    studyId(record) === id &&
     record.sources.some(
       ({ name, revision }) => name === "seal" && revision === digest.value,
     )
@@ -362,7 +404,7 @@ export function openStudy(
   const record = store
     .facts(nowMs)
     .studies.find((study) => study.id === id)?.record;
-  if (record !== undefined && isSealed(read.value, record))
+  if (record !== undefined && isSealed(id, read.value, record))
     return ok({ sealed: read.value, record, store, directory });
   store.close();
   return failed(

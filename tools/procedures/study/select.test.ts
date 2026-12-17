@@ -87,14 +87,16 @@ describe("the ordinary sample", () => {
   });
 
   test("keeps a change nobody could judge in the pool, marked", () => {
-    const unknown: Eligibility = { ...eligible, state: "unknown" };
+    const reason = "git gave no answer in time";
+    const unknown: Eligibility = { ...eligible, state: "unknown", reason };
     const given = input(3);
-    const { cases, counts } = select({
+    const { cases, counts, unread } = select({
       ...given,
       changes: [change(0), change(1, unknown), change(2)],
     });
     expect(cases).toHaveLength(3);
     expect(counts).toMatchObject({ eligible: 2, unknown: 1 });
+    expect(unread).toEqual([{ case: caseNameOf(head(1)), reason }]);
     expect(cases.find((one) => one.head === head(1))?.eligibility).toBe(
       "unknown",
     );
@@ -199,6 +201,14 @@ describe("incidents and their controls", () => {
       "incident 6",
       "control 1",
     ]);
+  });
+
+  test("pass over a clean change the procedure has nothing to say about", () => {
+    const changes = Array.from({ length: 6 }, (_, n) =>
+      change(n, n === 3 ? excluded("its run was held back") : eligible),
+    );
+    const given = input(6, { changes, known: known([4], [1, 3]) });
+    expect(after(given)).toEqual(["incident 4", "control 1"]);
   });
 
   test("are marked when nothing matches, and a clean change nobody took stays ordinary", () => {

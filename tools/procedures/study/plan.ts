@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { digestOf, sha256 } from "../canonical.ts";
 import { SETTING_MAP } from "../pilot/settings-map.ts";
+import type { EvidenceReader } from "../readers.ts";
 import type { ResolvedProcedure } from "../resolve/types.ts";
 import { policyDigest, type SanitizePolicy } from "../sanitize.ts";
 import { RUBRIC } from "./packet.ts";
@@ -32,8 +33,17 @@ const settingsDigest = (): string =>
     })),
   );
 
+/** What the host gives a study, without saying where: the runner that was verified, and each procedure's route with its price and limits. */
+export interface HostAuthority {
+  runner: string;
+  routes: { instance: string; binding: string }[];
+}
+
 export interface Plan {
   version: 1;
+  host: HostAuthority;
+  /** Each evidence reader and its version. */
+  readers: { name: string; version: string }[];
   protocol: string;
   rubric: string;
   settings: string;
@@ -71,9 +81,13 @@ export function planOf(
   selections: readonly Selection[],
   archive: unknown,
   policy: SanitizePolicy,
+  host: HostAuthority,
+  readers: readonly Pick<EvidenceReader, "name" | "version">[],
 ): Plan {
   return {
     version: 1,
+    host,
+    readers: readers.map(({ name, version }) => ({ name, version })),
     protocol: digestOfFile(PROTOCOL_FILE),
     rubric: digestOf(RUBRIC),
     settings: settingsDigest(),
@@ -104,6 +118,6 @@ export function planOf(
   };
 }
 
-/** What the cases of a plan are frozen under: its digest, cut to a name's length. */
+/** What the cases of a plan are frozen under, and their attempts kept under: its digest, cut to a name's length. Another route or runner is another plan, so no study takes up an answer another one was given. */
 export const tokenOf = (plan: Plan): string =>
   `s-${digestOf(plan).slice(0, 40)}`;

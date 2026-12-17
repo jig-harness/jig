@@ -9,17 +9,17 @@
  */
 import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import type { Facts } from "../store/facts.ts";
-import {
-  type AttemptRow,
-  deriveAttempts,
-  deriveRetries,
-  type Retry,
-} from "../store/pairs.ts";
+import { type AttemptRow, deriveRetries, type Retry } from "../store/pairs.ts";
 import type { StudyCase } from "../store/records.ts";
 import type { RunLog } from "./execute.ts";
 import type { Grades } from "./grades.ts";
 import type { PacketKey } from "./packet.ts";
-import { incompletePairs, settledReport } from "./pairs.ts";
+import {
+  attemptsIn,
+  incompletePairs,
+  settledReport,
+  unfinishedCases,
+} from "./pairs.ts";
 import {
   type Effects,
   type Place,
@@ -29,7 +29,8 @@ import {
 } from "./score.ts";
 import type { Sealed, SealedRun } from "./seal.ts";
 import type { Basis, Cohort } from "./select.ts";
-import { type Decision, decide, decidingBasis } from "./verdict.ts";
+import { departures } from "./study-file.ts";
+import { type Decision, decide, decideOver } from "./verdict.ts";
 
 /** The cases of one procedure that are counted together. */
 export interface Group {
@@ -38,6 +39,8 @@ export interface Group {
   cases: number;
   /** Cases with both reports, which everything below is about. */
   complete: number;
+  /** Complete pairs that are in no packet, which nobody can have graded. */
+  unpacked: number;
   /** Items the grader was given of them, and how many have no grade. */
   items: number;
   ungraded: number;
@@ -61,7 +64,7 @@ export interface ProcedureReport {
   instance: string;
   /** What the study recommends; `basis` says which ordinary pairs decided. */
   decision: Decision & { basis: Basis | null };
-  /** Why its run ended before every case was begun; `null` when it did not. */
+  /** Why its run ended before every case was done; `null` when it did not. */
   stopped: string | null;
   changes: number;
   excluded: number;
@@ -91,7 +94,8 @@ export interface StudyReport {
   sealed_at: string;
   as_of: string;
   grading: {
-    state: "nothing-to-grade" | "waiting" | "graded";
+    /** `no-packet` when its words expired before it was graded, so only a copy can be. */
+    state: "nothing-to-grade" | "waiting" | "no-packet" | "graded";
     grader: string | null;
     /** A week after the last attempt; `null` before there is one. */
     due: string | null;
@@ -104,6 +108,8 @@ export interface StudyReport {
   /** The last day the judge model may know of. */
   model_knowledge_ends: string | null;
   savings: string;
+  /** The parts of the study that are not the pilot protocol's, such as `criteria`. */
+  departures: string[];
   procedures: ProcedureReport[];
 }
 
@@ -116,6 +122,8 @@ export interface ReportInput {
   logs: readonly RunLog[];
   key: PacketKey | null;
   grades: Grades | null;
+  /** Whether the packet is there for a grader to read. */
+  packet: boolean;
   nowMs: number;
 }
 
@@ -128,29 +136,18 @@ const NO_SAVING =
 const sum = (values: readonly (number | null)[]): number =>
   values.reduce((total: number, value) => total + (value ?? 0), 0);
 
-/** The attempts of one procedure of this study. */
-const attemptsOf = (
-  { sealed, facts }: ReportInput,
-  instance: string,
-): AttemptRow[] =>
-  deriveAttempts(facts).filter(
-    (one) => one.study === sealed.id && one.instance === instance,
-  );
-
-/** Why the run of a procedure ended before every case was begun; `null` when it did not. A case whose evidence is incomplete has nothing to begin. */
+/** Why the run of a procedure ended before every case was done; `null` when it did not. */
 function stopOf(
   run: SealedRun | undefined,
   attempts: readonly AttemptRow[],
   log: RunLog | undefined,
 ): string | null {
-  const begun = new Set(attempts.map((one) => one.case));
-  const left = (run?.cases ?? []).filter(
-    (one) => one.incomplete === null && !begun.has(one.case),
-  );
+  if (run === undefined) return null;
+  const left = unfinishedCases(run, attempts, log?.reasons ?? []);
   const [first] = left;
   if (first === undefined) return null;
-  const said = log?.reasons.find((one) => one.case === first.case)?.reason;
-  return `${left.length} of ${run?.cases.length} cases were not begun${said === undefined ? "" : `, ${said}`}`;
+  const said = log?.reasons.find((one) => one.case === first)?.reason;
+  return `${left.length} of ${run.cases.length} cases were not done${said === undefined ? "" : `, ${said}`}`;
 }
 
 /** What the judge did with the check's findings over `cases`. */
@@ -185,12 +182,19 @@ function groupOf(
   const advice = (key?.recommendations ?? []).filter((item) =>
     own.has(name(item)),
   );
-  const items = observations.length + advice.length;
+  const items = [...observations, ...advice];
+  const graded = new Set(
+    [...(grades?.observations ?? []), ...(grades?.recommendations ?? [])].map(
+      ({ item }) => item,
+    ),
+  );
+  const packed = new Set(key?.cases.map(name));
   const effects = scoreItems(advice, grades?.recommendations ?? []);
   const measured = {
     stopped,
     complete: complete.length,
-    ungraded: grades === null ? items : 0,
+    unpacked: complete.filter((one) => !packed.has(name(one))).length,
+    ungraded: items.filter(({ item }) => !graded.has(item)).length,
     effects,
   };
   return {
@@ -198,7 +202,8 @@ function groupOf(
     basis,
     cases: cases.length,
     complete: complete.length,
-    items,
+    unpacked: measured.unpacked,
+    items: items.length,
     ungraded: measured.ungraded,
     effects,
     observations: tallyObservations(observations, grades?.observations ?? []),
@@ -290,26 +295,27 @@ function procedureReport(
   const cases = input.cases.filter((one) => one.instance === instance);
   const run = sealed.runs.find((one) => one.instance === instance);
   const log = logs.find((one) => one.instance === instance);
-  const attempts = attemptsOf(input, instance);
+  const attempts = attemptsIn(input.facts, sealed.id, instance);
   const stopped = stopOf(run, attempts, log);
   const groups = groupsOf(input, cases, reasons, stopped);
-  const deciding = decidingBasis(
-    groups.filter(({ decision }) => decision !== null),
+  const decision = decideOver(
+    groups
+      .filter(({ cohort }) => cohort === "ordinary")
+      .map((group) => ({ ...group, stopped })),
+    sealed.plan.study.criteria,
   );
-  const none: Decision = {
+  const none: ProcedureReport["decision"] = {
     verdict: "collect-evidence",
     rule: 1,
     reasons: ["there is no ordinary case"],
+    basis: null,
   };
   const seconds = (arm: AttemptRow["arm"]) =>
     sum(attempts.filter((one) => one.arm === arm).map((one) => one.elapsedMs)) /
     1_000;
   return {
     instance,
-    decision: {
-      ...(deciding?.decision ?? none),
-      basis: deciding?.basis ?? null,
-    },
+    decision: decision ?? none,
     stopped,
     changes: counts.changes,
     excluded: counts.excluded,
@@ -329,6 +335,7 @@ function gradingOf({
   facts,
   key,
   grades,
+  packet,
   nowMs,
 }: ReportInput): StudyReport["grading"] {
   const ended = facts.settlements
@@ -338,7 +345,8 @@ function gradingOf({
   const items =
     (key?.observations.length ?? 0) + (key?.recommendations.length ?? 0);
   const at = grades === null ? nowMs : parseMs(grades.finished_at);
-  const waiting = items === 0 ? "nothing-to-grade" : "waiting";
+  const open = packet ? "waiting" : "no-packet";
+  const waiting = items === 0 ? "nothing-to-grade" : open;
   return {
     state: grades === null ? waiting : "graded",
     grader: sealed.plan.study.grader,
@@ -350,8 +358,11 @@ function gradingOf({
 }
 
 /** Everything the study can say now. */
-export function studyReport(input: ReportInput): StudyReport {
-  const { sealed, facts, nowMs } = input;
+export function studyReport(given: ReportInput): StudyReport {
+  const { sealed, facts, nowMs, key } = given;
+  // Grades of another packet than the key's say nothing of its items.
+  const own = given.grades?.packet === key?.packet;
+  const input = { ...given, grades: own ? given.grades : null };
   const reasons = incompletePairs(facts, sealed.id);
   return {
     version: 1,
@@ -361,6 +372,7 @@ export function studyReport(input: ReportInput): StudyReport {
     grading: gradingOf(input),
     model_knowledge_ends: sealed.plan.study.model_knowledge_ends,
     savings: NO_SAVING,
+    departures: departures(sealed.plan.study),
     procedures: sealed.plan.selections.map((selection) =>
       procedureReport(input, selection, reasons),
     ),

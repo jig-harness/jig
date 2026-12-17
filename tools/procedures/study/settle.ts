@@ -11,6 +11,7 @@ import {
   type Attempt,
   type Attempts,
   findAttempt,
+  mayStillEnd,
 } from "../spend.ts";
 import type { SettlementRecord } from "../store/records.ts";
 import type { Store, StoreCode } from "../store/store.ts";
@@ -57,17 +58,20 @@ function settle(store: Store, record: SettlementRecord): Settled {
 
 /**
  * Copy one attempt; the digest of the report it settled, which the judge's
- * record names. A request is paid for before its answer is read, so one with
- * neither an answer nor a reason is settled only when its run is `over`.
+ * record names. One that has not ended is left for a later copy: it may still
+ * be given back, and then it was never made. A request is paid for before its
+ * answer is read, so one with neither an answer nor a reason is settled only
+ * once nobody can store either (`pending`).
  */
 function copyAttempt(
   store: Store,
   about: About,
   made: Attempt,
   checkReportDigest: string | null,
-  over: boolean,
+  pending: () => boolean,
 ): Outcome<string | null, StoreCode> {
   const { startedMs, endedMs, response, reason } = made;
+  if (endedMs === null) return ok(null);
   const key = { version: 1, ...about, number: 1 } as const;
   const reserved = store.record({
     ...key,
@@ -77,8 +81,7 @@ function copyAttempt(
   });
   if (!reserved.ok) return reserved;
   const whole = response !== null;
-  const open = !over && !whole && reason === null;
-  if (endedMs === null || open) return ok(null);
+  if (!whole && reason === null && pending()) return ok(null);
   const settled = settle(store, {
     ...key,
     type: "settlement",
@@ -108,7 +111,9 @@ function copyCase(
     const made = findAttempt(attempts, key, arm);
     if (made === null) continue;
     const about = { study: sealed.id, instance, case: name, arm };
-    const copied = copyAttempt(store, about, made, digest, over);
+    const copied = copyAttempt(store, about, made, digest, () =>
+      mayStillEnd(attempts, made.launch, over),
+    );
     if (!copied.ok)
       return failed(
         copied.failure.code,
@@ -128,7 +133,7 @@ export const casesIn = ({
     cases.map((one) => ({ instance, case: one.case })),
   );
 
-/** Copy what `attempts` holds of the study. `over` says that nothing is asking for it any more. */
+/** Copy what `attempts` holds of the study. `over` says that this process asks for nothing of it any more. */
 export function copyAttempts(
   study: Pick<SealedStudy, "store" | "sealed">,
   attempts: Attempts,

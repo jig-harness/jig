@@ -18,6 +18,8 @@
 import { readFileSync } from "node:fs";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { ExitError, USAGE_EXIT } from "../../plugin/shared/cli.ts";
+import { failureFields } from "../../plugin/shared/errors.ts";
+import { log, logEnabled } from "../../plugin/shared/log.ts";
 import {
   attempt,
   type Failure,
@@ -38,7 +40,13 @@ const USAGE = `usage: replay.ts prepare --study <study.yaml>
 
 type Flags = Record<string, string | undefined>;
 
-function refuse({ code, reason }: Pick<Failure, "code" | "reason">): number {
+function refuse({
+  code,
+  reason,
+  cause,
+}: Pick<Failure, "code" | "reason" | "cause">): number {
+  if (cause !== undefined && logEnabled("debug"))
+    log.debug("cause", failureFields(cause));
   console.error(JSON.stringify({ ok: false, code, reason }));
   return 1;
 }
@@ -158,7 +166,7 @@ const STEPS: Readonly<Record<string, Step>> = {
         ? null
         : {
             code: "stopped",
-            reason: `the run ended before every case was begun: ${open.map(({ instance }) => instance).join(", ")}`,
+            reason: `the run ended before every case was done: ${open.map(({ instance }) => instance).join(", ")}`,
           };
     }),
   verify: async (study, host) =>

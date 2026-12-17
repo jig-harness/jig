@@ -189,7 +189,8 @@ export interface Prints {
 }
 
 export interface Said {
-  exit: number;
+  exitCode: number;
+  stdout: string;
   /** What it printed, as JSON; `null` when it printed nothing. */
   out: unknown;
   /** The refusal on its error stream; `null` when there is none. */
@@ -223,14 +224,15 @@ export function start(
     },
   );
   const read = async (): Promise<Said> => {
-    const [stdout, stderr, exit] = await Promise.all([
+    const [stdout, stderr, exitCode] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
       child.exited,
     ]);
     const last = stderr.trim().split("\n").at(-1) ?? "";
     return {
-      exit,
+      exitCode,
+      stdout,
       out: parsed(stdout),
       refusal: last.startsWith('{"ok":false') ? JSON.parse(last) : null,
       stderr,

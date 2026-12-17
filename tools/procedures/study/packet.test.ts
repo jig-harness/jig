@@ -67,7 +67,6 @@ describe("the grading packet", () => {
       "head",
       "id",
       "item",
-      "kind",
       "observations",
       "recommendation",
       "recommendations",

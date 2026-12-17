@@ -156,7 +156,7 @@ describe("a change for the procedure over CI", () => {
     ],
   });
 
-  test("is a simulation without a record of its run, and event-verified with one", async () => {
+  test("stays a simulation with a record of its run too, since none says whether somebody asked for every test", async () => {
     const simulated = {
       state: "eligible",
       scope: "repository",
@@ -165,9 +165,14 @@ describe("a change for the procedure over CI", () => {
     };
     expect(await of(null)).toEqual([simulated] as never);
     expect(await of(archive({}, ["gates"]))).toEqual([simulated] as never);
-    expect(await of(archive({}))).toEqual([
-      { ...simulated, basis: "event-verified" },
-    ] as never);
+    expect(await of(archive({}))).toEqual([simulated] as never);
+  });
+
+  test("is unknown, with the reason, when an archive is there and its workflow cannot be read", async () => {
+    const [broken] = changesOf(repo, [(at) => at.write(WORKFLOW, "jobs: [")]);
+    const [read] = await eligibility(repo, [broken as Change], ci, archive({}));
+    expect(read).toMatchObject({ state: "unknown", basis: "simulated" });
+    expect(read?.reason).toBeTruthy();
   });
 
   test("is out when the record says the run was held back or mirrored another", async () => {
