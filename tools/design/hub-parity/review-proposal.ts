@@ -26,6 +26,7 @@ export interface Refusal {
 export const outcomesOf = (payload: Fields): Finding[] =>
   findingsIn(payload.threadOutcomes, payload.summaryOutcomes);
 
+const isThread = (f: Finding) => f.kind === "thread";
 const ids = (findings: readonly Finding[]) =>
   findings.map((f) => nameOf({ ...f, revision: 0 }));
 const equal = (a: readonly string[], b: readonly string[]) =>
@@ -64,6 +65,9 @@ const WEAKER: Partial<
     equal(names(got).toSorted(), names(want).toSorted()),
   "accept-outcome-revision": (got, want) => equal(ids(got), ids(want)),
   "accept-swapped-outcome": (got, want) => got.length === want.length,
+  "accept-any-summary": (got, want) =>
+    got.length === want.length &&
+    equal(names(got.filter(isThread)), names(want.filter(isThread))),
 };
 
 const names = (findings: readonly Finding[]) => findings.map(nameOf);

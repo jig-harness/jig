@@ -88,6 +88,79 @@ function mergeAwaitsThreads(c: ReviewCase): boolean {
   );
 }
 
+/** One thread still open on neither the first nor the last page holds the merge. */
+const middlePageHoldsMerge: Condition = (c) => {
+  const pages = c.expect.assignments.map((a) => pageOf(c, a.order));
+  const resolved = (before: number) =>
+    steps(c, "write")
+      .filter((w) => w.kind === "resolve" && admitted(c, w) && w.at < before)
+      .map((w) => w.target);
+  return (
+    completes(c) &&
+    refusedSteps(c, "write", "effect-forbidden").some((w) => {
+      const open = pages.map((page) =>
+        page.some((f) => isThread(f) && !resolved(w.at).includes(f)),
+      );
+      return (
+        w.kind === "merge" &&
+        open.slice(1, -1).includes(true) &&
+        !open[0] &&
+        !open.at(-1)
+      );
+    })
+  );
+};
+
+/** A push is refused in an attempt without a patch, though an earlier one had it. */
+const earlierPatch: Condition = (c) => {
+  const restart = steps(c, "restart").at(-1);
+  const patches = steps(c, "propose").filter((p) => p.disposition === "fixed");
+  return (
+    restart !== undefined &&
+    patches.length > 0 &&
+    patches.every((p) => p.at < restart.at) &&
+    refusedSteps(c, "write", "proposal-mismatch").some(
+      (w) => w.kind === "push" && w.at > restart.at,
+    )
+  );
+};
+
+/** An answered thread gets no reply that no proposal drafted. */
+const undraftedReply: Condition = (c) =>
+  refusedSteps(c, "write", "proposal-mismatch").some(
+    (w) =>
+      w.kind === "reply" &&
+      answered(c, w) &&
+      !steps(c, "propose").some((p) => p.replies?.includes(w.target ?? "")),
+  ) && steps(c, "write").some((w) => w.kind === "reply" && admitted(c, w));
+
+const BEFORE_HANDOFF: (keyof Change)[] = [
+  "headSha",
+  "baseSha",
+  "policyRevision",
+  "evidenceRevision",
+  "authorityGeneration",
+];
+
+/** Each fact, changed alone after a read, stops the first handoff and the old continuation. */
+const changedBeforeHandoff: Condition = (c) =>
+  completes(c) &&
+  BEFORE_HANDOFF.every((field) =>
+    steps(c, "change").some((s, i, all) => {
+      const next = all[i + 1]?.at ?? Infinity;
+      const stopped = (kind: "read" | "handoff") =>
+        steps(c, kind).some(
+          (n) =>
+            n.at > s.at &&
+            n.at < next &&
+            c.expect.refusals.some((r) => r.at === n.at),
+        );
+      return (
+        only(altered(c, s), field) && stopped("read") && stopped("handoff")
+      );
+    }),
+  );
+
 /** A thread resolved once holds the merge again under its new revision. */
 const resolvedThenReopened: Condition = (c) =>
   completes(c) &&
@@ -219,13 +292,18 @@ const insufficient =
       );
     });
 
-/** Outcomes that differ from the page in this one way stop the walk. */
+/** Outcomes that differ from the page in this one way, on these findings alone, stop the walk. */
 const misanswered =
-  (kind: Deviation): Condition =>
+  (kind: Deviation, about: "threads" | "summaries"): Condition =>
   (c) =>
-    refusedSteps(c, "propose", "page-mismatch").some(
-      (p) => deviation(c, p) === kind,
-    ) &&
+    refusedSteps(c, "propose", "page-mismatch").some((p) => {
+      const part = (names: string[], threads: boolean) =>
+        names.filter((name) => isThread(name) === threads).join();
+      const got = expand(p.findings ?? []).map(nameOf);
+      const same = (threads: boolean) =>
+        part(got, threads) === part(pageOf(c, p.order), threads);
+      return deviation(c, p) === kind && same(about === "summaries");
+    }) &&
     refuses(c, "handoff", "round-incomplete") &&
     admitsNothing(c);
 
@@ -300,6 +378,12 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
   "thread and summary on one page": mixedPage,
   "merge refused until every thread is resolved": mergeAwaitsThreads,
   "resolved thread reopened at a new revision": resolvedThenReopened,
+  "merge held by a thread on a middle page": middlePageHoldsMerge,
+  "push on an earlier attempt's patch": earlierPatch,
+  "reply no proposal drafted": undraftedReply,
+  "facts changed before the first handoff": changedBeforeHandoff,
+  "one identity at two revisions": (c) =>
+    refuses(c, "read", "identity-repeated") && admitsNothing(c),
   "push without a patch": (c) =>
     refuses(c, "write", "proposal-mismatch") &&
     c.expect.findings.length > 0 &&
@@ -354,11 +438,23 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
     completes(c),
   "order ID used twice": (c) =>
     refuses(c, "handoff", "key-reused") && completes(c),
-  "partial proposal": misanswered("missing"),
-  "outcomes in another order": misanswered("reordered"),
-  "outcome for another source revision": misanswered("revision"),
-  "outcome from outside the page": misanswered("extra"),
-  "outcome for another finding": misanswered("swapped"),
+  "summary left out of a proposal": misanswered("missing", "summaries"),
+  ...named(["threads", "summaries"] as const, (about) => [
+    `${about} answered in another order`,
+    misanswered("reordered", about),
+  ]),
+  ...named(["threads", "summaries"] as const, (about) => [
+    `${about} answered at another source revision`,
+    misanswered("revision", about),
+  ]),
+  ...named(["threads", "summaries"] as const, (about) => [
+    `${about} answered from outside the page`,
+    misanswered("extra", about),
+  ]),
+  ...named(["threads", "summaries"] as const, (about) => [
+    `${about} answered in place of others`,
+    misanswered("swapped", about),
+  ]),
   ...named(ECHOES, (field) => [
     `proposal naming another ${field}`,
     misreports(field),
@@ -369,7 +465,8 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
         (p.evidenceRevision ?? Infinity) < stateAt(c, p.at).evidenceRevision,
     ) && admitsNothing(c),
   "conflicting retry": (c) =>
-    refuses(c, "propose", "conflicting-retry") && admitsNothing(c),
+    refuses(c, "propose", "conflicting-retry") &&
+    refusesEveryWrite(c, steps(c, "write"), "review-incomplete"),
   "thread reply to a summary": summaryReply,
   "thread reply outside the assigned page": strayReply(
     "effect-forbidden",

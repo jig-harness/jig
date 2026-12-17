@@ -33,7 +33,9 @@
     {
       "at": 20,
       "do": "propose",
-      "order": "o-1"
+      "order": "o-1",
+      "disposition": "fixed",
+      "replies": ["thread th-1@1"]
     },
     {
       "at": 30,
@@ -89,6 +91,11 @@
       "order": "o-2"
     },
     {
+      "at": 125,
+      "do": "write",
+      "kind": "push"
+    },
+    {
       "at": 130,
       "do": "write",
       "kind": "merge"
@@ -131,6 +138,10 @@
       {
         "at": 70,
         "code": "stale-revision"
+      },
+      {
+        "at": 125,
+        "code": "proposal-mismatch"
       },
       {
         "at": 130,

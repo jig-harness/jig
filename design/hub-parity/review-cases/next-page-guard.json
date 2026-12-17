@@ -132,6 +132,12 @@
       "kind": "push"
     },
     {
+      "at": 133,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@1"
+    },
+    {
       "at": 140,
       "do": "settle",
       "order": "o-3"
@@ -199,6 +205,10 @@
       },
       {
         "at": 130,
+        "code": "review-incomplete"
+      },
+      {
+        "at": 133,
         "code": "review-incomplete"
       }
     ],

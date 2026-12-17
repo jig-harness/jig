@@ -34,7 +34,8 @@
       "at": 20,
       "do": "propose",
       "order": "o-1",
-      "disposition": "fixed"
+      "disposition": "fixed",
+      "replies": ["thread th-1@1"]
     },
     {
       "at": 30,

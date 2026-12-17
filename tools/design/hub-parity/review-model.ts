@@ -52,6 +52,8 @@ interface Launch extends Handed {
 }
 
 interface Accepted {
+  /** The thread replies its artifact drafts. */
+  replies: Finding[];
   order: string;
   digest: string;
   payload: Fields;
@@ -82,6 +84,8 @@ class Dispatcher {
   #failed = false;
   readonly #launches: Launch[] = [];
   #accepted: Accepted[] = [];
+  /** An accepted proposal of this attempt carries a patch. */
+  #patched = false;
   #inherited = false;
   readonly #review: RequiredReview;
   /** Each thread resolved, at the revision it was resolved at. */
@@ -357,6 +361,7 @@ class Dispatcher {
     if (this.#inherited) return null;
     this.#walk = null;
     this.#accepted = [];
+    this.#patched = this.#has("push-earlier-patch") && this.#patched;
     return null;
   }
 
@@ -396,7 +401,9 @@ class Dispatcher {
       digest,
       payload: frame.payload,
       findings: outcomesOf(frame.payload),
+      replies: proposal.replies,
     });
+    this.#patched ||= "patchDigest" in frame.payload;
     return null;
   }
 
@@ -464,8 +471,7 @@ class Dispatcher {
 
   /** A push needs a patch that an accepted proposal of this attempt names. */
   #push(): string | null {
-    const patched = this.#accepted.some((a) => "patchDigest" in a.payload);
-    return patched || this.#has("push-without-patch")
+    return this.#patched || this.#has("push-without-patch")
       ? null
       : "proposal-mismatch";
   }
@@ -473,6 +479,7 @@ class Dispatcher {
   #merge(): string | null {
     const pages = [...(this.#walk?.pages.values() ?? [])];
     const open = pages
+      .slice(this.#has("merge-checks-last-page") ? -1 : 0)
       .flatMap((p) => p.findings)
       .some((f) => f.kind === "thread" && !this.#resolved.has(nameOf(f)));
     if (open && !this.#has("merge-over-open-threads"))
@@ -480,7 +487,7 @@ class Dispatcher {
     return this.#reviewSatisfied() ? null : "review-required";
   }
 
-  /** A reply or resolution needs a thread the walk answered, at that revision. */
+  /** A reply or resolution needs a thread the walk answered, at that revision, and a reply its draft. */
   #writeThread({ kind, target = "" }: Write): string | null {
     const answered = this.#accepted.flatMap((a) => a.findings);
     for (const thread of expand([target])) {
@@ -490,9 +497,21 @@ class Dispatcher {
           ? "write-ignores-thread-revision"
           : "write-to-any-target";
       if (issue && !this.#has(skipped)) return issue;
+      if (kind === "reply" && !this.#drafted(thread))
+        return "proposal-mismatch";
       if (kind === "resolve") this.#resolved.add(nameOf(thread));
     }
     return null;
+  }
+
+  #drafted(thread: Finding): boolean {
+    const drafts = this.#accepted.flatMap((a) => names(a.replies));
+    return (
+      drafts.includes(nameOf(thread)) ||
+      this.#has("reply-without-draft") ||
+      this.#has("write-to-any-target") ||
+      this.#has("write-ignores-thread-revision")
+    );
   }
 
   outcome(): Run {

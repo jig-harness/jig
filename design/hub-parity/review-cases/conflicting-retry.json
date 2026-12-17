@@ -39,7 +39,8 @@
       "at": 30,
       "do": "propose",
       "order": "o-1",
-      "disposition": "fixed"
+      "disposition": "fixed",
+      "replies": ["thread th-1@1"]
     },
     {
       "at": 40,
@@ -69,9 +70,31 @@
       "disposition": "needs-human"
     },
     {
+      "at": 85,
+      "do": "result",
+      "coverage": "complete"
+    },
+    {
       "at": 90,
       "do": "write",
       "kind": "push"
+    },
+    {
+      "at": 93,
+      "do": "write",
+      "kind": "reply",
+      "target": "thread th-1@1"
+    },
+    {
+      "at": 96,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@1"
+    },
+    {
+      "at": 100,
+      "do": "write",
+      "kind": "merge"
     }
   ],
   "expect": {
@@ -98,10 +121,22 @@
       {
         "at": 90,
         "code": "review-incomplete"
+      },
+      {
+        "at": 93,
+        "code": "review-incomplete"
+      },
+      {
+        "at": 96,
+        "code": "review-incomplete"
+      },
+      {
+        "at": 100,
+        "code": "review-incomplete"
       }
     ],
     "covered": false,
-    "reviewSatisfied": false,
+    "reviewSatisfied": true,
     "admittedWrites": []
   }
 }

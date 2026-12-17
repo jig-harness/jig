@@ -8,6 +8,7 @@ export const FAULTS = [
   "serve-other-total",
   "serve-any-offset",
   "serve-over-limit",
+  "serve-repeated-identity",
   "sort-numerically",
   // The dispatcher's pages.
   "accept-truncated-page",
@@ -50,6 +51,7 @@ export const FAULTS = [
   "accept-reordered-outcomes",
   "accept-outcome-revision",
   "accept-swapped-outcome",
+  "accept-any-summary",
   "allow-unassigned-reply",
   "reply-ignores-revision",
   // Completion, the required review and writes.
@@ -68,7 +70,10 @@ export const FAULTS = [
   "write-to-any-target",
   "write-ignores-thread-revision",
   "push-without-patch",
+  "push-earlier-patch",
+  "reply-without-draft",
   "merge-over-open-threads",
+  "merge-checks-last-page",
   "accept-partial-result",
   "result-ignores-head",
   "result-ignores-base",

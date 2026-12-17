@@ -1,6 +1,6 @@
 {
   "id": "short-pages",
-  "title": "A byte limit cuts shorter pages, and only their boundaries can be read",
+  "title": "Pages shorter than the maximum are read only at their own boundaries, and a thread open on any of them holds the merge",
   "clock": "2026-12-01T09:00:00Z",
   "binding": {
     "workId": "w7",
@@ -65,7 +65,8 @@
       "at": 80,
       "do": "propose",
       "order": "o-2",
-      "disposition": "fixed"
+      "disposition": "fixed",
+      "replies": ["thread 12@2"]
     },
     {
       "at": 90,
@@ -109,6 +110,39 @@
       "do": "write",
       "kind": "resolve",
       "target": "thread 13@2"
+    },
+    {
+      "at": 170,
+      "do": "result",
+      "coverage": "complete"
+    },
+    {
+      "at": 180,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread 10@2"
+    },
+    {
+      "at": 190,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread 11@2"
+    },
+    {
+      "at": 200,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 210,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread 12@2"
+    },
+    {
+      "at": 220,
+      "do": "write",
+      "kind": "merge"
     }
   ],
   "expect": {
@@ -141,10 +175,14 @@
       {
         "at": 50,
         "code": "invalid-request"
+      },
+      {
+        "at": 200,
+        "code": "effect-forbidden"
       }
     ],
     "covered": true,
-    "reviewSatisfied": false,
-    "admittedWrites": [140, 150, 160]
+    "reviewSatisfied": true,
+    "admittedWrites": [140, 150, 160, 180, 190, 210, 220]
   }
 }

@@ -60,6 +60,12 @@
       "target": "thread th-10@4"
     },
     {
+      "at": 45,
+      "do": "write",
+      "kind": "reply",
+      "target": "thread th-9@1"
+    },
+    {
       "at": 50,
       "do": "write",
       "kind": "resolve",
@@ -136,6 +142,10 @@
     "refusals": [
       {
         "at": 35,
+        "code": "proposal-mismatch"
+      },
+      {
+        "at": 45,
         "code": "proposal-mismatch"
       },
       {

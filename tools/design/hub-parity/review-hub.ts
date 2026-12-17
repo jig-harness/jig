@@ -4,7 +4,7 @@
  */
 import type { Fault } from "./review-faults.ts";
 import { digestOf, frameIssues, targetLists } from "./review-frames.ts";
-import { expand, type Finding } from "./review-inventory.ts";
+import { expand, type Finding, nameOf } from "./review-inventory.ts";
 import type { ReviewPage } from "./review-orders.ts";
 import type { Refusal } from "./review-proposal.ts";
 import type { Binding, Change, ReviewCase } from "./review-types.ts";
@@ -36,6 +36,11 @@ function numericOrder(a: Finding, b: Finding): number {
     a.finding.localeCompare(b.finding, "en", { numeric: true })
   );
 }
+
+/** One finding listed twice, at whatever revisions. */
+const repeatsIdentity = (findings: readonly Finding[]): boolean =>
+  new Set(findings.map((f) => nameOf({ ...f, revision: 0 }))).size !==
+  findings.length;
 
 /** The count of the page that starts at an offset, or null between boundaries. */
 function pageAt(pages: readonly number[], offset: number): number | null {
@@ -112,6 +117,11 @@ export class ReviewHub {
       this.#fault !== "serve-over-limit"
     )
       return { code: "inventory-over-limit" };
+    if (
+      repeatsIdentity(frozen.findings) &&
+      this.#fault !== "serve-repeated-identity"
+    )
+      return { code: "identity-repeated" };
     return this.#serve(frozen, page?.offset ?? 0, String(request.id), nowMs);
   }
 

@@ -166,10 +166,11 @@ A case has these parts:
   merge, such as checks, approvals and holds, are outside these cases.
 
 The [review model](../../tools/design/hub-parity/review-model.ts) replays
-the steps as protocol messages, checks each against the published schemas
-and shared rules, and decides final coverage with the same
-[`coversReview`](../../tools/design/hub-review-evidence.ts) the protocol
-checks use. The outcome must equal `expect`. Separately, its findings and
+the reads, work orders and worker answers as protocol messages and checks
+each against the published schemas and shared rules. A `write` is judged
+without building its effect message. The model decides final coverage with
+the same [`coversReview`](../../tools/design/hub-review-evidence.ts) the
+protocol checks use. The outcome must equal `expect`. Separately, its findings and
 page order must match a complete reading of the same inventory, taken
 without pages or interruptions: nothing lost, nothing repeated.
 
@@ -177,8 +178,8 @@ Answering every finding never satisfies a required review. Only a complete
 review result for the required purpose and the current head, base, policy
 and reviewer profile does. A merge needs both, and every thread of the
 inventory resolved at its current revision. A push needs an accepted
-proposal of the same attempt that carries a patch. A reply or resolution
-needs a thread the worker answered. None of them goes ahead on an
+proposal of the same attempt that carries a patch. A resolution needs a
+thread the worker answered, and a reply also needs the worker's draft. None of them goes ahead on an
 incomplete round or after a fact it rests on has changed.
 
 A worker may draft thread replies with its proposal. A draft on a page that
@@ -195,20 +196,25 @@ contract may still change these:
   has.
 - A thread write or drafted reply at another revision of an answered thread
   is `stale-revision`.
-- A push without a patch is `proposal-mismatch`, and a second handoff under
-  one order ID is `key-reused`.
-- `inventory-over-limit`, `attempt-spent`, `binding-mismatch` and
-  `page-mismatch` have no protocol code. They stand for an inventory past
-  the walk's limit, a handoff from a changed inventory in an attempt that
-  already launched a worker, a proposal that echoes another order, work,
-  attempt or page, and outcomes that are not exactly the page's.
+- A push without a patch and a reply without a draft are
+  `proposal-mismatch`, and a second handoff under one order ID is
+  `key-reused`.
+- The [dispatcher's own reasons](../../tools/design/hub-parity/review-cases.ts)
+  (`LOCAL_REASONS`) have no protocol code. Two of them answer a read, so
+  the hub would need a code for each: `inventory-over-limit`, when an
+  inventory is past the walk's limit, and `identity-repeated`, when it names
+  one finding twice. Another is `attempt-spent`: after a worker was launched,
+  a changed inventory may be read, but handing off its pages needs a new
+  attempt.
+- An answered thread may be resolved whatever its disposition, `needs-human`
+  included.
 - The protocol has no message for a review result, so the model keeps it as
   a plain record. A complete current result keeps counting when a partial
   one follows it, and no case tests that. Whether a complete review that
   found a problem blocks is left open, and so is whether `deferred` is
   enough for a summary finding.
-- The model's own pushes and resolutions do not move the head or the
-  evidence revision. A case states such a move as a `change`.
+- The model's own pushes, replies and resolutions do not move the head, the
+  thread or the evidence revision. A case states such a move as a `change`.
 
 The cases cross the limit on findings in one walk. The limits on its pages
 and staged bytes are left to the implementation's own tests.

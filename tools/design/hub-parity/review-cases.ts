@@ -29,6 +29,7 @@ import type {
 export const LOCAL_REASONS = [
   "attempt-spent",
   "conflicting-retry",
+  "identity-repeated",
   "inventory-over-limit",
   "launch-unsettled",
   "binding-mismatch",
