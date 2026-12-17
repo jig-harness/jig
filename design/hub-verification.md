@@ -275,7 +275,7 @@ Use [Bun workspaces](https://bun.sh/docs/pm/workspaces) for the split
 packages, one installer and one frozen lockfile for that workspace.
 Run a pinned [Turborepo](../GLOSSARY.md#turborepo) behind `bun run gates`.
 Declare [task dependencies and outputs](https://turborepo.dev/docs/reference/configuration)
-in `turbo.json`. Run `generate` before each consumer's `typecheck` and
+in `packages/turbo.json`. Run `generate` before each consumer's `typecheck` and
 `build`. Feed built packages into `install-test` and fresh results of
 `prove` and `model-check` into `replay`. Keep build and proof tools out
 of shipped packages.
@@ -311,6 +311,35 @@ nightly and on release candidates. Require passing release evidence
 for the exact candidate. Record source commit, tool and input digests,
 bounds, checks and selected package digests. Promote only the
 [immutable bytes that passed](../docs/adr/ADR-0004-change-notes-released-after-the-merge.md).
+
+### What exists today
+
+One root workspace (`packages/*`, one `bun.lock`) and a pinned Turborepo
+run the checks implemented today on [stand-in packages](../packages/README.md):
+an internal protocol, the harness, hub, app, dispatcher and integration
+packages, a map of release lines and proof obligations, and a
+dispatcher handler with a replay. `bun run packages`
+([how it works](../tools/packages/README.md)) is a heavy stage of
+`bun run gates`. It:
+
+- selects from the base and the candidate, and runs everything when the
+  scope is uncertain;
+- reconciles required, selected and completed evidence;
+- enforces the cache policy, checks the release lines, and fails a build or
+  typecheck that reads a file outside its package and declared dependencies
+  (or an ignored file the key does not hold), or a replay whose tests import
+  one;
+- installs each artifact outside the checkout and runs it with network
+  access, shells and workers denied. This checks Jig's own artifacts. It
+  is not a sandbox.
+
+Review covers what the checks cannot judge: which release line a package
+belongs to, the quality of a replay's assertions and its case counts.
+
+Still to come are the real packages, the workflow inventory, the `prove`
+and `model-check` tasks, release verification, signing and publication,
+and the nightly measurements of missed tasks, cold and warm times and
+the slowest chain.
 
 ## Review
 

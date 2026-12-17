@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "messages": [
+    {
+      "name": "WorkOrder",
+      "fields": { "id": "string", "task": "string", "attempt": "number" }
+    },
+    { "name": "WorkResult", "fields": { "id": "string", "status": "string" } }
+  ]
+}

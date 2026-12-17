@@ -1,0 +1,752 @@
+// Scope: the checks on a built artifact and the install test. The static
+// check holds the artifact's files to an explicit list and rejects a
+// manifest with scripts or dependencies, build or proof tools, a
+// `node_modules` directory, run-time imports other than built-ins and the
+// checkout's own paths in the bytes. The install test copies the artifact
+// into a fresh directory outside the checkout, runs it with an allow-listed
+// environment (temporary home and XDG directories, no inherited variable),
+// with network access, name lookups, shells, workers and child processes
+// denied (a check on our own artifacts, not a sandbox), and checks that it left
+// its files as they were.
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  existsSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { analyze } from "eslint-scope";
+import { parseSync } from "oxc-parser";
+import { isRecord } from "../../lib/record.ts";
+import { exitProblem } from "./exit-status.ts";
+
+/** What an artifact holds: the program and its manifest. */
+export const EXPECTED_FILES = ["main.js", "package.json"];
+
+/** Manifest fields that make an install run or fetch something. */
+const FORBIDDEN_FIELDS = [
+  "scripts",
+  "dependencies",
+  "devDependencies",
+  "peerDependencies",
+  "optionalDependencies",
+  "bundledDependencies",
+  "bundleDependencies",
+  "workspaces",
+  "trustedDependencies",
+  "overrides",
+];
+
+/** Build and proof tools no installed artifact may name. */
+export const BUILD_TOOLS =
+  /(^|[^\w-])(turbo|typescript|tsc|biome|fallow|esbuild|lefthook|playwright-core|drizzle-kit|lean|lake|tlc|apalache)($|[^\w-])/;
+
+const DENY_PRELOAD = join(import.meta.dir, "deny-network.ts");
+
+export interface ArtifactOptions {
+  /** The files the artifact must hold, exactly. */
+  expected?: string[];
+  /** Paths that must not appear in any file's bytes (the checkout, the build directory). */
+  forbiddenPaths?: string[];
+}
+
+/**
+ * The modules an installed artifact may import: built-ins that neither reach
+ * the network nor start a process or a worker nor load another module by a
+ * computed name. A list of what is allowed, so a module nobody thought of
+ * (`bun`, `undici`, `ws`, `node:dgram`) is refused. `process` is absent: it
+ * loads modules, so code reads it only as the global, where its name is seen.
+ */
+export const ALLOWED_MODULES = new Set([
+  "assert",
+  "assert/strict",
+  "buffer",
+  "crypto",
+  "events",
+  "fs",
+  "fs/promises",
+  "os",
+  "path",
+  "path/posix",
+  "path/win32",
+  "perf_hooks",
+  "querystring",
+  "stream",
+  "stream/promises",
+  "string_decoder",
+  "timers",
+  "timers/promises",
+  "url",
+  "util",
+  "util/types",
+  "zlib",
+]);
+
+/** The module without a `node:` prefix. */
+const moduleName = (specifier: string): string =>
+  specifier.startsWith("node:") ? specifier.slice(5) : specifier;
+
+const isAllowed = (specifier: string): boolean =>
+  ALLOWED_MODULES.has(moduleName(specifier));
+
+type AstNode = { type: string; [key: string]: unknown };
+
+function isNode(value: unknown): value is AstNode {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as AstNode).type === "string"
+  );
+}
+
+function childNodes(node: AstNode): AstNode[] {
+  const out: AstNode[] = [];
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "type" || key === "start" || key === "end") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) out.push(item);
+    } else if (isNode(value)) out.push(value);
+  }
+  return out;
+}
+
+function walkAst(
+  node: AstNode,
+  visit: (node: AstNode, parent: AstNode | undefined) => void,
+  parent?: AstNode,
+): void {
+  visit(node, parent);
+  for (const child of childNodes(node)) walkAst(child, visit, node);
+}
+
+/** The name a member expression reads: `x.name` or `x["name"]`. */
+function propertyName(member: AstNode): string | undefined {
+  if (member.type !== "MemberExpression") return undefined;
+  const property = member.property;
+  if (!isNode(property)) return undefined;
+  if (property.type === "Identifier" && typeof property.name === "string")
+    return property.name;
+  if (property.type === "Literal" && typeof property.value === "string")
+    return property.value;
+  return undefined;
+}
+
+/** The names the global object answers to. */
+const GLOBAL_NAMES = new Set(["globalThis", "self", "global"]);
+
+/** Whether `node` reads `name`: the bare identifier or a member of the global object. */
+function readsGlobal(node: AstNode, names: Set<string>): boolean {
+  if (node.type === "Identifier" && typeof node.name === "string")
+    return names.has(node.name);
+  const object = node.object;
+  const name = propertyName(node);
+  return (
+    name !== undefined &&
+    names.has(name) &&
+    isNode(object) &&
+    readsGlobal(object, GLOBAL_NAMES)
+  );
+}
+
+const isBun = (node: AstNode): boolean => readsGlobal(node, new Set(["Bun"]));
+
+/** The objects whose members reach the network, a process or a module. */
+const ROOT_NAMES = new Set([...GLOBAL_NAMES, "Bun", "process"]);
+const isRoot = (node: AstNode): boolean => readsGlobal(node, ROOT_NAMES);
+
+function isBunFetch(node: AstNode): boolean {
+  return (
+    node.type === "MemberExpression" &&
+    isNode(node.object) &&
+    isBun(node.object) &&
+    propertyName(node) === "fetch"
+  );
+}
+
+function isImportMeta(node: AstNode): boolean {
+  return (
+    node.type === "MetaProperty" &&
+    isNode(node.meta) &&
+    node.meta.type === "Identifier" &&
+    node.meta.name === "import"
+  );
+}
+
+function isMetaRequire(node: AstNode): boolean {
+  return (
+    node.type === "MemberExpression" &&
+    propertyName(node) === "require" &&
+    isNode(node.object) &&
+    isImportMeta(node.object)
+  );
+}
+
+function isLoader(node: AstNode): boolean {
+  return (
+    (node.type === "Identifier" &&
+      (node.name === "require" || node.name === "__require")) ||
+    isMetaRequire(node)
+  );
+}
+
+/** `module`, or a member that holds a module object: `require.main`, `process.mainModule`, a module's `parent`. */
+function isModuleObject(node: AstNode): boolean {
+  if (node.type === "Identifier") return node.name === "module";
+  const { object } = node;
+  if (!isNode(object)) return false;
+  const name = propertyName(node);
+  if (name === "main") return isLoader(object);
+  if (name === "mainModule") return readsGlobal(object, new Set(["process"]));
+  return name === "parent" && isModuleObject(object);
+}
+
+/** The values whose `require`, `createRequire` or `getBuiltinModule` loads a module. */
+function carriesLoader(node: AstNode): boolean {
+  return (
+    isRoot(node) || isImportMeta(node) || isLoader(node) || isModuleObject(node)
+  );
+}
+
+/** A member read of a root, `import.meta` or a module object under a name only run time knows. */
+function isComputedReach(node: AstNode): boolean {
+  const { object, property, computed } = node;
+  return (
+    node.type === "MemberExpression" &&
+    computed === true &&
+    literalValue(property) === undefined &&
+    isNode(object) &&
+    (isRoot(object) || isImportMeta(object) || isModuleObject(object))
+  );
+}
+
+/** Whether `node` names a property, key or declared variable there, rather than reading a value. */
+function isName(node: AstNode, parent: AstNode): boolean {
+  if (parent.type === "VariableDeclarator" && parent.id === node) return true;
+  if (parent.computed === true || parent.shorthand === true) return false;
+  return parent.type === "MemberExpression"
+    ? parent.property === node
+    : parent.key === node;
+}
+
+/** The positions the check can read: a member of the value, `typeof` or `!` of it, or a name. */
+function isReadShape(node: AstNode, parent: AstNode): boolean {
+  if (parent.type === "MemberExpression" && parent.object === node) return true;
+  if (
+    parent.type === "UnaryExpression" &&
+    (parent.operator === "typeof" || parent.operator === "!")
+  )
+    return true;
+  return isName(node, parent);
+}
+
+/** Whether `node` is compared there, as in `require.main === module`. */
+function isCompared(parent: AstNode): boolean {
+  return (
+    parent.type === "BinaryExpression" &&
+    (parent.operator === "===" || parent.operator === "!==")
+  );
+}
+
+/** A loader is also read where it is called, or bound to the bundler's own `__require`. */
+function isLoaderShape(node: AstNode, parent: AstNode): boolean {
+  if (parent.type === "CallExpression" && parent.callee === node) return true;
+  if (parent.type === "VariableDeclarator" && parent.init === node)
+    return isNode(parent.id) && parent.id.name === "__require";
+  return isReadShape(node, parent);
+}
+
+/**
+ * The runtime's names that code also gives its own variables. A loader is not
+ * one: the bundler declares `__require` for the runtime's.
+ */
+const SHADOWABLE = new Set([...ROOT_NAMES, "module"]);
+
+type Variable = ReturnType<
+  typeof analyze
+>["scopes"][number]["variables"][number];
+
+/** A script's top-level `var`: CommonJS keeps the runtime's value under it. */
+const isRuntimeVar = (variable: Variable): boolean =>
+  variable.scope.block.type === "Program" &&
+  variable.defs.every(
+    (def) => def.type === "Variable" && def.parent?.kind === "var",
+  );
+
+/** Where each of the code's own variables is declared and read. */
+function ownNameStarts(program: AstNode, isModule: boolean): Set<unknown> {
+  // CommonJS runs a script inside a function, so it gets that scope here too.
+  const { scopes } = analyze(
+    program as unknown as Parameters<typeof analyze>[0],
+    {
+      ecmaVersion: 2026,
+      sourceType: isModule ? "module" : "script",
+      nodejsScope: !isModule,
+    },
+  );
+  const own = scopes
+    .flatMap((scope) => scope.variables)
+    .filter(
+      (variable) =>
+        SHADOWABLE.has(variable.name) &&
+        variable.defs.length > 0 &&
+        (isModule || !isRuntimeVar(variable)),
+    );
+  return new Set(
+    own
+      .flatMap((variable) => [
+        ...variable.identifiers,
+        ...variable.references.map((reference) => reference.identifier),
+      ])
+      .map((identifier) => identifier.range?.[0]),
+  );
+}
+
+/**
+ * Renames each of the runtime's names where the code declares its own, so that
+ * no check below takes the variable for the runtime's object. What the runtime
+ * hands such a variable is refused where it is handed over. An identifier is
+ * matched by its position, which a shorthand property's key shares.
+ */
+function renameDeclaredNames(program: AstNode, isModule: boolean): void {
+  const own = ownNameStarts(program, isModule);
+  walkAst(program, (node) => {
+    if (
+      node.type === "Identifier" &&
+      typeof node.name === "string" &&
+      SHADOWABLE.has(node.name) &&
+      own.has(node.start)
+    )
+      node.name = `${node.name} (declared)`;
+  });
+}
+
+/**
+ * A root, `import.meta`, a module object or a loader used as a value (bound,
+ * passed, returned, spread, stored): what is then reached through it cannot be
+ * told from the syntax.
+ */
+function isUnreadableValue(
+  node: AstNode,
+  parent: AstNode | undefined,
+): boolean {
+  if (!parent) return false;
+  if (isLoader(node)) return !isLoaderShape(node, parent);
+  if (isModuleObject(node) && isCompared(parent)) return false;
+  return (
+    (isRoot(node) || isImportMeta(node) || isModuleObject(node)) &&
+    !isReadShape(node, parent)
+  );
+}
+
+const reachMessage = (file: string): string =>
+  `${file} reads Bun by a computed name or uses it as a value (likewise the global object, process, import.meta and require), which the install test cannot check; read a member by its literal name`;
+const computedMessage = (file: string): string =>
+  `${file} loads a module by a computed name or reaches a built-in without an import (import(), require(), createRequire or getBuiltinModule with a non-literal)`;
+const fetchMessage = (file: string): string =>
+  `${file} uses Bun.fetch, which the install test cannot deny`;
+const destructureMessage = (file: string): string =>
+  `${file} takes names out of Bun by destructuring; use them as Bun.<name> so the install test can deny them`;
+
+function literalValue(node: unknown): string | undefined {
+  return isNode(node) &&
+    node.type === "Literal" &&
+    typeof node.value === "string"
+    ? node.value
+    : undefined;
+}
+
+const LOADER_MEMBERS = new Set([
+  "require",
+  "createRequire",
+  "getBuiltinModule",
+]);
+
+/**
+ * A member that loads a module without an import, called or not. It is judged
+ * by what it is read from: the same name on any other object is an ordinary
+ * property.
+ */
+function isLoaderMember(node: AstNode): boolean {
+  const { object } = node;
+  const name = propertyName(node);
+  if (name === undefined || !isNode(object)) return false;
+  if (name === "binding") return readsGlobal(object, new Set(["process"]));
+  return (
+    LOADER_MEMBERS.has(name) && !isMetaRequire(node) && carriesLoader(object)
+  );
+}
+
+function builtinCall(callee: AstNode): boolean {
+  return (
+    callee.type === "Identifier" &&
+    (callee.name === "createRequire" || callee.name === "getBuiltinModule")
+  );
+}
+
+function callProblem(
+  file: string,
+  node: AstNode,
+  allowed: string,
+): string | undefined {
+  if (node.type !== "CallExpression" || !isNode(node.callee)) return undefined;
+  const args = Array.isArray(node.arguments) ? node.arguments : [];
+  if (isLoader(node.callee)) {
+    const spec = literalValue(args[0]);
+    if (spec === undefined) return computedMessage(file);
+    return isAllowed(spec)
+      ? undefined
+      : `${file} requires ${spec}; only these built-in modules may be loaded: ${allowed}`;
+  }
+  return builtinCall(node.callee) ? computedMessage(file) : undefined;
+}
+
+function memberProblem(file: string, node: AstNode): string | undefined {
+  if (isBunFetch(node)) return fetchMessage(file);
+  return isLoaderMember(node) ? computedMessage(file) : undefined;
+}
+
+function problemAt(
+  file: string,
+  node: AstNode,
+  allowed: string,
+): string | undefined {
+  if (node.type === "VariableDeclarator") {
+    const { id, init } = node;
+    return isNode(id) &&
+      id.type === "ObjectPattern" &&
+      isNode(init) &&
+      isBun(init)
+      ? destructureMessage(file)
+      : undefined;
+  }
+  if (node.type === "MemberExpression") return memberProblem(file, node);
+  if (node.type === "ImportExpression")
+    return literalValue(node.source) === undefined
+      ? computedMessage(file)
+      : undefined;
+  return callProblem(file, node, allowed);
+}
+
+/**
+ * What the artifact's code loads or reaches, read from its syntax tree rather
+ * than its bytes, so a comment or a string holding a require-like example is
+ * never mistaken for a load.
+ */
+function staticProblems(
+  file: string,
+  text: string,
+  sourceType: "module" | "commonjs" | undefined,
+): string[] {
+  const parsed = parseSync(file, text, { range: true, sourceType });
+  if (parsed.errors.length > 0 || !isNode(parsed.program))
+    return [
+      `${file} cannot be parsed: ${parsed.errors.map((e) => e.message).join("; ")}`,
+    ];
+  const allowed = [...ALLOWED_MODULES].join(", ");
+  const problems = new Set<string>();
+  renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
+  walkAst(parsed.program, (node, parent) => {
+    const problem = problemAt(file, node, allowed);
+    if (problem !== undefined) problems.add(problem);
+    if (isComputedReach(node) || isUnreadableValue(node, parent))
+      problems.add(reachMessage(file));
+  });
+  return [...problems];
+}
+
+/** The artifact's entries: regular files, directories, and every other kind (a link, a FIFO, a device). */
+export function artifactEntries(dir: string): {
+  files: string[];
+  dirs: string[];
+  other: string[];
+} {
+  const files: string[] = [];
+  const dirs: string[] = [];
+  const other: string[] = [];
+  const visit = (relative: string): void => {
+    for (const entry of readdirSync(join(dir, relative), {
+      withFileTypes: true,
+    })) {
+      const name = join(relative, entry.name).replaceAll("\\", "/");
+      const stat = lstatSync(join(dir, name));
+      if (stat.isDirectory()) {
+        dirs.push(name);
+        visit(name);
+      } else if (stat.isFile()) files.push(name);
+      else other.push(name);
+    }
+  };
+  visit("");
+  return { files: files.sort(), dirs: dirs.sort(), other: other.sort() };
+}
+
+/** The directory a relative path sits in, and every directory above it. */
+function parentDirs(path: string): string[] {
+  const parts = path.split("/");
+  const out: string[] = [];
+  for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join("/"));
+  return out;
+}
+
+/** What is wrong with the artifact in `dir`; empty when it is as it should be. */
+export function artifactProblems(
+  dir: string,
+  options: ArtifactOptions = {},
+): string[] {
+  const expected = [...(options.expected ?? EXPECTED_FILES)].sort();
+  const problems: string[] = [];
+  const { files, dirs, other } = artifactEntries(dir);
+  const namedDirs = new Set(expected.flatMap(parentDirs));
+  const modules =
+    files.some((f) => f.split("/").includes("node_modules")) ||
+    dirs.some((f) => f.split("/").includes("node_modules")) ||
+    other.some((f) => f.split("/").includes("node_modules"));
+  if (modules) problems.push("the artifact holds a node_modules directory");
+  if (other.length)
+    problems.push(`entries that are not regular files: ${other.join(", ")}`);
+  const unexpectedDirs = dirs.filter((d) => !namedDirs.has(d));
+  if (unexpectedDirs.length)
+    problems.push(`unexpected directories: ${unexpectedDirs.join(", ")}`);
+  const extra = files.filter((f) => !expected.includes(f));
+  const missing = expected.filter((f) => !files.includes(f));
+  if (extra.length) problems.push(`unexpected files: ${extra.join(", ")}`);
+  if (missing.length) problems.push(`missing files: ${missing.join(", ")}`);
+  if (other.length === 0) {
+    const listed = files.filter((file) => expected.includes(file));
+    const manifestText = listed.includes("package.json")
+      ? readFileSync(join(dir, "package.json"), "utf8")
+      : "";
+    const manifest = checkManifest(manifestText);
+    for (const file of listed) {
+      const text =
+        file === "package.json"
+          ? manifestText
+          : readFileSync(join(dir, file), "utf8");
+      problems.push(...fileProblems(file, text, options, manifest));
+    }
+  }
+  return problems;
+}
+
+function fileProblems(
+  file: string,
+  text: string,
+  options: ArtifactOptions,
+  manifest: ReturnType<typeof checkManifest>,
+): string[] {
+  const problems = (options.forbiddenPaths ?? [])
+    .filter((path) => path !== "" && text.includes(path))
+    .map((path) => `${file} holds the checkout path ${path}`);
+  if (file === "package.json") return [...problems, ...manifest.problems];
+  if (!/\.(c|m)?js$/.test(file)) return problems;
+  const sourceType = file.endsWith(".js") ? manifest.sourceType : undefined;
+  problems.push(...importProblems(file, text));
+  problems.push(...staticProblems(file, text, sourceType));
+  return problems;
+}
+
+function checkManifest(text: string): {
+  problems: string[];
+  sourceType?: "module" | "commonjs" | undefined;
+} {
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(text);
+  } catch {
+    return { problems: ["package.json is not JSON"] };
+  }
+  if (!isRecord(manifest))
+    return { problems: ["package.json is not an object"] };
+  const problems = FORBIDDEN_FIELDS.filter((f) => f in manifest).map(
+    (f) =>
+      `the manifest has \`${f}\`; an installed artifact has no scripts and no dependencies`,
+  );
+  if (BUILD_TOOLS.test(JSON.stringify(manifest)))
+    problems.push("the manifest names a build or proof tool");
+  const sourceType =
+    manifest.type === "module" || manifest.type === "commonjs"
+      ? manifest.type
+      : undefined;
+  return { problems, sourceType };
+}
+
+function importProblems(file: string, text: string): string[] {
+  const problems: string[] = [];
+  for (const entry of new Bun.Transpiler({ loader: "js" }).scanImports(
+    text.replace(/^#!.*/, ""),
+  )) {
+    if (!isAllowed(entry.path))
+      problems.push(
+        `${file} imports ${entry.path}; only these built-in modules may be imported: ${[...ALLOWED_MODULES].join(", ")}`,
+      );
+    if (BUILD_TOOLS.test(entry.path))
+      problems.push(`${file} imports the build or proof tool ${entry.path}`);
+  }
+  return problems;
+}
+
+/** What the install test learned. */
+export interface InstallResult {
+  problems: string[];
+  /** What the program printed. */
+  stdout: string;
+  /** How many installed files the run compared with the list. */
+  checked: number;
+}
+
+/** The environment an installed program is given: nothing inherited. */
+export function installEnv(base: string, log: string): Record<string, string> {
+  const dirs = {
+    HOME: join(base, "home"),
+    XDG_CONFIG_HOME: join(base, "home", ".config"),
+    XDG_DATA_HOME: join(base, "home", ".local", "share"),
+    XDG_CACHE_HOME: join(base, "home", ".cache"),
+    XDG_STATE_HOME: join(base, "home", ".local", "state"),
+    TMPDIR: join(base, "tmp"),
+    TEMP: join(base, "tmp"),
+    TMP: join(base, "tmp"),
+  };
+  for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
+  const system = process.env.SystemRoot;
+  return {
+    ...dirs,
+    PATH: join(base, "empty-bin"),
+    NO_COLOR: "1",
+    JIG_NETWORK_DENIED_LOG: log,
+    ...(system === undefined ? {} : { SystemRoot: system }),
+  };
+}
+
+function entryProblems(
+  entries: { other: string[]; dirs: string[] },
+  namedDirs: Set<string>,
+): string[] {
+  const unexpected = entries.dirs.filter((d) => !namedDirs.has(d));
+  return [
+    ...(entries.other.length
+      ? [`entries that are not regular files: ${entries.other.join(", ")}`]
+      : []),
+    ...(unexpected.length
+      ? [`unexpected directories: ${unexpected.join(", ")}`]
+      : []),
+  ];
+}
+
+function networkLogProblem(log: string): string | undefined {
+  return existsSync(log)
+    ? `the installed program tried to reach the network or start a process: ${readFileSync(log, "utf8").trim().split("\n").join(", ")}`
+    : undefined;
+}
+
+function changedFilesProblem(
+  prefix: string,
+  before: Record<string, string>,
+): { checked: number; problem?: string } {
+  const installed = artifactEntries(prefix);
+  const after = snapshot(prefix, installed.files);
+  const parts = [
+    ...Object.keys(before)
+      .filter((f) => before[f] !== after[f])
+      .map((f) => `${f} was rewritten`),
+    ...Object.keys(before)
+      .filter((f) => !(f in after))
+      .map((f) => `${f} was removed`),
+    ...Object.keys(after)
+      .filter((f) => !(f in before))
+      .map((f) => `${f} was added`),
+    ...installed.other.map((f) => `${f} is not a regular file`),
+    ...installed.dirs.map((f) => `${f} is a directory`),
+  ];
+  const checked = installed.files.length;
+  return parts.length
+    ? {
+        checked,
+        problem: `the run changed the installed files: ${parts.join(", ")}`,
+      }
+    : { checked };
+}
+
+/** The installed files' digests, by relative path, to compare after the run. */
+function snapshot(dir: string, files: string[]): Record<string, string> {
+  return Object.fromEntries(
+    files.map((file) => [
+      file,
+      createHash("sha256")
+        .update(readFileSync(join(dir, file)))
+        .digest("hex"),
+    ]),
+  );
+}
+
+/**
+ * Install the artifact in `dir` into a fresh directory outside `checkout`
+ * and run it. The run is bounded by `timeoutMs`.
+ */
+export function installAndRun(
+  dir: string,
+  checkout: string,
+  options: ArtifactOptions & { timeoutMs?: number; file?: string } = {},
+): InstallResult {
+  const expected = [...(options.expected ?? EXPECTED_FILES)].sort();
+  const namedDirs = new Set(expected.flatMap(parentDirs));
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-install-")));
+  const real = realpathSync.native(checkout);
+  const problems: string[] = [];
+  try {
+    if (base === real || base.startsWith(real + sep))
+      return {
+        problems: ["the install directory is inside the checkout"],
+        stdout: "",
+        checked: 0,
+      };
+    const entries = artifactEntries(dir);
+    const blocked = entryProblems(entries, namedDirs);
+    if (blocked.length) return { problems: blocked, stdout: "", checked: 0 };
+    const prefix = join(base, "prefix");
+    cpSync(dir, prefix, { recursive: true });
+    const before = snapshot(prefix, entries.files);
+    const log = join(base, "network-denied.log");
+    const env = installEnv(base, log);
+    mkdirSync(env.PATH as string, { recursive: true });
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        // A missing module is an error, never a download.
+        "--no-install",
+        "--preload",
+        DENY_PRELOAD,
+        join(prefix, options.file ?? "main.js"),
+      ],
+      {
+        cwd: prefix,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: options.timeoutMs ?? 30_000,
+        killSignal: "SIGKILL",
+      },
+    );
+    const stdout = run.stdout.toString();
+    const ended = exitProblem(
+      "the installed program",
+      run,
+      options.timeoutMs ?? 30_000,
+    );
+    if (ended) problems.push(`${ended}: ${run.stderr.toString().trim()}`);
+    const logged = networkLogProblem(log);
+    if (logged !== undefined) problems.push(logged);
+    const changed = changedFilesProblem(prefix, before);
+    if (changed.problem !== undefined) problems.push(changed.problem);
+    return { problems, stdout, checked: changed.checked };
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}

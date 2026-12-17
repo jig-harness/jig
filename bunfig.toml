@@ -5,6 +5,12 @@
 # scripts/check-supply-chain-lockstep.ts.
 minimumReleaseAge = 259200
 
+# The one flat node_modules this repository always had. Without this line the
+# workspace in packages/ makes Bun default to its isolated linker, which nests
+# every dependency and moves the layout the tools, the website build and
+# scripts/protect-installed-dependencies.ts read.
+linker = "hoisted"
+
 [test]
 # Fixtures are input data, including deliberate .test.ts examples.
 pathIgnorePatterns = ["**/fixtures/**", "**/fixture/**", ".context/**", "dist/**", "seeds/**"]

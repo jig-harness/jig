@@ -1,0 +1,22 @@
+[
+  {
+    "name": "a fresh order is claimed",
+    "order": { "id": "a", "task": "check", "attempt": 1 },
+    "expected": { "action": "claim", "reason": "ready" }
+  },
+  {
+    "name": "the last allowed attempt is claimed",
+    "order": { "id": "b", "task": "check", "attempt": 3 },
+    "expected": { "action": "claim", "reason": "ready" }
+  },
+  {
+    "name": "an order retried too often is held",
+    "order": { "id": "c", "task": "check", "attempt": 4 },
+    "expected": { "action": "hold", "reason": "too many attempts" }
+  },
+  {
+    "name": "an order with no task is rejected",
+    "order": { "id": "d", "task": "", "attempt": 1 },
+    "expected": { "action": "reject", "reason": "no task" }
+  }
+]

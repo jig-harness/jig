@@ -1,0 +1,15 @@
+{
+  "name": "@jig/dispatcher",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jig/protocol": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "bun run --cwd ../protocol generate && bun ../../tools/packages/task.ts typecheck",
+    "build": "bun run --cwd ../protocol generate && bun ../../tools/packages/task.ts build",
+    "install-test": "bun ../../tools/packages/task.ts install-test",
+    "replay": "bun ../../tools/packages/task.ts replay"
+  }
+}

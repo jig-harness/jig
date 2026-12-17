@@ -715,6 +715,15 @@ make, use the entry's term instead.
   build and test tasks by their dependencies and reuses matching
   results. The [hub proposal](design/hub-verification.md#how-to-build-and-release)
   uses it across packages managed together by Bun.
+- <a id="proof-obligation"></a>**Proof obligation** — a requirement that a
+  handler keeps a proof: an entry in the *boundary map* naming the handler's
+  path, the package that owns it and the task whose evidence proves it.
+  Moving or deleting the handler fails the package check unless the entry
+  follows it, names a replacement that takes it over, or is retired with a
+  reason ([packages](packages/README.md#the-boundary-map)).
+- <a id="boundary-map"></a>**Boundary map** — the one checked data file
+  (`packages/boundaries.json`) that records which *release line* each
+  workspace package belongs to and which handlers owe a *proof obligation*.
 - <a id="verification-obligation"></a>**Verification obligation** — a
   specific, falsifiable claim about a change and the evidence required
   to establish it. See [assessing verification](design/hub-verification-assessment.md).
@@ -890,7 +899,9 @@ make, use the entry's term instead.
 - **Release line** — a long-lived branch that keeps an earlier version of a
   product maintained (`release/2.4`) beside the *integration branch*. A fix
   for that version lands there first, and is carried forward to the newer
-  branches afterwards, often by automation.
+  branches afterwards, often by automation. In the *boundary map* the term
+  means something else: a group of workspace packages that release together
+  under one tag prefix (`hub-v`).
 - **Pull-request policy** — a repository's declared rules for how pull
   requests are shaped: whether they may stack, which base an item's pull
   request targets (the *integration branch*, or a *release line* its labels

@@ -16,3 +16,10 @@ dist/
 
 # The design-handback landing check's verification images (design-brief-builder).
 design/prototypes/*/.handback-render/
+
+# The stand-in packages' outputs (packages/README.md): built artifacts, derived
+# protocol files, the evidence each task leaves, and Turborepo's run state.
+# They must stay ignored: an un-ignored output becomes a task input.
+packages/*/generated/
+packages/*/.evidence/
+.turbo/

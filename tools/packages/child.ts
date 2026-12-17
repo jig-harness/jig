@@ -1,0 +1,58 @@
+// Scope: running one child process as the transient root of its own process
+// tree, with the repository's deadline and cleanup, and reading its output.
+import { timeoutSec } from "../../lib/bounded-shell.ts";
+import { readBounded, spawnRooted } from "../../lib/tree-root.ts";
+
+/** A child process's output, its end, and how it ended. */
+export interface ChildRun {
+  stdout: string;
+  stderr: string;
+  output: string;
+  code: number;
+  /** A status arrived and both streams were read to their end. */
+  reported: boolean;
+  timedOut: boolean;
+  timeoutMs: number;
+}
+
+/** Run `argv` with `JIG_COMMAND_TIMEOUT_SEC`, end its tree, and read its output. */
+export async function runRooted(
+  argv: string[],
+  options: {
+    cwd: string;
+    env?: Record<string, string | undefined>;
+  },
+): Promise<ChildRun> {
+  const seconds = timeoutSec();
+  const tree = spawnRooted(argv, {
+    cwd: options.cwd,
+    ...(options.env === undefined ? {} : { env: options.env }),
+    stdout: "pipe",
+    stderr: "pipe",
+    timeoutSec: seconds,
+  });
+  // The tree's root holds the pipes until the tree is ended, so it is ended as
+  // the command reports and the streams are then read to their end.
+  let timedOut = false;
+  const finished = tree.ended.then((end) => {
+    timedOut = tree.timedOut();
+    tree.end("SIGKILL");
+    return end;
+  });
+  const [stdout, stderr, ended] = await Promise.all([
+    readBounded(tree.child.stdout, finished),
+    readBounded(tree.child.stderr, finished),
+    finished,
+  ]);
+  tree.release();
+  return {
+    stdout: stdout.text,
+    stderr: stderr.text,
+    output: `${stdout.text}${stderr.text}`,
+    code: ended.code,
+    // Output cut short can hide a file or a task, so it is no result.
+    reported: ended.reported && stdout.complete && stderr.complete,
+    timedOut,
+    timeoutMs: seconds * 1000,
+  };
+}

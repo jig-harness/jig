@@ -1,0 +1,109 @@
+# Workspace packages
+
+This directory holds the stand-in packages for Jig's hosted hub work. They
+ship nothing. They exist so the build checks (see
+[tools/packages](../tools/packages/README.md)) have real boundaries to
+exercise before any real runtime is built on top of them: a shared contract,
+the packages that consume it, handlers with proofs, and a map of who
+releases what.
+
+**These are stand-ins.** Each package's source is a few lines that print which
+protocol it was built against. When the real packages land (the standalone
+harness, the hub server, the app, the dispatcher and the integration runtime,
+as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
+describes them), they replace these directories one at a time and keep the
+names, the boundary map and the tasks, so the checks carry over.
+
+| Package | Stand-in for | Release line |
+| --- | --- | --- |
+| `protocol` | The shared message contract. Internal to the build; installs and releases nothing. | none |
+| `harness` | The standalone local harness. | `harness-v` |
+| `hub` | The hub server. | `hub-v` |
+| `app` | The dashboard the hub serves. | `hub-v` |
+| `dispatcher` | The dispatcher on each execution host. | `hub-v` |
+| `integration` | The private integration runtime. | `hub-v` |
+
+The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
+`plugin/` refers to these packages, and the plugin's artifact is built without
+`packages/` (tested in `tools/packages/plugin-independent.test.ts`).
+
+## How a package is laid out
+
+- `package.json` names the package, lists `@jig/protocol` as a `workspace:*`
+  dependency (the consumers) and defines scripts that run directly under Bun:
+  `bun run typecheck`, `bun run build`, `bun run install-test` (and
+  `bun run replay` for the dispatcher). [Turborepo](../GLOSSARY.md#turborepo) only orders them and reuses
+  results; no script needs it.
+- `protocol` has a `generate` step that writes `generated/messages.ts` from
+  `schema/messages.json`. Each consumer's `typecheck` and `build` run it first,
+  every time, so a stale file never stands in; it also removes any file in
+  `generated/` it no longer produces.
+- Each consumer builds a self-contained artifact in `dist/`: one bundle
+  (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
+  no scripts and no dependencies. The install test copies it to a fresh
+  directory outside the checkout and runs it with no inherited environment and
+  with the network, name lookups, shells, workers and child processes denied.
+- The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
+  proof mapping is the obligation `dispatcher.route-work-order` in
+  `boundaries.json`, and its replay is `replay/route-work-order.test.ts`.
+
+Outputs (`dist/`, `generated/`, `.evidence/`, Turborepo's `.turbo/`) are
+ignored by git. They must stay ignored: an output that is tracked becomes an
+input of the task that made it, and the cache stops matching.
+
+## The boundary map
+
+`boundaries.json` is the one checked data file for the boundaries:
+
+- `lines`: which release line each package belongs to and the tag prefix of the
+  line (`v`, `harness-v`, `hub-v`; the protocol is internal and has none). The
+  check fails when a package is in no line or in two, a line names a package
+  that does not exist, two lines share a prefix, or an internal package has a
+  `build`, `sign` or `publish` script.
+- `obligations`: each handler that owes a proof, with its `id`, the `handler`
+  path, the `package` that owns it and the `evidence` task that proves it. An
+  obligation may list the ids it takes over in `replaces`.
+- `taskRetirements`: a task a package gives up on purpose (a handler moved to
+  another package, so the old one no longer replays), with `package`, `task`
+  and `reason`. The reason rule is the same as for `retirements`.
+- `retirements`: an obligation given up on purpose, with the `id` and the
+  `reason` a reviewer can judge. Without a replacement or a retirement, a
+  removed obligation fails the check, and so does one left pointing at a path
+  where the handler no longer is. Changing an obligation's `evidence` task
+  under the same id fails: give the obligation a new id that `replaces` the old
+  one, and retire the old id with a reason. An id that is both kept and
+  retired fails.
+
+Every script file in a package's `src/handlers/` (`.ts`, `.tsx`, `.mts`,
+`.cts`, `.js`, `.jsx`, `.mjs`; tests excepted) needs an obligation proved by
+`replay`, and the replay must import it. A package on a line with a tag prefix
+owes `typecheck`, `build` and `install-test`, and an internal package owes
+`typecheck`, whatever its scripts define; only a justified `taskRetirements`
+entry lifts one. Each package may read only its own
+directory and those of the workspace packages it declares: a build or
+typecheck fails on any file it reads outside them (or on a git-ignored file
+the key does not hold, except an output of a package's `generate` task), and a
+replay fails on any file its tests import outside them (it runs under
+`bun test`, so a path a test reads at run time is not checked). A registry
+package under
+`node_modules` is allowed when the package, or a workspace package it bundles,
+lists it in `dependencies`, and so is any package `bun.lock` records beneath
+one that is listed; an import of a registry package nobody lists fails. No package has its own
+`turbo.json`, and the root `workspaces` stays `["packages/*"]`.
+
+## Changing the packages
+
+Run `bun run packages` before pushing (it is part of `bun run gates`). It
+selects what the change reaches from the base and the working tree, runs only
+that, and compares the evidence with what the change owes. See
+[tools/packages](../tools/packages/README.md) for the rules.
+
+`bunfig.toml` sets `linker = "hoisted"`: without it, adding a workspace makes
+Bun nest every dependency under an isolated layout, which the tools and the
+website build do not expect.
+
+The Turborepo configuration is `packages/turbo.json`, not a `turbo.json` at the
+root, and the check names it with `--root-turbo-json`. A root `turbo.json` makes
+Biome's undeclared-environment-variable rule report every `process.env` read in
+the repository, which only these packages' cached tasks should answer for. To
+run turbo by hand: `bunx turbo run build --root-turbo-json=packages/turbo.json`.

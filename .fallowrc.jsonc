@@ -13,6 +13,10 @@
     "plugin/skills/*/scripts/**/*.ts",
     "modules/*/reference/**/*.ts"
   ],
+  // Declaring `workspaces` in the root package.json (packages/*) stops fallow
+  // discovering website/ as a package of its own; name it here so its files
+  // keep their entry points and dependencies.
+  "workspaces": { "patterns": ["website"] },
   "ignorePatterns": [
     "**/fixtures/**",
     "**/templates/**",
