@@ -211,6 +211,72 @@ identifiers and complete reply in one source partition decision,
 including an outcome when every observation was stale. Replaying a
 confirmed append after a crash must restore that exact outcome.
 
+For [delivery history](catalog-identity-and-sources.md#delivery-history),
+apply the outer source fence before folding inner events. Key them by
+canonical source, target and event ID. Check that the event kind and
+target binding are immutable. Compare canonical event content within
+that identity. A smaller revision is historical, an equal identical
+revision adds nothing and conflicting content at the same revision
+rejects the batch with `invalid-request`. A higher correction replaces
+its prior measurement contribution, never an unrelated commitment.
+Commit event observations and coverage with the same decision. A
+connector backfilling an old event must send it in a fresh source
+revision with current source facts. Never use delivery order as the
+event clock.
+
+Never treat an omitted event as a deletion. A claim of complete
+history that drops a retained event or regresses its correction
+revision disputes coverage. So does a different merge event ID for
+the same pull. Keep the conflicting observations under retention,
+count at most one merge per canonical pull and withhold affected
+measurements until an authoritative read reconciles the disagreement.
+
+### Approval replay
+
+For [approval evidence](catalog-identity-and-sources.md#pull-request-approval-evidence)
+assemble a paged snapshot before applying the outer source fence: a delayed
+page for the same snapshot must not be discarded merely because a later page
+advanced the source revision. Once assembled, apply the outer source fence and
+compare event revisions. Scope
+the event key to the producer, immutable repository and pull. A report
+can contain an event ID once. Ignore older revisions and exact repeats.
+Reject conflicting equal revisions or changed identity as
+`invalid-request` before committing a batch. A higher correction can
+repair a time but cannot reassign the subject, actors, action or commit.
+Validate corrections against retained events as well as the received
+slice. Conflicting chronology, a missing retained event in a supposedly
+complete history or a regressed event revision disputes that history.
+Preserve the disagreement and withhold affected conclusions until
+authoritative reconciliation. Do not infer deletions or use delivery
+order to break ties.
+
+For a bounded approval-history snapshot, retain at most 1,024 untrusted slices
+under the immutable source identity and `historySnapshot.snapshotDigest`. The
+digest is SHA-256 over the canonical JSON encoding of that identity, base ref,
+effective decision, requirements digest (or null), and the ordered complete
+event sequence. A receiver cannot recompute it from one page, so it first
+retains bounded slices without deriving any history conclusion. Once it has a
+common page count, one slice per page and the final-page `complete` marker, it
+assembles the pages in page order, verifies consistent base, decision and
+requirements fields, recomputes the digest over the full sequence and only
+then uses the snapshot. Reject a page outside the declared count, a duplicate
+page with different canonical content, inconsistent page counts, repeated
+event IDs, a digest mismatch, or a completion marker on any page other than
+the final one as `invalid-request`. Withhold all assembled-history conclusions
+until every page and the final marker are present. The marker confirms delivery
+of that snapshot only; every paged slice remains `coverage: "partial"`.
+
+Fence each trusted read against newer observations and grant changes.
+A delayed response cannot replace a newer decision. Keep unconfirmed
+claims separate and request a governed refresh. They cannot overwrite
+verified facts, confer eligibility or extend expiry. On confirmed change
+to a decision, requirement or review at unchanged commits, commit the
+new evidence revision and durable invalidation before acknowledging.
+Refresh dependent displays together, including Work and Merge. Retire
+stale judgments and apply the existing admission rechecks. Historical
+coverage alone never determines readiness. Recovery must preserve the
+original expiry, invalidation obligations and purge boundaries.
+
 ### Cross-partition source-to-work shared ordering and invalidation obligation
 
 When any operation from `OP-SRC-01` through `OP-SRC-08` commits a source update in a repository or tracker
@@ -271,7 +337,8 @@ stateDiagram-v2
   LaunchReserved --> Running : effect.consume (launch) + launch-started
   LaunchReserved --> Uncertain : effect.consume reply lost (possibly-started)
   Running --> LaunchSettled : effect.reconcile (launch-exited, zeroLiveProcesses)
-  LaunchSettled --> Proposed : work.result (resultKind: proposal, patchDigest)
+  LaunchSettled --> LaunchReserved : next assigned review page only, fresh effect.reserve (launch)
+  LaunchSettled --> Proposed : work.result (proposal, complete review if paged)
   LaunchSettled --> Closed : work.result (terminal, no publication effects)
   Proposed --> PublishReserved : effect.reserve (git.push / forge.write / tracker.write / pr.merge)
   PublishReserved --> PublishSettled : effect.consume -> confirmed-applied / definite-refusal
@@ -281,6 +348,23 @@ stateDiagram-v2
   Uncertain --> Escalated : effect.escalate / proof invalid
   Escalated --> Closed : Admin CLI operator-resolved
 ```
+
+**Successive review launches (`OP-WORK-04`).** Only a paged review may
+take the `LaunchSettled` → `LaunchReserved` loop. Keep the same live lease
+and attempt. The dispatcher must have a successful `launch-exited` settlement
+for the preceding worker, a verified proposal covering exactly that assigned
+page and another contiguous page in the same authorized inventory. Persist
+the validated result and its page binding before advancing. Recheck the
+binding and all normal admission conditions. Each page requires a fresh
+reservation key, reservation, invocation, journal entry and one-use launch
+receipt under `OP-EFF-01` and `OP-EFF-02`. A replay can recover an existing
+decision only. It cannot authorize another handoff.
+
+Hold page proposals locally until the full round is verified. Only then
+can the dispatcher submit a combined proposal or publish, or report a
+completed terminal outcome. A missing, ambiguous or stale binding prevents
+advancement. Reconcile uncertain effects before closing the incomplete
+attempt. A later attempt starts at offset zero and inherits no outcomes.
 
 **Strict `work.claim` replay and freshness ordering (`OP-HOST-04`):**
 
@@ -329,8 +413,8 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
   idempotent **`effect.reconcile` (`confirmed-applied` with `launch-exited`:
   `{ workerRunId, exitCode, zeroLiveProcesses: true, exitedAtMs }`)**, which
   transitions the launch effect from `running` to `settled` and releases the
-  launch lock while keeping the attempt open for `work.result (proposal)` and
-  subsequent publication effects (`git.push`, `forge.write`, `tracker.write`,
+  launch lock while keeping the attempt open for the guarded next review
+  page above or for `work.result (proposal)` and subsequent publication effects (`git.push`, `forge.write`, `tracker.write`,
   `pr.merge`). Under the same work-partition lock, `work.result (terminal)` and
   `lease.release` verify that no unsettled launch (`possibly-started`/`running`)
   or publication (`possibly-sent`/`escalated`) remains before releasing attempt

@@ -1263,6 +1263,19 @@
       "expectedSemanticRule": "inventory-mode-b-attestation-required"
     },
     {
+      "path": "accepted/viewer-approval.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "accept",
+      "description": "Dismissal on the same head leaves checks and approval outstanding with no dispatcher"
+    },
+    {
+      "path": "rejected/viewer-approval-mismatch.json",
+      "schemaRef": "viewer.schema.json#/$defs/workShowReply",
+      "expect": "reject",
+      "description": "Approval from another evidence revision",
+      "expectedSemanticRule": "viewer-approval-binding"
+    },
+    {
       "path": "accepted/viewer-action-evidence.json",
       "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
       "expect": "accept",
@@ -1298,6 +1311,309 @@
       "expect": "reject",
       "description": "Options must remain distinct after answer normalization",
       "expectedSemanticRule": "viewer-decision-binding"
+    },
+    {
+      "path": "accepted/delivery-scope.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "accept",
+      "description": "Private source preserves the original state transition and two committed scope revisions"
+    },
+    {
+      "path": "rejected/delivery-duplicate-member.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "reject",
+      "description": "A required pull cannot occur twice in one scope",
+      "expectedKeywords": [
+        "uniqueItems"
+      ],
+      "expectedInstancePath": "/payload/observations/0/deliveryHistory/events/1/requiredPulls"
+    },
+    {
+      "path": "rejected/delivery-duplicate-event.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "reject",
+      "description": "Two assertions of the same event revision disagree",
+      "expectedSemanticRule": "delivery-event-identity"
+    },
+    {
+      "path": "accepted/delivery-merge.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "Merge event carries occurrence time and landed range distinct from checked head"
+    },
+    {
+      "path": "rejected/delivery-no-merge-time.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A source observation timestamp cannot make up a missing merge time",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/observations/0/landed"
+    },
+    {
+      "path": "accepted/delivery-check.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A failed work attempt still reports a revision-bound check and a metered charge"
+    },
+    {
+      "path": "accepted/delivery-retry.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A new authorized attempt has a separate run and charge identity"
+    },
+    {
+      "path": "rejected/delivery-self-parent.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "A reported run cannot include itself as parent",
+      "expectedSemanticRule": "run-evidence-parent"
+    },
+    {
+      "path": "rejected/delivery-no-policy.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Every reported verification check must identify its governing policy",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/runEvidence/verification/0"
+    },
+    {
+      "path": "rejected/delivery-unidentified-charge.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Unknown charges stay missing instead of entering provider totals",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/runEvidence/charges/0"
+    },
+    {
+      "path": "rejected/delivery-duplicate-charge.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "A run cannot double count a charge",
+      "expectedSemanticRule": "run-evidence-charge"
+    },
+    {
+      "path": "rejected/delivery-duplicate-check.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "A run cannot double count a check",
+      "expectedSemanticRule": "run-evidence-check"
+    },
+    {
+      "path": "rejected/delivery-estimated-charge.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Estimated usage cannot stand in for provider charges",
+      "expectedSemanticRule": "run-evidence-billing"
+    },
+    {
+      "path": "rejected/delivery-merge-open.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "Landed evidence requires an observed merge",
+      "expectedSemanticRule": "delivery-merge-state"
+    },
+    {
+      "path": "accepted/review-next.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadRequest",
+      "expect": "accept",
+      "description": "Continue a frozen review beyond 200 occurrences"
+    },
+    {
+      "path": "rejected/review-stalled.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadRequest",
+      "expect": "reject",
+      "description": "Reject a continuation that restarts at zero",
+      "expectedSemanticRule": "review-continuation"
+    },
+    {
+      "path": "accepted/review-snapshot.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "accept",
+      "description": "A worker snapshot holds one review-body finding and no thread"
+    },
+    {
+      "path": "accepted/review-last.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "accept",
+      "description": "Last occurrence at offset 200 of 201 is a summary finding"
+    },
+    {
+      "path": "rejected/review-oversized.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "reject",
+      "description": "A bounded slice cannot belong to an oversized review inventory",
+      "expectedKeywords": [
+        "maximum"
+      ],
+      "expectedInstancePath": "/payload/reviewPage/total"
+    },
+    {
+      "path": "rejected/review-overrun.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "reject",
+      "description": "Do not accept more records than the remaining inventory",
+      "expectedSemanticRule": "review-page-range"
+    },
+    {
+      "path": "rejected/review-duplicate.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadReply",
+      "expect": "reject",
+      "description": "Two revisions cannot occupy distinct slots for one finding",
+      "expectedSemanticRule": "review-duplicate"
+    },
+    {
+      "path": "accepted/review-summary-order.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewRespondOrder",
+      "expect": "accept",
+      "description": "Page delivered solely by verified snapshot"
+    },
+    {
+      "path": "rejected/review-ambiguous.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewRespondOrder",
+      "expect": "reject",
+      "description": "A paged order has no competing inline targets",
+      "expectedSemanticRule": "review-order-binding"
+    },
+    {
+      "path": "accepted/review-summary.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "expect": "accept",
+      "description": "A summary finding receives a disposition without inventing a thread"
+    },
+    {
+      "path": "rejected/review-resolve.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "expect": "reject",
+      "description": "A summary outcome cannot resolve a forge thread",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/summaryOutcomes/0"
+    },
+    {
+      "path": "rejected/review-empty.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "expect": "reject",
+      "description": "A reply still requires at least one real outcome",
+      "expectedSemanticRule": "review-outcome-count"
+    },
+    {
+      "path": "accepted/review-mixed.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "expect": "accept",
+      "description": "One mixed page preserves the identity of both targets"
+    },
+    {
+      "path": "rejected/delivery-history-gap.json",
+      "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
+      "expect": "reject",
+      "description": "Complete history must agree with the observed current workflow state",
+      "expectedSemanticRule": "delivery-history-gap"
+    },
+    {
+      "path": "accepted/approval-lifecycle.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "A new review after dismissal is distinct from an older review and an app comment"
+    },
+    {
+      "path": "accepted/approval-dismissed.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "A dismissal changes the effective decision without another push"
+    },
+    {
+      "path": "accepted/approval-unavailable.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "An unavailable decision and inaccessible history are distinct from an empty result"
+    },
+    {
+      "path": "accepted/approval-none.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "A known absence of a decision with an empty history"
+    },
+    {
+      "path": "accepted/approval-stale.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "accept",
+      "description": "An older reviewed commit remains in history while the forge reports changes requested"
+    },
+    {
+      "path": "rejected/approval-duplicate.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "An occurrence cannot be reassigned to a different action within one report",
+      "expectedSemanticRule": "approval-event-identity"
+    },
+    {
+      "path": "rejected/approval-managed.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A reporter cannot assert trusted managed identity",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/payload/observations/0/approvalEvidence/events/8/actorKind"
+    },
+    {
+      "path": "rejected/approval-reassigned.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A dismissal cannot reassign its original reviewer",
+      "expectedSemanticRule": "approval-review-identity"
+    },
+    {
+      "path": "rejected/approval-resurrected.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "Reapproval requires a distinct review after dismissal",
+      "expectedSemanticRule": "approval-review-identity"
+    },
+    {
+      "path": "rejected/approval-reversed.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A review cannot be dismissed before submission",
+      "expectedSemanticRule": "approval-review-order"
+    },
+    {
+      "path": "rejected/approval-submission.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A reported approval must name the reviewer as author",
+      "expectedSemanticRule": "approval-review-actor"
+    },
+    {
+      "path": "rejected/approval-request.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "A request cannot be removed before its creation",
+      "expectedSemanticRule": "approval-request-order"
+    },
+    {
+      "path": "rejected/approval-time.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "The effective decision cannot change after it was observed",
+      "expectedSemanticRule": "approval-event-time"
+    },
+    {
+      "path": "rejected/approval-no-base.json",
+      "schemaRef": "sources.schema.json#/$defs/forgeObservedRequest",
+      "expect": "reject",
+      "description": "Branch-specific evidence requires its base ref even if the commits are identical",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/observations/0/approvalEvidence"
     }
   ]
 }

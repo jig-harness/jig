@@ -1,0 +1,48 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "retry",
+  "payload": {
+    "idempotencyKey": "retry",
+    "workId": "item",
+    "attempt": 2,
+    "leaseId": "22222222222222222222222222222222",
+    "resultKind": "terminal",
+    "outcome": "completed",
+    "evidenceRevision": 7,
+    "completedAtMs": 3001000,
+    "runEvidence": {
+      "runId": "second",
+      "stage": "review",
+      "coverage": "complete",
+      "billingClass": "metered",
+      "includesChildren": false,
+      "charges": [
+        {
+          "provider": "engine",
+          "accountId": "bill",
+          "chargeId": "charge2",
+          "revision": 1,
+          "amountMicros": 2000000,
+          "currency": "USD",
+          "occurredAtMs": 3001000
+        }
+      ],
+      "verification": [
+        {
+          "checkId": "review",
+          "definitionDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "treeDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "policyDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "attempt": 2,
+          "revision": 1,
+          "outcome": "passed",
+          "artifactDigest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "observedAtMs": 3001000
+        }
+      ]
+    }
+  }
+}

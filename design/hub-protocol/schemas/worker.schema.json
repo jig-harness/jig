@@ -633,6 +633,9 @@
             "headSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
             },
+            "reviewPage": {
+              "$ref": "common.schema.json#/$defs/reviewPage"
+            },
             "threadsInSnapshot": {
               "type": "boolean"
             },
@@ -740,9 +743,47 @@
             "patchDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
-            "threadOutcomes": {
+            "reviewPage": {
+              "$ref": "common.schema.json#/$defs/reviewPage"
+            },
+            "summaryOutcomes": {
               "type": "array",
               "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceKind",
+                  "sourceId",
+                  "sourceRevision",
+                  "findingId",
+                  "disposition"
+                ],
+                "properties": {
+                  "sourceKind": {
+                    "type": "string",
+                    "enum": ["review-body", "summary-comment"]
+                  },
+                  "sourceId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "sourceRevision": {
+                    "$ref": "common.schema.json#/$defs/posSeq"
+                  },
+                  "findingId": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  },
+                  "disposition": {
+                    "type": "string",
+                    "enum": ["fixed", "deferred", "needs-human"]
+                  }
+                }
+              }
+            },
+            "threadOutcomes": {
+              "type": "array",
+              "minItems": 0,
               "maxItems": 200,
               "items": {
                 "type": "object",
@@ -1864,6 +1905,17 @@
                 "$ref": "common.schema.json#/$defs/sourceComment"
               }
             }
+          }
+        },
+        "reviewPage": {
+          "$ref": "common.schema.json#/$defs/reviewPage"
+        },
+        "summaryFindings": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 200,
+          "items": {
+            "$ref": "common.schema.json#/$defs/reviewSummaryFinding"
           }
         },
         "threads": {

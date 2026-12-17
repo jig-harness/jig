@@ -210,27 +210,39 @@ nor a correction worker may authorize a merge.
 
 ## Before generating validators
 
-The [Stage 2 protocol](hub-protocol/README.md) specifies how to respond
+The [protocol](hub-protocol/README.md) specifies how to respond
 to review. Managed production of reviews is a proposed extension.
-Resolve the following distinctions before generating the shared contracts.
+Keep the [capture boundaries](hub-storage/evidence.md#capture-boundaries)
+for both workflows distinct from future authority.
 
 | Existing boundary | Capture or decide now | Later extension |
 | --- | --- | --- |
 | [Source reads and observations](hub-protocol/catalog-identity-and-sources.md) | `OP-SRC-03` refreshes reviews and threads. Retain source IDs, actor identity, event and observation times, revisions, checked head and completeness locally. `OP-SRC-06` reports thread counts and `OP-SRC-07` check status. Neither proves review coverage. Mark missing history explicitly. | Authenticated per-requirement results from enrolled reviewers |
-| [Host evidence](hub-protocol/catalog-host-and-worker.md) | `OP-HOST-08` supplies bounded thread snapshots. Preserve truncation and the identity and revision of every actionable occurrence, including supported summary-only findings. `OP-VIEW-08` is display only. | Scoped reads and conditional disposition writes for native findings |
-| [Worker response](hub-protocol/schemas/worker.schema.json) | `OP-WORK-04` takes up to 50 inline thread references or uses a snapshot. The proposal requires 1–200 thread outcomes. Exercise a summary-only case without a thread and a batch above that response limit. Define typed source references and bounded continuation where existing frames cannot express them. Never invent a forge thread. | Independent execution orders and typed finding outcomes, separate from `review.respond` |
-| [Result accounting](hub-protocol/schemas/host.schema.json) | `OP-HOST-07` can carry usage and execution metadata. Capture durable charge identities and stage attribution before pruning where known. Preserve gaps and distinguish response work from reviewer spend. | Budget reservations, call reconciliation and typed coverage |
+| [Host evidence](hub-protocol/catalog-host-and-worker.md) | `OP-HOST-08` can return a review page with `threads` and `summaryFindings`. Keep source, revision, finding identity, author and completeness. `OP-VIEW-08` is display only. | Scoped reads and conditional disposition writes for native findings |
+| [Worker response](hub-protocol/schemas/worker.schema.json) | `OP-WORK-04` retains the thread-only path. For a paged response, pass the page by snapshot, echo `reviewPage` in `review.proposed` and match each outcome to its exact occurrence. | Independent execution orders and typed finding outcomes, separate from `review.respond` |
+| [Result accounting](hub-protocol/schemas/host.schema.json) | `OP-HOST-07` can include `runEvidence`. Preserve stage, checks, coverage and charge claims. [Reconcile](hub-storage/evidence.md#folding-work-results) response work separately from reviewer spend. | Budget reservations, call reconciliation and typed coverage |
 | [Effects](hub-protocol/schemas/effects.schema.json) | `OP-EFF-01` through `OP-EFF-04` govern existing launches and writes. Verify all required response actions against the closed target list. `OP-EFF-05` remains the delegated merge path. | Explicit targets for reviewer check publication, inline review creation and paid calls. A generic comment or launch grants none of these. |
 
-Replay the [workflow parity cases](hosted-hub.md#proving-parity-before-the-cutover)
-with external comments, edited summaries, a skipped review and a late
-result. For facts available within the hub, use local records. Where a
-required fact crosses a closed boundary, settle the schema, access,
-idempotency class, ordering, recovery, accepted and rejected examples and
-operation registry together before generating clients. Run
-[`verify-hub-protocol.ts`](../tools/design/verify-hub-protocol.ts). An
-unrepresentable required workflow blocks that boundary. Keep optional
-managed scheduling out of the cutover prerequisite.
+For a [summary-only review](hub-protocol/fixtures/accepted/review-summary.json),
+send an empty `threadOutcomes` list. Each `summaryOutcomes` entry names
+the source kind (review body or summary comment), source ID, source
+revision, finding ID and disposition. It cannot request a thread reply
+or resolution.
+
+Request only `review` in `include`. For [continuation](hub-protocol/fixtures/accepted/review-next.json),
+send `reviewContinuation` with the inventory digest, next offset and
+total. Honor byte limits and at most 200 combined outcomes per page.
+Authorize each handoff separately. Require contiguous, complete coverage
+under one grant, pull request, head, base, evidence revision, authority
+and owner policy before applying any response. An edited summary or
+changed binding invalidates the old inventory.
+
+Run the [protocol verifier](../tools/design/verify-hub-protocol.ts).
+Separately replay [workflow parity cases](hosted-hub.md#proving-parity-before-the-cutover)
+with external comments, edited summaries, overflow, interrupted handoffs,
+a skipped review and a late result. An unrepresentable required workflow
+blocks that boundary. Keep optional managed scheduling out of the
+cutover prerequisite.
 
 ## What to prove and measure
 
@@ -264,7 +276,7 @@ as [the measurement design](hub-data.md#measurement-and-comparison) requires.
 
 ## Build order
 
-1. Close the parity and evidence gaps above before generating validators.
+1. Verify the response and evidence examples before generating validators.
    Separately test an independent reviewer against the drive contract.
 2. Replay historical inputs with no publication or dispatch. Compare the
    proposed requirements, budget decisions and findings with observed

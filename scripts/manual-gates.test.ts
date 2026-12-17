@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -31,12 +32,48 @@ function put(root: string, file: string, text = "export {};\n") {
   writeFileSync(join(root, file), text);
 }
 
-function fixture() {
+/** Move the named profile to the front of the catalog's `profiles:` order. */
+function firstProfile(root: string, name: string) {
+  const path = join(root, CATALOG);
+  const text = readFileSync(path, "utf8");
+  const match = text.match(/^profiles:\n([\s\S]*?)(?=^areas:)/m);
+  if (!match) throw new Error("the catalog has no profiles block");
+  const entries = (match[1] as string).split(/^(?= {2}\S)/m);
+  const first = entries.find((entry) => entry.startsWith(`  ${name}:`));
+  if (!first) throw new Error(`the catalog has no ${name} profile`);
+  writeFileSync(
+    path,
+    text.replace(
+      match[0],
+      `profiles:\n${[first, ...entries.filter((e) => e !== first)].join("")}`,
+    ),
+  );
+}
+
+function fixture(deepest?: string, firstProfileName?: string) {
   const root = mkdtempSync(join(tmpdir(), "manual-gates-"));
   roots.push(root);
   put(root, ".config/jig.yaml", "gates:\n  dispatch_fast: false\n");
   copyFileSync(join(import.meta.dir, "..", CATALOG), join(root, CATALOG));
+  if (deepest !== undefined) {
+    const path = join(root, CATALOG);
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8")
+        .replace(
+          /^( {2})(["']?)deep\2(:.*)$/m,
+          (_, indent: string, quote: string, rest: string) =>
+            `${indent}${quote}${deepest}${quote}${rest}`,
+        )
+        .replace(
+          /profile: (["']?)deep\1/g,
+          (_, quote: string) => `profile: ${quote}${deepest}${quote}`,
+        ),
+    );
+  }
+  if (firstProfileName !== undefined) firstProfile(root, firstProfileName);
   put(root, "README.md", "old");
+  put(root, "plugin/jig.ts");
   put(root, "scripts/example.test.ts");
   put(root, "tools/example.test.ts");
   put(root, "tools/formal/example.test.ts");
@@ -45,6 +82,8 @@ function fixture() {
   put(root, "scripts/common.ts", 'import "./preloaded";');
   put(root, "scripts/preloaded.ts");
   git(root, "init", "-q");
+  writeFileSync(join(root, ".git", "excludes"), "");
+  git(root, "config", "core.excludesFile", join(root, ".git", "excludes"));
   git(root, "add", ".");
   git(root, "commit", "-qm", "base");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -55,8 +94,19 @@ const names = (run: ReturnType<typeof gateRun>) =>
   run.stages.map((s) => s.name);
 const testNames = (run: ReturnType<typeof gateRun>) =>
   names(run).filter((n) => n.startsWith("bun run test"));
-const full = (run: ReturnType<typeof gateRun>) =>
-  expect(names(run)).toEqual(names(gateRun(false, undefined, ".", {}, true)));
+const testCommand = (run: ReturnType<typeof gateRun>) => {
+  const tests = run.stages.filter((s) => s.name.startsWith("bun run test"));
+  expect(tests).toHaveLength(1);
+  const stage = tests[0];
+  if (!stage || !("command" in stage))
+    throw new Error("the test stage is not a command");
+  return stage.command;
+};
+const full = (run: ReturnType<typeof gateRun>) => {
+  const explicit = gateRun(false, undefined, ".", {}, true);
+  expect(names(run)).toEqual(names(explicit));
+  expect(testCommand(run)).toEqual(testCommand(explicit));
+};
 
 test("a manual docs change runs the fast checks without an empty test command", () => {
   const root = fixture();
@@ -142,6 +192,71 @@ test("an executable path with only docs coverage runs the full set", () => {
   const root = fixture();
   put(root, "design/prototype.ts");
   full(gateRun(false, undefined, root, {}));
+});
+
+test("an untracked workflow file runs the full manual gates for the deepest profile", () => {
+  const root = fixture("whole");
+  put(root, ".github/workflows/test.yml", "name: test\n");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(testNames(run)).toHaveLength(1);
+  expect(run.notes).toContain(
+    "manual gates: full run (the change selects the whole profile)",
+  );
+  expect(run.notes.join(" ")).not.toContain("test startup");
+});
+
+test("an executable file with docs-only coverage beside a tested area runs the full manual gates", () => {
+  const root = fixture();
+  put(root, "design/prototype.ts");
+  put(root, "tools/added.ts");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(testNames(run)).toHaveLength(1);
+  expect(run.notes).toContain(
+    "manual gates: full run (an executable file has only documentation coverage)",
+  );
+});
+
+test.skipIf(process.platform === "win32")(
+  "a backslash-named executable file with docs coverage runs the full manual gates",
+  () => {
+    const root = fixture();
+    put(root, "design\\prototype.ts");
+    full(gateRun(false, undefined, root, {}));
+  },
+);
+
+test("a tested area whose profile is the shallowest still runs its own suite", () => {
+  const root = fixture(undefined, "area");
+  put(root, "tools/added.ts");
+  expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
+    "bun run test ./tools/",
+  ]);
+});
+
+test("editing a broad plugin file without own tests runs the full manual gates", () => {
+  const root = fixture();
+  put(root, "plugin/jig.ts", "export const edited = true;\n");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(testNames(run)).toHaveLength(1);
+  expect(run.notes).toContain(
+    "manual gates: full run (the change selects the deep profile)",
+  );
+  expect(run.notes.join(" ")).not.toContain("test startup");
+});
+
+test("combining a workflow change with a tested area still runs the full manual gates", () => {
+  const root = fixture();
+  put(root, ".github/workflows/test.yml", "name: test\n");
+  put(root, "tools/added.ts");
+  const run = gateRun(false, undefined, root, {});
+  full(run);
+  expect(testNames(run)).toHaveLength(1);
+  expect(run.notes).toContain(
+    "manual gates: full run (the change selects the deep profile)",
+  );
 });
 
 test("no diff, unknown, deep, shared startup change or unavailable base keeps full coverage", () => {

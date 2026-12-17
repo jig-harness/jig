@@ -273,13 +273,20 @@ incompatible shape, including added fields rejected by closed readers.
 - **Owner:** `hub`
 - **Sender → Recipient / Audience:** GitHub App webhook sender → Hub · `webhooks`
 - **Hub instance / Subject:** Listener-bound `instanceId` + route-specific webhook secret · GitHub delivery
-- **Permission:** `X-Hub-Signature-256` (`HMAC-SHA256`) verified over exact raw request bytes before JSON parsing. Because GitHub sends **no** signed delivery timestamp header and `X-GitHub-Delivery` is unsigned, `OP-SRC-01` binds duplicate/freshness decisions to the authenticated payload identity (`repository.id`, `pull_request.id`, `after` commit SHA, `updated_at`) and governed conditional re-reads (`OP-SRC-03`), treating `X-GitHub-Delivery` only as a diagnostic correlation hint.
+- **Permission:** `X-Hub-Signature-256` (`HMAC-SHA256`) verified over exact raw request bytes before JSON parsing. Because GitHub sends **no** signed delivery timestamp header and `X-GitHub-Delivery` is unsigned, `OP-SRC-01` binds duplicate/freshness decisions to the authenticated payload identity (repository and pull IDs, action, stable review or request and event identity where present, signed payload fields and body digest) and governed conditional re-reads (`OP-SRC-03`), treating `X-GitHub-Delivery` only as a diagnostic correlation hint.
 - **Preconditions:** Raw body `<= 25 MiB`; repository in hub's configured scope
 - **State transition / Durable decision point:** Under repository partition lock: atomically persist authenticated event fingerprint, source facts, advanced `latestSourceWatermark`, and a **resumable work-partition invalidation obligation** (`appliedToWork: false`) before returning `202`. Duplicate delivery checks the obligation by authenticated payload identity: if `appliedToWork: false`, resumes work-partition invalidation idempotently by `sourceWatermark` before returning `200`; if already applied, returns `200` no-op.
-- **Allowed effects:** Updates source facts, invalidates affected merge comparisons on base/head change, emits `pr.changed` / `repo.default-branch-moved` on host feed and `viewer.batch` on viewer feed. Never grants execution directly.
+- **Allowed effects:** Updates source facts, invalidates affected merge comparisons on base/head or confirmed review changes, emits `pr.changed` / `repo.default-branch-moved` on host feed and `viewer.batch` on viewer feed. Never grants execution directly.
 - **Transport / Route & Proof:** `POST /webhooks/github` on `webhooks` listener · `X-Hub-Signature-256`
 - **Limits, Timeouts & Retries:** 25 MiB cap; 1s p99 ack target; failed deliveries redriven from GitHub delivery log
 - **Coded failure modes:** `unauthorized`, `invalid-request`, `payload-too-large`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+Two review events can share a head and update time. Include the
+authenticated occurrence ID and revision whenever the source supplies
+them. Never collapse a dismissal and a submission into one notification.
+A body digest can deduplicate identical refresh hints but cannot prove
+event identity, completeness or recency. Recover facts missing from
+notifications through `OP-SRC-03`. A replay cannot restore an approval.
 
 ### `OP-SRC-02` — `webhook.linear` (`v: 1`)
 
@@ -308,6 +315,14 @@ incompatible shape, including added fields rejected by closed readers.
 - **Transport / Route & Proof:** Governed HTTPS (`ADR-0021`) with conditional `ETag`/`If-Modified-Since` where supported
 - **Limits, Timeouts & Retries:** Per-target cap/minute; one in-flight read per target; 10s deadline; max 1 retry on transient `unreachable`/`server-fault`
 - **Coded failure modes:** `rate-limited`, `dependency-unavailable`, `deadline-passed`
+
+Read the [approval evidence](#pull-request-approval-evidence) under
+the existing installation grants, including changes to requests,
+submitted reviews, dismissals and the effective decision where exposed.
+Bind every page to the same pull, head, base and target branch. A
+concurrent edit, moving comparison or lost page leaves affected facts
+incomplete. Reconcile under the normal read budget. A validator for
+the pull summary alone cannot refresh the lifetime of review evidence.
 
 ### `OP-SRC-04` — `source.linear.read` (`v: 1`)
 
@@ -339,6 +354,41 @@ with distinct identifiers across partitions.
 Follow [batch replay ordering](ordering-and-recovery.md#source-batch-replay)
 for the entire request, including stale observations.
 
+### Delivery history
+
+Within an accepted tracker observation, optional `deliveryHistory`
+contains up to 64 events. Each has a stable `eventId` unique in that
+list, a positive correction `revision` and source `occurredAtMs`.
+A workflow event names the state entered. A scope event records a
+commitment, the digest of the criteria and the entire set of required
+pull requests at that change (up to 64 distinct identities). A new
+commitment gets a new identity. A correction reuses its identity.
+An empty set means confirmed empty. Resolve aliases before testing
+uniqueness. References are claims in the tracker partition only.
+They grant no repository access. Check both bindings before resolving
+or disclosing a relationship.
+
+`coverage: "complete"` means the authorized history from creation
+through the reported source revision is present. Include the initial
+state entry and every later transition with distinct occurrence
+times. Reject a complete history with missing or ambiguous transitions
+or a final entry that disagrees with `state`. Use `partial` for
+a known gap and `unknown` when completeness cannot be assessed.
+Within the batch byte limit, send fewer observations if necessary.
+For longer histories send bounded partial lists at increasing source
+revisions. Never truncate a scope into a smaller commitment. Omit
+that event, report a gap and leave the metric unavailable. If no
+event can be supplied, omit history. Neither omission nor a partial
+list deletes retained events or proves first entry.
+
+On a forge observation, optional `landed` requires `state: "merged"`.
+It supplies the stable merge event, correction revision, actual
+occurrence time and target commits immediately before and after the
+merge. Do not substitute the proposed head or observation time.
+Neither observation authorizes mutation. Apply the
+[event revision rules](ordering-and-recovery.md#source-batch-replay)
+for both kinds.
+
 ### `OP-SRC-05` — `tracker.observed` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -360,12 +410,73 @@ for the entire request, including stale observations.
 - **Sender → Recipient / Audience:** Private integration runtime → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..50 pull-request observations keyed by canonical `(forgeId, repoId, pullId)`
 - **Permission:** Enrolled `role: "integration"` credential whose `integrationGrants` cover `(forgeId, repoId, factFamilies)` rechecked at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`
-- **Preconditions:** Connector supplies monotonic `sourceRevision`, 40-char `headSha`/`baseSha`, `mergeableState`, `unresolvedThreadCount`, `observedAtMs <= hubClock + 30s`, optional `title`, `url`, `author`, `requestedReviewers[]`, `isDraft`, `commentCount`, `additions`, `deletions`, `changedFiles`, tri-state `pullLabels[]` (`[]` = confirmed empty, omitted = unknown, exact source spelling), `requiredChecksPassed`, and `actorAttribution`
+- **Preconditions:** Connector supplies monotonic `sourceRevision`, 40-char `headSha`/`baseSha`, `mergeableState`, `unresolvedThreadCount`, `observedAtMs <= hubClock + 30s`, optional `title`, `url`, `author`, `requestedReviewers[]`, `isDraft`, `commentCount`, `additions`, `deletions`, `changedFiles`, tri-state `pullLabels[]` (`[]` = confirmed empty, omitted = unknown, exact source spelling), `requiredChecksPassed`, `actorAttribution` and optional `approvalEvidence` under the `forge` fact family
 - **State transition / Durable decision point:** Under repository partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
 - **Allowed effects:** Updates Work display and prompts refresh. Unverified connector observations **cannot** independently certify merge readiness (`ADR-0029`) or trigger follow-up from a `merged` claim until confirmed by a trusted source read (`OP-SRC-03` or trusted host/dispatcher forge verification at `OP-EFF-01`).
 - **Transport / Route & Proof:** `POST /v1/intake/forge` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
 - **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
+
+### Pull request approval evidence
+
+Use the same [evidence record](schemas/common.schema.json) for a
+governed read and a private report. Bind it to the enclosing instance,
+forge, canonical repository and pull, `headSha`, `baseSha`, `baseRef`,
+source revision and observation time. Resolve repository aliases before
+matching. If the branch or target cannot be established, omit the
+record. Omission supplies no evidence and never clears history.
+
+- `forgeDecision` is the directly reported effective result for that
+  comparison. Preserve `approved`, `changes-requested`, `review-required`,
+  confirmed absence (`none`) and `unavailable` separately. Report
+  `decisionChangedAtMs` and a digest identifying the effective requirements
+  only when observable. Never count reviews to manufacture the decision.
+- `coverage` describes **history**. A complete list includes all relevant
+  occurrences from creation through the observation. An empty complete
+  list means known empty. Use `partial` for known gaps and `unknown`
+  for uncertain coverage. A fresh, independently verified current
+  decision remains useful even when earlier history is incomplete.
+- Each event has a stable `eventId`, correction `revision` and actual
+  `occurredAtMs`. Neither the occurrence nor decision change can follow
+  the observation. Use immutable, source-scoped account IDs. Keep the
+  reviewer separate from the actor requesting or dismissing a review.
+  Preserve human, bot, app and unknown kinds. Only an independently
+  authenticated run binding can identify a managed agent. Never trust a
+  display name, comment body or connector claim as proof of identity.
+- A request or renewed request has its own `requestId`. Removal names that
+  request. A submitted approval, request for changes or comment gets
+  a `reviewId` and names its author as reviewer. A dismissal or supersession
+  identifies that original review. Reapproval requires a new review ID.
+  Preserve the requested or reviewed commit, using null when unavailable.
+  A withdrawal keeps the original reviewer and commit and cannot
+  precede the original event. Missing originals require incomplete
+  history. Never infer withdrawal from silence or a new push.
+- Include reported requirement changes as distinct timed events with
+  their effective digest. A changed digest alone cannot date a change.
+  If attribution, timestamps or stable identity are unavailable, omit
+  the affected occurrence, mark the gap and withhold the corresponding
+  interval. Avoid fabricated identities for unsupported reviewer groups.
+
+Fit up to 64 events per observation within the batch byte limit. Send
+longer histories in partial slices using fresh batch keys, increasing
+`sourceRevision` and current comparison facts. Each slice carries the same
+`historySnapshot` digest, its zero-based page and total page count; only the
+last page sets `complete: true`. `coverage` remains `partial`: the completion
+marker says the connector delivered every page of that bounded snapshot, not
+that the source history has no gaps. Retain the pages by snapshot digest and
+withhold assembled-history conclusions until every page arrives and the final
+marker is present. Never mark the last slice's coverage complete. Apply the
+[approval replay rules](ordering-and-recovery.md#approval-replay) and
+[storage boundaries](../hub-storage/evidence.md#pull-request-approvals).
+
+Keep the forge decision, any effective human approval on this exact head
+and Jig's own requirements independent. Evaluate the latter locally using
+the [existing readiness rules](../../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
+and trusted current policy. Neither a request nor an app comment supplies
+human approval. A dismissed, superseded or older-head review remains
+historical. A reviewer check cannot stand in for a person's approval.
+This read-only record grants no review, dismissal, dispatch or merge
+authority and does not change [delegated merge admission](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 
 ### `OP-SRC-07` — `ci.observed` (`v: 1`)
 
@@ -458,6 +569,45 @@ post-cutover `OP-EXT-13`) through one shared set of hub operations. Every
 response sets `Cache-Control: no-store` and carries `grantRevision`,
 `grantExpiresAtMs` and `serverTimeMs`.
 
+#### Reading pull request approvals
+
+Project optional `approval` independently on each primary and linked pull
+in snapshots, changes, lists, detail and watch. Its `target` reuses the
+identity fields of `viewerMergeTarget` even while checking. Match the pull,
+head, base branch and commit, and that pull's evidence revision. On a
+primary pull match the row revision and any `mergeTarget` exactly. This
+read supplies neither a merge target nor a way to submit a review.
+
+- **Forge.** Show the independently confirmed `forgeDecision` for that
+  `sourceRevision`, with `observedAtMs` and `expiresAtMs`. An explicit
+  `none` differs from `unavailable`. Only the latter has null expiry.
+  Enforce the [observation deadline](../hub-storage/evidence.md#pull-request-approvals)
+  at emission. Never reconstruct the decision from
+  requests, review counts, threads, checks or an unverified connector report.
+- **Jig.** Read the [existing readiness rules](../../plugin/skills/drive-pr/scripts/lib/merge-ready.ts).
+  Report a qualifying person's effective approval of this exact head in
+  `humanHeadApproval`. Verify identity and repository association before
+  reporting `present`, and require complete current visibility for `missing`.
+  `jigReason` identifies where the rules require it (review witness,
+  author, both or neither). Only `present` can satisfy that requirement.
+  Keep `jigRequirement` unknown where the rule or its evidence is uncertain.
+- **Wait.** `approvalWait` distinguishes another known blocker
+  (`concurrent`) from `only-blocker`. The latter requires a confirmed
+  outstanding approval and `blockersComplete: true`, with every other
+  applicable rule checked and clear. Unread protections prevent that
+  claim. Use `none` only when no approval is owed. With incomplete
+  history, unavailable facts or expiry, leave the combined wait unknown.
+  A fresh, independently verified decision can still be shown when older
+  events are missing.
+
+Only `work.show` includes the optional `approvalHistory` for the primary
+pull at that same revision. Match its base branch and decision to the row.
+The row may retain complete current evidence while a bounded or redacted
+history is partial; never promote that history's coverage to make it match.
+Apply source visibility and viewer grants before projecting events, identities,
+roles, digests and summaries. Omit history if disclosure would reveal hidden
+activity. Omission clears prior detail. See the [dismissal example](fixtures/accepted/viewer-approval.json).
+
 #### Evidence for personal actions
 
 The [viewer schema](schemas/viewer.schema.json) carries these optional
@@ -534,7 +684,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · viewer's authorized slice of Work, Merge, Inbox and Health
 - **Permission:** Active viewer grant with `work.read` (and `health.read`/`fleet.read` for Health/fleet fields); `public` / `fleet` / `machine` field scrubbing applied before aggregation and serialization
 - **Preconditions:** Valid `views[]`, optional `repoFilter`, optional `pageCursor` (keyset paging only; `offset` forbidden), optional `limit` (`1..200`, default `50`); zero upstream forge/tracker reads spent
-- **State transition / Durable decision point:** Consistent snapshot read across partitions returning `viewer.snapshot` (with optional Layer 2 `meta` tracing block): HMAC-signed `cursor` bound to `(instanceId, principalId, grantRevision, scopeDigest, views, streamSeq)`—**page 1's `cursor` (pinned to the snapshot's starting `streamSeq`) seeds subsequent `OP-VIEW-03` (`viewer.changes`) polls once all pages finish so zero updates occurring during multi-page reads are lost**—`page` (`pageInfo: { limit, nextCursor, hasMore, watermarkRevision, totalEstimate }`), `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, `rows[]` (each row carrying `workId`, `repoId`, optional `hostId`, `prNumber`, `issueKey`, `issueRef`, `mergeTarget`, `title`, `url`, `state`, `evidenceRevision`, `updatedAtMs`, nullable `priority` `0..4`, `checking`, `readinessExpiresAtMs`, `mergeCommand`, tri-state `epicId`/`parentIssueId`/`blockedBy[]`/`assignee`/`issueLabels[]`/`pullLabels[]`, `workflowState`, `closedAtMs`, native PR stats `author`/`requestedReviewers[]`/`isDraft`/`commentCount`/`unresolvedThreadCount`/`mergeableState`/`ciStatus`/`additions`/`deletions`/`changedFiles`, first-class hub `driveState`/`blockerKinds[]`/`mergeReadiness`, and many-to-many `linkedIssues[]`/`linkedPulls[]`), `inbox[]` (carrying `inboxId`, `workId`, `repoId`, optional `occurrenceId`, `questionDigest`, `decision`, `category`, `summary`, `createdAtMs`) and `health` summary (with raw analytics fields preserved from cutover plus optional `hosts[]` of `hostCapacityEntry`, scrubbed per `OP-VIEW-15`)
+- **State transition / Durable decision point:** Consistent snapshot read across partitions returning `viewer.snapshot` (with optional Layer 2 `meta` tracing block): HMAC-signed `cursor` bound to `(instanceId, principalId, grantRevision, scopeDigest, views, streamSeq)`—**page 1's `cursor` (pinned to the snapshot's starting `streamSeq`) seeds subsequent `OP-VIEW-03` (`viewer.changes`) polls once all pages finish so zero updates occurring during multi-page reads are lost**—`page` (`pageInfo: { limit, nextCursor, hasMore, watermarkRevision, totalEstimate }`), `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, `rows[]` (each row carrying `workId`, `repoId`, optional `hostId`, `prNumber`, `issueKey`, `issueRef`, `mergeTarget`, `approval`, `title`, `url`, `state`, `evidenceRevision`, `updatedAtMs`, nullable `priority` `0..4`, `checking`, `readinessExpiresAtMs`, `mergeCommand`, tri-state `epicId`/`parentIssueId`/`blockedBy[]`/`assignee`/`issueLabels[]`/`pullLabels[]`, `workflowState`, `closedAtMs`, native PR stats `author`/`requestedReviewers[]`/`isDraft`/`commentCount`/`unresolvedThreadCount`/`mergeableState`/`ciStatus`/`additions`/`deletions`/`changedFiles`, first-class hub `driveState`/`blockerKinds[]`/`mergeReadiness`, and many-to-many `linkedIssues[]`/`linkedPulls[]`), `inbox[]` (carrying `inboxId`, `workId`, `repoId`, optional `occurrenceId`, `questionDigest`, `decision`, `category`, `summary`, `createdAtMs`) and `health` summary (with raw analytics fields preserved from cutover plus optional `hosts[]` of `hostCapacityEntry`, scrubbed per `OP-VIEW-15`)
 - **Allowed effects:** Populates Work, Merge, Inbox and Health atomically; client enforces `hubNow < readinessExpiresAtMs` and `hubNow < grantExpiresAtMs` offline using `meta.serverTimeMs` / `payload.serverTimeMs` clock offset
 - **Transport / Route & Proof:** `POST /feed/snapshot` on `feed`/`auth` · Front/token/cookie auth
 - **Limits, Timeouts & Retries:** Response max 4 MiB; p95 latency target 300 ms; 5s deadline; safe idempotent retry
@@ -576,7 +726,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · single `workId`
 - **Permission:** Viewer grant with `work.read` covering target's repository/namespace; host execution detail scrubbed per `fleetScope`
 - **Preconditions:** Valid `workId`
-- **State transition / Durable decision point:** Read-only lookup returning `work.show` with `row`, `activeAttempt`, optional `receiptIds[]`, optional `threads[]` (`{ threadId, threadRevision, status: "open" | "resolved", updatedAtMs }`, enabling callers to discover `threadId` before calling `OP-VIEW-08` `thread.get`), `scopeDigest`, `grantRevision`, `grantExpiresAtMs` and `serverTimeMs`
+- **State transition / Durable decision point:** Read-only lookup returning `work.show` with `row`, `activeAttempt`, optional `approvalHistory`, optional `receiptIds[]`, optional `threads[]` (`{ threadId, threadRevision, status: "open" | "resolved", updatedAtMs }`, enabling callers to discover `threadId` before calling `OP-VIEW-08` `thread.get`), `scopeDigest`, `grantRevision`, `grantExpiresAtMs` and `serverTimeMs`
 - **Allowed effects:** Read-only inspection; CLI outputs single versioned JSON object on stdout
 - **Transport / Route & Proof:** `POST /feed/work/show` (`feed`/`auth`) & `POST /mcp` (`hub_work_show`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; 5s deadline; returns `404 not-found` if work is outside scope to avoid disclosure

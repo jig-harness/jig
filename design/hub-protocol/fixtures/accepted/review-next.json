@@ -1,0 +1,16 @@
+{
+  "kind": "world.read",
+  "v": 1,
+  "id": "read-review",
+  "payload": {
+    "workId": "w7",
+    "include": [
+      "review"
+    ],
+    "reviewContinuation": {
+      "inventoryDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "offset": 200,
+      "total": 201
+    }
+  }
+}

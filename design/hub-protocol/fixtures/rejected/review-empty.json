@@ -1,0 +1,37 @@
+{
+  "kind": "review.proposed",
+  "v": 1,
+  "id": "reply",
+  "replyTo": "ord-rev-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 4,
+    "evidenceRevision": 82,
+    "threadOutcomes": [],
+    "artifacts": [
+      {
+        "artifactId": "note",
+        "kind": "evidence",
+        "relativePath": "summary.txt",
+        "digest": "sha256:ad12ff4e5744426fc22b89b31fa7a37a9050b9100c3279d30f80b3f8d9f4975a",
+        "sizeBytes": 11
+      }
+    ],
+    "usage": {
+      "inputTokens": 8,
+      "outputTokens": 3,
+      "tokenBreakdown": [
+        {
+          "provider": "engine",
+          "model": "sample",
+          "stage": "review.respond",
+          "inputTokens": 8,
+          "outputTokens": 3,
+          "startedAtMs": 1765900000030,
+          "endedAtMs": 1765900000050
+        }
+      ]
+    },
+    "summary": "Needs an independent reproduction."
+  }
+}

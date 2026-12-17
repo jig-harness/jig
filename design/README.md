@@ -79,6 +79,8 @@ with the review.
 | [Hosted hub technology choices and experiments](hub-stack/README.md) covering [observability](hub-observability.md), [resilience](hub-resilience.md) and [application boundaries](hub-application.md) | 33, 42, 49, proposed extension |
 | [Delivery Units and delivery economics](hub-delivery-units.md) | 49, proposed measurement study |
 | [Managed review](hub-managed-review.md) | 49 and 60, proposed integration |
+| [Verification of a change](hub-verification-assessment.md) | 49, proposed assessment study |
+| [Quality of a change](hub-quality-assessment.md) | 49, proposed assessment study |
 | [Sharing one account's slots across hosts](hub-slot-pools.md) | 49, proposed extension |
 | [Enterprise hub authentication and per-contributor dispatch](hub-enterprise-auth.md) | 63 |
 | [The line in a team's chat](chat.md) | 54 |

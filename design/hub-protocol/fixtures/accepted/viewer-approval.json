@@ -1,0 +1,128 @@
+{
+  "kind": "work.show",
+  "v": 1,
+  "id": "show-response",
+  "replyTo": "show",
+  "payload": {
+    "grantRevision": 7,
+    "grantExpiresAtMs": 16000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "serverTimeMs": 6200,
+    "row": {
+      "workId": "work1",
+      "repoId": "sample/app",
+      "hostId": null,
+      "prNumber": 1,
+      "state": "checking",
+      "evidenceRevision": 13,
+      "updatedAtMs": 6150,
+      "checking": true,
+      "mergeReadiness": "checking",
+      "mergeCommand": null,
+      "ciStatus": "running",
+      "approval": {
+        "target": {
+          "forgeId": "forge",
+          "repoId": "sample/app",
+          "pullId": "pull1",
+          "prNumber": 1,
+          "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "baseRef": "main",
+          "evidenceRevision": 13
+        },
+        "sourceRevision": 6,
+        "observedAtMs": 6100,
+        "expiresAtMs": 11000,
+        "coverage": "complete",
+        "forgeDecision": "review-required",
+        "jigRequirement": "none",
+        "jigReason": "none",
+        "humanHeadApproval": "missing",
+        "blockersComplete": false,
+        "approvalWait": "concurrent"
+      }
+    },
+    "activeAttempt": null,
+    "approvalHistory": {
+      "baseRef": "main",
+      "forgeDecision": "review-required",
+      "coverage": "complete",
+      "events": [
+        {
+          "eventId": "e1",
+          "revision": 1,
+          "occurredAtMs": 1000,
+          "action": "requested",
+          "requestId": "request1",
+          "actorId": "owner",
+          "actorKind": "human",
+          "reviewerId": "reviewer",
+          "reviewerKind": "human",
+          "requestedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "eventId": "e2",
+          "revision": 1,
+          "occurredAtMs": 2000,
+          "action": "changes-requested",
+          "reviewId": "first",
+          "actorId": "reviewer",
+          "actorKind": "human",
+          "reviewerId": "reviewer",
+          "reviewerKind": "human",
+          "reviewedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "eventId": "e3",
+          "revision": 1,
+          "occurredAtMs": 3000,
+          "action": "rerequested",
+          "requestId": "request3",
+          "actorId": "owner",
+          "actorKind": "human",
+          "reviewerId": "reviewer",
+          "reviewerKind": "human",
+          "requestedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "eventId": "e4",
+          "revision": 1,
+          "occurredAtMs": 4000,
+          "action": "superseded",
+          "reviewId": "first",
+          "actorId": "reviewer",
+          "actorKind": "human",
+          "reviewerId": "reviewer",
+          "reviewerKind": "human",
+          "reviewedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "eventId": "e5",
+          "revision": 1,
+          "occurredAtMs": 5000,
+          "action": "approved",
+          "reviewId": "second",
+          "actorId": "reviewer",
+          "actorKind": "human",
+          "reviewerId": "reviewer",
+          "reviewerKind": "human",
+          "reviewedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "eventId": "e6",
+          "revision": 1,
+          "occurredAtMs": 6000,
+          "action": "dismissed",
+          "reviewId": "second",
+          "actorId": "owner",
+          "actorKind": "human",
+          "reviewerId": "reviewer",
+          "reviewerKind": "human",
+          "reviewedHeadSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "decisionChangedAtMs": 6000
+    }
+  }
+}

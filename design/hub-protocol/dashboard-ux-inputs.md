@@ -121,6 +121,29 @@ reviewers can triage merge queues at a glance:
 - **Source attribution:** `author`, exact `pullLabels[]` and `linkSource`
   badges clarifying how each pull request connects to its tracker issue(s).
 
+### Approvals on Work and Merge
+
+Show the [approval summary](catalog-identity-and-sources.md#reading-pull-request-approvals)
+on both views even with zero dispatchers. A pull can read “Forge approved”
+and “Jig needs a human review of this commit” together. Show why. When
+checks are running, show both waits. Say “Only approval remains” only for
+`only-blocker`. Never infer approval from the requested reviewers.
+
+Open `work.show` for a read-only timeline of requests, decisions, dismissals,
+supersessions and reapprovals. Show who acted, when, the commit reviewed
+and any gaps. Mark earlier commits as history. Link to the forge for review.
+Keep [readiness](../../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
+and [delegated merge](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+unchanged. Phones offer neither approval nor merge.
+
+Replace Work, Merge and linked summaries in one complete batch, including
+same-head dismissals and changes in requirements. Discard older detail
+responses. Clear current conclusions on head, base, policy or visibility
+changes pending fresh evidence. When the viewer disconnects or approval
+evidence expires, show the observation time and mark the decision stale.
+Use server time plus monotonic elapsed time and the approval's own expiry,
+independently of readiness. Purge on grant loss.
+
 ---
 
 ## 5. Cutover parity gaps versus the Relay prototype

@@ -1,0 +1,48 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "evidence",
+  "payload": {
+    "idempotencyKey": "evidence",
+    "workId": "item",
+    "attempt": 1,
+    "leaseId": "11111111111111111111111111111111",
+    "resultKind": "terminal",
+    "outcome": "failed",
+    "evidenceRevision": 7,
+    "completedAtMs": 2401000,
+    "runEvidence": {
+      "runId": "first",
+      "stage": "review",
+      "coverage": "partial",
+      "billingClass": "metered",
+      "includesChildren": false,
+      "charges": [
+        {
+          "provider": "engine",
+          "accountId": "bill",
+          "chargeId": "charge1",
+          "revision": 1,
+          "amountMicros": 1000000,
+          "currency": "USD",
+          "occurredAtMs": 2401000
+        }
+      ],
+      "verification": [
+        {
+          "checkId": "review",
+          "definitionDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "treeDigest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "policyDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "attempt": 1,
+          "revision": 1,
+          "outcome": "failed",
+          "artifactDigest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "observedAtMs": 2401000
+        }
+      ]
+    }
+  }
+}

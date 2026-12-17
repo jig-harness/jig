@@ -372,6 +372,8 @@ duplicated, stale or unauthorized rows.
 
 ## Facts to keep from cutover
 
+Follow the [capture boundaries and replay examples](evidence.md#capture-boundaries)
+for delivery, review, verification and quality.
 Commit observations in the originating partition alongside acceptance,
 including event and observation times, binding, source, revision,
 coverage, external actor (`externalActorId`) and nullable mapped

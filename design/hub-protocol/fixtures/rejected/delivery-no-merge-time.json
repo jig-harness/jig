@@ -1,0 +1,28 @@
+{
+  "kind": "forge.observed",
+  "v": 1,
+  "id": "landed",
+  "payload": {
+    "idempotencyKey": "landed",
+    "observations": [
+      {
+        "sourceInstanceId": "forge",
+        "repo": "sample/app",
+        "prNumber": 1,
+        "sourceRevision": 8,
+        "observedAtMs": 3602000,
+        "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+        "mergeableState": "unknown",
+        "unresolvedThreadCount": 0,
+        "landed": {
+          "eventId": "merge",
+          "revision": 1,
+          "beforeSha": "cccccccccccccccccccccccccccccccccccccccc",
+          "afterSha": "dddddddddddddddddddddddddddddddddddddddd"
+        },
+        "state": "merged"
+      }
+    ]
+  }
+}
