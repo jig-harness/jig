@@ -14,7 +14,7 @@ import { PROMPT_DIGEST } from "../prompt.ts";
 import { policyDigest, type SanitizePolicy } from "../sanitize.ts";
 import { RUBRIC } from "./packet.ts";
 import type { Selection } from "./select.ts";
-import type { Study } from "./study-file.ts";
+import { departures, type Study } from "./study-file.ts";
 
 /** The protocol a study follows, which is sealed with it. */
 export const PROTOCOL = "docs/procedure-pilot.md";
@@ -47,6 +47,8 @@ export interface Plan {
   readers: { name: string; version: string }[];
   protocol: string;
   rubric: string;
+  /** The parts of the study and its procedures that are not the pilot protocol's. */
+  departures: string[];
   /** What every request says beside a procedure's own instructions. */
   prompt: string;
   settings: string;
@@ -93,6 +95,7 @@ export function planOf(
     readers: readers.map(({ name, version }) => ({ name, version })),
     protocol: digestOfFile(PROTOCOL_FILE),
     rubric: digestOf(RUBRIC),
+    departures: departures(study, procedures),
     prompt: PROMPT_DIGEST,
     settings: settingsDigest(),
     archive: archive === null ? null : digestOf(archive),

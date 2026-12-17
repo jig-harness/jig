@@ -304,6 +304,7 @@ function runDigest(
 /** Everything that can be settled about a run before it starts, or why it may not start. */
 export function prepareRun(
   given: RunInput,
+  incomplete: readonly (Failure<IncompleteReason> | null)[] = [],
 ): Outcome<PreparedRun, "denied" | "invalid"> {
   // Copies of its own: what the caller does to its objects afterwards is no part of the run.
   const input: RunInput = {
@@ -325,14 +326,18 @@ export function prepareRun(
   if (!authority.ok) return authority;
   const most = mostMicros(authority.value);
   if (!most.ok) return failed("denied", most.failure.reason);
-  const cases = input.cases.map((snapshot): PreparedCase => {
+  if (incomplete.length > 0 && incomplete.length !== input.cases.length)
+    return failed("invalid", "the reasons do not match the cases of the run");
+  const cases = input.cases.map((snapshot, at): PreparedCase => {
     const refusal =
-      gapIn(snapshot.manifest) ??
-      requestRefusal(snapshot, input, authority.value);
+      gapIn(snapshot.manifest)?.failure ??
+      incomplete[at] ??
+      requestRefusal(snapshot, input, authority.value)?.failure ??
+      null;
     return Object.freeze({
       snapshot,
       worstMicros: refusal === null ? most.value : 0,
-      incomplete: refusal?.failure ?? null,
+      incomplete: refusal,
     });
   });
   const { binding, limits } = authority.value;
@@ -405,7 +410,7 @@ const selectionDigest = ({ input }: PreparedRun): string =>
 
 /** What a stored attempt came to: its frozen response, read under the same rules again, or why there is none. */
 function storedOutcome<T extends FrozenResponse>(
-  { manifest, reason, response }: Attempt,
+  { manifest, reason, response, responseDigest }: Attempt,
   expected: string,
   parse: (text: string) => Outcome<T, IncompleteReason>,
 ): Outcome<T, IncompleteReason> {
@@ -415,9 +420,14 @@ function storedOutcome<T extends FrozenResponse>(
       "the case was already attempted on other evidence, or with another procedure, runner or route",
     );
   if (response === null)
-    return reason === null || reason === INTERRUPTED
-      ? failed("already-attempted", "an earlier attempt did not end")
-      : failed(reason, `an earlier attempt ended with ${reason}`);
+    return responseDigest !== null && reason === null
+      ? failed(
+          "already-attempted",
+          "its response was erased from the attempts store, so there is no report to use",
+        )
+      : reason === null || reason === INTERRUPTED
+        ? failed("already-attempted", "an earlier attempt did not end")
+        : failed(reason, `an earlier attempt ended with ${reason}`);
   const again = parse(response.text);
   if (!again.ok) return again;
   return again.value.digest === response.digest

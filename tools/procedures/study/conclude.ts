@@ -1,12 +1,16 @@
 /** The steps after a run: taking the grades, once, and writing the report. */
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import {
+  attempt,
+  failed,
+  ok,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
 import { digestOf } from "../canonical.ts";
-import { openAttempts, recover } from "../spend.ts";
 import { PACKET_FILE, writeAtomically } from "../store/location.ts";
 import type { StoreCode } from "../store/store.ts";
-import { attemptsPath, type RunLog, writeStudyPacket } from "./execute.ts";
+import { copyEnded, type RunLog, writeStudyPacket } from "./execute.ts";
 import { GRADES_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
 import { checkGrades, type Grades, type GradesCode } from "./grades.ts";
 import type { StudyHost } from "./host.ts";
@@ -16,7 +20,6 @@ import type { PacketKey } from "./packet.ts";
 import { completeCases } from "./pairs.ts";
 import { notRunning } from "./running.ts";
 import { readOwn, type SealedStudy, writeOwn } from "./seal.ts";
-import { copyAttempts } from "./settle.ts";
 
 type GradeCode =
   | GradesCode
@@ -25,19 +28,6 @@ type GradeCode =
   | "unrecorded"
   | "running"
   | "damaged";
-
-/** Take in what ended attempts left in the attempts store, those of a process that died too. A run may be going on beside this. */
-function copyEnded(
-  study: SealedStudy,
-  host: StudyHost,
-): Outcome<void, StoreCode | "unrecorded"> {
-  const path = attemptsPath(host);
-  if (!existsSync(path)) return ok(undefined);
-  const attempts = openAttempts(path);
-  if (!attempts.ok) return attempts;
-  recover(attempts.value);
-  return copyAttempts(study, attempts.value, false);
-}
 
 /** Whether `key` is about every complete pair of the study, and no other. */
 function isCurrent(
@@ -79,7 +69,19 @@ function takeGrades(
   if (key.value === null)
     return failed("no-packet", "the study has no packet yet: run it first");
   const { grader } = sealed.plan.study;
-  const grades = checkGrades(raw, key.value, grader ?? "", nowMs);
+  const packetAt = attempt(
+    "damaged",
+    `${join(directory, PACKET_FILE)} is not a packet that can be read`,
+    () => Math.floor(statSync(join(directory, PACKET_FILE)).mtimeMs),
+  );
+  if (!packetAt.ok) return packetAt;
+  const grades = checkGrades(
+    raw,
+    key.value,
+    grader ?? "",
+    nowMs,
+    packetAt.value,
+  );
   if (!grades.ok) return grades;
   const held = readOwn<Grades>(directory, GRADES_FILE);
   if (!held.ok) return held;

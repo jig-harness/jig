@@ -22,6 +22,7 @@ import { openDatabase } from "../../../plugin/shared/records/db.ts";
 import { Defect, failed, ok } from "../../../plugin/shared/outcome.ts";
 import { truncateLog } from "./expiry.ts";
 import { loadFacts } from "./facts.ts";
+import { studyId } from "./ingest.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
 import { escapeMarkdown, renderMarkdown } from "./markdown.ts";
 import { storeSlug, studyDirectory } from "./location.ts";
@@ -90,6 +91,30 @@ async function firstLine(
     );
   return new TextDecoder().decode(read.value);
 }
+
+describe("a study sealed over a token", () => {
+  it("keeps one study: another over the same token with other evidence is refused", () => {
+    const home = scratch();
+    const store = openExample(home);
+    const first = study();
+    const id = studyId(first as unknown as Parameters<typeof studyId>[0]);
+    expect(store.seal(first, "s-token", id)).toMatchObject({ ok: true });
+    // The same study recorded again under its token is the same one.
+    expect(store.seal(first, "s-token", id)).toMatchObject({
+      ok: true,
+      value: { created: false },
+    });
+    const other = study({ cases: [studyCase("E", { cohort: "control" })] });
+    const otherId = studyId(other as unknown as Parameters<typeof studyId>[0]);
+    expect(otherId).not.toBe(id);
+    expect(store.seal(other, "s-token", otherId)).toMatchObject({
+      ok: false,
+      failure: { code: "conflict" },
+    });
+    expect(store.facts(AS_OF).studies.map((one) => one.id)).toEqual([id]);
+    store.close();
+  });
+});
 
 describe("report files", () => {
   it("writes JSON and Markdown from one model, the Markdown a pure function of the JSON", () => {

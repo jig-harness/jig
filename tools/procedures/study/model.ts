@@ -29,7 +29,6 @@ import {
 } from "./score.ts";
 import type { Sealed, SealedRun } from "./seal.ts";
 import type { Basis, Cohort } from "./select.ts";
-import { departures } from "./study-file.ts";
 import { type Decision, decide, decideOver } from "./verdict.ts";
 
 /** The cases of one procedure that are counted together. */
@@ -372,7 +371,7 @@ export function studyReport(given: ReportInput): StudyReport {
     grading: gradingOf(input),
     model_knowledge_ends: sealed.plan.study.model_knowledge_ends,
     savings: NO_SAVING,
-    departures: departures(sealed.plan.study),
+    departures: sealed.plan.departures,
     procedures: sealed.plan.selections.map((selection) =>
       procedureReport(input, selection, reasons),
     ),

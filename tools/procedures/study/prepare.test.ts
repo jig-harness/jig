@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { hostSources } from "../grants.ts";
 import { examineHost } from "../examination.ts";
 import type { StudyHost } from "./host.ts";
-import { notesOn, policyOf, readArchive } from "./prepare.ts";
+import { notesOn, policyOf, readArchive, readyStudy } from "./prepare.ts";
 import { readStudy, type Study } from "./study-file.ts";
 import { settled } from "../pilot/test-pilot.ts";
 import { privateCopy } from "./test-study.ts";
@@ -132,6 +132,19 @@ describe("the notes on changes nobody could read", () => {
     expect(notesOn({ study, archive: null, selections })).toEqual([
       "service-tests has 1 changes that could not be read. They stay in the pool and make no complete pair. The first is c-1: git gave no answer in time",
     ]);
+  });
+});
+
+describe("a study that is stopped", () => {
+  test("stops before it freezes a case when its caller's signal has already ended", async () => {
+    const study = settled(readStudy(privateCopy()));
+    const made = await readyStudy(
+      { study, archive: null, selections: [] },
+      host,
+      undefined,
+      AbortSignal.abort(),
+    );
+    expect(made).toMatchObject({ ok: false, failure: { code: "stopped" } });
   });
 });
 

@@ -5,6 +5,7 @@ import { CEILINGS } from "../contract.ts";
 import { settled } from "../pilot/test-pilot.ts";
 import { scratchRepo } from "../test-repo.ts";
 import { departures, readStudy } from "./study-file.ts";
+import type { ResolvedProcedure } from "../resolve/types.ts";
 import { privateCopy } from "./test-study.ts";
 
 const PILOT = join(import.meta.dir, "../pilot/study");
@@ -83,6 +84,70 @@ describe("a study's departures from the pilot protocol", () => {
       "sample",
       "criteria",
     ]);
+  });
+
+  const procedure = (
+    id: "service-tests" | "machine-defaults" | "another",
+    over: {
+      paths?: string[];
+      timeoutMs?: number;
+      profile?: string | null;
+    } = {},
+  ) =>
+    ({
+      id,
+      requested: {
+        executableSettings: {
+          selection: {
+            source: "changes",
+            paths:
+              over.paths ??
+              (id === "machine-defaults" ? ["plugin/**"] : ["**"]),
+          },
+          budget: {
+            timeoutMs: over.timeoutMs ?? 300_000,
+            checkTimeoutMs: over.timeoutMs ?? 300_000,
+            judgeTimeoutMs: over.timeoutMs ?? 300_000,
+          },
+          agent:
+            over.profile === null
+              ? null
+              : { profile: over.profile ?? "investigator" },
+        },
+      },
+    }) as unknown as ResolvedProcedure;
+
+  test("name its procedures, their selected paths, timeout override and judge profile", () => {
+    const pilot = [procedure("service-tests"), procedure("machine-defaults")];
+    expect(departures(study, pilot)).toEqual([]);
+    expect(
+      departures(study, [
+        procedure("service-tests", { paths: ["services/example"] }),
+        procedure("machine-defaults"),
+      ]),
+    ).toEqual(["selection"]);
+    expect(
+      departures(study, [
+        procedure("service-tests"),
+        procedure("machine-defaults", { timeoutMs: 600_000 }),
+      ]),
+    ).toEqual(["timeout"]);
+    expect(
+      departures(study, [
+        procedure("service-tests", { profile: "reviewer" }),
+        procedure("machine-defaults"),
+      ]),
+    ).toEqual(["profile"]);
+    expect(departures(study, [procedure("service-tests")])).toEqual([
+      "procedures",
+    ]);
+    expect(
+      departures(study, [
+        procedure("service-tests"),
+        procedure("machine-defaults"),
+        procedure("another"),
+      ]),
+    ).toEqual(["procedures"]);
   });
 });
 

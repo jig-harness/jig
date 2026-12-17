@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,6 +20,7 @@ import { grantPilot } from "../pilot/test-pilot.ts";
 import { confinementSuite, TIMEOUT } from "../test-confinement.ts";
 import { digestOf } from "../canonical.ts";
 import { stored } from "../store/facts.ts";
+import { storeSlug } from "../store/location.ts";
 import { findingId } from "../store/identity.ts";
 import { REPOSITORY } from "../test-host.ts";
 import { type Provider, provider } from "../test-judge.ts";
@@ -84,8 +86,10 @@ function attemptsMade(): number {
 function gradesFor(
   packet: Pick<Packet, "digest" | "observations" | "recommendations">,
   verdict: "confirmed" | "refuted",
+  packetPath: string,
 ) {
-  const now = currentMs();
+  const started = Math.floor(statSync(packetPath).mtimeMs);
+  const now = Math.max(currentMs(), started);
   const graded = (items: { item: string }[]) =>
     items.map(({ item }) => ({ item, verdict, evidence: ["the two commits"] }));
   return {
@@ -93,9 +97,9 @@ function gradesFor(
     packet: packet.digest,
     grader: GRADER,
     produced_neither_report: true,
-    started_at: isoFromMs(now - 120_000),
-    finished_at: isoFromMs(now - 1_000),
-    minutes: 1.5,
+    started_at: isoFromMs(started),
+    finished_at: isoFromMs(now),
+    minutes: Math.ceil((now - started) / 60_000),
     observations: graded(packet.observations),
     recommendations: graded(packet.recommendations),
   };
@@ -472,7 +476,10 @@ describe("a sealed study", () => {
       const old = read<Packet>(packet);
       expect(old.digest).not.toBe(whole);
       const grades = join(dirname(packet), "..", "graded-early.json");
-      writeFileSync(grades, JSON.stringify(gradesFor(old, "confirmed")));
+      writeFileSync(
+        grades,
+        JSON.stringify(gradesFor(old, "confirmed", packet)),
+      );
       const grading = ["--study-id", id, "--verdicts", grades];
       const refused = { exitCode: 1, refusal: { code: "other-packet" } };
       expect(await replay("grade", ...grading)).toMatchObject(refused);
@@ -501,7 +508,12 @@ describe("a sealed study", () => {
       expect(await first.said).toMatchObject({ exitCode: 1 });
       const grades = join(directory, "..", "graded-midway.json");
       const early = read<Packet>(join(directory, "packet.json"));
-      writeFileSync(grades, JSON.stringify(gradesFor(early, "confirmed")));
+      writeFileSync(
+        grades,
+        JSON.stringify(
+          gradesFor(early, "confirmed", join(directory, "packet.json")),
+        ),
+      );
       const grade = () =>
         replay("grade", "--study-id", id, "--verdicts", grades);
 
@@ -742,6 +754,17 @@ describe("a study", () => {
       expect(attemptsMade()).toBe(attempts);
       expect(server.requests).toHaveLength(asked + 7);
 
+      // Its responses are erased once, and the attempts, the charges and what the store holds stay.
+      expect(await step("erase")).toMatchObject({ erased: 14 });
+      expect(await step("erase")).toMatchObject({ erased: 0 });
+      expect(attemptsMade()).toBe(attempts);
+      expect(await step("verify")).toMatchObject({
+        manifests: 7,
+        checks: 7,
+        different: [],
+      });
+      expect(server.requests).toHaveLength(asked + 7);
+
       const before = await step("report");
       // The ordinary changes to CI gave both reports nothing to say, so no grade is missing there.
       expect(before.verdicts).toMatchObject([
@@ -752,7 +775,9 @@ describe("a study", () => {
       const grades = join(directory, "..", "graded-by-hand.json");
       writeFileSync(
         grades,
-        JSON.stringify(gradesFor(read<Packet>(ran.packet), "refuted")),
+        JSON.stringify(
+          gradesFor(read<Packet>(ran.packet), "refuted", ran.packet),
+        ),
       );
       expect(await step("grade", "--verdicts", grades)).toMatchObject({
         created: true,
@@ -761,7 +786,9 @@ describe("a study", () => {
         created: false,
       });
       const graded = read<Grades>(grades);
-      graded.minutes = 1;
+      const [first] = graded.observations;
+      if (first !== undefined)
+        graded.observations[0] = { ...first, evidence: ["another source"] };
       writeFileSync(grades, JSON.stringify(graded));
       const other = ["--study-id", id, "--verdicts", grades];
       expect(await replay("grade", ...other)).toMatchObject({
@@ -783,7 +810,7 @@ describe("a study", () => {
       expect(grading).toMatchObject({
         state: "graded",
         in_time: true,
-        minutes: 1.5,
+        minutes: expect.any(Number),
       });
       const [ci, defaults] = procedures;
       expect(ci?.groups.map((one) => [one.cohort, one.complete])).toEqual([
@@ -807,6 +834,33 @@ describe("a study", () => {
       expect(readFileSync(after.markdown, "utf8")).toContain(
         "None is claimed.",
       );
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "copies ended attempts into the store before it verifies their checks",
+    async () => {
+      judging(server, "confirm");
+      const asked = server.requests.length;
+      const { study: id } = await sealed("uncopied");
+      await done("run", "--study-id", id);
+      expect(server.requests).toHaveLength(asked + 7);
+      // A process that died after recording its attempts left them outside the findings store.
+      const db = new Database(
+        join(bed.host.dir, "procedures", storeSlug(REPOSITORY), "state.sqlite"),
+      );
+      try {
+        db.run("DELETE FROM settlements WHERE arm = 'check'");
+      } finally {
+        db.close();
+      }
+      expect(await done("verify", "--study-id", id)).toMatchObject({
+        manifests: 7,
+        checks: 7,
+        different: [],
+      });
+      expect(server.requests).toHaveLength(asked + 7);
     },
     TIMEOUT,
   );

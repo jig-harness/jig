@@ -8,6 +8,7 @@
  *   bun tools/procedures/replay.ts grade   --study-id <id> --verdicts <grades.json>
  *   bun tools/procedures/replay.ts report  --study-id <id>
  *   bun tools/procedures/replay.ts recheck --study-id <id> --case <case> --corrected <commit> [--intervention <key>]
+ *   bun tools/procedures/replay.ts erase   --study-id <id>
  *
  * Only `run` asks a model anything. Exit 0 when done, 1 when refused, with
  * `{ok: false, code, reason}` on stderr, 2 for a usage error. What a blocked
@@ -26,7 +27,7 @@ import {
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
 import { gradeStudy, reportStudy } from "./study/conclude.ts";
-import { runStudy, verifyStudy } from "./study/execute.ts";
+import { eraseStudy, runStudy, verifyStudy } from "./study/execute.ts";
 import { type StudyHost, thisHost } from "./study/host.ts";
 import { notesOn, readyStudy, selectStudy } from "./study/prepare.ts";
 import { recheckCase, type Rechecked } from "./study/recheck.ts";
@@ -34,7 +35,7 @@ import { openStudy, type SealedStudy, sealStudy } from "./study/seal.ts";
 import { readStudy } from "./study/study-file.ts";
 
 const USAGE = `usage: replay.ts prepare --study <study.yaml>
-       replay.ts run|verify|report --study-id <id>
+       replay.ts run|verify|report|erase --study-id <id>
        replay.ts grade --study-id <id> --verdicts <grades.json>
        replay.ts recheck --study-id <id> --case <case> --corrected <commit> [--intervention <key>]`;
 
@@ -180,6 +181,12 @@ const STEPS: Readonly<Record<string, Step>> = {
     ),
   grade: (study, host, flags) =>
     conclude(gradeStudy(study, readJson(needed(flags, "verdicts")), host)),
+  erase: (study, host) => {
+    const erased = eraseStudy(study, host);
+    if (!erased.ok) return refuse(erased.failure);
+    say({ ok: true, study: study.sealed.id, ...erased.value });
+    return 0;
+  },
   report(study, host) {
     const written = reportStudy(study, host);
     if (!written.ok) return refuse(written.failure);

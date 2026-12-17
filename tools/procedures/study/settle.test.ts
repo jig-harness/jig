@@ -17,6 +17,8 @@ import { settled } from "../pilot/test-pilot.ts";
 import {
   type Attempts,
   beginCheck,
+  eraseResponses,
+  findAttempt,
   markSending,
   openAttempts,
   reconcile,
@@ -228,6 +230,36 @@ describe("the attempts of a run", () => {
     expect(hasExpiredWords(facts(), id)).toBe(false);
     settled(store.expire(currentMs() + 1_000, 0));
     expect(hasExpiredWords(facts(), id)).toBe(true);
+  });
+
+  test("that were erased after they were settled are taken from the store, not settled again", () => {
+    const judge = asked(USAGE);
+    settled(recordOutcome(attempts, judge, frozen(JUDGED)));
+    copied();
+    const before = facts();
+    expect(eraseResponses(attempts, TOKEN)).toEqual({ ok: true, value: 2 });
+    expect(findAttempt(attempts, KEY, "check")).toMatchObject({
+      state: "settled",
+      response: null,
+      responseDigest: sha256(JSON.stringify(CHECKED)),
+    });
+    copied();
+    expect(facts()).toMatchObject({
+      revision: before.revision,
+      settlements: before.settlements,
+      reservations: before.reservations,
+    });
+  });
+
+  test("that were erased before they were settled are refused, so none is lost", () => {
+    const judge = asked(USAGE);
+    settled(recordOutcome(attempts, judge, frozen(JUDGED)));
+    expect(eraseResponses(attempts, TOKEN)).toEqual({ ok: true, value: 2 });
+    expect(copyAttempts({ store, sealed }, attempts, false)).toMatchObject({
+      ok: false,
+      failure: { code: "unrecorded" },
+    });
+    expect(judges()).toEqual([]);
   });
 
   test("of a run that is over are settled without the answer nobody stored", () => {

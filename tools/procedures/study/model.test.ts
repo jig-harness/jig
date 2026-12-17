@@ -63,6 +63,7 @@ function bed(cases: Overrides[]) {
     token: "s-example",
     runs,
     plan: {
+      departures: ["range", "criteria"],
       study: {
         seed: "pilot-v1",
         sample: 30,

@@ -19,7 +19,9 @@ import {
 } from "../../plugin/shared/outbound/provider-budget.ts";
 import { capDay } from "../../plugin/shared/outbound/provider-money.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
+import { sha256 } from "./canonical.ts";
 import { CEILINGS } from "./contract.ts";
+import { settled } from "./pilot/test-pilot.ts";
 import { currentAuthority, type Authority } from "./grants.ts";
 import {
   type Attempts,
@@ -28,6 +30,7 @@ import {
   chargeFor,
   closeReservations,
   type CaseKey,
+  eraseResponses,
   findAttempt,
   markSending,
   openAttempts,
@@ -218,6 +221,47 @@ describe("an attempt", () => {
     expect(shared()).toMatchObject({ runningMicros: 0, retainedMicros: 0 });
     expect(ledgerRows()).toEqual([]);
     expect(reserved()).not.toBe(launch);
+  });
+
+  test("erases the responses of one study once, keeping its attempts, digests and charges", () => {
+    const begun = beginCheck(store, key(), MANIFEST, authority.limits);
+    if (!begun.ok) throw new Error(begun.failure.reason);
+    const text = JSON.stringify({
+      version: 1,
+      case: "T",
+      status: "complete",
+      findings: [],
+    });
+    const digest = sha256(text);
+    settled(
+      recordOutcome(store, begun.value, ok({ text, digest, redactions: 1 })),
+    );
+    const launch = reserved();
+    markSending(store, launch);
+    here(() =>
+      settleJudge(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+    );
+    recordOutcome(store, launch, ok({ text, digest, redactions: 0 }));
+    const other = { ...key("U"), study: "another" };
+    const otherBegun = beginCheck(store, other, MANIFEST, authority.limits);
+    if (!otherBegun.ok) throw new Error(otherBegun.failure.reason);
+    recordOutcome(store, otherBegun.value, ok({ text, digest, redactions: 0 }));
+    expect(eraseResponses(store, "pilot")).toEqual({ ok: true, value: 2 });
+    expect(eraseResponses(store, "pilot")).toEqual({ ok: true, value: 0 });
+    expect(findAttempt(store, key(), "check")).toMatchObject({
+      state: "settled",
+      response: null,
+      responseDigest: digest,
+    });
+    expect(findAttempt(store, key(), "judge")).toMatchObject({
+      state: "settled",
+      chargedMicros: 10_000,
+      response: null,
+      responseDigest: digest,
+    });
+    expect(findAttempt(store, other, "check")?.response?.text).toBe(text);
+    expect(procedureMicros(store, key())).toBe(10_000);
+    expect(code(reserve())).toBe("already-attempted");
   });
 
   test("keeps the frozen response with the digest it was stored under", () => {

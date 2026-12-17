@@ -211,6 +211,37 @@ describe("incidents and their controls", () => {
     expect(after(given)).toEqual(["incident 4", "control 1"]);
   });
 
+  test("leave out an incident or a control the procedure has nothing to say about, with its reason", () => {
+    const changes = Array.from({ length: 6 }, (_, n) =>
+      change(
+        n,
+        n === 1 || n === 2
+          ? excluded("its run was held back by a label")
+          : eligible,
+      ),
+    );
+    const control = {
+      head: "d".repeat(40),
+      base: "c".repeat(40),
+      at: "2026-11-01T00:00:00.000Z",
+      eligibility: excluded("its run repeated another run's result"),
+    };
+    const given = input(6, {
+      changes,
+      known: known([2], []),
+      controls: [control],
+    });
+    const { cases, exclusions, counts } = select(given);
+    expect(after(given)).toEqual([]);
+    expect(exclusions.map((one) => [one.head, one.reason])).toEqual([
+      [head(1), "its run was held back by a label"],
+      [head(2), "its run was held back by a label"],
+      [control.head, "its run repeated another run's result"],
+    ]);
+    expect(counts).toMatchObject({ incidents: 0, controls: 0 });
+    expect(cases).toHaveLength(4);
+  });
+
   test("are marked when nothing matches, and a clean change nobody took stays ordinary", () => {
     const given = input(6, {
       known: known([2], [4]),

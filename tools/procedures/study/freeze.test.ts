@@ -1,7 +1,8 @@
 /** Freezing the cases of a study: what may not leave this machine, and what Git no longer has. */
 import { describe, expect, test } from "bun:test";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { settled } from "../pilot/test-pilot.ts";
-import { changedPathsReader } from "../readers.ts";
+import { changedPathsReader, type EvidenceReader } from "../readers.ts";
 import { comparison } from "../test-repo.ts";
 import { freezeCases, type Freezer } from "./freeze.ts";
 import type { Subject } from "./examine.ts";
@@ -42,7 +43,7 @@ describe("a frozen case", () => {
     const [frozen] = settled(
       await freezeCases(freezer(), subject, [chosen(head)]),
     );
-    expect(frozen?.manifest).toMatchObject({
+    expect(frozen?.snapshot.manifest).toMatchObject({
       study: "s-example",
       case: caseNameOf(head),
       evidence: [{ id: "changed_paths", coverage: "complete" }],
@@ -53,12 +54,67 @@ describe("a frozen case", () => {
     const [frozen] = settled(
       await freezeCases(freezer("docs/unix.md"), subject, [chosen(head)]),
     );
-    expect(frozen?.manifest.evidence).toMatchObject([
+    expect(frozen?.snapshot.manifest.evidence).toMatchObject([
       { id: "changed_paths", coverage: "unavailable", digest: null },
     ]);
     expect(
-      JSON.stringify([frozen?.manifest, ...(frozen?.contents ?? [])]),
+      JSON.stringify([
+        frozen?.snapshot.manifest,
+        ...(frozen?.snapshot.contents ?? []),
+      ]),
     ).not.toContain("docs/unix.md");
+  });
+
+  test("keeps an unknown selection eligibility as an incomplete case, though its evidence is whole", async () => {
+    const [frozen] = settled(
+      await freezeCases(freezer(), subject, [
+        { ...chosen(head), eligibility: "unknown" },
+      ]),
+    );
+    expect(frozen?.snapshot.manifest.evidence).toMatchObject([
+      { id: "changed_paths", coverage: "complete" },
+    ]);
+    expect(frozen?.incomplete).toMatchObject({ code: "unknown-selection" });
+  });
+
+  test("stops the evidence collection when the caller's signal ends it", async () => {
+    const stop = new AbortController();
+    const reader: EvidenceReader = {
+      name: "changed_paths",
+      version: "1",
+      read: async (_history, _input, signal) => {
+        if (signal?.aborted) throw new Defect("the check was cancelled");
+        stop.abort();
+        return { coverage: "complete", facts: {} };
+      },
+    };
+    const made = await freezeCases(
+      { ...freezer(), readers: [reader] },
+      subject,
+      [chosen(head)],
+      stop.signal,
+    );
+    expect(made).toMatchObject({ ok: false, failure: { code: "stopped" } });
+    expect(made.ok ? "" : made.failure.reason).toContain("was stopped");
+  });
+
+  test("stops when a reader ends it, and keeps the cancellation from looking like a defect", async () => {
+    const stop = new AbortController();
+    const reader: EvidenceReader = {
+      name: "changed_paths",
+      version: "1",
+      read: async () => {
+        stop.abort();
+        throw new Defect("the check was cancelled");
+      },
+    };
+    const made = await freezeCases(
+      { ...freezer(), readers: [reader] },
+      subject,
+      [chosen(head)],
+      stop.signal,
+    );
+    expect(made).toMatchObject({ ok: false, failure: { code: "stopped" } });
   });
 
   test("that Git cannot give ends the study, and names the case", async () => {

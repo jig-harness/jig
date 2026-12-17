@@ -23,6 +23,7 @@ bun tools/procedures/replay.ts verify  --study-id <id>
 bun tools/procedures/replay.ts grade   --study-id <id> --verdicts <grades.json>
 bun tools/procedures/replay.ts report  --study-id <id>
 bun tools/procedures/replay.ts recheck --study-id <id> --case <case> --corrected <commit>
+bun tools/procedures/replay.ts erase   --study-id <id>
 ```
 
 Each prints one JSON object. Exit 0 means done. Exit 1 means refused, with
@@ -73,6 +74,10 @@ money.
    entry as it is now and behave as before. With `--intervention <key>` the result
    is recorded in the [findings store](../store/README.md) as a historical replay,
    which never closes a finding.
+8. **`erase`** erases the frozen check and judge responses of one study from
+   `attempts.sqlite`, once each is settled in the findings store. The attempts,
+   their digests, charges and tokens stay, so no request is made twice and the
+   spend stays counted against each procedure's ceiling.
 
 ## What the host must grant
 
@@ -154,9 +159,11 @@ before that: a packet whose words have expired cannot be made again, and such a
 study takes no more attempts. The counts, the digests and the grades stay.
 
 `expire` does not reach `attempts.sqlite`, which keeps the reports so that no
-request is made twice. Delete that file, and only while nothing runs, when no
-study of this host is to go on. The spend it counts against each procedure's
-ceiling is gone with it.
+request is made twice. Erase one study's responses there with `erase`, which
+keeps its non-sensitive attempts, digests, charges and tokens. A response an
+attempt has not yet settled in the store is copied there first, so none is lost.
+Delete that file, and only while nothing runs, when no study of this host is to
+go on: the spend it counts against each procedure's ceiling is gone with it.
 
 ## What a verdict rests on
 

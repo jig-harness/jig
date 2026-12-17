@@ -146,6 +146,7 @@ function matchIncidents(
   return changes.flatMap((incident, at) => {
     if (!known.incidents.includes(incident.head)) return [];
     if (!available(incident.head)) return [];
+    if (incident.eligibility.state === "excluded") return [];
     const areas = areasOf(incident.head);
     const control =
       changes
@@ -203,7 +204,10 @@ const sampleOf = (
 export function selectCases(
   input: SelectInput,
 ): Outcome<Selection, "selection"> {
-  const { instance, changes, controls, development, exclude } = input;
+  const { instance, changes, development, exclude } = input;
+  const controls = input.controls.filter(
+    ({ eligibility }) => eligibility.state !== "excluded",
+  );
   const inRange = new Map(changes.map((change) => [change.head, change]));
   const missing = stranger(input, inRange);
   if (missing !== null)
@@ -225,6 +229,9 @@ export function selectCases(
     ...controls.map(({ head }) => head),
   ]);
   const reasons = exclusionsIn(input, setAside);
+  for (const { head, eligibility } of input.controls)
+    if (eligibility.state === "excluded" && !reasons.has(head))
+      reasons.set(head, eligibility.reason ?? "not eligible");
   const pool = changes.filter(
     ({ head }) => !setAside.has(head) && !reasons.has(head),
   );

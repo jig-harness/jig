@@ -17,7 +17,11 @@ import { canonicalJson } from "../canonical.ts";
 import { filePlaceProblem } from "../grants.ts";
 import { readTrustedStudyFile } from "../resolve/resolve.ts";
 import { parseStudyProcedures } from "../resolve/schema.ts";
-import type { CatalogPin, LocalCatalogSource } from "../resolve/types.ts";
+import type {
+  CatalogPin,
+  LocalCatalogSource,
+  ResolvedProcedure,
+} from "../resolve/types.ts";
 import { parseStrictYaml } from "../resolve/yaml.ts";
 import { badField } from "../store/records.ts";
 
@@ -110,11 +114,70 @@ const PROTOCOL = {
   },
 } as const;
 
-/** The parts of a study that are not the pilot protocol's. A verdict over such a study is its own. */
-export const departures = (study: Pick<Study, keyof typeof PROTOCOL>) =>
-  (Object.keys(PROTOCOL) as (keyof typeof PROTOCOL)[]).filter(
+/** The five-minute timeout the pilot fixes for each check and judge, and each procedure's timeout override. */
+const PILOT_TIMEOUT_MS = 5 * 60_000;
+
+/** What the pilot protocol fixes for its two procedures: the paths each selects, the timeout and the profile of the judge. */
+const PILOT_PROCEDURES: Readonly<
+  Record<
+    string,
+    { paths: readonly string[]; timeoutMs: number; profile: string }
+  >
+> = {
+  "service-tests": {
+    paths: ["**"],
+    timeoutMs: PILOT_TIMEOUT_MS,
+    profile: "investigator",
+  },
+  "machine-defaults": {
+    paths: ["plugin/**"],
+    timeoutMs: PILOT_TIMEOUT_MS,
+    profile: "investigator",
+  },
+};
+
+const PROCEDURE_DEPARTURES = [
+  "procedures",
+  "selection",
+  "timeout",
+  "profile",
+] as const;
+
+/** The parts of a study's procedures that are not the pilot protocol's. */
+export function procedureDepartures(
+  procedures: readonly ResolvedProcedure[],
+): string[] {
+  const found = new Set<string>();
+  const names = procedures.map(({ id }) => id).sort();
+  const expected = Object.keys(PILOT_PROCEDURES).sort();
+  if (canonicalJson(names) !== canonicalJson(expected)) found.add("procedures");
+  for (const procedure of procedures) {
+    const pilot = PILOT_PROCEDURES[procedure.id];
+    if (pilot === undefined) continue;
+    const settings = procedure.requested.executableSettings;
+    if (canonicalJson(settings.selection.paths) !== canonicalJson(pilot.paths))
+      found.add("selection");
+    if (
+      settings.budget.timeoutMs !== pilot.timeoutMs ||
+      settings.budget.checkTimeoutMs !== pilot.timeoutMs ||
+      settings.budget.judgeTimeoutMs !== pilot.timeoutMs
+    )
+      found.add("timeout");
+    if (settings.agent?.profile !== pilot.profile) found.add("profile");
+  }
+  return PROCEDURE_DEPARTURES.filter((name) => found.has(name));
+}
+
+/** The parts of a study that are not the pilot protocol's, in the study section and in its procedures. A verdict over such a study is its own. */
+export const departures = (
+  study: Pick<Study, keyof typeof PROTOCOL>,
+  procedures?: readonly ResolvedProcedure[],
+): string[] => [
+  ...(Object.keys(PROTOCOL) as (keyof typeof PROTOCOL)[]).filter(
     (name) => canonicalJson(study[name]) !== canonicalJson(PROTOCOL[name]),
-  );
+  ),
+  ...(procedures === undefined ? [] : procedureDepartures(procedures)),
+];
 
 export type Criteria = Infer<typeof criteriaShape>;
 export type Known = Infer<typeof knownShape>;

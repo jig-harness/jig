@@ -275,6 +275,25 @@ describe("preparing a run", () => {
     expect(JSON.stringify(made.cases[0]?.incomplete)).not.toContain("marker");
   });
 
+  test("keeps a case whose selection eligibility was unknown incomplete, with its reason", () => {
+    const made = prepareRun(input(), [
+      { code: "unknown-selection", reason: "its paths could not be read" },
+      null,
+    ]);
+    expect(made).toMatchObject({
+      ok: true,
+      value: {
+        cases: [
+          { incomplete: { code: "unknown-selection" }, worstMicros: 0 },
+          { incomplete: null, worstMicros: 144_000 },
+        ],
+      },
+    });
+    expect(prepareRun(input(), [null])).toMatchObject({
+      failure: { code: "invalid" },
+    });
+  });
+
   test("is denied without a grant, and to a procedure that does not ask to send", () => {
     const { instance } = input();
     expect(

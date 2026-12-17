@@ -8,6 +8,7 @@
  * same facts. `verifyStudy` runs the completed checks again and compares,
  * and records nothing.
  */
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { jigHome } from "../../../plugin/shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
@@ -23,6 +24,7 @@ import {
 import {
   type Arm,
   type Attempts,
+  eraseResponses,
   findAttempt,
   openAttempts,
   recover,
@@ -45,7 +47,7 @@ import {
   type Ready,
   readyStudy,
 } from "./prepare.ts";
-import { asTheRun, notGraded } from "./running.ts";
+import { asTheRun, notGraded, notRunning } from "./running.ts";
 import {
   type Sealed,
   type SealedRun,
@@ -86,11 +88,37 @@ export interface RunLog {
   unclosed: number | null;
 }
 
+/** Erase what the attempts store keeps of the study's frozen responses, once every one of them is settled in the findings store. The rows, their digests and their charges stay, so no request is made twice and the procedure's spend stays counted. How many responses were erased. */
+export function eraseStudy(
+  study: SealedStudy,
+  host: StudyHost,
+): Outcome<
+  { erased: number },
+  StoreCode | "unrecorded" | "running" | "damaged"
+> {
+  const free = notRunning(study.directory);
+  if (!free.ok) return free;
+  // A response not yet settled in the store would be lost: copy every ended one first.
+  const copied = copyEnded(study, host);
+  if (!copied.ok) return copied;
+  const path = attemptsPath(host);
+  if (!existsSync(path)) return ok({ erased: 0 });
+  const attempts = openAttempts(path);
+  if (!attempts.ok) return attempts;
+  try {
+    const erased = eraseResponses(attempts.value, study.sealed.token);
+    return erased.ok ? ok({ erased: erased.value }) : erased;
+  } finally {
+    attempts.value.db.close();
+  }
+}
+
 /** Build the sealed study again on this host, from its study file and Git, or `only` one case of it. */
 export async function rebuildStudy(
   { file, token, plan }: Sealed,
   host: StudyHost,
   only?: CaseName,
+  signal?: AbortSignal,
 ): Promise<Outcome<Ready, StepCode>> {
   const study = readStudy(file);
   if (!study.ok) return study;
@@ -99,7 +127,7 @@ export async function rebuildStudy(
   const { selections } = plan;
   const selected = { study: study.value, archive: archive.value, selections };
   const expected = { token, host: plan.host, only };
-  const made = await readyStudy(selected, host, expected);
+  const made = await readyStudy(selected, host, expected, signal);
   if (!made.ok) return made;
   const { ready, blockers } = made.value;
   return ready === null
@@ -155,6 +183,19 @@ function driftIn(
 /** Where this host keeps the attempts of every study. */
 export const attemptsPath = ({ env }: StudyHost): string =>
   join(jigHome(env), "procedures", "attempts.sqlite");
+
+/** Take in what ended attempts left in the attempts store, those of a process that died too. A run may be going on beside this. */
+export function copyEnded(
+  study: SealedStudy,
+  host: StudyHost,
+): Outcome<void, StoreCode | "unrecorded"> {
+  const path = attemptsPath(host);
+  if (!existsSync(path)) return ok(undefined);
+  const attempts = openAttempts(path);
+  if (!attempts.ok) return attempts;
+  recover(attempts.value);
+  return copyAttempts(study, attempts.value, false);
+}
 
 /** Why a case has no whole pair, in the words of the run, and the arm that has no report. */
 function reasonIn({
@@ -301,6 +342,7 @@ async function readyToRun(
   study: SealedStudy,
   attempts: Attempts,
   host: StudyHost,
+  signal?: AbortSignal,
 ): Promise<Outcome<Ready, StepCode>> {
   const { sealed, store } = study;
   recover(attempts);
@@ -311,8 +353,13 @@ async function readyToRun(
       "expired-text",
       "the words of a report have expired, so no packet can be made of this study and it takes no more attempts",
     );
-  const ready = await rebuildStudy(sealed, host);
+  const ready = await rebuildStudy(sealed, host, undefined, signal);
   if (!ready.ok) return ready;
+  if (signal?.aborted)
+    return failed(
+      "stopped",
+      "the study was stopped before every case was frozen",
+    );
   return driftIn(ready.value.runs, sealed.runs) ?? ready;
 }
 
@@ -332,7 +379,7 @@ async function runOnce(
   const { sealed } = study;
   const attempts = openAttempts(attemptsPath(host));
   if (!attempts.ok) return attempts;
-  const ready = await readyToRun(study, attempts.value, host);
+  const ready = await readyToRun(study, attempts.value, host, signal);
   if (!ready.ok) return ready;
   const made = await makeAttempts(
     study,
@@ -417,8 +464,16 @@ export async function verifyStudy(
   signal?: AbortSignal,
 ): Promise<Outcome<Verification, StepCode>> {
   const { sealed } = study;
-  const ready = await rebuildStudy(sealed, host);
+  // A process that died after its attempt was recorded left a completed check outside the store.
+  const copied = copyEnded(study, host);
+  if (!copied.ok) return copied;
+  const ready = await rebuildStudy(sealed, host, undefined, signal);
   if (!ready.ok) return ready;
+  if (signal?.aborted)
+    return failed(
+      "stopped",
+      "the study was stopped before every case was frozen",
+    );
   const found: Verification = {
     study: sealed.id,
     manifests: 0,

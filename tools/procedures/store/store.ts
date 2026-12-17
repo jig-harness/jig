@@ -73,6 +73,16 @@ export interface Store {
   readonly directory: string;
   readonly repository: string;
   record(raw: unknown): Outcome<RecordResult, StoreCode>;
+  /**
+   * Record `raw` and hold `token` for the study `id` in one transaction.
+   * Refuses with "conflict" when another study already holds the token, so
+   * two preparations of one plan with other evidence never both seal.
+   */
+  seal(
+    raw: unknown,
+    token: string,
+    id: string,
+  ): Outcome<RecordResult, StoreCode>;
   /** Derive the model as of an instant from one read transaction. */
   model(asOfMs: number): ReportModel;
   /** The facts as of an instant. Their texts are read from the open store when they are asked for. */
@@ -253,6 +263,28 @@ export function openStore(
         const result = ingest(db, parsed.value, normalized);
         if (result.ok && result.value.created)
           db.run("UPDATE store_meta SET revision = revision + 1");
+        return result;
+      });
+    },
+    seal(raw, token, id) {
+      const parsed = parseRecord(raw);
+      if (!parsed.ok) return parsed;
+      return locked(db, () => {
+        const holder = db
+          .query("SELECT study FROM study_tokens WHERE token = ?")
+          .get(token) as { study: string } | null;
+        if (holder !== null && holder.study !== id)
+          return failed(
+            "conflict",
+            `${holder.study} is sealed over the same choices with other evidence, so a reader or Git no longer answers as it did, and both would share their attempts. Run that one from the Jig revision that sealed it`,
+          );
+        const result = ingest(db, parsed.value, normalized);
+        if (!result.ok) return result;
+        if (result.value.created)
+          db.run("UPDATE store_meta SET revision = revision + 1");
+        db.query(
+          "INSERT OR IGNORE INTO study_tokens (token, study) VALUES (?, ?)",
+        ).run(token, id);
         return result;
       });
     },

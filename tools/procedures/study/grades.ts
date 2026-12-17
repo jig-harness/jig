@@ -64,13 +64,19 @@ export type GradesCode =
 const MINUTE_MS = 60_000;
 
 /** What is wrong with the grades' times; `null` when they can be so. */
-function timeProblem(grades: Grades, nowMs: number): string | null {
+function timeProblem(
+  grades: Grades,
+  nowMs: number,
+  packetAtMs: number,
+): string | null {
   const [started, finished] = [grades.started_at, grades.finished_at].map(
     parseMs,
   ) as [number, number];
   if (!Number.isFinite(started) || !Number.isFinite(finished))
     return "started_at and finished_at must be instants, such as 2026-01-02T03:04:05Z";
   if (finished < started) return "it finished before it started";
+  if (started < packetAtMs)
+    return "it started before the packet it grades was made";
   if (finished > nowMs) return "it finishes in the future";
   return grades.minutes > Math.ceil((finished - started) / MINUTE_MS)
     ? "the minutes spent are more than lie between its start and its end"
@@ -142,12 +148,13 @@ const listProblem = (
   graded.map(gradeProblem).find((problem) => problem !== null) ??
   sameProblem(items, graded);
 
-/** Read `raw` as the grades of the packet that `key` belongs to, made by the study's `grader`. */
+/** Read `raw` as the grades of the packet that `key` belongs to, made by the study's `grader` and finished no earlier than `packetAtMs`. */
 export function checkGrades(
   raw: unknown,
   key: PacketKey,
   grader: string,
   nowMs: number,
+  packetAtMs: number,
 ): Outcome<Grades, GradesCode> {
   if (!matches(gradesShape, raw))
     return failed("invalid-grades", badField(gradesShape, raw));
@@ -161,7 +168,7 @@ export function checkGrades(
       "other-grader",
       `the study names ${grader} as its grader, not ${raw.grader}`,
     );
-  const problem = timeProblem(raw, nowMs);
+  const problem = timeProblem(raw, nowMs, packetAtMs);
   if (problem !== null) return failed("invalid-grades", problem);
   if (raw.observations.some((grade) => grade.same_as !== undefined))
     return failed("invalid-grades", "only a recommendation has same_as");

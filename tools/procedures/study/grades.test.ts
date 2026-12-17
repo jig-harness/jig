@@ -7,6 +7,8 @@ import { pair, WORKED, WORKED_STUDY } from "./test-worked-packet.ts";
 const GRADER = "An Example Person";
 const { packet, key } = buildPacket(WORKED_STUDY, WORKED);
 const NOW = parseMs("2026-12-20T00:00:00Z");
+/** When the packet the worked example builds was made. */
+const PACKET_AT = parseMs("2026-12-19T09:00:00Z");
 
 const confirmed = ({ item }: { item: string }): ItemGrade => ({
   item,
@@ -30,7 +32,7 @@ const file = (over: object = {}) => ({
 
 /** What becomes of the file: `taken`, or the code and reason it is refused with. */
 function said(over: object = {}, against = key): string {
-  const read = checkGrades(file(over), against, GRADER, NOW);
+  const read = checkGrades(file(over), against, GRADER, NOW, PACKET_AT);
   return read.ok ? "taken" : `${read.failure.code}: ${read.failure.reason}`;
 }
 
@@ -45,7 +47,7 @@ const firstAs = (grade: Partial<ItemGrade>) => ({
 describe("the grades of a packet", () => {
   test("are taken when each item has one, their times written one way", () => {
     expect(said()).toBe("taken");
-    const read = checkGrades(file(), key, GRADER, NOW);
+    const read = checkGrades(file(), key, GRADER, NOW, PACKET_AT);
     expect(read).toMatchObject({
       ok: true,
       value: { started_at: "2026-12-19T10:00:00.000Z" },
@@ -89,10 +91,16 @@ describe("the grades of a packet", () => {
     );
   });
 
-  test("cannot end before they start, later than now, or take longer than the time between", () => {
+  test("cannot end before they start, start before the packet was made, later than now, or take longer than the time between", () => {
     expect(said({ finished_at: "2026-12-19T09:00:00Z" })).toContain(
       "finished before it started",
     );
+    expect(
+      said({
+        started_at: "2026-12-18T23:00:00Z",
+        finished_at: "2026-12-19T01:00:00Z",
+      }),
+    ).toContain("started before the packet it grades was made");
     expect(said({ finished_at: "2026-12-21T00:00:00Z" })).toContain(
       "in the future",
     );

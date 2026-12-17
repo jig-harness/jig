@@ -57,7 +57,11 @@ async function extraControls(
     changes.push(change.value);
   }
   const examined = await examineChanges(source, changes, [subject], archive);
-  return ok(examined.flatMap(seenBy(subject.instance)));
+  return ok(
+    examined
+      .flatMap(seenBy(subject.instance))
+      .filter(({ eligibility }) => eligibility.state !== "excluded"),
+  );
 }
 
 const nothingKnown = (instance: string): Known => ({

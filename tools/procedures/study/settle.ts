@@ -5,7 +5,7 @@
  * copying twice changes nothing and an interrupted copy is taken up again.
  */
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
-import { isoFromMs } from "../../../plugin/shared/time.ts";
+import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import {
   type Arm,
   type Attempt,
@@ -15,6 +15,7 @@ import {
 } from "../spend.ts";
 import type { SettlementRecord } from "../store/records.ts";
 import type { Store, StoreCode } from "../store/store.ts";
+import { settledReport } from "./pairs.ts";
 import type { Sealed, SealedStudy } from "./seal.ts";
 
 /** One arm of one case, as every record of it names it. */
@@ -29,6 +30,25 @@ interface About {
 const DAY_MS = 86_400_000;
 
 type Settled = Outcome<{ reportDigest?: string | null }, StoreCode>;
+
+/** What stands in the store for an attempt whose response was erased from the attempts store. */
+function erased(
+  store: Store,
+  about: About,
+): Outcome<string | null, "unrecorded"> {
+  const found = settledReport(
+    store.facts(currentMs()),
+    about.study,
+    { instance: about.instance, case: about.case },
+    about.arm,
+  );
+  return found === undefined
+    ? failed(
+        "unrecorded",
+        `${about.instance}/${about.case}, ${about.arm}: its response was erased before it was settled into the store`,
+      )
+    : ok(found.reportDigest);
+}
 
 /** Put a settlement into the store. A charge that became known later than its attempt ended is a fact of its own. */
 function settle(store: Store, record: SettlementRecord): Settled {
@@ -118,9 +138,12 @@ function copyAttempt(
   made: Attempt,
   checkReportDigest: string | null,
   pending: () => boolean,
-): Outcome<string | null, StoreCode> {
-  const { startedMs, endedMs, response, reason } = made;
+): Outcome<string | null, StoreCode | "unrecorded"> {
+  const { startedMs, endedMs, response, reason, responseDigest } = made;
   if (endedMs === null) return ok(null);
+  // A response erased after it was settled is taken from the store, not settled again.
+  if (response === null && reason === null && responseDigest !== null)
+    return erased(store, about);
   const reserved = store.record({
     version: 1,
     ...about,
@@ -142,7 +165,7 @@ function copyCase(
   instance: string,
   name: string,
   over: boolean,
-): Outcome<void, StoreCode> {
+): Outcome<void, StoreCode | "unrecorded"> {
   let digest: string | null = null;
   for (const arm of ["check", "judge"] as const) {
     const key = { study: sealed.token, instance, case: name };
@@ -176,7 +199,7 @@ export function copyAttempts(
   study: Pick<SealedStudy, "store" | "sealed">,
   attempts: Attempts,
   over: boolean,
-): Outcome<void, StoreCode> {
+): Outcome<void, StoreCode | "unrecorded"> {
   for (const { instance, case: name } of casesIn(study.sealed)) {
     const copied = copyCase(study, attempts, instance, name, over);
     if (!copied.ok) return copied;

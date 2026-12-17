@@ -122,6 +122,8 @@ export interface Attempt {
   /** Why it has no usable response; `interrupted` when its process died; `null` when it has one. */
   reason: IncompleteReason | typeof INTERRUPTED | null;
   response: FrozenResponse | null;
+  /** SHA-256 of the frozen response text; kept after the text is erased, and `null` when there was none. */
+  responseDigest: string | null;
   /** When it was recorded and when it ended, in milliseconds; `null` while it has not. */
   startedMs: number;
   endedMs: number | null;
@@ -250,6 +252,13 @@ export function openAttempts(
   if (!opened.ok) return failed("unrecorded", opened.failure.reason);
   // A commit that says "sending" must outlive the machine's power, not only this process.
   opened.value.run("PRAGMA synchronous = FULL");
+  // Erased response text must not survive in the free space of a rewritten page.
+  const overwriting = attempt(
+    "unrecorded",
+    "the attempt store cannot overwrite what it erases",
+    () => void opened.value.run("PRAGMA secure_delete = ON"),
+  );
+  if (!overwriting.ok) return overwriting;
   return ok({ db: opened.value });
 }
 
@@ -271,6 +280,7 @@ function attemptOf(row: Row): Attempt {
             digest: row.response_digest ?? "",
             redactions: row.redactions ?? 0,
           },
+    responseDigest: row.response_digest,
     startedMs: row.started_at,
     endedMs: row.ended_at,
   };
@@ -295,6 +305,27 @@ export function findAttempt(
       ...(selection === undefined ? [] : [selection]),
     ) as Row | null;
   return row === null ? null : attemptOf(row);
+}
+
+/**
+ * Erase the frozen response text of every ended attempt of the study `token`,
+ * keeping what deduplicates and accounts for them: the rows, their digests,
+ * charges, tokens, times and states stay. Call it once the study's responses
+ * are settled in the findings store, since it is from there a later step
+ * takes them. How many responses were erased.
+ */
+export function eraseResponses(
+  store: Attempts,
+  token: string,
+): Outcome<number, "unrecorded"> {
+  const erased = attempt("unrecorded", "the responses were not erased", () =>
+    store.db
+      .query(
+        "UPDATE attempt SET response = NULL, redactions = NULL WHERE study = ? AND ended_at IS NOT NULL AND response IS NOT NULL",
+      )
+      .run(token),
+  );
+  return erased.ok ? ok(erased.value.changes) : erased;
 }
 
 /** What `read` answers; `null`, with the error logged, when the store could not be read. */

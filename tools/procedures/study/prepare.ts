@@ -154,24 +154,28 @@ async function readyRun(
   runner: CheckRunner,
   { grants }: StudyHost,
   selections: readonly Selection[],
-): Promise<Outcome<PreparedRun | null, Blocker["kind"]>> {
+  signal?: AbortSignal,
+): Promise<Outcome<PreparedRun | null, Blocker["kind"] | "stopped">> {
   const cases =
     selections.find(({ instance }) => instance === resolved.id)?.cases ?? [];
   if (cases.length === 0) return ok(null);
   const instance = toProcedureInstance(resolved);
   if (!instance.ok) return failed("procedure", instance.failure.reason);
-  const frozen = await freezeCases(freezer, subjectOf(resolved), cases);
+  const frozen = await freezeCases(freezer, subjectOf(resolved), cases, signal);
   if (!frozen.ok) return frozen;
   const { study, token, policy } = freezer;
-  const prepared = prepareRun({
-    study: token,
-    instance: instance.value,
-    cases: frozen.value,
-    grants,
-    runner: runner.identity,
-    policy,
-    runMs: study.run_minutes * MINUTE_MS,
-  });
+  const prepared = prepareRun(
+    {
+      study: token,
+      instance: instance.value,
+      cases: frozen.value.map(({ snapshot }) => snapshot),
+      grants,
+      runner: runner.identity,
+      policy,
+      runMs: study.run_minutes * MINUTE_MS,
+    },
+    frozen.value.map(({ incomplete }) => incomplete),
+  );
   if (prepared.ok) return prepared;
   const { code, reason } = prepared.failure;
   return failed(code === "denied" ? "inference" : "evidence", reason);
@@ -251,7 +255,10 @@ export async function readyStudy(
   { study, archive, selections }: Selected,
   host: StudyHost,
   expected?: Expected,
-): Promise<Outcome<Readiness, "changed">> {
+  signal?: AbortSignal,
+): Promise<Outcome<Readiness, "changed" | "stopped">> {
+  if (signal?.aborted)
+    return failed("stopped", "the study was stopped before it was frozen");
   const policy = policyOf(study, host);
   const examination = await host.examine();
   const { runner } = examination;
@@ -298,14 +305,28 @@ export async function readyStudy(
   const runs: PreparedRun[] = [];
   const wanted = narrowed(selections, expected?.only);
   for (const one of procedures) {
-    const run = await readyRun(one, freezer, runner.value, host, wanted);
-    if (!run.ok)
+    if (signal?.aborted)
+      return failed(
+        "stopped",
+        "the study was stopped before every case was frozen",
+      );
+    const run = await readyRun(
+      one,
+      freezer,
+      runner.value,
+      host,
+      wanted,
+      signal,
+    );
+    if (!run.ok) {
+      if (run.failure.code === "stopped")
+        return failed("stopped", run.failure.reason, run.failure);
       blockers.push({
         kind: run.failure.code,
         instance: one.id,
         reason: run.failure.reason,
       });
-    else if (run.value !== null) runs.push(run.value);
+    } else if (run.value !== null) runs.push(run.value);
   }
   return ok(
     blockers.length > 0

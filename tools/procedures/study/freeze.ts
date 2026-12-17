@@ -1,6 +1,16 @@
 /** Freezes the chosen cases of one procedure: the evidence its readers find in each, with what a manifest says of it. */
-import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
-import type { CaseSnapshot, CheckRunner } from "../contract.ts";
+import {
+  failed,
+  ok,
+  type Failure,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
+import type {
+  CaseInput,
+  CaseSnapshot,
+  CheckRunner,
+  IncompleteReason,
+} from "../contract.ts";
 import {
   testOwnershipReader,
   validationPlanReader,
@@ -49,12 +59,42 @@ const silenced = (
     read: async () => ({ coverage: "unavailable", gap }),
   }));
 
+/** A frozen case, with why it is no complete case even when its evidence is whole. */
+export interface FrozenCase {
+  snapshot: CaseSnapshot;
+  /** Why it is neither checked nor sent; `null` when it is both. */
+  incomplete: Failure<IncompleteReason> | null;
+}
+
+/** Build the snapshot of one case, or stop when the caller's signal ends the evidence collection. */
+async function snapshotOf(
+  about: CaseInput,
+  source: { gitDir: string; repository: string },
+  readers: readonly EvidenceReader[],
+  policy: SanitizePolicy,
+  signal?: AbortSignal,
+): Promise<
+  Outcome<
+    CaseSnapshot,
+    "invalid" | "unreadable" | "unsafe-evidence" | "stopped"
+  >
+> {
+  try {
+    return await buildSnapshot(about, source, readers, policy, signal);
+  } catch (error) {
+    if (signal?.aborted)
+      return failed("stopped", "the evidence collection was stopped");
+    throw error;
+  }
+}
+
 /** Freeze one case. Evidence that may not leave this machine is left out, and the case stays as an incomplete one. */
 async function freezeCase(
   { study, token, readers, policy }: Freezer,
   { instance, context }: Subject,
-  { case: name, base, head, scope }: Chosen,
-): Promise<Outcome<CaseSnapshot, "evidence">> {
+  { case: name, base, head, scope, eligibility }: Chosen,
+  signal?: AbortSignal,
+): Promise<Outcome<FrozenCase, "evidence" | "stopped">> {
   const about = {
     study: token,
     instance,
@@ -67,16 +107,39 @@ async function freezeCase(
     required: [...context],
   };
   const source = sourceOf(study);
-  const built = await buildSnapshot(about, source, readers, policy);
-  if (built.ok) return built;
-  const { code, reason } = built.failure;
-  const again =
-    code === "unsafe-evidence"
-      ? await buildSnapshot(about, source, silenced(readers, reason), policy)
+  const built = await snapshotOf(about, source, readers, policy, signal);
+  if (!built.ok && built.failure.code === "stopped")
+    return failed("stopped", `${name}: ${built.failure.reason}`);
+  const again: typeof built = built.ok
+    ? built
+    : built.failure.code === "unsafe-evidence"
+      ? await snapshotOf(
+          about,
+          source,
+          silenced(readers, built.failure.reason),
+          policy,
+          signal,
+        )
       : built;
-  return again.ok
-    ? again
-    : failed("evidence", `${name}: ${again.failure.reason}`, again.failure);
+  if (!again.ok) {
+    const { code, reason } = again.failure;
+    return code === "stopped"
+      ? failed("stopped", `${name}: ${reason}`)
+      : failed("evidence", `${name}: ${reason}`, again.failure);
+  }
+  if (signal?.aborted)
+    return failed("stopped", `${name}: the evidence collection was stopped`);
+  return ok({
+    snapshot: again.value,
+    incomplete:
+      eligibility === "unknown"
+        ? {
+            code: "unknown-selection",
+            reason:
+              "the change's selection eligibility could not be read, so the case stays incomplete",
+          }
+        : null,
+  });
 }
 
 /** Freeze `cases` in their order. The first that this host cannot freeze ends it: git failed, or an extra control is no comparison, which says nothing of the procedure. */
@@ -84,12 +147,18 @@ export async function freezeCases(
   freezer: Freezer,
   subject: Subject,
   cases: readonly Chosen[],
-): Promise<Outcome<CaseSnapshot[], "evidence">> {
-  const snapshots: CaseSnapshot[] = [];
+  signal?: AbortSignal,
+): Promise<Outcome<FrozenCase[], "evidence" | "stopped">> {
+  const frozen: FrozenCase[] = [];
   for (const one of cases) {
-    const frozen = await freezeCase(freezer, subject, one);
-    if (!frozen.ok) return frozen;
-    snapshots.push(frozen.value);
+    if (signal?.aborted)
+      return failed(
+        "stopped",
+        "the study was stopped before every case was frozen",
+      );
+    const made = await freezeCase(freezer, subject, one, signal);
+    if (!made.ok) return made;
+    frozen.push(made.value);
   }
-  return ok(snapshots);
+  return ok(frozen);
 }

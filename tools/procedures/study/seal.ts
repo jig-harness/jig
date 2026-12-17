@@ -300,7 +300,9 @@ export function sealStudy(
         "conflict",
         `${other} is sealed over the same choices with other evidence, so a reader or Git no longer answers as it did, and both would share their attempts. Run that one from the Jig revision that sealed it`,
       );
-    const kept = store.record(record);
+    // The token claim and the study record land in one transaction: two
+    // preparations of one plan with other evidence cannot both seal.
+    const kept = store.seal(record, ready.token, id);
     if (!kept.ok) return kept;
     const left = keepTexts(store, id, sealedAt, textsOf(ready));
     if (!left.ok) return left;
