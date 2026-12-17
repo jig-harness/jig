@@ -544,6 +544,7 @@ describe("a global, a root or a loader taken as a value", () => {
     "const process = 3; console.log(process);",
     'import { join as self } from "node:path"; console.log(self);',
     "export {}; var module = 1; console.log(module);",
+    "var Bun = { fetch() {} }; Bun.fetch();",
     "const module = 1; console.log({ module });",
     "const [self] = [1]; const { module = self } = {}; console.log({ module, self });",
     'import { self } from "node:path"; export { self };',
@@ -557,12 +558,19 @@ describe("a global, a root or a loader taken as a value", () => {
   for (const beside of [
     "function f() { const module = 1; return module; } const m = module;",
     "{ const module = 1; } const m = module;",
-    "var module; const m = module;",
     "function f(process) { return process; } const p = globalThis.process;",
   ])
     test(`${beside} still hands over the runtime's object`, () => {
       expect(problems(`${beside}\n`)).toContain("uses it as a value");
     });
+
+  test("a CommonJS var declaration retains the runtime's module", () => {
+    const dir = artifact(undefined, "var module; const m = module;\n", {
+      ...MANIFEST,
+      type: "commonjs",
+    });
+    expect(artifactProblems(dir).join("\n")).toContain("uses it as a value");
+  });
 
   for (const outside of [
     'function f(x = Bun.fetch("u")) { var Bun; return x; }',

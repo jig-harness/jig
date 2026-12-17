@@ -439,15 +439,19 @@ function problemAt(
  * than its bytes, so a comment or a string holding a require-like example is
  * never mistaken for a load.
  */
-function staticProblems(file: string, text: string): string[] {
-  const parsed = parseSync(file, text, { range: true });
+function staticProblems(
+  file: string,
+  text: string,
+  sourceType: "module" | "commonjs" | undefined,
+): string[] {
+  const parsed = parseSync(file, text, { range: true, sourceType });
   if (parsed.errors.length > 0 || !isNode(parsed.program))
     return [
       `${file} cannot be parsed: ${parsed.errors.map((e) => e.message).join("; ")}`,
     ];
   const allowed = [...ALLOWED_MODULES].join(", ");
   const problems = new Set<string>();
-  renameDeclaredNames(parsed.program, parsed.module.hasModuleSyntax);
+  renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
   walkAst(parsed.program, (node, parent) => {
     const problem = problemAt(file, node, allowed);
     if (problem !== undefined) problems.add(problem);
@@ -514,43 +518,63 @@ export function artifactProblems(
   const missing = expected.filter((f) => !files.includes(f));
   if (extra.length) problems.push(`unexpected files: ${extra.join(", ")}`);
   if (missing.length) problems.push(`missing files: ${missing.join(", ")}`);
-  if (other.length === 0)
-    for (const file of files.filter((f) => expected.includes(f)))
-      problems.push(...fileProblems(dir, file, options));
+  if (other.length === 0) {
+    const listed = files.filter((file) => expected.includes(file));
+    const manifestText = listed.includes("package.json")
+      ? readFileSync(join(dir, "package.json"), "utf8")
+      : "";
+    const manifest = checkManifest(manifestText);
+    for (const file of listed) {
+      const text =
+        file === "package.json"
+          ? manifestText
+          : readFileSync(join(dir, file), "utf8");
+      problems.push(...fileProblems(file, text, options, manifest));
+    }
+  }
   return problems;
 }
 
 function fileProblems(
-  dir: string,
   file: string,
+  text: string,
   options: ArtifactOptions,
+  manifest: ReturnType<typeof checkManifest>,
 ): string[] {
-  const text = readFileSync(join(dir, file)).toString("utf8");
   const problems = (options.forbiddenPaths ?? [])
     .filter((path) => path !== "" && text.includes(path))
     .map((path) => `${file} holds the checkout path ${path}`);
-  if (file === "package.json") return [...problems, ...manifestProblems(text)];
+  if (file === "package.json") return [...problems, ...manifest.problems];
   if (!/\.(c|m)?js$/.test(file)) return problems;
+  const sourceType = file.endsWith(".js") ? manifest.sourceType : undefined;
   problems.push(...importProblems(file, text));
-  problems.push(...staticProblems(file, text));
+  problems.push(...staticProblems(file, text, sourceType));
   return problems;
 }
 
-function manifestProblems(text: string): string[] {
+function checkManifest(text: string): {
+  problems: string[];
+  sourceType?: "module" | "commonjs" | undefined;
+} {
   let manifest: unknown;
   try {
     manifest = JSON.parse(text);
   } catch {
-    return ["package.json is not JSON"];
+    return { problems: ["package.json is not JSON"] };
   }
-  if (!isRecord(manifest)) return ["package.json is not an object"];
+  if (!isRecord(manifest))
+    return { problems: ["package.json is not an object"] };
   const problems = FORBIDDEN_FIELDS.filter((f) => f in manifest).map(
     (f) =>
       `the manifest has \`${f}\`; an installed artifact has no scripts and no dependencies`,
   );
   if (BUILD_TOOLS.test(JSON.stringify(manifest)))
     problems.push("the manifest names a build or proof tool");
-  return problems;
+  const sourceType =
+    manifest.type === "module" || manifest.type === "commonjs"
+      ? manifest.type
+      : undefined;
+  return { problems, sourceType };
 }
 
 function importProblems(file: string, text: string): string[] {
