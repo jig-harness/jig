@@ -266,6 +266,32 @@ export const CHECKS: Stage[] = [
 ];
 
 /**
+ * Drop a separate-suite ignore pattern when `part` explicitly names a test
+ * file inside it and no directory in `part` would pull in the whole suite.
+ * Never drops a pattern outside `separate` (such as `POSIX_ONLY_SUITES`).
+ */
+export function effectiveSkipped(
+  skipped: string[],
+  separate: string[],
+  part: string[],
+): string[] {
+  if (!skipped.length || !separate.length || !part.length) return skipped;
+  const paths = part.filter((arg) => arg.startsWith("./"));
+  if (!paths.length) return skipped;
+  const dirs = paths.filter((p) => p.endsWith("/")).map((p) => p.slice(2));
+  const files = paths.filter((p) => !p.endsWith("/")).map((p) => p.slice(2));
+  if (!files.length) return skipped;
+  const separateSet = new Set(separate);
+  return skipped.filter((pattern) => {
+    if (!separateSet.has(pattern)) return true;
+    const glob = new Bun.Glob(pattern);
+    if (!files.some((file) => glob.match(file))) return true;
+    const suiteDir = pattern.replace(/\*\*$/, "");
+    return dirs.some((dir) => suiteDir.startsWith(dir));
+  });
+}
+
+/**
  * The test stage. The configured ignore patterns are read only when suites
  * are skipped; a read that fails, or a malformed shard, becomes this stage's
  * could-not-check when the stage runs, so it never stops the stages before
@@ -275,12 +301,15 @@ export function testStage(
   skipped: string[],
   ignores: () => string[],
   shard: () => string[] = () => [],
+  separate: string[] = [],
 ): Stage {
   let configured: string[] = [];
   let part: string[];
+  let effective = skipped;
   try {
-    if (skipped.length) configured = ignores();
     part = shard();
+    effective = effectiveSkipped(skipped, separate, part);
+    if (effective.length) configured = ignores();
   } catch (error: unknown) {
     return {
       name: command("run", "test").name,
@@ -289,7 +318,7 @@ export function testStage(
       },
     };
   }
-  return command(...testArgs(skipped, configured, part));
+  return command(...testArgs(effective, configured, part));
 }
 
 const auditStage = command("run", "audit");
@@ -555,16 +584,22 @@ export function gateRun(
   // stage could not check (the change-areas stage reports why), and every
   // other stage still runs.
   let unreadable: unknown;
+  let separate: string[] = [];
   const skipped = fast
     ? []
     : skippedSuites(process.platform, env, () => {
         try {
-          return separateSuitesOf(repository);
+          separate = separateSuitesOf(repository);
+          return separate;
         } catch (error: unknown) {
           unreadable = error;
           return [];
         }
       });
+  const narrowableSeparate =
+    process.platform === "win32"
+      ? separate.filter((p) => !POSIX_ONLY_SUITES.includes(p))
+      : separate;
   const notes = skipped.length
     ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
     : [];
@@ -574,10 +609,12 @@ export function gateRun(
   }
   const test: Stage =
     unreadable === undefined
-      ? testStage(skipped, configuredIgnores, () => [
-          ...shardArgs(env),
-          ...testPaths(env),
-        ])
+      ? testStage(
+          skipped,
+          configuredIgnores,
+          () => [...shardArgs(env), ...testPaths(env)],
+          narrowableSeparate,
+        )
       : {
           name: command("run", "test").name,
           check: () => {

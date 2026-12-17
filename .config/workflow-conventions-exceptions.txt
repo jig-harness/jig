@@ -10,3 +10,4 @@
 # every push.
 heavy-per-change .github/workflows/gates.yml gate-set
 heavy-per-change .github/workflows/gates.yml drive-pr-suite
+heavy-per-change .github/workflows/gates.yml procedures-suite

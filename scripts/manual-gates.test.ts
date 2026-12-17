@@ -75,7 +75,7 @@ function fixture(deepest?: string, firstProfileName?: string) {
   put(root, "README.md", "old");
   put(root, "plugin/jig.ts");
   put(root, "scripts/example.test.ts");
-  put(root, "tools/example.test.ts");
+  put(root, "tools/launcher/example.test.ts");
   put(root, "tools/formal/example.test.ts");
   put(root, "plugin/skills/drive-pr/example.test.ts");
   put(root, "bunfig.toml", '[test]\npreload = ["./scripts/common.ts"]\n');
@@ -123,7 +123,7 @@ test("a manual docs change runs the fast checks without an empty test command", 
 
 test("manual gates include branch commits, staged deletions, edits and untracked files", () => {
   const root = fixture();
-  put(root, "tools/added.ts");
+  put(root, "tools/launcher/added.ts");
   git(root, "add", ".");
   git(root, "commit", "-qm", "tool");
   git(root, "rm", "-q", "scripts/example.test.ts");
@@ -166,6 +166,7 @@ test("manual gates retain a staged path hidden by a later worktree edit", () => 
 
 test("the touched area's suites run once, even with nested directories", () => {
   const root = fixture();
+  put(root, "tools/launcher/new.ts");
   put(root, "tools/formal/new.ts");
   const tests = testNames(gateRun(false, undefined, root, {}));
   expect(tests).toHaveLength(1);
@@ -209,7 +210,7 @@ test("an untracked workflow file runs the full manual gates for the deepest prof
 test("an executable file with docs-only coverage beside a tested area runs the full manual gates", () => {
   const root = fixture();
   put(root, "design/prototype.ts");
-  put(root, "tools/added.ts");
+  put(root, "tools/launcher/added.ts");
   const run = gateRun(false, undefined, root, {});
   full(run);
   expect(testNames(run)).toHaveLength(1);
@@ -229,7 +230,7 @@ test.skipIf(process.platform === "win32")(
 
 test("a tested area whose profile is the shallowest still runs its own suite", () => {
   const root = fixture(undefined, "area");
-  put(root, "tools/added.ts");
+  put(root, "tools/launcher/added.ts");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
     "bun run test ./tools/",
   ]);
@@ -250,7 +251,7 @@ test("editing a broad plugin file without own tests runs the full manual gates",
 test("combining a workflow change with a tested area still runs the full manual gates", () => {
   const root = fixture();
   put(root, ".github/workflows/test.yml", "name: test\n");
-  put(root, "tools/added.ts");
+  put(root, "tools/launcher/added.ts");
   const run = gateRun(false, undefined, root, {});
   full(run);
   expect(testNames(run)).toHaveLength(1);

@@ -13,3 +13,4 @@ heavy:
   # skips them between review rounds.
   - gates.yml#gate-set
   - gates.yml#drive-pr-suite
+  - gates.yml#procedures-suite

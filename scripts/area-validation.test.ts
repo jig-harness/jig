@@ -11,6 +11,7 @@ import {
   FILES_PER_SHARD,
   fullMatrix,
   jigValidation,
+  MAX_NARROW_SEPARATE_TESTS,
   MAX_SHARDS,
   MAX_TEST_PATHS_LENGTH,
   ownTestsProblems,
@@ -26,7 +27,12 @@ import {
   readCatalog,
   validDocument,
 } from "./change-areas.ts";
-import { fileReader, NO_REACH, type TestReach } from "./test-reach.ts";
+import {
+  fileReader,
+  NO_REACH,
+  type TestReach,
+  testReach,
+} from "./test-reach.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -106,6 +112,16 @@ test("own tests take one shape CI can route, and a separate suite names its test
       areas: { lib: area(["lib/**"], { separateSuite: true }) },
     })[0],
   ).toContain("names no suite");
+  expect(
+    ownTestsProblems({
+      areas: {
+        lib: area(["lib/**"], {
+          ownTests: "bun run test ./lib/",
+          narrowReach: true,
+        }),
+      },
+    })[0],
+  ).toContain("applies only to a separateSuite");
 });
 
 test("the separate suites are the own tests of the areas the catalog marks, and follow an edit to it", () => {
@@ -114,9 +130,10 @@ test("the separate suites are the own tests of the areas the catalog marks, and 
   (edited.areas.app?.validation as Record<string, unknown>).separateSuite =
     true;
   expect(separateSuites(edited)).toEqual(["app/**", "app/sub/**", "long/**"]);
-  // Jig's own: the drive-pr suite and the website's.
+  // Jig's own: the drive-pr, procedures and website suites.
   expect(separateSuites(validDocument(root))).toEqual([
     "plugin/skills/drive-pr/**",
+    "tools/procedures/**",
     "website/**",
   ]);
 });
@@ -276,6 +293,62 @@ test("a dependent test in a separate suite selects that suite's job instead of a
   expect(areas(NO_REACH)).toEqual(["app"]);
 });
 
+test("a narrowReach separate suite runs a few reached tests in the gate-set leg, and runs its own job when resolved or over the threshold", () => {
+  const narrow = structuredClone(fixture);
+  (narrow.areas.long?.validation as Record<string, unknown>).narrowReach = true;
+  const files = ["app/x.ts"];
+  const few = reachOf("long/a.test.ts", "long/b.test.ts");
+  const fewMatrix = ciMatrix(plan(files, narrow), files, narrow, () => 3, few);
+  expect(fewMatrix).toEqual({
+    include: [
+      { part: "checks" },
+      {
+        part: "tests",
+        shard: "1/1",
+        paths: "./app/ ./long/a.test.ts ./long/b.test.ts",
+      },
+    ],
+  });
+  expect(ciAreas(["app"], plan(files, narrow), narrow, few, fewMatrix)).toEqual(
+    ["app"],
+  );
+  // Over the threshold, the separate suite's own job runs instead.
+  const many = reachOf(
+    ...Array.from(
+      { length: MAX_NARROW_SEPARATE_TESTS + 1 },
+      (_, i) => `long/t${i}.test.ts`,
+    ),
+  );
+  const manyMatrix = ciMatrix(
+    plan(files, narrow),
+    files,
+    narrow,
+    () => 3,
+    many,
+  );
+  expect(manyMatrix).toEqual({
+    include: [
+      { part: "checks" },
+      { part: "tests", shard: "1/1", paths: "./app/" },
+    ],
+  });
+  expect(
+    ciAreas(["app"], plan(files, narrow), narrow, many, manyMatrix),
+  ).toEqual(["app", "long"]);
+  // A change inside the suite itself (or implied into it) still runs its own job.
+  const ownMatrix = ciMatrix(
+    plan(["long/x.ts"], narrow),
+    ["long/x.ts"],
+    narrow,
+    () => 0,
+    few,
+  );
+  expect(ownMatrix).toEqual({ include: [{ part: "checks" }] });
+  expect(
+    ciAreas(["long"], plan(["long/x.ts"], narrow), narrow, few, ownMatrix),
+  ).toEqual(["long"]);
+});
+
 test("the deepest plan, or a change every test run loads, runs the whole suite and every separate suite", () => {
   const everyRun: TestReach = { tests: [], everyRun: ["app/x.ts"] };
   expect(
@@ -407,12 +480,124 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
   expect(paths.filter((p) => p.startsWith("./plugin/dispatch/"))).toEqual([
     "./plugin/dispatch/",
   ]);
-  // A dependent test in the drive-pr suite selects its job, not a leg.
-  expect(paths.some((p) => p.startsWith("./plugin/skills/drive-pr/"))).toBe(
-    false,
+  // A few reached drive-pr tests run directly in the gate-set leg instead of
+  // starting the full 4-shard drive-pr-suite job.
+  const drivePaths = paths.filter((p) =>
+    p.startsWith("./plugin/skills/drive-pr/"),
   );
-  expect(areas).toContain("drive-pr");
+  expect(drivePaths.length).toBeGreaterThan(0);
+  expect(drivePaths.length).toBeLessThanOrEqual(MAX_NARROW_SEPARATE_TESTS);
+  expect(areas).not.toContain("drive-pr");
   expect(seedAreas).not.toContain("drive-pr");
+  // A change directly under plugin/skills/drive-pr/ still runs all drive-pr shards.
+  const directDrive = planOf(`plugin/skills/drive-pr/scripts/${"drive"}.ts`);
+  expect(directDrive.areas).toContain("drive-pr");
+  expect(
+    testsOf(directDrive.matrix)
+      .flatMap((l) => l.paths?.split(" ") ?? [])
+      .some((p) => p.startsWith("./plugin/skills/drive-pr/")),
+  ).toBe(false);
+});
+
+// Built in parts so this test file does not add itself to each file's reach.
+const pkgFile = (name: string, rel: string) => `${"packages"}/${name}/${rel}`;
+
+test.each([
+  [pkgFile("protocol", "src/index.ts"), "package-protocol"],
+  [pkgFile("hub", "src/main.ts"), "package-hub"],
+  [pkgFile("app", "src/display.ts"), "package-app"],
+  [
+    pkgFile("dispatcher", "src/handlers/route-work-order.ts"),
+    "package-dispatcher",
+  ],
+  [pkgFile("harness", "src/main.ts"), "package-harness"],
+  [pkgFile("integration", "src/main.ts"), "package-integration"],
+] as const)(
+  "on Jig's catalog a one-file change to %s selects neither drive-pr nor website",
+  (file, areaId) => {
+    const plan = planOf(file);
+    expect(plan.areas).toContain(areaId);
+    expect(plan.areas).not.toContain("drive-pr");
+    expect(plan.areas).not.toContain("website");
+    expect(plan.areas).not.toContain("tools-procedures");
+    expect(testsOf(plan.matrix)).not.toEqual(wholeSuite);
+  },
+);
+
+test("on Jig's catalog negative controls still select real importers, drive-pr spawns and cross-boundary imports", () => {
+  // 1. A test importing a package's replay handler.
+  expect(
+    testReach(
+      [pkgFile("dispatcher", "src/handlers/route-work-order.ts")],
+      tracked,
+      cachedReader,
+    ).tests,
+  ).toContain("packages/dispatcher/replay/route-work-order.test.ts");
+  // 2. Real drive-pr tests spawning drive.ts.
+  const driveReach = testReach(
+    [`plugin/skills/drive-pr/scripts/${"drive"}.ts`],
+    tracked,
+    cachedReader,
+  ).tests;
+  expect(driveReach).toContain(
+    "plugin/skills/drive-pr/__tests__/actor.test.ts",
+  );
+  expect(
+    driveReach.filter((t) => t.startsWith("plugin/skills/drive-pr/")).length,
+  ).toBeGreaterThan(MAX_NARROW_SEPARATE_TESTS);
+  // 3. An injected cross-boundary import from plugin into packages/ still reaches.
+  const hubMain = pkgFile("hub", "src/main.ts");
+  const injected = "plugin/skills/drive-pr/__tests__/injected-boundary.test.ts";
+  const injectedReach = testReach([hubMain], [...tracked, injected], (file) =>
+    file === injected ? `import "../../../${hubMain}";\n` : cachedReader(file),
+  );
+  expect(injectedReach.tests).toContain(injected);
+  // 4. Real importers of plugin/hub/storage/schema.ts.
+  const schemaReach = testReach(
+    [`plugin/hub/storage/${"schema"}.ts`],
+    tracked,
+    cachedReader,
+  ).tests;
+  expect(schemaReach).toContain("plugin/hub/__tests__/hub-command.test.ts");
+  expect(schemaReach).toContain(
+    "plugin/hub/core/__tests__/apply-deliveries.test.ts",
+  );
+}, 30_000);
+
+test("on Jig's catalog tools/design, tools/packages and tools/procedures route to their own suites", () => {
+  const design = planOf(`tools/design/${"verify-hub-protocol"}.ts`);
+  expect(design.areas).toEqual(["tools-design"]);
+  expect(testsOf(design.matrix)).toEqual([
+    { part: "tests", shard: "1/1", paths: "./tools/design/" },
+  ]);
+  const procedures = planOf(`tools/procedures/${"canonical"}.ts`);
+  expect(procedures.areas).toContain("tools-procedures");
+  expect(
+    testsOf(procedures.matrix)
+      .flatMap((l) => l.paths?.split(" ") ?? [])
+      .some((p) => p.startsWith("./tools/procedures/")),
+  ).toBe(false);
+  const packagesTool = planOf(`tools/packages/${"check"}.ts`);
+  expect(packagesTool.areas).toContain("tools-packages");
+  expect(packagesTool.areas).not.toContain("tools");
+  const pkgPaths = testsOf(packagesTool.matrix)[0]?.paths?.split(" ") ?? [];
+  expect(pkgPaths).toContain("./tools/packages/");
+  expect(pkgPaths).not.toContain("./tools/");
+});
+
+test("on Jig's catalog changes to the catalog or test-selection code run the full suite and every separate suite", () => {
+  for (const file of [
+    ".config/change-areas.yaml",
+    "scripts/test-reach.ts",
+    "scripts/area-validation.ts",
+    "scripts/change-areas.ts",
+  ]) {
+    const plan = planOf(file);
+    expect(testsOf(plan.matrix)).toEqual(wholeSuite);
+    expect(plan.areas).toEqual(
+      expect.arrayContaining(["drive-pr", "tools-procedures", "website"]),
+    );
+  }
 });
 
 test("on Jig's catalog a change to the steward script also runs the dispatcher suite that copies it", () => {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  effectiveSkipped,
   heavyStages,
   POSIX_ONLY_SUITES,
   runStages,
@@ -59,6 +60,51 @@ test("the paths the environment names confine the test stage, after its shard", 
       "--path-ignore-patterns=suite/**",
       "--shard=1/2",
       "./scripts/",
+    ],
+  });
+  // Explicit test files inside a separate suite drop only that suite's ignore
+  // pattern when no listed directory would pull in the whole suite, and never
+  // drop a non-separate pattern (such as POSIX_ONLY_SUITES).
+  expect(
+    effectiveSkipped(
+      ["plugin/skills/drive-pr/**", "website/**", "tools/launcher/**"],
+      ["plugin/skills/drive-pr/**", "website/**"],
+      [
+        "--shard=1/1",
+        "./plugin/dispatch/",
+        "./plugin/skills/drive-pr/__tests__/a.test.ts",
+      ],
+    ),
+  ).toEqual(["website/**", "tools/launcher/**"]);
+  expect(
+    effectiveSkipped(
+      ["plugin/skills/drive-pr/**"],
+      ["plugin/skills/drive-pr/**"],
+      ["./plugin/", "./plugin/skills/drive-pr/__tests__/a.test.ts"],
+    ),
+  ).toEqual(["plugin/skills/drive-pr/**"]);
+  expect(
+    testStage(
+      ["plugin/skills/drive-pr/**", "website/**"],
+      () => ["**/fixtures/**"],
+      () => [
+        ...shardArgs({ [TEST_SHARD_ENV]: "1/1" }),
+        ...testPaths({
+          [TEST_PATHS_ENV]:
+            "./plugin/dispatch/ ./plugin/skills/drive-pr/__tests__/a.test.ts",
+        }),
+      ],
+      ["plugin/skills/drive-pr/**", "website/**"],
+    ),
+  ).toMatchObject({
+    command: [
+      "run",
+      "test",
+      "--path-ignore-patterns=**/fixtures/**",
+      "--path-ignore-patterns=website/**",
+      "--shard=1/1",
+      "./plugin/dispatch/",
+      "./plugin/skills/drive-pr/__tests__/a.test.ts",
     ],
   });
 });

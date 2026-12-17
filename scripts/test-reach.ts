@@ -272,6 +272,25 @@ function nameCounts(files: Set<string>): Map<string, number> {
   return counts;
 }
 
+/** Whether `file` lives inside the workspace packages (`packages/`). */
+const isPackage = (file: string) => file.startsWith("packages/");
+
+/**
+ * Whether `by` spelling `path` can name `file`. Across the workspace-package
+ * boundary (`packages/` vs the rest of the repository), only a path spelling
+ * `file` itself counts; bare names and generic suffixes such as `src/index.ts`
+ * never cross it. Imports (static and dynamic) always add edges separately.
+ */
+function namesFile(
+  file: string,
+  by: string,
+  path: string,
+  shared: boolean,
+): boolean {
+  if (isPackage(file) !== isPackage(by)) return path === file;
+  return !shared || !path.includes("/") || pathEndsWith(file, path);
+}
+
 /** The test code that names `file`, as far as its text can tell. */
 function namersOf(
   file: string,
@@ -280,11 +299,8 @@ function namersOf(
 ): string[] {
   const name = posix.basename(file);
   const shared = (counts.get(name) ?? 0) > 1;
-  // A bare name could mean any file of that name, so it keeps them all.
   return (edges.namedBy.get(name) ?? [])
-    .filter(
-      ({ path }) => !shared || !path.includes("/") || pathEndsWith(file, path),
-    )
+    .filter(({ by, path }) => namesFile(file, by, path, shared))
     .map(({ by }) => by);
 }
 
@@ -312,7 +328,8 @@ function walkBack(
  * the changed files every test run loads (`bunfig.toml`, the launcher, its
  * preloads and what they import), which no selection of tests can narrow. A file name several
  * files share leads on only where the text spells enough of the path to tell
- * which is meant; a bare name leads on from every file of that name.
+ * which is meant; a bare or under-qualified name never crosses the `packages/`
+ * boundary, while imports always count.
  */
 export function testReach(
   changed: string[],

@@ -3,10 +3,11 @@
 # gate-set job is a matrix of parts (JIG_GATES_PART in scripts/gates.ts): one
 # `checks` leg runs every stage but the tests, which reports in a couple of
 # minutes, and the `tests` legs run the test stage split into parallel shards.
-# The drive-pr suite is long too, so it runs in its own job, split the same way
-# (the catalog's separate suites, read by scripts/gates.ts); the website's
-# checks, tests and build run in the `checks` leg after the gate set, so they
-# cost no job of their own.
+# The drive-pr and procedures suites are long too, so each runs in its own job
+# (the catalog's separate suites, read by scripts/gates.ts; a few reached
+# drive-pr tests run in gate-set's test legs instead of starting all 4 shards);
+# the website's checks, tests and build run in the `checks` leg after the gate
+# set, so they cost no job of their own.
 #
 # Which jobs and test legs a pull request runs comes from Jig's change-area
 # catalog (.config/change-areas.yaml, resolved by scripts/change-areas.ts):
@@ -15,11 +16,11 @@
 # profile (a file no area matches, or code no area's own tests cover) or the
 # change is loaded by every test run, otherwise the own tests of the areas the
 # change reaches and the test files that depend on it (scripts/test-reach.ts),
-# and none for a change no test reads. The drive-pr suite and the website steps
-# run when their area is affected (the website's takes in what the site reads,
-# through `site-sources`), when a test of theirs depends on the change, and
-# whenever the whole suite runs. A push to main runs everything, and so does
-# the nightly run.
+# and none for a change no test reads. The drive-pr suite, procedures suite and
+# website steps run when their area is affected (the website's takes in what
+# the site reads, through `site-sources`), when a test of theirs depends on the
+# change (for drive-pr, beyond the small targeted threshold), and whenever the
+# whole suite runs. A push to main runs everything, and so does the nightly run.
 #
 # The CI hold (modules/M13-pipeline-economy/README.md#7-hold): while a pull
 # request carries the `ci:hold` label (`ci.hold_label` in .config/jig.yaml),
@@ -210,38 +211,6 @@ jobs:
           }
           EOF
           sudo apparmor_parser -r /etc/apparmor.d/jig-chrome
-      # The confined checks of tools/procedures/ run under bubblewrap, in a
-      # scope the user's service manager bounds, and their tests start real
-      # ones. Bubblewrap's executable gets one profile that allows user
-      # namespaces, Ubuntu's own where the image ships it, as Chrome's does
-      # above. The runner's user has no login session, so lingering keeps a
-      # service manager running for it. Only a leg that can run a test under
-      # `tools/` needs any of it.
-      - name: Allow confined checks
-        if: matrix.part == 'tests' && (!matrix.paths || contains(matrix.paths, './tools/'))
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends bubblewrap
-          profile=/etc/apparmor.d/bwrap-userns-restrict
-          if [ ! -e "$profile" ]; then
-            profile=/etc/apparmor.d/jig-bwrap
-            sudo tee "$profile" > /dev/null <<'EOF'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile jig-bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          EOF
-          fi
-          sudo apparmor_parser -r "$profile"
-          uid=$(id -u)
-          sudo loginctl enable-linger "$(id -un)"
-          sudo systemctl start "user@$uid.service"
-          {
-            echo "XDG_RUNTIME_DIR=/run/user/$uid"
-            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
-          } >> "$GITHUB_ENV"
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
@@ -250,7 +219,7 @@ jobs:
           JIG_GATES_PART: ${{ matrix.part }}
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
-          # The drive-pr-suite job and the website steps below run the
+          # The drive-pr-suite, procedures-suite and website steps run the
           # separate suites.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"
           # The runner image has Google Chrome, so a sheet's browser checks
@@ -261,10 +230,6 @@ jobs:
           # otherwise prefer; the AppArmor profile above attaches to Chrome's
           # own executable alone, so they launch that one.
           JIG_TEST_CHROMIUM: /opt/google/chrome/chrome
-          # Confined checks are set up above, so their tests fail here when
-          # the runner cannot confine one instead of being skipped with a
-          # warning.
-          JIG_REQUIRE_CONFINEMENT: "1"
           # The checks leg fetches Claude Code above, so its plugin check
           # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"
@@ -322,6 +287,60 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Run this shard of the drive-pr suite
         run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
+
+  procedures-suite:
+    name: procedures suite (linux)
+    needs: areas
+    if: ${{ contains(needs.areas.outputs.areas, '"tools-procedures"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Install locked dependencies, scripts off
+        run: bun install --frozen-lockfile --ignore-scripts
+      # The confined checks of tools/procedures/ run under bubblewrap, in a
+      # scope the user's service manager bounds, and their tests start real
+      # ones. Bubblewrap's executable gets one profile that allows user
+      # namespaces, Ubuntu's own where the image ships it. The runner's user
+      # has no login session, so lingering keeps a service manager running.
+      - name: Allow confined checks
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends bubblewrap
+          profile=/etc/apparmor.d/bwrap-userns-restrict
+          if [ ! -e "$profile" ]; then
+            profile=/etc/apparmor.d/jig-bwrap
+            sudo tee "$profile" > /dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile jig-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          EOF
+          fi
+          sudo apparmor_parser -r "$profile"
+          uid=$(id -u)
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$uid.service"
+          {
+            echo "XDG_RUNTIME_DIR=/run/user/$uid"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
+          } >> "$GITHUB_ENV"
+      - name: Run the procedures suite
+        env:
+          JIG_REQUIRE_CONFINEMENT: "1"
+        run: bun run test ./tools/procedures/
 
   formal-proofs:
     name: formal proofs (linux)
@@ -396,7 +415,7 @@ jobs:
   # its deadline, which outlasts the longest real run and ends inside the job's
   # timeout.
   gates:
-    needs: [areas, gate-set, drive-pr-suite, formal-proofs]
+    needs: [areas, gate-set, drive-pr-suite, procedures-suite, formal-proofs]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 50 || 5 }}
@@ -482,6 +501,8 @@ jobs:
           GATE_SET: ${{ needs.gate-set.result }}
           DRIVE_PR: ${{ needs.drive-pr-suite.result }}
           DRIVE_PR_SELECTED: ${{ contains(needs.areas.outputs.areas, '"drive-pr"') }}
+          PROCEDURES: ${{ needs.procedures-suite.result }}
+          PROCEDURES_SELECTED: ${{ contains(needs.areas.outputs.areas, '"tools-procedures"') }}
           FORMAL: ${{ needs.formal-proofs.result }}
           FORMAL_SELECTED: ${{ contains(needs.areas.outputs.areas, '"formal"') }}
         run: |
@@ -492,6 +513,11 @@ jobs:
             [ "$DRIVE_PR" = success ] || failed="$failed drive-pr-suite($DRIVE_PR)"
           else
             [ "$DRIVE_PR" = skipped ] || failed="$failed drive-pr-suite($DRIVE_PR)"
+          fi
+          if [ "$PROCEDURES_SELECTED" = true ]; then
+            [ "$PROCEDURES" = success ] || failed="$failed procedures-suite($PROCEDURES)"
+          else
+            [ "$PROCEDURES" = skipped ] || failed="$failed procedures-suite($PROCEDURES)"
           fi
           if [ "$FORMAL_SELECTED" = true ]; then
             [ "$FORMAL" = success ] || failed="$failed formal-proofs($FORMAL)"

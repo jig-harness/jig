@@ -293,3 +293,44 @@ test("the file reader reads under its root and refuses what is not a file", () =
   expect(() => read("no-such-file.ts")).toThrow();
   expect(() => read("../scripts")).toThrow();
 });
+
+test("bare or under-qualified file names do not cross the workspace-package boundary, while full paths and imports do", () => {
+  const files = {
+    "packages/protocol/src/index.ts": "export const v = 1;\n",
+    "packages/hub/src/main.ts": "export const h = 1;\n",
+    "packages/hub/src/unique-pkg.ts": "export const u = 1;\n",
+    "plugin/hub/storage/schema.ts": "export const s = 1;\n",
+    "plugin/skills/drive-pr/__tests__/bare-main.test.ts":
+      'const p = "main.ts";\np;\n',
+    "plugin/skills/drive-pr/__tests__/src-index.test.ts":
+      'const p = "src/index.ts";\np;\n',
+    "plugin/skills/drive-pr/__tests__/bare-unique.test.ts":
+      'const p = "unique-pkg.ts";\np;\n',
+    "website/worker/index.test.ts": 'import "./index.ts";\n',
+    "website/worker/index.ts": "export {};\n",
+    "tools/packages/full-path.test.ts":
+      'const p = "packages/hub/src/main.ts";\np;\n',
+    "plugin/skills/drive-pr/__tests__/static-import.test.ts":
+      'import "../../../packages/hub/src/main.ts";\n',
+    "plugin/skills/drive-pr/__tests__/dynamic-import.test.ts":
+      'await import("../../../packages/protocol/src/index.ts");\n',
+    "packages/hub/src/reverse-bare.test.ts":
+      'const p = "storage/schema.ts";\np;\n',
+    "packages/hub/src/reverse-full.test.ts":
+      'const p = "plugin/hub/storage/schema.ts";\np;\n',
+    "packages/hub/src/reverse-import.test.ts":
+      'import "../../../plugin/hub/storage/schema.ts";\n',
+  };
+  expect(reach(files, "packages/hub/src/main.ts").tests).toEqual([
+    "plugin/skills/drive-pr/__tests__/static-import.test.ts",
+    "tools/packages/full-path.test.ts",
+  ]);
+  expect(reach(files, "packages/protocol/src/index.ts").tests).toEqual([
+    "plugin/skills/drive-pr/__tests__/dynamic-import.test.ts",
+  ]);
+  expect(reach(files, "packages/hub/src/unique-pkg.ts").tests).toEqual([]);
+  expect(reach(files, "plugin/hub/storage/schema.ts").tests).toEqual([
+    "packages/hub/src/reverse-full.test.ts",
+    "packages/hub/src/reverse-import.test.ts",
+  ]);
+});
