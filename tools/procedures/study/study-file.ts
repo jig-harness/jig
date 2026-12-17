@@ -10,6 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import { type Infer, matches, s } from "../../../plugin/shared/shapes.ts";
@@ -204,66 +205,85 @@ const PROCEDURE_DEPARTURES = [
   "prompt",
 ] as const;
 
+/** The parts of one procedure's settings that are not the pilot's, added to `found`. */
+function settingsDepartures(
+  settings: PilotSettings,
+  pilot: PilotSettings,
+  found: Set<string>,
+): void {
+  if (
+    canonicalJson(settings.selection.paths) !==
+    canonicalJson(pilot.selection.paths)
+  )
+    found.add("selection");
+  if (
+    settings.budget.timeoutMs !== pilot.budget.timeoutMs ||
+    settings.budget.checkTimeoutMs !== pilot.budget.checkTimeoutMs ||
+    settings.budget.judgeTimeoutMs !== pilot.budget.judgeTimeoutMs
+  )
+    found.add("timeout");
+  if (settings.agent?.profile !== pilot.agent?.profile) found.add("profile");
+  const rest: PilotSettings = {
+    ...settings,
+    selection: {
+      source: settings.selection.source,
+      paths: pilot.selection.paths,
+    },
+    budget: {
+      ...settings.budget,
+      timeoutMs: pilot.budget.timeoutMs,
+      checkTimeoutMs: pilot.budget.checkTimeoutMs,
+      judgeTimeoutMs: pilot.budget.judgeTimeoutMs,
+    },
+    agent: pilot.agent,
+  };
+  if (canonicalJson(rest) !== canonicalJson(pilot)) found.add("settings");
+}
+
+/** The executable inputs and source of one procedure that are not the pilot's, added to `found`. */
+function assetDepartures(
+  procedure: ResolvedProcedure,
+  pilot: PilotProcedure,
+  found: Set<string>,
+): void {
+  const program = procedure.executableAssets.program.map(
+    ({ path, sha256: digest }) => ({ path, sha256: digest }),
+  );
+  if (canonicalJson(program) !== canonicalJson(pilot.program))
+    found.add("check");
+  const instructions =
+    procedure.executableAssets.instructions === null
+      ? null
+      : {
+          path: procedure.executableAssets.instructions.path,
+          sha256: procedure.executableAssets.instructions.sha256,
+        };
+  if (canonicalJson(instructions) !== canonicalJson(pilot.instructions))
+    found.add("prompt");
+  if (
+    procedure.provenance.origin !== pilot.origin ||
+    procedure.provenance.qualifiedName !== pilot.qualifiedName
+  )
+    found.add("source");
+}
+
 /** The parts of a study's procedures that are not the pilot protocol's, with their source, settings, executable inputs and prompt. */
 export function procedureDepartures(
   procedures: readonly ResolvedProcedure[],
 ): string[] {
   const found = new Set<string>();
-  const names = procedures.map(({ id }) => id).sort();
-  const expected = Object.keys(PILOT_PROCEDURES).sort();
+  const names = procedures.map(({ id }) => id).sort(byCodeUnit);
+  const expected = Object.keys(PILOT_PROCEDURES).sort(byCodeUnit);
   if (canonicalJson(names) !== canonicalJson(expected)) found.add("procedures");
   for (const procedure of procedures) {
     const pilot = PILOT_PROCEDURES[procedure.id];
     if (pilot === undefined) continue;
-    const settings = procedure.requested.executableSettings;
-    if (
-      canonicalJson(settings.selection.paths) !==
-      canonicalJson(pilot.settings.selection.paths)
-    )
-      found.add("selection");
-    if (
-      settings.budget.timeoutMs !== pilot.settings.budget.timeoutMs ||
-      settings.budget.checkTimeoutMs !== pilot.settings.budget.checkTimeoutMs ||
-      settings.budget.judgeTimeoutMs !== pilot.settings.budget.judgeTimeoutMs
-    )
-      found.add("timeout");
-    if (settings.agent?.profile !== pilot.settings.agent?.profile)
-      found.add("profile");
-    const rest: PilotSettings = {
-      ...settings,
-      selection: {
-        source: settings.selection.source,
-        paths: pilot.settings.selection.paths,
-      },
-      budget: {
-        ...settings.budget,
-        timeoutMs: pilot.settings.budget.timeoutMs,
-        checkTimeoutMs: pilot.settings.budget.checkTimeoutMs,
-        judgeTimeoutMs: pilot.settings.budget.judgeTimeoutMs,
-      },
-      agent: pilot.settings.agent,
-    };
-    if (canonicalJson(rest) !== canonicalJson(pilot.settings))
-      found.add("settings");
-    const program = procedure.executableAssets.program.map(
-      ({ path, sha256: digest }) => ({ path, sha256: digest }),
+    settingsDepartures(
+      procedure.requested.executableSettings,
+      pilot.settings,
+      found,
     );
-    if (canonicalJson(program) !== canonicalJson(pilot.program))
-      found.add("check");
-    const instructions =
-      procedure.executableAssets.instructions === null
-        ? null
-        : {
-            path: procedure.executableAssets.instructions.path,
-            sha256: procedure.executableAssets.instructions.sha256,
-          };
-    if (canonicalJson(instructions) !== canonicalJson(pilot.instructions))
-      found.add("prompt");
-    if (
-      procedure.provenance.origin !== pilot.origin ||
-      procedure.provenance.qualifiedName !== pilot.qualifiedName
-    )
-      found.add("source");
+    assetDepartures(procedure, pilot, found);
   }
   return PROCEDURE_DEPARTURES.filter((name) => found.has(name));
 }

@@ -120,13 +120,12 @@ export function assistedReport(
 }
 
 /** What two texts have in common when they differ only in capitals, spacing and how they end. */
-const plain = (text: string): string =>
-  text
-    .normalize("NFC")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/[.!;]+$/, "");
+const plain = (text: string): string => {
+  let written = text.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+  while (written.length > 0 && ".!;".includes(written.at(-1) ?? ""))
+    written = written.slice(0, -1);
+  return written;
+};
 
 type Words = "claim" | "recommendation";
 const PREFIX: Readonly<Record<Words, string>> = {

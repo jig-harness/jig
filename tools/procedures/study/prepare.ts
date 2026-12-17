@@ -264,6 +264,61 @@ const unselected = (
       reason: "it could not be resolved when the cases were chosen",
     }));
 
+/** What the host gives now, or what keeps the study from running when it gives nothing. */
+function authorityOrBlocker(
+  procedures: readonly ResolvedProcedure[],
+  runner: CheckRunner,
+  host: StudyHost,
+  expected: Expected | undefined,
+): HostAuthority | Blocker {
+  if (expected !== undefined) return expected.host;
+  const given = hostAuthority(procedures, runner, host);
+  return given.ok
+    ? given.value
+    : { kind: "inference", instance: null, reason: given.failure.reason };
+}
+
+/** Freeze the cases of each procedure and prepare its runs, with any blockers met. */
+async function freezeProcedures(
+  procedures: readonly ResolvedProcedure[],
+  study: Study,
+  token: string,
+  policy: SanitizePolicy,
+  archive: unknown,
+  runner: CheckRunner,
+  host: StudyHost,
+  wanted: readonly Selection[],
+  signal?: AbortSignal,
+): Promise<Outcome<{ runs: PreparedRun[]; blockers: Blocker[] }, "stopped">> {
+  const runs: PreparedRun[] = [];
+  const blockers: Blocker[] = [];
+  for (const one of procedures) {
+    if (signal?.aborted)
+      return failed(
+        "stopped",
+        "the study was stopped before every case was frozen",
+      );
+    const checked = heldRunner(runner, one, host);
+    const freezer: Freezer = {
+      study,
+      token,
+      readers: studyReaders(checked, archive),
+      policy,
+    };
+    const run = await readyRun(one, freezer, runner, host, wanted, signal);
+    if (!run.ok) {
+      if (run.failure.code === "stopped")
+        return failed("stopped", run.failure.reason, run.failure);
+      blockers.push({
+        kind: run.failure.code,
+        instance: one.id,
+        reason: run.failure.reason,
+      });
+    } else if (run.value !== null) runs.push(run.value);
+  }
+  return ok({ runs, blockers });
+}
+
 /**
  * Verify the host, freeze every case and prepare every run. Nothing of a
  * study that is `expected` to be a sealed one is frozen unless it still is.
@@ -287,16 +342,8 @@ export async function readyStudy(
     ...blockersOf(study, procedures, examination, host.grants),
   ];
   if (blockers.length > 0 || !runner.ok) return ok(blocked(blockers));
-  const given =
-    expected === undefined
-      ? hostAuthority(procedures, runner.value, host)
-      : ok(expected.host);
-  if (!given.ok)
-    return ok(
-      blocked([
-        { kind: "inference", instance: null, reason: given.failure.reason },
-      ]),
-    );
+  const given = authorityOrBlocker(procedures, runner.value, host, expected);
+  if ("kind" in given) return ok(blocked([given]));
   const readers = studyReaders(runner.value, archive);
   const plan = planOf(
     study,
@@ -304,7 +351,7 @@ export async function readyStudy(
     selections,
     archive,
     policy,
-    given.value,
+    given,
     readers,
   );
   const token = tokenOf(plan);
@@ -313,39 +360,20 @@ export async function readyStudy(
       "changed",
       "the study file, a procedure, the archive, an evidence reader, the judge's prompt, the rubric or the protocol is no longer what was sealed: a change starts a new study",
     );
-  const runs: PreparedRun[] = [];
   const wanted = narrowed(selections, expected?.only);
-  for (const one of procedures) {
-    if (signal?.aborted)
-      return failed(
-        "stopped",
-        "the study was stopped before every case was frozen",
-      );
-    const checked = heldRunner(runner.value, one, host);
-    const freezer: Freezer = {
-      study,
-      token,
-      readers: studyReaders(checked, archive),
-      policy,
-    };
-    const run = await readyRun(
-      one,
-      freezer,
-      runner.value,
-      host,
-      wanted,
-      signal,
-    );
-    if (!run.ok) {
-      if (run.failure.code === "stopped")
-        return failed("stopped", run.failure.reason, run.failure);
-      blockers.push({
-        kind: run.failure.code,
-        instance: one.id,
-        reason: run.failure.reason,
-      });
-    } else if (run.value !== null) runs.push(run.value);
-  }
+  const frozen = await freezeProcedures(
+    procedures,
+    study,
+    token,
+    policy,
+    archive,
+    runner.value,
+    host,
+    wanted,
+    signal,
+  );
+  if (!frozen.ok) return frozen;
+  blockers.push(...frozen.value.blockers);
   return ok(
     blockers.length > 0
       ? blocked(blockers)
@@ -356,7 +384,7 @@ export async function readyStudy(
             runner: runner.value,
             policy,
             procedures,
-            runs,
+            runs: frozen.value.runs,
           },
           blockers: [],
         },

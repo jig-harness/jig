@@ -4,6 +4,7 @@
  * range, so that a change is left out for a reason the study can show, and
  * never because of a result.
  */
+import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
 import { matchesGlob } from "../../../plugin/shared/glob.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import { resolveAreas } from "../../../scripts/change-areas.ts";
@@ -238,7 +239,9 @@ export async function areasAt(
         at,
         names === null
           ? `unread ${at}`
-          : JSON.stringify([...resolveAreas(names, areas).areas].sort()),
+          : JSON.stringify(
+              [...resolveAreas(names, areas).areas].sort(byCodeUnit),
+            ),
       ]),
     );
     return ok((at) => sets.get(at) ?? `unread ${at}`);

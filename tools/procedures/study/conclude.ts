@@ -1,6 +1,7 @@
 /** The steps after a run: taking the grades, once, and writing the report. */
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
 import {
   attempt,
   failed,
@@ -44,7 +45,7 @@ function isCurrent(
   nowMs: number,
 ): boolean {
   const names = (cases: readonly { instance: string; case: string }[]) =>
-    cases.map((one) => `${one.instance}/${one.case}`).sort();
+    cases.map((one) => `${one.instance}/${one.case}`).sort(byCodeUnit);
   const complete = completeCases(store.facts(nowMs), sealed.id, record);
   return digestOf(names(complete)) === digestOf(names(key.cases));
 }

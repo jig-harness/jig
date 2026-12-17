@@ -86,25 +86,18 @@ function resolveSelectionPaths(
   return ok({ paths, pathsFrom: null });
 }
 
-function buildExecutableSettings(
+/** The executable settings of `def`, with `selection` and bound `parameters`. */
+export function settingsOfProcedure(
   def: ProcedureDefinition,
-  boundParameters: Readonly<Record<string, unknown>>,
-): ResolveOutcome<ExecutableSettings> {
-  const selection = resolveSelectionPaths(def, boundParameters);
-  if (!selection.ok) return selection;
-  const { paths, pathsFrom } = selection.value;
-
-  const extraParams: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(boundParameters)) {
-    if (k !== pathsFrom) extraParams[k] = structuredClone(v);
-  }
-
-  return ok({
+  selection: { source: "changes"; paths: readonly string[] },
+  parameters: Readonly<Record<string, unknown>>,
+): ExecutableSettings {
+  return {
     version: def.version,
     name: def.name,
     requires: { procedure_api: def.requires.procedure_api },
     triggers: [...def.triggers].sort(byCodeUnit),
-    selection: { source: def.selection.source, paths },
+    selection,
     context: [...def.context].sort(byCodeUnit),
     check: { runtime: def.check.runtime },
     agent: def.agent === null ? null : { profile: def.agent.profile },
@@ -119,8 +112,49 @@ function buildExecutableSettings(
     },
     outputs: [...def.outputs].sort(byCodeUnit),
     outcomes: { metric: def.outcomes.metric },
-    parameters: extraParams,
-  });
+    parameters,
+  };
+}
+
+function buildExecutableSettings(
+  def: ProcedureDefinition,
+  boundParameters: Readonly<Record<string, unknown>>,
+): ResolveOutcome<ExecutableSettings> {
+  const selection = resolveSelectionPaths(def, boundParameters);
+  if (!selection.ok) return selection;
+  const { paths, pathsFrom } = selection.value;
+
+  const extraParams: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(boundParameters)) {
+    if (k !== pathsFrom) extraParams[k] = structuredClone(v);
+  }
+
+  return ok(
+    settingsOfProcedure(
+      def,
+      { source: def.selection.source, paths },
+      extraParams,
+    ),
+  );
+}
+
+/** A catalog source's canonical repository, location and host authorization. */
+export function authorizedCatalogSource(input: {
+  catalogRepository: string;
+  revision: string;
+  qualifiedName: string;
+  policy?: HostPolicy | undefined;
+}): ResolveOutcome<{ catalogRepo: string; location: string }> {
+  const catalogRepo = normalizeRepository(input.catalogRepository);
+  const location = `${catalogRepo}@${input.revision || "<unpinned>"}:${input.qualifiedName}`;
+  const auth = checkSourceAuthorization(
+    catalogRepo,
+    input.revision,
+    input.policy,
+    location,
+  );
+  if (!auth.ok) return auth;
+  return ok({ catalogRepo, location });
 }
 
 async function collectAllAssets(
@@ -389,16 +423,9 @@ export async function resolveCatalogProcedure(input: {
   policy?: HostPolicy | undefined;
   enforceCeilings?: boolean | undefined;
 }): Promise<ResolveOutcome<ResolvedProcedure>> {
-  const catalogRepo = normalizeRepository(input.catalogRepository);
-  const location = `${catalogRepo}@${input.revision || "<unpinned>"}:${input.qualifiedName}`;
-
-  const auth = checkSourceAuthorization(
-    catalogRepo,
-    input.revision,
-    input.policy,
-    location,
-  );
-  if (!auth.ok) return auth;
+  const source = authorizedCatalogSource(input);
+  if (!source.ok) return source;
+  const { catalogRepo, location } = source.value;
 
   const bundle = await openCatalogBundle({
     gitDir: input.gitDir,
