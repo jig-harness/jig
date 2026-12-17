@@ -234,10 +234,13 @@ function isName(node: AstNode, parent: AstNode): boolean {
     : parent.key === node;
 }
 
-/** The positions the check can read: a member of the value, `typeof` it, or a name. */
+/** The positions the check can read: a member of the value, `typeof` or `!` of it, or a name. */
 function isReadShape(node: AstNode, parent: AstNode): boolean {
   if (parent.type === "MemberExpression" && parent.object === node) return true;
-  if (parent.type === "UnaryExpression" && parent.operator === "typeof")
+  if (
+    parent.type === "UnaryExpression" &&
+    (parent.operator === "typeof" || parent.operator === "!")
+  )
     return true;
   return isName(node, parent);
 }
@@ -269,15 +272,110 @@ function boundNames(pattern: unknown): unknown[] {
 }
 
 /**
- * Renames `module` inside a function whose own parameter binds that name, so
- * that no check below takes it for the runtime's module.
+ * The runtime's names that code also gives its own variables. A loader is not
+ * one: the bundler declares `__require` for the runtime's.
  */
-function renameParameterModules(program: AstNode): void {
+const SHADOWABLE = new Set([...ROOT_NAMES, "module"]);
+
+const isFunction = (node: AstNode): boolean =>
+  node.type === "FunctionDeclaration" ||
+  node.type === "FunctionExpression" ||
+  node.type === "ArrowFunctionExpression";
+
+const listOf = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [];
+
+/** The names a block's own statement declares; a `var` belongs to its function. */
+function declaredBy(statement: unknown): unknown[] {
+  if (!isNode(statement)) return [];
+  if (statement.type === "VariableDeclaration")
+    return statement.kind === "var" ? [] : declaredNames(statement);
+  if (statement.type === "ImportDeclaration")
+    return listOf(statement.specifiers).flatMap((s) =>
+      isNode(s) ? boundNames(s.local) : [],
+    );
+  if (statement.type.startsWith("Export"))
+    return declaredBy(statement.declaration);
+  return /^(Function|Class)Declaration$/.test(statement.type)
+    ? boundNames(statement.id)
+    : [];
+}
+
+function declaredNames(declaration: AstNode): unknown[] {
+  return listOf(declaration.declarations).flatMap((d) =>
+    isNode(d) ? boundNames(d.id) : [],
+  );
+}
+
+/** The `var` names below `node`, outside any function of its own. */
+function varNames(node: AstNode): unknown[] {
+  return childNodes(node).flatMap((child) => {
+    if (isFunction(child)) return [];
+    return child.type === "VariableDeclaration" && child.kind === "var"
+      ? declaredNames(child)
+      : varNames(child);
+  });
+}
+
+/**
+ * The names declared for the whole of `node`. A script's top-level `var` is
+ * left out: CommonJS keeps the runtime's value under such a name.
+ */
+function scopeNames(node: AstNode, isModule: boolean): unknown[] {
+  if (isFunction(node))
+    return [
+      ...listOf(node.params).flatMap(boundNames),
+      ...(node.type === "FunctionExpression" ? boundNames(node.id) : []),
+      ...varNames(node),
+    ];
+  if (node.type === "Program")
+    return [
+      ...listOf(node.body).flatMap(declaredBy),
+      ...(isModule ? varNames(node) : []),
+    ];
+  if (node.type === "BlockStatement" || node.type === "StaticBlock")
+    return listOf(node.body).flatMap(declaredBy);
+  if (node.type === "SwitchStatement")
+    return listOf(node.cases).flatMap((c) =>
+      isNode(c) ? listOf(c.consequent).flatMap(declaredBy) : [],
+    );
+  if (node.type === "CatchClause") return boundNames(node.param);
+  if (node.type === "ClassExpression") return boundNames(node.id);
+  if (node.type.startsWith("For")) return declaredBy(node.init ?? node.left);
+  return [];
+}
+
+/** Whether `node` is a member's or a key's own name, which no declaration binds. */
+function isMemberName(node: AstNode, parent: AstNode | undefined): boolean {
+  if (!parent || parent.computed === true || parent.shorthand === true)
+    return false;
+  return parent.type === "MemberExpression"
+    ? parent.property === node
+    : parent.key === node;
+}
+
+/**
+ * Renames each of the runtime's names where the code declares its own, so that
+ * no check below takes the variable for the runtime's object. What the runtime
+ * hands such a variable is refused where it is handed over.
+ */
+function renameDeclaredNames(program: AstNode, isModule: boolean): void {
   walkAst(program, (node) => {
-    const params = Array.isArray(node.params) ? node.params : [];
-    if (!params.flatMap(boundNames).includes("module")) return;
-    walkAst(node, (inner) => {
-      if (inner.name === "module") inner.name = "module (parameter)";
+    const own = new Set(
+      scopeNames(node, isModule).filter(
+        (name): name is string =>
+          typeof name === "string" && SHADOWABLE.has(name),
+      ),
+    );
+    if (own.size === 0) return;
+    walkAst(node, (inner, parent) => {
+      if (
+        inner.type === "Identifier" &&
+        typeof inner.name === "string" &&
+        own.has(inner.name) &&
+        !isMemberName(inner, parent)
+      )
+        inner.name = `${inner.name} (declared)`;
     });
   });
 }
@@ -402,7 +500,7 @@ function staticProblems(file: string, text: string): string[] {
     ];
   const allowed = [...ALLOWED_MODULES].join(", ");
   const problems = new Set<string>();
-  renameParameterModules(parsed.program);
+  renameDeclaredNames(parsed.program, parsed.module.hasModuleSyntax);
   walkAst(parsed.program, (node, parent) => {
     const problem = problemAt(file, node, allowed);
     if (problem !== undefined) problems.add(problem);

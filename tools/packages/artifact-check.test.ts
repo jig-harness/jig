@@ -534,6 +534,35 @@ describe("a global, a root or a loader taken as a value", () => {
       expect(problems(`${hand}\n`)).toContain("uses it as a value");
     });
 
+  for (const own of [
+    "function f(list) { const module = list.find(Boolean); if (!module) return; return module; }",
+    "function f(list) { var module = list[0]; return [module]; }",
+    "for (const module of [1]) console.log(module);",
+    "try { f(); } catch (module) { console.log(module); }",
+    "{ let self = 1; console.log(self); }",
+    "class A { m() { const global = 2; return global; } }",
+    "const process = 3; console.log(process);",
+    'import { join as self } from "node:path"; console.log(self);',
+    "export {}; var module = 1; console.log(module);",
+  ])
+    test(`${own} declares a name of its own`, () => {
+      expect(problems(`${own}\n`)).toBe("");
+    });
+
+  for (const beside of [
+    "function f() { const module = 1; return module; } const m = module;",
+    "{ const module = 1; } const m = module;",
+    "var module; const m = module;",
+    "function f(process) { return process; } const p = globalThis.process;",
+  ])
+    test(`${beside} still hands over the runtime's object`, () => {
+      expect(problems(`${beside}\n`)).toContain("uses it as a value");
+    });
+
+  test("negating the runtime's module passes", () => {
+    expect(problems("if (!module) console.log(1);\n")).toBe("");
+  });
+
   test("members read by their literal names pass", () => {
     expect(
       problems(

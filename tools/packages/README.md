@@ -177,8 +177,9 @@ object, `process`, `Bun`, `import.meta`, `require` or a module object
 (`module`, `require.main`, `process.mainModule`, a module's `parent`), and on
 any other object is an ordinary property), a module object used as a value
 (bound, passed, returned or stored; a member read and a `===` or `!==`
-comparison pass, and a `module` that a function's own parameter binds, in any
-pattern, is not a module object, for its members either),
+comparison and `!` pass; a `module`, `process`, `Bun`, `self`, `global` or
+`globalThis` that the code declares itself is its own variable, not the
+runtime's, for its members either, except a script's top-level `var`),
 a loader, `Bun`, `process`, `import.meta` or the global
 object taken as a value (only a member read by its literal name, `typeof` and
 the bundler's `var __require = import.meta.require` pass), a literal `require` (the bundler writes it `__require`) of a
