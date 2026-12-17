@@ -199,14 +199,18 @@ test("CI counts every Bun test-file form when sizing shards", () => {
   expect(
     countTestFiles(
       [
-        "scripts/a.test.ts",
+        "scripts/a.test.js",
         "scripts/b.spec.ts",
-        "scripts/c_test.js",
-        "scripts/d_spec.tsx",
+        "scripts/c_test.mjs",
+        "scripts/d_spec.mts",
+        "scripts/e.test.cjs",
+        "scripts/f.spec.cts",
+        "scripts/g_test.jsx",
+        "scripts/h_spec.tsx",
       ],
       ["scripts/"],
     ),
-  ).toBe(4);
+  ).toBe(8);
   expect(
     countTestFiles(
       ["scripts/sample.spec.mtsx", "scripts/example.test.cjsx"],
