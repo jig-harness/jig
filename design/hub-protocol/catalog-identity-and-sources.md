@@ -297,6 +297,22 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Limits, Timeouts & Retries:** Bounded page size (halve on `too-costly`); 10s deadline; max 1 read retry on transient failure
 - **Coded failure modes:** `rate-limited`, `dependency-unavailable`, `deadline-passed`
 
+### Intake batch boundary
+
+For `OP-SRC-05` through `OP-SRC-07`, send observations for one
+authorized source partition per request. Resolve every tracker
+`sourceInstanceId` and `namespace` to the same tracker partition,
+or every forge or CI `sourceInstanceId` and `repo` to the same
+repository partition. An omitted namespace must resolve unambiguously
+from the integration binding. Check scope for every member before
+accepting any. Reject an unauthorized or ambiguous binding with
+`403 outside-scope` and a batch spanning authorized partitions with
+`400 invalid-request` before appending anything. Send separate batches
+with distinct identifiers across partitions.
+
+Follow [batch replay ordering](ordering-and-recovery.md#source-batch-replay)
+for the entire request, including stale observations.
+
 ### `OP-SRC-05` — `tracker.observed` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -305,10 +321,10 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..100 observations keyed by canonical `(trackerInstanceId, trackerNamespace, issueId)`
 - **Permission:** Enrolled `role: "integration"` credential whose approved `integrationGrants` explicitly cover `(trackerInstanceId, trackerNamespace, "tracker-issue")`—rechecked against enabled `grantRevision` at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`. Cannot claim work, launch sessions or approve writes.
 - **Preconditions:** Connector supplies its own monotonic `sourceRevision` (distinct from hub-assigned `evidenceRevision`), `observedAtMs <= hubClock + 30s`, optional `issueKey`, `title`, `url`, normalized `workflowState` (`done | in-progress | queued | blocked | backlogged | cancelled`), `closedAtMs` (nullable integer; items closed within the hub's recent-done retention window—default 14 days—remain queryable for Epic Progress), optional `actorAttribution`, and tri-state optional fields (`epicId` and `parentIssueId`: `null` = confirmed standalone, omitted = unknown; `blockedBy[]` of `{ trackerInstanceId, namespace, issueId, issueKey }`: `[]` = confirmed unblocked, omitted = unknown; `assignee`: `null` = confirmed unassigned, omitted = unknown; `issueLabels[]`: `[]` = confirmed empty, omitted = unknown, preserving exact source spelling)
-- **State transition / Durable decision point:** Under tracker partition lock: reject observations with `sourceRevision <= storedSourceRevision`, assign hub-owned monotonic `evidenceRevision` (persisted in write-ahead log), persist resumable work-partition invalidation obligation, and return `intake.accepted` naming assigned `evidenceRevision` per item
+- **State transition / Durable decision point:** Under tracker partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned monotonic `evidenceRevision` (persisted in write-ahead log), persist resumable work-partition invalidation obligation, and return `intake.accepted` naming assigned `evidenceRevision` per item
 - **Allowed effects:** Unverified connector observations update display/hints only until a trusted tracker read/adapter confirms assignment or mutation preconditions at claim/publish
 - **Transport / Route & Proof:** `POST /v1/intake/tracker` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 1 MiB (1..100 observations/batch); 5s deadline; idempotent by Layer 2 `id`
+- **Limits, Timeouts & Retries:** Body max 1 MiB (1..100 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-06` — `forge.observed` (`v: 1`)
@@ -319,10 +335,10 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of 1..50 pull-request observations keyed by canonical `(forgeId, repoId, pullId)`
 - **Permission:** Enrolled `role: "integration"` credential whose `integrationGrants` cover `(forgeId, repoId, factFamilies)` rechecked at commit + Layer 1 `RFC 9421` + current `recoveryEpoch`
 - **Preconditions:** Connector supplies monotonic `sourceRevision`, 40-char `headSha`/`baseSha`, `mergeableState`, `unresolvedThreadCount`, `observedAtMs <= hubClock + 30s`, optional `title`, `url`, `author`, `requestedReviewers[]`, `isDraft`, `commentCount`, `additions`, `deletions`, `changedFiles`, tri-state `pullLabels[]` (`[]` = confirmed empty, omitted = unknown, exact source spelling), `requiredChecksPassed`, and `actorAttribution`
-- **State transition / Durable decision point:** Under repository partition lock: reject stale `sourceRevision`, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
+- **State transition / Durable decision point:** Under repository partition lock: reject an equal `sourceRevision` whose canonical observation digest differs from the stored revision; count and ignore an equal revision only when that digest matches, and a lower revision as stale. For a higher revision, assign hub-owned `evidenceRevision` (write-ahead logged), invalidate dependent readiness comparisons on head/base move, persist resumable work-partition invalidation, emit `pr.changed` and `viewer.batch`
 - **Allowed effects:** Updates Work display and prompts refresh. Unverified connector observations **cannot** independently certify merge readiness (`ADR-0029`) or trigger follow-up from a `merged` claim until confirmed by a trusted source read (`OP-SRC-03` or trusted host/dispatcher forge verification at `OP-EFF-01`).
 - **Transport / Route & Proof:** `POST /v1/intake/forge` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); 5s deadline; idempotent by Layer 2 `id`
+- **Limits, Timeouts & Retries:** Body max 1 MiB (1..50 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `digest-mismatch`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-revision`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-07` — `ci.observed` (`v: 1`)
@@ -336,7 +352,7 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **State transition / Durable decision point:** Commits CI run observation in repository partition, advances hub `evidenceRevision`, persists resumable work-partition invalidation
 - **Allowed effects:** Displays CI status and may prompt `ci.repair` evaluation; **cannot** certify a required check for merge readiness alone (`ADR-0029` / `ADR-0030`)
 - **Transport / Route & Proof:** `POST /v1/intake/ci` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`intake.accepted`)
-- **Limits, Timeouts & Retries:** Body max 256 KiB (1..100 observations/batch); 5s deadline; idempotent by Layer 2 `id`
+- **Limits, Timeouts & Retries:** Body max 256 KiB (1..100 observations/batch); 5s deadline; reuse Layer 2 `id` and Layer 3 `idempotencyKey` together
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `rate-limited`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
 ### `OP-SRC-08` — `intake.inventory` (`v: 1`)
@@ -416,6 +432,49 @@ post-cutover `OP-EXT-13`) through one shared set of hub operations. Every
 response sets `Cache-Control: no-store` and carries `grantRevision`,
 `grantExpiresAtMs` and `serverTimeMs`.
 
+#### Evidence for personal actions
+
+The [viewer schema](schemas/viewer.schema.json) carries these optional
+projections on snapshot and change feeds, and the same row fields on list,
+detail and watch reads. Project from the authorized revision before paging.
+Omit evidence that is missing, incomplete, unverified or outside the viewer's
+scope. Replace entire rows and cards on change. Omission clears prior evidence
+and disables the corresponding action. Never infer permission from a field.
+
+- **Issue identity.** On a primary issue return `issueRef` with the same
+  `issueKey` as the row. Join `blockedBy[]` and linked issues by
+  `(trackerInstanceId, namespace, issueId)`. Only dispatch a verified
+  issue after checking its tracker binding, blockers and eligibility.
+- **Merge.** `mergeTarget` carries `forgeId`, `pullId`, `repoId`, `prNumber`,
+  `headSha`, `baseRef`, `baseSha` and `evidenceRevision`. Repository,
+  number and revision must match the row. Require `checking: false`,
+  `mergeReadiness: "ready"` and a live `readinessExpiresAtMs`. On any
+  change of head, base or readiness, drop the target and confirmation.
+  Treat `mergeCommand` as display text only. Never offer merge on a phone.
+- **Inbox.** For an actionable `needs-decision` card, project `decision`
+  with matching `occurrenceId` and `questionDigest`, the station address
+  (`receiver`), decision `key`, typed `destination` (pull in the card's
+  repository or scoped tracker issue), stored `framingDigest` and the
+  [retained decision](../../plugin/protocol/needs-and-answers.md)
+  (`framing`, `parked-decision/v1`, at most 8192 UTF-8 bytes). Apply
+  the retained strict decision check before projecting any choices.
+  Use the [canonical address](../../plugin/protocol/addresses.md#the-form-of-an-address)
+  for `receiver`. Match the repository and the drive or follow-up pull
+  number, or the pickup tracker key, to the verified destination. Reject
+  ambiguous option names and recommendations missing from the options.
+  Carry the stored
+  12-hex decision digest through redaction. Never reconstruct it from
+  displayed text or truncate the hub's question digest to obtain it.
+  When a framing cannot safely be shown in full, send only a summary.
+
+For `OP-VIEW-14`, resolve identities against the configured provider, never
+against a supplied URL or command. Recheck the live target including both
+commit identities or both decision digests and the selected option before
+sending. Require a fresh confirmation on any change. Use the shared answer
+builder and retained comment marker. Reconcile an unknown result before
+another attempt. The [example snapshot](fixtures/accepted/viewer-action-evidence.json)
+illustrates independent work and Inbox cards.
+
 Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 
 | Exit code | Meaning and mapped coded failures |
@@ -449,7 +508,7 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Hub instance / Subject:** Listener-bound `instanceId` · viewer's authorized slice of Work, Merge, Inbox and Health
 - **Permission:** Active viewer grant with `work.read` (and `health.read`/`fleet.read` for Health/fleet fields); `public` / `fleet` / `machine` field scrubbing applied before aggregation and serialization
 - **Preconditions:** Valid `views[]`, optional `repoFilter`, optional `pageCursor` (keyset paging only; `offset` forbidden), optional `limit` (`1..200`, default `50`); zero upstream forge/tracker reads spent
-- **State transition / Durable decision point:** Consistent snapshot read across partitions returning `viewer.snapshot` (with optional Layer 2 `meta` tracing block): HMAC-signed `cursor` bound to `(instanceId, principalId, grantRevision, scopeDigest, views, streamSeq)`—**page 1's `cursor` (pinned to the snapshot's starting `streamSeq`) seeds subsequent `OP-VIEW-03` (`viewer.changes`) polls once all pages finish so zero updates occurring during multi-page reads are lost**—`page` (`pageInfo: { limit, nextCursor, hasMore, watermarkRevision, totalEstimate }`), `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, `rows[]` (each row carrying `workId`, `repoId`, optional `hostId`, `prNumber`, `issueKey`, `title`, `url`, `state`, `evidenceRevision`, `updatedAtMs`, nullable `priority` `0..4`, `checking`, `readinessExpiresAtMs`, `mergeCommand`, tri-state `epicId`/`parentIssueId`/`blockedBy[]`/`assignee`/`issueLabels[]`/`pullLabels[]`, `workflowState`, `closedAtMs`, native PR stats `author`/`requestedReviewers[]`/`isDraft`/`commentCount`/`unresolvedThreadCount`/`mergeableState`/`ciStatus`/`additions`/`deletions`/`changedFiles`, first-class hub `driveState`/`blockerKinds[]`/`mergeReadiness`, and many-to-many `linkedIssues[]`/`linkedPulls[]`), `inbox[]` (carrying `inboxId`, `workId`, `repoId`, optional `occurrenceId`, `questionDigest`, `category`, `summary`, `createdAtMs`) and `health` summary (with raw analytics fields preserved from cutover plus optional `hosts[]` of `hostCapacityEntry`, scrubbed per `OP-VIEW-15`)
+- **State transition / Durable decision point:** Consistent snapshot read across partitions returning `viewer.snapshot` (with optional Layer 2 `meta` tracing block): HMAC-signed `cursor` bound to `(instanceId, principalId, grantRevision, scopeDigest, views, streamSeq)`—**page 1's `cursor` (pinned to the snapshot's starting `streamSeq`) seeds subsequent `OP-VIEW-03` (`viewer.changes`) polls once all pages finish so zero updates occurring during multi-page reads are lost**—`page` (`pageInfo: { limit, nextCursor, hasMore, watermarkRevision, totalEstimate }`), `streamSeq`, `scopeDigest`, `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, `rows[]` (each row carrying `workId`, `repoId`, optional `hostId`, `prNumber`, `issueKey`, `issueRef`, `mergeTarget`, `title`, `url`, `state`, `evidenceRevision`, `updatedAtMs`, nullable `priority` `0..4`, `checking`, `readinessExpiresAtMs`, `mergeCommand`, tri-state `epicId`/`parentIssueId`/`blockedBy[]`/`assignee`/`issueLabels[]`/`pullLabels[]`, `workflowState`, `closedAtMs`, native PR stats `author`/`requestedReviewers[]`/`isDraft`/`commentCount`/`unresolvedThreadCount`/`mergeableState`/`ciStatus`/`additions`/`deletions`/`changedFiles`, first-class hub `driveState`/`blockerKinds[]`/`mergeReadiness`, and many-to-many `linkedIssues[]`/`linkedPulls[]`), `inbox[]` (carrying `inboxId`, `workId`, `repoId`, optional `occurrenceId`, `questionDigest`, `decision`, `category`, `summary`, `createdAtMs`) and `health` summary (with raw analytics fields preserved from cutover plus optional `hosts[]` of `hostCapacityEntry`, scrubbed per `OP-VIEW-15`)
 - **Allowed effects:** Populates Work, Merge, Inbox and Health atomically; client enforces `hubNow < readinessExpiresAtMs` and `hubNow < grantExpiresAtMs` offline using `meta.serverTimeMs` / `payload.serverTimeMs` clock offset
 - **Transport / Route & Proof:** `POST /feed/snapshot` on `feed`/`auth` · Front/token/cookie auth
 - **Limits, Timeouts & Retries:** Response max 4 MiB; p95 latency target 300 ms; 5s deadline; safe idempotent retry

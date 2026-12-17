@@ -31,7 +31,7 @@ definitions and verified accepted and rejected message fixtures. It refines
 | [catalog-identity-and-sources.md](catalog-identity-and-sources.md) | Detailed specifications for Boundary 1 (Identity and management, including CLI/MCP viewer tokens and unmanaged mode registry), Boundary 2 (Source systems and hub) and Boundary 3 (Dashboard, CLI and MCP) |
 | [catalog-host-and-worker.md](catalog-host-and-worker.md) | Detailed specifications for Boundary 4 (Hub and dispatcher, including resync, held-state recovery, decline and surviving owner-lease duties) and Boundary 5 (Plugin, harness and worker) |
 | [catalog-effects-and-extensions.md](catalog-effects-and-extensions.md) | Detailed specifications for Boundary 6 (Consequential actions, unified `effect.*`, abandon, escalate and admin-only resolution) and Boundary 7 (Cutover Slack and post-cutover extensions including hierarchical teams) |
-| [ordering-and-recovery.md](ordering-and-recovery.md) | Identifier taxonomy, serialized write-ahead recovery log, canonical digests, attempt/effect state machines, incarnation restart, restore fence and per-store cutover migration |
+| [ordering-and-recovery.md](ordering-and-recovery.md) | Identifier taxonomy, serialized write-ahead recovery log, canonical digests, attempt/effect state machines, incarnation restart, restore fence and writer exclusion at cutover |
 | [traces.md](traces.md) | Annotated, schema-verified end-to-end transition traces for conflict repair, lost launch/push admission replies, definite post-handoff refusal, viewer invalidation, hub restore and signed post-revocation leave |
 | [verification-matrix.md](verification-matrix.md) | Per-operation risk classification, design-time vs implementation-time obligations, cross-operation Quint/Lean obligations and unverified assumptions |
 | [dashboard-ux-inputs.md](dashboard-ux-inputs.md) | Stage 3b handoff document mapping Relay dashboard screens, `Cmd-K` lookup, Epic Progress, faceting, native pull request indicators and cutover parity gaps to the Stage 2 protocol |
@@ -538,12 +538,11 @@ scope:
    local exit `4`) carrying reinstall instructions and the expected manifest
    digest; affected work stays pending, no message is acknowledged and no silent
    downgrade occurs.
-10. **Pending-record cutover migration.** Before activating managed mode, every
-   local and external store (`state.sqlite`, `hub-report.sqlite`,
-   `disables.json`, merge journal/`merge.pause`, `jig send hold` records,
-   pending rearms, steward records, waivers and forge/tracker claims) is
-   explicitly imported, settled or discarded under the per-store rules in
-   [ordering-and-recovery.md § Pending-record cutover migration](ordering-and-recovery.md#pending-record-cutover-migration).
+10. **Exclusive authority at cutover.** Provision a fresh instance without
+    importing previous hub or host stores. Verify the protected mode
+    binding. Where earlier automation exists, fence previous writers and
+    [settle open obligations](ordering-and-recovery.md#existing-automation-at-cutover)
+    before enabling that scope.
 
 ## Coded failure catalog
 
@@ -615,12 +614,15 @@ profile is not present in the host's local approval table).
 
 ## Review
 
-On 2026-12-17 independent reviewers examined this Stage 2 communication
+On 2026-12-17 independent reviewers examined the original Stage 2 communication
 protocol specification, its operation registry
 ([schemas/registry.json](schemas/registry.json)), strict Draft 2020-12 JSON
 Schemas ([schemas/](schemas/)), accepted and rejected fixtures
 ([fixtures/manifest.json](fixtures/manifest.json)), and transition traces
-([traces.md](traces.md)):
+([traces.md](traces.md)). Their approvals cover the recorded revisions.
+The [action evidence](catalog-identity-and-sources.md#evidence-for-personal-actions)
+and [storage clarifications](ordering-and-recovery.md#storage-identity-and-replay-horizon)
+belong to Stage 3.
 
 - **Consumer / client and dispatcher perspective (`Claude`, independent review):**
   approved across all seven boundaries at

@@ -3,6 +3,318 @@
   "$id": "https://jig-harness.dev/design/hub-protocol/schemas/viewer.schema.json",
   "title": "Hosted Hub Protocol Boundary 3: Viewer Feeds, Snapshots, Operator Verbs and Watch Stream",
   "$defs": {
+    "viewerMergeTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "forgeId",
+        "repoId",
+        "pullId",
+        "prNumber",
+        "headSha",
+        "baseSha",
+        "baseRef",
+        "evidenceRevision"
+      ],
+      "properties": {
+        "forgeId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "repoId": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "pullId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "prNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999999
+        },
+        "headSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseRef": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "evidenceRevision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        }
+      }
+    },
+    "viewerDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "occurrenceId",
+        "questionDigest",
+        "receiver",
+        "destination",
+        "key",
+        "framingDigest",
+        "framing"
+      ],
+      "properties": {
+        "occurrenceId": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
+        "questionDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "receiver": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "destination": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "forgeId", "repoId", "pullId", "prNumber"],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "pull"
+                },
+                "forgeId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "repoId": {
+                  "$ref": "common.schema.json#/$defs/repoSlug"
+                },
+                "pullId": {
+                  "$ref": "common.schema.json#/$defs/subjectId"
+                },
+                "prNumber": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 99999999
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "issueRef"],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "issue"
+                },
+                "issueRef": {
+                  "$ref": "common.schema.json#/$defs/issueDependencyRef"
+                }
+              }
+            }
+          ]
+        },
+        "key": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "framingDigest": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^[a-f0-9]{12}$"
+        },
+        "framing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schema", "class", "call", "steps", "alreadyDone"],
+          "properties": {
+            "schema": {
+              "type": "string",
+              "const": "parked-decision/v1"
+            },
+            "class": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            "call": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "question", "options", "recommended", "why"],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8,
+                  "pattern": "^[A-Za-z0-9]+$"
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8192
+                },
+                "options": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 8192,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "name", "summary", "pay"],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8,
+                        "pattern": "^[A-Za-z0-9]+$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "pay": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 8192,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 8192
+                        }
+                      },
+                      "tag": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "keep": {
+                        "type": "array",
+                        "maxItems": 8192,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 8192
+                        }
+                      },
+                      "rightWhen": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "obligation": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8192
+                      },
+                      "next": {
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "const": "pass"
+                          },
+                          {
+                            "type": "string",
+                            "const": "hold"
+                          },
+                          {
+                            "type": "string",
+                            "const": "person"
+                          }
+                        ]
+                      },
+                      "reversible": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                "recommended": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8,
+                  "pattern": "^[A-Za-z0-9]+$"
+                },
+                "why": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8192
+                }
+              }
+            },
+            "steps": {
+              "type": "array",
+              "maxItems": 8192,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              }
+            },
+            "alreadyDone": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            "facts": {
+              "type": "array",
+              "maxItems": 8192,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["text", "source"],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  }
+                }
+              }
+            },
+            "interplay": {
+              "type": "array",
+              "maxItems": 8192,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "to", "text"],
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "to": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8192
+                  }
+                }
+              }
+            },
+            "sheet": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            }
+          }
+        }
+      }
+    },
     "linkedIssueSummary": {
       "type": "object",
       "additionalProperties": false,
@@ -406,6 +718,12 @@
           "items": {
             "$ref": "#/$defs/linkedPullSummary"
           }
+        },
+        "issueRef": {
+          "$ref": "common.schema.json#/$defs/issueDependencyRef"
+        },
+        "mergeTarget": {
+          "$ref": "#/$defs/viewerMergeTarget"
         }
       }
     },
@@ -453,6 +771,9 @@
         },
         "createdAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
+        },
+        "decision": {
+          "$ref": "#/$defs/viewerDecision"
         }
       }
     },

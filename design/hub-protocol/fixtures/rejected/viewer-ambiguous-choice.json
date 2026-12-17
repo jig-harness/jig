@@ -1,0 +1,91 @@
+{
+  "kind": "viewer.snapshot",
+  "v": 1,
+  "id": "vs-1-rep",
+  "replyTo": "vs-1",
+  "meta": {
+    "serverTimeMs": 1765900501000,
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanId": "00f067aa0ba902b7",
+    "requestId": "vs-1",
+    "retryMs": null
+  },
+  "payload": {
+    "cursor": "cur_v_g11_s1400",
+    "page": {
+      "limit": 50,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 1400,
+      "totalEstimate": 1
+    },
+    "streamSeq": 1400,
+    "grantRevision": 11,
+    "grantExpiresAtMs": 1765910000000,
+    "scopeDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "serverTimeMs": 1765900501000,
+    "rows": [],
+    "inbox": [
+      {
+        "inboxId": "inb-2",
+        "workId": "w8",
+        "repoId": "acme/app",
+        "category": "needs-decision",
+        "summary": "Include the draft?",
+        "createdAtMs": 1765900490000,
+        "occurrenceId": "park8",
+        "questionDigest": "sha256:16b74bb8ddf67aac521fbb719932112a02d83b9a47b42eae672051455ceb5d42",
+        "decision": {
+          "occurrenceId": "park8",
+          "questionDigest": "sha256:16b74bb8ddf67aac521fbb719932112a02d83b9a47b42eae672051455ceb5d42",
+          "receiver": "drive@acme/app#8",
+          "destination": {
+            "kind": "pull",
+            "forgeId": "forge",
+            "repoId": "acme/app",
+            "pullId": "pull8",
+            "prNumber": 8
+          },
+          "key": "scope",
+          "framingDigest": "16b74bb8ddf6",
+          "framing": {
+            "schema": "parked-decision/v1",
+            "class": "scope",
+            "call": {
+              "id": "a",
+              "question": "Include the draft?",
+              "options": [
+                {
+                  "id": "yes",
+                  "name": "Include",
+                  "summary": "Add draft",
+                  "pay": [
+                    "More review"
+                  ]
+                },
+                {
+                  "id": "no",
+                  "name": "include",
+                  "summary": "Defer draft",
+                  "pay": [
+                    "Later review"
+                  ]
+                }
+              ],
+              "recommended": "no",
+              "why": "Review is pending"
+            },
+            "steps": [],
+            "alreadyDone": "Prepared draft"
+          }
+        }
+      }
+    ],
+    "health": {
+      "quarantineActive": false,
+      "activeHosts": 3,
+      "degradedSources": [],
+      "escalatedEffects": 0
+    }
+  }
+}

@@ -2,6 +2,10 @@
 
 **Approved prototype.** Use this as the visual and interaction reference for the next Hub and standalone Dispatch dashboards. The editable [source](src/) and its fixtures are the reference. The build reproduces an offline demo. The [current dashboard design](../../dispatch-dashboard.md) still describes the product. Implementation and release are separate work.
 
+For the hosted dashboard, use the [Stage 3 review and design brief](stage-3-review.md)
+to map these screens to the viewer feed and distinguish demonstration data
+from the evidence required for an action.
+
 ## Open the demo
 
 From the repository root, use the Bun version pinned in [package.json](../../../package.json).

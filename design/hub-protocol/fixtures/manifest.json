@@ -1235,6 +1235,43 @@
       "expect": "reject",
       "description": "Rejects Mode B consistent-snapshot complete: true submit missing providerSnapshotAttestation",
       "expectedSemanticRule": "inventory-mode-b-attestation-required"
+    },
+    {
+      "path": "accepted/viewer-action-evidence.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "accept",
+      "description": "Scoped issue reference, exact merge evidence and structured Inbox decision"
+    },
+    {
+      "path": "rejected/viewer-stale-merge.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "reject",
+      "description": "Merge target from an older revision",
+      "expectedSemanticRule": "viewer-merge-target"
+    },
+    {
+      "path": "rejected/viewer-wrong-occurrence.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "reject",
+      "description": "Decision from a previous occurrence",
+      "expectedSemanticRule": "viewer-decision-binding"
+    },
+    {
+      "path": "rejected/viewer-missing-framing-digest.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "reject",
+      "description": "A question digest cannot replace the retained decision digest",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload/inbox/0/decision"
+    },
+    {
+      "path": "rejected/viewer-ambiguous-choice.json",
+      "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
+      "expect": "reject",
+      "description": "Options must remain distinct after answer normalization",
+      "expectedSemanticRule": "viewer-decision-binding"
     }
   ]
 }

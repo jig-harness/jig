@@ -488,7 +488,13 @@ the captured baseline. Record the tested digests and deploy those bytes.
 
 ### Changing mode and recovering authority
 
-Announce one outage with the operator and participating hosts.
+[Provision a fresh hub](hub-storage/cutover.md) independently of the
+plugin database. Initial enrollment requires a verified authority
+binding and fresh credentials. A change of publisher also requires
+excluding earlier writers, even when no historical data is needed.
+
+For installations switching from earlier automation, announce one outage
+with the operator and participating hosts.
 Before publication stop automatic updates, including agent marketplace
 updates, channel promotion and [scheduled upgrades](../plugin/README.md#automatic-updates).
 Retain a verified, pinned offline copy of the full release for revocation,
@@ -545,7 +551,7 @@ paused.
 
 - Leave an automatic updater active on a participating machine or
   one earlier writer unfenced.
-  Expect publication to wait. After migration verify no timer can
+  Expect publication to wait. After the switch verify no timer can
   invoke a cached dispatcher. Approve a remote host from a server-only
   installation, then leave from that
   host without server code. Give the plugin and dispatcher disjoint
@@ -607,11 +613,13 @@ failures and recovery, and how to verify agreement between participants.
 
 Then conduct two focused reviews in parallel.
 
-- **Stage 3a — [Database design](hub-data.md#database-design).** Map
-  one logical schema to SQLite and PostgreSQL. Review the hardest
+- **Stage 3a — [Database design](hub-data.md#database-design).**
+  See the [storage proposal and feasibility trial](hub-storage/README.md).
+  Map one logical schema to SQLite and PostgreSQL. Review the hardest
   operations with a small PostgreSQL feasibility prototype. Assess
   deployment alternatives and define the [benchmark profiles](hub-data.md#benchmark-profiles).
-- **Stage 3b — Dashboard app review.** Walk through the [approved prototype](prototypes/relay-dashboard/README.md)
+- **Stage 3b — [Dashboard app review](prototypes/relay-dashboard/stage-3-review.md).**
+  Walk through the [approved prototype](prototypes/relay-dashboard/README.md)
   on desktop and phone against the [live inventory](hub-data.md#the-live-inventory).
   Revisit Work, Merge, Inbox and Health against the [review scorecard](prototypes/relay-dashboard.scorecard.md).
   Map each view and interaction to its [REST operation](hub-interfaces.md#http-and-reconnects)
@@ -621,9 +629,23 @@ Then conduct two focused reviews in parallel.
   improvements.
 
 Bring gaps from either review back to the shared contract and its
-examples. Once both reviews agree with it, use their findings for one
-delivery plan that orders work by dependency and identifies what can
-proceed in parallel.
+examples before building the replacements.
+
+## Build order
+
+Each step depends on the preceding step. The work within a step can
+proceed in parallel where the table identifies separate tracks.
+
+| Step | Work and completion condition |
+| --- | --- |
+| Foundations | Land the reviewed designs and shared contract together. Then check [isolated package builds](hub-verification.md#how-to-build-and-release) and record [workflow parity](#proving-parity-before-the-cutover) cases in parallel. Include both clean startup and exclusion of overlapping writers. |
+| Shared contracts | Generate validators and clients for each audience while independently modeling interleavings and proving the [safety rules](hub-verification.md#which-rules-to-prove). Replay those cases against each implementation as it arrives. |
+| Authority | Build SQLite decisions, the independent recovery log and replay controls alongside enrollment, grants and extraction of the standalone harness. Exercise recovery before accepting live state. |
+| Live state | Build source intake, Work and Merge projections and authorized feeds. Compare [read models](hub-storage/README.md#choosing-a-snapshot-representation) on both engines before settling the physical layout. In parallel capture the original measurements and attribution. |
+| Execution and Relay | Exercise scheduling, launch, publication and reconciliation while building Work, Merge, Inbox and Fleet Health against the same feeds. Verify current grants across both paths. |
+| Rehearsal | Exercise parity, release, clean startup, exclusion, live devices, load and recovery against the same signed candidate. |
+| Activation | Require operator authorization and the [mode change checks](#changing-mode-and-recovering-authority). Start with an independent instance and enable automation only where it holds exclusive authority. |
+| After activation | Prioritize PostgreSQL and verified transfer of the hosted hub's own state. Plan organization features and the analytics review separately. |
 
 The [cutover](#proving-parity-before-the-cutover) requires the
 [signed, tested package set](#what-each-installation-includes) to

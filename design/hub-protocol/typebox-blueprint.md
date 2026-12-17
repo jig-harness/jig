@@ -586,6 +586,48 @@ export function assertSharedRuntimeSemantics(message: unknown): readonly string[
       ? (record.payload as Record<string, unknown>)
       : undefined;
   if (payload === undefined) return errors;
+  // Use the retained parseAddress, formatAddress and checkParkedDecision
+  // implementations from the shared address and decision modules.
+  const meta = record.meta as Record<string, unknown> | undefined;
+  const serverTime = Math.max(
+    typeof payload.serverTimeMs === "number" ? payload.serverTimeMs : 0,
+    typeof meta?.serverTimeMs === "number" ? meta.serverTimeMs : 0,
+  );
+  // Validate viewer evidence on every projection after structural validation.
+  for (const list of [payload.rows, payload.items, payload.updates, [payload.row]]) {
+    if (!Array.isArray(list)) continue;
+    for (const row of list) {
+      if (!row) continue;
+      if (row.issueRef && row.issueRef.issueKey !== row.issueKey) errors.push("viewer-issue-binding");
+      const target = row.mergeTarget;
+      if (target && (target.repoId !== row.repoId || target.prNumber !== row.prNumber ||
+          target.evidenceRevision !== row.evidenceRevision || row.checking !== false ||
+          row.mergeReadiness !== "ready" || typeof row.readinessExpiresAtMs !== "number" ||
+          row.readinessExpiresAtMs <= serverTime)) {
+        errors.push("viewer-merge-target");
+      }
+    }
+  }
+  for (const list of [payload.inbox, payload.inboxUpdates]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const d = item.decision;
+      if (!d) continue;
+      const parsed = parseAddress(d.receiver);
+      const station = parsed.ok ? parsed.value.station : undefined;
+      const pull = d.destination.kind === "pull";
+      const key = pull ? String(d.destination.prNumber) : d.destination.issueRef.issueKey;
+      const validStation = pull ? station === "drive" || station === "followup" : station === "pickup";
+      if (!station || !validStation || d.receiver !== formatAddress({ station, repo: item.repoId, key }) ||
+          checkParkedDecision(d.framing, d.framing.class).length > 0 ||
+          item.category !== "needs-decision" || d.occurrenceId !== item.occurrenceId ||
+          d.questionDigest !== item.questionDigest ||
+          (d.destination.kind === "pull" && d.destination.repoId !== item.repoId) ||
+          new TextEncoder().encode(JSON.stringify(d.framing)).length > 8192) {
+        errors.push("viewer-decision-binding");
+      }
+    }
+  }
   if (record.kind === "lease.renew") {
     const leases = Array.isArray(payload.leases) ? payload.leases.length : 0;
     const ownerLeases = Array.isArray(payload.ownerLeases) ? payload.ownerLeases.length : 0;
@@ -1458,6 +1500,86 @@ export const LinkedPullSummary = Type.Object(
   { additionalProperties: false },
 );
 
+const PullIdentity = {
+  forgeId: SubjectId,
+  repoId: RepoSlug,
+  pullId: SubjectId,
+  prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
+};
+
+export const ViewerMergeTarget = Type.Object(
+  {
+    ...PullIdentity,
+    headSha: GitSha40,
+    baseSha: GitSha40,
+    baseRef: BranchName,
+    evidenceRevision: PosSeq,
+  },
+  { additionalProperties: false },
+);
+
+// The retained parked-decision/v1 record has an aggregate 8192-byte limit.
+const FramingText = Type.String({ minLength: 1, maxLength: 8192 });
+const FramingId = Type.String({ minLength: 1, maxLength: 8, pattern: "^[A-Za-z0-9]+$" });
+const FramingOption = Type.Object(
+  {
+    id: FramingId,
+    name: FramingText,
+    summary: FramingText,
+    pay: Type.Array(FramingText, { minItems: 1, maxItems: 8192 }),
+    tag: Type.Optional(FramingText),
+    keep: Type.Optional(Type.Array(FramingText, { maxItems: 8192 })),
+    rightWhen: Type.Optional(FramingText),
+    obligation: Type.Optional(FramingText),
+    next: Type.Optional(Type.Union([Type.Literal("pass"), Type.Literal("hold"), Type.Literal("person")])),
+    reversible: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false },
+);
+
+export const ViewerDecision = Type.Object(
+  {
+    occurrenceId: SubjectId,
+    questionDigest: Sha256Digest,
+    receiver: Type.String({ minLength: 1, maxLength: 512 }),
+    destination: Type.Union([
+      Type.Object({ kind: Type.Literal("pull"), ...PullIdentity }, { additionalProperties: false }),
+      Type.Object({ kind: Type.Literal("issue"), issueRef: IssueDependencyRef }, { additionalProperties: false }),
+    ]),
+    key: IdToken,
+    framingDigest: Type.String({ minLength: 12, maxLength: 12, pattern: "^[a-f0-9]{12}$" }),
+    framing: Type.Object(
+      {
+        schema: Type.Literal("parked-decision/v1"),
+        class: FramingText,
+        call: Type.Object(
+          {
+            id: FramingId,
+            question: FramingText,
+            options: Type.Array(FramingOption, { minItems: 2, maxItems: 8192 }),
+            recommended: FramingId,
+            why: FramingText,
+          },
+          { additionalProperties: false },
+        ),
+        steps: Type.Array(FramingText, { maxItems: 8192 }),
+        alreadyDone: FramingText,
+        facts: Type.Optional(Type.Array(
+          Type.Object({ text: FramingText, source: FramingText }, { additionalProperties: false }),
+          { maxItems: 8192 },
+        )),
+        interplay: Type.Optional(Type.Array(
+          Type.Object({ from: FramingText, to: FramingText, text: FramingText }, { additionalProperties: false }),
+          { maxItems: 8192 },
+        )),
+        sheet: Type.Optional(FramingText),
+      },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+
 export const ViewerRowUpdate = Type.Object(
   {
     workId: SubjectId,
@@ -1465,6 +1587,8 @@ export const ViewerRowUpdate = Type.Object(
     hostId: Type.Optional(Type.Union([Hex128, Type.Null()])),
     prNumber: Type.Optional(Type.Integer({ minimum: 1, maximum: 99_999_999 })),
     issueKey: Type.Optional(SubjectId),
+    issueRef: Type.Optional(IssueDependencyRef),
+    mergeTarget: Type.Optional(ViewerMergeTarget),
     title: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
     url: Type.Optional(Type.String({ minLength: 8, maxLength: 512 })),
     state: WorkRowState,
@@ -1534,6 +1658,7 @@ export const ViewerInboxItem = Type.Object(
     repoId: RepoSlug,
     occurrenceId: Type.Optional(SubjectId),
     questionDigest: Type.Optional(Sha256Digest),
+    decision: Type.Optional(ViewerDecision),
     category: Type.Union([
       Type.Literal("needs-decision"),
       Type.Literal("escalated-effect"),

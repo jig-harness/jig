@@ -20,7 +20,10 @@ import { join, resolve } from "node:path";
 import Ajv2020, { type ErrorObject } from "ajv/dist/2020";
 import { cli } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
-import { verifyProtocolMarkdownAnchors } from "./hub-protocol-anchors.ts";
+import {
+  parseCatalogRows,
+  verifyProtocolMarkdownAnchors,
+} from "./hub-protocol-anchors.ts";
 import { verifyOperationRegistry } from "./hub-protocol-registry.ts";
 import { checkSharedRuntimeSemantics } from "./hub-protocol-semantics.ts";
 
@@ -539,13 +542,40 @@ function diffSets(
   }
 }
 
+function verifyMatrixRows(
+  catalog: string,
+  matrix: string,
+  failures: string[],
+): Set<string> {
+  const matrixOps = new Set<string>();
+  const rows = parseCatalogRows(catalog);
+  // Prose references cannot discharge an operation's verification obligation.
+  const rowPattern =
+    /^\| `(OP-[A-Z]+-\d+)` `([^`\n]+)` \| ([ABCD]) \| .+? \| .+ \|$/gm;
+  for (const [, id, kind, risk] of matrix.matchAll(rowPattern)) {
+    if (!id) continue;
+    if (matrixOps.has(id))
+      failures.push(`duplicate verification row for ${id}`);
+    matrixOps.add(id);
+    const expected = rows.get(id);
+    if (expected && expected.kind !== kind)
+      failures.push(
+        `verification-matrix.md: ${id} expected ${expected.kind}, found ${kind}`,
+      );
+    if (expected && (risk === "D") !== (expected.scope === "later"))
+      failures.push(
+        `verification-matrix.md: ${id} risk conflicts with ${expected.scope} scope`,
+      );
+  }
+  return matrixOps;
+}
+
 function verifyOperationTraceability(
   protocolDir: string,
   failures: string[],
 ): number {
-  const catalogOps = new Set(
-    readFileSync(join(protocolDir, "catalog.md"), "utf8").match(OP_ID_RE) ?? [],
-  );
+  const catalog = readFileSync(join(protocolDir, "catalog.md"), "utf8");
+  const catalogOps = new Set(catalog.match(OP_ID_RE) ?? []);
   const detailedOps = new Set<string>();
   for (const sub of SUB_CATALOGS) {
     const text = readFileSync(join(protocolDir, sub), "utf8");
@@ -554,11 +584,11 @@ function verifyOperationTraceability(
       if (id !== undefined) detailedOps.add(id);
     }
   }
-  const matrixOps = new Set(
-    readFileSync(join(protocolDir, "verification-matrix.md"), "utf8").match(
-      OP_ID_RE,
-    ) ?? [],
+  const matrix = readFileSync(
+    join(protocolDir, "verification-matrix.md"),
+    "utf8",
   );
+  const matrixOps = verifyMatrixRows(catalog, matrix, failures);
   diffSets(
     catalogOps,
     detailedOps,
@@ -580,7 +610,7 @@ function verifyOperationTraceability(
     failures,
   );
   diffSets(
-    matrixOps,
+    new Set([...matrixOps, ...(matrix.match(OP_ID_RE) ?? [])]),
     catalogOps,
     (id) =>
       `${id} appears in verification-matrix.md but is missing from catalog.md`,

@@ -1,0 +1,423 @@
+# Storage for the hosted hub
+
+A lost reply must never start work twice. A source change must reach
+both the person viewing a pull request and the decision about whether
+to publish it, even when the dispatcher is offline.
+
+This Stage 3a proposal maps the [protocol](../hub-protocol/README.md)
+and [data requirements](../hub-data.md) to one logical store. SQLite
+ships at cutover. PostgreSQL follows as the first infrastructure
+priority. These are review schemas and [trial results](trial/README.md).
+They leave the shipped plugin, local harness and external records intact.
+
+- [Every operation](operations.md) lists its reads, invariant, write set and replay class.
+- [Authority](authority.sql) and [inventory](inventory.sql) define the new local tables and indexes.
+- [The recovery log](anchor.sql) lives on independent durable storage outside every hub backup.
+- [First installation](cutover.md) provisions an independent hub and covers exclusion of earlier writers.
+- [Admission proof](proof/README.md) checks whether recovery could grant another launch in a model of one reservation.
+- [Snapshot comparison](benchmark/README.md) measures the cost of retaining authorized pages across source changes.
+
+Run `bun tools/design/verify-hub-storage.ts` from the repository root to
+check the mapping against the operation registry, load empty SQLite stores
+and test constraints and lookup paths. Use `--trial` for the
+[recovery experiment](trial/README.md) or `--benchmark` for the
+[snapshot comparison](benchmark/README.md). Both options need Docker
+and a local PostgreSQL image. The default checks need neither. The [verification matrix](../hub-protocol/verification-matrix.md)
+still governs implementation.
+
+## Physical layout
+
+Provision a database per [instance](../../GLOSSARY.md#hub-instance).
+Resolve it from authenticated listener configuration and verify
+`instance_root` against the pinned identity on every connection.
+Bootstrap exactly one directory and one work row in `partition_head`.
+Reject missing rows on startup. Only provisioning may insert partitions.
+Column `p` names a [partition](../../GLOSSARY.md#hub-partition).
+Use typed, collision-free encodings of stable repository, tracker and
+host identities. Instance identity is implicit only inside this database.
+Include it in external references, log entries, exports, jobs and caches.
+
+Both engines run the same design SQL. Store identifiers and closed
+enums as text, canonical [`RFC 8785`](../hub-protocol/ordering-and-recovery.md#canonical-encodings-and-digest-definitions)
+JSON as text, digests with their algorithm prefix, flags as constrained
+integers and time as integer epoch milliseconds. Bind counters and
+milliseconds as exact integers within the wire schema's bounds. Reject
+invalid storage classes and out-of-range values on input, read and
+transfer. Use UTF-8 byte order for identifiers and encoded sort keys.
+
+| Adapter | Physical choices | Transaction boundary |
+| --- | --- | --- |
+| SQLite | Local file, integer affinity for `BIGINT`, `BINARY` comparison, foreign keys on for each connection, write-ahead logging and full synchronization | One gated writer, `BEGIN IMMEDIATE` before deciding. Keep read transactions short and checkpoint outside decisions. |
+| PostgreSQL | Dedicated UTF-8 database with C collation, `BIGINT`, synchronous commit, logged tables, partial and composite B-tree indexes as shown | Read committed with `SELECT … FOR UPDATE` on the existing partition head before reading decision inputs. Use fresh statements after locking. Use repeatable read for snapshot construction. |
+
+Define the storage interface around complete operations.
+Each [Drizzle](../../GLOSSARY.md#drizzle) adapter owns its SQL, decoding,
+constraints and transaction handle. Expose decisions such as claim,
+consume and apply-source-change. No caller supplies a table name or
+generic row edits. Require a supported schema version and exact typed
+payload for each `event_record` family. Use the highest revision per
+entity, reject divergent repeats and keep deletion markers. Put scope,
+timing and indexed selectors in columns. Keep details like the exact
+join challenge, proof, request arguments and delivery receipt in
+restricted bodies or independently sealed payloads. Keep signing keys
+outside the restored database. Never log raw viewer tokens, local
+personal credentials or worker secrets.
+
+### Durable records from first use
+
+The hub owns all these records from its first transaction. Storage
+names in the protocol such as `hub_joins` describe logical records.
+
+| Responsibility | Representation |
+| --- | --- |
+| Enrollment and access | Directory join, enrollment, revocation and audit events in `event_record` keyed by join ID or host and enrollment generation. Bind key fingerprints, challenge, attempts and expiry. Use `credential`, `host_profile`, `incarnation_history` and local access revisions for current decisions. |
+| Source coverage | Source events keyed by target, producer and fact family. Preserve revision, coverage, validators, freshness and provenance including thread roots, held comments, checks, reviews and merged file evidence. Rebuild projections from verified observations. |
+| Delivery and refresh | Record intake ID, body digest and pending refresh or sealed body in source events before acknowledgement. Keep budget counters by source and window. Append scheduled job events by job ID with due time, lease and progress. Rebuild the due queue from the latest revisions on restart and recheck under the partition lock before running. |
+| Reports and feeds | Persist per-boot report and acknowledgement checkpoints in host events. Keep raw observations and stream deltas separately. A gap requires resynchronization. |
+| Work | Store owner generations in `owner_lease`, attempts and effects under work IDs and current controls in `control_request`. |
+
+## Decision order
+
+1. Authenticate, check generation and grant, reserve each signed nonce
+   atomically through `(expires + 30) * 1000`. Use a fresh nonce on retry.
+   Perform remote lookups before taking the writer lock. All writers,
+   including maintenance, use one active fenced coordinator. Take needed
+   partition locks in directory, work, then byte-sorted remaining order.
+   Reserve directory lock also for keyed operations routable to multiple
+   destination partitions, so changing target cannot race the global
+   replay key. Fail closed on missing locks.
+2. Lock existing `source_fence` rows by sorted source partition and
+   target for **all** inputs to claim, reserve and consume. Missing
+   inputs block admission. A new source writer creates its row under
+   the source partition lock. Every source mutation, including a refresh
+   after a read, takes the same target lock, advances `latest` and stores
+   the facts and unapplied `invalidation` together. Hold through append
+   and commit. Apply deltas in order to `work_input` under the work lock,
+   then mark each source obligation complete separately. After a crash,
+   an already applied watermark only needs marking. Require matching
+   watermarks and zero outstanding obligations. Never let a held source
+   lock wait for a work lock.
+3. Recheck local grant, current incarnation, generation and binding.
+   Check keyed replay **before** offer freshness. For new decisions
+   validate evidence, eligibility, budgets, controls, live lease and
+   owner generation, real branch and shared item locks. Record exact
+   values, previous revisions, removals, actor, receipt, remaining budget
+   and refresh events. Ordinary refusals append nothing. Commit a
+   durable idempotent refusal only where the contract requires one.
+4. Under the lock, persist any referenced immutable payload independently
+   and verify its digest. The sole external call inside this section is
+   the bounded recovery append including its payload. The anchor locks
+   the coordinator and partition head, verifies the current
+   `coordinatorFenceToken`, previous sequence and digest, inserts the
+   versioned decided transition at the next sequence and advances the
+   head in **one transaction**. Directory entries also serve as the
+   authorization ledger. Give each decision a unique internal `op_id`,
+   independent of registry operation and nullable retry key.
+5. After durable confirmation apply exactly that decision, including
+   replay outcome, local change event and `partition_head`, atomically.
+   Commit, then check the token inside the signing boundary and recheck
+   the grant before sending. Never release an effect on an unsigned,
+   late or replayed admission. Multi-partition changes use separately
+   logged, resumable steps. Under joint admin locks keep the stop and
+   notifications in work, with directory used to authorize it.
+
+Proposed contention limit is two retries with jitter inside the original
+deadline for busy, deadlock or serialization errors **before** any
+append attempt. Reacquire and recheck everything. Never retry a client
+admission automatically. On uncertain append or failed local commit,
+close the coordinator to further decisions and signatures before
+releasing competing work. Fence the old coordinator externally, drain
+or terminate old database writers, then inspect the fenced tail. This
+also applies on startup after process or connection loss. Compare
+sequence, operation, digest and prior state. Apply a missing confirmed
+entry once. An absent entry is final only after fencing. A delayed
+append cannot then land. Never repeat an external action on replay.
+
+### Grants, claims and handoff
+
+For narrowing, the directory logs the surviving scope and propagation
+obligations, closes admissions, tokens and polls, then disables each
+local revision and affected leases under its partition lock. Confirm
+only when all destinations acknowledge. On widening approve first,
+enable locally second. Resume partial changes closed. The local
+disable orders against an in-flight consume. Preserve earlier
+admissions and all corresponding locks. Retire boot identifiers
+permanently and propagate a successor the same way, keeping outstanding
+invocations bound to the original boot.
+
+For `OP-HOST-09` keep one `owner_lease` row per stable forge and
+repository identity. Under the work lock verify owner eligibility and
+the host, incarnation and grant. After release or expiry plus the
+60-second drain margin, check outstanding duties and effects before
+reassignment. Advance the retained generation on each new acquisition,
+including by the same host. Renewal and release require the current
+lease ID and generation. Preserve the generation floor on release.
+Check it again before policy sync and duty admission.
+
+Key `exclusive_target` on canonical source repository identity and
+full branch ref, or tracker workspace and item identity. Acquire the
+complete set atomically. An attempt can reserve only its own resources.
+A null reservation holds the target for the attempt. Binding it requires
+a matching effect for the same attempt by composite foreign key. Check
+the effect state and exact target before changing a lock.
+Expire an unused reservation after 60 seconds or abandon conditionally
+against consume. Before consuming a push require a durable matching
+proposal and patch digest. Record possible start or send at consume.
+Hold launch through proven exit and zero live processes, retain attempt
+through publication and reject terminal closure with unresolved effects.
+An escalated lock survives all lease expiry until verified resolution.
+There are no offline managed starts.
+
+For the [effect state machine](../hub-protocol/ordering-and-recovery.md),
+only `reserved` and `abandoned` have no invocation. Expiry closes an
+unused reservation as abandoned, retaining the reason in evidence.
+Worker cancellation requests an exit and cannot close a consumed
+effect. A successful launch acknowledgement records `running`, then
+`settled` on proven exit. Successful publication records
+`confirmed-applied`. SQL checks these row shapes, invocation length
+and uniqueness. The adapter verifies the exact hexadecimal encoding,
+prior state, proof and authority under the work lock before append.
+
+The host journals consume-pending before sending, then persists
+handoff-started or burned-unused under its local writer lock. The
+work partition keeps `burn_anchor` by host, incarnation and sequence.
+Initialize canonical genesis at zero. The highest verified sequence
+is the live tip. Preserve prior anchors for concurrent lanes. Extend
+only after validating a contiguous hash chain from a retained base
+through the live tip. Verify the signed burn against the original
+reservation and invocation, checkpoint, independent local rollback
+guard and [proof rules](../hub-protocol/ordering-and-recovery.md).
+Commit verified advancement with settlement. A stale signer may
+re-sign once against the live tip with a fresh key. Escalate on
+overflow beyond 256 entries. Never truncate a proof.
+
+## Replay horizons
+
+| Class | Durable identity and lower bound |
+| --- | --- |
+| `read-idempotent` | No reusable authority. Cache only through grant and evidence expiry. A refresh uses source ordering, a new login challenge has its own expiry. |
+| `state-idempotent` | Keep revision, sequence or tombstone through the last possible replay and restore. Retired incarnations never become available. Retain admitted delivery IDs at least seven days and while pending. |
+| `keyed-replay` | Within the instance use stable caller, operation and key across boots, partitions and token rotation. Bind the canonical payload digest. Keep the outcome through all valid retries, delivery windows, open obligations, settlement and supported restores. |
+| `at-most-once-no-retry` | Keep spent identity and settlement proof through outstanding risk and restore. Return no replacement secret or admission. Inspect, revoke, reconcile or escalate on loss. |
+| `local-one-use-handoff` | Retain local invocation and chain until acknowledged settlement, all dependent proofs and rollback risk clear. Retain hub anchors while that boot can participate in any proof or recovery. Standalone runs retain their own local records. |
+
+A different digest fails with `409 key-reused`. A repeat returns the
+same authorized outcome. A claim returns the original live lease or
+`lease-expired` / `attempt-closed`, even after the offer expired.
+Record duty offers by owner and offer ID, Slack by destination and
+occurrence or workspace and interaction, and outbound delivery by
+subscription and delivery ID.
+A receiver's deduplication deadline bounds sends even if the record
+lives longer. No resend on uncertain non-idempotent delivery.
+
+The general keyed retry period has no fixed end in Stage 2.
+The proposed default leaves `retain_until` null (protected) until the last
+possible replay is demonstrably bounded. Keep minimal outcome metadata,
+never reuse a key, purge sensitive payloads on schedule and retain
+only a non-reversible spent-key marker after authorized replay becomes
+impossible. Exclude expiry from ordinary chart and feed trimming.
+A finite retry period would need a protocol decision before adopting
+time-based eviction.
+
+## Lookups while decisions are serialized
+
+Run `bun design/hub-storage/check-authority.ts` from the repository root.
+The [check](check-authority.ts) tries each wire effect kind and state
+with and without an invocation. It also compares SQLite query plans
+before and after removing the following indexes from an in-memory copy.
+
+| Decision | Lookup |
+| --- | --- |
+| Apply source invalidation | `target_orders` finds the work IDs for a target |
+| Hold or stop work (`OP-VIEW-10`, `OP-VIEW-12`) | `work_offers` finds outstanding offers to cancel across hosts |
+| Inspect or settle a reservation (`OP-EFF-03`, `OP-EFF-04`) | `held_targets` checks for locks held by that attempt and reservation. The primary key still excludes conflicting owners by resource. |
+
+On 2026-12-17 SQLite 3.53.4 used covering index searches for these
+lookups on 10,000 synthetic orders with one offer, attempt and lock
+each. Removing the indexes gave full scans with identical answers.
+For 10,000 claim receipts with no message ID or expiry, `dbstat`
+reported 388 KiB for full secondary indexes on message and expiry,
+versus 8 KiB for the partial indexes. Both variants keep every
+logical replay key unique. Recheck mixed intake batches and finite
+horizons, where more entries will need indexing. Compare actual plans,
+write cost and writer wait on both adapters before release. Drop a
+lookup index if the adapter already knows the primary key or maintaining
+the index costs more than the search saves.
+
+## Source writes
+
+For [connector batches](../hub-protocol/ordering-and-recovery.md#source-batch-replay)
+hold the directory lock for both global replay identities, then the
+one authorized source partition lock and the affected target locks.
+Store the original envelope ID in `replay.message_id` and the payload
+key in `retry_key`. Reject mixed partitions before any append. Include
+the complete acceptance reply and each observation’s trust level
+and provenance in the decision. Recheck both identities before applying
+staleness rules. A failed local commit after append pauses competing
+decisions across the instance until replay restores both identities.
+
+Store connector hints and trusted confirmations as distinct
+`event_record` families by binding, target, fact family and source
+revision. Preserve provenance and confidence in derived work inputs,
+restore and transfer. An unverified hint can prompt refresh, invalidate
+a comparison or inform a scoped display. It cannot replace a trusted
+confirmation or establish eligibility. Recheck current trusted evidence
+before claim, launch, repair, publication, merge and follow-up.
+
+## Inventory and scoped reads
+
+Build `source_item` from the forge and tracker even with zero hosts.
+Key issues on tracker instance, namespace and immutable item ID,
+and pulls on forge, stable repository and pull identity. Encode these
+tuples in `item`. Preserve source kind and state even before enrichment.
+A missing issue key, title or tracker-to-repository binding stays null.
+Keep unbound items out of viewer rows, counts and work eligibility until
+a verified binding supplies the required repository and the viewer is
+authorized. Never infer a binding from a display label. Map IDs to work IDs,
+and store independently versioned fact families in source events. Encode canonical `issueRef` and the full comparison identity
+for `mergeTarget` in versioned item events. `presence` distinguishes
+absent, known empty and explicit null fields. A host overlay cannot
+resurrect closed work. Use an `item_edge` row per assertion. Retain the producer,
+source scope and fact family in `assertion_source`, with its revision
+and retraction history in link events. Retract only that producer’s
+covered assertion. Collapse authorized surviving assertions by endpoint
+pair and relationship. Traverse both indexes for `linkedIssues[]` and `linkedPulls[]` and deduplicate
+independent assertions. Use `epicId`, parent and directed `blockedBy[]`
+edges. Flag cycles or incomplete visibility as unknown eligibility.
+Scope both ends before traversal. Store issue labels, pull labels and
+requested reviewers as separate facets. Match any/all/none within
+each family. Apply assignee, author, draft, workflow, drive, blocker
+and time predicates to the permitted fields. Use exact issue and pull
+indexes plus bounded literal title search for lookup and `titleContains`.
+Retain native pull statistics and invalidate readiness on either
+commit change. Expire at the earliest evidence deadline, at most
+ten minutes. Emit Checking and remove stale commands. Publish Work and
+Merge in one stream revision, removing confirmed conflicts from Merge.
+Keep recently done tracker projections for 14 days by default, distinct
+from seven-day closed forge evidence.
+
+1. Resolve effective grant and [scopeDigest](../hub-protocol/ordering-and-recovery.md#canonical-encodings-and-digest-definitions).
+   Intersect `scope_member` with resources and requested `hostIds[]`
+   before joins, counts, facets or sort. Unknown and hidden hosts
+   produce identical empty matches. Shared profiles enforce null
+   ownership. Intersect shared workload, usage and occupancy with
+   visible repositories and teams before computing capacity. Host-wide
+   posture alone follows the fleet visibility rule. No private paths.
+2. In one consistent read capture authorized data and stream heads.
+   Pin page one's feed position through the last page. For arbitrary
+   sort combinations materialize a bounded immutable query result,
+   publishing header and rows together after grant revalidation.
+   Encode each normalized sort value as ordered bytes with explicit
+   null rank, fixed-width unsigned integers or escaped terminated
+   strings. Complement descending components and hex encode. End
+   with stable ID, using work ID on work lists. Seek
+   `(sort_tuple,stable_id) > (?,?)` within the indexed watermark and
+   fetch limit plus one. Cap concurrent builds, bytes and lifetime.
+   Refuse overload without truncating results silently. Benchmark
+   first-page materialization against the [profiles](../hub-data.md#benchmark-profiles).
+3. Authenticate the full protocol tuple (instance, audience, operation,
+   principal, grant revision, scope digest, query digest including
+   filters and sort, watermark and seek tuple) with a keyed hash
+   message authentication code (HMAC). Bind stream cursors separately
+   to subscription and heads. Rotate on restore. Reject tampering or
+   query changes, invalidate trimmed or purged snapshots, revalidate
+   grant before every emission including split parts. Apply all parts
+   before advancing the cursor. Bound cached data by the earliest
+   underlying expiry or withdrawal. Clients also expire readiness
+   offline from `meta.serverTimeMs`.
+
+### Choosing a snapshot representation
+
+The [paired Team-size experiment](benchmark/README.md) compared copying
+authorized rows into `query_row.body` with pinning ordered IDs and immutable
+versions in a typed Work projection. Pins reduced live storage in both
+engines. Copies had lower 95th-percentile first-page and write latency in
+both run orders. Keep copies as the simple baseline and test pins for
+frequently rebuilt or highly overlapping views. The shipping choice remains
+open.
+
+Pin every contributing version through expiry so later pages never join
+newer facts. Recheck grants and visibility at emission, invalidate snapshots
+on purge or expiry and never share principal-specific output. Under the
+[Team workload](../hub-data.md#benchmark-profiles), compare first and
+subsequent page latency, bytes written and retained, writer waits and
+admission latency in real adapters including Work and Merge, concurrent
+readers, source updates and purge. Reject either design on missing,
+duplicated, stale or unauthorized rows.
+
+## Facts to keep from cutover
+
+Commit observations in the originating partition alongside acceptance,
+including event and observation times, binding, source, revision,
+coverage, external actor (`externalActorId`) and nullable mapped
+`principalId`. Preserve the original forecast, units, scope, routing,
+model, effort, harness, procedure, execution times, parent and child
+runs, outcome and later corrections. Keep the approved connector IDs,
+usage totals and cost basis in typed details. Store every
+`usage.tokenBreakdown[]` line and `appliedContextBundles[]` reference
+in order. Keep `learningSignals[]` as advisory facts, including optional
+artifact references in details. Never infer approval or initiate a write
+from a signal. Missing facts remain unknown.
+
+Fold the latest revision per source event into work via durable
+refresh events. Deduplicate provider charges across reporters and
+parent totals. Without reliable charge identity leave attribution
+incomplete. Keep open-work contributions beyond raw expiry, allocate
+only measured parts and transfer once at verified merge. Preserve
+charge-date spend separately. Compute `metrics24h` from authorized
+attempt completions, failures, aborts, median duration, occupied slot
+time over available slot time and optional token summary. Return null
+for missing inputs. Offline capacity contributes no current slots.
+
+Use [measurement retention](../hub-data.md#storage-and-retention)
+from period end in universal time. Keep individual numeric evidence
+28 days, daily totals, counts, denominators, missing counts and fixed
+histograms 400 days and monthly summaries 24 months. Publish before
+trim or mark a gap. Use one resolution per interval. Recompute affected
+periods on late revisions or deletion. Withdraw dependent summaries,
+caches and exports when reconstruction is impossible.
+
+## Restore and transfer
+
+Fence writers before reading the external tail. Verify instance,
+versions, payloads, sequence continuity and independent checkpoint
+digests. Replay with original preconditions and purge markers through
+each partition head. Missing evidence, unknown latest sequence or a
+local head ahead of its anchor keeps recovery paused. Protect retained
+logs back to the oldest supported backup. Propagate deletion markers
+outside the restore set through the lifetime of every recoverable copy.
+Purge independent payloads and backups when obligations end.
+
+For an engine move, freeze the verified source. Compare sorted,
+canonical typed rows including explicit nulls by table and primary
+key at both ends, with counts and cryptographic digests. Include all
+authority even after its original log expired, including grants,
+locks, budgets, replay outcomes, deletions and pending requests.
+Verify destination checkpoints against the same independent log.
+Rebuild derived streams and invalidate cached cursors. Require the
+same proof before switching back.
+
+On restore advance the independent recovery epoch before any listener
+opens. Cancel old challenges and cursors. Quarantine at least six
+minutes, reconcile outstanding effects to settlement or explicit
+escalation with locks, then advance and verify external authority
+bindings before admitting work. Follow [the recovery sequence](../hub-protocol/ordering-and-recovery.md).
+
+## Other engines
+
+Documentation assessment on 2026-12-17, with no support claim or trial.
+
+- [Embedded Turso](https://docs.turso.tech/tursodb/concurrent-writes)
+  can reject conflicting concurrent writes. Require a serialized writer
+  and reconcile any conflict after append. For [managed Turso](https://turso.tech/what-is-turso)
+  separately prove remote transaction lifetime, lost commit recovery
+  and authoritative readback through the selected driver.
+- [D1 batches](https://developers.cloudflare.com/d1/worker-api/d1-database/)
+  roll back on failure. A guard matching zero rows must also suppress
+  every dependent write. The independent append between decision and
+  commit remains unproven, as does fit within [service limits](https://developers.cloudflare.com/d1/platform/limits/).
+- [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)
+  could isolate each partition with all work in one object. A local
+  transaction cannot alone fence another object's source changes.
+  Prove the shared ordering point and independent append across
+  restarts before considering deployment.
