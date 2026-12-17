@@ -499,6 +499,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.442.1] - 2026-12-17
+
+### Fixed
+
+- On Jira, listing site labels (and the other offset-paged Jira listings) now notices one or more labels or items deleted while the pages are read: the pager walks back to the first item it has not kept and retries the page once from there, so names that shifted onto the previous page are no longer missed, and `validate-labels.ts --check-tracker` no longer reports a deleted label as missing from the tracker. **Consumer action:** none.
+
 ## [0.442.0] - 2026-12-17
 
 Enrolled dispatchers now read parked review threads, reviewer-failure check runs and reviews, execution-plan merge proofs, and pickup-condition pull-request liveness from the hub's world-view copy without adding GitHub App permissions.
@@ -15891,7 +15897,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.1...HEAD
+[0.442.1]: https://github.com/jig-harness/jig/compare/v0.442.0...v0.442.1
 [0.442.0]: https://github.com/jig-harness/jig/compare/v0.441.0...v0.442.0
 [0.441.0]: https://github.com/jig-harness/jig/compare/v0.440.1...v0.441.0
 [0.440.1]: https://github.com/jig-harness/jig/compare/v0.440.0...v0.440.1
