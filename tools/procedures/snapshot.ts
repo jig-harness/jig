@@ -185,6 +185,8 @@ interface Work {
   input: CaseInput;
   history: History;
   policy: SanitizePolicy;
+  /** Ends the evidence collection early. */
+  signal?: AbortSignal;
 }
 
 /** What a reader answered: its facts as canonical JSON, null when there are none, and what it says is lacking. */
@@ -211,9 +213,9 @@ function gapText(gap: string, policy: SanitizePolicy): string {
 /** Ask one reader. It throws what the reader throws, and for an answer of no known form. */
 async function ask(
   reader: EvidenceReader,
-  { input, history, policy }: Work,
+  { input, history, policy, signal }: Work,
 ): Promise<Answer> {
-  const result = await reader.read(history, input);
+  const result = await reader.read(history, input, signal);
   if (result.coverage === "unavailable")
     return { facts: null, gap: gapText(result.gap, policy) };
   if (beyondJson(result.facts)) return BEYOND_JSON;
@@ -367,6 +369,7 @@ export async function buildSnapshot(
   source: { gitDir: string; repository: string },
   readers: readonly EvidenceReader[],
   policy: SanitizePolicy,
+  signal?: AbortSignal,
 ): Promise<
   Outcome<CaseSnapshot, "invalid" | "unreadable" | "unsafe-evidence">
 > {
@@ -382,7 +385,12 @@ export async function buildSnapshot(
   const { gitDir } = source;
   const history = await openHistory({ gitDir, repository, base, head });
   if (!history.ok) return history;
-  const work: Work = { input: input.value, history: history.value, policy };
+  const work: Work = {
+    input: input.value,
+    history: history.value,
+    policy,
+    ...(signal === undefined ? {} : { signal }),
+  };
   try {
     return await freeze(work, readers);
   } finally {

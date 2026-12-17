@@ -1,0 +1,3 @@
+version: 1
+procedures:
+  ci/efficiency: ci/efficiency/procedure.yaml
