@@ -87,8 +87,8 @@ function matchesRow(row: Fields, linked: boolean, serverTime: number) {
     return (
       target.forgeId === row.forgeId &&
       target.pullId === row.pullId &&
-      (!isRecord(mergeTarget) ||
-        Object.keys(target).every((key) => target[key] === mergeTarget[key]))
+      isRecord(mergeTarget) &&
+      Object.keys(target).every((key) => target[key] === mergeTarget[key])
     );
   }
   return (

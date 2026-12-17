@@ -250,18 +250,21 @@ Preserve the disagreement and withhold affected conclusions until
 authoritative reconciliation. Do not infer deletions or use delivery
 order to break ties.
 
-For a bounded approval-history snapshot, retain at most 1,024 slices under its
-`historySnapshot.snapshotDigest`. The digest is SHA-256 over the canonical
-JSON encoding of the immutable source identity, base ref, effective decision,
-requirements digest (or null), and the ordered complete event sequence;
-recompute it before retaining or assembling any slice. Require a common page
-count, one slice per page and a final-page `complete` marker before assembling
-it. Reject a page outside the declared count, a duplicate page with different
-content, inconsistent page counts, a digest mismatch, or a completion marker
-on any page other than the final one as `invalid-request`. Withhold all
-assembled-history conclusions until every page and the final marker are
-present. The marker confirms delivery of that snapshot only; every paged
-slice remains `coverage: "partial"`.
+For a bounded approval-history snapshot, retain at most 1,024 untrusted slices
+under the immutable source identity and `historySnapshot.snapshotDigest`. The
+digest is SHA-256 over the canonical JSON encoding of that identity, base ref,
+effective decision, requirements digest (or null), and the ordered complete
+event sequence. A receiver cannot recompute it from one page, so it first
+retains bounded slices without deriving any history conclusion. Once it has a
+common page count, one slice per page and the final-page `complete` marker, it
+assembles the pages in page order, verifies consistent base, decision and
+requirements fields, recomputes the digest over the full sequence and only
+then uses the snapshot. Reject a page outside the declared count, a duplicate
+page with different canonical content, inconsistent page counts, repeated
+event IDs, a digest mismatch, or a completion marker on any page other than
+the final one as `invalid-request`. Withhold all assembled-history conclusions
+until every page and the final marker are present. The marker confirms delivery
+of that snapshot only; every paged slice remains `coverage: "partial"`.
 
 Fence each trusted read against newer observations and grant changes.
 A delayed response cannot replace a newer decision. Keep unconfirmed

@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
 import example from "../../design/hub-protocol/fixtures/accepted/viewer-approval.json";
-import { hasCompleteApprovalHistorySnapshot } from "./hub-approval-evidence.ts";
+import {
+  approvalHistorySnapshotDigest,
+  hasCompleteApprovalHistorySnapshot,
+} from "./hub-approval-evidence.ts";
 import { checkSharedRuntimeSemantics } from "./hub-protocol-semantics.ts";
+
+const snapshotSource = {
+  forgeId: "github:example",
+  pullId: "pull-1",
+  repoId: "example/repository",
+};
 
 function rejected(payload: unknown) {
   expect(
@@ -128,11 +137,7 @@ test("linked approvals bind the same revision as their own pull summary", () => 
   linked.mergeTarget.evidenceRevision += 1;
   rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
   delete (linked as Record<string, unknown>).mergeTarget;
-  expect(
-    checkSharedRuntimeSemantics({
-      payload: { items: [{ linkedPulls: [linked] }], serverTimeMs },
-    }),
-  ).toEqual([]);
+  rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
 });
 
 test("a redacted history may be partial beside a complete current summary", () => {
@@ -196,13 +201,39 @@ test("approval history waits for every consistent retained page", () => {
     totalPages: 2,
     complete: true,
   };
-  expect(hasCompleteApprovalHistorySnapshot([second])).toBe(false);
-  expect(hasCompleteApprovalHistorySnapshot([second, first])).toBe(true);
-  const conflicting = structuredClone(first);
-  conflicting.events = [];
-  expect(hasCompleteApprovalHistorySnapshot([first, conflicting, second])).toBe(
+  const events = first.events as unknown[];
+  first.events = events.slice(0, 3);
+  second.events = events.slice(3);
+  const completeDigest = approvalHistorySnapshotDigest(snapshotSource, [
+    first,
+    second,
+  ]);
+  (first.historySnapshot as Record<string, unknown>).snapshotDigest =
+    completeDigest;
+  (second.historySnapshot as Record<string, unknown>).snapshotDigest =
+    completeDigest;
+  expect(hasCompleteApprovalHistorySnapshot(snapshotSource, [second])).toBe(
     false,
   );
+  expect(
+    hasCompleteApprovalHistorySnapshot(snapshotSource, [second, first]),
+  ).toBe(true);
+  const conflicting = structuredClone(first);
+  conflicting.events = [];
+  expect(
+    hasCompleteApprovalHistorySnapshot(snapshotSource, [
+      first,
+      conflicting,
+      second,
+    ]),
+  ).toBe(false);
+  const reordered = structuredClone(second);
+  reordered.events = [...(reordered.events as unknown[])].reverse();
+  expect(
+    hasCompleteApprovalHistorySnapshot(snapshotSource, [first, reordered]),
+  ).toBe(false);
   (second.historySnapshot as Record<string, unknown>).totalPages = 3;
-  expect(hasCompleteApprovalHistorySnapshot([first, second])).toBe(false);
+  expect(
+    hasCompleteApprovalHistorySnapshot(snapshotSource, [first, second]),
+  ).toBe(false);
 });

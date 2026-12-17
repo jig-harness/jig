@@ -1,4 +1,5 @@
 import { isRecord } from "../../lib/record.ts";
+import { createHash } from "node:crypto";
 import type { SemanticViolation } from "./hub-protocol-semantics.ts";
 
 type Fields = Record<string, unknown>;
@@ -7,8 +8,20 @@ type SnapshotSlice = {
   digest: string;
   page: number;
   totalPages: number;
+  evidence: Fields;
   content: string;
 };
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
 
 function snapshotSlice(slice: unknown): SnapshotSlice | undefined {
   if (!isRecord(slice) || slice.coverage !== "partial") return;
@@ -31,15 +44,50 @@ function snapshotSlice(slice: unknown): SnapshotSlice | undefined {
     digest: String(snapshotDigest),
     page: Number(page),
     totalPages: Number(totalPages),
-    content: JSON.stringify(slice),
+    evidence: slice,
+    content: canonicalJson(slice),
   };
+}
+
+export function approvalHistorySnapshotDigest(
+  source: Fields,
+  evidence: Fields[],
+): string | undefined {
+  const first = evidence[0];
+  if (!first) return;
+  const events = evidence.flatMap((slice) => slice.events);
+  if (!events.every(isRecord)) return;
+  const eventIds = events.map((event) => event.eventId);
+  if (new Set(eventIds).size !== eventIds.length) return;
+  const shared = ["baseRef", "forgeDecision", "requirementsDigest"] as const;
+  if (
+    !evidence.every((slice) =>
+      shared.every(
+        (key) =>
+          canonicalJson(slice[key] ?? null) ===
+          canonicalJson(first[key] ?? null),
+      ),
+    )
+  )
+    return;
+  const canonical = canonicalJson({
+    source,
+    baseRef: first.baseRef,
+    forgeDecision: first.forgeDecision,
+    requirementsDigest: first.requirementsDigest ?? null,
+    events,
+  });
+  return `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
 }
 
 /**
  * Checks the retained slices for one approval-history snapshot. Callers must
  * not derive assembled-history conclusions unless this returns true.
  */
-export function hasCompleteApprovalHistorySnapshot(slices: unknown[]): boolean {
+export function hasCompleteApprovalHistorySnapshot(
+  source: Fields,
+  slices: unknown[],
+): boolean {
   const retained = slices.map(snapshotSlice);
   if (!retained.length || retained.some((slice) => slice === undefined))
     return false;
@@ -57,7 +105,17 @@ export function hasCompleteApprovalHistorySnapshot(slices: unknown[]): boolean {
     if (existing !== undefined && existing !== slice.content) return false;
     pages.set(slice.page, slice.content);
   }
-  return pages.size === first.totalPages;
+  if (pages.size !== first.totalPages) return false;
+  const ordered = [...pages.keys()]
+    .sort((a, b) => a - b)
+    .map((page) => retained.find((slice) => slice?.page === page))
+    .filter((slice): slice is SnapshotSlice => slice !== undefined);
+  return (
+    approvalHistorySnapshotDigest(
+      source,
+      ordered.map((slice) => slice.evidence),
+    ) === first.digest
+  );
 }
 
 // Request removal and review withdrawal keep the subject's identity.
