@@ -11,7 +11,8 @@ change no test selection, no setting and no document.
 The [pilot protocol](../../../docs/procedure-pilot.md) sets the rules,
 [ADR-0032](../../../docs/adr/ADR-0032-procedure-permissions.md) the
 permissions and the [replay library](../README.md) the isolation and the
-limits. There is no command for a study yet.
+limits. The [study command](../study/README.md) runs both over a range of
+changes.
 
 ## What each one asks
 

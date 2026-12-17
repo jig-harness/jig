@@ -492,9 +492,16 @@ const diagnosticsIn = (cause: unknown): string =>
     ? cause.message
     : "";
 
-/** Run the case's check and freeze its report. */
-async function checked(
-  { prepared, runner, signal }: Run,
+/** Run the case's check and freeze its report. It records no attempt: a run does that around it, and a comparison with an earlier report makes none. */
+export async function runCheck(
+  {
+    prepared,
+    runner,
+    signal,
+  }: Pick<Run, "runner"> & {
+    prepared: Pick<PreparedRun, "input" | "limits">;
+    signal?: AbortSignal;
+  },
   snapshot: CaseSnapshot,
 ): Promise<Outcome<FrozenCheck, IncompleteReason>> {
   const { instance, policy } = prepared.input;
@@ -503,7 +510,7 @@ async function checked(
     inputs: caseFiles(snapshot),
     request: checkRequest(snapshot, instance),
     timeoutMs: prepared.limits.checkMs,
-    signal,
+    ...(signal === undefined ? {} : { signal }),
   });
   if (!ran.ok) {
     const { code, reason, cause } = ran.failure;
@@ -588,7 +595,7 @@ async function checkArm(
         ? refusal
         : recordOutcome(attempts, begun.value, refusal),
     );
-  const outcome = await checked(run, snapshot);
+  const outcome = await runCheck(run, snapshot);
   return fresh(recordOutcome(attempts, begun.value, outcome));
 }
 

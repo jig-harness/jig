@@ -457,7 +457,9 @@ export async function resolveCatalogProcedure(input: {
   }
 }
 
-function readTrustedStudyFile(studyFile: string): ResolveOutcome<string> {
+export function readTrustedStudyFile(
+  studyFile: string,
+): ResolveOutcome<string> {
   const bytes = readRegularFileNoFollow(
     studyFile,
     undefined,

@@ -122,6 +122,9 @@ export interface Attempt {
   /** Why it has no usable response; `interrupted` when its process died; `null` when it has one. */
   reason: IncompleteReason | typeof INTERRUPTED | null;
   response: FrozenResponse | null;
+  /** When it was recorded and when it ended, in milliseconds; `null` while it has not. */
+  startedMs: number;
+  endedMs: number | null;
 }
 
 /** The tokens a provider reported for one request. */
@@ -268,6 +271,8 @@ function attemptOf(row: Row): Attempt {
             digest: row.response_digest ?? "",
             redactions: row.redactions ?? 0,
           },
+    startedMs: row.started_at,
+    endedMs: row.ended_at,
   };
 }
 

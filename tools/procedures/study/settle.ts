@@ -1,0 +1,142 @@
+/**
+ * Copies what a study's runs recorded from the attempts store into the
+ * findings store: that a case was begun and what was set aside for it, and
+ * then what it came to. Each is a fact with the attempt's own times, so
+ * copying twice changes nothing and an interrupted copy is taken up again.
+ */
+import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import { isoFromMs } from "../../../plugin/shared/time.ts";
+import {
+  type Arm,
+  type Attempt,
+  type Attempts,
+  findAttempt,
+} from "../spend.ts";
+import type { SettlementRecord } from "../store/records.ts";
+import type { Store, StoreCode } from "../store/store.ts";
+import type { Sealed, SealedStudy } from "./seal.ts";
+
+/** One arm of one case, as every record of it names it. */
+interface About {
+  study: string;
+  instance: string;
+  case: string;
+  arm: Arm;
+}
+
+/** The longest time the store takes for one attempt. */
+const DAY_MS = 86_400_000;
+
+type Settled = Outcome<{ reportDigest?: string | null }, StoreCode>;
+
+/** Put a settlement into the store. A charge that became known later than its attempt ended is a fact of its own. */
+function settle(store: Store, record: SettlementRecord): Settled {
+  const kept = store.record(record);
+  if (
+    kept.ok ||
+    kept.failure.code !== "conflict" ||
+    record.chargeMicroUsd === null
+  )
+    return kept;
+  const { study, instance, case: name, arm, number, finishedAt } = record;
+  const first = store.record({ ...record, chargeMicroUsd: null });
+  if (!first.ok) return first;
+  const reconciled = store.record({
+    version: 1,
+    type: "reconciliation",
+    study,
+    instance,
+    case: name,
+    arm,
+    number,
+    at: finishedAt,
+    chargeMicroUsd: record.chargeMicroUsd,
+  });
+  return reconciled.ok ? first : reconciled;
+}
+
+/**
+ * Copy one attempt; the digest of the report it settled, which the judge's
+ * record names. A request is paid for before its answer is read, so one with
+ * neither an answer nor a reason is settled only when its run is `over`.
+ */
+function copyAttempt(
+  store: Store,
+  about: About,
+  made: Attempt,
+  checkReportDigest: string | null,
+  over: boolean,
+): Outcome<string | null, StoreCode> {
+  const { startedMs, endedMs, response, reason } = made;
+  const key = { version: 1, ...about, number: 1 } as const;
+  const reserved = store.record({
+    ...key,
+    type: "reservation",
+    startedAt: isoFromMs(startedMs),
+    reservedMicroUsd: made.reservedMicros,
+  });
+  if (!reserved.ok) return reserved;
+  const whole = response !== null;
+  const open = !over && !whole && reason === null;
+  if (endedMs === null || open) return ok(null);
+  const settled = settle(store, {
+    ...key,
+    type: "settlement",
+    outcome: whole ? "complete" : "incomplete",
+    reason: whole ? null : (reason ?? "no response was recorded"),
+    finishedAt: isoFromMs(endedMs),
+    elapsedMs: Math.min(Math.max(0, endedMs - startedMs), DAY_MS),
+    // A check asks nobody, so it costs nothing.
+    chargeMicroUsd: about.arm === "check" ? 0 : made.chargedMicros,
+    report: whole ? JSON.parse(response.text) : null,
+    checkReportDigest,
+  });
+  return settled.ok ? ok(settled.value.reportDigest ?? null) : settled;
+}
+
+/** Copy both arms of one case. */
+function copyCase(
+  { store, sealed }: Pick<SealedStudy, "store" | "sealed">,
+  attempts: Attempts,
+  instance: string,
+  name: string,
+  over: boolean,
+): Outcome<void, StoreCode> {
+  let digest: string | null = null;
+  for (const arm of ["check", "judge"] as const) {
+    const key = { study: sealed.token, instance, case: name };
+    const made = findAttempt(attempts, key, arm);
+    if (made === null) continue;
+    const about = { study: sealed.id, instance, case: name, arm };
+    const copied = copyAttempt(store, about, made, digest, over);
+    if (!copied.ok)
+      return failed(
+        copied.failure.code,
+        `${instance}/${name}, ${arm}: ${copied.failure.reason}`,
+        copied.failure,
+      );
+    digest = copied.value;
+  }
+  return ok(undefined);
+}
+
+/** Every case of every run of a sealed study. */
+export const casesIn = ({
+  runs,
+}: Sealed): { instance: string; case: string }[] =>
+  runs.flatMap(({ instance, cases }) =>
+    cases.map((one) => ({ instance, case: one.case })),
+  );
+
+/** Copy what `attempts` holds of the study. `over` says that nothing is asking for it any more. */
+export function copyAttempts(
+  study: Pick<SealedStudy, "store" | "sealed">,
+  attempts: Attempts,
+  over: boolean,
+): Outcome<void, StoreCode> {
+  for (const { instance, case: name } of casesIn(study.sealed)) {
+    const copied = copyCase(study, attempts, instance, name, over);
+    if (!copied.ok) return copied;
+  }
+  return ok(undefined);
+}

@@ -221,6 +221,30 @@ export function removeFile(path: string): void {
   if (entry(path) !== undefined) unlinkSync(path);
 }
 
+/** Where a study keeps its own files, beside the database. */
+export const studyDirectory = (dir: string, study: string): string =>
+  join(dir, "studies", study);
+
+/** The one file of a study that quotes the text of its findings, for the person who grades them. */
+export const PACKET_FILE = "packet.json";
+const PACKET_FILES = /^(?:packet\.json|\.packet\.json\.[0-9a-f]+\.tmp)$/;
+
+/**
+ * Remove every study's grading packet, and what an interrupted write of one
+ * left, since a packet quotes the text an expiry clears. Throws, so only
+ * under `locked`.
+ */
+export function removePackets(dir: string): void {
+  const studies = join(dir, "studies");
+  if (entry(studies)?.isDirectory() !== true) return;
+  for (const study of readdirSync(studies)) {
+    const own = join(studies, study);
+    if (entry(own)?.isDirectory() !== true) continue;
+    for (const name of readdirSync(own))
+      if (PACKET_FILES.test(name)) removeFile(join(own, name));
+  }
+}
+
 /** Write `content` to `name` in `dir` through an exclusive temporary file and a rename. */
 export function writeAtomically(
   dir: string,

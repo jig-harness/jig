@@ -19,12 +19,12 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { exceptOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { openDatabase } from "../../../plugin/shared/records/db.ts";
-import { Defect } from "../../../plugin/shared/outcome.ts";
+import { Defect, failed, ok } from "../../../plugin/shared/outcome.ts";
 import { truncateLog } from "./expiry.ts";
 import { loadFacts } from "./facts.ts";
 import { parseMs } from "../../../plugin/shared/time.ts";
 import { escapeMarkdown, renderMarkdown } from "./markdown.ts";
-import { storeSlug } from "./location.ts";
+import { storeSlug, studyDirectory } from "./location.ts";
 import { MIGRATIONS } from "./schema.ts";
 import type { Store } from "./store.ts";
 import {
@@ -248,6 +248,55 @@ describe("expiry", () => {
     );
     put(store, bundle(id, `claim ${secret}`));
     expect(filesText(store.directory).includes(secret)).toBe(false);
+    store.close();
+  });
+
+  it("removes every study's grading packet, what a killed write of one left too, and nothing else of a study", () => {
+    const store = openExample();
+    const studies = ["a", "b"].map((one) =>
+      studyDirectory(store.directory, one.repeat(64)),
+    );
+    for (const directory of studies) {
+      mkdirSync(directory, { recursive: true });
+      for (const name of [
+        "packet.json",
+        ".packet.json.0123456789ab.tmp",
+        "key.json",
+        "sealed.json",
+      ])
+        writeFileSync(join(directory, name), "{}\n");
+    }
+    expect(store.expire(AS_OF, 7).ok).toBe(true);
+    for (const directory of studies)
+      expect(readdirSync(directory).sort()).toEqual([
+        "key.json",
+        "sealed.json",
+      ]);
+    store.close();
+  });
+
+  it("is seen by whoever makes a packet, so none quotes what has expired", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    const words = "A text that expires.";
+    const digest = sha(words);
+    put(store, bundle(id, words));
+    mkdirSync(studyDirectory(store.directory, id), { recursive: true });
+    const write = () =>
+      store.writePacket(id, AS_OF, ({ text }) => {
+        const content = text(id, digest);
+        return content === null
+          ? failed("expired-text", "it has expired")
+          : ok(content);
+      });
+    const written = write();
+    expect(written.ok && readFileSync(written.value, "utf8")).toBe(words);
+    expect(store.expire(AS_OF, 7).ok).toBe(true);
+    expect(write()).toMatchObject({
+      ok: false,
+      failure: { code: "expired-text" },
+    });
+    expect(readdirSync(studyDirectory(store.directory, id))).toEqual([]);
     store.close();
   });
 

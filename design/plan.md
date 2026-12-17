@@ -1543,7 +1543,12 @@ conditions for considering a tap without adopting one ahead of that evidence.
   on the same historical Jig changes. The [design](procedures.md) covers
   custom checks, pinned catalogs and local outcome reports. Start with
   unnecessary full test runs and drift between documented defaults and
-  behavior. Done when a blinded comparison reports the added and lost
+  behavior. The [study command](../tools/procedures/study/README.md) is
+  built. The study itself ([#3332](https://github.com/jig-harness/jig/issues/3332))
+  waits for a pay-per-token model account on the host and a named independent
+  grader. Too few past changes touch a probed machine setting for a verdict
+  on that procedure's judge, so it needs more probed settings or another
+  range. Done when a blinded comparison reports the added and lost
   findings, false alarms, costs and missing evidence for each procedure.
 
 - **Jig Exchange.** Let teams inspect shared extensions before choosing

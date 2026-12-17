@@ -22,7 +22,7 @@ import {
   inTransaction,
   openDatabase,
 } from "../../../plugin/shared/records/db.ts";
-import { loadFacts } from "./facts.ts";
+import { type Facts, loadFacts } from "./facts.ts";
 import {
   clearExpired,
   type ExpiryResult,
@@ -35,10 +35,13 @@ import { type IngestCode, ingest, type RecordResult } from "./ingest.ts";
 import {
   DATABASE_FILE,
   type LocationCode,
+  PACKET_FILE,
   prepareStoreDirectory,
   removeFile,
+  removePackets,
   restrictFiles,
   storeExists,
+  studyDirectory,
   sweepTemporaries,
   writeAtomically,
 } from "./location.ts";
@@ -55,6 +58,7 @@ export type StoreCode =
   | "no-store"
   | "storage-failed"
   | "invalid-retention"
+  | "expired-text"
   | "write-failed";
 
 type Env = Record<string, string | undefined>;
@@ -71,8 +75,16 @@ export interface Store {
   record(raw: unknown): Outcome<RecordResult, StoreCode>;
   /** Derive the model as of an instant from one read transaction. */
   model(asOfMs: number): ReportModel;
+  /** The facts as of an instant. Their texts are read from the open store when they are asked for. */
+  facts(asOfMs: number): Facts;
   /** Write `report.json` and `report.md` from one model. */
   report(asOfMs: number): Outcome<ReportFiles, StoreCode>;
+  /** Write `study`'s grading packet, made from the facts as the write lock holds them, so it never quotes a text that has expired. `make` refuses when one it needs has. */
+  writePacket(
+    study: string,
+    asOfMs: number,
+    make: (facts: Facts) => Outcome<string, "expired-text">,
+  ): Outcome<string, StoreCode>;
   expire(
     asOfMs: number,
     retentionDays: number,
@@ -242,7 +254,16 @@ export function openStore(
     },
     model: (asOfMs) =>
       db.transaction(() => buildModel(loadFacts(db, asOfMs))).deferred(),
+    facts: (asOfMs) => db.transaction(() => loadFacts(db, asOfMs)).deferred(),
     report,
+    writePacket: (study, asOfMs, make) =>
+      locked(db, () => {
+        const dir = studyDirectory(directory, study);
+        const made = make(loadFacts(db, asOfMs));
+        if (!made.ok) return made;
+        const written = writeAtomically(dir, PACKET_FILE, made.value);
+        return written.ok ? ok(join(dir, PACKET_FILE)) : written;
+      }),
     expire(asOfMs, retentionDays) {
       const cutoff = retentionCutoff(asOfMs, retentionDays);
       if (cutoff === null)
@@ -254,6 +275,7 @@ export function openStore(
         sweepTemporaries(directory);
         removeFile(join(directory, "report.json"));
         removeFile(join(directory, "report.md"));
+        removePackets(directory);
         return ok(clearExpired(db, asOfMs, cutoff));
       });
       if (!cleared.ok) return cleared;

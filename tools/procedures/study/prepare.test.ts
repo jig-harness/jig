@@ -1,0 +1,96 @@
+/** What a person is told of a selection, and which words of this machine no evidence may hold. */
+import { describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { hostSources } from "../grants.ts";
+import { examineHost } from "../examination.ts";
+import type { StudyHost } from "./host.ts";
+import { notesOn, policyOf, readArchive } from "./prepare.ts";
+import { readStudy, type Study } from "./study-file.ts";
+import { settled } from "../pilot/test-pilot.ts";
+import { privateCopy } from "./test-study.ts";
+import { scratch } from "../test-repo.ts";
+
+const env = { JIG_HOME: "/example/jig-home" };
+const host: StudyHost = {
+  env,
+  grants: hostSources(env),
+  examine: () => examineHost(),
+  now: () => 0,
+};
+
+describe("the words no evidence may hold", () => {
+  test("are every place the study names, where it lies, and what its file adds", () => {
+    const file = privateCopy((text) =>
+      text
+        .replace("/path/to/jig/.git", "/example/checkout/.git")
+        .replace("/path/to/maintenance/.git", "/example/catalog")
+        .replace("ci_run_archive: null", "ci_run_archive: /example/runs.json")
+        .replace("sensitive: []", "sensitive: [example-host]"),
+    );
+    const { exact } = policyOf(settled(readStudy(file)), host);
+    expect(exact).toEqual(
+      expect.arrayContaining([
+        "/example/jig-home",
+        "/example/checkout/.git",
+        "/example/catalog",
+        "/example/runs.json",
+        dirname(file),
+        "example-host",
+      ]),
+    );
+  });
+});
+
+describe("the notes on a selection", () => {
+  const study = settled(readStudy(privateCopy()));
+  const selection = (ordinary: number, unmatched: string[] = []) => ({
+    instance: "service-tests",
+    counts: { changes: 40, excluded: 0, eligible: 40, ordinary },
+    cases: [],
+    exclusions: [],
+    unmatched,
+  });
+
+  test("say when a verdict on the judge is out of reach", () => {
+    const least = study.criteria.minimum_pairs;
+    const notes = (ordinary: number) =>
+      notesOn({
+        study,
+        archive: null,
+        selections: [selection(ordinary) as never],
+      });
+    expect(notes(least)).toEqual([]);
+    expect(notes(least - 1)).toEqual([
+      expect.stringContaining("can only end in collecting evidence"),
+    ]);
+  });
+
+  test("name an incident with no clean change beside it", () => {
+    const selections = [selection(20, ["c-0123456789abcdef"]) as never];
+    expect(notesOn({ study, archive: null, selections })).toEqual([
+      expect.stringContaining("c-0123456789abcdef"),
+    ]);
+  });
+});
+
+describe("the archived CI runs", () => {
+  const path = join(scratch("archive"), "runs.json");
+  const read = (ci_run_archive: string | null) =>
+    readArchive({ ci_run_archive } as Study);
+
+  test("are nothing when the study names none, and what their file says otherwise", () => {
+    expect(read(null)).toEqual({ ok: true, value: null });
+    writeFileSync(path, '{"version":1,"runs":[]}');
+    expect(read(path)).toEqual({ ok: true, value: { version: 1, runs: [] } });
+  });
+
+  test("are never taken for none when their file cannot be read or is empty", () => {
+    const refused = { ok: false, failure: { code: "invalid-study" } };
+    expect(read(`${path}.other`)).toMatchObject(refused);
+    for (const text of ["null", "", '{"version":']) {
+      writeFileSync(path, text);
+      expect(read(path)).toMatchObject(refused);
+    }
+  });
+});

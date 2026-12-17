@@ -1,0 +1,292 @@
+/**
+ * Everything a study needs before either report may exist. `selectStudy`
+ * chooses the cases first, so nothing a host lacks can change them.
+ * `readyStudy` then verifies the host, freezes the evidence of every case and
+ * prepares each procedure's run. Neither asks a model anything, and neither
+ * writes a file.
+ */
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
+import { jigHome } from "../../../plugin/shared/config-layers.ts";
+import {
+  attempt,
+  failed,
+  ok,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
+import { beyondJson } from "../canonical.ts";
+import type { CheckRunner } from "../contract.ts";
+import {
+  resolveStudyProcedures,
+  toProcedureInstance,
+} from "../resolve/resolve.ts";
+import type { HostPolicy, ResolvedProcedure } from "../resolve/types.ts";
+import { type PreparedRun, prepareRun } from "../run.ts";
+import type { SanitizePolicy } from "../sanitize.ts";
+import { type Blocker, blockersOf } from "./blockers.ts";
+import { chooseCases, subjectOf } from "./choose.ts";
+import { freezeCases, type Freezer, studyReaders } from "./freeze.ts";
+import type { StudyHost } from "./host.ts";
+import { type Plan, planOf, tokenOf } from "./plan.ts";
+import type { Selection } from "./select.ts";
+import type { Study } from "./study-file.ts";
+
+/** A study with the cases it was found to have. */
+export interface Selected {
+  study: Study;
+  /** The archived CI runs as their JSON says; `null` without any. */
+  archive: unknown;
+  selections: readonly Selection[];
+}
+
+/** A study this host can run now. */
+export interface Ready {
+  plan: Plan;
+  token: string;
+  runner: CheckRunner;
+  policy: SanitizePolicy;
+  procedures: ResolvedProcedure[];
+  /** One for each procedure that has a case, in the study's order. */
+  runs: PreparedRun[];
+}
+
+const MINUTE_MS = 60_000;
+
+/** The archived CI runs the study names. */
+export function readArchive({
+  ci_run_archive: path,
+}: Study): Outcome<unknown, "invalid-study"> {
+  if (path === null) return ok(null);
+  const read = attempt(
+    "invalid-study",
+    "study.ci_run_archive is no readable JSON file",
+    (): unknown => JSON.parse(readFileSync(path, "utf8")),
+  );
+  if (!read.ok) return read;
+  return read.value === null || beyondJson(read.value)
+    ? failed("invalid-study", "study.ci_run_archive holds no archive")
+    : read;
+}
+
+interface Resolved {
+  procedures: ResolvedProcedure[];
+  blockers: Blocker[];
+}
+
+/** Resolve each procedure on its own, so one that cannot be leaves the others. */
+async function resolveEach(
+  study: Study,
+  policy?: HostPolicy,
+): Promise<Resolved> {
+  const found: Resolved = { procedures: [], blockers: [] };
+  for (const instanceId of study.instances) {
+    const resolved = await resolveStudyProcedures({
+      repository: study.repository,
+      studyFile: study.file,
+      catalogs: study.catalogs,
+      instanceId,
+      policy,
+    });
+    if (resolved.ok) found.procedures.push(...resolved.value);
+    else
+      found.blockers.push({
+        kind: "procedure",
+        instance: instanceId,
+        reason: resolved.failure.reason,
+      });
+  }
+  return found;
+}
+
+/** Choose the cases of `study`. A procedure that cannot be resolved has none, and is a blocker later. */
+export async function selectStudy(
+  study: Study,
+): Promise<Outcome<Selected, "invalid-study" | "range" | "selection">> {
+  const archive = readArchive(study);
+  if (!archive.ok) return archive;
+  const { procedures } = await resolveEach(study);
+  const subjects = procedures.map(subjectOf);
+  const selections = await chooseCases(study, subjects, archive.value);
+  return selections.ok
+    ? ok({ study, archive: archive.value, selections: selections.value })
+    : selections;
+}
+
+/** What no evidence may hold: where things lie on this machine, and what the study names. */
+export const policyOf = (study: Study, { env }: StudyHost): SanitizePolicy => ({
+  version: 1,
+  exact: [
+    ...new Set([
+      homedir(),
+      jigHome(env),
+      dirname(study.file),
+      study.git_dir,
+      ...study.catalogs.map(({ gitDir }) => gitDir),
+      ...(study.ci_run_archive === null ? [] : [study.ci_run_archive]),
+      ...study.sensitive,
+    ]),
+  ].filter((value) => value.length > 1),
+});
+
+/** The host's rules for resolving: its grants, what it verified, and no catalog but those the study pins. */
+const hostPolicy = (
+  { pins }: Study,
+  { grants }: StudyHost,
+  runnerConfined: boolean,
+): HostPolicy => ({
+  grants,
+  runnerConfined,
+  sourceAuthorization: {
+    authorizeSource: (repository, revision) =>
+      pins.some(
+        (pin) => pin.repository === repository && pin.revision === revision,
+      )
+        ? { allowed: true }
+        : { allowed: false, reason: "the study pins no such catalog" },
+  },
+});
+
+/** Freeze the cases of one procedure and prepare its run; `null` when it has no case. */
+async function readyRun(
+  resolved: ResolvedProcedure,
+  freezer: Freezer,
+  runner: CheckRunner,
+  { grants }: StudyHost,
+  selections: readonly Selection[],
+): Promise<Outcome<PreparedRun | null, Blocker["kind"]>> {
+  const cases =
+    selections.find(({ instance }) => instance === resolved.id)?.cases ?? [];
+  if (cases.length === 0) return ok(null);
+  const instance = toProcedureInstance(resolved);
+  if (!instance.ok) return failed("procedure", instance.failure.reason);
+  const frozen = await freezeCases(freezer, subjectOf(resolved), cases);
+  if (!frozen.ok) return frozen;
+  const { study, token, policy } = freezer;
+  const prepared = prepareRun({
+    study: token,
+    instance: instance.value,
+    cases: frozen.value,
+    grants,
+    runner: runner.identity,
+    policy,
+    runMs: study.run_minutes * MINUTE_MS,
+  });
+  if (prepared.ok) return prepared;
+  const { code, reason } = prepared.failure;
+  return failed(code === "denied" ? "inference" : "evidence", reason);
+}
+
+/** A study that can run, or everything that keeps it from running. */
+export type Readiness =
+  | { ready: Ready; blockers: [] }
+  | { ready: null; blockers: Blocker[] };
+
+const blocked = (blockers: Blocker[]): Readiness => ({
+  ready: null,
+  blockers,
+});
+
+/** A study that is sealed, and the one case of it that is wanted; every case when none is named. */
+export interface Expected {
+  token: string;
+  only?: CaseName | undefined;
+}
+
+export interface CaseName {
+  instance: string;
+  case: string;
+}
+
+/** `selections` with no case but `only`. */
+const narrowed = (
+  selections: readonly Selection[],
+  only: CaseName | undefined,
+): readonly Selection[] =>
+  only === undefined
+    ? selections
+    : selections.map((one) => ({
+        ...one,
+        cases: one.cases.filter(
+          (chosen) =>
+            one.instance === only.instance && chosen.case === only.case,
+        ),
+      }));
+
+/**
+ * Verify the host, freeze every case and prepare every run. Nothing of a
+ * study that is `expected` to be a sealed one is frozen unless it still is.
+ */
+export async function readyStudy(
+  { study, archive, selections }: Selected,
+  host: StudyHost,
+  expected?: Expected,
+): Promise<Outcome<Readiness, "changed">> {
+  const policy = policyOf(study, host);
+  const examination = await host.examine();
+  const { runner } = examination;
+  const resolved = await resolveEach(study, hostPolicy(study, host, runner.ok));
+  const { procedures } = resolved;
+  const blockers = [
+    ...resolved.blockers,
+    ...blockersOf(study, procedures, examination, host.grants),
+  ];
+  if (blockers.length > 0 || !runner.ok) return ok(blocked(blockers));
+  const plan = planOf(study, procedures, selections, archive, policy);
+  const token = tokenOf(plan);
+  if (expected !== undefined && token !== expected.token)
+    return failed(
+      "changed",
+      "the study file, a procedure, the archive, the rubric or the protocol is no longer what was sealed: a change starts a new study",
+    );
+  const freezer: Freezer = {
+    study,
+    token,
+    readers: studyReaders(runner.value, archive),
+    policy,
+  };
+  const runs: PreparedRun[] = [];
+  const wanted = narrowed(selections, expected?.only);
+  for (const one of procedures) {
+    const run = await readyRun(one, freezer, runner.value, host, wanted);
+    if (!run.ok)
+      blockers.push({
+        kind: run.failure.code,
+        instance: one.id,
+        reason: run.failure.reason,
+      });
+    else if (run.value !== null) runs.push(run.value);
+  }
+  return ok(
+    blockers.length > 0
+      ? blocked(blockers)
+      : {
+          ready: {
+            plan,
+            token,
+            runner: runner.value,
+            policy,
+            procedures,
+            runs,
+          },
+          blockers: [],
+        },
+  );
+}
+
+/** What a person should know of a selection before the study runs, which keeps nothing from running. */
+export function notesOn({ study, selections }: Selected): string[] {
+  const { minimum_pairs: minimum } = study.criteria;
+  return selections.flatMap(({ instance, counts, unmatched }) => [
+    ...(counts.ordinary < minimum
+      ? [
+          `${instance} has ${counts.ordinary} ordinary cases and a verdict on the judge needs ${minimum} complete pairs, so it can only end in collecting evidence`,
+        ]
+      : []),
+    ...(unmatched.length > 0
+      ? [
+          `${instance} has no verified clean change to run beside ${unmatched.join(", ")}`,
+        ]
+      : []),
+  ]);
+}

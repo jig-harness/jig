@@ -1,0 +1,115 @@
+/** The steps after a run: taking the grades, once, and writing the report. */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import { digestOf } from "../canonical.ts";
+import { openAttempts } from "../spend.ts";
+import { PACKET_FILE, writeAtomically } from "../store/location.ts";
+import type { StoreCode } from "../store/store.ts";
+import { attemptsPath, type RunLog, writeStudyPacket } from "./execute.ts";
+import { GRADES_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
+import { checkGrades, type Grades, type GradesCode } from "./grades.ts";
+import type { StudyHost } from "./host.ts";
+import { renderStudyReport } from "./markdown.ts";
+import { type StudyReport, studyReport } from "./model.ts";
+import type { PacketKey } from "./packet.ts";
+import { readOwn, type SealedStudy, writeOwn } from "./seal.ts";
+import { copyAttempts } from "./settle.ts";
+
+type GradeCode = GradesCode | StoreCode | "no-packet" | "damaged";
+
+/** Take `raw` as the grades of the study's packet. The first stand. */
+export function gradeStudy(
+  { sealed, directory }: SealedStudy,
+  raw: unknown,
+  nowMs: number,
+): Outcome<{ study: string; created: boolean }, GradeCode> {
+  const key = readOwn<PacketKey>(directory, KEY_FILE);
+  if (!key.ok) return key;
+  if (key.value === null)
+    return failed("no-packet", "the study has no packet yet: run it first");
+  const { grader } = sealed.plan.study;
+  const grades = checkGrades(raw, key.value, grader ?? "", nowMs);
+  if (!grades.ok) return grades;
+  const held = readOwn<Grades>(directory, GRADES_FILE);
+  if (!held.ok) return held;
+  if (held.value !== null)
+    return digestOf(held.value) === digestOf(grades.value)
+      ? ok({ study: sealed.id, created: false })
+      : failed(
+          "conflict",
+          "the study is graded already, and the first grades stand",
+        );
+  const written = writeOwn(directory, GRADES_FILE, grades.value);
+  return written.ok ? ok({ study: sealed.id, created: true }) : written;
+}
+
+export interface WrittenReport {
+  model: StudyReport;
+  paths: { json: string; markdown: string };
+}
+
+type ReportCode = StoreCode | "damaged" | "unrecorded";
+
+/** Take in what a run that was cut short left in the attempts store, and make the packet again when it is gone and can be. */
+function catchUp(
+  study: SealedStudy,
+  host: StudyHost,
+  ran: boolean,
+): Outcome<void, ReportCode> {
+  const path = attemptsPath(host);
+  if (!existsSync(path)) return ok(undefined);
+  const attempts = openAttempts(path);
+  if (!attempts.ok) return attempts;
+  // A run may be going on beside this.
+  const copied = copyAttempts(study, attempts.value, false);
+  if (!copied.ok) return copied;
+  if (!ran || existsSync(join(study.directory, PACKET_FILE)))
+    return ok(undefined);
+  const packet = writeStudyPacket(study, host.now());
+  return packet.ok || packet.failure.code === "expired-text"
+    ? ok(undefined)
+    : packet;
+}
+
+/** Write `report.json` and `report.md` in the study's own directory, from one model. */
+export function reportStudy(
+  study: SealedStudy,
+  host: StudyHost,
+): Outcome<WrittenReport, ReportCode> {
+  const { sealed, record, store, directory } = study;
+  const logs = readOwn<RunLog[]>(directory, RUN_FILE);
+  if (!logs.ok) return logs;
+  const caught = catchUp(study, host, logs.value !== null);
+  if (!caught.ok) return caught;
+  const key = readOwn<PacketKey>(directory, KEY_FILE);
+  if (!key.ok) return key;
+  const grades = readOwn<Grades>(directory, GRADES_FILE);
+  if (!grades.ok) return grades;
+  const nowMs = host.now();
+  const model = studyReport({
+    sealed,
+    facts: store.facts(nowMs),
+    cases: record.cases,
+    logs: logs.value ?? [],
+    key: key.value,
+    grades: grades.value,
+    nowMs,
+  });
+  const json = writeOwn(directory, "report.json", model);
+  if (!json.ok) return json;
+  const markdown = writeAtomically(
+    directory,
+    "report.md",
+    renderStudyReport(model),
+  );
+  return markdown.ok
+    ? ok({
+        model,
+        paths: {
+          json: join(directory, "report.json"),
+          markdown: join(directory, "report.md"),
+        },
+      })
+    : markdown;
+}

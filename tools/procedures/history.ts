@@ -142,7 +142,7 @@ const COMPARE = [
 export const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** A git command's output, or why there is none. */
-type Git = (
+export type Git = (
   args: string[],
   options?: { input?: string; mostBytes?: number },
 ) => Promise<Outcome<Bounded, "child-failed">>;
@@ -659,24 +659,43 @@ async function readTrees(
   return ok({ base: before.value.tree, head: after.value.tree });
 }
 
-/** What has to hold before anything is read: a git that can be used, and two commits that are a change. */
-async function begin(
-  temporary: Temporary,
-  says: Says,
-  base: string,
-  head: string,
-): Promise<
-  Outcome<
-    { gitVersion: string; trees: Source["trees"] },
-    "unreadable" | "invalid"
-  >
-> {
-  const version = await prepare(temporary, says, base);
-  if (!version.ok) return version;
-  const trees = await readTrees(temporary.git, says, base, head);
-  return trees.ok
-    ? ok({ gitVersion: version.value, trees: trees.value })
-    : trees;
+/** Failures that name `repository` and never this host's path to it. */
+const saying = (repository: string): Says => ({
+  unreadable: (what, failure) =>
+    failed("unreadable", `${repository}: ${what}`, failure),
+  invalid: (what) => failed("invalid", `${repository}: ${what}`),
+});
+
+/** Git over the objects of a repository and nothing else of it, until it is closed. */
+export interface BorrowedGit {
+  git: Git;
+  gitVersion: string;
+  close: () => void;
+}
+
+/** Borrow the objects of the repository at `gitDir`, for identifiers of `id`'s kind. The caller closes what it gets. */
+export async function borrowGit(input: {
+  gitDir: string;
+  repository: string;
+  id: string;
+}): Promise<Outcome<BorrowedGit, "unreadable">> {
+  const says = saying(input.repository);
+  const objects = objectsDirectory(input.gitDir);
+  if (!objects.ok)
+    return says.unreadable("its object store was not found", objects.failure);
+  const made = attempt("no-room", "a temporary repository", () =>
+    temporaryRepository(objects.value),
+  );
+  if (!made.ok)
+    return says.unreadable(
+      "no temporary repository could be made",
+      made.failure,
+    );
+  const { git, close } = made.value;
+  const version = await prepare(made.value, says, input.id);
+  if (version.ok) return ok({ git, gitVersion: version.value, close });
+  close();
+  return version;
 }
 
 /** Open the change from `base` to `head`, which must be a commit and its first parent. `repository` names it in a failure, where this host's path to it has no place. */
@@ -687,32 +706,18 @@ export async function openHistory(input: {
   head: string;
 }): Promise<Outcome<History, "unreadable" | "invalid">> {
   const { gitDir, repository, base, head } = input;
-  const says: Says = {
-    unreadable: (what, failure) =>
-      failed("unreadable", `${repository}: ${what}`, failure),
-    invalid: (what) => failed("invalid", `${repository}: ${what}`),
-  };
+  const says = saying(repository);
   const wrong = wrongIds(base, head);
   if (wrong !== null) return says.invalid(wrong);
-  const objects = objectsDirectory(gitDir);
-  if (!objects.ok)
-    return says.unreadable("its object store was not found", objects.failure);
-
-  const made = attempt("no-room", "a temporary repository", () =>
-    temporaryRepository(objects.value),
-  );
-  if (!made.ok)
-    return says.unreadable(
-      "no temporary repository could be made",
-      made.failure,
-    );
-  const { git, close } = made.value;
-  const begun = await begin(made.value, says, base, head);
-  if (!begun.ok) {
+  const borrowed = await borrowGit({ gitDir, repository, id: base });
+  if (!borrowed.ok) return borrowed;
+  const { git, gitVersion, close } = borrowed.value;
+  const read = await readTrees(git, says, base, head);
+  if (!read.ok) {
     close();
-    return begun;
+    return read;
   }
-  const { gitVersion, trees } = begun.value;
+  const trees = read.value;
   let broken: Failure<"unreadable"> | null = null;
   const source: Source = {
     git,

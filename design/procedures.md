@@ -11,10 +11,11 @@ It names the evidence a check needs, where a model may add judgment and how
 to check the outcome. A repository can write its own or select one maintained
 elsewhere. The host controls access and spending.
 
-This is a proposal under [Later](plan.md#later). All commands, settings and
-record names below are proposed. **The pilot runs manually on historical Jig
-changes and writes local reports.** It tests a pinned catalog and the
-[Jig Exchange](exchange.md) discovery format locally. No installation,
+This is a design under [Later](plan.md#later). The manual pilot is built in
+[tools/procedures/](../tools/procedures/README.md), and no study has run yet.
+Everything under [Beyond the pilot](#beyond-the-pilot) is proposed. **The pilot
+runs manually on historical Jig changes and writes local reports.** It tests a
+pinned catalog and the [Jig Exchange](exchange.md) discovery format locally. No installation,
 publication, background work or change to a repository follows from a report.
 
 ## A maintainer's first run
@@ -24,8 +25,9 @@ repeatable check misses. They choose a range from local history, a trusted
 procedure revision independent of the changes under examination, and a
 host-approved execution profile. The model acting as a
 [judge](../GLOSSARY.md#jig-procedure) can challenge findings or add its own.
-The proposed pilot command lives in
-`tools/procedures/replay.ts`, outside the released plugin.
+The pilot command is `tools/procedures/replay.ts`, outside the released
+plugin. Its [guide](../tools/procedures/study/README.md) lists every step and
+what the host must grant.
 
 ```sh
 bun tools/procedures/replay.ts prepare --study study.yaml
@@ -35,8 +37,10 @@ bun tools/procedures/replay.ts report --study-id "$study"
 ```
 
 Preparation validates the study, prints its identifier, selected cases,
-exclusions and maximum cost, and makes no model calls. The maintainer sets
-`study` to that identifier. A run saves the comparison and a separate packet
+exclusions and maximum cost, and makes no model calls. When the host lacks
+isolation, an approved model, a budget or a named grader, it prints the
+selection with each missing piece and freezes nothing. The maintainer sets
+`study` to the identifier. A run saves the comparison and a separate packet
 for an independent grader. Grading imports the grader's decisions against
 that packet. Reporting works even after an interrupted run. It lists missing
 evidence and unfinished cases alongside the usable comparisons.

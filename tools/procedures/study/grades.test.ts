@@ -1,0 +1,168 @@
+import { describe, expect, test } from "bun:test";
+import { parseMs } from "../../../plugin/shared/time.ts";
+import { checkGrades, type ItemGrade } from "./grades.ts";
+import { buildPacket } from "./packet.ts";
+import { pair, WORKED, WORKED_STUDY } from "./test-worked-packet.ts";
+
+const GRADER = "An Example Person";
+const { packet, key } = buildPacket(WORKED_STUDY, WORKED);
+const NOW = parseMs("2026-12-20T00:00:00Z");
+
+const confirmed = ({ item }: { item: string }): ItemGrade => ({
+  item,
+  verdict: "confirmed",
+  evidence: ["the two commits"],
+});
+
+/** A whole file of grades for the worked packet, with `over` in place of its own fields. */
+const file = (over: object = {}) => ({
+  version: 1,
+  packet: packet.digest,
+  grader: GRADER,
+  produced_neither_report: true,
+  started_at: "2026-12-19T10:00:00Z",
+  finished_at: "2026-12-19T11:00:00Z",
+  minutes: 45,
+  observations: packet.observations.map(confirmed),
+  recommendations: packet.recommendations.map(confirmed),
+  ...over,
+});
+
+/** What becomes of the file: `taken`, or the code and reason it is refused with. */
+function said(over: object = {}, against = key): string {
+  const read = checkGrades(file(over), against, GRADER, NOW);
+  return read.ok ? "taken" : `${read.failure.code}: ${read.failure.reason}`;
+}
+
+const first = packet.recommendations[0] as { item: string };
+/** The worked recommendations, the first one's grade replaced. */
+const firstAs = (grade: Partial<ItemGrade>) => ({
+  recommendations: packet.recommendations.map((one, at) =>
+    at === 0 ? { ...confirmed(one), ...grade } : confirmed(one),
+  ),
+});
+
+describe("the grades of a packet", () => {
+  test("are taken when each item has one, their times written one way", () => {
+    expect(said()).toBe("taken");
+    const read = checkGrades(file(), key, GRADER, NOW);
+    expect(read).toMatchObject({
+      ok: true,
+      value: { started_at: "2026-12-19T10:00:00.000Z" },
+    });
+  });
+
+  test("are refused with one missing, one too many and one twice", () => {
+    const { recommendations } = file();
+    expect(said({ recommendations: recommendations.slice(1) })).toBe(
+      `incomplete-grades: 1 without a grade: ${first.item}`,
+    );
+    const stranger = confirmed({ item: "r-0000000000000000" });
+    expect(said({ recommendations: [...recommendations, stranger] })).toContain(
+      "is no item of this list",
+    );
+    expect(
+      said({ recommendations: [...recommendations, recommendations[0]] }),
+    ).toContain("is graded twice");
+  });
+
+  test("are refused for another packet, or from another person", () => {
+    expect(said({ packet: "0".repeat(64) })).toStartWith("other-packet");
+    expect(said({ grader: "Somebody Else" })).toStartWith("other-grader");
+  });
+
+  test("need the grader's word that they wrote neither report", () => {
+    expect(said({ produced_neither_report: false })).toStartWith(
+      "invalid-grades",
+    );
+  });
+
+  test("need evidence for what they settle and a reason for what they do not", () => {
+    expect(said(firstAs({ evidence: [] }))).toContain("names no evidence");
+    expect(said(firstAs({ verdict: "refuted", evidence: [] }))).toContain(
+      "names no evidence",
+    );
+    const unknown: Partial<ItemGrade> = { verdict: "unknown", evidence: [] };
+    expect(said(firstAs(unknown))).toContain("gives no reason");
+    expect(said(firstAs({ ...unknown, reason: "No run is on record." }))).toBe(
+      "taken",
+    );
+  });
+
+  test("cannot end before they start, later than now, or take longer than the time between", () => {
+    expect(said({ finished_at: "2026-12-19T09:00:00Z" })).toContain(
+      "finished before it started",
+    );
+    expect(said({ finished_at: "2026-12-21T00:00:00Z" })).toContain(
+      "in the future",
+    );
+    expect(said({ minutes: 61 })).toContain("more than lie between");
+    expect(said({ started_at: "yesterday" })).toContain("must be instants");
+  });
+});
+
+describe("a recommendation that is the same as another", () => {
+  // Two pieces of advice for one cause, and one for another cause.
+  const advice = (id: string, cause: string, recommendation: string) => ({
+    id,
+    kind: "full-suite",
+    scope: "services/example",
+    cause,
+    evidence: ["changed_paths"],
+    claim: `Something is wrong with ${cause}.`,
+    recommendation,
+  });
+  const found = [
+    advice("X", "missing-test-owner", "Assign an owner."),
+    advice("Y", "missing-test-owner", "Name who owns the tests."),
+    advice("Z", "missing-test", "Restore the test."),
+  ];
+  const own = buildPacket(WORKED_STUDY, [
+    pair(
+      "S",
+      found.map((one) => [one, "confirm"] as const),
+    ),
+  ]);
+  const itemOf = (recommendation: string): string =>
+    own.packet.recommendations.find(
+      (one) => one.recommendation === recommendation,
+    )?.item ?? "";
+  const [assign, name, restore] = found.map((one) =>
+    itemOf(one.recommendation),
+  ) as [string, string, string];
+
+  const same = (grades: Record<string, Partial<ItemGrade>>) =>
+    said(
+      {
+        packet: own.packet.digest,
+        observations: own.packet.observations.map(confirmed),
+        recommendations: own.packet.recommendations.map((one) => ({
+          ...confirmed(one),
+          ...grades[one.item],
+        })),
+      },
+      own.key,
+    );
+
+  test("names one of its own group, graded alike, that names none itself", () => {
+    expect(same({ [name]: { same_as: assign } })).toBe("taken");
+    expect(same({ [restore]: { same_as: assign } })).toContain(
+      "different causes",
+    );
+    expect(same({ [name]: { same_as: name } })).toContain("no other item");
+    expect(
+      same({ [name]: { same_as: assign }, [assign]: { same_as: name } }),
+    ).toContain("which itself names another");
+    expect(same({ [name]: { same_as: assign, verdict: "refuted" } })).toContain(
+      "graded differently",
+    );
+  });
+
+  test("is no observation", () => {
+    const [, other] = packet.observations;
+    const observations = packet.observations.map((one, at) =>
+      at === 0 ? { ...confirmed(one), same_as: other?.item } : confirmed(one),
+    );
+    expect(said({ observations })).toContain("only a recommendation");
+  });
+});

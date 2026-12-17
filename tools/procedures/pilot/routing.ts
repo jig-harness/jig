@@ -106,7 +106,9 @@ const unavailable = (reason: string, cause?: unknown) =>
 const decoder = new TextDecoder();
 
 /** The catalog at the head, valid under the installed rules. */
-async function readCatalog(history: History): Promise<Reading<Document>> {
+export async function readCatalog(
+  history: Pick<History, "readFile">,
+): Promise<Reading<Document>> {
   const what = "the change-area catalog at the head";
   const file = await history.readFile("head", CATALOG, MOST_CATALOG_BYTES);
   if (!file.ok)

@@ -1,0 +1,198 @@
+/**
+ * Reads the study a host trusts: one private YAML file outside every Git
+ * working tree. Its `procedures` section says what runs, and is the resolver's
+ * (`resolve/`). Its `study` section says over which changes, how many, and
+ * what would count as enough, and is read here. A key nobody knows is refused,
+ * so a misspelled one cannot quietly leave a value at another.
+ *
+ * `pilot/study/study.template.yaml` is an example with the values the
+ * [pilot protocol](../../../docs/procedure-pilot.md) fixes.
+ */
+import { dirname, resolve } from "node:path";
+import { isMapping } from "../../../plugin/shared/config-layers.ts";
+import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import { type Infer, matches, s } from "../../../plugin/shared/shapes.ts";
+import { isCalendarDate, parseMs } from "../../../plugin/shared/time.ts";
+import { filePlaceProblem } from "../grants.ts";
+import { readTrustedStudyFile } from "../resolve/resolve.ts";
+import { parseStudyProcedures } from "../resolve/schema.ts";
+import type { CatalogPin, LocalCatalogSource } from "../resolve/types.ts";
+import { parseStrictYaml } from "../resolve/yaml.ts";
+import { badField } from "../store/records.ts";
+
+const closed = { additionalProperties: false } as const;
+const text = (maxLength = 1_000) => s.string({ minLength: 1, maxLength });
+const commit = () => s.string({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" });
+const commits = () => s.array(commit(), { maxItems: 2_000, uniqueItems: true });
+
+const criteriaShape = s.object(
+  {
+    /** Complete ordinary pairs a verdict needs. */
+    minimum_pairs: s.integer({ minimum: 1, maximum: 2_000 }),
+    /** False alarms the judge may introduce. */
+    most_introduced_alarms: s.integer({ minimum: 0, maximum: 2_000 }),
+    /** Confirmed additions that would justify a further look at the judge. */
+    least_additions: s.integer({ minimum: 0, maximum: 2_000 }),
+  },
+  closed,
+);
+
+const knownShape = s.object(
+  {
+    instance: text(64),
+    /** Heads of changes known to hold a problem the procedure looks for. */
+    incidents: commits(),
+    /** Heads of changes a person verified to hold none. */
+    clean: commits(),
+    /** Comparisons from anywhere in the object store. */
+    controls: s.array(s.object({ base: commit(), head: commit() }, closed), {
+      maxItems: 200,
+    }),
+  },
+  closed,
+);
+
+const sectionShape = s.object(
+  {
+    version: s.literal(1),
+    repository: s.string({
+      pattern: "^[A-Za-z0-9_-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+    }),
+    git_dir: text(),
+    observed_at: text(64),
+    range: s.object(
+      {
+        end: commit(),
+        base: commit(),
+        count: s.integer({ minimum: 1, maximum: 2_000 }),
+      },
+      closed,
+    ),
+    seed: s.string({ pattern: "^[A-Za-z0-9._-]{1,64}$" }),
+    sample: s.integer({ minimum: 1, maximum: 500 }),
+    criteria: criteriaShape,
+    run_minutes: s.integer({ minimum: 1, maximum: 10_080 }),
+    catalogs: s.array(
+      s.object({ repository: text(), git_dir: text() }, closed),
+      { maxItems: 16 },
+    ),
+    ci_run_archive: s.nullable(text()),
+    model_knowledge_ends: s.nullable(text(10)),
+    grader: s.nullable(text(200)),
+    sensitive: s.array(text(), { maxItems: 200 }),
+    development: commits(),
+    known: s.array(knownShape, { maxItems: 16 }),
+    exclude: s.array(
+      s.object(
+        { instance: text(64), head: commit(), reason: text(500) },
+        closed,
+      ),
+      { maxItems: 2_000 },
+    ),
+  },
+  closed,
+);
+
+export type Criteria = Infer<typeof criteriaShape>;
+export type Known = Infer<typeof knownShape>;
+type Section = Infer<typeof sectionShape>;
+
+export interface Study extends Omit<Section, "catalogs"> {
+  /** The study's own file. Its assets lie beside it. */
+  file: string;
+  /** The enabled procedure instances, in the file's order. */
+  instances: string[];
+  /** The catalogs the procedures are pinned to. */
+  pins: CatalogPin[];
+  /** Where each lies on this machine. */
+  catalogs: LocalCatalogSource[];
+}
+
+const invalid = (why: string) => failed("invalid-study", why);
+
+/** The first head that stands for two things at once in one procedure; `null` when none does. */
+function twiceIn(
+  { instance, incidents, clean, controls }: Known,
+  development: readonly string[],
+): string | null {
+  const seen = new Set<string>();
+  const heads = [
+    ...development,
+    ...incidents,
+    ...clean,
+    ...controls.map(({ head }) => head),
+  ];
+  for (const head of heads) {
+    if (seen.has(head))
+      return `${head} has two roles in ${instance}: a change is a development case, an incident, a clean change or a control`;
+    seen.add(head);
+  }
+  return null;
+}
+
+/** What is wrong with a section that has its shape; `null` when nothing is. */
+function sectionProblem(
+  { observed_at, model_knowledge_ends, known, exclude, development }: Section,
+  instances: readonly string[],
+): string | null {
+  if (!Number.isFinite(parseMs(observed_at)))
+    return "study.observed_at is not an instant, such as 2026-01-02T03:04:05Z";
+  if (model_knowledge_ends !== null && !isCalendarDate(model_knowledge_ends))
+    return "study.model_knowledge_ends is not a date, such as 2026-01-02";
+  const named = [...known, ...exclude].map(({ instance }) => instance);
+  const stranger = named.find((instance) => !instances.includes(instance));
+  if (stranger !== undefined)
+    return `the study speaks of ${stranger}, which is no procedure it enables`;
+  const listed = known.map(({ instance }) => instance);
+  const twice = listed.find((instance, at) => listed.indexOf(instance) < at);
+  if (twice !== undefined) return `study.known names ${twice} twice`;
+  return (
+    known
+      .map((one) => twiceIn(one, development))
+      .find((problem) => problem !== null) ?? null
+  );
+}
+
+/** The study section of `raw`, or why it is none. */
+function sectionOf(
+  raw: unknown,
+  instances: readonly string[],
+): Outcome<Section, "invalid-study"> {
+  const section = isMapping(raw) ? raw.study : undefined;
+  if (!isMapping(section))
+    return invalid("the file has no study section beside its procedures");
+  if (!matches(sectionShape, section))
+    return invalid(`study.${badField(sectionShape, section)}`);
+  const problem = sectionProblem(section, instances);
+  return problem === null ? ok(section) : invalid(problem);
+}
+
+/** Read the study at `path`. */
+export function readStudy(path: string): Outcome<Study, "invalid-study"> {
+  const file = resolve(path);
+  const place = filePlaceProblem(file);
+  if (place !== null) return invalid(`${file} ${place}`);
+  const read = readTrustedStudyFile(file);
+  if (!read.ok) return invalid(read.failure.reason);
+  const procedures = parseStudyProcedures(read.value, "study.yaml");
+  if (!procedures.ok) return invalid(procedures.failure.reason);
+  const parsed = parseStrictYaml(read.value, "study.yaml");
+  if (!parsed.ok) return invalid(parsed.failure.reason);
+  const instances = procedures.value.enabled.map(({ id }) => id);
+  const section = sectionOf(parsed.value, instances);
+  if (!section.ok) return section;
+  const at = (place: string) => resolve(dirname(file), place);
+  const { git_dir, ci_run_archive, catalogs } = section.value;
+  return ok({
+    ...section.value,
+    file,
+    instances,
+    pins: [...procedures.value.catalogs.values()],
+    git_dir: at(git_dir),
+    ci_run_archive: ci_run_archive === null ? null : at(ci_run_archive),
+    catalogs: catalogs.map(({ repository, git_dir: gitDir }) => ({
+      repository,
+      gitDir: at(gitDir),
+    })),
+  });
+}

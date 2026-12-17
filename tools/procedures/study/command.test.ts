@@ -1,0 +1,666 @@
+/**
+ * The study command from end to end: processes of their own under a throwaway
+ * Jig home, this host's own sandbox, and a judge behind a loopback provider.
+ */
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { deflateSync } from "node:zlib";
+import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
+import { grantPilot } from "../pilot/test-pilot.ts";
+import { confinementSuite, TIMEOUT } from "../test-confinement.ts";
+import { stored } from "../store/facts.ts";
+import { findingId } from "../store/identity.ts";
+import { REPOSITORY } from "../test-host.ts";
+import { type Provider, provider } from "../test-judge.ts";
+import type { Grades } from "./grades.ts";
+import type { StudyReport } from "./model.ts";
+import type { Packet } from "./packet.ts";
+import type { Sealed } from "./seal.ts";
+import {
+  documented,
+  GRADER,
+  judging,
+  type Prints,
+  REFERENCE,
+  start,
+  type StudyBed,
+  studyBed,
+} from "./test-study.ts";
+
+const { confinedTest } = await confinementSuite("the study command");
+
+let server: Provider;
+let bed: StudyBed;
+
+beforeAll(async () => {
+  server = provider();
+  bed = await studyBed(server.url);
+});
+afterAll(async () => {
+  bed.host.cleanup();
+  await server.stop();
+});
+
+const replay = (...args: string[]) => start(bed.host, "replay.ts", args).said;
+
+/** What one command printed, once it is done. */
+async function done<C extends keyof Prints>(
+  command: C,
+  ...args: string[]
+): Promise<Prints[C]> {
+  const said = await replay(command, ...args);
+  expect({ exit: said.exit, stderr: said.stderr }).toEqual({
+    exit: 0,
+    stderr: "",
+  });
+  return said.out as Prints[C];
+}
+
+const read = <T>(path: string): T => stored<T>(readFileSync(path, "utf8"));
+
+/** How many attempts of any study this host has recorded. */
+function attemptsMade(): number {
+  const db = new Database(join(bed.host.dir, "procedures", "attempts.sqlite"), {
+    readonly: true,
+  });
+  try {
+    return db
+      .query<{ n: number }, []>("SELECT count(*) AS n FROM attempt")
+      .get()?.n as number;
+  } finally {
+    db.close();
+  }
+}
+
+/** Grades that call every item of `packet` by `verdict`. */
+function gradesFor(
+  packet: Pick<Packet, "digest" | "observations" | "recommendations">,
+  verdict: "confirmed" | "refuted",
+) {
+  const now = currentMs();
+  const graded = (items: { item: string }[]) =>
+    items.map(({ item }) => ({ item, verdict, evidence: ["the two commits"] }));
+  return {
+    version: 1,
+    packet: packet.digest,
+    grader: GRADER,
+    produced_neither_report: true,
+    started_at: isoFromMs(now - 120_000),
+    finished_at: isoFromMs(now - 1_000),
+    minutes: 1.5,
+    observations: graded(packet.observations),
+    recommendations: graded(packet.recommendations),
+  };
+}
+
+/** Seal a study of its own, told apart by its seed. */
+const sealed = (seed: string, over: object = {}) =>
+  done("prepare", "--study", bed.study({ seed, ...over }));
+
+/** Every file under the Jig home's private directory. */
+const privateFiles = (): string[] =>
+  readdirSync(join(bed.host.dir, "procedures"), {
+    recursive: true,
+    encoding: "utf8",
+  }).sort();
+
+describe("prepare", () => {
+  test(
+    "without a grants file says everything that is missing, and what it would have run, and writes nothing",
+    async () => {
+      const bare = await studyBed();
+      rmSync(bare.host.sources.grantsFile);
+      const before = readdirSync(bare.host.dir, { recursive: true }).length;
+      const file = bare.study({
+        grader: null,
+        criteria: {
+          minimum_pairs: 20,
+          most_introduced_alarms: 1,
+          least_additions: 2,
+        },
+      });
+      const said = await start(bare.host, "replay.ts", [
+        "prepare",
+        "--study",
+        file,
+      ]).said;
+      expect(said).toMatchObject({ exit: 1, refusal: { code: "blocked" } });
+      const { procedures, notes, blockers, study } =
+        said.out as Prints["prepare"];
+      expect(study).toBeNull();
+      const lacking = blockers
+        .filter(({ kind }) => kind !== "isolation")
+        .map(({ kind, instance }) => [kind, instance]);
+      expect(lacking.toSorted()).toEqual([
+        ["grader", null],
+        ["inference", "machine-defaults"],
+        ["inference", "service-tests"],
+      ]);
+      expect(
+        procedures.map(({ instance, counts, cases, exclusions }) => [
+          instance,
+          counts.ordinary,
+          cases.length,
+          exclusions.length,
+        ]),
+      ).toEqual([
+        ["service-tests", 3, 5, 0],
+        ["machine-defaults", 2, 2, 3],
+      ]);
+      expect(notes).toEqual([
+        expect.stringContaining("service-tests has 3 ordinary cases"),
+        expect.stringContaining("machine-defaults has 2 ordinary cases"),
+      ]);
+      // The throwaway home of the process is the one thing that is new.
+      expect(
+        readdirSync(bare.host.dir, { recursive: true }).length - before,
+      ).toBe(1);
+      bare.host.cleanup();
+    },
+    TIMEOUT,
+  );
+
+  test("of a range that does not enumerate stops, and selects nothing", async () => {
+    const range = { end: bed.heads.unowned, base: bed.base, count: 4 };
+    const said = await replay("prepare", "--study", bed.study({ range }));
+    expect(said).toMatchObject({
+      exit: 1,
+      out: null,
+      refusal: { code: "range" },
+    });
+  });
+
+  test("without its study, and an unknown command, are usage errors", async () => {
+    expect((await replay("prepare")).exit).toBe(2);
+    expect((await replay("perform")).exit).toBe(2);
+    expect(await replay("run", "--study-id", "f".repeat(64))).toMatchObject({
+      exit: 1,
+      refusal: { code: "unknown-study" },
+    });
+  });
+});
+
+describe("a sealed study", () => {
+  confinedTest(
+    "is the same one when nothing changed, and holds no text of its evidence beside the store",
+    async () => {
+      const file = bed.study({ seed: "same" });
+      const first = await done("prepare", "--study", file);
+      const files = privateFiles();
+      const second = await done("prepare", "--study", file);
+      expect(second).toMatchObject({ study: first.study, created: false });
+      expect(privateFiles()).toEqual(files);
+      const path = join(first.directory, "sealed.json");
+      const seal = readFileSync(path, "utf8");
+      expect(seal).not.toContain("whether the review runs");
+      // Whoever lowers a threshold after the results has another study.
+      writeFileSync(
+        path,
+        seal.replace('"least_additions": 2', '"least_additions": 0'),
+      );
+      expect(await replay("report", "--study-id", first.study)).toMatchObject({
+        exit: 1,
+        refusal: { code: "damaged" },
+      });
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "asks nobody once its grant is withdrawn",
+    async () => {
+      const { study: id } = await sealed("withdrawn");
+      const asked = server.requests.length;
+      bed.host.grant((doc) => {
+        doc.repositories = {};
+      });
+      try {
+        const said = await replay("run", "--study-id", id);
+        expect(said).toMatchObject({ exit: 1, refusal: { code: "blocked" } });
+        expect(said.refusal?.reason).toContain("inference: service-tests");
+        expect(server.requests).toHaveLength(asked);
+      } finally {
+        grantPilot(bed.host);
+      }
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "is not run on another route than the sealed one",
+    async () => {
+      const { study: id } = await sealed("drifted");
+      const asked = server.requests.length;
+      bed.host.machine((doc) => {
+        const [account] = doc.accounts;
+        if (account !== undefined)
+          account.spend_cap = { daily: "4.00", timezone: "UTC" };
+      });
+      try {
+        expect(await replay("run", "--study-id", id)).toMatchObject({
+          exit: 1,
+          refusal: { code: "route-drift" },
+        });
+        expect(server.requests).toHaveLength(asked);
+      } finally {
+        bed.host.machine();
+      }
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "is not run once its file says something else",
+    async () => {
+      const file = bed.study({ seed: "edited" });
+      const { study: id } = await done("prepare", "--study", file);
+      writeFileSync(
+        file,
+        readFileSync(file, "utf8").replace("sample: 30", "sample: 2"),
+      );
+      for (const command of ["run", "verify"])
+        expect(await replay(command, "--study-id", id)).toMatchObject({
+          exit: 1,
+          refusal: {
+            code: "changed",
+            reason: expect.stringContaining("starts a new study"),
+          },
+        });
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "is neither run nor verified when Git gives other evidence than was sealed",
+    async () => {
+      const { study: id } = await sealed("tampered");
+      const asked = server.requests.length;
+      const { repo, heads } = bed;
+      const blob = repo.git("rev-parse", `${heads.right}:${REFERENCE}`);
+      const object = join(
+        repo.gitDir,
+        "objects",
+        blob.slice(0, 2),
+        blob.slice(2),
+      );
+      const before = readFileSync(object);
+      const other = documented({
+        "progress_review.enabled": "`false`; another text",
+      });
+      rmSync(object);
+      writeFileSync(
+        object,
+        deflateSync(`blob ${Buffer.byteLength(other)}\0${other}`),
+      );
+      try {
+        const named = `c-${heads.right.slice(0, 16)}`;
+        const ran = await replay("run", "--study-id", id);
+        expect(ran).toMatchObject({ exit: 1, refusal: { code: "changed" } });
+        expect(ran.refusal?.reason).toContain(named);
+        expect(server.requests).toHaveLength(asked);
+        const verified = await replay("verify", "--study-id", id);
+        expect(verified).toMatchObject({
+          exit: 1,
+          refusal: { code: "different" },
+        });
+        expect((verified.out as Prints["verify"]).different).toContainEqual({
+          instance: "machine-defaults",
+          case: named,
+          what: "the evidence is not what was sealed",
+        });
+      } finally {
+        rmSync(object);
+        writeFileSync(object, before);
+      }
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "keeps its grading packet until the store's texts expire",
+    async () => {
+      judging(server, "confirm");
+      const { study: id } = await sealed("expiring");
+      const { packet } = await done("run", "--study-id", id);
+      const { claim } = read<Packet>(packet).observations[0] ?? { claim: "" };
+      expect(claim).not.toBe("");
+      const expired = await start(bed.host, "store/cli.ts", [
+        "expire",
+        "--repository",
+        REPOSITORY,
+        "--retention-days",
+        "0",
+      ]).said;
+      expect(expired.exit).toBe(0);
+      expect(existsSync(packet)).toBe(false);
+      const { json } = await done("report", "--study-id", id);
+      expect(existsSync(packet)).toBe(false);
+      const { procedures, grading } = read<StudyReport>(json);
+      expect(grading.state).toBe("waiting");
+      expect(procedures[1]?.groups[0]).toMatchObject({ complete: 2 });
+      const held = privateFiles()
+        .filter((name) => /\.(?:json|md)$/.test(name))
+        .map((name) =>
+          readFileSync(join(bed.host.dir, "procedures", name), "utf8"),
+        );
+      expect(held.filter((text) => text.includes(claim))).toEqual([]);
+      expect(await replay("run", "--study-id", id)).toMatchObject({
+        exit: 1,
+        refusal: { code: "expired-text" },
+      });
+    },
+    TIMEOUT,
+  );
+
+  confinedTest(
+    "that is stopped reports what it has, and goes on from there without asking again",
+    async () => {
+      judging(server, "confirm");
+      const { study: id } = await sealed("stopped");
+      const { respond } = server;
+      const asked = server.requests.length;
+      const running = start(bed.host, "replay.ts", ["run", "--study-id", id]);
+      server.respond = async (name) => {
+        if (server.requests.length === asked + 2) {
+          running.stop();
+          // It ends before it has this answer.
+          await running.said;
+        }
+        return respond(name);
+      };
+      const ran = await running.said;
+      server.respond = respond;
+      expect(ran).toMatchObject({ exit: 1, refusal: { code: "stopped" } });
+      expect((ran.out as Prints["run"]).procedures).toMatchObject([
+        { instance: "service-tests", complete: 1, ended: false },
+        { instance: "machine-defaults", complete: 0, ended: false },
+      ]);
+      expect(server.requests).toHaveLength(asked + 2);
+
+      const report = await done("report", "--study-id", id);
+      for (const { verdict, rule, reasons } of report.verdicts) {
+        expect({ verdict, rule }).toEqual({
+          verdict: "collect-evidence",
+          rule: 1,
+        });
+        expect(reasons[0]).toContain("before every case was begun");
+      }
+      const [ci] = read<StudyReport>(report.json).procedures;
+      expect(ci?.charges.held).toBeGreaterThan(0);
+
+      const on = await done("run", "--study-id", id);
+      expect(on.procedures).toMatchObject([
+        {
+          complete: 4,
+          ended: true,
+          reasons: [{ code: "cancelled" }],
+        },
+        { complete: 2, ended: true, reasons: [] },
+      ]);
+      // Seven cases, each asked about once, the one that was cut short too.
+      expect(server.requests).toHaveLength(asked + 7);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("recheck", () => {
+  /** The store's record of a correction of the wrong default, and the name the store gives it. */
+  async function corrected(): Promise<string> {
+    const finding = findingId(
+      REPOSITORY,
+      "machine-defaults",
+      "progress_review.enabled",
+      "stale-default",
+    );
+    const HOUR = 3_600_000;
+    const [at, soon, later] = [0, HOUR, 7 * 24 * HOUR].map((ms) =>
+      isoFromMs(currentMs() + ms),
+    );
+    const window = {
+      from: "2026-01-01T00:00:00.000Z",
+      to: "2026-01-31T00:00:00.000Z",
+    };
+    const file = join(bed.host.dir, "intervention.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        type: "intervention",
+        finding,
+        intervention: { repository: REPOSITORY, change: "1", at },
+        goal: {
+          effect: "the reference says what the code does",
+          scope: "progress_review.enabled",
+          baseline: { value: 1, unit: "wrong entries", window },
+          direction: "decrease",
+          regressionTolerance: 0,
+          comparisonWindow: { from: soon, to: later },
+          owner: GRADER,
+          dueDate: later,
+          reconsider: ["the setting is removed"],
+        },
+        correctedRevision: bed.heads.right,
+        requiredProbes: ["omission", "explicit"],
+        reopening: "the entry is wrong again",
+      }),
+    );
+    const said = await start(bed.host, "store/cli.ts", [
+      "record",
+      "--repository",
+      REPOSITORY,
+      "--file",
+      file,
+    ]).said;
+    expect({ exit: said.exit, stderr: said.stderr }).toEqual({
+      exit: 0,
+      stderr: "",
+    });
+    return (said.out as { id: string }).id;
+  }
+
+  confinedTest(
+    "runs a case's probes again at its correction, asks nobody, and settles nothing",
+    async () => {
+      judging(server, "confirm");
+      const { heads } = bed;
+      const incident = {
+        instance: "machine-defaults",
+        incidents: [heads.wrong],
+        clean: [],
+        controls: [],
+      };
+      const { study: id } = await sealed("rechecked", {
+        sample: 1,
+        known: [incident],
+      });
+      const name = `c-${heads.wrong.slice(0, 16)}`;
+      const at = (commit: string, ...more: string[]) =>
+        replay(
+          ...["recheck", "--study-id", id, "--case", name],
+          ...["--corrected", commit, ...more],
+        );
+      expect(await at(heads.right)).toMatchObject({
+        exit: 1,
+        refusal: { code: "no-report" },
+      });
+      await done("run", "--study-id", id);
+      const asked = server.requests.length;
+
+      const probes = (result: string) => [
+        {
+          setting: "progress_review.enabled",
+          probes: [
+            { probe: "omission", result },
+            { probe: "explicit", result },
+          ],
+        },
+      ];
+      const key = await corrected();
+      const held = await at(heads.right, "--intervention", key);
+      expect(held).toMatchObject({
+        exit: 0,
+        out: {
+          ok: true,
+          coverage: "complete",
+          recorded: true,
+          settings: probes("pass"),
+        },
+      });
+      // A later commit that does not touch the setting is looked at all the same.
+      expect(await at(heads.unowned)).toMatchObject({
+        exit: 0,
+        out: { recorded: false, settings: probes("pass") },
+      });
+      expect(await at(heads.wrong)).toMatchObject({
+        exit: 1,
+        out: { settings: probes("cause-found") },
+        refusal: { code: "not-corrected" },
+      });
+      expect(await at(heads.right, "--intervention", "none")).toMatchObject({
+        exit: 1,
+        refusal: { code: "unknown-intervention" },
+      });
+      expect(server.requests).toHaveLength(asked);
+
+      const store = await start(bed.host, "store/cli.ts", [
+        "report",
+        "--repository",
+        REPOSITORY,
+      ]).said;
+      const { json } = store.out as { json: string };
+      expect(
+        read<{ interventions: object[] }>(json).interventions,
+      ).toMatchObject([
+        {
+          key,
+          verdict: "pending",
+          rechecks: [{ source: "historical-replay", effect: "none" }],
+        },
+      ]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a study", () => {
+  confinedTest(
+    "goes from its file to its report, and asks nobody twice",
+    async () => {
+      judging(server, "dismiss");
+      const asked = server.requests.length;
+      const made = await done("prepare", "--study", bed.study());
+      const { study: id, directory } = made;
+      expect(made).toMatchObject({
+        ok: true,
+        created: true,
+        blockers: [],
+        costs: read<Sealed>(join(directory, "sealed.json")).runs.map(
+          ({ instance, maximum_micros }) => ({ instance, maximum_micros }),
+        ),
+      });
+      expect(made.costs).toHaveLength(2);
+      expect(server.requests).toHaveLength(asked);
+      const step = <C extends keyof Prints>(name: C, ...more: string[]) =>
+        done(name, "--study-id", id, ...more);
+
+      const ran = await step("run");
+      const whole = [
+        { instance: "service-tests", cases: 5, complete: 5 },
+        { instance: "machine-defaults", cases: 2, complete: 2 },
+      ].map((one) => ({ ...one, ended: true, reasons: [] }));
+      expect(ran.procedures).toEqual(whole);
+      expect(server.requests).toHaveLength(asked + 7);
+
+      const packet = readFileSync(ran.packet, "utf8");
+      const again = await step("run");
+      expect(again.procedures).toEqual(whole);
+      expect(server.requests).toHaveLength(asked + 7);
+      expect(readFileSync(ran.packet, "utf8")).toBe(packet);
+
+      const attempts = attemptsMade();
+      expect(await step("verify")).toMatchObject({
+        manifests: 7,
+        checks: 7,
+        different: [],
+      });
+      expect(attemptsMade()).toBe(attempts);
+      expect(server.requests).toHaveLength(asked + 7);
+
+      const before = await step("report");
+      // The ordinary changes to CI gave both reports nothing to say, so no grade is missing there.
+      expect(before.verdicts).toMatchObject([
+        { instance: "service-tests", verdict: "checks-alone", rule: 3 },
+        { instance: "machine-defaults", verdict: "collect-evidence", rule: 1 },
+      ]);
+
+      const grades = join(directory, "..", "graded-by-hand.json");
+      writeFileSync(
+        grades,
+        JSON.stringify(gradesFor(read<Packet>(ran.packet), "refuted")),
+      );
+      expect(await step("grade", "--verdicts", grades)).toMatchObject({
+        created: true,
+      });
+      expect(await step("grade", "--verdicts", grades)).toMatchObject({
+        created: false,
+      });
+      const graded = read<Grades>(grades);
+      graded.minutes = 1;
+      writeFileSync(grades, JSON.stringify(graded));
+      const other = ["--study-id", id, "--verdicts", grades];
+      expect(await replay("grade", ...other)).toMatchObject({
+        exit: 1,
+        refusal: { code: "conflict" },
+      });
+      expect(await replay("run", "--study-id", id)).toMatchObject({
+        exit: 1,
+        refusal: { code: "graded" },
+      });
+
+      const after = await step("report");
+      // Every finding was wrong and the judge dismissed each, adding nothing.
+      expect(after.verdicts).toMatchObject([
+        { verdict: "checks-alone", rule: 3, basis: "simulated" },
+        { verdict: "checks-alone", rule: 3, basis: "not-applicable" },
+      ]);
+      const { procedures, grading } = read<StudyReport>(after.json);
+      expect(grading).toMatchObject({
+        state: "graded",
+        in_time: true,
+        minutes: 1.5,
+      });
+      const [ci, defaults] = procedures;
+      expect(ci?.groups.map((one) => [one.cohort, one.complete])).toEqual([
+        ["ordinary", 3],
+        ["incident", 1],
+        ["control", 1],
+      ]);
+      expect(defaults?.groups[0]?.effects).toMatchObject({
+        gains: 0,
+        losses: 0,
+        avoided: 1,
+        introduced: 0,
+      });
+      expect(defaults?.charges).toMatchObject({ of_failures: 0, held: 0 });
+      expect(defaults?.charges.charged).toBeGreaterThan(0);
+      for (const path of [after.json, after.markdown]) {
+        const text = readFileSync(path, "utf8");
+        for (const { claim } of read<Packet>(ran.packet).observations)
+          expect(text).not.toContain(claim);
+      }
+      expect(readFileSync(after.markdown, "utf8")).toContain(
+        "None is claimed.",
+      );
+    },
+    TIMEOUT,
+  );
+});
