@@ -85,6 +85,7 @@ Refuse the operation where a required guarantee cannot be enforced.
 | [Scheduling](hosted-hub.md#what-makes-work-eligible) | An older evaluation cannot publish eligibility or clear a newer pending generation. | Check the generation only when clearing pending. |
 | [Publication](hosted-hub.md#who-may-publish) | At most one attempt holds a shared source branch. Each permission admits at most one handoff for its bound operation. | Allow a rival after lease expiry while a send is unresolved. |
 | [Recovery](hub-data.md#storage-and-retention) | A restore preserves every outstanding obligation or stays paused. A late result cannot settle a later attempt. | Resume on a higher authority generation despite a gap in the independent log. |
+| [Dependency recovery](hub-resilience.md) | Only the current, unexpired probe lease can settle the hold in its recovery epoch. | Deliver an old success after a restart, restore or replacement lease. |
 | [Decisions](dispatch-dashboard.md) | An answer applies only to its own occurrence. An answer racing expiry yields at most one terminal outcome. | Reuse an answer for the next occurrence. |
 
 Use Quint with Apalache to check all paths within declared limits. Name

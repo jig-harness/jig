@@ -1016,6 +1016,7 @@ The viewer immediately requests part 2 using the `batchId` and `partIndex: 2`, a
       "quarantineActive": false,
       "activeHosts": 3,
       "degradedSources": [],
+      "hubCircuitBreakers": { "complete": true, "holds": [] },
       "escalatedEffects": 0
     }
   }

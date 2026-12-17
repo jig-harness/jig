@@ -203,6 +203,32 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Limits, Timeouts & Retries:** 2s deadline; safe idempotent retry
 - **Coded failure modes:** `unauthorized`, `token-revoked`, `signature-invalid`, `stale-recovery-epoch`, `grant-stale`, `outside-scope`, `rate-limited`, `internal-defect`
 
+The proposed cutover version of `health.status` requires
+[`hubCircuitBreakers`](schemas/common.schema.json). Reuse it in
+`viewer.snapshot` under `health` and in `viewer.batch` under `healthDelta`
+when Health is requested and `health.read` is granted. Do not mix earlier
+drafts or the [existing plugin](../../plugin/hub/README.md) with cutover
+readers. Verify [package and message versions](../hub-interfaces.md#one-definition-for-each-message)
+before activation. After release change the message version for any
+incompatible shape, including added fields rejected by closed readers.
+
+- Filter to the current grant and affected bindings **before** computing
+  status, order or overflow. A host sees only its own authorized slice.
+  Assign a distinct opaque `scopeId` to each visible registered breaker
+  key, stable for the grant revision. Exclude quota identities,
+  endpoint paths, raw errors, hidden bindings and lease credentials.
+- Return up to 64 active `holds` in order of oldest `heldSinceAtMs`, then
+  `scopeId`. Set `complete: false` on overflow or incomplete evidence.
+  Either condition or a visible hold prevents `ok`. Preserve stronger
+  quarantine and pause states. Only a fresh complete empty list establishes
+  no visible holds. Absence of the field in a viewer summary means unknown.
+- A new Health summary replaces the previous one. No `healthDelta` leaves
+  the current summary unchanged. Drop it on grant loss or reset. Derive
+  age and delay against `serverTimeMs`. On disconnect or reaching
+  `nextProbeAtMs` or `probeExpiresAtMs`, mark the information stale and
+  refresh. Never infer recovery from elapsed time. The
+  [breaker transitions](../hub-resilience.md) alone decide admission.
+
 ### `OP-ID-13` — `viewer.token.manage` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`

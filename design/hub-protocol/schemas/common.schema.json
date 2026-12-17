@@ -95,6 +95,59 @@
       "minimum": 0,
       "maximum": 9007199254740991
     },
+    "hubCircuitBreakers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["complete", "holds"],
+      "properties": {
+        "complete": { "type": "boolean" },
+        "holds": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scopeId", "cause", "heldSinceAtMs", "recovery"],
+            "properties": {
+              "scopeId": { "$ref": "#/$defs/idToken" },
+              "cause": {
+                "type": "string",
+                "enum": ["unreachable", "server-fault"]
+              },
+              "heldSinceAtMs": { "$ref": "#/$defs/epochMs" },
+              "recovery": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["state", "nextProbeAtMs"],
+                    "properties": {
+                      "state": { "const": "open" },
+                      "nextProbeAtMs": { "$ref": "#/$defs/epochMs" }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["state", "probeExpiresAtMs"],
+                    "properties": {
+                      "state": { "const": "half-open" },
+                      "probeExpiresAtMs": { "$ref": "#/$defs/epochMs" }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["state"],
+                    "properties": { "state": { "const": "operator" } }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "durationMs": {
       "type": "integer",
       "minimum": 0,

@@ -154,7 +154,9 @@ Stage 3b must close the following cutover parity gaps against the initial
    At cutover, Health surfaces host-level aggregate `metrics24h.tokenSummary`
    (distinguishing explicit `0` from omitted unreported cache fields), active
    `accountWalls[]`, degraded sources (`health.degradedSources[]`), active
-   circuit-breaker holds (`ADR-0021`) and escalated effects
+   [hub holds](../hub-resilience.md) (`health.hubCircuitBreakers.holds`)
+   with age and next probe, current probe expiry or operator action,
+   separate host `circuitBreakerStates[]`, and escalated effects
    (`health.escalatedEffects`). Per-model, prompt-cache hit-rate and per-stage
    breakdown charts are **post-cutover** (`OP-EXT-14` `analytics.export` /
    Health v2), fed by the day-one `usage.tokenBreakdown[]` capture persisted on
