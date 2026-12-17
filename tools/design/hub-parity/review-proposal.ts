@@ -62,7 +62,10 @@ const WEAKER: Partial<
   "accept-extra-outcome": (got, want) =>
     want.every((f) => names(got).includes(nameOf(f))),
   "accept-reordered-outcomes": (got, want) =>
-    equal(names(got).toSorted(), names(want).toSorted()),
+    equal(
+      names(got).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      names(want).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ),
   "accept-outcome-revision": (got, want) => equal(ids(got), ids(want)),
   "accept-swapped-outcome": (got, want) => got.length === want.length,
   "accept-any-summary": (got, want) =>

@@ -128,7 +128,14 @@ export type Deviation =
   | "swapped";
 
 const DEVIATIONS: [Deviation, (got: string[], want: string[]) => boolean][] = [
-  ["reordered", (got, want) => equal(got.toSorted(), want.toSorted())],
+  [
+    "reordered",
+    (got, want) =>
+      equal(
+        got.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        want.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ),
+  ],
   ["revision", (got, want) => equal(identities(got), identities(want))],
   ["missing", (got, want) => got.every((name) => want.includes(name))],
   ["extra", (got, want) => want.every((name) => got.includes(name))],
