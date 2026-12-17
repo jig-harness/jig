@@ -436,7 +436,28 @@ describe("a global, a root or a loader taken as a value", () => {
       expect(problems(`${take}\n`)).toContain("uses it as a value");
     });
 
+  for (const take of [
+    "const m = require.main; m.id;",
+    "let m; m = process.mainModule;",
+    "const { require: load } = module;",
+  ])
+    test(`${take} is rejected`, () => {
+      expect(problems(`${take}\n`)).toContain("uses it as a value");
+    });
+
+  test("a loader's name on any other object is an ordinary property", () => {
+    expect(
+      problems(
+        "const config = { require: true, createRequire: 1 };\nconsole.log(config.require, config.createRequire, config.getBuiltinModule?.());\n",
+      ),
+    ).toBe("");
+  });
+
   for (const load of [
+    'require.main.require("node:net");',
+    'process.mainModule.require("node:net");',
+    'module.parent.require("node:net");',
+    'globalThis.process.getBuiltinModule("node:net");',
     'module.require("node:net");',
     "const get = process.getBuiltinModule;",
     "const b = process.binding;",

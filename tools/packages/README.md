@@ -110,7 +110,8 @@ those directories must be one git lists (tracked or untracked, not ignored)
 or one a package's declared `generate` task lists in its `generated/outputs.json`
 (the generator writes that JSON list of the files it made, each inside
 `generated/`). A tracked file in an output directory (`dist/`, `generated/`,
-`.evidence/`) is in neither. The build takes the
+`.evidence/`) is in neither, and a listed output that git lists (tracked, or
+not ignored) is refused. The build takes the
 real list of inputs from the bundler's metafile and fails on any input
 outside that. A registry package under `node_modules` is not outside when the
 package, or a workspace package it bundles, declares its name (or a workspace
@@ -169,7 +170,11 @@ import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
-`getBuiltinModule`), a loader, `Bun`, `process`, `import.meta` or the global
+`getBuiltinModule`; a member of those names counts when read from the global
+object, `process`, `Bun`, `import.meta`, `require` or a module object
+(`module`, `require.main`, `process.mainModule`, a module's `parent`), and on
+any other object is an ordinary property), a module object given another name,
+a loader, `Bun`, `process`, `import.meta` or the global
 object taken as a value (only a member read by its literal name, `typeof` and
 the bundler's `var __require = import.meta.require` pass), a literal `require` (the bundler writes it `__require`) of a
 module off the list, destructuring from `Bun` (`const { fetch } = Bun`) and the checkout's own path in the bytes. The program runs

@@ -195,7 +195,25 @@ function isLoader(node: AstNode): boolean {
   );
 }
 
-/** A member read of a root or `import.meta` under a name only run time knows. */
+/** `module`, or a member that holds a module object: `require.main`, `process.mainModule`, a module's `parent`. */
+function isModuleObject(node: AstNode): boolean {
+  if (node.type === "Identifier") return node.name === "module";
+  const { object } = node;
+  if (!isNode(object)) return false;
+  const name = propertyName(node);
+  if (name === "main") return isLoader(object);
+  if (name === "mainModule") return readsGlobal(object, new Set(["process"]));
+  return name === "parent" && isModuleObject(object);
+}
+
+/** The values whose `require`, `createRequire` or `getBuiltinModule` loads a module. */
+function carriesLoader(node: AstNode): boolean {
+  return (
+    isRoot(node) || isImportMeta(node) || isLoader(node) || isModuleObject(node)
+  );
+}
+
+/** A member read of a root, `import.meta` or a module object under a name only run time knows. */
 function isComputedReach(node: AstNode): boolean {
   const { object, property, computed } = node;
   return (
@@ -203,7 +221,7 @@ function isComputedReach(node: AstNode): boolean {
     computed === true &&
     literalValue(property) === undefined &&
     isNode(object) &&
-    (isRoot(object) || isImportMeta(object))
+    (isRoot(object) || isImportMeta(object) || isModuleObject(object))
   );
 }
 
@@ -224,6 +242,12 @@ function isReadShape(node: AstNode, parent: AstNode): boolean {
   return isName(node, parent);
 }
 
+/** Whether `node` is given another name there: a declaration's or an assignment's value. */
+function isBound(node: AstNode, parent: AstNode): boolean {
+  if (parent.type === "VariableDeclarator") return parent.init === node;
+  return parent.type === "AssignmentExpression" && parent.right === node;
+}
+
 /** A loader is also read where it is called, or bound to the bundler's own `__require`. */
 function isLoaderShape(node: AstNode, parent: AstNode): boolean {
   if (parent.type === "CallExpression" && parent.callee === node) return true;
@@ -234,7 +258,8 @@ function isLoaderShape(node: AstNode, parent: AstNode): boolean {
 
 /**
  * A root, `import.meta` or a module loader used as a value (bound, passed,
- * spread): what is then reached through it cannot be told from the syntax.
+ * spread), or a module object given another name: what is then reached through
+ * it cannot be told from the syntax.
  */
 function isUnreadableValue(
   node: AstNode,
@@ -242,6 +267,7 @@ function isUnreadableValue(
 ): boolean {
   if (!parent) return false;
   if (isLoader(node)) return !isLoaderShape(node, parent);
+  if (isModuleObject(node)) return isBound(node, parent);
   return (isRoot(node) || isImportMeta(node)) && !isReadShape(node, parent);
 }
 
@@ -262,15 +288,24 @@ function literalValue(node: unknown): string | undefined {
     : undefined;
 }
 
-/** A member that loads a module without an import, called or not. */
+const LOADER_MEMBERS = new Set([
+  "require",
+  "createRequire",
+  "getBuiltinModule",
+]);
+
+/**
+ * A member that loads a module without an import, called or not. It is judged
+ * by what it is read from: the same name on any other object is an ordinary
+ * property.
+ */
 function isLoaderMember(node: AstNode): boolean {
+  const { object } = node;
   const name = propertyName(node);
-  if (name === "require") return !isMetaRequire(node);
-  if (name === "createRequire" || name === "getBuiltinModule") return true;
+  if (name === undefined || !isNode(object)) return false;
+  if (name === "binding") return readsGlobal(object, new Set(["process"]));
   return (
-    name === "binding" &&
-    isNode(node.object) &&
-    readsGlobal(node.object, new Set(["process"]))
+    LOADER_MEMBERS.has(name) && !isMetaRequire(node) && carriesLoader(object)
   );
 }
 

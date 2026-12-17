@@ -215,6 +215,40 @@ test("only the generated files a generator lists are observed", () => {
   }
 });
 
+test("a generator output git lists is not an observed input", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "jig-inputs-"));
+  try {
+    expectSpawnExit(Bun.spawnSync(["git", "init", "-q", root]), 0, "git init");
+    writeFileSync(path.join(root, ".gitignore"), "generated/\n");
+    const generated = path.join(root, "packages", "a", "generated");
+    mkdirSync(generated, { recursive: true });
+    writeFileSync(
+      path.join(generated, "outputs.json"),
+      '["forced.ts", "made.ts"]',
+    );
+    writeFileSync(path.join(generated, "forced.ts"), "export {};\n");
+    writeFileSync(path.join(generated, "made.ts"), "export {};\n");
+    expectSpawnExit(
+      Bun.spawnSync([
+        "git",
+        "-C",
+        root,
+        "add",
+        "-f",
+        "packages/a/generated/forced.ts",
+      ]),
+      0,
+      "git add",
+    );
+    const packages = [{ dir: "packages/a", tasks: ["generate"] }];
+    const observed = observedInput(root, packages as never, ["packages/a"]);
+    expect(observed("packages/a/generated/made.ts")).toBe(true);
+    expect(observed("packages/a/generated/forced.ts")).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a tracked file in an output directory is not an observed input", () => {
   const root = mkdtempSync(path.join(tmpdir(), "jig-inputs-"));
   try {

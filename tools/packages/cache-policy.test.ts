@@ -209,7 +209,7 @@ test("the root workspaces must be exactly packages/*", () => {
   expect(rootWorkspaceProblems(null).length).toBe(1);
 });
 
-test("the cache key holds every module its build scripts import from outside the check", () => {
+test("the cache key holds every module its build scripts import", () => {
   const listed = real.globalDependencies as string[];
   const queue = listed.filter((f) => /\.(ts|mjs)$/.test(f));
   const seen = new Set<string>();
@@ -222,7 +222,8 @@ test("the cache key holds every module its build scripts import from outside the
       if (path.startsWith("."))
         queue.push(posix.join(posix.dirname(file), path));
   }
+  expect([...seen].filter((f) => !listed.includes(f))).toEqual([]);
+  // A change to the check itself already selects everything.
   const outside = [...seen].filter((f) => !f.startsWith("tools/packages/"));
-  expect(outside.filter((f) => !listed.includes(f))).toEqual([]);
   expect(outside.filter((f) => !ROOT_TOOLCHAIN.includes(f))).toEqual([]);
 });

@@ -249,18 +249,22 @@ export function inputFiles(dir: string): string[] {
 /**
  * Whether a file's content is in the input digest, or a package's declared
  * generator task lists it among its outputs (the one output a task may read
- * unhashed).
+ * unhashed). A listed output that git lists (tracked, or not ignored) is not
+ * admitted: Turborepo's key would hold it and the digest would not.
  */
 export function observedInput(
   root: string,
   packages: PackageInfo[],
   dirs: string[],
 ): (path: string) => boolean {
-  const hashed = new Set(
-    dirs.flatMap((dir) =>
-      inputFiles(nodePath.join(root, dir)).map((f) => `${dir}/${f}`),
-    ),
-  );
+  const inDirs = (files: (path: string) => string[]) =>
+    new Set(
+      dirs.flatMap((dir) =>
+        files(nodePath.join(root, dir)).map((f) => `${dir}/${f}`),
+      ),
+    );
+  const hashed = inDirs(inputFiles);
+  const listed = inDirs(repoFiles);
   const generated = new Set(
     packages
       .filter((p) => dirs.includes(p.dir) && p.tasks.includes("generate"))
@@ -268,7 +272,7 @@ export function observedInput(
   );
   return (path) => {
     const f = clean(path);
-    return hashed.has(f) || generated.has(f);
+    return hashed.has(f) || (generated.has(f) && !listed.has(f));
   };
 }
 
