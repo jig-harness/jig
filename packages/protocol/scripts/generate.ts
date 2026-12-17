@@ -49,7 +49,7 @@ function duplicateKey(text: string): string | undefined {
     if (token === "{") objects.push(new Set());
     else if (token === "}") objects.pop();
     else if (string !== undefined && colon !== undefined) {
-      const key = JSON.parse(string) as string;
+      const key = String(JSON.parse(string));
       if (objects.at(-1)?.has(key)) return key;
       objects.at(-1)?.add(key);
     }
