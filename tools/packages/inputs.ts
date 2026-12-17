@@ -8,6 +8,7 @@
 // its name, or when `bun.lock` records it beneath a declared one. Pure.
 import * as nodePath from "node:path";
 import { posix } from "node:path";
+import { repoFiles } from "../../lib/files.ts";
 import { isRecord } from "../../lib/record.ts";
 import type { PackageInfo } from "./boundaries.ts";
 
@@ -70,19 +71,51 @@ function lockEntries(lock: string): Record<string, unknown> {
   return isRecord(packages) ? packages : {};
 }
 
-/** The names, and the names they need, as `bun.lock` records them (every version of a name counts). */
-function lockClosure(lock: string, names: string[]): Set<string> {
-  const entries = Object.entries(lockEntries(lock));
-  const needs = (name: string): string[] =>
-    entries
-      .filter(([key]) => key === name || key.endsWith(`/${name}`))
-      .flatMap(([, entry]) => lockDependencies(entry));
+/** A lockfile key's package segments: `tsx/esbuild` nests esbuild in tsx; `@s/scoped` is one package. */
+function keySegments(key: string): string[] {
+  const parts = key.split("/");
+  const segments: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as string;
+    if (part.startsWith("@") && i + 1 < parts.length) {
+      segments.push(`${part}/${parts[i + 1]}`);
+      i++;
+    } else segments.push(part);
+  }
+  return segments;
+}
+
+/** The lockfile key a dependency name resolves to from `from`: nested first, then each parent, then the root. */
+function resolveKey(
+  keys: Set<string>,
+  from: string[],
+  name: string,
+): string | undefined {
+  for (let i = from.length; i >= 0; i--) {
+    const key = [...from.slice(0, i), name].join("/");
+    if (keys.has(key)) return key;
+  }
+  return undefined;
+}
+
+/** The lockfile entries, and the entries they need, resolved from each importer, as `bun.lock` records them. */
+export function lockClosure(lock: string, names: string[]): Set<string> {
+  const entries = lockEntries(lock);
+  const keys = new Set(Object.keys(entries));
   const closure = new Set<string>();
-  const queue = [...names];
-  for (let name = queue.pop(); name !== undefined; name = queue.pop()) {
-    if (closure.has(name)) continue;
-    closure.add(name);
-    queue.push(...needs(name));
+  const queue: string[] = [];
+  for (const name of names) {
+    const key = resolveKey(keys, [], name);
+    if (key !== undefined) queue.push(key);
+  }
+  for (let key = queue.pop(); key !== undefined; key = queue.pop()) {
+    if (closure.has(key)) continue;
+    closure.add(key);
+    const from = keySegments(key);
+    for (const dep of lockDependencies(entries[key])) {
+      const next = resolveKey(keys, from, dep);
+      if (next !== undefined) queue.push(next);
+    }
   }
   return closure;
 }
@@ -99,22 +132,91 @@ function lockDependencies(entry: unknown): string[] {
   );
 }
 
-const NODE_MODULE = /^node_modules\/((?:@[^/]+\/)?[^/]+)\//;
+function nodeModuleParts(path: string): string[] | undefined {
+  const normalized = clean(path);
+  const all = normalized.split("/");
+  const at = /^(\/|[A-Za-z]:\/)/.test(normalized)
+    ? all.indexOf("node_modules")
+    : 0;
+  if (at === -1) return undefined;
+  const parts = all.slice(at);
+  return parts[0] === "node_modules" ? parts : undefined;
+}
+
+function pathSegment(
+  parts: string[],
+  i: number,
+): { name: string; next: number } | undefined {
+  const part = parts[i];
+  if (part === undefined || part === "") return undefined;
+  if (!part.startsWith("@")) return { name: part, next: i + 1 };
+  const scope = parts[i + 1];
+  return scope === undefined
+    ? undefined
+    : { name: `${part}/${scope}`, next: i + 2 };
+}
+
+/** The lockfile key of a file path under `node_modules`, with its nested package instances, or undefined elsewhere. */
+export function lockKey(path: string): string | undefined {
+  const parts = nodeModuleParts(path);
+  if (parts === undefined) return undefined;
+  const segments: string[] = [];
+  let i = 1;
+  while (i < parts.length) {
+    const segment = pathSegment(parts, i);
+    if (segment === undefined) return undefined;
+    segments.push(segment.name);
+    i = segment.next;
+    if (i >= parts.length) return undefined;
+    if (parts[i] === "node_modules") {
+      i++;
+      continue;
+    }
+    return segments.join("/");
+  }
+  return undefined;
+}
 
 /**
  * The files (paths relative to the repository root) that are not under one of
- * `dirs`. A path that climbs out of the root is outside too.
+ * `dirs` or in a declared registry package, and the files inside `dirs` whose
+ * content the cache key and the input digest do not hold. A path that climbs
+ * out of the root is outside too.
  */
 export function outsideInputs(
   files: string[],
   dirs: string[],
   npm: Set<string> = new Set(),
+  hashed: (path: string) => boolean = () => true,
 ): string[] {
   return files
     .map(clean)
-    .filter((f) => !dirs.some((d) => f.startsWith(`${d}/`)))
-    .filter((f) => !npm.has(NODE_MODULE.exec(f)?.[1] ?? ""))
+    .filter((f) => {
+      const key = lockKey(f);
+      if (key !== undefined && npm.has(key)) return false;
+      if (!dirs.some((d) => f.startsWith(`${d}/`))) return true;
+      return !hashed(f);
+    })
     .sort();
+}
+
+/**
+ * Whether a file's content is in the input digest, or it is an output of a
+ * package's declared generator task (the one output a task may read unhashed).
+ */
+export function observedInput(
+  root: string,
+  packages: PackageInfo[],
+  dirs: string[],
+): (path: string) => boolean {
+  const hashed = new Set(repoFiles(root));
+  const generated = packages
+    .filter((p) => dirs.includes(p.dir) && p.tasks.includes("generate"))
+    .map((p) => `${p.dir}/generated/`);
+  return (path) => {
+    const f = clean(path);
+    return hashed.has(f) || generated.some((g) => f.startsWith(g));
+  };
 }
 
 /** The text a failed input check reports. */

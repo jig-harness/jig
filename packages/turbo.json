@@ -17,7 +17,14 @@
     "tools/packages/evidence.ts",
     "tools/packages/boundaries.ts",
     "tools/packages/inputs.ts",
-    "tools/packages/exit-status.ts"
+    "tools/packages/exit-status.ts",
+    "tools/packages/artifact-check.ts",
+    "tools/packages/child.ts",
+    "lib/cli.ts",
+    "lib/files.ts",
+    "lib/record.ts",
+    "plugin/shared/yaml.ts",
+    "plugin/shared/vendor/js-yaml.mjs"
   ],
   "globalEnv": ["JIG_PACKAGES_PLATFORM"],
   "tasks": {

@@ -24,9 +24,74 @@ class SchemaError extends Error {
   override name = "SchemaError";
 }
 
-function isSchema(value: unknown): value is Schema {
-  const doc = value as { version?: unknown; messages?: unknown } | null;
-  return typeof doc?.version === "number" && Array.isArray(doc.messages);
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const FIELD_TYPES = new Set(["string", "number"]);
+
+/** Why `schema/messages.json` is not a schema, or undefined when it is. */
+const isPlain = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function fieldProblem(
+  message: string,
+  field: string,
+  type: unknown,
+): string | undefined {
+  if (!IDENTIFIER.test(field))
+    return `schema/messages.json is not a schema: message ${message} field ${JSON.stringify(field)} must be a TypeScript identifier`;
+  if (typeof type !== "string" || !FIELD_TYPES.has(type))
+    return `schema/messages.json is not a schema: message ${message} field ${field} must be "string" or "number"`;
+  return undefined;
+}
+
+function fieldsProblem(
+  message: string,
+  fields: Record<string, unknown>,
+): string | undefined {
+  const seen = new Set<string>();
+  for (const [field, type] of Object.entries(fields)) {
+    if (seen.has(field))
+      return `schema/messages.json is not a schema: message ${message} field ${field} is listed twice`;
+    seen.add(field);
+    const problem = fieldProblem(message, field, type);
+    if (problem !== undefined) return problem;
+  }
+  return undefined;
+}
+
+function messageProblem(
+  message: unknown,
+  i: number,
+  names: Set<string>,
+): string | undefined {
+  if (!isPlain(message))
+    return `schema/messages.json is not a schema: message ${i} must be an object`;
+  const name = message.name;
+  if (typeof name !== "string" || !IDENTIFIER.test(name))
+    return `schema/messages.json is not a schema: message ${i} name must be a TypeScript identifier`;
+  if (names.has(name))
+    return `schema/messages.json is not a schema: message ${name} is listed twice`;
+  names.add(name);
+  return isPlain(message.fields)
+    ? undefined
+    : `schema/messages.json is not a schema: message ${name} fields must be an object`;
+}
+
+function schemaProblem(value: unknown): string | undefined {
+  if (!isPlain(value))
+    return "schema/messages.json is not a schema: not an object";
+  if (typeof value.version !== "number" || !Number.isFinite(value.version))
+    return "schema/messages.json is not a schema: version must be a finite number";
+  if (!Array.isArray(value.messages))
+    return "schema/messages.json is not a schema: messages must be a list";
+  const names = new Set<string>();
+  for (const [i, message] of value.messages.entries()) {
+    const problem = messageProblem(message, i, names);
+    if (problem !== undefined) return problem;
+    const doc = message as { name: string; fields: Record<string, unknown> };
+    const field = fieldsProblem(doc.name, doc.fields);
+    if (field !== undefined) return field;
+  }
+  return undefined;
 }
 
 const root = join(import.meta.dir, "..");
@@ -53,9 +118,9 @@ function render(schema: Schema): string {
 const parsed: unknown = JSON.parse(
   readFileSync(join(root, "schema", "messages.json"), "utf8"),
 );
-if (!isSchema(parsed))
-  throw new SchemaError("schema/messages.json is not a schema");
-const schema = parsed;
+const problem = schemaProblem(parsed);
+if (problem !== undefined) throw new SchemaError(problem);
+const schema = parsed as Schema;
 const dir = join(root, "generated");
 const outputs: Record<string, string> = { "messages.ts": render(schema) };
 mkdirSync(dir, { recursive: true });

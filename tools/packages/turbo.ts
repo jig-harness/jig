@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
 import { TURBO_JSON } from "./boundaries.ts";
-import { exitProblem } from "./exit-status.ts";
+import { runRooted } from "./child.ts";
 import type { EvidenceKey } from "./select.ts";
 
 /** Turborepo could not plan the run or gave an answer the check cannot read. */
@@ -60,36 +60,48 @@ function filters(packages: string[] | undefined): string[] {
 }
 
 /** The tasks turbo would run for these packages (all of them when undefined). */
-export function plannedTasks(
+export async function plannedTasks(
   root: string,
   packages: string[] | undefined,
-): EvidenceKey[] {
-  const [bin = "", ...rest] = turboCommand(root);
-  const done = Bun.spawnSync(
+): Promise<EvidenceKey[]> {
+  const done = await runRooted(
     [
-      bin,
-      ...rest,
+      ...turboCommand(root),
       "run",
       ...RUN_TASKS,
       ROOT,
       "--dry=json",
       ...filters(packages),
     ],
-    { cwd: root, env: turboEnv(), stdout: "pipe", stderr: "pipe" },
+    { cwd: root, env: turboEnv() },
   );
-  const ended = exitProblem("turbo", done);
-  if (ended)
+  const plan = parsePlan(done);
+  return planTasks(plan);
+}
+
+function parsePlan(done: Awaited<ReturnType<typeof runRooted>>): unknown {
+  if (done.timedOut)
     throw new TurboError(
-      `turbo could not plan the run (${ended}): ${done.stderr.toString().trim()}`,
+      `turbo could not plan the run (did not finish within its time limit)`,
     );
-  let plan: unknown;
+  if (!done.reported)
+    throw new TurboError(
+      `turbo could not plan the run (ended without a status): ${done.stderr.trim()}`,
+    );
+  if (done.code !== 0)
+    throw new TurboError(
+      `turbo could not plan the run (exited ${done.code}): ${done.stderr.trim()}`,
+    );
   try {
-    plan = JSON.parse(done.stdout.toString());
+    return JSON.parse(done.stdout);
   } catch (error) {
     throw new TurboError(
       `turbo's dry run is not JSON: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+function planTasks(plan: unknown): EvidenceKey[] {
   if (!isRecord(plan) || !Array.isArray(plan.tasks))
     throw new TurboError("turbo's dry run has no task list");
   return plan.tasks.flatMap((t: unknown) =>
@@ -130,28 +142,26 @@ export function runArguments(packages: string[] | undefined): string[] {
 }
 
 /** Run the tasks for these packages (all when undefined). */
-export function runTasks(
+export async function runTasks(
   root: string,
   packages: string[] | undefined,
   options: { quiet?: boolean } = {},
-): RunResult {
-  const done = Bun.spawnSync(
+): Promise<RunResult> {
+  const done = await runRooted(
     [...turboCommand(root), ...runArguments(packages)],
-    {
-      cwd: root,
-      env: turboEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
-    },
+    { cwd: root, env: turboEnv() },
   );
-  const output = `${done.stdout.toString()}${done.stderr.toString()}`;
-  if (!options.quiet) process.stdout.write(output);
+  if (!options.quiet) process.stdout.write(done.output);
   // A run turbo did not finish (a signal, a timeout) has no status to report.
-  if (done.exitCode === null) {
-    const ended = exitProblem("turbo", done);
+  if (done.timedOut)
     throw new TurboError(
-      `${ended ?? "turbo did not finish"}: ${output.trim()}`,
+      `turbo did not finish within its time limit: ${done.output.trim()}`,
     );
-  }
-  return { status: done.exitCode, cache: parseCache(output), output };
+  if (!done.reported)
+    throw new TurboError(`turbo ended without a status: ${done.output.trim()}`);
+  return {
+    status: done.code,
+    cache: parseCache(done.output),
+    output: done.output,
+  };
 }

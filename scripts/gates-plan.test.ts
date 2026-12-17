@@ -32,6 +32,7 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
   // repository check reports before the first of them starts.
   const heavy = heavyStages(test).map((stage) => stage.name);
   expect(heavy).toEqual([
+    "bun run --cwd packages/protocol generate",
     "bun run deadcode",
     "bun run audit",
     "bun run quality",
@@ -446,6 +447,7 @@ test("a change that selects no test adds no test stage", async () => {
   ).map((stage) => stage.name);
   expect(dispatchPlan([], {}).map((stage) => stage.name)).toEqual([
     ...quick,
+    "bun run --cwd packages/protocol generate",
     "bun run audit",
   ]);
 });
@@ -568,6 +570,36 @@ test("runStages preserves stage order and fail-closed verdicts across concurrent
     { name: "check-pass", status: 0 },
   ]);
   expect(verdict(outcomes)).toBe(1);
+});
+
+test("the protocol generate stage runs alone before the stages that read its output", async () => {
+  const { runStages } = await import("./gates.ts");
+  const dir = mkdtempSync(join(tmpdir(), "jig-gates-prepare-"));
+  roots.push(dir);
+  const prepared = join(dir, "prepared");
+  const outcomes = await runStages(
+    [
+      {
+        name: "bun run --cwd packages/protocol generate",
+        command: [
+          "-e",
+          `require("node:fs").writeFileSync(${JSON.stringify(prepared)}, "done");`,
+        ],
+      },
+      {
+        name: "scanner",
+        command: [
+          "-e",
+          `process.exit(require("node:fs").existsSync(${JSON.stringify(prepared)}) ? 0 : 1);`,
+        ],
+      },
+    ],
+    dir,
+  );
+  expect(outcomes).toEqual([
+    { name: "bun run --cwd packages/protocol generate", status: 0 },
+    { name: "scanner", status: 0 },
+  ]);
 });
 
 test("withRepoFilesCache memoizes snapshots inside its scope and stays live outside", async () => {

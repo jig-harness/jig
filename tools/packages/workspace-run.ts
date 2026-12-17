@@ -2,7 +2,7 @@
 // the tests that build real packages: the same steps the command takes (clear
 // the evidence, run the pinned Turborepo, read the evidence back, reconcile),
 // without the base comparison, so a test can edit between the steps.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
 import { readSnapshot } from "./boundaries.ts";
@@ -10,8 +10,8 @@ import {
   artifactDigest,
   clearEvidence,
   type Evidence,
-  inputDigest,
   listPackages,
+  packageDigests,
   readEvidence,
 } from "./evidence.ts";
 import { worktreeSource } from "./git-source.ts";
@@ -20,7 +20,10 @@ import type { EvidenceKey } from "./select.ts";
 import { plannedTasks, type RunResult, runTasks } from "./turbo.ts";
 
 /** Run the tasks for `packages` (all when undefined) from clear evidence. */
-export function runFresh(root: string, packages?: string[]): RunResult {
+export async function runFresh(
+  root: string,
+  packages?: string[],
+): Promise<RunResult> {
   clearEvidence(root);
   return runTasks(root, packages, { quiet: true });
 }
@@ -39,29 +42,20 @@ export function evidenceById(root: string): Record<string, Evidence> {
   );
 }
 
-/** Reconcile what is on disk against `required` (every task by default). */
-export function reconcileDisk(
+/** Reconcile what is on disk against `required` (every task by default), from the same filtered plan. */
+export async function reconcileDisk(
   root: string,
   required: EvidenceKey[] = allRequired(root),
-): Finding[] {
+  packagesFilter?: string[],
+): Promise<Finding[]> {
   const packages = listPackages(root);
   const found = readEvidence(root);
   return reconcile({
     required,
-    selected: plannedTasks(root, undefined),
+    selected: await plannedTasks(root, packagesFilter),
     evidence: found.evidence,
     unreadable: found.unreadable,
-    digests: Object.fromEntries(
-      packages.map((p) => [p.name, inputDigest(root, p.name, packages)]),
-    ),
-    outputDigests: Object.fromEntries(
-      packages.map((p) => [
-        p.name,
-        existsSync(join(root, p.dir, "dist"))
-          ? artifactDigest(join(root, p.dir, "dist"))
-          : undefined,
-      ]),
-    ),
+    ...packageDigests(root, packages),
     candidate: readSnapshot(worktreeSource(root)),
   });
 }

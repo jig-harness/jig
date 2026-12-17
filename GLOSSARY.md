@@ -715,11 +715,12 @@ make, use the entry's term instead.
   build and test tasks by their dependencies and reuses matching
   results. The [hub proposal](design/hub-verification.md#how-to-build-and-release)
   uses it across packages managed together by Bun.
-- <a id="proof-obligation"></a>**Proof obligation** — a handler that must keep
-  a proof: an entry in the *boundary map* naming the handler's path, the
-  package that owns it and the task whose evidence proves it. Moving the
-  handler without carrying the entry along fails the package check
-  ([packages](packages/README.md#the-boundary-map)).
+- <a id="proof-obligation"></a>**Proof obligation** — a requirement that a
+  handler keeps a proof: an entry in the *boundary map* naming the handler's
+  path, the package that owns it and the task whose evidence proves it.
+  Moving or deleting the handler fails the package check unless the entry
+  follows it, names a replacement that takes it over, or is retired with a
+  reason ([packages](packages/README.md#the-boundary-map)).
 - <a id="boundary-map"></a>**Boundary map** — the one checked data file
   (`packages/boundaries.json`) that records which *release line* each
   workspace package belongs to and which handlers owe a *proof obligation*.

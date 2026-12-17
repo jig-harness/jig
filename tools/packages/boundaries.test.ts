@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { parseBoundaryMap, parsePackage, SnapshotError } from "./boundaries.ts";
+import {
+  parseAreas,
+  parseBoundaryMap,
+  parsePackage,
+  SnapshotError,
+} from "./boundaries.ts";
 
 const map = (extra: Record<string, unknown>) =>
   JSON.stringify({
@@ -53,4 +58,30 @@ test("a manifest that is not JSON keeps the parser's message", () => {
   expect(() => parsePackage("{ nope", "packages/x")).toThrow(
     /packages\/x\/package\.json is not JSON: .+/,
   );
+});
+
+test("a line needs a non-empty tag prefix or null", () => {
+  for (const tagPrefix of ["", "   "])
+    expect(() =>
+      parseBoundaryMap(map({ lines: { a: { tagPrefix, packages: [] } } })),
+    ).toThrow(SnapshotError);
+  expect(
+    parseBoundaryMap(map({ lines: { a: { tagPrefix: null, packages: [] } } }))
+      .lines.a?.tagPrefix,
+  ).toBeNull();
+});
+
+test("a line or area named __proto__ is kept as a key, not a prototype", () => {
+  const parsed = parseBoundaryMap(
+    '{"schema":1,"lines":{"__proto__":{"tagPrefix":"x","packages":["@jig/a"]}},"obligations":[],"retirements":[]}',
+  );
+  expect(Object.keys(parsed.lines)).toContain("__proto__");
+  expect(parsed.lines["__proto__"]?.tagPrefix).toBe("x");
+  expect(Object.getPrototypeOf(parsed.lines)).toBe(Object.prototype);
+  const areas = parseAreas(
+    'areas:\n  __proto__:\n    paths: ["packages/a/**"]\n',
+  );
+  expect(Object.keys(areas)).toContain("__proto__");
+  expect(areas["__proto__"]?.paths).toEqual(["packages/a/**"]);
+  expect(Object.getPrototypeOf(areas)).toBe(Object.prototype);
 });

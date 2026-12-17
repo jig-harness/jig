@@ -30,6 +30,11 @@ function isTestStage(stage: RunnableStage): boolean {
   return (first === "run" && second === "test") || first === "scripts/test.ts";
 }
 
+/** The protocol's generate stage, which prepares files the scanners read. */
+function isPrepareStage(stage: RunnableStage): boolean {
+  return stage.name === "bun run --cwd packages/protocol generate";
+}
+
 interface BufferedResult {
   status: number;
   stdout: string;
@@ -267,7 +272,7 @@ export async function runStagesConcurrent(
       batch = [];
     };
     for (const stage of stages) {
-      if (isTestStage(stage)) {
+      if (isTestStage(stage) || isPrepareStage(stage)) {
         await flush();
         outcomes.push(...(await runConcurrentBatch([stage], root)));
       } else {

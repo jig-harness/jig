@@ -46,8 +46,8 @@ let head: string;
 
 let last: RunResult;
 /** Run from clear evidence and remember the cache lines; fails with turbo's output unless it exits 0. */
-const run = (dir: string, packages?: string[]): void => {
-  last = runFresh(dir, packages);
+const run = async (dir: string, packages?: string[]): Promise<void> => {
+  last = await runFresh(dir, packages);
   expectSpawnExit(
     { exitCode: last.status, stdout: last.output, stderr: null },
     0,
@@ -82,15 +82,15 @@ describe.skipIf(
 
   test(
     "a clean build runs every task and reconciles clean",
-    () => {
-      run(first);
+    async () => {
+      await run(first);
       const evidence = evidenceById(first);
       expect(Object.keys(evidence).sort()).toEqual(
         allRequired(first)
           .map((k) => `${k.package}#${k.task}`)
           .sort(),
       );
-      expect(reconcileDisk(first)).toEqual([]);
+      expect(await reconcileDisk(first)).toEqual([]);
       expect(hits("build")).toEqual([]);
     },
     SLOW,
@@ -98,19 +98,19 @@ describe.skipIf(
 
   test(
     "a cached build restores the same bytes, and a clean build in another directory matches",
-    () => {
+    async () => {
       const clean = artifactBytes(first);
       expect(Object.keys(clean).sort()).toEqual([...CONSUMERS].sort());
       // Cached: drop the outputs; turbo restores them from its cache.
-      run(first);
+      await run(first);
       expect(hits("build")).toEqual(
         [...CONSUMERS].sort().map((n) => `${n}#build`),
       );
       expect(hits("typecheck").length).toBe(6);
       expect(artifactBytes(first)).toEqual(clean);
-      expect(reconcileDisk(first)).toEqual([]);
+      expect(await reconcileDisk(first)).toEqual([]);
       // A second directory has its own cache: every cacheable task runs.
-      run(second);
+      await run(second);
       expect(hits("build")).toEqual([]);
       expect(artifactBytes(second)).toEqual(clean);
       expect(artifactDigests(second)).toEqual(artifactDigests(first));
@@ -120,8 +120,8 @@ describe.skipIf(
 
   test(
     "a protocol edit selects every consumer and changes every artifact",
-    () => {
-      run(edits);
+    async () => {
+      await run(edits);
       const before = artifactDigests(edits);
       const schema = join(
         edits,
@@ -144,8 +144,10 @@ describe.skipIf(
       expect(selection.packages.toSorted()).toEqual(
         ["@jig/protocol", ...CONSUMERS].toSorted(),
       );
-      run(edits, selection.packages);
-      expect(reconcileDisk(edits, selection.required)).toEqual([]);
+      await run(edits, selection.packages);
+      expect(
+        await reconcileDisk(edits, selection.required, selection.packages),
+      ).toEqual([]);
       const after = artifactDigests(edits);
       for (const name of CONSUMERS) expect(after[name]).not.toBe(before[name]);
       git(edits, ["checkout", "-q", "--", "."]);
@@ -155,9 +157,9 @@ describe.skipIf(
 
   test(
     "an app-only edit leaves the harness artifact digest unchanged",
-    () => {
+    async () => {
       // Back at the base inputs the cache restores the first build.
-      run(edits);
+      await run(edits);
       const before = artifactDigests(edits);
       expect(before).toEqual(artifactDigests(first));
       const harnessInputs = inputDigest(edits, "@jig/harness");
@@ -172,13 +174,31 @@ describe.skipIf(
         changes: changesSince(edits, head),
       });
       expect(selection.packages).toEqual(["@jig/app"]);
-      run(edits);
+      // The unfiltered run proves the harness build came from the cache.
+      await run(edits);
       const after = artifactDigests(edits);
       expect(after["@jig/harness"]).toBe(before["@jig/harness"]);
       expect(after["@jig/app"]).not.toBe(before["@jig/app"]);
       expect(inputDigest(edits, "@jig/harness")).toBe(harnessInputs);
       expect(hits("build")).toContain("@jig/harness#build");
       expect(hits("build")).not.toContain("@jig/app#build");
+      // The filtered runner plans and completes only the selected package's
+      // tasks (and its generate dependency), not the rest of the workspace.
+      await run(edits, selection.packages);
+      expect(
+        Object.keys(last.cache)
+          .filter((id) => id.endsWith("#build"))
+          .sort(),
+      ).toEqual(["@jig/app#build"]);
+      expect(Object.keys(evidenceById(edits)).sort()).toEqual([
+        "@jig/app#build",
+        "@jig/app#install-test",
+        "@jig/app#typecheck",
+        "@jig/protocol#generate",
+      ]);
+      expect(
+        await reconcileDisk(edits, selection.required, selection.packages),
+      ).toEqual([]);
       git(edits, ["checkout", "-q", "--", "."]);
     },
     SLOW,
@@ -188,45 +208,45 @@ describe.skipIf(
     const record = (task: string, dir: string) =>
       join(second, "packages", dir, ".evidence", `${task}.record`);
 
-    test("missing evidence fails", () => {
+    test("missing evidence fails", async () => {
       const file = record("build", "app");
       const original = readFileSync(file, "utf8");
       rmSync(file);
-      expect(reconcileDisk(second).map((f) => f.rule)).toEqual([
+      expect((await reconcileDisk(second)).map((f) => f.rule)).toEqual([
         "evidence-missing",
       ]);
       writeFileSync(file, original);
-      expect(reconcileDisk(second)).toEqual([]);
-    });
+      expect(await reconcileDisk(second)).toEqual([]);
+    }, 30_000);
 
-    test("stale evidence fails: the sources moved on after the run", () => {
+    test("stale evidence fails: the sources moved on after the run", async () => {
       const display = join(second, "packages", "app", "src", "display.ts");
       const original = readFileSync(display, "utf8");
       writeFileSync(display, `${original}\n// after the run\n`);
-      const rules = reconcileDisk(second).map((f) => f.rule);
+      const rules = (await reconcileDisk(second)).map((f) => f.rule);
       expect(rules).toEqual([
         "evidence-stale",
         "evidence-stale",
         "evidence-stale",
       ]);
       writeFileSync(display, original);
-      expect(reconcileDisk(second)).toEqual([]);
-    });
+      expect(await reconcileDisk(second)).toEqual([]);
+    }, 30_000);
 
-    test("skipped and zero-case evidence fails", () => {
+    test("skipped and zero-case evidence fails", async () => {
       const file = record("typecheck", "harness");
       const original = readFileSync(file, "utf8");
       const doc = JSON.parse(original) as { skipped: number; cases: number };
       writeFileSync(file, JSON.stringify({ ...doc, skipped: 1 }));
-      expect(reconcileDisk(second).map((f) => f.rule)).toEqual([
+      expect((await reconcileDisk(second)).map((f) => f.rule)).toEqual([
         "evidence-empty",
       ]);
       writeFileSync(file, JSON.stringify({ ...doc, cases: 0 }));
-      expect(reconcileDisk(second).map((f) => f.rule)).toEqual([
+      expect((await reconcileDisk(second)).map((f) => f.rule)).toEqual([
         "evidence-empty",
       ]);
       writeFileSync(file, original);
-      expect(reconcileDisk(second)).toEqual([]);
-    });
+      expect(await reconcileDisk(second)).toEqual([]);
+    }, 30_000);
   });
 });

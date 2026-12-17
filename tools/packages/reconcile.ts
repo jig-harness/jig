@@ -76,11 +76,10 @@ function changedEvidenceProblems(
 ): Finding[] {
   const map = candidate.map;
   const retired = justifiedRetirements(map);
-  const replaced = new Set(map.obligations.flatMap((o) => o.replaces ?? []));
   return map.obligations.flatMap((o) => {
     const old = base?.map.obligations.find((b) => b.id === o.id);
     if (!old || old.evidence === o.evidence) return [];
-    if (retired.has(o.id) || replaced.has(o.id)) return [];
+    if (retired.has(o.id)) return [];
     return [
       finding(
         "obligation-evidence-changed",
@@ -98,6 +97,7 @@ function replacesProblems(
   candidate: Snapshot,
 ): Finding[] {
   const retired = justifiedRetirements(candidate.map);
+  const live = new Set(candidate.map.obligations.map((o) => o.id));
   return candidate.map.obligations.flatMap((o) =>
     (o.replaces ?? []).flatMap((id) => {
       if (id === o.id)
@@ -106,6 +106,15 @@ function replacesProblems(
             "obligation-replaces-self",
             `obligation ${o.id} replaces itself`,
             "name the obligation it takes over, not its own id",
+            MAP_PATH,
+          ),
+        ];
+      if (live.has(id))
+        return [
+          finding(
+            "obligation-replaces-live",
+            `obligation ${o.id} replaces ${id}, which is still kept`,
+            `remove ${id}, or stop naming it in replaces`,
             MAP_PATH,
           ),
         ];
@@ -288,7 +297,7 @@ function replayProblems(
 ): Finding[] {
   if (key.task !== "replay" || !record) return [];
   const covered = new Set(record.covered ?? []);
-  const reached = new Set(record.reached ?? []);
+  const reached = record.reached ?? {};
   const owed = input.candidate.map.obligations.filter(
     (o) => o.package === key.package && o.evidence === "replay",
   );
@@ -303,12 +312,12 @@ function replayProblems(
         ),
       ),
     ...owed
-      .filter((o) => !reached.has(o.handler))
+      .filter((o) => !(reached[o.id] ?? []).includes(o.handler))
       .map((o) =>
         finding(
           "obligation-handler-not-reached",
-          `the replay of ${key.package} does not import ${o.handler}, the handler of obligation ${o.id}`,
-          "import the handler in the replay test that runs the obligation",
+          `the replay suite of obligation ${o.id} in ${key.package} does not import ${o.handler}`,
+          "import the handler in the replay test file that runs the obligation's suite",
         ),
       ),
   ];

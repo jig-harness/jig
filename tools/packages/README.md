@@ -1,12 +1,14 @@
 # Package boundary checks
 
-The hosted hub is built from packages that release on their own lines: the
-plugin, the standalone harness and the hub with its app, dispatcher and
-integration runtime. A change to a shared contract can quietly miss a package
-that depends on it, a display edit can needlessly rebuild a package it does not
-touch, and a handler can lose its proof when it moves. This directory holds the
-check that finds those mistakes in isolated builds, before anything real runs
-on them. It works on the stand-in packages in [packages/](../../packages/README.md).
+The hosted hub is designed to be built from packages that release on their
+own lines: the plugin, the standalone harness and the hub with its app,
+dispatcher and integration runtime. A change to a shared contract can quietly
+miss a package that depends on it, a display edit can needlessly rebuild a
+package it does not touch, and a handler can lose its proof when it moves.
+This directory holds the check that finds those mistakes: selecting and
+running each package's tasks, reconciling their evidence, and running each
+built artifact's install test in an isolated directory outside the checkout.
+Today it checks the stand-in packages in [packages/](../../packages/README.md).
 
 Run it with `bun run packages` (`bun tools/packages/check.ts [--base <ref>]
 [--all]`). It is a heavy stage of `bun run gates`. It exits 0 when it passes, 1
@@ -27,7 +29,8 @@ unreadable configuration), as the gates do.
    "not compared" line locally when there is no merge base or the base is
    unreadable (a file listed in the base tree that git cannot show counts as
    unreadable, never as absent), and exits 2 for those two cases when `CI` is
-   `1` or `true`. Only exit status 1 of `git merge-base` means no common
+   `1` or `true`. An unreadable candidate stops with exit 2 before selecting
+   or running anything. Only exit status 1 of `git merge-base` means no common
    ancestor; any other failure carries git's message. When HEAD is the merge
    base (a push to the default branch, the nightly) there is nothing to
    compare, and under `CI` the check runs everything.
@@ -52,11 +55,13 @@ revision. A protocol edit therefore selects every consumer, and an app edit
 selects the app alone.
 
 When the scope cannot be known, it selects everything and says why: no merge
-base, an unreadable base or candidate, a base from before `packages/`, a root
-toolchain file (`package.json`, `bun.lock`, `bunfig.toml`, `mise.toml`,
-`tsconfig.json`, `.gitignore`) changed, this tool changed, or a
-path under `packages/` that no package owns (the boundary map, the Turborepo
-configuration and the shared configuration included).
+base, an unreadable base, a base from before `packages/`, the change-area
+catalog changed, a root toolchain file (`package.json`, `bun.lock`,
+`bunfig.toml`, `mise.toml`, `tsconfig.json`, `.gitignore`) or a shared helper
+the checks import (`lib/cli.ts`, `lib/files.ts`, `lib/record.ts`,
+`plugin/shared/yaml.ts`, `plugin/shared/vendor/js-yaml.mjs`) changed, this
+tool changed, or a path under `packages/` that no package owns (the boundary
+map, the Turborepo configuration and the shared configuration included).
 
 ## Reconciliation
 
@@ -84,9 +89,9 @@ digest of the inputs it ran on. The reconciliation fails on:
 - a script file in a package's `src/handlers/` (any of `.ts`, `.tsx`, `.mts`,
   `.cts`, `.js`, `.jsx`, `.mjs`, tests excepted) that no obligation names, or
   that an obligation proves by anything but `replay`, and an obligation whose
-  handler is not among the files the replay's tests import (read from the
-  bundler's list of inputs, not from the test's text). A replay suite counts
-  by its outermost `describe`, so nested suites do not hide it;
+  handler is not among the files the test file of its replay suite imports
+  (read from the bundler's list of inputs, not from the test's text). A replay
+  suite counts by its outermost `describe`, so nested suites do not hide it;
 - a build whose recorded output digest is not the digest of `dist/` now;
 - release lines (`lines.ts`) that do not add up: a package in no line or in
   two, a line naming a package that does not exist, two lines sharing a tag
@@ -100,22 +105,31 @@ mapping dropped passes every build and fails here.
 
 A bundle, a typecheck and a replay may read their own package's files and
 those of the workspace packages it declares as dependencies (and theirs),
-because the cache key and the input digest hold exactly those. The build
-takes the real list of inputs from the bundler's metafile and fails on any
-input outside. A registry package under `node_modules` is not outside when the
-package, or a workspace package it bundles, lists its name in `dependencies`,
-or when `bun.lock` records it as a dependency, at any depth, of a listed one;
-`bun.lock` is part of the cache key. An import of a registry package that
-nobody lists fails. Digests list a package's files as git does (tracked and
-untracked, not ignored), as Turborepo's key does; the typecheck does the same with tsc's file listing, and the
-replay with the metafile of its tests. The replay's tests also run under
-`bun test`, which can read any file at run time; only the imports are
-checked, not what a test reads by path.
+because the cache key and the input digest hold exactly those. A file inside
+those directories must be one git lists (tracked or untracked, not ignored)
+or an output of a package's declared `generate` task. The build takes the
+real list of inputs from the bundler's metafile and fails on any input
+outside that. A registry package under `node_modules` is not outside when the
+package, or a workspace package it bundles, declares its name (or a workspace
+dependency does, transitively), or when `bun.lock` records that package
+instance beneath one that is listed; `bun.lock` is part of the cache key. An
+import of a registry package that nobody lists fails, including a nested
+instance not resolved from its importer. Digests list a package's files as git
+does (tracked and untracked, not ignored), as Turborepo's key does. The
+typecheck reads tsc's file listing: its own standard libraries and the
+ambient type packages of `packages/tsconfig.base.json` are exempt, and every
+other `node_modules` file must be a declared registry dependency or its
+closure. The replay reads the metafile of each test entry point, binding
+each replay suite to the file its test file imports. The replay's tests also
+run under `bun test`, which can read any file at run time; only the imports
+are checked, not what a test reads by path.
 
 ## What the check does not cover
 
-A package that is deleted needs no explanation: the files go, its evidence is
-no longer required, and the check asks nothing more. Review covers what no
+A package that is deleted needs no task retirement: its files go and its tasks
+are no longer required. An obligation it owned is still checked: the handler
+it named is gone, so the base obligation needs a replacement or a justified
+retirement. Review covers what no
 automatic check can judge: which release line a package
 belongs to, the quality of a replay's assertions, and the number of cases it
 runs (a replay that imports its handler and passes with a case or two is
@@ -133,18 +147,22 @@ that runs the tasks (`JIG_PACKAGES_PLATFORM`, for example
 (a worktree never shares the main checkout's), with no remote cache, no
 telemetry, no update notice and no daemon. `cache-policy.ts` fails a never-cached
 task that is cacheable, a package script with no declared task, and a cached
-task that names a credential-like variable. It also requires `envMode:
-"strict"`, an allow-list (only `JIG_PACKAGES_PLATFORM`, no wildcard) for `env`,
-`passThroughEnv`, `globalEnv` and `globalPassThroughEnv` on cached tasks, and
-the key's parts: the named `globalDependencies`, the platform variable, and
+task that names a credential-like variable. It also rejects a package-specific
+task override (`package#task`) and a cached task's own `inputs`, requires
+`envMode: "strict"`, an allow-list (only `JIG_PACKAGES_PLATFORM`, no wildcard)
+for `env`, `passThroughEnv`, `globalEnv` and `globalPassThroughEnv` on cached
+tasks, a normalized `cacheDir` under `node_modules/.cache` with no symbolic
+link on its path, and the key's parts: the named `globalDependencies`
+(including the shared helpers the tasks import), the platform variable, and
 `dependsOn` for `build` and `typecheck`. A cache hit never authorizes a
 release.
 
 ## The install test
 
 `artifact-check.ts` holds a built artifact to an explicit file list (`main.js`,
-`package.json`), rejects a manifest with scripts or dependencies, a build or
-proof tool, a `node_modules` directory, an import of any module not on a short
+`package.json`) of regular files and no directories, rejects a manifest with
+scripts or dependencies, a build or proof tool, a `node_modules` directory, an
+import of any module not on a short
 allow-list of built-ins (`node:fs`, `node:path`, `node:crypto` and a few more;
 `bun`, `node:net`, `node:dgram`, `undici`, `ws` and the rest are refused), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
@@ -159,10 +177,12 @@ datagram functions, DNS lookups and resolvers (including `dns.promises`),
 `Bun.spawn`, `node:child_process` and `Worker` with functions that throw and
 record each attempt, so a program that catches the error is still rejected.
 `Bun.fetch` is read-only, so the static check rejects it in the artifact's
-bytes. This is a
+code (syntax, not text: a comment or a string holding a require-like example
+is not a load, and a local alias of `Bun` or `Bun.fetch` is rejected). This is a
 check on our own artifacts, not a sandbox: a program that reaches past these
 names, or writes a file by absolute path, is not stopped. The run must leave
-the installed files as they were.
+the installed files as they were: their names, kinds and bytes are compared
+with a snapshot taken before it starts.
 
 ## Files
 

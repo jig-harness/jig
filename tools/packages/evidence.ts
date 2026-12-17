@@ -50,8 +50,8 @@ export interface Evidence {
   outputDigest?: string;
   /** The obligations a replay ran. */
   covered?: string[];
-  /** The repository files the replay's tests import, directly or not. */
-  reached?: string[];
+  /** The repository files the test file of each replay suite imports, directly or not. */
+  reached?: Record<string, string[]>;
 }
 
 const sha256 = (data: string | Uint8Array): string =>
@@ -163,6 +163,27 @@ export function inputDigest(
   return sha256([one(name), digestFiles(root, globalInputs(root))].join("\n"));
 }
 
+/** The current input digest and optional dist output digest of each workspace package. */
+export function packageDigests(
+  root: string,
+  packages: PackageInfo[],
+): {
+  digests: Record<string, string>;
+  outputDigests: Record<string, string | undefined>;
+} {
+  return {
+    digests: Object.fromEntries(
+      packages.map((p) => [p.name, inputDigest(root, p.name, packages)]),
+    ),
+    outputDigests: Object.fromEntries(
+      packages.map((p) => {
+        const dist = join(root, p.dir, "dist");
+        return [p.name, existsSync(dist) ? artifactDigest(dist) : undefined];
+      }),
+    ),
+  };
+}
+
 /** Write one evidence record into its package's evidence directory. */
 export function writeEvidence(
   root: string,
@@ -183,15 +204,29 @@ export function clearEvidence(root: string): void {
     rmSync(join(root, pkg.dir, EVIDENCE_DIR), { recursive: true, force: true });
 }
 
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === "string");
+
+const isStringLists = (value: unknown): value is Record<string, string[]> =>
+  isRecord(value) && Object.values(value).every(isStringList);
+
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+
 function isEvidence(doc: unknown): doc is Evidence {
   return (
     isRecord(doc) &&
     typeof doc.package === "string" &&
+    doc.package !== "" &&
     typeof doc.task === "string" &&
+    doc.task !== "" &&
     typeof doc.inputDigest === "string" &&
     (doc.status === "passed" || doc.status === "failed") &&
-    typeof doc.cases === "number" &&
-    typeof doc.skipped === "number"
+    isCount(doc.cases) &&
+    isCount(doc.skipped) &&
+    (doc.outputDigest === undefined || typeof doc.outputDigest === "string") &&
+    (doc.covered === undefined || isStringList(doc.covered)) &&
+    (doc.reached === undefined || isStringLists(doc.reached))
   );
 }
 
@@ -207,6 +242,27 @@ function readRecord(file: string): { record?: Evidence; why?: string } {
   }
 }
 
+function evidenceAt(
+  root: string,
+  pkg: PackageInfo,
+  file: string,
+  seen: Set<string>,
+): { record?: Evidence; problem?: string } {
+  const where = `${pkg.dir}/${EVIDENCE_DIR}/${file}`;
+  const { record, why } = readRecord(join(root, pkg.dir, EVIDENCE_DIR, file));
+  if (!record) return { problem: `${where}: ${why ?? ""}` };
+  const task = file.slice(0, -".record".length);
+  if (record.package !== pkg.name || record.task !== task)
+    return {
+      problem: `${where}: the record names ${record.package}#${record.task}, not ${pkg.name}#${task}`,
+    };
+  const key = `${record.package}#${record.task}`;
+  if (seen.has(key))
+    return { problem: `${where}: another record already claims ${key}` };
+  seen.add(key);
+  return { record };
+}
+
 /** The evidence on disk, and what could not be read as evidence. */
 export function readEvidence(root: string): {
   evidence: Evidence[];
@@ -214,14 +270,15 @@ export function readEvidence(root: string): {
 } {
   const evidence: Evidence[] = [];
   const unreadable: string[] = [];
+  const seen = new Set<string>();
   for (const pkg of listPackages(root)) {
     const dir = join(root, pkg.dir, EVIDENCE_DIR);
     if (!existsSync(dir)) continue;
     for (const file of readdirSync(dir).sort()) {
       if (!file.endsWith(".record")) continue;
-      const { record, why } = readRecord(join(dir, file));
-      if (record) evidence.push(record);
-      else unreadable.push(`${pkg.dir}/${EVIDENCE_DIR}/${file}: ${why ?? ""}`);
+      const found = evidenceAt(root, pkg, file, seen);
+      if (found.record) evidence.push(found.record);
+      else unreadable.push(found.problem ?? file);
     }
   }
   return { evidence, unreadable };

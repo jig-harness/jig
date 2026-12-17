@@ -3,6 +3,7 @@ import * as path from "node:path";
 import {
   allowedDirs,
   declaredNpm,
+  lockKey,
   outsideInputs,
   outsideProblem,
   rootRelative,
@@ -134,9 +135,9 @@ test("registry packages: declared names and what bun.lock records beneath them a
   const npm = declaredNpm(packages as never, "a", lock);
   expect([...npm].sort()).toEqual([
     "@s/scoped",
+    "@s/scoped/nested-dep",
     "argparse",
     "js-yaml",
-    "nested-dep",
   ]);
   expect(
     outsideInputs(
@@ -151,6 +152,46 @@ test("registry packages: declared names and what bun.lock records beneath them a
       npm,
     ),
   ).toEqual(["node_modules/other/i.js", "node_modules/undeclared/i.js"]);
+  // A nested instance is valid only under its own parent, not at the root.
+  expect(
+    outsideInputs(
+      [
+        "node_modules/@s/scoped/node_modules/nested-dep/index.js",
+        "node_modules/nested-dep/index.js",
+        "node_modules/other/node_modules/@s/scoped/index.js",
+      ],
+      ["packages/a"],
+      npm,
+    ),
+  ).toEqual([
+    "node_modules/nested-dep/index.js",
+    "node_modules/other/node_modules/@s/scoped/index.js",
+  ]);
+});
+
+test("a file inside the allowed directories must be hashed or a declared generator output", () => {
+  const dirs = ["packages/app"];
+  expect(
+    outsideInputs(
+      [
+        "packages/app/src/main.ts",
+        "packages/app/src/local.ts",
+        "packages/app/generated/messages.ts",
+      ],
+      dirs,
+      new Set(),
+      (path) => path !== "packages/app/src/local.ts",
+    ),
+  ).toEqual(["packages/app/src/local.ts"]);
+});
+
+test("a nested package key names the package instance, not a basename", () => {
+  expect(lockKey("node_modules/js-yaml/dist/x.mjs")).toBe("js-yaml");
+  expect(lockKey("node_modules/@s/scoped/i.js")).toBe("@s/scoped");
+  expect(lockKey("node_modules/tsx/node_modules/esbuild/lib/main.js")).toBe(
+    "tsx/esbuild",
+  );
+  expect(lockKey("packages/app/src/main.ts")).toBeUndefined();
 });
 
 test("a lockfile that does not parse is an error, never an empty lockfile", () => {

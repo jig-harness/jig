@@ -1,5 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../plugin/artifact.ts";
@@ -33,11 +39,11 @@ test("a file that is listed but cannot be read is an error, not absent", () => {
   // A packed or loose object that has gone missing: git show fails, the listing does not.
   const object = join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2));
   const gone = `${object}.away`;
-  Bun.spawnSync(["mv", object, gone]);
+  renameSync(object, gone);
   try {
     expect(() => source.read("a.txt")).toThrow();
   } finally {
-    Bun.spawnSync(["mv", gone, object]);
+    renameSync(gone, object);
   }
 });
 

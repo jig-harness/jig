@@ -304,9 +304,9 @@ bounds, checks and selected package digests. Promote only the
 ### What exists today
 
 One root workspace (`packages/*`, one `bun.lock`) and a pinned Turborepo
-run the checks above on [stand-in packages](../packages/README.md): an
-internal protocol, the harness, hub, app, dispatcher and integration
-packages, a map of release lines and proof obligations, and one
+run the checks implemented today on [stand-in packages](../packages/README.md):
+an internal protocol, the harness, hub, app, dispatcher and integration
+packages, a map of release lines and proof obligations, and a
 dispatcher handler with a replay. `bun run packages`
 ([how it works](../tools/packages/README.md)) is a heavy stage of
 `bun run gates`. It:
@@ -314,9 +314,10 @@ dispatcher handler with a replay. `bun run packages`
 - selects from the base and the candidate, and runs everything when the
   scope is uncertain;
 - reconciles required, selected and completed evidence;
-- enforces the cache policy, checks the release lines, and fails a build,
-  typecheck or replay that reads a file outside its package and declared
-  dependencies;
+- enforces the cache policy, checks the release lines, and fails a build or
+  typecheck that reads a file outside its package and declared dependencies
+  (or an ignored file the key does not hold), or a replay whose tests import
+  one;
 - installs each artifact outside the checkout and runs it with network
   access, shells and workers denied. This checks Jig's own artifacts. It
   is not a sandbox.

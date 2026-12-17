@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   junitCounts,
+  junitReport,
   listedInputs,
   ownFiles,
   posixPath,
@@ -22,6 +23,16 @@ const REPORT = `<?xml version="1.0"?>
     </testsuite>
   </testsuite>
 </testsuites>`;
+
+test("a test suite names the test file it ran from", () => {
+  const report = `<testsuites><testsuite name="replay/a.test.ts" file="replay/a.test.ts">
+    <testsuite name="id.one" file="replay/a.test.ts"><testcase name="a" classname="id.one" /></testsuite>
+  </testsuite></testsuites>`;
+  expect(junitReport(report).suiteFiles).toEqual({
+    "replay/a.test.ts": "replay/a.test.ts",
+    "id.one": "replay/a.test.ts",
+  });
+});
 
 test("the junit counts read tests, skips, failures and suites", () => {
   expect(junitCounts(REPORT)).toEqual({
@@ -129,6 +140,7 @@ test("tsc's listing is reduced to repository files relative to the root, on eith
     "not a path",
   ].join("\n");
   expect(listedInputs(listing, "/work")).toEqual([
+    "node_modules/typescript/lib/lib.d.ts",
     "packages/app/src/main.ts",
     "shared/zz.ts",
     "/elsewhere/q.ts",

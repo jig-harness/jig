@@ -9,9 +9,20 @@
 // check (a missing tool or an unreadable configuration).
 //
 // Usage: bun tools/packages/check.ts [--base <ref>] [--all]
-import { existsSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
+import { isRecord } from "../../lib/record.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -25,14 +36,14 @@ import {
 } from "./boundaries.ts";
 import {
   cachePolicyProblems,
+  isCacheDir,
   packageTurboProblems,
   rootWorkspaceProblems,
 } from "./cache-policy.ts";
 import {
-  artifactDigest,
   clearEvidence,
-  inputDigest,
   listPackages,
+  packageDigests,
   readEvidence,
 } from "./evidence.ts";
 import {
@@ -195,20 +206,139 @@ function describeSelection(selection: Selection): string {
 }
 
 /** Run the selected packages' tasks; the tasks turbo planned and its exit status. */
-function runSelected(
+async function runSelected(
   root: string,
   selection: Selection,
-): { selected: EvidenceKey[]; status: number } {
+): Promise<{ selected: EvidenceKey[]; status: number }> {
   if (!selection.all && !selection.packages.length)
     return { selected: [], status: 0 };
   const filter = selection.all ? undefined : selection.packages;
-  const selected = plannedTasks(root, filter);
-  const { status, cache } = runTasks(root, filter);
+  const selected = await plannedTasks(root, filter);
+  const { status, cache } = await runTasks(root, filter);
   const hits = Object.values(cache).filter((s) => s === "HIT").length;
   console.log(
     `packages: turbo exited ${status}; ${hits} task(s) restored from the cache`,
   );
   return { selected, status };
+}
+
+type Parsed = { value?: unknown; error?: string };
+
+function parseJson(path: string): Parsed {
+  try {
+    return { value: JSON.parse(readFileSync(path, "utf8")) };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function pinnedTurbo(root: string): { pin?: string; error?: string } {
+  const manifest = parseJson(join(root, "package.json"));
+  if (manifest.error)
+    return { error: `package.json cannot be read: ${manifest.error}` };
+  for (const field of ["devDependencies", "dependencies"]) {
+    const deps = isRecord(manifest.value) ? manifest.value[field] : undefined;
+    if (isRecord(deps) && typeof deps.turbo === "string")
+      return { pin: deps.turbo };
+  }
+  return {};
+}
+
+function installedTurbo(root: string): { version?: unknown; error?: string } {
+  const path = join(root, "node_modules", "turbo", "package.json");
+  if (!existsSync(path))
+    return { error: "the pinned Turborepo is not installed; run bun install" };
+  const doc = parseJson(path);
+  if (doc.error)
+    return { error: `the installed Turborepo cannot be read: ${doc.error}` };
+  return { version: isRecord(doc.value) ? doc.value.version : undefined };
+}
+
+/** Why the installed Turborepo is not the version package.json pins, if it is not. */
+function turboPinProblem(root: string): string | undefined {
+  const { pin, error } = pinnedTurbo(root);
+  if (error) return error;
+  if (pin === undefined) return "package.json pins no Turborepo version";
+  const installed = installedTurbo(root);
+  if (installed.error) return installed.error;
+  return installed.version === pin
+    ? undefined
+    : `the installed Turborepo is ${String(installed.version)}, not the pinned ${pin}; run bun install`;
+}
+
+/** A cache directory whose path passes through a symbolic link, if any. */
+function linkedCacheDir(root: string, turboJson: string): string | undefined {
+  let dir: unknown;
+  try {
+    const doc: unknown = JSON.parse(readFileSync(turboJson, "utf8"));
+    dir = isRecord(doc) ? doc.cacheDir : undefined;
+  } catch {
+    return undefined;
+  }
+  if (!isCacheDir(dir)) return undefined;
+  let at = root;
+  for (const part of (dir as string).split("/")) {
+    at = join(at, part);
+    try {
+      if (lstatSync(at).isSymbolicLink())
+        return `the cache directory ${dir} passes through the symbolic link ${at}`;
+    } catch (error) {
+      if (isRecord(error) && error.code === "ENOENT") return undefined;
+      return `the cache directory ${dir} cannot be checked: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  return undefined;
+}
+
+const LOCK_WAIT_MS = 15 * 60 * 1000;
+const LOCK_STALE_MS = 60 * 60 * 1000;
+
+function claimLock(lock: string): boolean {
+  try {
+    const fd = openSync(lock, "wx");
+    try {
+      writeFileSync(fd, `${process.pid}\n`);
+    } finally {
+      closeSync(fd);
+    }
+    return true;
+  } catch (error) {
+    if (isRecord(error) && error.code === "EEXIST") return false;
+    throw error instanceof Error ? error : new Error(String(error));
+  }
+}
+
+function clearStaleLock(lock: string): boolean {
+  try {
+    if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return false;
+    rmSync(lock, { force: true });
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Serialize runs in one checkout: each check clears the evidence, runs the
+ * tasks and reads their outputs, so two checks in one checkout would clear
+ * each other's records and race on dist/. Returns the release, or why the lock
+ * stayed held past the wait.
+ */
+async function acquireCheckoutLock(
+  root: string,
+): Promise<(() => void) | string> {
+  const dir = join(root, "node_modules", ".cache");
+  mkdirSync(dir, { recursive: true });
+  const lock = join(dir, "jig-packages.lock");
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    if (claimLock(lock)) return () => rmSync(lock, { force: true });
+    if (!clearStaleLock(lock)) {
+      if (Date.now() >= deadline)
+        return "another package check still holds this checkout's lock";
+      await Bun.sleep(250);
+    }
+  }
 }
 
 /** What could stop the check before anything runs: a missing file or a policy violation. */
@@ -221,6 +351,10 @@ function preflight(root: string): number | undefined {
       NAME,
       "the pinned Turborepo is not installed; run bun install",
     );
+  const pinned = turboPinProblem(root);
+  if (pinned !== undefined) return couldNotCheck(NAME, pinned);
+  const linked = linkedCacheDir(root, turboJson);
+  if (linked !== undefined) return couldNotCheck(NAME, linked);
   const packages = listPackages(root);
   const policy = [
     ...cachePolicyProblems(
@@ -254,17 +388,7 @@ function judge(
     selected: ran.selected,
     evidence: found.evidence,
     unreadable: found.unreadable,
-    digests: Object.fromEntries(
-      packages.map((p) => [p.name, inputDigest(root, p.name, packages)]),
-    ),
-    outputDigests: Object.fromEntries(
-      packages.map((p) => [
-        p.name,
-        existsSync(join(root, p.dir, "dist"))
-          ? artifactDigest(join(root, p.dir, "dist"))
-          : undefined,
-      ]),
-    ),
+    ...packageDigests(root, packages),
     base: scope.base,
     candidate: scope.candidate,
   });
@@ -299,28 +423,34 @@ export async function checkPackages(
     unavailable: scope.reasons,
   });
   console.log(describeSelection(selection));
-  clearEvidence(root);
-  let ran: ReturnType<typeof runSelected>;
+  const release = await acquireCheckoutLock(root);
+  if (typeof release === "string") return couldNotCheck(NAME, release);
   try {
-    ran = runSelected(root, selection);
-  } catch (error) {
-    return couldNotCheck(
-      NAME,
-      error instanceof Error ? error.message : String(error),
+    clearEvidence(root);
+    let ran: Awaited<ReturnType<typeof runSelected>>;
+    try {
+      ran = await runSelected(root, selection);
+    } catch (error) {
+      return couldNotCheck(
+        NAME,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const findings = judge(root, { ...scope, candidate }, selection, ran);
+    if (!findings.length) {
+      console.log(
+        `packages: ${selection.required.length} required task(s) complete and current`,
+      );
+      return comparisonStatus(scope.uncompared, env);
+    }
+    reportFindings(findings);
+    console.error(
+      `packages: ${findings.length} finding(s); required ${selection.required.map(keyId).join(", ") || "nothing"}`,
     );
+    return 1;
+  } finally {
+    release();
   }
-  const findings = judge(root, { ...scope, candidate }, selection, ran);
-  if (!findings.length) {
-    console.log(
-      `packages: ${selection.required.length} required task(s) complete and current`,
-    );
-    return comparisonStatus(scope.uncompared, env);
-  }
-  reportFindings(findings);
-  console.error(
-    `packages: ${findings.length} finding(s); required ${selection.required.map(keyId).join(", ") || "nothing"}`,
-  );
-  return 1;
 }
 
 if (import.meta.main)

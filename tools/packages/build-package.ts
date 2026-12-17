@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { artifactDigest, listPackages, npmAllowed } from "./evidence.ts";
 import {
   allowedDirs,
+  observedInput,
   outsideInputs,
   outsideProblem,
   rootRelative,
@@ -70,6 +71,7 @@ export async function buildPackage(
     rootRelative(root, Object.keys(result.metafile?.inputs ?? {})),
     allowed,
     npmAllowed(root, packages, self?.name ?? ""),
+    observedInput(root, packages, allowed),
   );
   if (outside.length || !result.metafile) {
     rmSync(out, { recursive: true, force: true });

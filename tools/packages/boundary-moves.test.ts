@@ -40,7 +40,7 @@ beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-moves-")));
   repo = join(scratch, "repo");
   mkdirSync(repo);
-  base = copyWorkspace(root, repo);
+  base = copyWorkspace(root, repo, { links: false });
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -84,7 +84,9 @@ function judge(): string[] {
     ...(key.task === "replay"
       ? {
           covered: [ID],
-          reached: candidate.map.obligations.map((o) => o.handler),
+          reached: Object.fromEntries(
+            candidate.map.obligations.map((o) => [o.id, [o.handler]]),
+          ),
         }
       : {}),
   }));

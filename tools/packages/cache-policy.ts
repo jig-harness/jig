@@ -47,6 +47,13 @@ export const REQUIRED_GLOBAL_DEPENDENCIES = [
   "tools/packages/boundaries.ts",
   "tools/packages/inputs.ts",
   "tools/packages/exit-status.ts",
+  "tools/packages/artifact-check.ts",
+  "tools/packages/child.ts",
+  "lib/cli.ts",
+  "lib/files.ts",
+  "lib/record.ts",
+  "plugin/shared/yaml.ts",
+  "plugin/shared/vendor/js-yaml.mjs",
 ];
 
 /** What `build` and `typecheck` run after: the generated files they read. */
@@ -71,21 +78,35 @@ type Tasks = Record<string, unknown>;
 const cacheable = (def: unknown): boolean =>
   isRecord(def) && def.cache !== false;
 
-/** Every task the policy names is declared. */
+/** Every task the policy names is declared, and no package-specific override loosens it. */
 function declaredProblems(tasks: Tasks): Finding[] {
-  return DECLARED_TASKS.filter((task) => !isRecord(tasks[task])).map((task) =>
-    problem(
-      "cache-task-missing",
-      `task ${task} is not declared`,
-      `declare ${task} in tasks`,
-    ),
+  const missing = DECLARED_TASKS.filter((task) => !isRecord(tasks[task])).map(
+    (task) =>
+      problem(
+        "cache-task-missing",
+        `task ${task} is not declared`,
+        `declare ${task} in tasks`,
+      ),
   );
+  const overrides = Object.keys(tasks)
+    .filter((name) => name.includes("#"))
+    .map((name) =>
+      problem(
+        "cache-task-override",
+        `task ${name} is a package-specific override, which can replace the definition this policy validated`,
+        "remove it and use the root task definition; no package overrides a task",
+      ),
+    );
+  return [...missing, ...overrides];
 }
 
 /** A task outside the cached set that can be cached. */
 function neverCachedProblems(tasks: Tasks): Finding[] {
   return Object.entries(tasks)
-    .filter(([name, def]) => cacheable(def) && !CACHED_TASKS.includes(name))
+    .filter(
+      ([name, def]) =>
+        !name.includes("#") && cacheable(def) && !CACHED_TASKS.includes(name),
+    )
     .map(([name]) =>
       problem(
         "cache-never-cached",
@@ -160,6 +181,17 @@ function keyProblems(turbo: Record<string, unknown>, tasks: Tasks): Finding[] {
       `add ${f} to globalDependencies`,
     ),
   );
+  for (const [name, def] of Object.entries(tasks)) {
+    if (!cacheable(def) || !isRecord(def)) continue;
+    if (def.inputs !== undefined)
+      found.push(
+        problem(
+          "cache-inputs-override",
+          `cached task ${name} overrides inputs, which can leave files needed to invalidate the cache out of the key`,
+          `remove inputs from ${name}; a cached task reads its package's files and the global dependencies`,
+        ),
+      );
+  }
   for (const variable of ALLOWED_ENV)
     if (!names(turbo.globalEnv).includes(variable))
       found.push(
@@ -202,6 +234,17 @@ function scriptProblems(
   );
 }
 
+/** Whether `dir` is a normalized relative directory strictly under node_modules/.cache. */
+export function isCacheDir(dir: unknown): boolean {
+  if (typeof dir !== "string" || dir.includes("\\")) return false;
+  const parts = dir.split("/");
+  if (parts.includes("") || parts.includes(".") || parts.includes(".."))
+    return false;
+  return (
+    parts.length >= 3 && parts[0] === "node_modules" && parts[1] === ".cache"
+  );
+}
+
 /** The cache stays local, daemon-free and inside node_modules/.cache. */
 function settingProblems(turbo: Record<string, unknown>): Finding[] {
   const found: Finding[] = [];
@@ -231,11 +274,11 @@ function settingProblems(turbo: Record<string, unknown>): Finding[] {
       ),
     );
   const dir = turbo.cacheDir;
-  if (typeof dir !== "string" || !dir.startsWith("node_modules/.cache/"))
+  if (!isCacheDir(dir))
     found.push(
       problem(
         "cache-dir",
-        "the cache directory is not an explicit directory under node_modules/.cache",
+        "the cache directory is not a normalized explicit directory under node_modules/.cache",
         'set "cacheDir": "node_modules/.cache/turbo" so a worktree never shares the main checkout\'s cache',
       ),
     );

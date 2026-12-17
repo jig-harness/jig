@@ -5,7 +5,7 @@
 // and every dependent of those at either revision. When the scope cannot be
 // known it selects everything and says why. Pure: no file or process access.
 import { matchesGlob } from "../../plugin/shared/glob.ts";
-import { justified, type Snapshot } from "./boundaries.ts";
+import { CATALOG_PATH, justified, type Snapshot } from "./boundaries.ts";
 import type { Change } from "./git-source.ts";
 
 /** One piece of required evidence: a task of a package. */
@@ -46,6 +46,13 @@ export const ROOT_TOOLCHAIN = [
   "packages/turbo.json",
   "tsconfig.json",
   ".gitignore",
+  "tools/packages/artifact-check.ts",
+  "tools/packages/child.ts",
+  "lib/cli.ts",
+  "lib/files.ts",
+  "lib/record.ts",
+  "plugin/shared/yaml.ts",
+  "plugin/shared/vendor/js-yaml.mjs",
 ];
 
 /** The tool itself: a change to it can change what every check means. */
@@ -69,12 +76,14 @@ const INTERNAL_MINIMUM = ["typecheck"];
 /** The tasks the package's release line demands: all three for a tagged line, typecheck for the internal one. */
 function minimumTasks(
   pkg: Snapshot["packages"][number],
-  candidate: Snapshot,
+  snapshot: Snapshot,
 ): string[] {
-  const line = Object.values(candidate.map.lines).find((l) =>
+  const line = Object.values(snapshot.map.lines).find((l) =>
     l.packages.includes(pkg.name),
   );
-  return line?.tagPrefix ? LINE_MINIMUM : INTERNAL_MINIMUM;
+  return line !== undefined && line.tagPrefix !== null
+    ? LINE_MINIMUM
+    : INTERNAL_MINIMUM;
 }
 
 /**
@@ -93,9 +102,10 @@ function owed(
   base: Snapshot | undefined,
   candidate: Snapshot,
 ): EvidenceKey[] {
-  const before = (base?.packages ?? [])
-    .filter((p) => p.name === pkg.name || p.dir === pkg.dir)
-    .flatMap((p) => p.tasks);
+  const basePackages = (base?.packages ?? []).filter(
+    (p) => p.name === pkg.name || p.dir === pkg.dir,
+  );
+  const before = basePackages.flatMap((p) => p.tasks);
   const retired = candidate.map.taskRetirements.filter(
     (r) =>
       justified(r.reason) &&
@@ -106,13 +116,17 @@ function owed(
   );
   const lifted = (task: string, defined: boolean) =>
     retired.some((r) => r.task === task) && !defined;
+  const minima = [
+    ...new Set([
+      ...minimumTasks(pkg, candidate),
+      ...(base ? basePackages.flatMap((p) => minimumTasks(p, base)) : []),
+    ]),
+  ];
   const tasks = [
     ...[...before, ...pkg.tasks].filter(
       (t) => !lifted(t, pkg.tasks.includes(t as never)),
     ),
-    ...minimumTasks(pkg, candidate).filter(
-      (t) => !retired.some((r) => r.task === t),
-    ),
+    ...minima.filter((t) => !retired.some((r) => r.task === t)),
   ];
   return [...new Set(tasks)].map((task) => ({ package: pkg.name, task }));
 }
@@ -130,12 +144,9 @@ function everything(
   };
 }
 
-/** The package-owning directories of both revisions, by directory. */
-function dirsOf(...snapshots: Snapshot[]): Map<string, string> {
-  const dirs = new Map<string, string>();
-  for (const snap of snapshots)
-    for (const p of snap.packages) dirs.set(p.dir, p.name);
-  return dirs;
+/** The package-owning directories of one revision, by directory. */
+function dirsOf(snap: Snapshot): Map<string, string> {
+  return new Map(snap.packages.map((p) => [p.dir, p.name]));
 }
 
 /** Why a snapshot or the change list is absent, or empty of packages. */
@@ -157,6 +168,7 @@ function pathReason(
   path: string,
   dirs: Map<string, string>,
 ): string | undefined {
+  if (path === CATALOG_PATH) return `the change-area catalog changed (${path})`;
   if (ROOT_TOOLCHAIN.includes(path))
     return `root toolchain file ${path} changed`;
   if (path.startsWith(TOOL_DIR))
@@ -171,7 +183,7 @@ export function uncertainty(input: SelectionInput): string[] {
   const reasons = absenceReasons(input);
   const { base, candidate, changes } = input;
   if (!base || !candidate || !changes) return reasons;
-  const dirs = dirsOf(base, candidate);
+  const dirs = new Map([...dirsOf(base), ...dirsOf(candidate)]);
   for (const path of touchedPaths(changes)) {
     const reason = pathReason(path, dirs);
     if (reason) reasons.push(reason);
@@ -222,9 +234,9 @@ function catalogPackages(
 }
 
 /** Add every package that depends, directly or not, on one already selected. */
-function addDependents(selected: Set<string>, snapshots: Snapshot[]): void {
-  const edges = snapshots.flatMap((s) =>
-    s.packages.flatMap((p) => p.deps.map((dep) => ({ from: p.name, dep }))),
+function addDependents(selected: Set<string>, snap: Snapshot): void {
+  const edges = snap.packages.flatMap((p) =>
+    p.deps.map((dep) => ({ from: p.name, dep })),
   );
   for (let grew = true; grew; ) {
     grew = false;
@@ -236,6 +248,15 @@ function addDependents(selected: Set<string>, snapshots: Snapshot[]): void {
   }
 }
 
+/** The packages of one revision the touched paths select, with its own catalog and dependencies. */
+function selectedIn(snap: Snapshot, touched: string[]): Set<string> {
+  const dirs = dirsOf(snap);
+  const selected = ownersOf(touched, dirs);
+  for (const name of catalogPackages(snap, touched, dirs)) selected.add(name);
+  addDependents(selected, snap);
+  return selected;
+}
+
 /** The evidence the change owes: everything, or what the union of both revisions reaches. */
 export function selectEvidence(input: SelectionInput): Selection {
   const { base, candidate, changes } = input;
@@ -244,12 +265,19 @@ export function selectEvidence(input: SelectionInput): Selection {
   if (reasons.length || !base || !changes)
     return everything(candidate, base, reasons);
 
-  const dirs = dirsOf(base, candidate);
   const touched = touchedPaths(changes);
-  const selected = ownersOf(touched, dirs);
-  for (const snap of [base, candidate])
-    for (const name of catalogPackages(snap, touched, dirs)) selected.add(name);
-  addDependents(selected, [base, candidate]);
+  const selected = selectedIn(candidate, touched);
+  const candidateByName = new Set(candidate.packages.map((p) => p.name));
+  const candidateByDir = new Map(
+    candidate.packages.map((p) => [p.dir, p.name]),
+  );
+  const fromBase = selectedIn(base, touched);
+  for (const p of base.packages) {
+    if (!fromBase.has(p.name)) continue;
+    if (candidateByName.has(p.name)) selected.add(p.name);
+    const now = candidateByDir.get(p.dir);
+    if (now !== undefined) selected.add(now);
+  }
 
   const present = candidate.packages.filter((p) => selected.has(p.name));
   return {

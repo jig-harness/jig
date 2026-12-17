@@ -48,14 +48,12 @@ function ownFiles(checkout: string): string[] {
     );
 }
 
-/** Copy the workspace to `dest` and commit it; returns the commit. */
-export function copyWorkspace(checkout: string, dest: string): string {
-  for (const path of ownFiles(checkout)) {
-    mkdirSync(dirname(join(dest, path)), { recursive: true });
-    cpSync(join(checkout, path), join(dest, path));
-  }
+function linkShared(checkout: string, dest: string): void {
   for (const shared of ["lib", "plugin"])
     symlinkSync(join(checkout, shared), join(dest, shared), "dir");
+}
+
+function linkModules(checkout: string, dest: string): void {
   const modules = join(dest, "node_modules");
   mkdirSync(join(modules, "@jig"), { recursive: true });
   for (const entry of readdirSync(join(checkout, "node_modules"))) {
@@ -76,8 +74,34 @@ export function copyWorkspace(checkout: string, dest: string): string {
         join(modules, "@jig", pkg.name),
         "dir",
       );
+}
+
+function copyOwn(checkout: string, dest: string): void {
+  for (const path of ownFiles(checkout)) {
+    mkdirSync(dirname(join(dest, path)), { recursive: true });
+    cpSync(join(checkout, path), join(dest, path));
+  }
+}
+
+/**
+ * Copy the workspace to `dest` and commit it; returns the commit. `links`
+ * borrows `lib/`, `plugin/` and the checkout's `node_modules` through
+ * symlinks for the tests that build; a snapshot test that needs only git
+ * passes `links: false` so it works on hosts without symlink creation.
+ */
+export function copyWorkspace(
+  checkout: string,
+  dest: string,
+  options: { links?: boolean } = {},
+): string {
+  copyOwn(checkout, dest);
+  if (options.links !== false) {
+    linkShared(checkout, dest);
+    linkModules(checkout, dest);
+  }
   git(dest, ["init", "-q", "-b", "main"]);
-  appendFileSync(join(dest, ".git", "info", "exclude"), "/lib\n/plugin\n");
+  if (options.links !== false)
+    appendFileSync(join(dest, ".git", "info", "exclude"), "/lib\n/plugin\n");
   return commitAll(dest, "workspace");
 }
 

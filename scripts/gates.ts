@@ -294,9 +294,21 @@ export function testStage(
 
 const auditStage = command("run", "audit");
 
+/**
+ * The protocol's derived file, which its ignored entry imports: prepared
+ * before the scanners (Fallow deadcode and audit) read it.
+ */
+const protocolGenerate = command(
+  "run",
+  "--cwd",
+  "packages/protocol",
+  "generate",
+);
+
 /** The stages `--fast` leaves out. */
 export function heavyStages(test: Stage): Stage[] {
   return [
+    protocolGenerate,
     command("run", "deadcode"),
     auditStage,
     command("run", "quality"),
@@ -438,6 +450,7 @@ export function dispatchPlan(
   };
   return [
     ...plan(true, targeted),
+    protocolGenerate,
     auditStage,
     ...(tests.length ? [targeted] : []),
   ];

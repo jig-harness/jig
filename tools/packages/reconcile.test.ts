@@ -26,7 +26,10 @@ function complete(): ReconcileInput {
     cases: 3,
     skipped: 0,
     ...(key.task === "replay"
-      ? { covered: ["dispatcher.route-work-order"], reached: [HANDLER] }
+      ? {
+          covered: ["dispatcher.route-work-order"],
+          reached: { "dispatcher.route-work-order": [HANDLER] },
+        }
       : {}),
   }));
   return {
@@ -307,7 +310,10 @@ test("a handler file with no obligation fails", () => {
 test("a replay that does not import the handler fails", () => {
   const input = complete();
   const replay = input.evidence.find((e) => e.task === "replay");
-  if (replay) replay.reached = ["packages/dispatcher/replay/x.test.ts"];
+  if (replay)
+    replay.reached = {
+      "dispatcher.route-work-order": ["packages/dispatcher/replay/x.test.ts"],
+    };
   expect(rules(input)).toEqual(["obligation-handler-not-reached"]);
 });
 
@@ -342,4 +348,21 @@ test("every script extension counts as a handler; a test file does not", () => {
   expect(
     edited((c) => c.files.push("packages/dispatcher/src/handlers/x.test.tsx")),
   ).toEqual([]);
+});
+
+test("an obligation that replaces one still kept fails", () => {
+  const candidate = workspace();
+  candidate.map.obligations = [
+    ...candidate.map.obligations,
+    {
+      id: "dispatcher.route-work-order-v2",
+      handler: HANDLER,
+      package: "@jig/dispatcher",
+      evidence: "replay",
+      replaces: ["dispatcher.route-work-order"],
+    },
+  ];
+  expect(obligationProblems(workspace(), candidate).map((f) => f.rule)).toEqual(
+    ["obligation-replaces-live"],
+  );
 });

@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -258,6 +259,52 @@ describe.skipIf(
       expect(
         artifactProblems(artifact(undefined, `${use};\n`)).join("\n"),
       ).toContain("uses Bun.fetch");
+    for (const alias of [
+      'const B = Bun;\nB.fetch("http://x");',
+      'const B = globalThis.Bun;\nB["fetch"]("http://x");',
+      'const f = Bun.fetch;\nf("http://x");',
+    ])
+      expect(
+        artifactProblems(artifact(undefined, `${alias};\n`)).join("\n"),
+      ).toContain("uses Bun.fetch");
+  });
+
+  test("a comment or string holding a require-like example passes", () => {
+    expect(
+      artifactProblems(
+        artifact(
+          undefined,
+          '// require("undici")\nconst example = \'require("ws")\';\nconsole.log(example);\n',
+        ),
+      ).join("\n"),
+    ).toBe("");
+  });
+
+  test("overwriting an installed file in place is rejected", () => {
+    const dir = artifact(
+      undefined,
+      `import { appendFileSync } from "node:fs";\nappendFileSync("package.json", " ");\nconsole.log(JSON.stringify({ package: "@jig/probe" }));\n`,
+    );
+    expect(installAndRun(dir, root).problems.join("\n")).toContain(
+      "changed the installed files",
+    );
+  });
+
+  test("a link or a directory in the artifact is rejected", () => {
+    const linked = artifact((put) => put("notes.txt", "x"));
+    rmSync(join(linked, "notes.txt"));
+    symlinkSync(join(linked, "package.json"), join(linked, "notes.txt"));
+    expect(artifactProblems(linked).join("\n")).toContain(
+      "not regular files: notes.txt",
+    );
+    const empty = artifact();
+    mkdirSync(join(empty, "node_modules"));
+    expect(artifactProblems(empty).join("\n")).toContain("node_modules");
+    const dir = artifact();
+    mkdirSync(join(dir, "empty"));
+    expect(artifactProblems(dir).join("\n")).toContain(
+      "unexpected directories: empty",
+    );
   });
 
   test("starting a process is denied and rejected", () => {
@@ -348,7 +395,7 @@ describe("bundled loads", () => {
   });
 
   for (const take of ["const { fetch } = Bun;", "let {\n spawn, $ } = Bun;"])
-    test(`${take.replace("\n", " ")} is rejected`, () => {
+    test(`${take.replaceAll("\n", " ")} is rejected`, () => {
       expect(problems(`${take}\n`)).toContain("destructuring");
     });
 });

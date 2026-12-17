@@ -240,8 +240,8 @@ describe.skipIf(
       expectSpawnExit(clean, 0, "replay clean");
       const record = JSON.parse(
         read("packages/dispatcher/.evidence/replay.record"),
-      ) as { reached: string[] };
-      expect(record.reached).toContain(
+      ) as { reached: Record<string, string[]> };
+      expect(record.reached["dispatcher.route-work-order"]).toContain(
         "packages/dispatcher/src/handlers/route-work-order.ts",
       );
       const test = "packages/dispatcher/replay/route-work-order.test.ts";

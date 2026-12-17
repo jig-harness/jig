@@ -114,6 +114,16 @@ function text(value: unknown, what: string): string {
   return value;
 }
 
+/** Set an own enumerable property, so a name such as `__proto__` is stored, not treated as a prototype. */
+function own<T>(target: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 function parseLines(value: unknown): Record<string, Line> {
   if (!isRecord(value))
     throw new SnapshotError(`${MAP_PATH}: "lines" must be an object`);
@@ -122,12 +132,14 @@ function parseLines(value: unknown): Record<string, Line> {
     if (!isRecord(line))
       throw new SnapshotError(`${MAP_PATH}: line ${name} must be an object`);
     const prefix = line.tagPrefix;
-    if (prefix !== null && typeof prefix !== "string")
-      throw new SnapshotError(`${MAP_PATH}: line ${name} needs a tagPrefix`);
-    lines[name] = {
+    if (prefix !== null && (typeof prefix !== "string" || prefix.trim() === ""))
+      throw new SnapshotError(
+        `${MAP_PATH}: line ${name} needs a non-empty tagPrefix or null`,
+      );
+    own(lines, name, {
       tagPrefix: prefix,
       packages: strings(line.packages, `${MAP_PATH}: line ${name} packages`),
-    };
+    });
   }
   return lines;
 }
@@ -248,7 +260,7 @@ export function parseAreas(source: string): Record<string, AreaInfo> {
       throw new SnapshotError(
         `${CATALOG_PATH}: area ${name} must be an object`,
       );
-    areas[name] = {
+    own(areas, name, {
       paths: strings(area.paths, `${CATALOG_PATH}: ${name} paths`),
       workspace: strings(
         area.workspace ?? [],
@@ -258,7 +270,7 @@ export function parseAreas(source: string): Record<string, AreaInfo> {
         area.impliedBy ?? [],
         `${CATALOG_PATH}: ${name} impliedBy`,
       ),
-    };
+    });
   }
   return areas;
 }

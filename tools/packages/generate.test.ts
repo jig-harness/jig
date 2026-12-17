@@ -15,17 +15,18 @@ import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 
 const protocol = join(import.meta.dirname, "..", "..", "packages", "protocol");
 let scratch: string;
+const dir = () => scratch;
 beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-generate-")));
   for (const sub of ["scripts", "schema"])
-    cpSync(join(protocol, sub), join(scratch, sub), { recursive: true });
+    cpSync(join(protocol, sub), join(dir(), sub), { recursive: true });
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const generate = () =>
   expectSpawnExit(
-    Bun.spawnSync([process.execPath, join(scratch, "scripts", "generate.ts")], {
-      cwd: scratch,
+    Bun.spawnSync([process.execPath, join(dir(), "scripts", "generate.ts")], {
+      cwd: dir(),
       stdout: "pipe",
       stderr: "pipe",
       timeout: 30_000,
@@ -36,17 +37,53 @@ const generate = () =>
   );
 
 test("the generator removes a file it no longer produces and keeps another run's temporary file", () => {
-  const dir = join(scratch, "generated");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "old-name.ts"), "export const stale = 1;\n");
-  mkdirSync(join(dir, "nested"));
-  writeFileSync(join(dir, "nested", "x.ts"), "");
-  writeFileSync(join(dir, "messages.ts.99999.tmp"), "half");
+  const generated = join(dir(), "generated");
+  mkdirSync(generated, { recursive: true });
+  writeFileSync(join(generated, "old-name.ts"), "export const stale = 1;\n");
+  mkdirSync(join(generated, "nested"));
+  writeFileSync(join(generated, "nested", "x.ts"), "");
+  writeFileSync(join(generated, "messages.ts.99999.tmp"), "half");
   generate();
-  expect(existsSync(join(dir, "old-name.ts"))).toBe(false);
-  expect(existsSync(join(dir, "nested"))).toBe(false);
-  expect(existsSync(join(dir, "messages.ts.99999.tmp"))).toBe(true);
-  expect(readFileSync(join(dir, "messages.ts"), "utf8")).toContain(
+  expect(existsSync(join(generated, "old-name.ts"))).toBe(false);
+  expect(existsSync(join(generated, "nested"))).toBe(false);
+  expect(existsSync(join(generated, "messages.ts.99999.tmp"))).toBe(true);
+  expect(readFileSync(join(generated, "messages.ts"), "utf8")).toContain(
     "PROTOCOL_VERSION",
   );
+});
+
+test("an invalid schema is rejected before the generated file changes", () => {
+  const schemaFile = join(dir(), "schema", "messages.json");
+  const outFile = join(dir(), "generated", "messages.ts");
+  generate();
+  const before = readFileSync(outFile, "utf8");
+  const valid = JSON.parse(readFileSync(schemaFile, "utf8")) as {
+    messages: { name: string; fields: Record<string, string> }[];
+  };
+  for (const bad of [
+    { ...valid, version: Number.POSITIVE_INFINITY },
+    {
+      ...valid,
+      messages: [
+        { name: "dup", fields: {} },
+        { name: "dup", fields: {} },
+      ],
+    },
+    {
+      ...valid,
+      messages: [{ name: "good", fields: { "bad-name": "string" } }],
+    },
+    { ...valid, messages: [{ name: "good", fields: { enabled: "boolean" } }] },
+    { ...valid, messages: [{ name: "9bad", fields: {} }] },
+  ]) {
+    writeFileSync(schemaFile, JSON.stringify(bad));
+    const done = Bun.spawnSync(
+      [process.execPath, join(dir(), "scripts", "generate.ts")],
+      { cwd: dir(), stdout: "pipe", stderr: "pipe" },
+    );
+    expect(done.exitCode).not.toBe(0);
+    expect(done.stderr.toString()).toContain("not a schema");
+    expect(readFileSync(outFile, "utf8")).toBe(before);
+  }
+  writeFileSync(schemaFile, JSON.stringify(valid));
 });

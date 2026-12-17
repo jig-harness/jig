@@ -4,7 +4,7 @@ This directory holds the stand-in packages for Jig's hosted hub work. They
 ship nothing. They exist so the build checks (see
 [tools/packages](../tools/packages/README.md)) have real boundaries to
 exercise before any real runtime is built on top of them: a shared contract,
-the packages that consume it, one handler with a proof, and a map of who
+the packages that consume it, handlers with proofs, and a map of who
 releases what.
 
 **These are stand-ins.** Each package's source is a few lines that print which
@@ -80,8 +80,12 @@ Every script file in a package's `src/handlers/` (`.ts`, `.tsx`, `.mts`,
 owes `typecheck`, `build` and `install-test`, and an internal package owes
 `typecheck`, whatever its scripts define; only a justified `taskRetirements`
 entry lifts one. Each package may read only its own
-directory and those of the workspace packages it declares; a build, typecheck
-or replay that reads another file fails. A registry package under
+directory and those of the workspace packages it declares: a build or
+typecheck fails on any file it reads outside them (or on a git-ignored file
+the key does not hold, except an output of a package's `generate` task), and a
+replay fails on any file its tests import outside them (it runs under
+`bun test`, so a path a test reads at run time is not checked). A registry
+package under
 `node_modules` is allowed when the package, or a workspace package it bundles,
 lists it in `dependencies`, and so is any package `bun.lock` records beneath
 one that is listed; an import of a registry package nobody lists fails. No package has its own

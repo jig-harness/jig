@@ -148,6 +148,14 @@ const uncertain: [string, Parameters<typeof selectEvidence>[0]][] = [
     },
   ],
   [
+    "the change-area catalog",
+    {
+      base: workspace(),
+      candidate: workspace(),
+      changes: [{ path: ".config/change-areas.yaml" }],
+    },
+  ],
+  [
     "the tool itself",
     {
       base: workspace(),
@@ -305,4 +313,67 @@ test("an internal package owes typecheck; a justified task retirement lifts a ta
     "typecheck",
   ]);
   expect(retire("short")).toEqual(["build", "install-test", "typecheck"]);
+});
+
+test("the base package's release-line minimum is still owed after its line changes", () => {
+  const base = workspace();
+  const candidate = workspace();
+  for (const snap of [base, candidate]) {
+    const harness = snap.packages.find((p) => p.name === "@jig/harness");
+    if (harness) {
+      harness.tasks = ["typecheck"];
+      harness.scripts = [];
+    }
+  }
+  const line = candidate.map.lines.harness;
+  if (line) line.tagPrefix = null;
+  const selection = selectEvidence({
+    base,
+    candidate,
+    changes: [],
+    unavailable: ["test"],
+  });
+  expect(
+    selection.required
+      .filter((k) => k.package === "@jig/harness")
+      .map((k) => k.task)
+      .sort(),
+  ).toEqual(["build", "install-test", "typecheck"]);
+});
+
+test("renaming a package in place keeps a base dependent whose candidate dropped the dependency", () => {
+  const base = workspace();
+  const candidate = workspace();
+  const contract = candidate.packages.find(
+    (p) => p.dir === "packages/protocol",
+  );
+  if (contract) contract.name = "@jig/contract";
+  for (const p of candidate.packages) p.deps = [];
+  for (const line of Object.values(candidate.map.lines))
+    line.packages = line.packages.map((p) =>
+      p === "@jig/protocol" ? "@jig/contract" : p,
+    );
+  const selection = selectEvidence({
+    base,
+    candidate,
+    changes: [{ path: "packages/protocol/src/index.ts" }],
+  });
+  expect(selection.packages).toContain("@jig/contract");
+  for (const name of CONSUMERS) expect(selection.packages).toContain(name);
+});
+
+test("only a null tag prefix makes a line internal", () => {
+  expect(
+    owedBy((c) => {
+      c.packages.push({
+        name: "@jig/extra",
+        dir: "packages/extra",
+        deps: [],
+        npmDeps: [],
+        tasks: [],
+        scripts: [],
+      });
+      c.map.lines.extra = { tagPrefix: "", packages: ["@jig/extra"] };
+    }, "@jig/extra"),
+  ).toEqual(["build", "install-test", "typecheck"]);
 });

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { TURBO_JSON } from "./boundaries.ts";
 import {
   cachePolicyProblems,
+  isCacheDir,
   packageTurboProblems,
   rootWorkspaceProblems,
 } from "./cache-policy.ts";
@@ -163,6 +164,33 @@ test("the key must hold its named parts", () => {
       (t) => (t.tasks.typecheck = { ...t.tasks.typecheck, dependsOn: [] }),
     ),
   ).toEqual(["cache-key-missing", "cache-key-missing"]);
+});
+
+test("a package-specific override and a task's own inputs fail the policy", () => {
+  expect(
+    edited((t) => (t.tasks["@jig/app#install-test"] = { cache: true })),
+  ).toEqual(["cache-task-override"]);
+  expect(
+    edited((t) => (t.tasks.build = { ...t.tasks.build, inputs: ["src/**"] })),
+  ).toEqual(["cache-inputs-override"]);
+});
+
+test("the cache directory stays a normalized directory under node_modules/.cache", () => {
+  expect(isCacheDir("node_modules/.cache/turbo")).toBe(true);
+  expect(isCacheDir("node_modules/.cache/other")).toBe(true);
+  for (const dir of [
+    "node_modules/.cache/../outside",
+    "node_modules/.cache/../../outside",
+    "node_modules/.cache/./turbo",
+    "node_modules/.cache/",
+    "node_modules/.cache//turbo",
+    "node_modules\\.cache\\turbo",
+    "/node_modules/.cache/turbo",
+  ])
+    expect(isCacheDir(dir)).toBe(false);
+  expect(
+    edited((t) => (t.cacheDir = "node_modules/.cache/../outside")),
+  ).toEqual(["cache-dir"]);
 });
 
 test("the root workspaces must be exactly packages/*", () => {
