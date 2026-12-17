@@ -76,7 +76,8 @@ import { fieldOfLabel, inProject, openClause, quote } from "./jql.ts";
 import { isResolvedState } from "./model.ts";
 import { reportOperations } from "./reports.ts";
 import { relationOfLink, relationsOf } from "./relations.ts";
-import { JiraApiError, offsetPages } from "./transport.ts";
+import { offsetPages } from "./offset-pages.ts";
+import { JiraApiError } from "./transport.ts";
 
 /** A label Jira accepts: no whitespace, at most 255 characters. */
 const LABEL = /^\S{1,255}$/;
@@ -460,8 +461,9 @@ export function jiraTracker(client: Client): Tracker {
    * so a label added elsewhere mid-read repeats a name across a page edge:
    * the repeat is dropped, and the pages are Jira's own default size, which
    * leaves few page edges for a shift to land on. A label deleted mid-read
-   * shifts the other way and one name can go unread; nothing in the listing
-   * shows it.
+   * shifts the other way; the pager re-reads the item at the previous offset
+   * and retries the page once when it is new, so a name moved onto the
+   * previous page is not missed.
    */
   async function siteLabels(): Promise<string[]> {
     const values = await offsetPages(

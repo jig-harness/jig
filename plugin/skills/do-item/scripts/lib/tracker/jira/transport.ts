@@ -9,9 +9,9 @@
  * once more, with a renewed header, when the credential can be renewed.
  * Tests of the adapter pass a fake transport.
  *
- * Two pagers read a listing to its end: Jira's offset pages (`startAt`,
- * `maxResults`, then `isLast` or `total`) and the token pages of the JQL
- * search (`nextPageToken`, `isLast`). An item repeated across pages, or a
+ * Jira's token pages (`nextPageToken`, `isLast`) read a JQL search to its
+ * end; the site's offset pages (`startAt`, `maxResults`, then `isLast` or
+ * `total`) are in `offset-pages.ts`. An item repeated across pages, or a
  * page that says nothing about whether it is the last, fails the read: the
  * list moved under it, and a shorter population is never presented as whole.
  *
@@ -25,7 +25,6 @@
  * inside the call's deadline (`shared/outbound/retry.ts`); a write never is.
  */
 
-import { admitCommentPage } from "../comment-bounds.ts";
 import {
   answerClass,
   type FailureClass,
@@ -734,39 +733,18 @@ function bearerOnSite(credential: JiraCredential, base: string): string | null {
 
 // ── Pagers ─────────────────────────────────────────────────────────────────
 
-function shape(where: string, what: string): JiraApiError {
+export function shape(where: string, what: string): JiraApiError {
   return new JiraApiError(`${where}: ${what}`);
 }
 
-export interface OffsetOptions {
-  /** The array in each page: `values`, `comments`, … */
-  items: string;
-  /** What tells items apart. */
-  idOf: (item: Record<string, unknown>) => unknown;
-  where: string;
-  signal?: AbortSignal | undefined;
-  /** The items are strings (label names), each read as `{name}`. */
-  strings?: boolean;
-  /** Items per page, `PAGE` when unset. */
-  pageSize?: number;
-  /**
-   * Keep the first of an item seen again on a later page instead of failing
-   * the read. Only for a listing the server pages without a snapshot and
-   * whose items are their own identity, such as the site's label names: a
-   * name added while the read pages shifts every later offset by one, so the
-   * next page opens with the name the last one closed on.
-   */
-  dropRepeats?: boolean;
-}
-
 /** An item's id as a key, `null` for an id that tells nothing apart. */
-function idKey(id: unknown): string | null {
+export function idKey(id: unknown): string | null {
   const key = typeof id === "number" ? String(id) : id;
   return typeof key === "string" ? key : null;
 }
 
 /** Remembers the ids a read has seen, refusing one seen before. */
-function idGuard(where: string): (id: unknown) => void {
+export function idGuard(where: string): (id: unknown) => void {
   const seen = new Set<string>();
   return (id) => {
     const key = idKey(id);
@@ -774,129 +752,6 @@ function idGuard(where: string): (id: unknown) => void {
     if (seen.has(key)) throw shape(where, `${key} repeated across pages`);
     seen.add(key);
   };
-}
-
-/** The items of one offset page, as records. */
-function offsetItems(
-  page: unknown,
-  opts: OffsetOptions,
-): Record<string, unknown>[] {
-  if (!isRecord(page)) throw shape(opts.where, "a page is not an object");
-  const items = page[opts.items];
-  if (!Array.isArray(items))
-    throw shape(opts.where, `a page has no ${opts.items} list`);
-  return items.map((item, i) => {
-    const wrapped =
-      opts.strings === true && typeof item === "string" ? { name: item } : item;
-    if (!isRecord(wrapped))
-      throw shape(opts.where, `item ${i} is not an object`);
-    return wrapped;
-  });
-}
-
-/** Whether an offset page is the last, given where the next one would start. */
-function lastOffsetPage(
-  page: Record<string, unknown>,
-  next: number,
-  where: string,
-): boolean {
-  if (page.isLast === true) return true;
-  if (typeof page.total === "number") return next >= page.total;
-  if (page.isLast !== false)
-    throw shape(where, "a page says neither isLast nor total");
-  return false;
-}
-
-/** Whether an item belongs in the read: false for a repeat it may drop. */
-function repeatFilter(opts: OffsetOptions): (id: unknown) => boolean {
-  if (opts.dropRepeats !== true) {
-    const guard = idGuard(opts.where);
-    return (id) => {
-      guard(id);
-      return true;
-    };
-  }
-  const seen = new Set<string>();
-  return (id) => {
-    const key = idKey(id);
-    if (key === null) return true;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  };
-}
-
-/** Adds a page's items the read keeps to `out`; how many it added. */
-function keepItems(
-  items: Record<string, unknown>[],
-  opts: OffsetOptions,
-  keep: (id: unknown) => boolean,
-  out: Record<string, unknown>[],
-): number {
-  const before = out.length;
-  for (const item of items)
-    if (keep(opts.strings === true ? item.name : opts.idOf(item)))
-      out.push(item);
-  return out.length - before;
-}
-
-/** Refuses a page before the end that moves the read on without bringing anything. */
-function checkProgress(read: number, added: number, where: string): void {
-  if (read === 0)
-    throw shape(where, "an empty page before the end of the list");
-  if (added === 0)
-    throw shape(where, "a page before the end holds only items read before");
-}
-
-/** Refuses a repeated terminal page that leaves the reported total unread. */
-function checkTerminalProgress(
-  page: Record<string, unknown>,
-  added: number,
-  out: readonly Record<string, unknown>[],
-  where: string,
-): void {
-  if (added === 0 && typeof page.total === "number" && out.length < page.total)
-    throw shape(
-      where,
-      "a terminal page leaves items in the reported total unread",
-    );
-}
-
-/**
- * Every item of an offset-paged listing. The end is `isLast: true`, else
- * `startAt + items.length >= total`; a page with neither, an item seen on
- * an earlier page (unless `dropRepeats`), or a page before the end that is
- * empty or holds only items read before fails the read: such a page moves
- * the read on without bringing anything, as a server that ignores `startAt`
- * does, and could otherwise repeat until the deadline.
- */
-export async function offsetPages(
-  transport: JiraTransport,
-  request: JiraRequest,
-  opts: OffsetOptions,
-): Promise<Record<string, unknown>[]> {
-  const out: Record<string, unknown>[] = [];
-  const keep = repeatFilter(opts);
-  const maxResults = opts.pageSize ?? PAGE;
-  for (let startAt = 0; ; ) {
-    admitCommentPage();
-    const query = { ...request.query, startAt, maxResults };
-    const page = await transport({ ...request, query }, opts.signal);
-    const items = offsetItems(page, opts);
-    const added = keepItems(items, opts, keep, out);
-    const next = startAt + items.length;
-    if (lastOffsetPage(page as Record<string, unknown>, next, opts.where)) {
-      checkTerminalProgress(
-        page as Record<string, unknown>,
-        added,
-        out,
-        opts.where,
-      );
-      return out;
-    }
-    checkProgress(items.length, added, opts.where);
-    startAt = next;
-  }
 }
 
 /** The issues of one search page, each with a key. */
