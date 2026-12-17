@@ -54,12 +54,8 @@ import {
   stringList,
   widened,
 } from "./jql.ts";
-import {
-  abortedError,
-  JiraApiError,
-  offsetPages,
-  searchPages,
-} from "./transport.ts";
+import { offsetPages } from "./offset-pages.ts";
+import { abortedError, JiraApiError, searchPages } from "./transport.ts";
 
 /** The issue's type by name, as `Issue.nativeType`. */
 const nativeTypeOf = (issue: JiraIssue): string | null =>

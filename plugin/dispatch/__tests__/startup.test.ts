@@ -24,6 +24,7 @@ import { mergedPr, SLUG, type World, world } from "./fixtures.ts";
 import {
   account,
   dispatchState,
+  endPasses,
   exitWritten,
   machineFile,
   waitFor,
@@ -104,7 +105,7 @@ it.each(["none", "stdout", "stderr", "interleaved"])(
         join(w.dir, "claude-said"),
         "You've hit your limit · resets 5pm (UTC)\n",
       );
-    writeFileSync(join(w.dir, "claude-exit"), "1");
+    endPasses(w, 1);
     await waitFor("the exit", () => exitWritten(w, id));
     rmSync(join(w.dir, "claude-exit"));
     expect(wallOf("a", Date.now(), dispatchState(w))).not.toBeNull();
@@ -145,7 +146,7 @@ async function refusedStartupRelease() {
   const first = await applyTick(w, false);
   const id = String(first.repos[0]?.launches?.[0]?.record);
   await waitFor("the pass", () => claudeRuns(w).length === 1);
-  writeFileSync(join(w.dir, "claude-exit"), "1");
+  endPasses(w, 1);
   await waitFor("the exit", () => exitWritten(w, id));
   return { w, id };
 }
@@ -220,7 +221,7 @@ it("retries the exact startup marker release after the tick's forge refusal", as
   const record = readRecord(id, dispatchState(w));
   if (record === null || record.marker === null)
     throw new Error(`no follow-up launch record ${id}`);
-  writeFileSync(join(w.dir, "claude-exit"), "1");
+  endPasses(w, 1);
   await waitFor("the exit", () => exitWritten(w, id));
   rmSync(join(w.dir, "claude-exit"));
   const held = await applyTick(w, false);
@@ -317,7 +318,7 @@ it("settles an interrupted startup release from its record when the marker is al
   const first = await applyTick(w, false);
   const id = String(first.repos[0]?.launches?.[0]?.record);
   await waitFor("the pass", () => claudeRuns(w).length === 1);
-  writeFileSync(join(w.dir, "claude-exit"), "1");
+  endPasses(w, 1);
   await waitFor("the exit", () => exitWritten(w, id));
   rmSync(join(w.dir, "claude-exit"));
   await applyTick(w, false);
@@ -400,7 +401,7 @@ it.each(["transcript", "unreadable scan", "truncated scan"])(
       for (let i = 0; i < 10_001; i++)
         writeFileSync(join(dir, `${i}.jsonl`), "");
     }
-    writeFileSync(join(w.dir, "claude-exit"), "1");
+    endPasses(w, 1);
     await waitFor("the exit", () => exitWritten(w, id));
     await applyTick(w, false);
     const row = existingStateDb(dispatchState(w))
