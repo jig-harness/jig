@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { analyze } from "eslint-scope";
 import { parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
 import { exitProblem } from "./exit-status.ts";
@@ -261,122 +262,68 @@ function isLoaderShape(node: AstNode, parent: AstNode): boolean {
   return isReadShape(node, parent);
 }
 
-/** The names a parameter pattern binds; a default's value binds none. */
-function boundNames(pattern: unknown): unknown[] {
-  if (!isNode(pattern)) return [];
-  if (pattern.type === "Identifier") return [pattern.name];
-  if (pattern.type === "AssignmentPattern") return boundNames(pattern.left);
-  if (pattern.type === "RestElement") return boundNames(pattern.argument);
-  if (pattern.type === "Property") return boundNames(pattern.value);
-  return childNodes(pattern).flatMap(boundNames);
-}
-
 /**
  * The runtime's names that code also gives its own variables. A loader is not
  * one: the bundler declares `__require` for the runtime's.
  */
 const SHADOWABLE = new Set([...ROOT_NAMES, "module"]);
 
-const isFunction = (node: AstNode): boolean =>
-  node.type === "FunctionDeclaration" ||
-  node.type === "FunctionExpression" ||
-  node.type === "ArrowFunctionExpression";
+type Variable = ReturnType<
+  typeof analyze
+>["scopes"][number]["variables"][number];
 
-const listOf = (value: unknown): unknown[] =>
-  Array.isArray(value) ? value : [];
-
-/** The names a block's own statement declares; a `var` belongs to its function. */
-function declaredBy(statement: unknown): unknown[] {
-  if (!isNode(statement)) return [];
-  if (statement.type === "VariableDeclaration")
-    return statement.kind === "var" ? [] : declaredNames(statement);
-  if (statement.type === "ImportDeclaration")
-    return listOf(statement.specifiers).flatMap((s) =>
-      isNode(s) ? boundNames(s.local) : [],
-    );
-  if (statement.type.startsWith("Export"))
-    return declaredBy(statement.declaration);
-  return /^(Function|Class)Declaration$/.test(statement.type)
-    ? boundNames(statement.id)
-    : [];
-}
-
-function declaredNames(declaration: AstNode): unknown[] {
-  return listOf(declaration.declarations).flatMap((d) =>
-    isNode(d) ? boundNames(d.id) : [],
+/** A script's top-level `var`: CommonJS keeps the runtime's value under it. */
+const isRuntimeVar = (variable: Variable): boolean =>
+  variable.scope.block.type === "Program" &&
+  variable.defs.every(
+    (def) => def.type === "Variable" && def.parent?.kind === "var",
   );
-}
 
-/** The `var` names below `node`, outside any function of its own. */
-function varNames(node: AstNode): unknown[] {
-  return childNodes(node).flatMap((child) => {
-    if (isFunction(child)) return [];
-    return child.type === "VariableDeclaration" && child.kind === "var"
-      ? declaredNames(child)
-      : varNames(child);
-  });
-}
-
-/**
- * The names declared for the whole of `node`. A script's top-level `var` is
- * left out: CommonJS keeps the runtime's value under such a name.
- */
-function scopeNames(node: AstNode, isModule: boolean): unknown[] {
-  if (isFunction(node))
-    return [
-      ...listOf(node.params).flatMap(boundNames),
-      ...(node.type === "FunctionExpression" ? boundNames(node.id) : []),
-      ...varNames(node),
-    ];
-  if (node.type === "Program")
-    return [
-      ...listOf(node.body).flatMap(declaredBy),
-      ...(isModule ? varNames(node) : []),
-    ];
-  if (node.type === "BlockStatement" || node.type === "StaticBlock")
-    return listOf(node.body).flatMap(declaredBy);
-  if (node.type === "SwitchStatement")
-    return listOf(node.cases).flatMap((c) =>
-      isNode(c) ? listOf(c.consequent).flatMap(declaredBy) : [],
+/** Where each of the code's own variables is declared and read. */
+function ownNameStarts(program: AstNode, isModule: boolean): Set<unknown> {
+  // CommonJS runs a script inside a function, so it gets that scope here too.
+  const { scopes } = analyze(
+    program as unknown as Parameters<typeof analyze>[0],
+    {
+      ecmaVersion: 2026,
+      sourceType: isModule ? "module" : "script",
+      nodejsScope: !isModule,
+    },
+  );
+  const own = scopes
+    .flatMap((scope) => scope.variables)
+    .filter(
+      (variable) =>
+        SHADOWABLE.has(variable.name) &&
+        variable.defs.length > 0 &&
+        (isModule || !isRuntimeVar(variable)),
     );
-  if (node.type === "CatchClause") return boundNames(node.param);
-  if (node.type === "ClassExpression") return boundNames(node.id);
-  if (node.type.startsWith("For")) return declaredBy(node.init ?? node.left);
-  return [];
-}
-
-/** Whether `node` is a member's or a key's own name, which no declaration binds. */
-function isMemberName(node: AstNode, parent: AstNode | undefined): boolean {
-  if (!parent || parent.computed === true || parent.shorthand === true)
-    return false;
-  return parent.type === "MemberExpression"
-    ? parent.property === node
-    : parent.key === node;
+  return new Set(
+    own
+      .flatMap((variable) => [
+        ...variable.identifiers,
+        ...variable.references.map((reference) => reference.identifier),
+      ])
+      .map((identifier) => identifier.range?.[0]),
+  );
 }
 
 /**
  * Renames each of the runtime's names where the code declares its own, so that
  * no check below takes the variable for the runtime's object. What the runtime
- * hands such a variable is refused where it is handed over.
+ * hands such a variable is refused where it is handed over. An identifier is
+ * matched by its position, which a shorthand property's key shares.
  */
 function renameDeclaredNames(program: AstNode, isModule: boolean): void {
+  const own = ownNameStarts(program, isModule);
   walkAst(program, (node) => {
-    const own = new Set(
-      scopeNames(node, isModule).filter(
-        (name): name is string =>
-          typeof name === "string" && SHADOWABLE.has(name),
-      ),
-    );
-    if (own.size === 0) return;
-    walkAst(node, (inner, parent) => {
-      if (
-        inner.type === "Identifier" &&
-        typeof inner.name === "string" &&
-        own.has(inner.name) &&
-        !isMemberName(inner, parent)
-      )
-        inner.name = `${inner.name} (declared)`;
-    });
+    if (
+      node.type === "Identifier" &&
+      typeof node.name === "string" &&
+      SHADOWABLE.has(node.name) &&
+      own.has(node.start)
+    )
+      node.name = `${node.name} (declared)`;
   });
 }
 
@@ -493,7 +440,7 @@ function problemAt(
  * never mistaken for a load.
  */
 function staticProblems(file: string, text: string): string[] {
-  const parsed = parseSync(file, text);
+  const parsed = parseSync(file, text, { range: true });
   if (parsed.errors.length > 0 || !isNode(parsed.program))
     return [
       `${file} cannot be parsed: ${parsed.errors.map((e) => e.message).join("; ")}`,

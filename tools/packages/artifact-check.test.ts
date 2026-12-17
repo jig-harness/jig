@@ -544,6 +544,11 @@ describe("a global, a root or a loader taken as a value", () => {
     "const process = 3; console.log(process);",
     'import { join as self } from "node:path"; console.log(self);',
     "export {}; var module = 1; console.log(module);",
+    "const module = 1; console.log({ module });",
+    "const [self] = [1]; const { module = self } = {}; console.log({ module, self });",
+    'import { self } from "node:path"; export { self };',
+    "function f(process = 1) { var process; return process; }",
+    "function Bun() {} Bun.fetch();",
   ])
     test(`${own} declares a name of its own`, () => {
       expect(problems(`${own}\n`)).toBe("");
@@ -557,6 +562,16 @@ describe("a global, a root or a loader taken as a value", () => {
   ])
     test(`${beside} still hands over the runtime's object`, () => {
       expect(problems(`${beside}\n`)).toContain("uses it as a value");
+    });
+
+  for (const outside of [
+    'function f(x = Bun.fetch("u")) { var Bun; return x; }',
+    'function f(x = () => Bun.fetch("u")) { var Bun; return x; }',
+    'function f() { class C { static { var Bun; } } return Bun.fetch("u"); }',
+    'switch (await Bun.fetch("u")) { default: let Bun; }',
+  ])
+    test(`${outside} reads the runtime's Bun outside the declaration's scope`, () => {
+      expect(problems(`${outside}\n`)).toContain("uses Bun.fetch");
     });
 
   test("negating the runtime's module passes", () => {
