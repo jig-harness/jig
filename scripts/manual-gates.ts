@@ -8,7 +8,6 @@ import {
   defaultGitRunner,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
 import {
-  documentationOnlyFiles,
   MAX_TEST_COMMAND_PATHS_LENGTH,
   outermost,
   ownTestDirs,
@@ -54,9 +53,16 @@ function manualSelection(
       full: true,
       reason: `the change selects the ${deepest} profile`,
     };
+  const documentationOnly = (file: string) =>
+    manualPlanChange([file], doc).validation.profiles.every(
+      (profile) => profile === "docs",
+    );
   if (
-    documentationOnlyFiles(files, doc).some(
-      (file) => EXECUTABLE.test(file) && !TEST_FILE.test(file),
+    files.some(
+      (file) =>
+        EXECUTABLE.test(file) &&
+        !TEST_FILE.test(file) &&
+        documentationOnly(file),
     )
   )
     return {

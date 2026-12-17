@@ -32,7 +32,25 @@ function put(root: string, file: string, text = "export {};\n") {
   writeFileSync(join(root, file), text);
 }
 
-function fixture(deepest?: string) {
+/** Move the named profile to the front of the catalog's `profiles:` order. */
+function firstProfile(root: string, name: string) {
+  const path = join(root, CATALOG);
+  const text = readFileSync(path, "utf8");
+  const match = text.match(/^profiles:\n([\s\S]*?)(?=^areas:)/m);
+  if (!match) throw new Error("the catalog has no profiles block");
+  const entries = (match[1] as string).split(/^(?= {2}\S)/m);
+  const first = entries.find((entry) => entry.startsWith(`  ${name}:`));
+  if (!first) throw new Error(`the catalog has no ${name} profile`);
+  writeFileSync(
+    path,
+    text.replace(
+      match[0],
+      `profiles:\n${[first, ...entries.filter((e) => e !== first)].join("")}`,
+    ),
+  );
+}
+
+function fixture(deepest?: string, firstProfileName?: string) {
   const root = mkdtempSync(join(tmpdir(), "manual-gates-"));
   roots.push(root);
   put(root, ".config/jig.yaml", "gates:\n  dispatch_fast: false\n");
@@ -42,10 +60,18 @@ function fixture(deepest?: string) {
     writeFileSync(
       path,
       readFileSync(path, "utf8")
-        .replace(/^ {2}deep:$/m, `  ${deepest}:`)
-        .replaceAll("profile: deep", `profile: ${deepest}`),
+        .replace(
+          /^( {2})(["']?)deep\2(:.*)$/m,
+          (_, indent: string, quote: string, rest: string) =>
+            `${indent}${quote}${deepest}${quote}${rest}`,
+        )
+        .replace(
+          /profile: (["']?)deep\1/g,
+          (_, quote: string) => `profile: ${quote}${deepest}${quote}`,
+        ),
     );
   }
+  if (firstProfileName !== undefined) firstProfile(root, firstProfileName);
   put(root, "README.md", "old");
   put(root, "plugin/jig.ts");
   put(root, "scripts/example.test.ts");
@@ -190,6 +216,23 @@ test("an executable file with docs-only coverage beside a tested area runs the f
   expect(run.notes).toContain(
     "manual gates: full run (an executable file has only documentation coverage)",
   );
+});
+
+test.skipIf(process.platform === "win32")(
+  "a backslash-named executable file with docs coverage runs the full manual gates",
+  () => {
+    const root = fixture();
+    put(root, "design\\prototype.ts");
+    full(gateRun(false, undefined, root, {}));
+  },
+);
+
+test("a tested area whose profile is the shallowest still runs its own suite", () => {
+  const root = fixture(undefined, "area");
+  put(root, "tools/added.ts");
+  expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
+    "bun run test ./tools/",
+  ]);
 });
 
 test("editing a broad plugin file without own tests runs the full manual gates", () => {

@@ -34,7 +34,6 @@ import {
 import {
   applyImpliedClosure,
   matchesGlob,
-  matchSeedAreas,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
 import { TEST_FILE, type TestReach } from "./test-reach.ts";
 
@@ -182,31 +181,6 @@ export function untestedFiles(
     if (areas.some((area) => ownTestDirs(area).length > 0)) return false;
     return areas.some(
       (area) => area !== undefined && profileOf(area, catalog) !== shallowest,
-    );
-  });
-}
-
-/**
- * The changed files whose seed areas all run the shallowest profile: a
- * change to them reaches only that profile's checks. An executable one among
- * them has no narrower suite to test it, so the manual gate set runs the
- * full suite, whatever other areas the change touches.
- */
-export function documentationOnlyFiles(
-  files: string[],
-  catalog: SharedCatalog,
-): string[] {
-  const shallowest = profileOrder(catalog)[0];
-  if (shallowest === undefined) return [];
-  return files.filter((file) => {
-    const areas = [...matchSeedAreas([file], catalog)].map(
-      (id) => catalog.areas[id],
-    );
-    return (
-      areas.length > 0 &&
-      areas.every(
-        (area) => area !== undefined && profileOf(area, catalog) === shallowest,
-      )
     );
   });
 }
