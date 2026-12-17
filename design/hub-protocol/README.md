@@ -106,7 +106,7 @@ Required singleton request headers on enrolled `/v1/*` calls:
 | `traceparent` | Optional `W3C` Trace Context (`00-<32-hex-traceId>-<16-hex-spanId>-<2-hex-flags>`) | Distributed trace correlation header carried on `host`, `feed` and `auth` HTTP requests and replies; pairs with Layer 2 `meta.traceId` and `meta.spanId` |
 
 Exact `RFC 9421` covered components required on every enrolled `/v1/*` request
-(10 covered components + 3 signed timing/replay parameters + `keyid`/`alg`):
+(including the signed timing and replay parameters, `keyid` and `alg`):
 
 ```text
 jig=("@method" "@authority" "@path" "@query" "content-digest"
@@ -198,8 +198,9 @@ grant), clients must:
 
 On `/v1/*`, clients honor the signed Layer 2 `meta.retryMs` as the canonical
 retry delay (falling back to signed `payload.retryMs` only when `meta.retryMs`
-is absent or `null`, and rejecting conflicting values when both are present)
-and ignore unsigned HTTP `Retry-After` headers.
+is absent or `null`, and rejecting conflicting values when both are present),
+clamp a non-null value to `1000..300000` ms, and apply full jitter within that
+clamped delay. They ignore unsigned HTTP `Retry-After` headers.
 
 #### Transport framing on `feed`, `auth`, `webhooks` and local harness
 
@@ -316,7 +317,7 @@ Cutover replaces the dispatcher tick, host-hub wire protocol and plugin-cache
 launcher while **preserving** the external contracts that repositories, people,
 forges, trackers and third-party readers already depend on:
 
-1. **All twelve [Jig Protocol](../../plugin/protocol/README.md) chapters** keep
+1. **[Jig Protocol](../../plugin/protocol/README.md) chapters** keep
    their existing formats, markers and stability guarantees until any future
    versioned migration:
    - `drive-exits` (v2, stable) — drive end states and exit codes
@@ -353,10 +354,10 @@ forges, trackers and third-party readers already depend on:
 
 | Capability | Scope | Operations | Notes |
 | --- | --- | --- | --- |
-| Four-listener isolated hub (`webhooks`, `host`, `feed`, `auth` skeleton) with embedded SQLite and CSRF on browser `feed`/`auth` writes | `cutover` | `OP-ID-01`–`OP-ID-13` | `auth.mode: front` is default; `host` requires `RFC 9421` + `recoveryEpoch`; `POST /v1/epoch` uses a bounded lane |
-| Unauthenticated hub-signed `POST /v1/epoch`, manual enrollment with dual-fingerprint confirmation, clean restart incarnation advance, 90-day rotation, signed post-revocation `POST /v1/leave`, CLI/MCP viewer tokens | `cutover` | `OP-ID-01`–`OP-ID-13` | Retires bearer-only `/v1/*` and offline `OwnerReleaseProof` |
+| Four-listener isolated hub (`webhooks`, `host`, `feed`, `auth` skeleton) with embedded SQLite and CSRF on browser `feed`/`auth` writes | `cutover` | `OP-ID-01`–`OP-ID-14` | `auth.mode: front` is default; `host` requires `RFC 9421` + `recoveryEpoch`; `POST /v1/epoch` uses a bounded lane |
+| Unauthenticated hub-signed `POST /v1/epoch`, manual enrollment with dual-fingerprint confirmation, clean restart incarnation advance, 90-day rotation, signed post-revocation `POST /v1/leave`, CLI/MCP viewer tokens | `cutover` | `OP-ID-01`–`OP-ID-14` | Retires bearer-only `/v1/*` and offline `OwnerReleaseProof` |
 | Inbound GitHub & Linear webhooks + private integration runtime batch intake and Hub-bounded inventory scans on `host` (`integration` grant) | `cutover` | `OP-SRC-01`–`OP-SRC-08` | Separate `sourceRevision` vs hub `evidenceRevision`; unverified connector facts are hints/display-only |
-| Dashboard Work, Merge, Inbox, Health REST snapshots & 30-second viewer feed + `jig hub` CLI (`--json`/`--jsonl`/`--cursor-file`) + private MCP (`/mcp`) on `feed` | `cutover` | `OP-VIEW-01`–`OP-VIEW-14` | Includes `work.retry`, `work.hold`, `work.release`, `work.stop`, `capabilities[]` read/mutate split, `scopeDigest` cursors, `serverTimeMs` and direct browser personal writes |
+| Dashboard Work, Merge, Inbox, Health REST snapshots & 30-second viewer feed + `jig hub` CLI (`--json`/`--jsonl`/`--cursor-file`) + private MCP (`/mcp`) on `feed` | `cutover` | `OP-VIEW-01`–`OP-VIEW-15` | Includes `work.retry`, `work.hold`, `work.release`, `work.stop`, `capabilities[]` read/mutate split, `scopeDigest` cursors, `serverTimeMs`, direct browser personal writes and host capacity |
 | 30-second host feed (`pr.changed`, `tracker.changed`, `work.offered`, `duty.offered`, `work.stopped`, `grant.changed`, `repo.default-branch-moved`), paged `host.resync`, `host.held-state`, `work.decline`, `host.ack`, non-blocking `lease.renew`, `work.result` and surviving owner-lease duties | `cutover` | `OP-HOST-01`–`OP-HOST-21` | Retires timer-based discovery tick; `work.claim` checks replay before freshness |
 | Standalone pinned local harness (`stdin`/`stdout`), all six workflow orders/replies, `worker.cancel`, artifact handover, worker isolation (no `leaseId`), unmanaged local mode with defined registry absence proof | `cutover` | `OP-WORK-01`–`OP-WORK-10` | Retires plugin-cache `plugin/runtime/launcher.ts` |
 | Unified `effect.reserve`, `effect.consume`, `effect.abandon`, `effect.status`, `effect.reconcile` (`confirmed-applied`, `definite-refusal`, `confirmed-absent`), `effect.escalate`, admin-CLI-only `operator-resolved`, `ADR-0030` delegated merge | `cutover` | `OP-EFF-01`–`OP-EFF-09` | Every publication settles via `effect.reconcile`; post-handoff crash never auto-clears push/merge |
@@ -408,7 +409,7 @@ can be added post-cutover without breaking clients:
 
 ### Cutover hooks for shared scaffolding, per-model token metrics and learnings
 
-Three additional cutover-compatible hooks (all defaulting to empty/omitted
+Additional cutover-compatible hooks (all defaulting to empty/omitted
 unless populated) preserve forward compatibility for organizational scaffolding,
 token economics and continuous improvement without expanding cutover build
 scope:
@@ -518,7 +519,7 @@ scope:
    - **Scope-first evaluation:** Every filter, join, total estimate and sort
      evaluates strictly inside the caller's `(grantRevision, scopeDigest)`
      boundary before returning any row or count.
-6. **Cancellation and deadlines.** Every operation runs inside a bounded unit
+7. **Cancellation and deadlines.** Every operation runs inside a bounded unit
    of work carrying one deadline and cancellation signal
    ([hub-reliability.md § Bound the whole operation](../hub-reliability.md#bound-the-whole-operation)).
    Long polls hold for at most `30000` ms under a `40000` ms HTTP deadline and
@@ -526,18 +527,18 @@ scope:
    request lanes reserve capacity for `lease.renew`, `host.ack`, `effect.*` and
    urgent `work.result` separate from held polls, sweeps and unauthenticated
    `POST /v1/epoch` traffic.
-7. **Redaction.** Credentials, signing keys, cookies, CSRF tokens, `HKDF`
+8. **Redaction.** Credentials, signing keys, cookies, CSRF tokens, `HKDF`
    subkeys, prompts, code diffs, comment bodies and private local filesystem
    paths are never emitted in logs, metrics, traces, coded error `reason`
    strings or unauthorized viewer tiers.
-8. **Incompatible versions and tested package sets.** Handshakes (`host.hello`,
+9. **Incompatible versions and tested package sets.** Handshakes (`host.hello`,
    `viewer.hello`, `harness.handshake`) verify the signed release manifest's
    exact package digests, supported message versions (`v`) and required
    capabilities. Any mismatch fails closed with `426 version-incompatible` (or
    local exit `4`) carrying reinstall instructions and the expected manifest
    digest; affected work stays pending, no message is acknowledged and no silent
    downgrade occurs.
-9. **Pending-record cutover migration.** Before activating managed mode, every
+10. **Pending-record cutover migration.** Before activating managed mode, every
    local and external store (`state.sqlite`, `hub-report.sqlite`,
    `disables.json`, merge journal/`merge.pause`, `jig send hold` records,
    pending rearms, steward records, waivers and forge/tracker claims) is
@@ -614,7 +615,7 @@ profile is not present in the host's local approval table).
 
 ## Review
 
-On 2026-12-17 two independent reviewers examined this Stage 2 communication
+On 2026-12-17 independent reviewers examined this Stage 2 communication
 protocol specification, its operation registry
 ([schemas/registry.json](schemas/registry.json)), strict Draft 2020-12 JSON
 Schemas ([schemas/](schemas/)), accepted and rejected fixtures
@@ -623,9 +624,7 @@ Schemas ([schemas/](schemas/)), accepted and rejected fixtures
 
 - **Consumer / client and dispatcher perspective (`Claude`, independent review):**
   approved across all seven boundaries at
-  `0082107eba3aa24788e60a1a4d7712c0307c001c` (followed by editorial journal-tip
-  and overlapping-consume clarifications in
-  `133a78644a85591ba9eec9be42cf80fcf2fd98e4`).
+  `0082107eba3aa24788e60a1a4d7712c0307c001c`.
 - **Producer / hub authority perspective (`Codex`, independent review):**
   approved across all seven boundaries at
   `c29c4b0d10f1483d912ec483b48430c8de22bfba`.

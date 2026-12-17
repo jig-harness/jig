@@ -181,7 +181,7 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 ## Boundary 7: Extensions
 
 Cutover preserves existing Slack notifications and the `ADR-0022` Socket Mode
-chat bridge (`OP-EXT-01`, `OP-EXT-02`). All other extensions (`OP-EXT-03`–`OP-EXT-15`)
+chat bridge (`OP-EXT-01`, `OP-EXT-02`). All other extensions (`OP-EXT-03`–`OP-EXT-19`)
 are explicitly deferred past cutover.
 
 ### `OP-EXT-01` — `chat.slack.notify` (`v: 1`)
@@ -252,7 +252,9 @@ are explicitly deferred past cutover.
 - **Allowed effects:** Reserves capacity before workspace open; cannot authorize process spawn until `OP-EXT-06` and `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/slot/acquire` on `host` · Layer 1 `RFC 9421`; hub-signed reply
 - **Limits, Timeouts & Retries:** Max 4 pools/host, 500 places/host; 2s deadline; no inline write retry
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `outside-scope`, `grant-stale`, `stale-recovery-epoch`, `quarantine-active`, `hub-busy` (plus typed envelope denials `pool-capacity`, `pool-share`, `worker-reserve`)
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `outside-scope`, `grant-stale`, `stale-recovery-epoch`, `quarantine-active`, `hub-busy`.
+  Successful typed pool-acquire replies may instead deny admission with the
+  separate envelope outcomes `pool-capacity`, `pool-share` or `worker-reserve`.
 
 ### `OP-EXT-06` — `slot.pool.start` (`v: 1`)
 
@@ -391,7 +393,7 @@ are explicitly deferred past cutover.
   - **Acyclic hierarchy (directed acyclic graph and tree separation):** Teams may contain child teams
     (organizations → departments → squads). Every parent-link update runs
     cycle detection under the directory partition lock and rejects cycles fail
-    closed (`409 invalid-request`). Reporting trees (single-parent org chart)
+    closed (`400 invalid-request`). Reporting trees (single-parent org chart)
     stay structurally distinct from cross-cutting working groups when both are
     modeled.
   - **Read-only manager visibility intersecting repository access and 4-tier `fleetScope`:** A manager's
@@ -514,7 +516,9 @@ are explicitly deferred past cutover.
 - **Allowed effects:** Supplies verified read-only organizational context and host-brokered read/tool access to isolated workers without weakening credential or worktree boundaries
 - **Transport / Route & Proof:** Optional cutover fields on `policy.sync`, `work.offered`, `duty.offered`, `work.decline`, local work orders and `work.result`; future bundle-registry status and approval-audit routes deferred post-cutover
 - **Limits, Timeouts & Retries:** Max 32 `contextBundles[]`, 32 `requiredConnectors[]`, 32 `contextMounts[]`, 32 `approvedConnectors[]` per order; every `contextMount` enforces `readOnly: true`
-- **Coded failure modes:** `invalid-request`, `outside-scope`, `effect-forbidden`, `bundle-unavailable` (`work.decline`), `connector-unapproved` (`work.decline`)
+- **Coded failure modes:** `invalid-request`, `outside-scope`, `effect-forbidden`.
+  Work-offer declines use the separate `work.decline` reason vocabulary:
+  `bundle-unavailable` or `connector-unapproved`.
 
 ### `OP-EXT-17` — `learnings.loop` (`v: 1`)
 

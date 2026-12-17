@@ -11,7 +11,7 @@ zero ad hoc client scraping or unverified local shortcuts.
 
 See [README.md](README.md) for the transport, tracing and paging contract,
 [catalog-identity-and-sources.md](catalog-identity-and-sources.md) for Boundary
-3 viewer operations (`OP-VIEW-01`–`OP-VIEW-14`), and
+3 viewer operations (`OP-VIEW-01`–`OP-VIEW-15`), and
 [schemas/viewer.schema.json](schemas/viewer.schema.json) for the exact wire
 shapes.
 
