@@ -147,6 +147,23 @@ describe("the host listeners' busy-storage retry", () => {
     expect(now()).toBe(START + BUSY_TIMEOUT_MS);
   });
 
+  test("stops at a custom busy cap when shorter than BUSY_TIMEOUT_MS", async () => {
+    const { clock, now } = controlledClock();
+    const { storage, calls } = store([busy()]);
+    const wrapped = retryBusyStorage(storage, clock, 100);
+
+    const result = await wrapped.run(
+      context(START + 60_000),
+      "partition",
+      OP,
+      "in",
+    );
+
+    expect(result).toEqual(busy());
+    expect(calls()).toBe(4);
+    expect(now()).toBe(START + 100);
+  });
+
   test("retries a busy batch the same way and returns its other failures at once", async () => {
     const { storage, calls } = store([busy(), ok([])]);
     const wrapped = retryBusyStorage(storage, controlledClock().clock);
