@@ -14,6 +14,7 @@ import type {
 } from "../../hub/host/credentials.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { log } from "../../shared/log.ts";
+import { currentMs } from "../../shared/time.ts";
 import { keepOwnerMode, ownerModeKnown } from "./hub-owner-mode.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { OwnerPermit } from "./owner-effects.ts";
@@ -34,6 +35,9 @@ export const OWNER_CALL_MS = 2_000;
  * online release drain (60 s) outlasts any effect started under a reused lease.
  */
 export const OWNER_LEASE_REUSE_MS = 15_000;
+/** How far the wall clock and the monotonic clock may differ over a lease's age before the lease is renewed, not reused. */
+const OWNER_CLOCK_SKEW_MS = 2_000;
+const monotonicClock = (): number => performance.now();
 const OWNER_RETRY_MIN_ROOM_MS = 250;
 
 export interface OwnerLeases {
@@ -210,18 +214,53 @@ export function ownerSession(
   hello: OwnerLeases,
   started: number,
   renew: (repository: string) => Promise<OwnerLeases | null>,
-  elapsedClock: () => number = () => performance.now(),
+  elapsedClock: () => number = monotonicClock,
   canReuse: () => boolean = () => true,
+  wallClock: () => number = elapsedClock === monotonicClock
+    ? currentMs
+    : elapsedClock,
 ): OwnerSession {
   let unavailable = false;
-  const renewed = new Map<string, { snapshot: OwnerLeases; began: number }>();
+  // A reading below the last one starts a new era: leases of an earlier era
+  // were timed by a clock that went backwards, so they are renewed, not reused.
+  let era = 0;
+  let last = Number.NEGATIVE_INFINITY;
+  const reading = (): number => {
+    const at = elapsedClock();
+    if (at < last) era++;
+    last = at;
+    return at;
+  };
+  interface Held {
+    snapshot: OwnerLeases;
+    began: number;
+    wallBegan: number;
+    era: number;
+  }
+  const first = reading();
+  const renewed = new Map<string, Held>();
+  const initial: Held = {
+    snapshot: hello,
+    began: started,
+    wallBegan: wallClock() - (first - started),
+    era,
+  };
   const inFlight = new Map<string, Promise<boolean>>();
-  const current = (repository: string) =>
-    renewed.get(repository) ?? { snapshot: hello, began: started };
+  const current = (repository: string): Held =>
+    renewed.get(repository) ?? initial;
+  /** The lease's age when its clocks agree and it is of this era, else null: the lease is not reused. */
+  const trustedAge = (held: Held, at: number): number | null => {
+    const age = at - held.began;
+    if (held.era !== era || !(age >= 0)) return null;
+    // A monotonic clock that stops in system suspend runs behind the wall clock.
+    const wallAge = wallClock() - held.wallBegan;
+    return Math.abs(wallAge - age) <= OWNER_CLOCK_SKEW_MS ? age : null;
+  };
   const owner = (repository: string): boolean => {
-    const { snapshot, began } = current(repository);
+    const held = current(repository);
+    const age = trustedAge(held, reading());
     return (
-      !unavailable && permitted(snapshot, repository, elapsedClock() - began)
+      !unavailable && age !== null && permitted(held.snapshot, repository, age)
     );
   };
   const permit =
@@ -230,21 +269,26 @@ export function ownerSession(
       const held = current(repository);
       const prior = held.snapshot.leases.get(repository);
       if (unavailable || prior?.owner !== held.snapshot.host) return false;
-      const age = elapsedClock() - held.began;
+      const age = trustedAge(held, reading());
       if (
         canReuse() &&
-        age >= 0 &&
+        age !== null &&
         age < OWNER_LEASE_REUSE_MS &&
         permitted(held.snapshot, repository, age)
       ) {
         return true;
       }
       const pending = inFlight.get(repository);
-      if (pending !== undefined) return pending;
+      // A joiner checks its own eligibility before and after the shared renewal.
+      if (pending !== undefined) {
+        if (!canReuse()) return false;
+        return (await pending) && canReuse();
+      }
       const refresh = (async () => {
-        const began = elapsedClock();
+        const began = reading();
+        const wallBegan = wallClock();
         const answer = await renew(repository);
-        const elapsed = elapsedClock() - began;
+        const elapsed = reading() - began;
         if (
           answer === null ||
           !Number.isFinite(elapsed) ||
@@ -256,7 +300,7 @@ export function ownerSession(
         if (unavailable || answer === null) return false;
         // A call that began earlier cannot overwrite a later call's answer.
         if (began < current(repository).began) return false;
-        renewed.set(repository, { snapshot: answer, began });
+        renewed.set(repository, { snapshot: answer, began, wallBegan, era });
         return permitted(answer, repository, elapsed);
       })().finally(() => {
         if (inFlight.get(repository) === refresh) inFlight.delete(repository);

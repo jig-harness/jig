@@ -574,7 +574,12 @@ async function exchangeHttp<T>(
       ),
       () =>
         sendOnce(request, exchange, deadline, signal, timeoutMs, deadlineAt),
-      (answer) => (answer.ok ? null : answer.failure),
+      // A signed refusal that names its retry time is the system answering
+      // (busy, not down), so it does not hold the system for the run.
+      (answer) =>
+        answer.ok || answer.failure.retryAfterMs !== undefined
+          ? null
+          : answer.failure,
       (held) => unsent(held),
       signal,
       (answer) => !answer.ok && answer.unsent === true,

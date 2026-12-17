@@ -235,7 +235,7 @@ test("concurrent ownerPermit calls past the reuse window coalesce into a single 
   expect(renewals).toBe(1);
 });
 
-test("a tick with many owner-gated operations reaches board answer settlement without tripping on redundant renews", async () => {
+test("a burst of owner-gated operations reuses one lease, so a later gated step still runs after renewals would have failed", async () => {
   let now = 0;
   let renewals = 0;
   let settled = 0;
@@ -262,4 +262,73 @@ test("a tick with many owner-gated operations reaches board answer settlement wi
   expect(answered).toBe("settled");
   expect(settled).toBe(1);
   expect(renewals).toBe(0);
+});
+
+test("a lease is renewed, not reused, when the wall clock ran ahead of the monotonic clock (suspend)", async () => {
+  let mono = 0;
+  let wall = 0;
+  let renewals = 0;
+  const session = ownerSession(
+    leased(0),
+    0,
+    async () => {
+      renewals++;
+      return leased(mono);
+    },
+    () => mono,
+    () => true,
+    () => wall,
+  );
+  const permit = session.permit(REPO, true);
+  mono = 1_000;
+  wall = 1_000;
+  expect(await permit("labels")).toBe(true);
+  expect(renewals).toBe(0);
+  // The machine slept: the monotonic clock did not count it.
+  mono = 2_000;
+  wall = 10 * 60_000;
+  expect(await permit("labels")).toBe(true);
+  expect(renewals).toBe(1);
+});
+
+test("a clock that moves backwards, even past the lease's start, ends reuse of earlier leases", async () => {
+  let now = 10_000;
+  let renewals = 0;
+  const session = ownerSession(
+    leased(now),
+    now,
+    async () => {
+      renewals++;
+      return leased(now);
+    },
+    () => now,
+  );
+  const permit = session.permit(REPO, true);
+  now = 14_000;
+  expect(await permit("labels")).toBe(true);
+  expect(renewals).toBe(0);
+  now = 12_000;
+  expect(await permit("labels")).toBe(true);
+  expect(renewals).toBe(1);
+});
+
+test("a caller that joins a renewal fails closed when reuse stops being allowed", async () => {
+  const now = OWNER_LEASE_REUSE_MS;
+  let reusable = true;
+  const session = ownerSession(
+    leased(0),
+    0,
+    async () => {
+      await Bun.sleep(20);
+      return leased(now);
+    },
+    () => now,
+    () => reusable,
+  );
+  const permit = session.permit(REPO, true);
+  const first = permit("labels");
+  reusable = false;
+  const joined = await permit("board");
+  expect(joined).toBe(false);
+  expect(await first).toBe(true);
 });

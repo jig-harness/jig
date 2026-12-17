@@ -17,6 +17,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { userInfo } from "node:os";
+import { createHash } from "node:crypto";
+import { callHub } from "../../host/client.ts";
 import { dropped, reportDroppedWith } from "../../../shared/dropped.ts";
 import { ok } from "../../../shared/outcome.ts";
 import { currentMs } from "../../../shared/time.ts";
@@ -26,7 +28,11 @@ import {
   openJoin,
   redeemJoin,
 } from "../../core/host-operations.ts";
-import { NONCE_HEADER, SIGNATURE_HEADER } from "../../core/host-wire.ts";
+import {
+  KEY_HEADER,
+  NONCE_HEADER,
+  SIGNATURE_HEADER,
+} from "../../core/host-wire.ts";
 import {
   DIRECTORY_PARTITION,
   repositoryPartition,
@@ -614,6 +620,7 @@ test("POST /v1/renew rides out a brief concurrent SQLite write lock instead of f
   if (!started.ok) throw new Error(started.failure.reason);
   const writer = openHubSqlite(join(settings.database, DATABASE_FILE));
   if (!writer.ok) throw new Error(writer.failure.reason);
+  let pinned = "";
   try {
     const { credential } = await seedRead(writer.value);
     // Hold the SQLite write lock briefly (like a concurrent worker transaction)
@@ -636,6 +643,9 @@ test("POST /v1/renew rides out a brief concurrent SQLite write lock instead of f
       });
       expect(answer.status).toBe(200);
       expect(answer.headers.has(SIGNATURE_HEADER)).toBe(true);
+      pinned = createHash("sha256")
+        .update(Buffer.from(answer.headers.get(KEY_HEADER) ?? "", "base64url"))
+        .digest("hex");
       expect(await answer.json()).toMatchObject({
         leases: [],
         ownerLeases: [{ repository: "acme/widgets" }],
@@ -648,25 +658,18 @@ test("POST /v1/renew rides out a brief concurrent SQLite write lock instead of f
     writer.value.client.run("BEGIN IMMEDIATE");
     try {
       const began = performance.now();
-      const refused = await fetch(`${url(started.value, "host")}/v1/renew`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${credential}`,
-          "content-type": "application/json",
-          [NONCE_HEADER]: randomToken(),
-        },
-        body: JSON.stringify({
-          leases: [],
-          ownerRepositories: ["acme/widgets"],
-        }),
-        signal: AbortSignal.timeout(2_000),
-      });
+      // The pinned client verifies the refusal's key, nonce, status and body.
+      const refused = await callHub(
+        { url: url(started.value, "host"), fingerprint: pinned },
+        "renew",
+        { leases: [], ownerRepositories: ["acme/widgets"] },
+        { credential, timeoutMs: 2_000 },
+      );
       expect(performance.now() - began).toBeLessThan(1_500);
-      expect(refused.status).toBe(503);
-      expect(refused.headers.has(SIGNATURE_HEADER)).toBe(true);
-      expect(await refused.json()).toMatchObject({
-        error: { code: "unavailable", retryMs: expect.any(Number) },
-      });
+      expect(refused.ok).toBe(false);
+      if (refused.ok) throw new Error("expected a refusal");
+      expect(refused.failure).toMatchObject({ protocolCode: "unavailable" });
+      expect(refused.failure.retryAfterMs).toEqual(expect.any(Number));
     } finally {
       writer.value.client.run("ROLLBACK");
     }

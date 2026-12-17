@@ -494,6 +494,7 @@ export async function startHub(
       hostBase,
       hostRoutes({
         ports: hostWriteBase,
+        readAuthPorts: hostBase,
         identity,
         releaseAt: version.ok ? version.value.releaseAt : 0,
         readWorld: hostWorldReader(
