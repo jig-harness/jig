@@ -1,0 +1,61 @@
+{
+  "id": "local-work",
+  "title": "Work a person runs outside the line, with a local skill or a host tool, leaves the hub nothing to start",
+  "kind": "workflow",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-50",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "51",
+      "revision": 1,
+      "task": "pickup",
+      "state": "waiting"
+    },
+    {
+      "type": "expect",
+      "at": 0,
+      "visible": ["sandbox/app#51", "sandbox/app#pr-50"],
+      "effects": []
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#pr-50",
+        "status": "waiting"
+      },
+      {
+        "id": "sandbox/app#51",
+        "status": "waiting"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [],
+    "effects": []
+  },
+  "differences": []
+}

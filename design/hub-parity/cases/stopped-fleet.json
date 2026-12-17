@@ -1,0 +1,76 @@
+{
+  "id": "stopped-fleet",
+  "title": "With every dispatcher stopped, authorized source inventory stays visible and managed starts wait",
+  "kind": "replay",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "fleet",
+      "at": 0,
+      "state": "stopped"
+    },
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "pr-2",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting"
+    },
+    {
+      "type": "expect",
+      "at": 10,
+      "visible": ["sandbox/app#1", "sandbox/app#pr-2"],
+      "effects": []
+    }
+  ],
+  "baseline": {
+    "work": [],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [],
+    "effects": []
+  },
+  "differences": [
+    {
+      "dimension": "work",
+      "id": "sandbox/app#1",
+      "class": "earlier-visibility",
+      "reason": "The hub reads the source itself, so the item shows before any dispatcher reports it."
+    },
+    {
+      "dimension": "work",
+      "id": "sandbox/app#pr-2",
+      "class": "earlier-visibility",
+      "reason": "The hub reads the source itself, so the pull request shows before any dispatcher reports it."
+    },
+    {
+      "dimension": "blockers",
+      "id": "sandbox/app#1/fleet-stopped",
+      "class": "outage-pause",
+      "reason": "Ready work waits visibly for a running dispatcher instead of being invisible."
+    }
+  ]
+}

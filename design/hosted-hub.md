@@ -446,7 +446,9 @@ For the [cutover milestone](#what-to-review-before-planning-delivery),
 inventory the workflows supported by the last full release. For each,
 record the installed entry point, inputs, observable result, failure
 cases and acceptance evidence. Link it to the equivalent test on the
-new packages or an explicit retirement in this design.
+new packages or an explicit retirement in this design. The
+[parity cases](hub-parity/README.md) hold that inventory, its
+reproducible cases and the check that every workflow stays mapped.
 
 Keep the released plugin authoritative while the new packages mature.
 Build replacements alongside it with no production credentials, writable

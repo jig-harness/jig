@@ -1,0 +1,172 @@
+{
+  "id": "owner-duties",
+  "title": "Owner duties run as targeted offers: a red base holds pickups, steward, epic acceptance and label projection run once each",
+  "kind": "workflow",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "main",
+      "revision": 1,
+      "task": "duty.red-base-check",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "40",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "blockedBy": ["main"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "stopped-41",
+      "revision": 1,
+      "task": "duty.steward",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "epic-42",
+      "revision": 1,
+      "task": "duty.epic-accept",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "labels",
+      "revision": 1,
+      "task": "duty.labels",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 0,
+      "effects": [
+        "duty.epic-accept:sandbox/app#epic-42",
+        "duty.labels:sandbox/app#labels",
+        "duty.red-base-check:sandbox/app#main",
+        "duty.steward:sandbox/app#stopped-41"
+      ]
+    },
+    {
+      "type": "observe",
+      "at": 400,
+      "target": "sandbox/app",
+      "item": "main",
+      "revision": 2,
+      "task": "duty.red-base-check",
+      "state": "done"
+    },
+    {
+      "type": "expect",
+      "at": 400,
+      "effects": [
+        "duty.epic-accept:sandbox/app#epic-42",
+        "duty.labels:sandbox/app#labels",
+        "duty.red-base-check:sandbox/app#main",
+        "duty.steward:sandbox/app#stopped-41",
+        "pickup:sandbox/app#40"
+      ]
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#main",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#40",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#stopped-41",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#epic-42",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#labels",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "duty.red-base-check:sandbox/app#main",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.steward:sandbox/app#stopped-41",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.epic-accept:sandbox/app#epic-42",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.labels:sandbox/app#labels",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#40",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "duty.red-base-check:sandbox/app#main",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#main"
+      },
+      {
+        "id": "duty.steward:sandbox/app#stopped-41",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#stopped-41"
+      },
+      {
+        "id": "duty.epic-accept:sandbox/app#epic-42",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#epic-42"
+      },
+      {
+        "id": "duty.labels:sandbox/app#labels",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#labels"
+      },
+      {
+        "id": "pickup:sandbox/app#40",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#40"
+      }
+    ]
+  },
+  "differences": []
+}

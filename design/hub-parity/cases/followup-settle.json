@@ -1,0 +1,98 @@
+{
+  "id": "followup-settle",
+  "title": "A merged pull request's owed follow-up and release tag settle as targeted duties",
+  "kind": "workflow",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-30",
+      "revision": 1,
+      "task": "followup.settle",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "release-1",
+      "revision": 1,
+      "task": "followup.settle",
+      "state": "ready",
+      "blockedBy": ["pr-30"]
+    },
+    {
+      "type": "expect",
+      "at": 0,
+      "effects": ["followup.settle:sandbox/app#pr-30"]
+    },
+    {
+      "type": "observe",
+      "at": 300,
+      "target": "sandbox/app",
+      "item": "pr-30",
+      "revision": 2,
+      "task": "followup.settle",
+      "state": "done"
+    },
+    {
+      "type": "expect",
+      "at": 300,
+      "effects": [
+        "followup.settle:sandbox/app#pr-30",
+        "followup.settle:sandbox/app#release-1"
+      ]
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#pr-30",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#release-1",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "followup.settle:sandbox/app#pr-30",
+        "outcome": "applied"
+      },
+      {
+        "id": "followup.settle:sandbox/app#release-1",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "followup.settle:sandbox/app#pr-30",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#pr-30"
+      },
+      {
+        "id": "followup.settle:sandbox/app#release-1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#release-1"
+      }
+    ]
+  },
+  "differences": []
+}

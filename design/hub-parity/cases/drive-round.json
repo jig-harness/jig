@@ -1,0 +1,148 @@
+{
+  "id": "drive-round",
+  "title": "A driven pull request gets one bounded task per review, CI or conflict round, and a hold stops it",
+  "kind": "workflow",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-20",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-21",
+      "revision": 1,
+      "task": "ci.repair",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-22",
+      "revision": 1,
+      "task": "conflict.resolve",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-23",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "ready",
+      "hold": true
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "pr-24",
+      "revision": 1,
+      "task": "review.respond",
+      "state": "waiting"
+    },
+    {
+      "type": "expect",
+      "at": 0,
+      "effects": [
+        "ci.repair:sandbox/app#pr-21",
+        "conflict.resolve:sandbox/app#pr-22",
+        "review.respond:sandbox/app#pr-20"
+      ]
+    },
+    {
+      "type": "observe",
+      "at": 600,
+      "target": "sandbox/app",
+      "item": "pr-20",
+      "revision": 2,
+      "task": "review.respond",
+      "state": "done"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#pr-20",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#pr-21",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#pr-22",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#pr-23",
+        "status": "blocked"
+      },
+      {
+        "id": "sandbox/app#pr-24",
+        "status": "waiting"
+      }
+    ],
+    "blockers": [
+      {
+        "id": "sandbox/app#pr-23/hold",
+        "work": "sandbox/app#pr-23",
+        "reason": "hold"
+      }
+    ],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "review.respond:sandbox/app#pr-20",
+        "outcome": "applied"
+      },
+      {
+        "id": "ci.repair:sandbox/app#pr-21",
+        "outcome": "applied"
+      },
+      {
+        "id": "conflict.resolve:sandbox/app#pr-22",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "review.respond:sandbox/app#pr-20",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#pr-20"
+      },
+      {
+        "id": "ci.repair:sandbox/app#pr-21",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#pr-21"
+      },
+      {
+        "id": "conflict.resolve:sandbox/app#pr-22",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#pr-22"
+      }
+    ]
+  },
+  "differences": []
+}

@@ -1,0 +1,101 @@
+{
+  "id": "hub-outage",
+  "title": "While the hub is unreachable managed starts pause rather than fall back to independent dispatch",
+  "kind": "replay",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 1,
+      "task": "pickup",
+      "state": "done"
+    },
+    {
+      "type": "hub",
+      "at": 5,
+      "state": "down"
+    },
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "2",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 10,
+      "effects": []
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#1",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#2",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "pickup:sandbox/app#2",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "pickup:sandbox/app#2",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#2"
+      }
+    ]
+  },
+  "differences": [
+    {
+      "dimension": "work",
+      "id": "sandbox/app#2",
+      "class": "outage-pause",
+      "reason": "An enrolled host no longer dispatches on its own while the hub is unreachable."
+    },
+    {
+      "dimension": "blockers",
+      "id": "sandbox/app#2/hub-down",
+      "class": "outage-pause",
+      "reason": "The pause is shown as a blocker on the waiting work."
+    },
+    {
+      "dimension": "receipts",
+      "id": "pickup:sandbox/app#2",
+      "class": "outage-pause",
+      "reason": "No admission is issued while the hub is down, so no receipt exists."
+    },
+    {
+      "dimension": "effects",
+      "id": "pickup:sandbox/app#2",
+      "class": "outage-pause",
+      "reason": "Offline fallback dispatch is retired; the start waits for the hub."
+    }
+  ]
+}

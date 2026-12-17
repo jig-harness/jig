@@ -1,0 +1,200 @@
+/**
+ * The completeness check for the hosted hub's workflow parity
+ * (design/hub-parity/README.md): derive every workflow the plugin in this
+ * tree supports, then require each to have exactly one inventory entry that
+ * maps it to reproducible cases or to an explicit design retirement, and
+ * require every case to pass.
+ */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isRecord } from "../../../lib/record.ts";
+import { collectAnchors } from "../hub-protocol-anchors.ts";
+import {
+  type Case,
+  features,
+  loadCases,
+  REQUIRED_FEATURES,
+  runCase,
+} from "./cases.ts";
+
+export interface Workflow {
+  id: string;
+  catalogRow?: string;
+  entryPoint: string;
+  inputs: string;
+  result: string;
+  failures: string[];
+  duties: string[];
+  evidence: string;
+  cases?: string[];
+  retirement?: string;
+}
+
+const CATALOG = "design/hub-protocol/catalog.md";
+const PARITY_HEADING = "## Complete surviving dispatcher-action parity mapping";
+const COMMAND_LINE = /^ {2}([a-z][a-z-]*)\s{2,}/;
+
+/** The commands a `jig … --help` lists, or null when the help would not print. */
+function helpCommands(root: string, args: string[]): string[] | null {
+  const result = Bun.spawnSync(["bun", "plugin/jig.ts", ...args, "--help"], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (result.exitCode !== 0) return null;
+  return result.stdout
+    .toString()
+    .split("\n")
+    .flatMap((line) => COMMAND_LINE.exec(line)?.[1] ?? [])
+    .filter((name) => name !== "help" && name !== "completion");
+}
+
+/** First cells of the protocol catalog's dispatcher-action parity table. */
+export function catalogRows(root: string): string[] {
+  const text = readFileSync(join(root, CATALOG), "utf8");
+  const section = text.slice(text.indexOf(PARITY_HEADING));
+  const end = section.indexOf("\n## ", 1);
+  return (end > 0 ? section.slice(0, end) : section)
+    .split("\n")
+    .filter((line) => line.startsWith("| "))
+    .slice(2)
+    .map((line) => (line.split(" | ")[0] ?? "").slice(2).trim());
+}
+
+/** Every workflow the plugin in this tree supports, by inventory id; null when its commands cannot be listed. */
+export function releasedWorkflows(root: string): string[] | null {
+  const plugin = join(root, "plugin");
+  const skills = readdirSync(join(plugin, "skills")).filter((name) =>
+    existsSync(join(plugin, "skills", name, "SKILL.md")),
+  );
+  const agents = readdirSync(join(plugin, "agents"))
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => name.slice(0, -3));
+  const hooks = [
+    ...readFileSync(join(plugin, "hooks", "hooks.json"), "utf8").matchAll(
+      /hooks\/([a-z0-9-]+)\.ts/g,
+    ),
+  ].map((match) => match[1] ?? "");
+  const commands = helpCommands(root, []);
+  if (commands === null) return null;
+  const subcommands: string[] = [];
+  for (const name of ["dispatch", "hub"].filter((n) => commands.includes(n))) {
+    const listed = helpCommands(root, [name]);
+    if (listed === null) return null;
+    subcommands.push(...listed.map((s) => `cli:${name} ${s}`));
+  }
+  return [
+    ...skills.map((s) => `skill:${s}`),
+    ...agents.map((a) => `agent:${a}`),
+    ...new Set(hooks.map((h) => `hook:${h}`)),
+    ...commands.map((c) => `cli:${c}`),
+    ...subcommands,
+  ].sort();
+}
+
+function entryProblems(
+  root: string,
+  w: Workflow,
+  cases: Map<string, unknown>,
+): string[] {
+  const found: string[] = [];
+  for (const field of ["entryPoint", "inputs", "result", "evidence"] as const)
+    if (!w[field]) found.push(`${w.id}: no ${field}`);
+  if (w.failures.length === 0) found.push(`${w.id}: no failure cases`);
+  const mapped = (w.cases?.length ?? 0) > 0;
+  if (mapped === (w.retirement !== undefined))
+    found.push(
+      `${w.id}: map it to cases or to a retirement, exactly one of the two`,
+    );
+  for (const id of w.cases ?? [])
+    if (!cases.has(id)) found.push(`${w.id}: case ${id} does not exist`);
+  if (w.retirement !== undefined) {
+    const [path = "", anchor = ""] = w.retirement.split("#");
+    const file = join(root, path);
+    if (!existsSync(file) || !collectAnchors(file, new Map()).has(anchor))
+      found.push(`${w.id}: retirement ${w.retirement} names no design section`);
+  }
+  return found;
+}
+
+function coverage(root: string, workflows: Workflow[]): string[] {
+  const found: string[] = [];
+  const ids = workflows.map((w) => w.id);
+  for (const id of ids.filter((id, i) => ids.indexOf(id) !== i))
+    found.push(`${id} is listed twice`);
+  const released = releasedWorkflows(root);
+  if (released === null) return ["the plugin's jig --help would not print"];
+  const dispatcher = workflows.filter((w) => w.id.startsWith("dispatcher:"));
+  for (const id of released)
+    if (!ids.includes(id))
+      found.push(`${id} is supported by the release but has no parity entry`);
+  for (const id of ids)
+    if (!id.startsWith("dispatcher:") && !released.includes(id))
+      found.push(`${id} is not a workflow of the release`);
+  const rows = catalogRows(root);
+  for (const row of rows)
+    if (dispatcher.filter((w) => w.catalogRow === row).length !== 1)
+      found.push(`dispatcher action "${row}" needs exactly one parity entry`);
+  for (const w of dispatcher)
+    if (!rows.includes(w.catalogRow ?? ""))
+      found.push(`${w.id} names no row of ${CATALOG}'s parity mapping`);
+  return found;
+}
+
+function caseProblems(
+  cases: Map<string, { case: Case; problems: string[] }>,
+): string[] {
+  const found: string[] = [];
+  const covered = new Set<string>();
+  for (const [id, loaded] of cases) {
+    for (const problem of loaded.problems) found.push(`case ${id}: ${problem}`);
+    for (const failure of runCase(loaded.case))
+      found.push(`case ${id}: ${failure}`);
+    for (const feature of features(loaded.case)) covered.add(feature);
+  }
+  for (const feature of REQUIRED_FEATURES)
+    if (!covered.has(feature)) found.push(`no case exercises ${feature}`);
+  return found;
+}
+
+function isWorkflow(value: unknown): value is Workflow {
+  if (!isRecord(value)) return false;
+  const w = value;
+  return (
+    ["id", "entryPoint", "inputs", "result", "evidence"].every(
+      (k) => typeof w[k] === "string",
+    ) &&
+    Array.isArray(w.failures) &&
+    Array.isArray(w.duties) &&
+    (w.cases === undefined || Array.isArray(w.cases)) &&
+    (w.retirement === undefined || typeof w.retirement === "string") &&
+    (w.catalogRow === undefined || typeof w.catalogRow === "string")
+  );
+}
+
+function isInventory(value: unknown): value is { workflows: Workflow[] } {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.workflows) &&
+    value.workflows.every(isWorkflow)
+  );
+}
+
+/** Every reason the parity record is incomplete or a case fails; empty when it holds. */
+export function verifyHubParity(
+  root: string,
+  parityDir = join(root, "design", "hub-parity"),
+): string[] {
+  const record: unknown = JSON.parse(
+    readFileSync(join(parityDir, "workflows.json"), "utf8"),
+  );
+  if (!isInventory(record))
+    return ["workflows.json is not a workflow inventory"];
+  const { workflows } = record;
+  const cases = loadCases(join(parityDir, "cases"));
+  return [
+    ...coverage(root, workflows),
+    ...workflows.flatMap((w) => entryProblems(root, w, cases)),
+    ...caseProblems(cases),
+  ];
+}

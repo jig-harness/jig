@@ -1,0 +1,185 @@
+{
+  "id": "pickup",
+  "title": "Ready items are picked up one claim each, respecting blockers, holds and batches",
+  "kind": "workflow",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "10",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "11",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "blockedBy": ["10"]
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "12",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "hold": true
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "batch-13-14",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "10",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 0,
+      "effects": ["pickup:sandbox/app#10", "pickup:sandbox/app#batch-13-14"]
+    },
+    {
+      "type": "observe",
+      "at": 900,
+      "target": "sandbox/app",
+      "item": "10",
+      "revision": 2,
+      "task": "pickup",
+      "state": "done"
+    },
+    {
+      "type": "observe",
+      "at": 950,
+      "target": "sandbox/app",
+      "item": "12",
+      "revision": 2,
+      "task": "pickup",
+      "state": "ready",
+      "hold": false
+    },
+    {
+      "type": "expect",
+      "at": 950,
+      "effects": [
+        "pickup:sandbox/app#10",
+        "pickup:sandbox/app#11",
+        "pickup:sandbox/app#12",
+        "pickup:sandbox/app#batch-13-14"
+      ]
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#10",
+        "status": "done"
+      },
+      {
+        "id": "sandbox/app#11",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#12",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#batch-13-14",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "pickup:sandbox/app#10",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#batch-13-14",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#11",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#12",
+        "outcome": "applied"
+      },
+      {
+        "id": "dispatch-tick:2026-12-01T09:00:00Z",
+        "outcome": "swept"
+      },
+      {
+        "id": "dispatch-tick:2026-12-01T09:15:00Z",
+        "outcome": "swept"
+      }
+    ],
+    "effects": [
+      {
+        "id": "pickup:sandbox/app#10",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#10"
+      },
+      {
+        "id": "pickup:sandbox/app#batch-13-14",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#batch-13-14"
+      },
+      {
+        "id": "pickup:sandbox/app#11",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#11"
+      },
+      {
+        "id": "pickup:sandbox/app#12",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#12"
+      }
+    ]
+  },
+  "differences": [
+    {
+      "dimension": "receipts",
+      "id": "dispatch-tick:2026-12-01T09:00:00Z",
+      "class": "targeted-not-discovery",
+      "reason": "The hub evaluates the changed item instead of sweeping every repository on a timer."
+    },
+    {
+      "dimension": "receipts",
+      "id": "dispatch-tick:2026-12-01T09:15:00Z",
+      "class": "targeted-not-discovery",
+      "reason": "No timer sweep runs after cutover, so no sweep receipt is written."
+    }
+  ]
+}

@@ -1,0 +1,235 @@
+{
+  "id": "overlap-takeover",
+  "title": "Targets an earlier writer still holds stay paused until it is fenced and its obligations are settled; other targets start at once",
+  "kind": "startup-overlap",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      },
+      {
+        "id": "sandbox/docs",
+        "receiver": "sandbox://docs"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app", "sandbox/docs"],
+      "viewer": ["sandbox/app", "sandbox/docs"]
+    }
+  },
+  "prior": {
+    "writers": [
+      {
+        "id": "released-dispatcher@host-a",
+        "targets": ["sandbox/app"]
+      }
+    ],
+    "holds": [
+      {
+        "work": "sandbox/app#2"
+      }
+    ],
+    "uncertain": [
+      {
+        "effect": "pickup:sandbox/app#3",
+        "work": "sandbox/app#3"
+      },
+      {
+        "effect": "pickup:sandbox/app#6",
+        "work": "sandbox/app#6"
+      }
+    ]
+  },
+  "events": [
+    {
+      "type": "expect",
+      "at": 0,
+      "paused": ["sandbox/app"],
+      "effects": []
+    },
+    {
+      "type": "observe",
+      "at": 5,
+      "target": "sandbox/app",
+      "item": "1",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 5,
+      "target": "sandbox/app",
+      "item": "2",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "hold": true
+    },
+    {
+      "type": "observe",
+      "at": 5,
+      "target": "sandbox/app",
+      "item": "3",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 5,
+      "target": "sandbox/app",
+      "item": "6",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "observe",
+      "at": 5,
+      "target": "sandbox/docs",
+      "item": "5",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready"
+    },
+    {
+      "type": "expect",
+      "at": 5,
+      "paused": ["sandbox/app"],
+      "effects": ["pickup:sandbox/docs#5"]
+    },
+    {
+      "type": "fence",
+      "at": 60,
+      "writer": "released-dispatcher@host-a"
+    },
+    {
+      "type": "expect",
+      "at": 60,
+      "paused": ["sandbox/app"],
+      "effects": ["pickup:sandbox/docs#5"]
+    },
+    {
+      "type": "settle",
+      "at": 120,
+      "effect": "pickup:sandbox/app#3",
+      "outcome": "applied"
+    },
+    {
+      "type": "expect",
+      "at": 120,
+      "paused": ["sandbox/app"],
+      "effects": ["pickup:sandbox/docs#5"]
+    },
+    {
+      "type": "settle",
+      "at": 180,
+      "effect": "pickup:sandbox/app#6",
+      "outcome": "absent"
+    },
+    {
+      "type": "expect",
+      "at": 180,
+      "paused": [],
+      "effects": [
+        "pickup:sandbox/app#1",
+        "pickup:sandbox/app#6",
+        "pickup:sandbox/docs#5"
+      ]
+    },
+    {
+      "type": "observe",
+      "at": 600,
+      "target": "sandbox/app",
+      "item": "2",
+      "revision": 2,
+      "task": "pickup",
+      "state": "ready",
+      "hold": false
+    },
+    {
+      "type": "expect",
+      "at": 600,
+      "effects": [
+        "pickup:sandbox/app#1",
+        "pickup:sandbox/app#2",
+        "pickup:sandbox/app#6",
+        "pickup:sandbox/docs#5"
+      ]
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#1",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#2",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#3",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/app#6",
+        "status": "started"
+      },
+      {
+        "id": "sandbox/docs#5",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "pickup:sandbox/docs#5",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#3",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#1",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#6",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#2",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "pickup:sandbox/docs#5",
+        "receiver": "sandbox://docs",
+        "work": "sandbox/docs#5"
+      },
+      {
+        "id": "pickup:sandbox/app#1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#1"
+      },
+      {
+        "id": "pickup:sandbox/app#6",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#6"
+      },
+      {
+        "id": "pickup:sandbox/app#2",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#2"
+      }
+    ]
+  },
+  "differences": []
+}

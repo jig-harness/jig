@@ -1,0 +1,108 @@
+{
+  "id": "pending-decision-recovery",
+  "title": "After a crash the hub recovers its own pending decision without asking again, and the answer resumes the work",
+  "kind": "replay",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "4",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "question": "base-branch"
+    },
+    {
+      "type": "expect",
+      "at": 10,
+      "effects": ["duty.notice:sandbox/app#4"]
+    },
+    {
+      "type": "crash",
+      "at": 100
+    },
+    {
+      "type": "observe",
+      "at": 120,
+      "target": "sandbox/app",
+      "item": "4",
+      "revision": 1,
+      "task": "pickup",
+      "state": "ready",
+      "question": "base-branch"
+    },
+    {
+      "type": "expect",
+      "at": 120,
+      "effects": ["duty.notice:sandbox/app#4"]
+    },
+    {
+      "type": "observe",
+      "at": 200,
+      "target": "sandbox/app",
+      "item": "4",
+      "revision": 2,
+      "task": "pickup",
+      "state": "ready",
+      "question": "base-branch",
+      "answer": "a"
+    },
+    {
+      "type": "expect",
+      "at": 200,
+      "effects": ["duty.notice:sandbox/app#4", "pickup:sandbox/app#4"]
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#4",
+        "status": "started"
+      }
+    ],
+    "blockers": [],
+    "decisions": [
+      {
+        "id": "sandbox/app#4?base-branch",
+        "state": "answered"
+      }
+    ],
+    "receipts": [
+      {
+        "id": "duty.notice:sandbox/app#4",
+        "outcome": "applied"
+      },
+      {
+        "id": "pickup:sandbox/app#4",
+        "outcome": "applied"
+      }
+    ],
+    "effects": [
+      {
+        "id": "duty.notice:sandbox/app#4",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#4"
+      },
+      {
+        "id": "pickup:sandbox/app#4",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#4"
+      }
+    ]
+  },
+  "differences": []
+}
