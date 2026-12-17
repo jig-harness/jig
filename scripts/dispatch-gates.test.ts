@@ -1,0 +1,375 @@
+// Acceptance coverage for dispatched gates (#3545, #3366):
+// - package gate on package/toolchain changes (catches dropped replay
+//   obligation and illegal cross-boundary import locally in under 5 s);
+// - changed-file ratchet (catches source-size growth locally in under 5 s);
+// - audit finding caught locally in a dispatched round (#3366);
+// - multi-hop test reach selection (2+ imports) under the cap;
+// - bounded parallel workers (> 1 when multiple files) holding a worker-sized
+//   share of the host's test lock.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
+import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
+import { git as runGit } from "../tools/plugin/artifact.ts";
+import {
+  commitAll,
+  copyWorkspace,
+} from "../tools/packages/scratch-workspace.ts";
+import {
+  affectsPackages,
+  dispatchSelection,
+  dispatchTestPaths,
+  dispatchWorkers,
+} from "./dispatch-gates.ts";
+import { dispatchPlan, gateRun, omittedDispatchChecks } from "./gates.ts";
+
+const repoRoot = join(import.meta.dirname, "..");
+const LAUNCH = {
+  JIG_LAUNCH: "20261218T000000Z-deadbeef",
+  JIG_HOME: process.env.JIG_HOME,
+};
+const DISPATCHED_DRIVE = {
+  JIG_LAUNCH: "drive-pr 3355 driver 2",
+  JIG_DISPATCHED_FROM: LAUNCH.JIG_LAUNCH,
+  JIG_HOME: process.env.JIG_HOME,
+};
+const UNDER_5S_MS = 5_000;
+
+const scratchDirs: string[] = [];
+afterAll(() => {
+  for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+function git(cwd: string, ...args: string[]): void {
+  const child = Bun.spawnSync(
+    ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+    { cwd, env: withoutLeakyGitEnv(process.env) },
+  );
+  expectSpawnExit(child, 0, `git ${args.join(" ")}`);
+}
+
+test("affectsPackages triggers on packages/, tools/packages/, and shared package toolchain files", () => {
+  expect(affectsPackages(["packages/app/src/display.ts"])).toBe(true);
+  expect(affectsPackages(["packages/boundaries.json"])).toBe(true);
+  expect(affectsPackages(["tools/packages/select.ts"])).toBe(true);
+  expect(affectsPackages(["package.json"])).toBe(true);
+  expect(affectsPackages(["tsconfig.json"])).toBe(true);
+  expect(affectsPackages([".config/change-areas.yaml"])).toBe(true);
+  expect(affectsPackages(["scripts/gates.ts", "docs/LIFECYCLE.md"])).toBe(
+    false,
+  );
+});
+
+test("targeted selection includes a test that reaches the change through two imports", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatch-two-hop-"));
+  scratchDirs.push(root);
+  const files: Record<string, string> = {
+    ".config/jig.yaml": "gates:\n  dispatch_fast: true\n",
+    "src/leaf.ts": "export const leaf = 1;\n",
+    "src/middle.ts":
+      'import { leaf } from "./leaf.ts";\nexport const mid = leaf + 1;\n',
+    "tests/two-hop.test.ts":
+      'import { mid } from "../src/middle.ts";\nconsole.log(mid);\n',
+    "tests/unrelated.test.ts": "export const ok = true;\n",
+  };
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  git(root, "init", "-q");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "base");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+
+  writeFileSync(join(root, "src/leaf.ts"), "export const leaf = 2;\n");
+
+  const selection = dispatchTestPaths(root);
+  expect(selection.tests).toEqual(["tests/two-hop.test.ts"]);
+  expect(selection.leftToCi).toBe(0);
+});
+
+function cleanLockEnv(): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined || /^(CI|RESOURCE_LOCK_BYPASS|LOCK_[A-Z_]+)$/.test(k))
+      continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function overlapTestSource(mine: string, peer: string): string {
+  if (process.platform === "win32")
+    return 'import { expect, test } from "bun:test"; test("ok", () => expect(true).toBe(true));\n';
+  return `import { expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
+test("parallel overlap", async () => {
+  writeFileSync(${JSON.stringify(mine)}, "1");
+  const deadline = performance.now() + 5_000;
+  while (!existsSync(${JSON.stringify(peer)}) && performance.now() < deadline) {
+    await Bun.sleep(10);
+  }
+  expect(existsSync(${JSON.stringify(peer)})).toBe(true);
+});
+`;
+}
+
+test("dispatchWorkers bounds workers and sizes LOCK_RUN_COST on the targeted stage", () => {
+  expect(dispatchWorkers(1, "linux")).toBe(1);
+  expect(dispatchWorkers(2, "linux")).toBe(2);
+  expect(dispatchWorkers(3, "linux")).toBe(3);
+  expect(dispatchWorkers(4, "linux")).toBe(4);
+  expect(dispatchWorkers(20, "linux")).toBe(4);
+  expect(dispatchWorkers(10, "win32")).toBe(1);
+
+  const stage = dispatchPlan(
+    ["a.test.ts", "b.test.ts", "c.test.ts"],
+    { PATH: process.env.PATH },
+    { platform: "linux" },
+  ).at(-1);
+  expect(stage).toBeDefined();
+  if (!stage || !("command" in stage))
+    throw new Error("expected command stage");
+  expect(stage.command).toContain("--parallel=3");
+  expect(stage.env?.LOCK_RUN_COST).toBe("3");
+  expect(stage.env?.RESOURCE_LOCK_BYPASS).toBeUndefined();
+});
+
+test("targeted run respects the host heavy lock and runs files in parallel when free", () => {
+  const lockRoot = mkdtempSync(join(tmpdir(), "jig-dispatch-lock-"));
+  scratchDirs.push(lockRoot);
+  const lockFile = join(lockRoot, "jig-lock.heavy");
+  if (process.platform === "win32")
+    writeFileSync(lockFile, String(process.pid));
+  else symlinkSync(String(process.pid), lockFile);
+
+  const contendedEnv = cleanLockEnv();
+  const lockedStage = dispatchPlan(["a.test.ts", "b.test.ts"], {
+    ...contendedEnv,
+    LOCK_ROOT: lockRoot,
+    LOCK_TIMEOUT: "0",
+    LOCK_SLOTS: "1",
+  }).at(-1);
+  if (!lockedStage || !("command" in lockedStage))
+    throw new Error("expected locked command stage");
+  const expectedWorkers = process.platform === "win32" ? 1 : 2;
+  expect(lockedStage.env?.LOCK_RUN_COST).toBe(String(expectedWorkers));
+  const result = Bun.spawnSync([process.execPath, ...lockedStage.command], {
+    cwd: repoRoot,
+    env: lockedStage.env ?? {},
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 3, "contended targeted run must respect heavy lock");
+  expect(result.stderr.toString()).toContain("could not acquire lock 'heavy'");
+
+  rmSync(lockFile, { force: true });
+  const twoFiles = mkdtempSync(join(tmpdir(), "jig-dispatch-parallel-"));
+  scratchDirs.push(twoFiles);
+  const markerOne = join(twoFiles, "started-one");
+  const markerTwo = join(twoFiles, "started-two");
+  writeFileSync(
+    join(twoFiles, "one.test.ts"),
+    overlapTestSource(markerOne, markerTwo),
+  );
+  writeFileSync(
+    join(twoFiles, "two.test.ts"),
+    overlapTestSource(markerTwo, markerOne),
+  );
+  const freeStage = dispatchPlan(["one.test.ts", "two.test.ts"], {
+    ...contendedEnv,
+    LOCK_ROOT: lockRoot,
+    LOCK_TIMEOUT: "10",
+  }).at(-1);
+  if (!freeStage || !("command" in freeStage))
+    throw new Error("expected free command stage");
+  const scriptPath = join(repoRoot, "scripts/test.ts");
+  const ran = Bun.spawnSync(
+    [process.execPath, scriptPath, ...freeStage.command.slice(1)],
+    {
+      cwd: twoFiles,
+      env: freeStage.env ?? {},
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expectSpawnExit(ran, 0, "targeted parallel run under free lock");
+});
+
+describe.skipIf(
+  skipsOnWindows(
+    "file-system",
+    "the scratch workspace links packages and modules as symlinks",
+  ),
+)("dispatched package, ratchet and audit checks on a scratch workspace", () => {
+  let ws: string;
+
+  function resetToMain(branchName: string): void {
+    runGit(ws, ["checkout", "-q", "-f", "main"]);
+    runGit(ws, ["clean", "-fdq"]);
+    runGit(ws, ["checkout", "-q", "-B", branchName]);
+  }
+
+  function runStageCaptured(stage: {
+    command: string[];
+    env?: Record<string, string | undefined>;
+  }) {
+    const t0 = performance.now();
+    const spawn = Bun.spawnSync([process.execPath, ...stage.command], {
+      cwd: ws,
+      env: stage.env ?? process.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return {
+      spawn,
+      text: `${spawn.stdout.toString()}${spawn.stderr.toString()}`,
+      elapsedMs: performance.now() - t0,
+    };
+  }
+
+  beforeAll(() => {
+    const scratch = realpathSync.native(
+      mkdtempSync(join(tmpdir(), "jig-dispatch-ws-")),
+    );
+    scratchDirs.push(scratch);
+    ws = join(scratch, "ws");
+    mkdirSync(ws);
+    copyWorkspace(repoRoot, ws);
+    // Add the configuration and ratchet wiring a dispatched run reads.
+    cpSync(join(repoRoot, ".config/jig.yaml"), join(ws, ".config/jig.yaml"));
+    cpSync(join(repoRoot, ".fallowrc.jsonc"), join(ws, ".fallowrc.jsonc"));
+    mkdirSync(join(ws, "tools/quality"), { recursive: true });
+    cpSync(
+      join(repoRoot, "tools/quality/ratchet.jsonc"),
+      join(ws, "tools/quality/ratchet.jsonc"),
+    );
+    mkdirSync(join(ws, "scripts"), { recursive: true });
+    cpSync(join(repoRoot, "scripts/audit.ts"), join(ws, "scripts/audit.ts"));
+    symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
+    writeFileSync(
+      join(ws, ".git/info/exclude"),
+      `${readFileSync(join(ws, ".git/info/exclude"), "utf8")}/modules\n`,
+    );
+    commitAll(ws, "add dispatched gate config");
+    runGit(ws, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    // Warm the package build once so subsequent single-package runs measure
+    // the real incremental developer loop.
+    const warm = Bun.spawnSync([process.execPath, "run", "packages", "--all"], {
+      cwd: ws,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(warm, 0, "warm scratch packages");
+  });
+
+  test("dispatched run on a package change runs the package gate and fails on a dropped replay obligation in under 5 s", async () => {
+    resetToMain("dropped-obligation");
+    const mapPath = join(ws, "packages/boundaries.json");
+    const doc = JSON.parse(readFileSync(mapPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    doc.obligations = [];
+    writeFileSync(mapPath, `${JSON.stringify(doc, null, 2)}\n`);
+
+    const sel = dispatchSelection(ws);
+    expect(sel.packages).toBe(true);
+    const run = gateRun(false, undefined, ws, LAUNCH);
+    expect(run.dispatch).toBe(true);
+    const pkgStage = run.stages.find((s) => s.name === "bun run packages");
+    expect(pkgStage).toBeDefined();
+    expect(omittedDispatchChecks(run.stages)).not.toContain("bun run packages");
+    if (!pkgStage || !("command" in pkgStage))
+      throw new Error("expected packages command stage");
+
+    const res = runStageCaptured(pkgStage);
+    expectSpawnExit(res.spawn, 1, "dropped replay obligation");
+    expect(res.text).toContain("[obligation-removed]");
+    expect(res.elapsedMs).toBeLessThan(UNDER_5S_MS);
+  });
+
+  test("dispatched run on a package change fails on an illegal cross-boundary import into plugin code in under 5 s", async () => {
+    resetToMain("illegal-import");
+    const displayPath = join(ws, "packages/app/src/display.ts");
+    const original = readFileSync(displayPath, "utf8");
+    writeFileSync(
+      displayPath,
+      `import "../../../plugin/shared/errors.ts";\n${original}`,
+    );
+
+    const run = gateRun(false, undefined, ws, LAUNCH);
+    const pkgStage = run.stages.find((s) => s.name === "bun run packages");
+    expect(pkgStage).toBeDefined();
+    if (!pkgStage || !("command" in pkgStage))
+      throw new Error("expected packages command stage");
+
+    const res = runStageCaptured(pkgStage);
+    expectSpawnExit(res.spawn, 1, "illegal cross-boundary import");
+    expect(res.text).toContain("packages: selected @jig/app");
+    expect(res.text).toContain("plugin/shared/errors.ts");
+    expect(res.text).not.toContain("[obligation-removed]");
+    expect(res.elapsedMs).toBeLessThan(UNDER_5S_MS);
+  });
+
+  test("dispatched run fails locally on a source-size breach in under 5 s (#3545, #3366)", async () => {
+    resetToMain("source-size-breach");
+    const displayPath = join(ws, "packages/app/src/display.ts");
+    const original = readFileSync(displayPath, "utf8");
+    const padding = Array.from({ length: 1005 }, (_, i) => `// line ${i}`).join(
+      "\n",
+    );
+    writeFileSync(displayPath, `${original}\n${padding}\n`);
+
+    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
+    expect(run.dispatch).toBe(true);
+    const ratchetStage = run.stages.find(
+      (s) => s.name === "bun run quality --changed-only",
+    );
+    expect(ratchetStage).toBeDefined();
+    if (!ratchetStage || !("command" in ratchetStage))
+      throw new Error("expected changed-only ratchet command stage");
+
+    const res = runStageCaptured(ratchetStage);
+    expectSpawnExit(res.spawn, 1, "source-size breach");
+    expect(res.text).toContain("source-size excess-lines");
+    expect(res.text).toContain("packages/app/src/display.ts");
+    expect(res.elapsedMs).toBeLessThan(UNDER_5S_MS);
+  });
+
+  test("dispatched drive round fails locally on an audit finding (#3366)", async () => {
+    resetToMain("audit-finding");
+    const displayPath = join(ws, "packages/app/src/display.ts");
+    const branches = Array.from(
+      { length: 30 },
+      (_, i) => `if (value === ${i}) return "${i}";`,
+    ).join("\n");
+    writeFileSync(
+      displayPath,
+      `${readFileSync(displayPath, "utf8")}\nexport function complexDisplay(value: number): string {\n${branches}\nreturn "";\n}\n`,
+    );
+
+    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
+    expect(run.dispatch).toBe(true);
+    const auditStage = run.stages.find((s) => s.name === "bun run audit");
+    expect(auditStage).toBeDefined();
+    if (!auditStage || !("command" in auditStage))
+      throw new Error("expected audit command stage");
+
+    const res = runStageCaptured(auditStage);
+    expectSpawnExit(res.spawn, 1, "audit finding");
+    expect(res.text).toContain("complexDisplay");
+  });
+});

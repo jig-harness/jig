@@ -112,10 +112,14 @@ above the chosen limit from growing, including in test files.
 
 ## Configuration
 
-`ratchet.ts --config <file> [--base <ref>] [--report]`. The base defaults to
-`RATCHET_BASE`, else `origin/main`. `--report` prints the current counts
-without comparing. Exit 0 passes, 1 means a count grew or a rule was
-loosened, 2 is a usage or configuration error.
+`ratchet.ts --config <file> [--base <ref>] [--report | --changed-only]`. The
+base defaults to `RATCHET_BASE`, else `origin/main`. `--report` prints the
+current counts without comparing. `--changed-only` measures only the local
+per-file counters (`file-lines` and `grep`) on files changed since the merge
+base by reading base blobs directly from Git instead of checking out a second
+worktree; it still checks local counter loosenings in the ratchet wiring and
+honors `Ratchet-Loosen` trailers. Exit 0 passes, 1 means a count grew or a rule
+was loosened, 2 is a usage or configuration error.
 
 The configuration file (JSON, comments allowed) wires the commands:
 
@@ -133,6 +137,7 @@ run by `bun run quality`.
 | File | Role |
 |------|------|
 | `ratchet.ts` | The gate and comparison flow |
+| `ratchet-changed.ts`, `ratchet-changed.test.ts` | Changed-file measurement for local per-file counters (`--changed-only`) and its self-tests |
 | `ratchet-config.ts` | Configuration parsing and strictness comparisons |
 | `ratchet-common.ts`, `ratchet-types.ts` | Shared file readers and data contracts |
 | `ratchet-json.ts`, `ratchet-json.test.ts` | A counting command's JSON and what a changed command loses, and their self-tests: per-file growth fails where totals pass, a counter new in the change is measured with the head's command, unreadable output stops the gate, and dropping per-file comparison, a command that finds less, or one that moves findings to another file needs a trailer |
