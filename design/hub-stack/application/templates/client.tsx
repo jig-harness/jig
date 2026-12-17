@@ -3,6 +3,7 @@ import { EdenFetchError, treaty } from "@elysia/eden";
 import {
   QueryClient,
   QueryClientProvider,
+  useEffect,
   useQuery,
 } from "@tanstack/react-query";
 import {
@@ -27,10 +28,6 @@ const initial = {
 };
 const queryKey = ["feed", "trial"];
 cache.setQueryData(queryKey, initial);
-cache.getQueryCache().subscribe(() => {
-  const state = cache.getQueryData<typeof initial>(queryKey);
-  if (state) console.log(JSON.stringify(state));
-});
 async function read() {
   const first = await client.feed.changes.post({ cursor: initial.cursor });
   if (first.error) throw first.error;
@@ -79,6 +76,14 @@ async function read() {
   });
 }
 function Screen() {
+  useEffect(
+    () =>
+      cache.getQueryCache().subscribe(() => {
+        const state = cache.getQueryData<typeof initial>(queryKey);
+        if (state) console.log(JSON.stringify(state));
+      }),
+    [],
+  );
   const { data } = useQuery({ queryKey, initialData: initial, enabled: false });
   const table = useTable({
     features: tableFeatures({}),

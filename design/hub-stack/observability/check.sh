@@ -20,6 +20,10 @@ cp "$trial/templates/main.ts" plugin/shared/outcome.ts "$scratch/project/"
 
 # Optional replay against the specific package verifier used in the study.
 if [[ ${1:-} == --package-check ]]; then
+  if ! git cat-file -e 'e8b9fdecb762eaff8fbad3193c1157512c7eac4c^{commit}'; then
+    echo "The package comparison needs study revision e8b9fdecb762eaff8fbad3193c1157512c7eac4c locally." >&2
+    exit 2
+  fi
   git archive e8b9fdecb762eaff8fbad3193c1157512c7eac4c \
     tools/packages/{artifact-check,deny-network,exit-status}.ts \
     lib/{files,record}.ts plugin/shared/{guards,outcome}.ts | tar -x -C "$scratch"

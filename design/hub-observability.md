@@ -144,9 +144,10 @@ attributes. Introducing a raw failure reason caused the exact output check
 to fail on the planted private value. The separate released tests exercise
 redaction, metric coverage and an unreachable collector degrading health.
 
-For the additional package comparison, with the
+For the additional package comparison, append `--package-check` only when the
 [study revision](https://github.com/jig-harness/jig/commit/e8b9fdecb762eaff8fbad3193c1157512c7eac4c)
-available locally, append `--package-check` to the Bash command. It
+is available in the local Git object database. Fetch that revision first when
+a shallow clone or a squash merge has removed it from local history. The check
 extracts that revision's verifier to the temporary directory. The explicit
 context bundle passed static checks and isolated execution. Adding
 `node:async_hooks` for ambient context failed the import check.
@@ -158,3 +159,8 @@ stall standard error, disconnect a collector, return partial success and
 kill the process during drain. Check bounded memory and cost, counted drops,
 reserved renewal capacity and no leakage in any output. The trial uses
 fixed trusted IDs and synthetic failures. It does not exercise those paths.
+
+## Review
+
+On 2026-12-17 an independent reviewer examined the observability study at
+`87ef05f4107e895a71a8617a499ce089d116c5f1`.

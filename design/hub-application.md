@@ -100,8 +100,7 @@ dispatcher still has a separate account, supervisor and credentials.
 At activation verify the package set, storage migrations and recovery
 position before opening listeners. Retain the old package set, but
 allow rollback only after verifying it can read and resume all retained
-state. Use the [package checks](hub-verification.md) proposed in
-[#3503](https://github.com/jig-harness/jig/pull/3503) to build outside
+state. Use the [package checks](hub-verification.md) to build outside
 the checkout. Add negative type checks per audience, inspect bundle
 inputs, and run signed and browser replays against installed artifacts.
 The trial runs separately from that proposed gate.
@@ -118,6 +117,11 @@ can instead use another independent append service that proves the
 same atomic comparison, fencing, durable acknowledgement and recovery
 guarantees. Require that protection before enabling consequential
 automation. Standalone harness use stays independent of it.
+
+## Review
+
+On 2026-12-17 an independent reviewer examined the application boundary
+study at `87ef05f4107e895a71a8617a499ce089d116c5f1`.
 
 Use a separate operator identity for restore and promotion. Give the
 hub only bounded append and read operations through the recovery

@@ -128,3 +128,8 @@ skew, a refusing budget, a malformed success and an aborted read
 reported as unreachable. Then let a healthy check through. Progress
 requires a running scheduler, trustworthy time, available quota,
 working storage and a safe check that succeeds.
+
+## Review
+
+On 2026-12-17 an independent reviewer examined the resilience study at
+`87ef05f4107e895a71a8617a499ce089d116c5f1`.
