@@ -79,6 +79,8 @@ function bodyOf(request: HubRequest): Record<string, unknown> | null {
 
 interface HostOptions {
   readonly ports: HostPorts;
+  /** Ports for authenticating `read`, when they should not wait on a busy write lock the way `ports` may. */
+  readonly readAuthPorts?: HostPorts;
   readonly identity: HostIdentity;
   readonly releaseAt: number;
   /** The world view's `read` (`world-host-read.ts`), which the watch credential may call too, for pull requests only. */
@@ -446,7 +448,7 @@ function wrapHost(
     if (!bearer || !/^[A-Za-z0-9_-]{43}$/u.test(bearer))
       return ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
     const auth = await authenticate(
-      options.ports,
+      pendingOnBusy ? (options.readAuthPorts ?? options.ports) : options.ports,
       context,
       bearer,
       request.receivedAt,
