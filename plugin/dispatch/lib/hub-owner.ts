@@ -300,8 +300,11 @@ export function ownerSession(
         if (
           beganEra !== era ||
           Math.abs(wallClock() - wallBegan - elapsed) > OWNER_CLOCK_SKEW_MS
-        )
+        ) {
+          // Earlier leases cannot be trusted again once the clocks realign.
+          era++;
           return false;
+        }
         if (
           answer === null ||
           !Number.isFinite(elapsed) ||

@@ -355,20 +355,29 @@ test("a hello whose wall clock ran ahead before the session attached is renewed,
   expect(renewals).toBe(1);
 });
 
-test("a renewal that spans a suspend or a backwards clock is not authorized or cached", async () => {
-  let mono = OWNER_LEASE_REUSE_MS;
-  let wall = OWNER_LEASE_REUSE_MS;
+test("a renewal that spans a suspend or a backwards clock is not authorized, and the clocks realigning does not revive earlier leases", async () => {
+  let mono = 100;
+  let wall = 100;
+  let reusable = false;
+  let renewals = 0;
   const session = ownerSession(
     leased(0),
     0,
     async () => {
+      renewals++;
       mono += 100;
-      wall += 10 * 60_000;
+      if (renewals === 1) wall += 10 * 60_000;
       return leased(mono);
     },
     () => mono,
-    () => true,
+    () => reusable,
     () => wall,
+    0,
   );
   expect(await session.permit(REPO, true)("labels")).toBe(false);
+  // The wall clock moves back to its pre-suspend offset.
+  wall = mono;
+  reusable = true;
+  expect(await session.permit(REPO, true)("labels")).toBe(true);
+  expect(renewals).toBe(2);
 });
