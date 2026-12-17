@@ -15,8 +15,9 @@
  * retarget in between leaves the listing unread, never kept beside a
  * comparison it was not wholly read at.
  */
+import { isRecord } from "../../shared/guards.ts";
 import type { JsonValue } from "./operations.ts";
-import type { FactWrite } from "./world-operations.ts";
+import type { FactWrite, HeldTarget, TargetWrite } from "./world-operations.ts";
 
 /** The fact a pull request's changed files are kept under: `{head, baseRef, baseHead, names, complete}`, with `unread` saying why a listing could not be read. */
 export const FILES_FACT = "files";
@@ -90,4 +91,37 @@ export function filesFact(
   version: number,
 ): FactWrite {
   return { fact: FILES_FACT, value: { ...at, ...listing(rows) }, version };
+}
+
+/** Whether a pull request header names a merged pull request. */
+export function isMergedHeader(header: TargetWrite): boolean {
+  return header.facts.some(
+    (fact) => fact.fact === "merged" && fact.value === true,
+  );
+}
+
+/**
+ * The complete changed-files fact an already-merged pull request's copy holds
+ * at `at`, carried forward at `version` so later reads of the immutable merge
+ * skip `/pulls/{number}/files`; null when the copy was not already merged or
+ * holds no complete listing at `at`.
+ */
+export function keptMergedFiles(
+  held: HeldTarget | null | undefined,
+  at: ListedAt,
+  version: number,
+): FactWrite | null {
+  if (held?.facts.merged?.value !== true) return null;
+  const value = held.facts[FILES_FACT]?.value;
+  if (
+    !isRecord(value) ||
+    value.complete !== true ||
+    value.head !== at.head ||
+    value.baseRef !== at.baseRef ||
+    value.baseHead !== at.baseHead ||
+    !Array.isArray(value.names) ||
+    !value.names.every((name) => typeof name === "string" && name !== "")
+  )
+    return null;
+  return { fact: FILES_FACT, value, version };
 }

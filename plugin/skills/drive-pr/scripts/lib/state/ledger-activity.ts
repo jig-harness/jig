@@ -24,3 +24,15 @@ export function driveMayBeActive(
 ): boolean {
   return parsed?.kind === "ledger" && activeDriver(parsed.ledger.driver);
 }
+
+/** Whether a trusted, parsed ledger is stopped on a human-in-the-loop park with a thread item. */
+export function driveIsParkedOnThread(
+  parsed: ParsedLedger | null | undefined,
+): boolean {
+  return (
+    parsed?.kind === "ledger" &&
+    parsed.ledger.driver.state === "stopped" &&
+    parsed.ledger.driver.exit === DRIVE_EXIT.HITL_PARKED &&
+    parsed.ledger.parked.some((item) => item.kind === "thread")
+  );
+}

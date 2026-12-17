@@ -1,6 +1,7 @@
 /** Jira Cloud's hourly points quota. Burst limits use a separate request window. */
 import {
   type BudgetGovernor,
+  type BudgetRecord,
   type BudgetWindow,
   credentialKey,
   sqliteBudgetStore,
@@ -21,18 +22,147 @@ export function jiraBudgetKey(base: string, header: string): string {
   return credentialKey("jira", `${base} ${header}`);
 }
 
+/** The identity a Jira Authorization header names for the global app pool, or `null` when it names none. */
+function headerAppIdentity(header: string): string | null {
+  const basic = /^Basic\s+(\S+)$/i.exec(header);
+  if (basic !== null) {
+    const decoded = Buffer.from(basic[1] ?? "", "base64").toString("utf8");
+    const colon = decoded.indexOf(":");
+    return colon > 0 ? `basic:${decoded.slice(0, colon).toLowerCase()}` : null;
+  }
+  const bearer = /^Bearer\s+(\S+)$/i.exec(header);
+  return bearer?.[1] === undefined ? null : `bearer:${bearer[1]}`;
+}
+
 interface JiraBudgetKeys {
   credential: string;
   app: string;
 }
 
-export function jiraBudgetKeys(base: string, header: string): JiraBudgetKeys {
+/** Carry the old, host-wide app hold into an identity-specific record once. */
+function migrateLegacyAppQuota(keys: JiraBudgetKeys): void {
+  const legacy = credentialKey("jira", "app quota");
+  if (keys.app === legacy) return;
+  const prior = budget.read(legacy);
+  if (prior === null) return;
+  const current = budget.read(keys.app);
+  if (legacyQuotaAlreadyMigrated(current, prior)) return;
+  budget.update(keys.app, (existing) => mergeLegacyQuota(existing, prior));
+}
+
+const EMPTY_WINDOW: BudgetWindow = {
+  limit: null,
+  remaining: null,
+  resetAt: null,
+};
+
+/** The legacy state that can still constrain a request: active windows and a live hold. */
+function activeLegacyQuota(prior: BudgetRecord): BudgetRecord | null {
+  const now = currentMs();
+  const complexity = activeWindow(prior.complexity);
+  const requests = activeWindow(prior.requests);
+  const limitedUntil =
+    prior.limitedUntil !== null && prior.limitedUntil > now
+      ? prior.limitedUntil
+      : null;
+  if (!complexity && !requests && limitedUntil === null) return null;
+  return {
+    requests: requests ? prior.requests : EMPTY_WINDOW,
+    complexity: complexity ? prior.complexity : EMPTY_WINDOW,
+    limitedUntil,
+    why: limitedUntil === null ? null : prior.why,
+    observedAt: prior.observedAt,
+  };
+}
+
+function legacyQuotaAlreadyMigrated(
+  current: BudgetRecord | null,
+  prior: BudgetRecord,
+): boolean {
+  const active = activeLegacyQuota(prior);
+  // An expired legacy window and hold can no longer constrain a new identity.
+  // Avoid a no-op write on every owner lookup after an upgrade left that row behind.
+  if (active === null) return true;
+  if (current === null) return false;
+  if (!coversLegacyHold(current, active)) return false;
+  return (
+    !activeWindow(prior.complexity) ||
+    (current.complexity.remaining ?? Infinity) <=
+      (prior.complexity.remaining ?? Infinity)
+  );
+}
+
+function coversLegacyHold(
+  current: BudgetRecord,
+  active: BudgetRecord,
+): boolean {
+  return (
+    active.limitedUntil === null ||
+    (current.limitedUntil ?? 0) >= active.limitedUntil
+  );
+}
+
+/** Keep a legacy hold while old and new plugin processes overlap during an upgrade. */
+function mergeLegacyQuota(
+  current: BudgetRecord | null,
+  legacy: BudgetRecord,
+): BudgetRecord | null {
+  const active = activeLegacyQuota(legacy);
+  if (active === null) return current;
+  if (current === null) return active;
+  return {
+    ...current,
+    complexity: restrictiveWindow(current.complexity, legacy.complexity),
+    limitedUntil:
+      Math.max(current.limitedUntil ?? 0, active.limitedUntil ?? 0) || null,
+  };
+}
+
+function restrictiveWindow(
+  current: BudgetWindow,
+  legacy: BudgetWindow,
+): BudgetWindow {
+  if (!hasLowerRemaining(current, legacy) || !activeWindow(legacy))
+    return current;
+  return {
+    ...legacy,
+    resetAt: Math.max(legacy.resetAt ?? 0, current.resetAt ?? 0) || null,
+    readAt: Math.max(legacy.readAt ?? 0, current.readAt ?? 0) || null,
+  };
+}
+
+function activeWindow(window: BudgetWindow): boolean {
+  return window.resetAt !== null && window.resetAt > currentMs();
+}
+
+function hasLowerRemaining(
+  current: BudgetWindow,
+  legacy: BudgetWindow,
+): boolean {
+  return (
+    legacy.remaining !== null &&
+    (current.remaining === null || legacy.remaining < current.remaining)
+  );
+}
+
+export function jiraBudgetKeys(
+  base: string,
+  header: string,
+  appIdentity?: string | null,
+): JiraBudgetKeys {
+  const identity =
+    appIdentity === undefined ? headerAppIdentity(header) : appIdentity;
   return {
     credential: jiraBudgetKey(base, header),
-    // Jira does not expose a stable app id with every credential. Until it
-    // does, one conservative host-wide pool is safer than treating a token
-    // rotation as a fresh global-app allowance.
-    app: credentialKey("jira", "app quota"),
+    // Jira exposes no stable app id with every credential: share the
+    // global app-quota pool across sites for the identity the credential
+    // names (a Basic account's email, a token command's words, a Bearer
+    // token), keep independent credentials apart, and fall back to one
+    // conservative host-wide pool only when it names none.
+    app: credentialKey(
+      "jira",
+      identity === null ? "app quota" : `app quota ${identity}`,
+    ),
   };
 }
 
@@ -40,6 +170,7 @@ function activeQuotaOwner(
   keys: JiraBudgetKeys,
   governor?: BudgetGovernor,
 ): string {
+  migrateLegacyAppQuota(keys);
   const local = budget.read(keys.credential);
   const tenantAt = local?.complexity.answeredAt;
   const globalAt = local?.windows?.[GLOBAL]?.answeredAt;
@@ -54,9 +185,13 @@ function activeQuotaOwner(
   return keys.credential;
 }
 
-/** A tenant pool belongs to its site. An app pool belongs to the credential across sites. */
-export function jiraQuotaOwner(base: string, header: string): string {
-  return activeQuotaOwner(jiraBudgetKeys(base, header));
+/** A tenant pool belongs to its site. An app pool belongs to the credential's identity across sites. */
+export function jiraQuotaOwner(
+  base: string,
+  header: string,
+  appIdentity?: string | null,
+): string {
+  return activeQuotaOwner(jiraBudgetKeys(base, header, appIdentity));
 }
 
 /** Read the last advertised hourly quota, including after its latest reset. */

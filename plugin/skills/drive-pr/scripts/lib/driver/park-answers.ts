@@ -4,6 +4,7 @@ import { ghCall, ghRepoEnv } from "../proc.ts";
 import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import {
+  isAppBotLogin,
   type RepositoryAuthorTrust,
   repositoryAuthorTrust,
 } from "../../../../../shared/trusted-authors.ts";
@@ -90,32 +91,75 @@ export function conversationOf(listing: readonly unknown[]): CommentLike[] {
   }));
 }
 
+/**
+ * Whether `comment` could answer or add a note to any item in `parked` in
+ * `place` if its author can write to the repository. Comments that fail this
+ * check (pre-park comments, script/ledger comments, or unrelated discussion)
+ * never affect any verdict and need no repository permission lookup.
+ */
+export function candidateParkComment(
+  parked: readonly ParkedItem[],
+  comment: CommentLike,
+  place: "thread" | "conversation",
+): boolean {
+  const asWriter: CommentLike = { ...comment, authorRepositoryWriter: true };
+  return parked.some(
+    (item) =>
+      parseAnswerComment(item, asWriter, place) !== null ||
+      noteWithoutAnswer(item, asWriter) !== null,
+  );
+}
+
 /** Verify the authors of a readable conversation without discarding comments. */
 export async function verifyParkConversation(
   comments: CommentLike[],
   repo = "{owner}/{repo}",
   trust = conversationTrust(repo),
+  options: {
+    self?: string | null;
+    shouldVerify?: (comment: CommentLike) => boolean;
+  } = {},
 ): Promise<CommentLike[]> {
+  const check = options.shouldVerify ?? (() => true);
   if (
     !comments.some(
       (comment) =>
-        comment.author !== "" && comment.authorRepositoryWriter === undefined,
+        comment.author !== "" &&
+        comment.authorRepositoryWriter === undefined &&
+        check(comment),
     )
   )
     return comments;
-  const login = await ghCall(["api", "user", "--jq", ".login"], {
-    env: ghRepoEnvFor(repo === "{owner}/{repo}" ? null : repo),
-    timeoutSec: 10,
-  });
-  if (login.code !== 0)
-    swallow(
-      ghRunFailure(login),
-      "park answers could not verify the signed-in GitHub author",
-    );
-  return verifyParkComments(
-    comments,
-    trust,
-    login.code === 0 ? login.stdout.trim() : null,
+  let self: string | null;
+  if (options.self !== undefined) {
+    self = options.self;
+  } else {
+    const login = await ghCall(["api", "user", "--jq", ".login"], {
+      env: ghRepoEnvFor(repo === "{owner}/{repo}" ? null : repo),
+      timeoutSec: 10,
+    });
+    if (login.code !== 0)
+      swallow(
+        ghRunFailure(login),
+        "park answers could not verify the signed-in GitHub author",
+      );
+    self = login.code === 0 ? login.stdout.trim() : null;
+  }
+  if (options.shouldVerify === undefined)
+    return verifyParkComments(comments, trust, self);
+  return await Promise.all(
+    comments.map(async (comment) =>
+      comment.authorRepositoryWriter !== undefined || !check(comment)
+        ? comment
+        : {
+            ...comment,
+            authorRepositoryWriter: await trust(
+              comment.author,
+              comment.association,
+              self,
+            ),
+          },
+    ),
   );
 }
 
@@ -179,7 +223,10 @@ function unverifiedFor(
   thread: readonly CommentLike[],
   conversation: readonly CommentLike[],
 ): boolean {
+  // An app bot's repository permission cannot be queried by another token;
+  // it never counts as a human answer, and must not mark a thread unreadable.
   const unread = (c: CommentLike, place: "thread" | "conversation") =>
+    !isAppBotLogin(c.author) &&
     unverifiedAuthority(
       c,
       (as) =>
@@ -277,6 +324,25 @@ async function loadParkThread(
     : loaded;
 }
 
+async function readConversation(
+  pr: number,
+  parked: readonly ParkedItem[],
+  repo: string | undefined,
+  listing: readonly unknown[] | undefined,
+  trust: RepositoryAuthorTrust,
+  login: string | null | undefined,
+): Promise<CommentLike[] | null> {
+  if (listing === undefined) {
+    const comments = await prComments(String(pr), repo, trust);
+    return comments;
+  }
+  return verifyParkConversation(conversationOf(listing), repo, trust, {
+    ...(login === undefined ? {} : { self: login }),
+    shouldVerify: (comment) =>
+      candidateParkComment(parked, comment, "conversation"),
+  });
+}
+
 /** The optional loader lets read-only commands keep their deadline/cache policy. */
 export async function parkAnswers(
   pr: number,
@@ -287,13 +353,21 @@ export async function parkAnswers(
     acceptResolvedThreads?: boolean;
     /** Arrays are accepted for callers from before resolution state was read; they never certify resolution. */
     threadComments?: ThreadLoader;
+    /** Signed-in GitHub login already known by the caller, avoiding a duplicate `api user` call. */
+    login?: string | null;
+    /** Shared repository author-trust resolver for the caller's read. */
+    trust?: RepositoryAuthorTrust;
   } = {},
 ): Promise<ParkAnswersResult> {
-  const trust = conversationTrust(repo ?? "{owner}/{repo}");
-  const conversation =
-    listing === undefined
-      ? await prComments(String(pr), repo, trust)
-      : await verifyParkConversation(conversationOf(listing), repo, trust);
+  const trust = loaders.trust ?? conversationTrust(repo ?? "{owner}/{repo}");
+  const conversation = await readConversation(
+    pr,
+    parked,
+    repo,
+    listing,
+    trust,
+    loaders.login,
+  );
   const result: ReadParkAnswers = {
     answered: [],
     partial: [],

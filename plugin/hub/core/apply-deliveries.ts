@@ -26,6 +26,7 @@ import {
   linearWrite,
   pullWrite,
   record,
+  reviewCommentFact,
   reviewFact,
   sourceVersion,
   statusFact,
@@ -43,6 +44,7 @@ import {
   type UnappliedDelivery,
   writeWorld,
 } from "./world-operations.ts";
+import { MOST } from "../storage/world-write.ts";
 
 const BODY_BATCH = 16;
 const PARTITION_BATCH = 50;
@@ -56,8 +58,8 @@ type ListPartitions = (
 /**
  * The kinds a delivery moves when it names a pull request but carries no
  * fact the copy can place (a comment whose body did not parse), or one the
- * copy keeps no fact of (a review comment's text), so no read would find
- * them.
+ * copy does not hold for that pull request (a review comment when
+ * `reviewCommentsHeld` is not true), so no read would find them.
  */
 const UNKEPT: Readonly<Record<string, readonly ChangeKind[]>> = {
   issue_comment: ["comments"],
@@ -101,6 +103,18 @@ function applyLinear(delivery: UnappliedDelivery): TargetWrite[] {
   return [{ ...(write ?? { target, kind: "linear", facts: [] }), mark: true }];
 }
 
+/** The root comment database id a `pull_request_review_thread` payload names; undefined when the payload carries no `comments` array. */
+function threadPayloadRoot(
+  thread: Record<string, unknown>,
+): number | null | undefined {
+  if (!Array.isArray(thread.comments)) return undefined;
+  if (thread.comments.length === 0) return null;
+  const id = record(thread.comments[0])?.id;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+    ? id
+    : undefined;
+}
+
 function threadFact(payload: Payload): FactWrite | null {
   const thread = record(payload.thread);
   const id = thread?.node_id;
@@ -108,9 +122,13 @@ function threadFact(payload: Payload): FactWrite | null {
   if (typeof id !== "string" || id === "" || version === null) return null;
   if (payload.action !== "resolved" && payload.action !== "unresolved")
     return null;
+  const root = thread === null ? undefined : threadPayloadRoot(thread);
   return {
     fact: `thread:${id}`,
-    value: { resolved: payload.action === "resolved" },
+    value: {
+      resolved: payload.action === "resolved",
+      ...(root === undefined ? {} : { rootCommentId: root }),
+    },
     version,
   };
 }
@@ -123,6 +141,11 @@ function pullFact(
   switch (event) {
     case "issue_comment":
       return commentFact(
+        payload.comment,
+        payload.action === "deleted" ? receivedAt : undefined,
+      );
+    case "pull_request_review_comment":
+      return reviewCommentFact(
         payload.comment,
         payload.action === "deleted" ? receivedAt : undefined,
       );
@@ -340,6 +363,110 @@ async function commentWrites(
   );
 }
 
+/**
+ * A review comment's writes to the pull requests it names. A pull request
+ * whose copy holds its review comments (`reviewCommentsHeld` true) takes the
+ * comment fact directly: replies and edits need no read, while a new root
+ * comment (whose thread node id is not in the payload) or a deletion also
+ * marks the pull for reconciliation. A delivery the copy cannot keep marks
+ * the pull and writes `reviewCommentsHeld` false, so no incomplete set of
+ * review comments is served.
+ */
+async function reviewCommentWrites(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  pulls: readonly string[],
+  payload: Payload | null,
+  fact: FactWrite | null,
+  head: string | null,
+  observedAt: number,
+): Promise<Outcome<readonly TargetWrite[]>> {
+  const held = await ports.storage.run(context, partition, readWorldTargets, {
+    targets: pulls,
+  });
+  if (!held.ok) return held;
+  const stored = new Map(held.value.map((target) => [target.target, target]));
+  const action = payload?.action;
+  const isReplyOrEdit =
+    fact !== null &&
+    (action === "edited" ||
+      (action === "created" && record(fact.value)?.inReplyToId !== null));
+  return ok(
+    pulls.map((target): TargetWrite => {
+      const existing = stored.get(target);
+      const keepsComments = existing?.facts.reviewCommentsHeld?.value === true;
+      if (
+        !keepsComments ||
+        fact === null ||
+        (!Object.hasOwn(existing.facts, fact.fact) &&
+          Object.keys(existing.facts).length >= MOST)
+      )
+        return {
+          ...markPull(target, "pull_request_review_comment"),
+          facts: [
+            {
+              fact: "reviewCommentsHeld",
+              value: false,
+              // The delivery is evidence we observed after the snapshot
+              // that supplied the held marker, regardless of GitHub's
+              // source timestamp. The successor wins a same-millisecond
+              // snapshot write as well as an older one, including when the
+              // target has not been stored yet or its comment fact is absent.
+              version: observedAt + 1,
+            },
+          ],
+        };
+      return {
+        target,
+        kind: "pull",
+        facts: [fact],
+        ...(isReplyOrEdit ? {} : { mark: true }),
+        ...(head === null ? {} : { forHead: head }),
+      };
+    }),
+  );
+}
+
+/**
+ * A review thread's resolved/unresolved write: preserves a previously held
+ * `rootCommentId` when the webhook payload omits `thread.comments`.
+ */
+async function threadWrites(
+  ports: HubPorts,
+  context: UnitContext,
+  partition: string,
+  pulls: readonly string[],
+  fact: FactWrite | null,
+  head: string | null,
+): Promise<Outcome<readonly TargetWrite[]>> {
+  if (fact === null)
+    return ok(
+      pulls.map((target) => markPull(target, "pull_request_review_thread")),
+    );
+  const value = record(fact.value);
+  if (value !== null && "rootCommentId" in value)
+    return ok(pulls.map((target) => pullUpdate(target, fact, head)));
+  const held = await ports.storage.run(context, partition, readWorldTargets, {
+    targets: pulls,
+  });
+  if (!held.ok) return held;
+  const byTarget = new Map(held.value.map((target) => [target.target, target]));
+  return ok(
+    pulls.map((target): TargetWrite => {
+      const prior = record(byTarget.get(target)?.facts[fact.fact]?.value);
+      const root = prior?.rootCommentId;
+      const withRoot =
+        value !== null &&
+        (root === null ||
+          (typeof root === "number" && Number.isSafeInteger(root) && root > 0))
+          ? { ...fact, value: { ...value, rootCommentId: root } }
+          : fact;
+      return pullUpdate(target, withRoot, head);
+    }),
+  );
+}
+
 /** A delivery's writes to the pull requests it names. */
 function pullDeliveryWrites(
   ports: HubPorts,
@@ -347,11 +474,33 @@ function pullDeliveryWrites(
   partition: string,
   event: string,
   delivered: ReturnType<typeof deliveredPullFacts>,
+  observedAt: number,
 ): Promise<Outcome<readonly TargetWrite[]>> | Outcome<readonly TargetWrite[]> {
   const { payload, pulls, fact, head, receivedAt } = delivered;
-  return event === "issue_comment"
-    ? commentWrites(ports, context, partition, pulls, fact, head, receivedAt)
-    : ok(addressedPulls(pulls, event, payload, fact, head));
+  if (event === "issue_comment")
+    return commentWrites(
+      ports,
+      context,
+      partition,
+      pulls,
+      fact,
+      head,
+      receivedAt,
+    );
+  if (event === "pull_request_review_comment")
+    return reviewCommentWrites(
+      ports,
+      context,
+      partition,
+      pulls,
+      payload,
+      fact,
+      head,
+      observedAt,
+    );
+  if (event === "pull_request_review_thread")
+    return threadWrites(ports, context, partition, pulls, fact, head);
+  return ok(addressedPulls(pulls, event, payload, fact, head));
 }
 
 async function applyGitHub(
@@ -367,7 +516,7 @@ async function applyGitHub(
   const delivered = deliveredPullFacts(delivery);
   const { fact, head } = delivered;
   if (delivered.pulls.length > 0)
-    return pullDeliveryWrites(ports, context, partition, event, delivered);
+    return pullDeliveryWrites(ports, context, partition, event, delivered, now);
   if (issueEvent && !reread) return ok([]);
   const location = parsePartition(partition);
   if (!location.ok || location.value.kind !== "repository") return ok([]);
