@@ -167,7 +167,7 @@ jobs:
       # registry's integrity record for the pinned version; no hash of it is
       # kept here. Only the checks leg runs check-plugin.ts.
       - name: Fetch Claude Code for the plugin check
-        if: matrix.part == 'checks'
+        if: matrix.part == 'checks' && (github.event_name != 'pull_request' || contains(needs.areas.outputs.areas, '"plugin"') || contains(needs.areas.outputs.areas, '"gates"') || contains(needs.areas.outputs.areas, '"tools"'))
         env:
           # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
           CLAUDE_CODE_VERSION: 2.1.316
@@ -246,10 +246,13 @@ jobs:
         env:
           # The leg's part of the gate set, and for a tests leg its share of
           # the test files (scripts/gates.ts). Together the legs run every
-          # stage once.
+          # stage once. On pull requests JIG_GATES_BASE lets the checks leg
+          # scope generated-file checks, the plugin check and docs-only runs;
+          # pushes to main leave it empty so every check runs in full.
           JIG_GATES_PART: ${{ matrix.part }}
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
+          JIG_GATES_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
           # The drive-pr-suite job and the website steps below run the
           # separate suites.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"

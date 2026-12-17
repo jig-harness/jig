@@ -27,12 +27,14 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import {
-  gitEnv,
   MARKETPLACE_FILES,
   PLUGIN_DIR,
   writeWorkingArtifact,
 } from "../tools/plugin/artifact.ts";
-import { spawnSync } from "../plugin/shared/guarded-git-spawn.ts";
+import {
+  spawn,
+  withoutLeakyGitEnv,
+} from "../plugin/shared/guarded-git-spawn.ts";
 
 const RULE = "plugin-as-installed";
 
@@ -200,32 +202,94 @@ function resolvesInside(out: string, path: string, target: string): boolean {
   );
 }
 
-/** Whether `claude` runs here; only a missing executable means it does not. */
-function claudeAvailable(): boolean {
-  const result = spawnSync("claude", ["--version"], {
-    env: gitEnv(),
-    timeout: 60_000,
-  });
-  return (result.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT";
+const VALIDATE_TIMEOUT_MS = 120_000;
+
+class PluginValidatorError extends Error {
+  override name = "PluginValidatorError";
 }
 
+export interface PluginCheckOptions {
+  /** Shared concurrency slot limiter (e.g. from scripts/gates-runner.ts). */
+  withSlot?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
+}
+
+type SpawnClaudeResult =
+  | { missing: true }
+  | { missing: false; code: number | null; output: string };
+
+/** Run `claude <args>` asynchronously without blocking the gate runner. */
+function spawnClaude(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Promise<SpawnClaudeResult> {
+  const childEnv = withoutLeakyGitEnv(env);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const child = spawn("claude", args, {
+      env: childEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, VALIDATE_TIMEOUT_MS);
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      stdout += String(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderr += String(chunk);
+    });
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error.code === "ENOENT") resolve({ missing: true });
+      else reject(error);
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(
+          new PluginValidatorError(
+            `claude ${args.join(" ")} did not finish within ${VALIDATE_TIMEOUT_MS / 1000} seconds`,
+          ),
+        );
+        return;
+      }
+      resolve({ missing: false, code, output: stdout + stderr });
+    });
+  });
+}
+
+type ValidateOutcome =
+  | { kind: "missing" }
+  | { kind: "finding"; finding: Finding | null };
+
 /** Run `claude plugin validate --strict` on `target`; a finding when it fails. */
-function validate(target: string, shown: string): Finding | null {
-  const result = spawnSync(
-    "claude",
-    ["plugin", "validate", "--strict", target],
-    {
-      env: gitEnv(),
-      timeout: 120_000,
-    },
-  );
-  if (result.error) throw result.error;
-  if (result.status === 0) return null;
-  return finding(
-    shown,
-    `claude plugin validate --strict fails as installed:\n${(result.stdout + result.stderr).trim()}`,
-    "fix what the validator names; a file only development needs belongs in __tests__/ or is left out by tools/plugin/artifact.ts",
-  );
+async function validate(
+  target: string,
+  shown: string,
+  env: Record<string, string | undefined>,
+  withSlot?: <T>(fn: () => Promise<T>) => Promise<T>,
+): Promise<ValidateOutcome> {
+  const run = () =>
+    spawnClaude(["plugin", "validate", "--strict", target], env);
+  const result = await (withSlot ? withSlot(run) : run());
+  if (result.missing) return { kind: "missing" };
+  if (result.code === 0) return { kind: "finding", finding: null };
+  return {
+    kind: "finding",
+    finding: finding(
+      shown,
+      `claude plugin validate --strict fails as installed:\n${result.output.trim()}`,
+      "fix what the validator names; a file only development needs belongs in __tests__/ or is left out by tools/plugin/artifact.ts",
+    ),
+  };
 }
 
 /** The four JSON files from the built artifact, or why they cannot be read. */
@@ -247,20 +311,29 @@ function readFiles(out: string): Record<string, Json> | string {
 
 /**
  * Claude Code's validator over the artifact: its marketplace (which validates
- * the plugin it lists) and its plugin. Null when `claude` is not here.
+ * the plugin it lists) and its plugin, run asynchronously. Null when `claude`
+ * is not here.
  */
-function validatorFindings(out: string): Finding[] | null {
-  if (!claudeAvailable()) return null;
-  return [
-    validate(out, CLAUDE_MARKETPLACE),
-    validate(join(out, PLUGIN_DIR), PLUGIN_DIR),
-  ].filter((found): found is Finding => found !== null);
+async function validatorFindings(
+  out: string,
+  env: Record<string, string | undefined>,
+  withSlot?: <T>(fn: () => Promise<T>) => Promise<T>,
+): Promise<Finding[] | null> {
+  const outcomes = await Promise.all([
+    validate(out, CLAUDE_MARKETPLACE, env, withSlot),
+    validate(join(out, PLUGIN_DIR), PLUGIN_DIR, env, withSlot),
+  ]);
+  if (outcomes.some((outcome) => outcome.kind === "missing")) return null;
+  return outcomes
+    .map((outcome) => (outcome.kind === "finding" ? outcome.finding : null))
+    .filter((found): found is Finding => found !== null);
 }
 
-export function checkPlugin(
+export async function checkPlugin(
   root = ".",
   env: Record<string, string | undefined> = process.env,
-): number {
+  options: PluginCheckOptions = {},
+): Promise<number> {
   const out = mkdtempSync(join(tmpdir(), "jig-plugin-artifact-"));
   try {
     let written: string[];
@@ -275,7 +348,7 @@ export function checkPlugin(
     }
     const files = readFiles(out);
     if (typeof files === "string") return couldNotCheck(RULE, files, env);
-    const validated = validatorFindings(out);
+    const validated = await validatorFindings(out, env, options.withSlot);
     if (validated === null && env.JIG_REQUIRE_CLAUDE === "1")
       return couldNotCheck(
         RULE,

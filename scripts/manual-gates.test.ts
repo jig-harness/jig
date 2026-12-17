@@ -108,7 +108,8 @@ const full = (run: ReturnType<typeof gateRun>) => {
   expect(testCommand(run)).toEqual(testCommand(explicit));
 };
 
-test("a manual docs change runs the fast checks without an empty test command", () => {
+test("a manual docs change runs the docs checks without code scanners or an empty test command", async () => {
+  const { DOCS_CHECK_NAMES } = await import("./gates-scope.ts");
   const root = fixture();
   put(root, "README.md", "new");
   const run = gateRun(false, undefined, root, {});
@@ -116,8 +117,13 @@ test("a manual docs change runs the fast checks without an empty test command", 
     plan(
       true,
       testStage([], () => []),
-    ).map((s) => s.name),
+    )
+      .filter((s) => DOCS_CHECK_NAMES.has(s.name))
+      .map((s) => s.name),
   );
+  expect(names(run)).not.toContain("bun run lint");
+  expect(names(run)).not.toContain("bun run typecheck");
+  expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
   expect(run.notes.join(" ")).toContain("docs");
 });
 

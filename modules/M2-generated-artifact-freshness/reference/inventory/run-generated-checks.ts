@@ -432,9 +432,17 @@ function parallelCheck(item: CheckItem): boolean {
  * every check runs whatever the earlier ones did, a check that cannot start
  * or times out included, so one run reports every stale artifact.
  */
+export interface RunChecksOptions {
+  /** Shared concurrency slot limiter (e.g. from scripts/gates-runner.ts). */
+  withSlot?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
+  /** Maximum concurrent parallel checks when `withSlot` is not provided. */
+  maxConcurrency?: number | undefined;
+}
+
 export async function runChecks(
   entries: GeneratedEntry[],
   cwd: string,
+  options: RunChecksOptions = {},
 ): Promise<CheckResult[]> {
   const byCheck = new Map<string, GeneratedEntry[]>();
   for (const entry of entries)
@@ -443,7 +451,15 @@ export async function runChecks(
     ([check, owners], index) => ({ check, owners, index }),
   );
   const total = items.length;
-  const concurrency = Math.max(1, Math.min(4, availableParallelism(), total));
+  const limit = options.maxConcurrency ?? 4;
+  const concurrency = Math.max(
+    1,
+    Math.min(limit, availableParallelism(), total || 1),
+  );
+  const run = (command: string, echo: boolean): Promise<ExecutedCheck> =>
+    options.withSlot
+      ? options.withSlot(() => runCheck(command, cwd, echo))
+      : runCheck(command, cwd, echo);
   const results: CheckResult[] = [];
   const heading = (item: CheckItem) =>
     console.log(`[${item.index + 1}/${total}] ${item.check}`);
@@ -465,16 +481,13 @@ export async function runChecks(
     const worker = async (): Promise<void> => {
       while (next < running.length) {
         const i = next++;
-        completed[i] = await runCheck(
-          (running[i] as CheckItem).check,
-          cwd,
-          false,
-        );
+        completed[i] = await run((running[i] as CheckItem).check, false);
       }
     };
-    await Promise.all(
-      Array.from({ length: Math.min(concurrency, running.length) }, worker),
-    );
+    const workers = options.withSlot
+      ? running.length
+      : Math.min(concurrency, running.length);
+    await Promise.all(Array.from({ length: workers }, worker));
     for (let i = 0; i < running.length; i++) {
       const item = running[i] as CheckItem;
       const executed = completed[i] as ExecutedCheck;
@@ -486,13 +499,13 @@ export async function runChecks(
   };
 
   for (const item of items) {
-    if (concurrency > 1 && parallelCheck(item)) {
+    if ((options.withSlot || concurrency > 1) && parallelCheck(item)) {
       batch.push(item);
       continue;
     }
     await flush();
     heading(item);
-    const executed = await runCheck(item.check, cwd, true);
+    const executed = await run(item.check, true);
     console.log(`  ${describe(executed.result)}`);
     record(item, executed);
   }
@@ -526,31 +539,37 @@ function parseArgs(args: string[]): { list: boolean; path: string } {
   return { list, path };
 }
 
-/** The runner; `cwd` is the root the commands run from and paths resolve against. */
-export async function main(
-  args: string[],
-  { cwd = process.cwd() }: { cwd?: string } = {},
-): Promise<number> {
-  const { list, path } = parseArgs(args);
-  const inventory = resolve(cwd, path);
-  const entries = parseInventory(loadYaml(readRegularFile(inventory)));
-  if (list) {
-    for (const entry of entries) console.log(listEntry(entry));
-    return 0;
-  }
-  const findings = inventoryFindings(entries, cwd, repoPath(cwd, inventory));
-  const results = await runChecks(entries, cwd);
+export interface MainOptions extends RunChecksOptions {
+  cwd?: string | undefined;
+  /**
+   * When set, run only the checks for entries matching this predicate;
+   * inventory declaration checks still run over every declared entry.
+   */
+  filter?: ((entry: GeneratedEntry) => boolean) | undefined;
+}
+
+function staleFindings(results: CheckResult[]): Finding[] {
+  const out: Finding[] = [];
   for (const result of results)
     if (result.outcome === "stale")
       for (const entry of result.entries)
-        findings.push({
+        out.push({
           rule: RULE,
           file: entry.outputs[0],
           problem: `stale: \`${result.check}\` exited 1 for ${entry.outputs.join(", ")}`,
           remedy: `run \`${entry.command}\` and commit the result`,
         });
-  reportFindings(findings);
-  const outputs = entries.reduce((n, entry) => n + entry.outputs.length, 0);
+  return out;
+}
+
+function summarizeRun(
+  results: CheckResult[],
+  findings: Finding[],
+  selectedCount: number,
+  totalEntries: number,
+  outputs: number,
+  scoped: boolean,
+): number {
   const undecided = results.filter(
     (r) => r.outcome === "cannot-start" || r.outcome === "undecided",
   );
@@ -567,10 +586,43 @@ export async function main(
     );
     return 1;
   }
+  const noun = totalEntries === 1 ? "entry" : "entries";
+  const scopeNote =
+    scoped && selectedCount < totalEntries
+      ? `${selectedCount} of ${totalEntries} declared ${noun} (declarations verified for all ${totalEntries})`
+      : `${totalEntries} ${noun}`;
   console.log(
-    `${RULE}: OK — ${results.length} check(s) passed for ${outputs} declared output(s) in ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`,
+    `${RULE}: OK — ${results.length} check(s) passed for ${outputs} declared output(s) in ${scopeNote}`,
   );
   return 0;
+}
+
+/** The runner; `cwd` is the root the commands run from and paths resolve against. */
+export async function main(
+  args: string[],
+  { cwd = process.cwd(), filter, withSlot, maxConcurrency }: MainOptions = {},
+): Promise<number> {
+  const { list, path } = parseArgs(args);
+  const inventory = resolve(cwd, path);
+  const entries = parseInventory(loadYaml(readRegularFile(inventory)));
+  if (list) {
+    for (const entry of entries) console.log(listEntry(entry));
+    return 0;
+  }
+  const findings = inventoryFindings(entries, cwd, repoPath(cwd, inventory));
+  const selected = filter ? entries.filter(filter) : entries;
+  const results = await runChecks(selected, cwd, { withSlot, maxConcurrency });
+  findings.push(...staleFindings(results));
+  reportFindings(findings);
+  const outputs = selected.reduce((n, entry) => n + entry.outputs.length, 0);
+  return summarizeRun(
+    results,
+    findings,
+    selected.length,
+    entries.length,
+    outputs,
+    filter !== undefined,
+  );
 }
 
 if (import.meta.main) cli(() => main(process.argv.slice(2)));

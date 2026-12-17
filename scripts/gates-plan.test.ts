@@ -28,11 +28,10 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun run pins",
     ...CHECKS.map((stage) => stage.name),
   ]);
-  // The full set is the fast set followed by the heavy stages, so every
-  // repository check reports before the first of them starts.
+  // The full set prepares the protocol before the quick stages so no batch
+  // waits on a mid-run barrier, followed by the heavy stages.
   const heavy = heavyStages(test).map((stage) => stage.name);
   expect(heavy).toEqual([
-    "bun run --cwd packages/protocol generate",
     "bun run deadcode",
     "bun run audit",
     "bun run quality",
@@ -40,7 +39,11 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun run build",
     "bun run packages",
   ]);
-  expect(full).toEqual([...fast, ...heavy]);
+  expect(full).toEqual([
+    "bun run --cwd packages/protocol generate",
+    ...fast,
+    ...heavy,
+  ]);
   // The repository checks, stated here rather than read back from CHECKS:
   // the lockstep gate first, judging install scripts before anything else.
   expect(CHECKS.map((stage) => stage.name)).toEqual([
@@ -446,8 +449,8 @@ test("a change that selects no test adds no test stage", async () => {
     testStage([], () => []),
   ).map((stage) => stage.name);
   expect(dispatchPlan([], {}).map((stage) => stage.name)).toEqual([
-    ...quick,
     "bun run --cwd packages/protocol generate",
+    ...quick,
     "bun run audit",
   ]);
 });
