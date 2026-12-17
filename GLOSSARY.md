@@ -3466,6 +3466,20 @@ make, use the entry's term instead.
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
   grant to run it and report a result.
+- <a id="workload-identity"></a>**Workload identity** — a verifiable name
+  for software acting on a network. Several running copies of a service
+  can share a name. The [identity study](design/hub-workload-identity-research.md)
+  considers **SPIFFE** (Secure Production Identity Framework for Everyone),
+  a standard for issuing and verifying short-lived credentials for these names.
+  **SPIRE** (SPIFFE Runtime Environment) is one implementation that checks
+  machines and processes before issuing credentials.
+- <a id="agent-executor"></a>**Agent Executor (AX)** — a system that prepares
+  workspaces and runs isolated tasks on a cluster. The [identity study](design/hub-workload-identity-research.md)
+  considers it for future use.
+- <a id="webassembly"></a>**WebAssembly (Wasm)** — a portable instruction
+  format. A runtime executes a module and supplies the functions it may
+  call. The WebAssembly System Interface (WASI) defines common functions
+  for access to resources such as files.
 - <a id="idempotency-key"></a>**Idempotency key** — a stable identifier for
   one intended request or effect. A receiver can recognize a retry and
   return the recorded result without repeating the action.
