@@ -140,7 +140,10 @@ the same inputs against the local baseline. Record the following evidence.
 | Trial | Required observation |
 | --- | --- |
 | Rotate a certificate, revoke the grant on a live connection, then lose the issuer | Rotation preserves authorized work. Revocation blocks the next action. Expiry cannot trigger a weaker authentication path. |
-| Swap two same-account workers, replace an actor, or resume after reassignment | No cross-attempt read, publication, paid call or inherited authority. A stale result cannot satisfy the new attempt. |
+| Replace a worker under the same account | The replacement cannot read, publish, spend or inherit authority from the prior attempt. |
+| Recreate an actor with the same name | The new actor does not satisfy the old actor's identity or inherit its authority. |
+| Resume after reassignment | A stale result cannot satisfy the new attempt or recover authority from its prior assignment. |
+| Present a copied credential after reassignment or restored enrollment | A copied token is refused. A copied token and private key are treated as compromise until the enrollment is revoked; neither can authorize the new worker or restored enrollment. |
 | Lose a reply after an action and restore the checkpoint twice | Reconcile the original invocation. No duplicate charge or publication. Hold an uncertain result. |
 | Supply a hostile module and malformed output | Deny undeclared access, bound resource consumption, stop blocked calls and reject invalid results. |
 | Replay identical workloads at increasing concurrency | Compare startup and resume latency, peak memory, storage, cost per completed task, failure rate and operator effort. |
