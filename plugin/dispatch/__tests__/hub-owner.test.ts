@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { DRAIN_MS, LEASE_MS } from "../../hub/core/claim-operations.ts";
 import {
   OWNER_CALL_MS,
+  OWNER_LEASE_REUSE_MS,
   type OwnerLeases,
   ownerSession,
 } from "../lib/hub-owner.ts";
 import {
+  OWNER_EFFECT_MS,
   type OwnerDuty,
   ownerLaunchDeadline,
   runOwnerEffect,
@@ -61,6 +63,7 @@ test("a failed renewal suspends every owner duty while drive and pickup launch c
   for (const duty of duties) await runOwnerEffect(check, duty, run(duty));
   expect(effects).toEqual([...duties]);
   online = false;
+  now += OWNER_LEASE_REUSE_MS;
   for (const duty of duties) await runOwnerEffect(check, duty, run(duty));
   await runOwnerLaunch(check, "epic-accept", run("epic-accept"));
   now += 60 * 60_000;
@@ -68,7 +71,7 @@ test("a failed renewal suspends every owner duty while drive and pickup launch c
   await runOwnerLaunch(check, "rearm", run("rearm"));
   await runOwnerLaunch(check, "pickup", run("pickup"));
   expect(effects).toEqual([...duties, "rearm", "pickup"]);
-  expect(renewed).toBe(duties.length + 1);
+  expect(renewed).toBe(1);
 });
 
 test("steward resumes and decisions require a fresh permit at launch and replay", async () => {
@@ -99,10 +102,11 @@ test("a long tick uses its renewed lease and still requires a full drain margin 
   const permit = session.permit(REPO, true);
   now = LEASE_MS - 10_000;
   expect(await permit("steward")).toBe(true);
-  now += 15_000;
+  now += OWNER_LEASE_REUSE_MS;
   expect(session.owner(REPO, true)).toBe(true);
   expect(await permit("epic-accept")).toBe(true);
   remaining = DRAIN_MS - 1;
+  now += OWNER_LEASE_REUSE_MS;
   expect(await permit("epic-accept")).toBe(false);
 });
 
@@ -122,7 +126,140 @@ test("a delayed success cannot start an owner effect after the renewal deadline"
   );
   const permit = session.permit(REPO, true);
   const launch = async () => "started";
+  now = OWNER_LEASE_REUSE_MS;
   expect(await runOwnerLaunch(permit, "epic-accept", launch)).toBeUndefined();
   expect(await runOwnerLaunch(permit, "steward", launch)).toBeUndefined();
   expect(attempts).toBe(1);
+});
+
+test("repeated ownerPermit calls within the reuse window reuse a valid lease without firing renew bursts", async () => {
+  let now = 0;
+  let renewals = 0;
+  const session = ownerSession(
+    leased(now),
+    now,
+    async () => {
+      renewals++;
+      return leased(now);
+    },
+    () => now,
+  );
+  const permit = session.permit(REPO, true);
+  // Simulate ~176 owner checks across ~276 ms during a single tick's apply phase.
+  for (let i = 0; i < 176; i++) {
+    now += i % 2 === 0 ? 1 : 2;
+    expect(await permit("labels")).toBe(true);
+  }
+  expect(renewals).toBe(0);
+
+  // Once the reuse window elapses, one renewal refreshes the lease and covers subsequent checks.
+  now = OWNER_LEASE_REUSE_MS;
+  expect(await permit("board")).toBe(true);
+  expect(renewals).toBe(1);
+  for (let i = 0; i < 50; i++) {
+    now += 10;
+    expect(await permit("notice")).toBe(true);
+  }
+  expect(renewals).toBe(1);
+});
+
+test("lease reuse window preserves the online release drain margin and rejects non-monotonic clocks or paused reuse", async () => {
+  expect(OWNER_LEASE_REUSE_MS + OWNER_EFFECT_MS).toBeLessThan(DRAIN_MS);
+  let now = 10_000;
+  let reuseAllowed = true;
+  let renewals = 0;
+  const session = ownerSession(
+    leased(now),
+    now,
+    async () => {
+      renewals++;
+      return reuseAllowed ? leased(now) : null;
+    },
+    () => now,
+    () => reuseAllowed,
+  );
+  const permit = session.permit(REPO, true);
+  // A clock jump backward never reuses a cached lease and fails closed.
+  now = 9_999;
+  expect(await permit("labels")).toBe(false);
+  expect(renewals).toBe(1);
+  // Disabling reuse (e.g. hub read became unreachable) forces renewal and fails closed.
+  reuseAllowed = false;
+  now = 10_000;
+  expect(await permit("board")).toBe(false);
+  expect(renewals).toBe(2);
+});
+
+test("a cached lease whose remaining margin falls below drainMs renews instead of reusing", async () => {
+  let now = 0;
+  let renewals = 0;
+  const session = ownerSession(
+    leased(now, DRAIN_MS + 2_000),
+    now,
+    async () => {
+      renewals++;
+      return leased(now, LEASE_MS);
+    },
+    () => now,
+  );
+  const permit = session.permit(REPO, true);
+  now = 1_000;
+  expect(await permit("labels")).toBe(true);
+  expect(renewals).toBe(0);
+  // Still inside the reuse window (3 s < 15 s), but remaining lease (59 s) < DRAIN_MS (60 s).
+  now = 3_000;
+  expect(await permit("board")).toBe(true);
+  expect(renewals).toBe(1);
+});
+
+test("concurrent ownerPermit calls past the reuse window coalesce into a single renewal", async () => {
+  const now = OWNER_LEASE_REUSE_MS;
+  let renewals = 0;
+  const session = ownerSession(
+    leased(0),
+    0,
+    async () => {
+      renewals++;
+      await Bun.sleep(10);
+      return leased(now);
+    },
+    () => now,
+  );
+  const permit = session.permit(REPO, true);
+  const results = await Promise.all([
+    permit("labels"),
+    permit("board"),
+    permit("notice"),
+  ]);
+  expect(results).toEqual([true, true, true]);
+  expect(renewals).toBe(1);
+});
+
+test("a tick with many owner-gated operations reaches board answer settlement without tripping on redundant renews", async () => {
+  let now = 0;
+  let renewals = 0;
+  let settled = 0;
+  const session = ownerSession(
+    leased(now),
+    now,
+    async () => {
+      renewals++;
+      // Simulate transient contention that would have tripped on a burst (e.g. call #21).
+      if (renewals >= 21) return null;
+      return leased(now);
+    },
+    () => now,
+  );
+  const permit = session.permit(REPO, true);
+  for (let i = 0; i < 176; i++) {
+    now += 1;
+    expect(await runOwnerEffect(permit, "labels", async () => i)).toBe(i);
+  }
+  const answered = await runOwnerEffect(permit, "board", async () => {
+    settled++;
+    return "settled";
+  });
+  expect(answered).toBe("settled");
+  expect(settled).toBe(1);
+  expect(renewals).toBe(0);
 });

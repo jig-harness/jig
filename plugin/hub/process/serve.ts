@@ -76,6 +76,12 @@ import { serveOwnerPresence } from "./owner-presence.ts";
 
 /** What a running hub bound, in the database directory. */
 const SERVE_RECORD = "serve.json";
+/**
+ * How long a host-protocol write waits asynchronously for another writer's
+ * SQLite lock before answering busy: short enough to stay inside a host's
+ * two-second call deadline, long enough to ride out brief worker writes.
+ */
+const HOST_BUSY_WAIT_MS = 750;
 
 /** What `serve.json` holds. */
 export interface ServeRecord {
@@ -421,8 +427,14 @@ export async function startHub(
     disableRecords: disableRecordFile(disablePath),
   };
   // Give webhook admissions and scheduled writes time to take the lock.
-  // Host calls use the same connection directly and can still fail fast.
+  // Host protocol writes retry briefly without blocking the listeners' thread,
+  // while world reads and changes keep the raw connection (world reads fail
+  // fast to return held copies, and changes uses its own busy loop).
   const base = { ...hostBase, storage: retryBusyStorage(storage, systemClock) };
+  const hostWriteBase = {
+    ...hostBase,
+    storage: retryBusyStorage(storage, systemClock, HOST_BUSY_WAIT_MS),
+  };
   const prepared = await prepareHostServing(base, settings);
   if (!prepared.ok) {
     sqlite.close();
@@ -481,7 +493,7 @@ export async function startHub(
     host: observedHostRoutes(
       hostBase,
       hostRoutes({
-        ports: hostBase,
+        ports: hostWriteBase,
         identity,
         releaseAt: version.ok ? version.value.releaseAt : 0,
         readWorld: hostWorldReader(

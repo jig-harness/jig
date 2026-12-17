@@ -28,6 +28,13 @@ import type { TickBound } from "./sources/bounded.ts";
 
 /** A signed answer may authorize an effect only within its request deadline. */
 export const OWNER_CALL_MS = 2_000;
+/**
+ * How long a signed owner lease from `hello` or `renew` may be reused before
+ * renewing again. Stays well inside `DRAIN_MS - OWNER_EFFECT_MS` (30 s) so an
+ * online release drain (60 s) outlasts any effect started under a reused lease.
+ */
+export const OWNER_LEASE_REUSE_MS = 15_000;
+const OWNER_RETRY_MIN_ROOM_MS = 250;
 
 export interface OwnerLeases {
   readonly host: string;
@@ -105,6 +112,7 @@ function permitted(
   repository: string,
   elapsed: number,
 ): boolean {
+  if (!Number.isFinite(elapsed) || elapsed < 0) return false;
   const lease = snapshot.leases.get(repository);
   return (
     lease?.status === "leased" &&
@@ -193,15 +201,21 @@ export function ownerAuthority(
   };
 }
 
-/** One successful hello for planning, and a fresh renewal at each owner effect. */
+/**
+ * One successful hello for planning, reusing a signed lease within
+ * `OWNER_LEASE_REUSE_MS` while its drain margin holds and renewing once that
+ * window or margin passes.
+ */
 export function ownerSession(
   hello: OwnerLeases,
   started: number,
   renew: (repository: string) => Promise<OwnerLeases | null>,
   elapsedClock: () => number = () => performance.now(),
+  canReuse: () => boolean = () => true,
 ): OwnerSession {
   let unavailable = false;
   const renewed = new Map<string, { snapshot: OwnerLeases; began: number }>();
+  const inFlight = new Map<string, Promise<boolean>>();
   const current = (repository: string) =>
     renewed.get(repository) ?? { snapshot: hello, began: started };
   const owner = (repository: string): boolean => {
@@ -213,18 +227,42 @@ export function ownerSession(
   const permit =
     (repository: string): OwnerPermit =>
     async () => {
-      const { snapshot } = current(repository);
-      const prior = snapshot.leases.get(repository);
-      if (unavailable || prior?.owner !== snapshot.host) return false;
-      const began = elapsedClock();
-      const answer = await renew(repository);
-      const elapsed = elapsedClock() - began;
-      if (answer === null || elapsed >= OWNER_CALL_MS) unavailable = true;
-      if (unavailable || answer === null) return false;
-      // A call that began earlier cannot overwrite a later call's answer.
-      if (began < current(repository).began) return false;
-      renewed.set(repository, { snapshot: answer, began });
-      return permitted(answer, repository, elapsed);
+      const held = current(repository);
+      const prior = held.snapshot.leases.get(repository);
+      if (unavailable || prior?.owner !== held.snapshot.host) return false;
+      const age = elapsedClock() - held.began;
+      if (
+        canReuse() &&
+        age >= 0 &&
+        age < OWNER_LEASE_REUSE_MS &&
+        permitted(held.snapshot, repository, age)
+      ) {
+        return true;
+      }
+      const pending = inFlight.get(repository);
+      if (pending !== undefined) return pending;
+      const refresh = (async () => {
+        const began = elapsedClock();
+        const answer = await renew(repository);
+        const elapsed = elapsedClock() - began;
+        if (
+          answer === null ||
+          !Number.isFinite(elapsed) ||
+          elapsed < 0 ||
+          elapsed >= OWNER_CALL_MS
+        ) {
+          unavailable = true;
+        }
+        if (unavailable || answer === null) return false;
+        // A call that began earlier cannot overwrite a later call's answer.
+        if (began < current(repository).began) return false;
+        renewed.set(repository, { snapshot: answer, began });
+        return permitted(answer, repository, elapsed);
+      })().finally(() => {
+        if (inFlight.get(repository) === refresh) inFlight.delete(repository);
+      });
+      inFlight.set(repository, refresh);
+      return refresh;
     };
   return { owner, permit };
 }
@@ -288,6 +326,51 @@ interface OwnerSessionOptions {
   stop: (code: string) => void;
 }
 
+async function renewOwnerLease(
+  target: HubTarget & { fingerprint: string },
+  repository: string,
+  credential: string,
+  connected: () => boolean,
+  canRenew: () => boolean,
+) {
+  const started = performance.now();
+  const first = await callHub<unknown>(
+    target,
+    "renew",
+    { leases: [], ownerRepositories: [repository] },
+    { credential, timeoutMs: OWNER_CALL_MS },
+  );
+  if (first.ok) return first;
+  const retryAfterMs = first.failure.retryAfterMs;
+  if (
+    first.failure.protocolCode !== "unavailable" ||
+    retryAfterMs === undefined ||
+    retryAfterMs < 0
+  ) {
+    return first;
+  }
+  const remaining = OWNER_CALL_MS - (performance.now() - started);
+  if (
+    !connected() ||
+    !canRenew() ||
+    retryAfterMs + OWNER_RETRY_MIN_ROOM_MS >= remaining
+  ) {
+    return first;
+  }
+  await Bun.sleep(retryAfterMs);
+  if (!connected() || !canRenew()) return first;
+  const retryTimeout = Math.floor(
+    OWNER_CALL_MS - (performance.now() - started),
+  );
+  if (retryTimeout <= 0) return first;
+  return callHub<unknown>(
+    target,
+    "renew",
+    { leases: [], ownerRepositories: [repository] },
+    { credential, timeoutMs: retryTimeout },
+  );
+}
+
 /** Bind effects to the signed hub session or the allowed legacy owner mode. */
 export function attachOwnerSession({
   root,
@@ -328,31 +411,41 @@ export function attachOwnerSession({
       "the hub returned invalid owner leases",
     );
   return ok(
-    ownerSession(owners, began, async (repository) => {
-      if (!connected() || !canRenew()) return null;
-      const renewed = await callHub<unknown>(
-        target,
-        "renew",
-        { leases: [], ownerRepositories: [repository] },
-        { credential, timeoutMs: OWNER_CALL_MS },
-      );
-      if (!renewed.ok) {
-        const code = renewed.failure.protocolCode ?? renewed.failure.code;
-        log.warn("the dispatcher could not renew the repository owner lease", {
+    ownerSession(
+      owners,
+      began,
+      async (repository) => {
+        if (!connected() || !canRenew()) return null;
+        const renewed = await renewOwnerLease(
+          target,
           repository,
-          code,
-        });
-        stop(code);
-        return null;
-      }
-      const read = readOwnerLeases(renewed.value.body, host);
-      if (read === null) {
-        log.warn("the hub returned an invalid repository owner renewal", {
-          repository,
-        });
-        stop("invalid-owner-renewal");
-      }
-      return read;
-    }),
+          credential,
+          connected,
+          canRenew,
+        );
+        if (!renewed.ok) {
+          const code = renewed.failure.protocolCode ?? renewed.failure.code;
+          log.warn(
+            "the dispatcher could not renew the repository owner lease",
+            {
+              repository,
+              code,
+            },
+          );
+          stop(code);
+          return null;
+        }
+        const read = readOwnerLeases(renewed.value.body, host);
+        if (read === null) {
+          log.warn("the hub returned an invalid repository owner renewal", {
+            repository,
+          });
+          stop("invalid-owner-renewal");
+        }
+        return read;
+      },
+      undefined,
+      () => connected() && canRenew(),
+    ),
   );
 }

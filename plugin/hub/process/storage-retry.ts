@@ -10,12 +10,13 @@ const RETRY_MS = 25;
 export function retryBusyStorage(
   storage: StoragePort,
   clock: Clock,
+  maxWaitMs = BUSY_TIMEOUT_MS,
 ): StoragePort {
   async function retry<Result>(
     context: UnitContext,
     call: () => Promise<Outcome<Result, StorageFailureCode>>,
   ): Promise<Outcome<Result, StorageFailureCode>> {
-    const until = Math.min(context.deadlineAt, clock.now() + BUSY_TIMEOUT_MS);
+    const until = Math.min(context.deadlineAt, clock.now() + maxWaitMs);
     let result = await call();
     while (
       !result.ok &&

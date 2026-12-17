@@ -597,3 +597,82 @@ test("a host receives a retryable refusal when SQLite is locked", async () => {
     writer.value.close();
   }
 });
+
+test("POST /v1/renew rides out a brief concurrent SQLite write lock instead of failing immediately with 503", async () => {
+  const settings = settingsIn(SOCKET_FEED);
+  const stop = new AbortController();
+  stops.push(stop);
+  const started = await startHub({
+    settings,
+    identity,
+    stop: stop.signal,
+    jobs: {
+      module: new URL("./slow-jobs.ts", import.meta.url).href,
+      names: [],
+    },
+  });
+  if (!started.ok) throw new Error(started.failure.reason);
+  const writer = openHubSqlite(join(settings.database, DATABASE_FILE));
+  if (!writer.ok) throw new Error(writer.failure.reason);
+  try {
+    const { credential } = await seedRead(writer.value);
+    // Hold the SQLite write lock briefly (like a concurrent worker transaction)
+    // while sending POST /v1/renew for ownerRepositories.
+    writer.value.client.run("BEGIN IMMEDIATE");
+    const release = setTimeout(() => writer.value.client.run("ROLLBACK"), 100);
+    try {
+      const answer = await fetch(`${url(started.value, "host")}/v1/renew`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${credential}`,
+          "content-type": "application/json",
+          [NONCE_HEADER]: randomToken(),
+        },
+        body: JSON.stringify({
+          leases: [],
+          ownerRepositories: ["acme/widgets"],
+        }),
+        signal: AbortSignal.timeout(2_000),
+      });
+      expect(answer.status).toBe(200);
+      expect(answer.headers.has(SIGNATURE_HEADER)).toBe(true);
+      expect(await answer.json()).toMatchObject({
+        leases: [],
+        ownerLeases: [{ repository: "acme/widgets" }],
+      });
+    } finally {
+      clearTimeout(release);
+    }
+
+    // A lock held longer than the bounded host wait still fails fast with signed 503.
+    writer.value.client.run("BEGIN IMMEDIATE");
+    try {
+      const began = performance.now();
+      const refused = await fetch(`${url(started.value, "host")}/v1/renew`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${credential}`,
+          "content-type": "application/json",
+          [NONCE_HEADER]: randomToken(),
+        },
+        body: JSON.stringify({
+          leases: [],
+          ownerRepositories: ["acme/widgets"],
+        }),
+        signal: AbortSignal.timeout(2_000),
+      });
+      expect(performance.now() - began).toBeLessThan(1_500);
+      expect(refused.status).toBe(503);
+      expect(refused.headers.has(SIGNATURE_HEADER)).toBe(true);
+      expect(await refused.json()).toMatchObject({
+        error: { code: "unavailable", retryMs: expect.any(Number) },
+      });
+    } finally {
+      writer.value.client.run("ROLLBACK");
+    }
+  } finally {
+    writer.value.close();
+    stop.abort();
+    await started.value.stopped;
+  }
+}, 12_000);
