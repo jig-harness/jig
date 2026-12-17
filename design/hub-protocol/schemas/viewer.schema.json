@@ -448,6 +448,10 @@
         "repoId",
         "pullId",
         "prNumber",
+        "headSha",
+        "baseSha",
+        "baseRef",
+        "evidenceRevision",
         "state",
         "linkSource"
       ],
@@ -465,6 +469,18 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 99999999
+        },
+        "headSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "baseRef": {
+          "$ref": "common.schema.json#/$defs/branchName"
+        },
+        "evidenceRevision": {
+          "$ref": "common.schema.json#/$defs/posSeq"
         },
         "title": {
           "type": "string",

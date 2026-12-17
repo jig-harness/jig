@@ -142,6 +142,11 @@ test("linked approvals bind the same revision as their own pull summary", () => 
       payload: { items: [{ linkedPulls: [linked] }], serverTimeMs },
     }),
   ).toEqual([]);
+  linked.headSha = "e".repeat(40);
+  rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
+  linked.headSha = row.approval.target.headSha;
+  linked.baseRef = "other";
+  rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
   linked.pullId = "another";
   rejected({ items: [{ linkedPulls: [linked] }], serverTimeMs });
 });
@@ -267,4 +272,17 @@ test("approval history snapshot retention is bounded and canonicalizes omissions
       Array.from({ length: 1025 }, () => first),
     ),
   ).toBe(false);
+});
+
+test("approval snapshot digests ignore object property insertion order", () => {
+  const first = structuredClone(example.payload.approvalHistory) as Record<
+    string,
+    unknown
+  >;
+  const reordered = Object.fromEntries(
+    Object.entries(first).reverse(),
+  ) as Record<string, unknown>;
+  expect(approvalHistorySnapshotDigest(snapshotSource, [reordered])).toBe(
+    approvalHistorySnapshotDigest(snapshotSource, [first]),
+  );
 });

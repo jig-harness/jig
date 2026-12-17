@@ -87,7 +87,11 @@ function matchesRow(row: Fields, linked: boolean, serverTime: number) {
       target.forgeId !== row.forgeId ||
       target.repoId !== row.repoId ||
       target.pullId !== row.pullId ||
-      target.prNumber !== row.prNumber
+      target.prNumber !== row.prNumber ||
+      target.headSha !== row.headSha ||
+      target.baseSha !== row.baseSha ||
+      target.baseRef !== row.baseRef ||
+      target.evidenceRevision !== row.evidenceRevision
     )
       return false;
     // A linked-pull summary can show approval while the hub is still checking,
