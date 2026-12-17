@@ -1,0 +1,19 @@
+{
+  "kind": "join.redeemed",
+  "v": 1,
+  "id": "join-redeem-01-rep",
+  "replyTo": "join-redeem-01",
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "hostId": "22222222222222222222222222222222",
+    "credentialId": "cred-h2-01",
+    "sealedCredential": "eDI1NTE5X3NlYWxlZF9jcmVkZW50aWFsX2gyXzAx",
+    "grantRevision": 1,
+    "grantExpiresAtMs": 1773676600000,
+    "scope": {
+      "repositories": ["acme/app"],
+      "queues": ["engineering"],
+      "integrationNamespaces": []
+    }
+  }
+}

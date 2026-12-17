@@ -8,6 +8,11 @@ export interface SemanticViolation {
   readonly message: string;
 }
 
+export interface RegistryVerificationResult {
+  readonly registryCount: number;
+  readonly registeredRefs: ReadonlySet<string>;
+}
+
 interface CatalogRow {
   readonly opId: string;
   readonly kind: string;
@@ -67,6 +72,58 @@ function checkLeaseRenewAggregate(
   }
 }
 
+function checkErrorRetryConsistency(
+  data: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  out: SemanticViolation[],
+): void {
+  if (data.kind !== "error" || !isRecord(data.meta)) return;
+  const metaRetry = data.meta.retryMs;
+  const payloadRetry = payload.retryMs;
+  if (
+    typeof metaRetry === "number" &&
+    typeof payloadRetry === "number" &&
+    metaRetry !== payloadRetry
+  ) {
+    out.push({
+      rule: "error-retry-ms-mismatch",
+      message: `error meta.retryMs (${metaRetry}) disagrees with payload.retryMs (${payloadRetry})`,
+    });
+  }
+}
+
+function checkDutyTargetKind(
+  kind: unknown,
+  payload: Record<string, unknown>,
+  out: SemanticViolation[],
+): void {
+  if (kind !== "duty.offered" || !isRecord(payload.target)) return;
+  const targetKind = payload.target.dutyKind;
+  if (typeof targetKind === "string" && payload.dutyKind !== targetKind) {
+    out.push({
+      rule: "duty-kind-mismatch",
+      message: `duty.offered target.dutyKind (${targetKind}) disagrees with payload.dutyKind (${String(payload.dutyKind)})`,
+    });
+  }
+}
+
+function checkInventoryCompletePages(
+  kind: unknown,
+  payload: Record<string, unknown>,
+  out: SemanticViolation[],
+): void {
+  if (kind !== "intake.inventory.submit" || payload.complete !== true) return;
+  if (
+    typeof payload.totalPages !== "number" ||
+    payload.totalPages !== payload.pageSeq
+  ) {
+    out.push({
+      rule: "inventory-complete-total-pages",
+      message: `intake.inventory.submit complete: true requires totalPages === pageSeq (${String(payload.pageSeq)})`,
+    });
+  }
+}
+
 export function checkSharedRuntimeSemantics(
   data: unknown,
 ): readonly SemanticViolation[] {
@@ -74,6 +131,9 @@ export function checkSharedRuntimeSemantics(
   const violations: SemanticViolation[] = [];
   checkTokenWindows(data.payload, violations);
   checkLeaseRenewAggregate(data.kind, data.payload, violations);
+  checkErrorRetryConsistency(data, data.payload, violations);
+  checkDutyTargetKind(data.kind, data.payload, violations);
+  checkInventoryCompletePages(data.kind, data.payload, violations);
   return violations;
 }
 
@@ -113,6 +173,7 @@ function lookupSchemaKindConst(
 interface RegistryContext {
   readonly catalogRows: ReadonlyMap<string, CatalogRow>;
   readonly seen: Set<string>;
+  readonly registeredRefs: Set<string>;
   readonly ajv: Ajv2020;
   readonly schemaIdByFile: ReadonlyMap<string, string>;
   readonly schemaDocsByFile: ReadonlyMap<string, Record<string, unknown>>;
@@ -130,29 +191,30 @@ function resolveFullSchemaRef(
 }
 
 function checkRefAndKind(
-  opId: string,
-  role: "request" | "reply",
+  label: string,
+  role: string,
   schemaRef: unknown,
   expectedKind: unknown,
   ctx: RegistryContext,
 ): void {
   if (schemaRef === undefined) return;
   if (typeof schemaRef !== "string") {
-    ctx.failures.push(`registry ${opId}: ${role}SchemaRef must be a string`);
+    ctx.failures.push(`registry ${label}: ${role}SchemaRef must be a string`);
     return;
   }
   const fullRef = resolveFullSchemaRef(schemaRef, ctx.schemaIdByFile);
   if (fullRef === undefined || ctx.ajv.getSchema(fullRef) === undefined) {
     ctx.failures.push(
-      `registry ${opId}: unresolved ${role}SchemaRef "${schemaRef}"`,
+      `registry ${label}: unresolved ${role}SchemaRef "${schemaRef}"`,
     );
     return;
   }
+  ctx.registeredRefs.add(schemaRef);
   if (typeof expectedKind !== "string") return;
   const actualKind = lookupSchemaKindConst(schemaRef, ctx.schemaDocsByFile);
   if (actualKind !== expectedKind) {
     ctx.failures.push(
-      `registry ${opId}: ${role}Kind "${expectedKind}" mismatches schema const "${actualKind ?? "(none)"}" in ${schemaRef}`,
+      `registry ${label}: ${role}Kind "${expectedKind}" mismatches schema const "${actualKind ?? "(none)"}" in ${schemaRef}`,
     );
   }
 }
@@ -179,6 +241,51 @@ function checkCatalogRowParity(
   }
 }
 
+function checkNamedRefList(
+  opId: string,
+  listName: string,
+  list: unknown,
+  ctx: RegistryContext,
+): void {
+  if (!Array.isArray(list)) return;
+  list.forEach((item, index) => {
+    if (!isRecord(item)) return;
+    checkRefAndKind(
+      `${opId}.${listName}[${index}]`,
+      listName,
+      item.schemaRef,
+      item.kind,
+      ctx,
+    );
+  });
+}
+
+function checkSubOperations(
+  opId: string,
+  list: unknown,
+  ctx: RegistryContext,
+): void {
+  if (!Array.isArray(list)) return;
+  list.forEach((sub, index) => {
+    if (!isRecord(sub)) return;
+    const label = `${opId}.subOperations[${index}]`;
+    if (
+      typeof sub.idempotencyClass !== "string" ||
+      !VALID_IDEMPOTENCY.has(sub.idempotencyClass)
+    ) {
+      ctx.failures.push(`registry ${label}: invalid idempotencyClass`);
+    }
+    checkRefAndKind(
+      label,
+      "request",
+      sub.requestSchemaRef,
+      sub.requestKind,
+      ctx,
+    );
+    checkRefAndKind(label, "reply", sub.replySchemaRef, sub.replyKind, ctx);
+  });
+}
+
 function verifyRegistryEntry(
   entry: unknown,
   index: number,
@@ -188,11 +295,12 @@ function verifyRegistryEntry(
     ctx.failures.push(`registry.json[${index}]: missing string opId`);
     return;
   }
-  const { opId, idempotencyClass } = entry;
-  if (ctx.seen.has(opId)) {
-    ctx.failures.push(`registry.json: duplicate opId ${opId}`);
-  }
+  const { opId, idempotencyClass, route } = entry;
+  if (ctx.seen.has(opId)) ctx.failures.push(`registry.json: duplicate ${opId}`);
   ctx.seen.add(opId);
+  if (typeof route !== "string" || route.length === 0) {
+    ctx.failures.push(`registry ${opId}: missing non-empty route`);
+  }
   if (
     typeof idempotencyClass !== "string" ||
     !VALID_IDEMPOTENCY.has(idempotencyClass)
@@ -208,6 +316,34 @@ function verifyRegistryEntry(
     ctx,
   );
   checkRefAndKind(opId, "reply", entry.replySchemaRef, entry.replyKind, ctx);
+  checkNamedRefList(opId, "alternateReplies", entry.alternateReplies, ctx);
+  checkNamedRefList(opId, "feedEvents", entry.feedEvents, ctx);
+  checkSubOperations(opId, entry.subOperations, ctx);
+}
+
+function isVersionedEnvelopeDef(def: unknown): boolean {
+  if (!isRecord(def) || !isRecord(def.properties)) return false;
+  const { kind, v } = def.properties;
+  return (
+    isRecord(kind) &&
+    typeof kind.const === "string" &&
+    isRecord(v) &&
+    v.const === 1
+  );
+}
+
+function checkAllEnvelopeDefsRegistered(ctx: RegistryContext): void {
+  for (const [file, doc] of ctx.schemaDocsByFile) {
+    if (!isRecord(doc.$defs)) continue;
+    for (const [defName, def] of Object.entries(doc.$defs)) {
+      const ref = `${file}#/$defs/${defName}`;
+      if (isVersionedEnvelopeDef(def) && !ctx.registeredRefs.has(ref)) {
+        ctx.failures.push(
+          `schema envelope ${ref} is not registered in schemas/registry.json`,
+        );
+      }
+    }
+  }
 }
 
 export function verifyOperationRegistry(
@@ -216,13 +352,14 @@ export function verifyOperationRegistry(
   schemaIdByFile: ReadonlyMap<string, string>,
   schemaDocsByFile: ReadonlyMap<string, Record<string, unknown>>,
   failures: string[],
-): number {
+): RegistryVerificationResult {
   const raw: unknown = JSON.parse(
     readFileSync(join(protocolDir, "schemas", "registry.json"), "utf8"),
   );
+  const empty = { registryCount: 0, registeredRefs: new Set<string>() };
   if (!isRecord(raw) || !Array.isArray(raw.operations)) {
     failures.push("schemas/registry.json must contain an operations array");
-    return 0;
+    return empty;
   }
   const catalogRows = parseCatalogRows(
     readFileSync(join(protocolDir, "catalog.md"), "utf8"),
@@ -230,11 +367,13 @@ export function verifyOperationRegistry(
   const ctx: RegistryContext = {
     catalogRows,
     seen: new Set<string>(),
+    registeredRefs: new Set<string>(),
     ajv,
     schemaIdByFile,
     schemaDocsByFile,
     failures,
   };
+  checkNamedRefList("sharedFrames", "shared", raw.sharedFrames, ctx);
   raw.operations.forEach((entry, index) => {
     verifyRegistryEntry(entry, index, ctx);
   });
@@ -243,5 +382,6 @@ export function verifyOperationRegistry(
       failures.push(`catalog.md ${opId}: missing from schemas/registry.json`);
     }
   }
-  return ctx.seen.size;
+  checkAllEnvelopeDefsRegistered(ctx);
+  return { registryCount: ctx.seen.size, registeredRefs: ctx.registeredRefs };
 }

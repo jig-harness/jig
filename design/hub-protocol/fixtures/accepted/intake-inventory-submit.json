@@ -7,6 +7,7 @@
     "scanBoundaryId": "11111111111111111111111111111111",
     "grantRevision": 5,
     "pageSeq": 1,
+    "totalPages": 1,
     "complete": true,
     "consistencyMode": "consistent-snapshot",
     "presentIds": [
@@ -14,6 +15,7 @@
       "ENG-43"
     ],
     "snapshotToken": "snap-lin-01",
+    "providerSnapshotDigest": "sha256:9090909090909090909090909090909090909090909090909090909090909090",
     "confirmedDeletions": [
       {
         "subjectId": "ENG-11",

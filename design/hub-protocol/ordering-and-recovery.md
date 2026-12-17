@@ -57,10 +57,11 @@ newline-delimited UTF-8 tuples:
    supplied by `OP-ID-10` (`policy.sync`).
 4. **`localBurnAttestation` signature input:** Ed25519 signature computed with
    the host's persistent signing key over exact UTF-8 bytes:
-   `jig-burn-v1\n<instanceId>\n<hostId>\n<incarnation>\n<reservationId>\n<invocationId>\n<journalSeq>\n<journalPrevDigest>\n<burnedAtMs>\nlocal-burn-unused`
+   `jig-burn-v1\n<instanceId>\n<hostId>\n<incarnation>\n<reservationId>\n<invocationId>\n<journalSeq>\n<journalPrevDigest>\n<checkpointKind>\n<checkpointSeq>\n<burnedAtMs>\nlocal-burn-unused`
    (binding every burn attestation to the protected single-writer local
-   journal's monotonic `journalSeq` and predecessor digest `journalPrevDigest`
-   for rollback detection).
+   journal's monotonic `journalSeq`, predecessor digest `journalPrevDigest`,
+   and rollback-resistant checkpoint `(checkpointKind, checkpointSeq)` verified
+   against the hub's durable per-host high-water mark).
 5. **`scopeDigest`:** `sha256:<hex>` over `RFC 8785` canonicalization of
    `{ fleetScope, repositories: sorted, ownedHosts: sorted, capabilities: sorted }`.
 6. **Content & bundle digests (`contextBundle`, `body`, `workspace`, `summary`):**
@@ -81,10 +82,10 @@ Every operation in [schemas/registry.json](schemas/registry.json) and
 
 | `idempotencyClass` | Retry & lost-reply rule | Examples |
 | --- | --- | --- |
-| `read-idempotent` | Side-effect-free query; safe to retry freely with a fresh Layer 1 `RFC 9421` nonce | `epoch.fetch`, `host.feed`, `host.resync`, `host.held-state`, `world.read`, `effect.status`, `viewer.snapshot` |
-| `state-idempotent` | Convergent state update guarded by monotonic sequence, generation or tombstone; safe to retry with a fresh Layer 1 nonce | `host.hello`, `host.leave`, `host.ack`, `host.status`, `lease.renew`, `lease.release`, `worker.cancel`, `webhook.github`, `webhook.linear` |
+| `read-idempotent` | Side-effect-free query; safe to retry freely with a fresh Layer 1 `RFC 9421` nonce | `epoch.fetch`, `join.status`, `viewer.token.list`, `host.capacity`, `host.feed`, `host.resync`, `host.held-state`, `world.read`, `effect.status`, `viewer.snapshot` |
+| `state-idempotent` | Convergent state update guarded by monotonic sequence, generation or tombstone; safe to retry with a fresh Layer 1 nonce | `host.hello`, `host.leave`, `host.ack`, `host.status`, `lease.renew`, `lease.release`, `worker.cancel`, `webhook.github`, `webhook.linear`, `viewer.token.revoke` |
 | `keyed-replay` | Mutation keyed by explicit `idempotencyKey` (same key + same canonical payload digest replays stored outcome; same key + different digest fails `409 key-reused`) | `work.claim`, `work.decline`, `work.result`, `effect.reserve`, `effect.abandon`, `effect.reconcile`, `effect.escalate`, `policy.sync`, `work.retry`, `work.hold`, `work.release`, `work.stop` |
-| `at-most-once-no-retry` | Single-use admission or direct external write; **never** retried on lost reply — caller must inspect state (`effect.status` / `host.held-state`) and reconcile or escalate | `effect.consume`, `merge.delegate`, `browser.personal.write`, `slot.pool.start` |
+| `at-most-once-no-retry` | Single-use admission, secret-once issuance, or direct external write; **never** retried on lost reply — caller must inspect state (`effect.status`, `host.held-state`, `viewer.token.list`) and revoke, reconcile or escalate | `join.start`, `join.redeem`, `viewer.token.issue`, `viewer.token.refresh`, `effect.consume`, `merge.delegate`, `browser.personal.write`, `slot.pool.start` |
 | `local-one-use-handoff` | Local subprocess invocation bound to a consumed launch admission receipt; never re-spawned without a fresh reservation/consume after settling the prior launch | `pickup.execute`, `conflict.resolve`, `review.respond`, `ci.repair`, `followup.execute`, `owner.duty` |
 
 ## Serialized write-ahead recovery log and persistence-before-ack
@@ -160,14 +161,20 @@ partition, it atomically records a **resumable invalidation obligation**
 advances the target's shared `latestSourceWatermark` in the same intake
 transaction before returning `202`/`200`:
 
-- **Shared ordering point at admission:** Inside the serialized work-partition
-  decision lock for `work.claim`, `effect.reserve`, and `effect.consume`, the
-  work partition reads the target's committed `latestSourceWatermark` (or
-  acquires the shared target watermark fence against concurrent source commits)
-  and verifies `workAppliedWatermark >= latestSourceWatermark` with zero
-  unapplied obligations before admitting. A concurrent source update cannot
-  commit and acknowledge an invalidation while work admits on an older
-  watermark.
+- **Mandatory shared ordering point through durable admission:** A work
+  partition must **never** read `latestSourceWatermark` without a fence shared
+  with source writers, because a concurrent source commit could land and
+  acknowledge an invalidation between the read and the work-partition recovery
+  log append. Every deciding admission (`work.claim`, `effect.reserve`, and
+  `effect.consume`) must serialize with source commits for `targetKey` through
+  one common ordering point held through the durable admission decision: either
+  (a) hold a shared per-target fence across both the `latestSourceWatermark`
+  verification (`workAppliedWatermark >= latestSourceWatermark` with zero
+  unapplied obligations) and the durable admission recovery-log append, **or**
+  (b) execute an atomic compare-and-append against the target's shared
+  `latestSourceWatermark` at the deciding recovery-log commit (aborting the
+  admission cleanly if a source writer advanced the watermark first). A
+  concurrent source update therefore cannot overtake an admission.
 - **Idempotent apply-by-watermark across crashes:** A background worker (and
   any duplicate webhook delivery) applies each obligation idempotently keyed by
   `(targetKey, sourceWatermark)`: if the work partition already committed
@@ -305,11 +312,17 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
      unverified self-assertion or point-in-time read alone:
      - **(a) Durable pre-handoff local-burn attestation (`local-burn-attestation`):**
        Under the host's protected single-writer admission journal (chained by
-       monotonic `journalSeq` and `journalPrevDigest` for rollback detection,
-       with crash-unknown state), `invocationId` transitioned atomically from
-       `consume-pending` to `burned-unused` **before** any handoff could start
-       (mutually exclusive with `handoff-started`), signed with the persistent
-       Ed25519 signing key (`jig-burn-v1` canonical bytes).
+       monotonic `journalSeq`, predecessor digest `journalPrevDigest`, and a
+       rollback-resistant checkpoint `(checkpointKind: "hub-highwater" |
+       "os-monotonic-counter", checkpointSeq)` with crash-unknown state),
+       `invocationId` transitioned atomically from `consume-pending` to
+       `burned-unused` **before** any handoff could start (mutually exclusive
+       with `handoff-started`), signed with the persistent Ed25519 signing key
+       (`jig-burn-v1` canonical bytes). The hub compares `journalSeq` and
+       `checkpointSeq` against its durable per-host high-water mark
+       (`lastBurnJournalSeq`, `lastBurnCheckpointSeq`) and fails closed
+       (`409 reconciliation-proof-invalid`, keeping exclusivity held) if a
+       restored or rolled-back local journal prefix is presented.
      - **(b) For `launch` after crash/restart (`runtime-fence`):** Invocation-bound
        runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS isolation
        fence (`fenceKind`: `cgroup-exited | job-object-closed |
@@ -317,23 +330,28 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        `observedProcesses: 0`, and `terminalExitObservedAtMs`.
      - **(c) For external writes (`destination-fenced-guarantee`):** Strictly
        Hub-verified destination exclusion (`hubVerifiedAtMs`,
-       `hubVerificationDigest`, with `fenceKind` in `destination-token-revoked |
-       pr-closed-before-push | branch-deleted-and-protected`) proving a
-       potentially submitted request cannot still land. A plain point-in-time
-       forge read (such as observing the remote head moved past expected) or a
-       self-asserted new `incarnation` after a post-handoff crash is **never**
-       sufficient to clear an uncertain push or merge—those must call
-       `effect.escalate` (`OP-EFF-09`) and keep exclusivity held.
+       `hubVerificationDigest` issued via `OP-EFF-03` `effect.status`, with
+       `fenceKind` in `destination-token-revoked | pr-closed-before-push |
+       branch-deleted-and-protected`) proving that even an already-accepted
+       in-flight request for this `invocationId` can no longer commit at the
+       destination. Token revocation combined with a point-in-time ref or
+       reflog read alone does **not** exclude an already-accepted request; a
+       plain point-in-time forge read (such as observing the remote head moved
+       past expected) or a self-asserted new `incarnation` after a post-handoff
+       crash is **never** sufficient to clear an uncertain push or merge—those
+       must call `effect.escalate` (`OP-EFF-09`) and keep exclusivity held.
   4. **`operator-resolved` (Server Admin CLI only — `admin.effect.resolve`, never accepted on `/v1/*`):**
      Authenticated hub administrator runs `jig hub resolve-effect <reservationId>`
      only after establishing **both** verified sender exclusion
      (`senderExclusionProof`: host/process dead or credential revoked so no
      queued write can still depart) **and** verified destination exclusion
-     (`destinationExclusionProof`: destination fence or confirmed applied SHA)
-     alongside `externalCheckSummary`, `operatorId`, `decision` (`applied |
-     absent`), `reason`, and `resolvedAtMs`. Point-in-time log inspection alone
-     is insufficient to clear an uncertain external write; when evidence is
-     inconclusive, the operator keeps exclusivity held.
+     (`destinationExclusionProof`: an invocation-bound destination fence that
+     excludes already-accepted in-flight writes, such as branch deletion plus
+     protection or a confirmed destination commit fence—never merely token
+     revocation plus a point-in-time ref/reflog read) alongside
+     `externalCheckSummary`, `operatorId`, `decision` (`applied | absent`),
+     `reason`, and `resolvedAtMs`. When evidence is inconclusive, the operator
+     keeps exclusivity held.
 
 ## Host incarnation restart and fencing
 
@@ -392,7 +410,7 @@ manual administrator re-approval:
 | `RFC 9421` signature & nonce | `expires - created <= 60s` (±30s skew); nonce retained until `(expires + 30) * 1000` | Rejects expired proofs and closes trailing-skew replay window completely. |
 | Merge readiness evidence | 10-minute active bound (`readinessExpiresAtMs`) | Browser/CLI computes remaining lifetime against `serverTimeMs` offset (not raw client wall clock) and clears rank/command offline when expired. |
 | Delegated merge admission (`ADR-0030`) | 60 seconds (`evidenceCheckedAtMs`) | Every admission fact read within 60s before send. |
-| Startup / post-restore quarantine | Minimum 6 minutes (`quarantineEndsAtMs`) | Accepts `epoch.fetch`, `host.hello`, `host.status`, `host.held-state`, `host.feed` (read-only status/stops, zero new offers), `host.resync`, `work.result`, `lease.release`, `effect.status`, `effect.abandon`, `effect.reconcile`, `effect.escalate`; refuses `work.claim`, `owner.lease.acquire`, `effect.reserve`, `effect.consume` with signed `503 quarantine-active`. |
+| Startup / post-restore quarantine | Minimum 6 minutes (`quarantineEndsAtMs`) | Accepts `epoch.fetch`, `host.hello`, `host.status`, `host.held-state`, `host.feed` (read-only status/stops, zero new offers), `host.resync`, `lease.renew` (returns per-lease `quarantine-active` without extending leases), `work.result`, `lease.release`, `effect.status`, `effect.abandon`, `effect.reconcile`, `effect.escalate`; refuses `work.claim`, `owner.lease.acquire`, `effect.reserve`, `effect.consume` with signed `503 quarantine-active`. |
 
 **Stop/hold propagation and quarantine/outage handling for running workers:**
 
@@ -449,7 +467,7 @@ closed until **all six conditions** of the restore-open predicate hold:
    for fresh admission.
 6. **Verified and advanced source authority bindings:** Advance
    `authorityGeneration` in the protected forge/tracker mode registry per
-   [hosted-hub.md § Recovery](../hosted-hub.md#backup-and-restore) (`OP-EFF-06`)
+   [hosted-hub.md § Recovery](../hosted-hub.md#changing-mode-and-recovering-authority) (`OP-EFF-06`)
    and verify every bound repository and tracker generation (`OP-ID-11`) before
    reopening admissions so pre-restore credentials or stale instances cannot
    publish under the superseded generation.
@@ -485,14 +503,17 @@ flowchart TD
 ## Keyset paging watermarks and recent-done retention
 
 - **HMAC-bound keyset cursors (`PagedCollection<T>`):** Every paginated read
-  (`work.list`, paged `viewer.snapshot`, `host.resync`, `host.held-state`,
-  future `analytics.export`) pins a `watermarkRevision` in its `page` block and
-  binds `page.nextCursor` via HMAC over `(instanceId, audience, principal,
-  grantRevision, scopeDigest, queryDigest, watermarkRevision)`. Changing
+  (`work.list`, `host.capacity`, paged `viewer.snapshot`, `host.resync`,
+  `host.held-state`, `viewer.token.list`, future `analytics.export`) pins a
+  `watermarkRevision` in its `page` block and authenticates `page.nextCursor`
+  via HMAC over `(instanceId, audience, operation, principal, grantRevision,
+  scopeDigest, queryDigest, watermarkRevision, seekTuple)`. Replaying a cursor
+  against a different operation, tampering with its seek tuple, or changing
   `filter` or `sort` between pages fails closed with `400 cursor-invalid`;
-  changing the effective grant fails closed with `403 grant-changed` (or
-  `403 grant-stale`). `offset` pagination is never accepted. Every `sort` list
-  terminates in a deterministic tie-breaker on the stable entity identifier
+  changing the effective grant between requests—or between page construction
+  and reply emission under `OP-EFF-07`—fails closed with `403 grant-changed`
+  (or `403 grant-stale`). `offset` pagination is never accepted. Every `sort`
+  list terminates in a deterministic tie-breaker on the stable entity identifier
   (`workId` on `work.list`) so keyset pages never skip or duplicate rows.
 - **Recent-done retention window:** Completed and cancelled tracker items
   (`workflowState` in `"done" | "cancelled"` with non-null `closedAtMs`) remain

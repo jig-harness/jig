@@ -146,12 +146,15 @@ Stage 3b must close the following cutover parity gaps against the initial
 5. **No merge on phone:** Phone viewports suppress the merge command and
    delegated merge trigger (`OP-EFF-05`), restricting phone interactions to
    triage, Inbox replies, holds and stops.
-6. **Health view economics and circuit-breaker holds:** Health must surface
-   per-model token, prompt-cache hit-rate and time metrics from day-one
-   `usage.tokenBreakdown[]` (distinguishing explicit `0` from omitted
-   unreported cache fields), spend broken down by workflow stage, active
+6. **Health view capacity, aggregate tokens and circuit-breaker holds:**
+   At cutover, Health surfaces host-level aggregate `metrics24h.tokenSummary`
+   (distinguishing explicit `0` from omitted unreported cache fields), active
    `accountWalls[]`, degraded sources (`health.degradedSources[]`), active
-   circuit-breaker holds (`ADR-0021`) and escalated effects (`health.escalatedEffects`).
+   circuit-breaker holds (`ADR-0021`) and escalated effects
+   (`health.escalatedEffects`). Per-model, prompt-cache hit-rate and per-stage
+   breakdown charts are **post-cutover** (`OP-EXT-14` `analytics.export` /
+   Health v2), fed by the day-one `usage.tokenBreakdown[]` capture persisted on
+   every `OP-HOST-07` (`work.result`).
 
 ---
 
@@ -192,10 +195,12 @@ multi-contributor host model:
   whether a peer workstation exists or owns a run.
 - **Shared multi-contributor hosts (`hostKind: "shared"`, `ownerPrincipalId: null`):**
   Render shared pool hosts distinctly from personal machines (`hostKind: "personal"`).
-  On shared hosts serving multiple repositories, display aggregate occupancy
-  (`usedSlots` / `totalSlots`, `availableSlots`) and health posture alongside
-  only the active runs inside the viewer's authorized repository/team grant—
-  never assuming every slot on a shared host belongs to one visible repository.
+  On shared hosts serving multiple repositories, display host-wide posture
+  (`status`, `totalSlots`, `accountWalls[]`, `circuitBreakerStates[]`) alongside
+  grant-filtered workload counts (`OP-VIEW-15` `host.capacity`) and only the
+  active runs inside the viewer's authorized repository/team grant—never
+  leaking unauthorized workload counts by subtraction or assuming every slot on
+  a shared host belongs to one visible repository.
 - **Fleet health cards (`hostCapacityEntry`):** Each host card in Health
   (`viewer.snapshot` `health.hosts[]` or paged `host.capacity`) surfaces:
   - **Liveness and posture:** `displayName`, `hostKind`, `ownership` (`mine`,

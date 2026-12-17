@@ -218,8 +218,12 @@ HTTP `Retry-After` headers.
   output (`stdin`/`stdout`) of an explicitly pinned standalone binary invoked
   directly without a shell or `PATH` search. Messages travel as bounded
   newline-delimited JSON frames (UTF-8, single-line JSON terminated by `\n`,
-  max 16 KiB host-to-worker frame, max 64 KiB worker-to-host frame, zero
-  non-protocol text on `stdout`; diagnostics go strictly to `stderr`).
+  max 64 KiB host-to-worker frame, max 64 KiB worker-to-host frame, zero
+  non-protocol text on `stdout`; diagnostics go strictly to `stderr`). Large
+  thread lists (over 50 items) and full repository/PR context travel inside an
+  immutable local snapshot file (`workerSnapshotFile`) referenced by
+  `snapshot.snapshotPath`, keeping every stdio work-order frame well below the
+  64 KiB limit even with 32 bundles, 32 mounts and 32 connectors.
 
 ### Layer 2: Common JSON envelope
 
@@ -250,7 +254,7 @@ work-order frame uses one closed top-level JSON envelope:
 | `id` | String, `^[A-Za-z0-9._-]{1,128}$` | Stable logical message identifier chosen by the sender; reused unchanged across retries of the same logical message |
 | `replyTo` | Optional string, `^[A-Za-z0-9._-]{1,128}$` | Present on direct replies and coded error responses to correlate the answered request `id`; omitted on requests and unsolicited feed events; never `null` |
 | `payload` | Closed JSON object (`additionalProperties: false`) | Operation-specific fields for `(kind, v)`; contains no duplicated Layer 1 request headers |
-| `meta` | Optional closed JSON object (`additionalProperties: false`) on replies and errors only | Standardized tracing and clock envelope: `{ serverTimeMs, traceId, spanId?, requestId?, retryMs? }` where `traceId` is a 32-char lowercase hex `W3C` trace identifier, `spanId` is a 16-char lowercase hex span identifier, `requestId` is an optional correlation token, and `retryMs` is a non-negative integer duration or `null`. Pairs with Layer 1 `traceparent` across CLI `--json`, MCP, Dashboard, Hub, Dispatcher, Worker and Publisher logs. On `/v1/*` replies, `meta` sits inside the signed response body so `retryMs` and `serverTimeMs` are cryptographically covered by `X-Jig-Signature`. |
+| `meta` | Optional closed JSON object (`additionalProperties: false`) on replies and errors only | Standardized tracing and clock envelope: `{ serverTimeMs, traceId, spanId?, requestId?, retryMs? }` where `traceId` is a non-zero 32-char lowercase hex `W3C` trace identifier, `spanId` is a non-zero 16-char lowercase hex span identifier, `requestId` is an optional correlation token, and `retryMs` is a non-negative integer duration or `null`. Layer 1 `traceparent` is an unsigned transport hint (all-zero trace or span IDs are rejected); Layer 2 `meta` sits inside the signed `/v1/*` response body and is authoritative for `serverTimeMs`, `traceId` and `retryMs`. When both `meta.retryMs` (non-null) and `payload.retryMs` appear on an `error` reply, they must be equal (enforced by the shared runtime validator); when both `meta.serverTimeMs` and `payload.serverTimeMs` appear, they report the same hub clock instant. |
 
 Error responses use `kind: "error"`, `v: 1` (with `replyTo` set to the request
 `id` whenever the request envelope parsed far enough to provide one), and

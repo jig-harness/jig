@@ -105,7 +105,19 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["publicKey", "keyFingerprint", "hostMode", "label"],
+          "required": [
+            "publicKey",
+            "keyFingerprint",
+            "encryptionPublicKey",
+            "encryptionKeyFingerprint",
+            "role",
+            "hostMode",
+            "hostKind",
+            "totalSlots",
+            "label",
+            "requestedScope",
+            "challenge"
+          ],
           "properties": {
             "publicKey": {
               "$ref": "common.schema.json#/$defs/base64UrlToken"
@@ -113,14 +125,39 @@
             "keyFingerprint": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
+            "encryptionPublicKey": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "encryptionKeyFingerprint": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "role": {
+              "type": "string",
+              "enum": ["dispatcher", "integration"]
+            },
             "hostMode": {
               "type": "string",
               "enum": ["dispatcher", "integration"]
+            },
+            "hostKind": {
+              "type": "string",
+              "enum": ["personal", "shared"]
+            },
+            "totalSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
             },
             "label": {
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "requestedScope": {
+              "$ref": "common.schema.json#/$defs/hostScope"
+            },
+            "challenge": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
             }
           }
         }
@@ -151,14 +188,19 @@
           "additionalProperties": false,
           "required": [
             "joinId",
+            "pollToken",
             "userCode",
             "verificationUri",
             "pollIntervalMs",
-            "expiresAtMs"
+            "expiresAtMs",
+            "challenge"
           ],
           "properties": {
             "joinId": {
               "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "pollToken": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
             },
             "userCode": {
               "type": "string",
@@ -176,6 +218,9 @@
             },
             "expiresAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "challenge": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
             }
           }
         }
@@ -198,10 +243,16 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["joinId"],
+          "required": ["joinId", "pollToken", "challenge"],
           "properties": {
             "joinId": {
               "$ref": "common.schema.json#/$defs/hex128"
+            },
+            "pollToken": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "challenge": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
             }
           }
         }
@@ -230,7 +281,7 @@
         "payload": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["joinId", "status"],
+          "required": ["joinId", "status", "challenge"],
           "properties": {
             "joinId": {
               "$ref": "common.schema.json#/$defs/hex128"
@@ -239,8 +290,14 @@
               "type": "string",
               "enum": ["pending", "approved", "denied", "expired"]
             },
+            "challenge": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
             "joinGrantToken": {
               "$ref": "common.schema.json#/$defs/cursorToken"
+            },
+            "redeemChallenge": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
             },
             "retryMs": {
               "$ref": "common.schema.json#/$defs/durationMs"
@@ -268,18 +325,30 @@
           "additionalProperties": false,
           "required": [
             "joinGrantToken",
+            "redeemChallenge",
             "hostKeyFingerprint",
-            "hubKeyFingerprint"
+            "encryptionKeyFingerprint",
+            "hubKeyFingerprint",
+            "hostProofSignature"
           ],
           "properties": {
             "joinGrantToken": {
               "$ref": "common.schema.json#/$defs/cursorToken"
             },
+            "redeemChallenge": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
             "hostKeyFingerprint": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "encryptionKeyFingerprint": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
             "hubKeyFingerprint": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "hostProofSignature": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
             }
           }
         }
@@ -312,6 +381,7 @@
             "instanceId",
             "hostId",
             "credentialId",
+            "sealedCredential",
             "grantRevision",
             "grantExpiresAtMs",
             "scope"
@@ -325,6 +395,9 @@
             },
             "credentialId": {
               "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "sealedCredential": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
             },
             "grantRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
@@ -388,6 +461,15 @@
             },
             "ownerEligible": {
               "type": "boolean"
+            },
+            "hostKind": {
+              "type": "string",
+              "enum": ["personal", "shared"]
+            },
+            "totalSlots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
             },
             "previousIncarnation": {
               "$ref": "common.schema.json#/$defs/idToken"
@@ -576,6 +658,9 @@
             },
             "rotatedKey": {
               "type": "boolean"
+            },
+            "sealedCredential": {
+              "$ref": "common.schema.json#/$defs/base64UrlToken"
             },
             "priorCredentialGraceEndsAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
@@ -1089,6 +1174,120 @@
             },
             "alreadyRevoked": {
               "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "viewerTokenListRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "payload"],
+      "properties": {
+        "kind": {
+          "const": "viewer.token.list"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "pageCursor": {
+              "$ref": "common.schema.json#/$defs/cursorToken"
+            }
+          }
+        }
+      }
+    },
+    "viewerTokenListReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "v", "id", "replyTo", "payload"],
+      "properties": {
+        "kind": {
+          "const": "viewer.token.list"
+        },
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "replyTo": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "meta": {
+          "$ref": "common.schema.json#/$defs/replyMeta"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["items", "page", "serverTimeMs"],
+          "properties": {
+            "items": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "tokenId",
+                  "tokenClass",
+                  "capabilities",
+                  "createdAtMs",
+                  "expiresAtMs",
+                  "revokedAtMs"
+                ],
+                "properties": {
+                  "tokenId": {
+                    "$ref": "common.schema.json#/$defs/hex128"
+                  },
+                  "tokenClass": {
+                    "type": "string",
+                    "enum": ["human-cli", "human-mcp", "service-read"]
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/viewerCapability"
+                    }
+                  },
+                  "repositories": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/repoSlug"
+                    }
+                  },
+                  "createdAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  },
+                  "expiresAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  },
+                  "revokedAtMs": {
+                    "$ref": "common.schema.json#/$defs/nullableEpochMs"
+                  }
+                }
+              }
+            },
+            "page": {
+              "$ref": "common.schema.json#/$defs/pageInfo"
+            },
+            "serverTimeMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
             }
           }
         }

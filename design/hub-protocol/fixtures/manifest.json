@@ -927,6 +927,157 @@
         "minimum"
       ],
       "expectedInstancePath": "/payload/appliedConfigRevision"
+    },
+    {
+      "path": "accepted/join-start.json",
+      "schemaRef": "identity.schema.json#/$defs/joinStartRequest",
+      "expect": "accept",
+      "description": "Unified join.start with persistent Ed25519 key, ephemeral X25519 encryption key, role, hostKind, totalSlots, requestedScope and challenge"
+    },
+    {
+      "path": "accepted/join-started.json",
+      "schemaRef": "identity.schema.json#/$defs/joinStartedReply",
+      "expect": "accept",
+      "description": "join.started reply carrying separate secret pollToken and echoed challenge"
+    },
+    {
+      "path": "accepted/join-status.json",
+      "schemaRef": "identity.schema.json#/$defs/joinStatusRequest",
+      "expect": "accept",
+      "description": "join.status poll authenticating with pollToken and fresh challenge"
+    },
+    {
+      "path": "accepted/join-redeem.json",
+      "schemaRef": "identity.schema.json#/$defs/joinRedeemRequest",
+      "expect": "accept",
+      "description": "join.redeem presenting joinGrantToken, redeemChallenge, key fingerprints and hostProofSignature"
+    },
+    {
+      "path": "accepted/join-redeemed.json",
+      "schemaRef": "identity.schema.json#/$defs/joinRedeemedReply",
+      "expect": "accept",
+      "description": "join.redeemed reply delivering X25519 sealedCredential and approved scope"
+    },
+    {
+      "path": "accepted/viewer-token-list.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenListRequest",
+      "expect": "accept",
+      "description": "viewer.token.list request for orphaned token discovery after lost issue/refresh reply"
+    },
+    {
+      "path": "accepted/viewer-token-list-reply.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenListReply",
+      "expect": "accept",
+      "description": "viewer.token.list paged reply returning token metadata without raw secrets"
+    },
+    {
+      "path": "accepted/effect-reserve-pr-ready.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "effect.reserve for forge.write action pr-ready promoting a draft pull request"
+    },
+    {
+      "path": "accepted/effect-reserve-tracker-assign.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "effect.reserve for tracker.write action assign setting pickup assignee"
+    },
+    {
+      "path": "accepted/effect-reserve-git-push-new-branch.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "effect.reserve for git.push creating a new branch with expectedHeadSha: null"
+    },
+    {
+      "path": "accepted/duty-offered-labels.json",
+      "schemaRef": "host.schema.json#/$defs/dutyOfferedEvent",
+      "expect": "accept",
+      "description": "duty.offered for dutyKind labels with structured labelDelta { add, remove }"
+    },
+    {
+      "path": "accepted/artifact-review-reply-content.json",
+      "schemaRef": "worker.schema.json#/$defs/reviewReplyArtifactContent",
+      "expect": "accept",
+      "description": "Closed worker review-reply artifact content schema binding replies to (threadId, threadRevision)"
+    },
+    {
+      "path": "accepted/artifact-pr-draft-content.json",
+      "schemaRef": "worker.schema.json#/$defs/prDraftArtifactContent",
+      "expect": "accept",
+      "description": "Closed worker pr-draft artifact content schema separating title, body and draft"
+    },
+    {
+      "path": "accepted/worker-snapshot-file.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "accept",
+      "description": "Closed local workerSnapshotFile schema staged at snapshotRef"
+    },
+    {
+      "path": "accepted/host-batch-config-updated.json",
+      "schemaRef": "host.schema.json#/$defs/hostBatchReply",
+      "expect": "accept",
+      "description": "host.batch carrying closed host.config.updated feed event"
+    },
+    {
+      "path": "rejected/work-result-terminal-with-proposed.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects work.result combining resultKind: terminal with outcome: proposed",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "rejected/shared-host-with-personal-owner.json",
+      "schemaRef": "viewer.schema.json#/$defs/hostCapacityReply",
+      "expect": "reject",
+      "description": "Rejects host.capacity shared host carrying a non-null personal ownerPrincipalId",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/items/0"
+    },
+    {
+      "path": "rejected/error-conflicting-retry-ms.json",
+      "schemaRef": "common.schema.json#/$defs/errorEnvelope",
+      "expect": "reject",
+      "description": "Rejects error envelope where meta.retryMs conflicts with payload.retryMs",
+      "expectedSemanticRule": "error-retry-ms-mismatch"
+    },
+    {
+      "path": "rejected/trace-id-all-zeros.json",
+      "schemaRef": "viewer.schema.json#/$defs/workListReply",
+      "expect": "reject",
+      "description": "Rejects all-zero W3C traceId inside reply meta",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/meta/traceId"
+    },
+    {
+      "path": "rejected/duty-offered-mismatched-kind.json",
+      "schemaRef": "host.schema.json#/$defs/dutyOfferedEvent",
+      "expect": "reject",
+      "description": "Rejects duty.offered where target.dutyKind disagrees with payload.dutyKind",
+      "expectedSemanticRule": "duty-kind-mismatch"
+    },
+    {
+      "path": "rejected/inventory-complete-missing-total-pages.json",
+      "schemaRef": "sources.schema.json#/$defs/intakeInventorySubmitRequest",
+      "expect": "reject",
+      "description": "Rejects complete: true inventory submit missing totalPages === pageSeq",
+      "expectedSemanticRule": "inventory-complete-total-pages"
+    },
+    {
+      "path": "rejected/join-redeem-missing-host-proof.json",
+      "schemaRef": "identity.schema.json#/$defs/joinRedeemRequest",
+      "expect": "reject",
+      "description": "Rejects join.redeem missing required hostProofSignature",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload"
     }
   ]
 }

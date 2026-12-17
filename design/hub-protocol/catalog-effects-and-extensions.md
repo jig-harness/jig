@@ -16,9 +16,9 @@ closed `effectKind` with effect-specific typed `target` and settlement proofs:
 | `effectKind` | What it admits | Required typed `target` fields | Source precondition enforced at destination | Required `appliedProof` on `confirmed-applied` |
 | --- | --- | --- | --- | --- |
 | `launch` | One local worker process spawn by the dispatcher | `workflow`, `model`, `workspaceDigest`, `bindingAuthorityGeneration` | Host-local single-writer admission journal + verified OS/runtime confinement | `launch-started` (`workerRunId`, `startedAtMs`) moves `possibly-started` → `running`; `launch-exited` (`workerRunId`, `exitCode`, `zeroLiveProcesses: true`, `exitedAtMs`) moves `running` → `settled` and releases launch exclusivity |
-| `git.push` | One git branch push by the trusted host publisher | `repo`, `branch`, `expectedHeadSha`, `expectedNewHeadSha`, `patchDigest`, `bindingAuthorityGeneration` | Git atomic compare-and-swap (`--force-with-lease` / expected old object ID) | `git-push-applied`: `observedCommitSha` (`=== expectedNewHeadSha`), `observedAtMs` |
-| `forge.write` | One PR open (`pr-open`), comment, label update, review reply, release tag or steward `rerun-checks` | `pr-open`: `action`, `repo`, `baseBranch`, `headBranch`, `titleDigest`, `bodyDigest`, `bindingAuthorityGeneration`; existing PR: `action`, `repo`, `prNumber`, `bodyDigest`, `bindingAuthorityGeneration`, optional `threadId`/`threadRevision` | Fresh source recheck; idempotent marker/occurrence key | `forge-write-applied`: `forgeRecordId`, `observedAtMs` |
-| `tracker.write` | One tracker issue transition, claim, comment or follow-up create | `sourceInstanceId`, `itemId`, `action`, `bodyDigest`, `bindingAuthorityGeneration` | Shared tracker item exclusivity in work partition + fresh source recheck | `tracker-write-applied`: `trackerRevision`, `observedAtMs` |
+| `git.push` | One git branch push by the trusted host publisher | `repo`, `branch`, `expectedHeadSha` (`gitSha40`, or `null` when creating a new branch on pickup), `expectedNewHeadSha`, `patchDigest`, `bindingAuthorityGeneration` | Git atomic compare-and-swap (`--force-with-lease` / expected old object ID or all-zero object ID for new branch) | `git-push-applied`: `observedCommitSha` (`=== expectedNewHeadSha`), `observedAtMs` |
+| `forge.write` | One draft PR open (`pr-open`, creates draft by default), ready-for-review promotion (`pr-ready`), comment, label update, review reply, release tag or steward `rerun-checks` | `pr-open`: `action`, `repo`, `baseBranch`, `headBranch`, `titleDigest`, `bodyDigest`, `bindingAuthorityGeneration`; existing PR: `action` (`pr-ready | comment | reply-thread | resolve-thread | label-set | release-tag | rerun-checks`), `repo`, `prNumber`, `bodyDigest`, `bindingAuthorityGeneration`, optional `threadId`/`threadRevision` | Fresh source recheck; idempotent marker/occurrence key | `forge-write-applied`: `forgeRecordId`, `observedAtMs` |
+| `tracker.write` | One tracker issue assignment (`assign`), transition, label update, comment or follow-up create | `sourceInstanceId`, `itemId`, `action` (`assign | state-transition | label-set | comment | create-followup`), optional `assignee`, `bodyDigest`, `bindingAuthorityGeneration` | Shared tracker item exclusivity in work partition + fresh source recheck | `tracker-write-applied`: `trackerRevision`, `observedAtMs` |
 | `pr.merge` | One delegated pull request merge (`ADR-0030`) | `repo`, `prNumber`, `expectedHeadSha`, `baseSha`, `mergeMethod`, `bindingAuthorityGeneration` | GitHub API atomic `sha: expectedHeadSha` + dedicated non-bypass GitHub App + post-merge re-read | `pr-merge-applied`: `mergeCommitSha`, `mergedHeadSha` (`=== expectedHeadSha`), `observedAtMs` |
 
 If an indispensable destination condition cannot be enforced atomically, the
@@ -31,7 +31,7 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 - **Sender → Recipient / Audience:** Dispatcher / Trusted Host Publisher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · intended effect on `(workId, attempt, effectKind, idempotencyKey)`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch` + live `leaseId` + current `grantRevision` (+ live `ownerLeaseId` + `ownerGeneration` when acting on an owner duty)
-- **Preconditions:** Host already rechecked authority binding (`OP-ID-11`), policy, source claims, target revision and all write-gating facts at their sources. Supplies `idempotencyKey`, `workId`, `attempt`, `leaseId`, `grantRevision`, `expectedEvidenceRevision`, `effectKind`, typed closed `target` matching `effectKind`, canonical `effectDigest` ([ordering-and-recovery.md § Canonical encodings](ordering-and-recovery.md#canonical-encodings-and-digest-definitions)), and optional `ownerLeaseId` + `ownerGeneration`. May run in parallel with `OP-HOST-07` (`work.result` with `resultKind: "proposal"`).
+- **Preconditions:** Host already rechecked authority binding (`OP-ID-11`), policy, source claims, target revision and all write-gating facts at their sources. Supplies `idempotencyKey`, `workId`, `attempt`, `leaseId`, `grantRevision`, `expectedEvidenceRevision`, `effectKind`, typed closed `target` matching `effectKind`, canonical `effectDigest` ([ordering-and-recovery.md § Canonical encodings](ordering-and-recovery.md#canonical-encodings-and-digest-definitions)), and optional `ownerLeaseId` + `ownerGeneration`. May run in parallel with `OP-HOST-07` (`work.result` with `resultKind: "proposal"`). After a confirmed `git.push` advances the target's `evidenceRevision`, the publisher may refresh `expectedEvidenceRevision` via `OP-HOST-08` (`world.read`) before reserving subsequent `forge.write` (`pr-open`, `reply-thread`) or `tracker.write` effects in the same attempt.
 - **State transition / Durable decision point:** Under serialized work-partition writer lock: verify no unapplied source-to-work invalidation obligation, verify `authorityGeneration`, `bindingAuthorityGeneration`, `grantRevision` enabled locally, live `leaseId`, valid `ownerLeaseId` + `ownerGeneration` (for owner duties), no active stop/hold, `evidenceRevision === expectedEvidenceRevision`, and no interfering reservation or unresolved `possibly-started`/`running`/`possibly-sent`/`escalated` effect on the real source branch or shared tracker item. Append decided reservation to recovery log, commit `reservationId` (60s unconsumed expiry) bound to `effectDigest`, and return `effect.reserved`. Exact repeat under same `idempotencyKey` and digest returns the existing `reservationId`; changed content fails `409 key-reused`. Refusal returns `effect.refused` (with `reservationId` omitted, HTTP `409` or `403`).
 - **Allowed effects:** Reserves exclusivity against rival Jig writers. **Grants no permission to launch or send.**
 - **Transport / Route & Proof:** `POST /v1/effect/reserve` on `host` · Dedicated non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`effect.reserved` or `effect.refused`)
@@ -66,7 +66,7 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · lookup by `reservationId` **or** `idempotencyKey`
 - **Permission:** Enrolled `dispatcher` credential owning the reservation + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
 - **Preconditions:** Exactly one of `reservationId` or `idempotencyKey` supplied
-- **State transition / Durable decision point:** Read-only lookup returning `effect.status` (`reservationId`, optional `invocationId`, `workId`, `attempt`, `effectKind`, `state`: `reserved | abandoned | possibly-started | running | settled | possibly-sent | confirmed-applied | definite-refusal | confirmed-absent | escalated | operator-resolved`, `exclusivityHeld`, optional `admittedAtMs`, optional `evidenceDeadlineAtMs`, `serverTimeMs`). Never returns a signed admission receipt.
+- **State transition / Durable decision point:** Read-only lookup returning `effect.status` (`reservationId`, optional `invocationId`, `workId`, `attempt`, `effectKind`, `state`: `reserved | abandoned | possibly-started | running | settled | possibly-sent | confirmed-applied | definite-refusal | confirmed-absent | escalated | operator-resolved`, `exclusivityHeld`, optional `admittedAtMs`, optional `evidenceDeadlineAtMs`, optional Hub-verified `hubFenceDigest` and `hubFenceVerifiedAtMs` when the hub has independently confirmed an invocation-bound destination exclusion fence usable in `OP-EFF-04`, `serverTimeMs`). Never returns a signed admission receipt.
 - **Allowed effects:** Diagnostic / reconciliation input only; **never reconstructs permission to launch or send from status**. Seeing `state: "reserved"` does not guarantee an in-flight consume will not arrive later—host must call `OP-EFF-08` (`effect.abandon`) to fence a timed-out reserve/consume.
 - **Transport / Route & Proof:** `POST /v1/effect/status` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`effect.status`)
 - **Limits, Timeouts & Retries:** Body max 8 KiB; 2s deadline; safe idempotent retry; allowed during `quarantine-active`
@@ -83,11 +83,11 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
   1. **`confirmed-applied` (host `/v1/effect/reconcile` — mandatory on every successful publication, launch handoff and launch exit):** Must include a typed, non-empty `appliedProof` matching `effectKind` (see table above). For `launch`, `launch-started` transitions `possibly-started` → `running` (retaining launch exclusivity), and **`launch-exited`** (`workerRunId`, `exitCode`, `zeroLiveProcesses: true`, `exitedAtMs`) transitions `running` → `settled` (releasing launch exclusivity while keeping the attempt open for `work.result` and publication). For `git.push`, the hub verifies `observedCommitSha === target.expectedNewHeadSha`; for `pr.merge`, `mergedHeadSha === target.expectedHeadSha`.
   2. **`definite-refusal` (host `/v1/effect/reconcile`):** For authoritative synchronous rejection after handoff on the same `invocationId` with retries disabled (`git --force-with-lease` rejection, HTTP `403`/`405`/`409`, OS spawn error before process start). Must include typed `refusalProof` (`kind`, `httpStatus?`, `observedHeadSha?`, `refusedAtMs`, `reason`). Releases exclusivity cleanly. Ambiguous timeouts or dropped connections are refused with `409 reconciliation-proof-invalid`.
   3. **`confirmed-absent` (host `/v1/effect/reconcile`):** Permitted **only** with:
-     - **(a) Pre-handoff durable local-burn attestation (`local-burn-attestation`):** Signed with host Ed25519 key (`jig-burn-v1` canonical bytes binding `journalSeq` and `journalPrevDigest` for rollback detection) proving `invocationId` transitioned atomically from `consume-pending` to `burned-unused` under the single-writer local journal before any handoff started, **or**
+     - **(a) Pre-handoff durable local-burn attestation (`local-burn-attestation`):** Signed with host Ed25519 key (`jig-burn-v1` canonical bytes binding `journalSeq`, `journalPrevDigest`, `checkpointKind` (`hub-highwater | os-monotonic-counter`) and `checkpointSeq`) proving `invocationId` transitioned atomically from `consume-pending` to `burned-unused` under the single-writer local journal before any handoff started; the hub verifies `journalSeq > lastBurnJournalSeq` and `checkpointSeq >= lastBurnCheckpointSeq` against its durable per-host high-water mark so a restored or rolled-back local journal snapshot fails closed (`409 reconciliation-proof-invalid`), **or**
      - **(b) For `launch` (`runtime-fence`):** Invocation-bound runtime handle (`workerRunId`, `runtimeHandleId`), explicit OS fence (`fenceKind`: `cgroup-exited | job-object-closed | process-group-terminated`) barring future starts, `observedProcesses: 0`, and `terminalExitObservedAtMs`, **or**
-     - **(c) For external writes (`destination-fenced-guarantee`):** Strictly Hub-verified destination exclusion (`fenceKind`: `destination-token-revoked | pr-closed-before-push | branch-deleted-and-protected`, `hubVerifiedAtMs`, `hubVerificationDigest`) proving a potentially submitted mutation cannot still land.
+     - **(c) For external writes (`destination-fenced-guarantee`):** Strictly Hub-verified destination exclusion (`fenceKind`: `destination-token-revoked | pr-closed-before-push | branch-deleted-and-protected`, `hubVerifiedAtMs`, `hubVerificationDigest` issued by the hub via `OP-EFF-03` `effect.status`) proving that even an already-accepted in-flight request for this `invocationId` can no longer commit at the destination. Token revocation combined with a point-in-time forge/reflog read alone does **not** exclude an already-accepted request and fails closed.
      A plain point-in-time forge read (including seeing the branch head moved) or a self-asserted new `incarnation` after a post-handoff crash is **never** sufficient to clear an uncertain push or merge; callers must invoke `OP-EFF-09` (`effect.escalate`).
-  4. **`operator-resolved` (Server Admin CLI only — `admin.effect.resolve`):** Hub administrator establishes **both** verified sender exclusion (`senderExclusionProof`) and verified destination exclusion (`destinationExclusionProof`) alongside `operatorId`, `decision` (`applied | absent`), `externalCheckSummary`, `reason` and `resolvedAtMs` in the recovery log and audit log; keeps the lock when evidence is inconclusive.
+  4. **`operator-resolved` (Server Admin CLI only — `admin.effect.resolve`):** Hub administrator establishes **both** verified sender exclusion (`senderExclusionProof`) and verified destination exclusion (`destinationExclusionProof` excluding already-accepted in-flight requests, not merely token revocation plus a point-in-time read) alongside `operatorId`, `decision` (`applied | absent`), `externalCheckSummary`, `reason` and `resolvedAtMs` in the recovery log and audit log; keeps the lock when evidence is inconclusive.
 - **State transition / Durable decision point:** Under serialized work-partition writer lock: validate proof completely, append decided transition to recovery log with `coordinatorFenceToken`, update effect state (`running | settled | confirmed-applied | definite-refusal | confirmed-absent | operator-resolved`), release exclusivity only on terminal settlement (`settled` for launch, or terminal publication settlement—never while `launch` is `running`), bump `evaluationGeneration`, and return `effect.reconciled`
 - **Allowed effects:** Releases branch/item exclusivity safely so work can advance or be reassigned; a late result from an earlier superseded attempt can inform reconciliation but never settles a later attempt
 - **Transport / Route & Proof:** `POST /v1/effect/reconcile` on `host` (allowed during `quarantine-active`, Layer 1 `RFC 9421` + hub-signed reply) and Server Admin CLI for `operator-resolved`
@@ -417,12 +417,16 @@ are explicitly deferred past cutover.
        (for example, per-launch `$XDG_CONFIG_HOME/opencode/`), zero worker
        credentials, attempt-scoped `ADR-0032` host-brokered read-only connectors,
        and immutable read-only shared `contextBundles[]`.
-    3. **Grant-filtered shared-host visibility:** On a shared host running tasks
-       across several repositories, a viewer sees aggregate host occupancy
-       (`usedSlots` / `totalSlots`, `status`, `unresolvedEffectCount`,
-       `metrics24h`) plus **only** active runs inside their own repository and
-       team grant—never leaking titles, branches or details of unauthorized runs
-       on the same machine.
+    3. **Post-grant shared-host visibility (`OP-VIEW-15`):** On a shared host
+       running tasks across several repositories, the hub applies the viewer's
+       repository and team grant **before** computing workload-derived summaries
+       (`usedSlots`, `availableSlots`, `activeAttemptCount`,
+       `unresolvedEffectCount`, `ownerLeaseRepos[]`, `metrics24h`) for every
+       non-`all` viewer so a viewer can never subtract visible runs from exact
+       host-wide totals to infer hidden work on unauthorized repositories.
+       Host-wide posture fields visible per `fleetScope` tier are explicitly
+       enumerated in `OP-VIEW-15` (`host.capacity`), and `hostCapacityEntry`
+       enforces `ownerPrincipalId: null` whenever `hostKind === "shared"`.
   - **Live membership vs point-in-time historical attribution:** Live dashboards
     filter by current team subtree membership and trigger coarse `reset: true`
     via `scopeDigest` + opaque monotonic `grantRevision` when membership or
@@ -575,18 +579,26 @@ are explicitly deferred past cutover.
        record (`actorPrincipalId`, `beforeDigest`, `afterDigest`,
        `configRevision`, `appliedAtMs`), exposes the active `configRevision` in
        `host.hello`, and emits a `host.config.updated` notice on `host.feed`.
-    2. **On apply at host:** The host fetches the verified YAML, verifies
-       `configDigest`, and **re-validates locally** against its tested-set
-       operational schema and local physical safety ceilings (refusing any
-       sovereign key or ceiling exceedance). If local validation fails, the host
-       keeps its last known-good operational overlay active and reports
-       `rejectedConfigRevision` + `configStatus: "rejected"` + `configErrorCode`
-       in `OP-HOST-03` (`host.status`); on success it atomically replaces
-       `host-managed-config.yaml` and echoes `appliedConfigRevision` +
-       `configStatus: "applied"` in `host.status`.
-- **State transition / Durable decision point:** Serialized directory/host-partition commit writes verified `configYaml`, advances `configRevision`, appends immutable audit log, and emits `host.config.updated`; host independently validates before applying
+    2. **On apply at host (signed readback and monotonic apply guard):** The
+       host fetches the verified YAML through signed per-host readback
+       (`POST /v1/config/get` `host.config.get` on `host`, Layer 1 `RFC 9421` +
+       hub-signed reply), verifies `configDigest`, and executes an atomic
+       **monotonic apply check**: it compares the fetched `configRevision`
+       against its durable `appliedConfigRevision` and **ignores** any delayed
+       fetch with `configRevision <= appliedConfigRevision` (intentional
+       rollbacks publish prior YAML content at a new higher `configRevision`).
+       For any strictly newer revision, the host **re-validates locally**
+       against its tested-set operational schema and local physical safety
+       ceilings (refusing any sovereign key or ceiling exceedance). If local
+       validation fails, the host keeps its last known-good operational overlay
+       active and reports `rejectedConfigRevision` + `configStatus: "rejected"`
+       + `configErrorCode` in `OP-HOST-03` (`host.status`); on success it
+       atomically replaces `host-managed-config.yaml`, persists
+       `appliedConfigRevision = configRevision`, and echoes
+       `appliedConfigRevision` + `configStatus: "applied"` in `host.status`.
+- **State transition / Durable decision point:** Serialized directory/host-partition commit writes verified `configYaml`, advances `configRevision`, appends immutable audit log, and emits `host.config.updated`; host independently validates and enforces monotonic `configRevision > appliedConfigRevision` before applying
 - **Allowed effects:** Updates bounded operational knobs (slot targets below local physical ceilings, schedules, routing preferences) without ever touching host-sovereign identity, credentials, endpoint pins or connector approvals
-- **Transport / Route & Proof:** Deferred `POST /feed/fleet/hosts/:hostId/config` (plus dry-run validate/diff) on `feed`/`auth`, `host.config.updated` on `host.feed`, and cutover-reserved config feedback fields on `OP-HOST-03` (`host.status`)
+- **Transport / Route & Proof:** Deferred `POST /feed/fleet/hosts/:hostId/config` (plus dry-run validate/diff) on `feed`/`auth`, signed host readback `POST /v1/config/get` (`host`), `host.config.updated` on `host.feed`, and cutover-reserved config feedback fields on `OP-HOST-03` (`host.status`)
 - **Limits, Timeouts & Retries:** Max 64 KiB YAML payload; `idempotencyClass: "keyed-replay"`; 5s deadline; optimistic concurrency via `expectedConfigRevision`
 - **Coded failure modes:** `invalid-request`, `unauthorized`, `csrf-failed`, `outside-scope`, `stale-revision`, `key-reused`, `payload-too-large`, `recovery-paused`, `internal-defect`
 
@@ -604,10 +616,13 @@ are explicitly deferred past cutover.
     **zero host re-enrollment** required.
   - Atomically appends an immutable audit record (`actorPrincipalId`,
     `hostId`, previous and new ownership/team assignments, `appliedAtMs`),
-    advances `grantRevision` and recomputes affected `scopeDigest`s, triggering
-    ordered `OP-EFF-07` (`grant.propagate`) and `scopeInvalidation` (`reset: true`)
-    for both the previous and new owners and teams so stale visibility clears
-    immediately.
+    advances `grantRevision` and recomputes `scopeDigest` over the full
+    effective repository, team and visible-host set for every affected viewer,
+    then executes ordered `OP-EFF-07` (`grant.propagate`)—including the
+    in-flight reply fence that rechecks `(grantRevision, scopeDigest)` before
+    emitting any constructed read/poll response—and delivers `scopeInvalidation`
+    (`reset: true`) to both the previous and new owners and teams so no
+    in-flight old-scope response escapes.
 - **State transition / Durable decision point:** Directory partition commits ownership/team reassignment and write-ahead authorization ledger entry atomically, then executes `OP-EFF-07` propagation
 - **Allowed effects:** Reassigns host visibility and team/pool affiliation cleanly when contributors change teams or convert hardware to shared pools without rotating host signing keys
 - **Transport / Route & Proof:** Deferred `POST /feed/fleet/hosts/:hostId/ownership` on `feed`/`auth`

@@ -255,6 +255,7 @@ concurrent human push to `jig/feat-7` advances `evidenceRevision` to `82`
   "payload": {
     "workId": "w7",
     "attempt": 3,
+    "authorityGeneration": 7,
     "repo": "acme/app",
     "prNumber": 7,
     "branch": "jig/feat-7",
@@ -647,6 +648,8 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
       "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0010",
       "journalSeq": 42,
       "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+      "checkpointKind": "hub-highwater",
+      "checkpointSeq": 41,
       "burnedAtMs": 1765900106000,
       "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fdG9rZW5fMDE"
     }
@@ -783,7 +786,7 @@ Because `h1` never transitioned `3b3b...0010` to `handoff-started`, its single-w
 
 ### Path 3B (Crash after handoff): `effect.escalate` (`OP-EFF-09`) → Admin CLI `operator-resolved`
 
-Host `h1` crashes *after* starting `git push` and before receiving the remote reply. On restart, a point-in-time read of the forge or a new host incarnation is **not** sufficient to prove the push cannot still land. `h1` calls `effect.escalate`, keeping exclusivity held and creating an Inbox alert. Only after an operator establishes both **sender exclusion** (the crashed host's transport cannot still submit the push—for example, its installation token was revoked or host reboot fenced the process) and **destination exclusion** (a protected ref update or forge audit check after token revocation proves the push cannot land) may the Server Admin CLI resolve the effect as `absent` (never from point-in-time log inspection alone; when inconclusive, exclusivity stays held).
+Host `h1` crashes *after* starting `git push` and before receiving the remote reply. On restart, a point-in-time read of the forge or a new host incarnation is **not** sufficient to prove the push cannot still land—nor is token revocation combined with a point-in-time ref/reflog read alone, because a request accepted by the forge before revocation can still commit afterward. `h1` calls `effect.escalate`, keeping exclusivity held and creating an Inbox alert. Only after an operator establishes both **sender exclusion** (host rebooted/fenced and installation token revoked so no new request can depart) and an invocation-bound **destination exclusion fence** that excludes already-accepted in-flight writes (here, deleting `refs/heads/jig/feat-12` and applying a branch-creation protection rule so an already-accepted non-create push can never commit) may the Server Admin CLI resolve the effect as `absent`; whenever destination exclusion is inconclusive, exclusivity stays held.
 
 <!-- schema: effects.schema.json#/$defs/effectEscalateRequest -->
 ```json
@@ -833,9 +836,9 @@ Host `h1` crashes *after* starting `git push` and before receiving the remote re
     "operatorId": "admin-alice",
     "decision": "absent",
     "senderExclusionProof": "Host h1 rebooted to inc-20261216-02 and installation token tok-4491 revoked at 1765900350000.",
-    "destinationExclusionProof": "Branch jig/feat-12 head remains ffff... after token revocation and reflog shows no push since 1765900190000.",
-    "externalCheckSummary": "Verified sender token revocation and post-revocation GitHub reflog confirming push cannot land.",
-    "reason": "Both sender and destination exclusion established; safe to release branch lock.",
+    "destinationExclusionProof": "Target ref refs/heads/jig/feat-12 deleted and locked under branch protection rule bp-901 at 1765900380000, excluding any already-accepted in-flight update for invocation 3b3b...0020.",
+    "externalCheckSummary": "Verified sender token revocation and destination branch-delete + protection fence excluding already-accepted writes.",
+    "reason": "Both sender exclusion and invocation-bound destination exclusion fence established; safe to release branch lock.",
     "resolvedAtMs": 1765900400000
   }
 }
@@ -1122,6 +1125,7 @@ If the first `host.leave` commits revocation and its reply is lost, a retry sign
   "payload": {
     "workId": "w410",
     "attempt": 1,
+    "authorityGeneration": 7,
     "repo": "acme/app",
     "itemId": "JIG-410",
     "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1265,6 +1269,7 @@ After `launch-exited`, durable proposal recording, and settled `git.push` of `ji
   "payload": {
     "workId": "w7",
     "attempt": 4,
+    "authorityGeneration": 7,
     "repo": "acme/app",
     "prNumber": 7,
     "headSha": "cccccccccccccccccccccccccccccccccccccccc",
@@ -1316,7 +1321,7 @@ After `launch-exited`, durable proposal recording, and settled `git.push` of `ji
       {
         "artifactId": "reply-thr-901",
         "kind": "review-reply",
-        "relativePath": "replies/thr-901.md",
+        "relativePath": "replies/review-replies.json",
         "digest": "sha256:5252525252525252525252525252525252525252525252525252525252525252",
         "sizeBytes": 420
       }
@@ -1388,6 +1393,134 @@ After `launch-exited`, durable proposal recording, and settled `git.push` of `ji
       "kind": "forge-write-applied",
       "forgeRecordId": "comment:acme/app/7:99812",
       "observedAtMs": 1765903040000
+    }
+  }
+}
+```
+
+---
+
+## Trace 8: Host enrollment and credential redemption (`OP-ID-02`, `OP-ID-04`, `OP-ID-05`)
+
+**Scenario:** A fresh shared dispatcher host generates a persistent Ed25519 signing key (`publicKey` / `keyFingerprint`) and an ephemeral X25519 encryption key (`encryptionPublicKey` / `encryptionKeyFingerprint`), calls `join.start` (`OP-ID-02`), receives a separate secret `pollToken` and `userCode`, polls `join.status` (`OP-ID-04`) until an operator approves both key fingerprints via `OP-ID-03`, and redeems the single-use `joinGrantToken` with a host Ed25519 `hostProofSignature` over `redeemChallenge` (`OP-ID-05`) to obtain its X25519-sealed credential (`sealedCredential`). Both `join.start` and `join.redeem` are `at-most-once-no-retry`: if the `join.redeem` reply is lost, the operator revokes the stale enrollment (`OP-ID-09`) and the host starts a fresh join.
+
+### Step 1: Host calls `join.start` (`OP-ID-02`) and receives `join.started`
+
+<!-- schema: identity.schema.json#/$defs/joinStartRequest -->
+```json
+{
+  "kind": "join.start",
+  "v": 1,
+  "id": "join-start-h2",
+  "payload": {
+    "publicKey": "aG9zdF9lZDI1NTE5X3B1YmxpY19rZXlfZWFfMDI",
+    "keyFingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "encryptionPublicKey": "aG9zdF94MjU1MTlfZXBoZW1lcmFsX2tleV8wMg",
+    "encryptionKeyFingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "role": "dispatcher",
+    "hostMode": "dispatcher",
+    "hostKind": "shared",
+    "totalSlots": 8,
+    "label": "shared-runner-eu2",
+    "requestedScope": {
+      "repositories": ["acme/app"],
+      "queues": ["engineering"],
+      "integrationNamespaces": []
+    },
+    "challenge": "Y2hhbGxlbmdlX2pvaW5fc3RhcnRfMDI"
+  }
+}
+```
+
+<!-- schema: identity.schema.json#/$defs/joinStartedReply -->
+```json
+{
+  "kind": "join.started",
+  "v": 1,
+  "id": "join-start-h2-rep",
+  "replyTo": "join-start-h2",
+  "payload": {
+    "joinId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0002",
+    "pollToken": "c2VjcmV0X3BvbGxfdG9rZW5faDJfMDI",
+    "userCode": "JIG4-K8M2",
+    "verificationUri": "https://hub.example.internal/enroll",
+    "pollIntervalMs": 3000,
+    "expiresAtMs": 1765904600000,
+    "challenge": "Y2hhbGxlbmdlX2pvaW5fc3RhcnRfMDI"
+  }
+}
+```
+
+### Step 2: Host polls `join.status` (`OP-ID-04`) after administrator approval (`OP-ID-03`)
+
+<!-- schema: identity.schema.json#/$defs/joinStatusRequest -->
+```json
+{
+  "kind": "join.status",
+  "v": 1,
+  "id": "join-status-h2-02",
+  "payload": {
+    "joinId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0002",
+    "pollToken": "c2VjcmV0X3BvbGxfdG9rZW5faDJfMDI",
+    "challenge": "Y2hhbGxlbmdlX2pvaW5fc3RhdHVzXzAy"
+  }
+}
+```
+
+<!-- schema: identity.schema.json#/$defs/joinStatusReply -->
+```json
+{
+  "kind": "join.status",
+  "v": 1,
+  "id": "join-status-h2-02-rep",
+  "replyTo": "join-status-h2-02",
+  "payload": {
+    "joinId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0002",
+    "status": "approved",
+    "challenge": "Y2hhbGxlbmdlX2pvaW5fc3RhdHVzXzAy",
+    "joinGrantToken": "signed-grant-v1_h2_9a9a0002_hub-ed25519-sig",
+    "redeemChallenge": "cmVkZWVtX2NoYWxsZW5nZV9oMl8wMg"
+  }
+}
+```
+
+### Step 3: Host redeems `join.redeem` (`OP-ID-05`) and receives `sealedCredential`
+
+<!-- schema: identity.schema.json#/$defs/joinRedeemRequest -->
+```json
+{
+  "kind": "join.redeem",
+  "v": 1,
+  "id": "join-redeem-h2",
+  "payload": {
+    "joinGrantToken": "signed-grant-v1_h2_9a9a0002_hub-ed25519-sig",
+    "redeemChallenge": "cmVkZWVtX2NoYWxsZW5nZV9oMl8wMg",
+    "hostKeyFingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "encryptionKeyFingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "hubKeyFingerprint": "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+    "hostProofSignature": "aG9zdF9lZDI1NTE5X3JlZGVlbV9wcm9vZl9oMl8wMg"
+  }
+}
+```
+
+<!-- schema: identity.schema.json#/$defs/joinRedeemedReply -->
+```json
+{
+  "kind": "join.redeemed",
+  "v": 1,
+  "id": "join-redeem-h2-rep",
+  "replyTo": "join-redeem-h2",
+  "payload": {
+    "instanceId": "hub-prod-eu1",
+    "hostId": "22222222222222222222222222222222",
+    "credentialId": "cred-h2-01",
+    "sealedCredential": "eDI1NTE5X3NlYWxlZF9jcmVkZW50aWFsX2gyXzAx",
+    "grantRevision": 1,
+    "grantExpiresAtMs": 1773676600000,
+    "scope": {
+      "repositories": ["acme/app"],
+      "queues": ["engineering"],
+      "integrationNamespaces": []
     }
   }
 }

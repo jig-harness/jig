@@ -1,0 +1,10 @@
+{
+  "kind": "join.status",
+  "v": 1,
+  "id": "join-status-01",
+  "payload": {
+    "joinId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0001",
+    "pollToken": "c2VjcmV0X3BvbGxfdG9rZW5fMDE",
+    "challenge": "Y2hhbGxlbmdlX2pvaW5fc3RhdHVzXzAx"
+  }
+}

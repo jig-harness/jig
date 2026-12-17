@@ -1,0 +1,22 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "res-pr-ready-01",
+  "payload": {
+    "idempotencyKey": "reserve:w7:3:pr-ready",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 4,
+    "expectedEvidenceRevision": 82,
+    "effectKind": "forge.write",
+    "effectDigest": "sha256:7171717171717171717171717171717171717171717171717171717171717171",
+    "target": {
+      "action": "pr-ready",
+      "repo": "acme/app",
+      "prNumber": 7,
+      "bodyDigest": "sha256:7272727272727272727272727272727272727272727272727272727272727272",
+      "bindingAuthorityGeneration": 7
+    }
+  }
+}

@@ -5,6 +5,7 @@
   "payload": {
     "workId": "w7",
     "attempt": 4,
+    "authorityGeneration": 7,
     "repo": "acme/app",
     "prNumber": 7,
     "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

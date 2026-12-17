@@ -60,7 +60,7 @@
           "$ref": "common.schema.json#/$defs/branchName"
         },
         "expectedHeadSha": {
-          "$ref": "common.schema.json#/$defs/gitSha40"
+          "$ref": "common.schema.json#/$defs/nullableGitSha40"
         },
         "expectedNewHeadSha": {
           "$ref": "common.schema.json#/$defs/gitSha40"
@@ -123,6 +123,7 @@
         "action": {
           "type": "string",
           "enum": [
+            "pr-ready",
             "comment",
             "reply-thread",
             "resolve-thread",
@@ -183,11 +184,15 @@
         "action": {
           "type": "string",
           "enum": [
+            "assign",
             "state-transition",
             "label-set",
             "comment",
             "create-followup"
           ]
+        },
+        "assignee": {
+          "$ref": "common.schema.json#/$defs/nullableString"
         },
         "bodyDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -975,6 +980,12 @@
             "evidenceDeadlineAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             },
+            "hubFenceDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "hubFenceVerifiedAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
+            },
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
             }
@@ -1148,6 +1159,8 @@
         "invocationId",
         "journalSeq",
         "journalPrevDigest",
+        "checkpointKind",
+        "checkpointSeq",
         "burnedAtMs",
         "signature"
       ],
@@ -1175,6 +1188,13 @@
         },
         "journalPrevDigest": {
           "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "checkpointKind": {
+          "type": "string",
+          "enum": ["hub-highwater", "os-monotonic-counter"]
+        },
+        "checkpointSeq": {
+          "$ref": "common.schema.json#/$defs/nonNegSeq"
         },
         "burnedAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"

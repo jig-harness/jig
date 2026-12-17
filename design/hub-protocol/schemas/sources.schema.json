@@ -17,6 +17,9 @@
         "sourceInstanceId": {
           "$ref": "common.schema.json#/$defs/subjectId"
         },
+        "namespace": {
+          "$ref": "common.schema.json#/$defs/subjectId"
+        },
         "itemId": {
           "$ref": "common.schema.json#/$defs/subjectId"
         },
@@ -167,6 +170,10 @@
         "mergeableState": {
           "type": "string",
           "enum": ["clean", "dirty", "blocked", "behind", "unknown"]
+        },
+        "state": {
+          "type": "string",
+          "enum": ["open", "merged", "closed"]
         },
         "unresolvedThreadCount": {
           "type": "integer",
@@ -506,12 +513,18 @@
             "pageSeq": {
               "$ref": "common.schema.json#/$defs/posSeq"
             },
+            "totalPages": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
             "complete": {
               "type": "boolean"
             },
             "consistencyMode": {
               "type": "string",
               "enum": ["consistent-snapshot", "individually-confirmed"]
+            },
+            "providerSnapshotDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
             },
             "presentIds": {
               "type": "array",

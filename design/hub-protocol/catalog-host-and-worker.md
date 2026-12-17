@@ -21,14 +21,15 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · host's authorized scope subscription from `cursor`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch` + current `grantRevision`
 - **Preconditions:** Caller sends `host.feed` (`cursor` nullable, `waitMs` in `0..30000`, optional `maxEvents` in `1..200`, optional piggybacked `ackedStreamSeq` when within 10s ack deadline)
-- **State transition / Durable decision point:** Holds up to 30s and answers immediately with `host.batch` carrying `cursor` (nullable), `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, optional `reset: true` + `resetReason` (`cursor-expired | grant-narrowed | restore-resync`), and `events[]` where each event is one of seven closed kinds:
+- **State transition / Durable decision point:** Holds up to 30s and answers immediately with `host.batch` carrying `cursor` (nullable), `grantRevision`, `grantExpiresAtMs`, `serverTimeMs`, optional `reset: true` + `resetReason` (`cursor-expired | grant-narrowed | restore-resync`), and `events[]` where each event is one of eight closed kinds:
   - `pr.changed` (`streamSeq`, `repo`, `prNumber`, `workId`, `evidenceRevision`, `headSha`, `baseSha`, `mergeableState`)
   - `tracker.changed` (`streamSeq`, `sourceInstanceId`, `itemId`, `workId`, `evidenceRevision`, `state`)
   - `work.offered` (`streamSeq`, `offerId`, `workId`, `repo`, `actionKind`, typed `target` (`pickup` with optional multi-item `subjects[]`, `pr-branch`, or `followup`), `evidenceRevision`, `evaluationGeneration`, `grantRevision`, `offerExpiresAtMs`, optional pinned `contextBundles[]`, optional logical `requiredConnectors[]`)
-  - `duty.offered` (`streamSeq`, `offerId`, `workId`, `repo`, `dutyKind` including `progress-review` and `conflict-rate-refresh`, typed `target` (`dutyKind`, optional `noticeKey`, `occurrenceId`, `epicId`, `prNumber`, `itemId`, `labelDelta`, `boardState`, `defaultBranchSha`), `ownerGeneration`, `evidenceRevision`, `evaluationGeneration`, `grantRevision`, `offerExpiresAtMs`, optional pinned `contextBundles[]`, optional logical `requiredConnectors[]`)
+  - `duty.offered` (`streamSeq`, `offerId`, `workId`, `repo`, `dutyKind` including `progress-review` and `conflict-rate-refresh`, strict per-kind `target` `oneOf` where `target.dutyKind === payload.dutyKind`—including `labelDelta: { add[], remove[] }` for `labels`, `noticeKey`/`occurrenceId` for `notice`, `itemId`/`boardState` for `board`, `epicId` for `epic-accept`, `defaultBranchSha` for `red-base-check`, `prNumber` for `steward`/`followup-settle`/`release-tag`—`ownerGeneration`, `evidenceRevision`, `evaluationGeneration`, `grantRevision`, `offerExpiresAtMs`, optional pinned `contextBundles[]`, optional logical `requiredConnectors[]`)
   - `work.stopped` (`streamSeq`, `scope`, `targetId`, `requestRevision`, `reason`, `cancelActiveAttempt`, `stoppedAtMs`)
   - `grant.changed` (`streamSeq`, `grantRevision`, `grantExpiresAtMs`, `changeKind`, optional `removedRepositories[]`)
   - `repo.default-branch-moved` (`streamSeq`, `repo`, `defaultBranch`, `previousSha`, `newSha`, `observedAtMs`) — triggers `OP-ID-10` (`policy.sync`) on the owner host
+  - `host.config.updated` (`streamSeq`, `configRevision`, `configDigest`, `updatedAtMs`) — notifies host of a new verified operational overlay (`OP-EXT-18`)
 - **Allowed effects:** Dispatcher durably fsyncs received events locally **before** sending `OP-HOST-02` (`host.ack`) or advancing its cursor; immediately reopens the long poll. On `reset: true` or `410 cursor-expired`, runs `OP-HOST-19` (`host.resync`). On `work.stopped`, immediately cancels any matching local worker via `OP-WORK-10` (`worker.cancel`). Offers grant no execution authority until `OP-HOST-04` (`work.claim`) and `OP-EFF-02` (`effect.consume`).
 - **Transport / Route & Proof:** `POST /v1/feed` on `host` · 30s hold under 40s HTTP deadline; Layer 1 `RFC 9421`; hub-signed reply
 - **Limits, Timeouts & Retries:** Max 200 events/batch, max 1 MiB; normal empty reply is `200` success; full-jitter exponential backoff (`15s` base, `300s` cap) on transport error
@@ -55,7 +56,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(hostId, incarnation)` resource telemetry at `hostSampleSeq`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
-- **Preconditions:** `hostSampleSeq` strictly increasing per `(hostId, incarnation)`; reports `sampledAtMs`, `availableSlots` (`0..200`), `activeAttempts` (`0..200`), `degraded` (`boolean`), optional `accountWalls[]` (`{ provider, state, resetsAtMs }`, sanitized—never credentials or personal profiles per `ADR-0028`), and optional hub-managed config feedback fields (`appliedConfigRevision` integer `>= 0`, `rejectedConfigRevision` integer `>= 1`, `configStatus` in `"none" | "applied" | "rejected"`, and bounded hyphenated lowercase `configErrorCode`) so hosts report applied or rejected overlay revisions without a separate cutover polling loop
+- **Preconditions:** `hostSampleSeq` strictly increasing per `(hostId, incarnation)`; reports `sampledAtMs`, `availableSlots` (`0..200`), optional `totalSlots` (`0..200`), optional `hostKind` (`personal | shared`), `activeAttempts` (`0..200`), `degraded` (`boolean`), optional `accountWalls[]` (`{ provider, state, resetsAtMs }`, sanitized—never credentials or personal profiles per `ADR-0028`), and optional hub-managed config feedback fields (`appliedConfigRevision` integer `>= 0`, `rejectedConfigRevision` integer `>= 1`, `configStatus` in `"none" | "applied" | "rejected"`, and bounded hyphenated lowercase `configErrorCode`) so hosts report applied or rejected overlay revisions without a separate cutover polling loop
 - **State transition / Durable decision point:** Replaces older samples in host partition (stale `hostSampleSeq` rejected with `409 stale-revision`); returns `host.status.recorded` (`acceptedSampleSeq`, `serverTimeMs`); if `availableSlots > 0`, triggers work-partition offer selection for eligible work in host's scope
 - **Allowed effects:** Informs hub scheduler and Health view (`fleet` tier); delayed reports never overwrite newer source facts or reopen closed work
 - **Transport / Route & Proof:** `POST /v1/status` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`host.status.recorded`)
@@ -102,7 +103,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(workId, attempt, leaseId)` or `ownerLeaseId`
 - **Permission:** Enrolled `dispatcher` holding the lease + Layer 1 `RFC 9421` + active `incarnation`
 - **Preconditions:** Local attempt or owner duty has finished or aborted (dispatcher reports any still-unresolved effects separately via `OP-EFF-04` / `OP-EFF-09`); sends either a work-lease payload (`idempotencyKey`, `leaseId`, `workId`, `attempt`, `reason`) or an owner-lease payload (`idempotencyKey`, `ownerLeaseId`, `repo`, `ownerGeneration`, `reason`)
-- **State transition / Durable decision point:** Under work-partition lock: marks lease released and returns `lease.released` (`leaseId`, `releasedAtMs`, `exclusivityStillHeld: boolean`). If any `possibly-started`, `running`, `possibly-sent` or `escalated` effect still exists on `(workId, attempt)`, the lease closes while `exclusivityStillHeld` stays `true` until `OP-EFF-04` settles every effect (including `launch-exited` for running launches).
+- **State transition / Durable decision point:** Under work-partition lock: marks lease released and returns `lease.released` carrying either `leaseId` (for work-lease release) or `ownerLeaseId` (for owner-lease release), `releasedAtMs`, and `exclusivityStillHeld: boolean`. If any `possibly-started`, `running`, `possibly-sent` or `escalated` effect still exists on `(workId, attempt)`, the lease closes while `exclusivityStillHeld` stays `true` until `OP-EFF-04` settles every effect (including `launch-exited` for running launches).
 - **Allowed effects:** Frees host claim cleanly; triggers hub re-evaluation only when `exclusivityStillHeld === false` and work remains open
 - **Transport / Route & Proof:** `POST /v1/lease/release` on `host` · Dedicated non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`lease.released`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; idempotent
@@ -115,10 +116,11 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(workId, attempt, evidenceRevision)`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
-- **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, `resultKind` (`"proposal" | "terminal"`), `outcome` (`proposed | completed | superseded | failed | stopped | refused | aborted | escalated`), `evidenceRevision`, `completedAtMs`, optional `patchDigest`, optional `artifactDigests[]`, optional `executionMeta` (omitted when no model ran, e.g., non-LLM owner duties or spawn failures; when present carries `procedure`, `model`, optional `effort`, `exitCode`, `durationMs`, optional `appliedContextBundles[]` `{ bundleId, repoId, commitSha, digest }`, optional `approvedConnectorIds[]`), optional `usage` (omitted when no model ran; when present carries `inputTokens`, `outputTokens`, optional `cachedInputTokens`, optional `estimatedCostMicroUsd`, and structured per-model `tokenBreakdown[]` where each entry carries `{ provider, model, stage?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, startedAtMs, endedAtMs, sourceEventId? }` with non-negative integer counts, `endedAtMs >= startedAtMs`, and strict tri-state semantics where `0` means confirmed zero and omitting optional cache/reasoning keys means unreported), optional `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`), and optional strictly advisory `learningSignals[]` (max 20 entries of `{ signalId, category: "scaffolding" | "config" | "procedure" | "gate" | "rule", targetRef, summaryDigest, artifactId? }`).
-- **State transition / Durable decision point:** Under work-partition writer lock: validate (including `endedAtMs >= startedAtMs` on every `tokenBreakdown[]` entry), append to recovery log, commit result, usage and advisory learning signals once by `(workId, attempt, idempotencyKey)`, and return `work.result.recorded` (`workId`, `attempt`, `recordedAtMs`, `attemptClosed`):
-  - `resultKind: "proposal"` records durable proposal `(attempt, patchDigest)` required before `OP-EFF-02` consumes any patch publication, while keeping the attempt open; may run in parallel with `OP-EFF-01` (`effect.reserve`).
-  - `resultKind: "terminal"` closes the attempt (unless an unresolved effect still holds exclusivity); once terminal commits, any racing `OP-EFF-02` fails with `409 attempt-closed`. A delayed result from a superseded attempt records historical evidence/usage without settling current work or reopening closed work.
+- **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, strict coupled `(resultKind, outcome)` (`resultKind: "proposal"` allows **only** `outcome: "proposed"`; `resultKind: "terminal"` allows **only** `outcome: "completed" | "refused" | "failed" | "aborted"`), `evidenceRevision`, `completedAtMs`, optional `patchDigest`, optional `artifactDigests[]`, optional `executionMeta` (omitted when no model ran, e.g., non-LLM owner duties or spawn failures; when present carries `procedure`, `model`, optional `effort`, `exitCode`, `durationMs`, optional `appliedContextBundles[]` `{ bundleId, repoId, commitSha, digest }`, optional `approvedConnectorIds[]`), optional `usage` (omitted when no model ran; when present carries `inputTokens`, `outputTokens`, optional `cachedInputTokens`, optional `estimatedCostMicroUsd`, and structured per-model `tokenBreakdown[]` where each entry carries `{ provider, model, stage?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, startedAtMs, endedAtMs, sourceEventId? }` with non-negative integer counts, `endedAtMs >= startedAtMs`, and strict tri-state semantics where `0` means confirmed zero and omitting optional cache/reasoning keys means unreported), optional `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`), and optional strictly advisory `learningSignals[]` (max 20 entries of `{ signalId, category: "scaffolding" | "config" | "procedure" | "gate" | "rule", targetRef, summaryDigest, artifactId? }`).
+- **State transition / Durable decision point:** Under work-partition writer lock: validate schema coupling (`proposal` ↔ `proposed`, `terminal` ↔ `completed | refused | failed | aborted`), verify `endedAtMs >= startedAtMs` on every `tokenBreakdown[]` entry, verify authenticated `(hostId, activeIncarnation)` owns `(workId, attempt, leaseId)` (rejecting foreign host or mismatched lease with `403 outside-scope` / `409 lease-lost`), check idempotent replay by `(workId, attempt, idempotencyKey)`, append to recovery log, commit result, usage and advisory learning signals, and return `work.result.recorded` (`workId`, `attempt`, `resultKind`, `attemptClosed`, `recordedAtMs`):
+  - `resultKind: "proposal"` (`outcome: "proposed"`) requires an open attempt owned by the caller's live lease; records durable proposal `(attempt, patchDigest)` required before `OP-EFF-02` consumes any patch publication, while keeping the attempt open (`attemptClosed: false`); may run in parallel with `OP-EFF-01` (`effect.reserve`).
+  - `resultKind: "terminal"` (`outcome: "completed" | "refused" | "failed" | "aborted"`) closes the caller's open attempt (`attemptClosed: true`, while retaining any unresolved effect's exclusivity lock until `OP-EFF-04`); once terminal commits, any racing `OP-EFF-02` fails with `409 attempt-closed`.
+  - **Historical-result path for superseded attempts:** If the caller's authenticated `(hostId, attempt, leaseId)` matches a previously owned attempt that was already superseded or closed by a later attempt/stop, the hub records the delayed evidence, usage and advisory learning signals as historical telemetry (`attemptClosed: true`) without altering current work state, reopening closed work, or settling any newer attempt.
 - **Allowed effects:** Advances Work/Health views, captures raw analytics evidence (per-model token/cache metrics, applied scaffolding pins, actor attribution and advisory learning signals) before local pruning, and lets host clear local outbox record on signed ack. Recording `learningSignals[]` grants zero execution authority and triggers no automatic policy or scaffolding mutation.
 - **Transport / Route & Proof:** `POST /v1/work/result` on `host` · Dedicated urgent non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`work.result.recorded`)
 - **Limits, Timeouts & Retries:** Body max 256 KiB; 5s deadline; persisted locally and retried with same `idempotencyKey` and fresh `RFC 9421` nonce until signed ack
@@ -131,8 +133,8 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · scoped target (`pullRequest`, `issue`, `policy`, `snapshotId`)
 - **Permission:** Enrolled `dispatcher` credential covering target's repository/queue + Layer 1 `RFC 9421` + active `incarnation` + current `grantRevision`
-- **Preconditions:** Valid `workId` and `include[]` (`pr | tracker | checks | threads | policy | followup`); used when building a local worker snapshot file or answering `OP-WORK-08` (`worker.evidence.refresh`)
-- **State transition / Durable decision point:** Read-only lookup from hub partitions returning `world.snapshot` with `workId`, `evidenceRevision`, `snapshotDigest`, `observedAtMs`, `confirmedAtMs`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr`, `tracker`, `threads[]` with `threadRevision`, `failedChecks[]` with `provider`/`runId`/`runAttempt`, `followup` with `mergeSha`/`owedArms[]`, and `policy`)
+- **Preconditions:** Valid `workId` and `include[]` (`pr | tracker | ci | threads | followup | policy | waivers | receipts`); used when building a local worker snapshot file or answering `OP-WORK-08` (`worker.evidence.refresh`)
+- **State transition / Durable decision point:** Read-only lookup from hub partitions returning `world.snapshot` with `workId`, `repo`, `evidenceRevision`, optional `headSha`/`baseSha`, `snapshotDigest`, `serverTimeMs`, and typed normalized content fields matching `include[]` (`pr`, `tracker`, `threads[]` with `threadRevision`, `failedChecks[]` with `provider`/`runId`/`runAttempt`/`checkName`, `followup` with `mergeSha`/`owedArms[]`, `policy`, `waivers[]` with `waiverId`/`scope`/`reason`/`expiresAtMs`, and `receipts[]` with `receiptId`/`attempt`/`outcome`/`recordedAtMs`)
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
@@ -173,7 +175,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Hub (`duty.offered` `dutyKind: "labels"`) → Owner Dispatcher → Forge (`effect.*` `forge.write`) · `host` + `outbound`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(forgeId, repoId, pullId)` label projection (`plugin/protocol/pr-labels.md`)
 - **Permission:** Live `ownerLeaseId` + `ownerGeneration`, claimed duty lease, and `effect.consume` (`forge.write`)
-- **Preconditions:** Hub evaluator computed target label projection delta at `evidenceRevision`; host rechecks live PR labels on forge before `effect.consume` (respects `jig:hold`)
+- **Preconditions:** Hub evaluator computed structured `labelDelta: { add: string[], remove: string[] }` at `evidenceRevision` inside `duty.offered` (`target.dutyKind: "labels"`); host rechecks live PR labels on forge before `effect.consume` (respects `jig:hold`)
 - **State transition / Durable decision point:** `work.claim` → `effect.reserve` (`forge.write`, expected label diff) → `effect.consume` (rechecking `ownerLeaseId` + `ownerGeneration`) → trusted publisher applies add/remove labels → **`effect.reconcile` (`confirmed-applied` with observed label set, or `definite-refusal`)** → `work.result (terminal)` + `lease.release`
 - **Allowed effects:** Projects status labels (`jig:ready`, `jig:converged`, `jig:driving`, etc.) onto PR without overwriting human command labels
 - **Transport / Route & Proof:** `host.feed` + `work.claim` + `effect.*` (`host`) + governed forge API
@@ -263,7 +265,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub (polling advisory list) · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · closed, merged or abandoned `workId`s previously claimed by this host
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
-- **Preconditions:** Optional `sinceAtMs` cursor
+- **Preconditions:** Required `repo` (`repoSlug`) and `maxItems` (`1..200`); optional `sinceAtMs` lower-bound timestamp
 - **State transition / Durable decision point:** Read-only advisory list (`gc.candidates`) from hub work partition; confers **no** authority to delete files blindly
 - **Allowed effects:** Dispatcher **alone** verifies process exit, workspace identity, active locks, unsent results and uncommitted local changes before running local garbage collection ([resource-gc.md](../resource-gc.md))
 - **Transport / Route & Proof:** `POST /v1/gc/candidates` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`gc.candidates`)
@@ -331,7 +333,7 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 All operations in Boundary 5 execute locally between the thin agent plugin,
 the standalone installed `jig` harness binary, the supervised dispatcher and
 the isolated worker subprocess over bounded newline-delimited UTF-8 JSON frames
-on `stdin`/`stdout` (max 16 KiB host-to-worker frame, max 64 KiB worker-to-host
+on `stdin`/`stdout` (max 64 KiB host-to-worker frame, max 64 KiB worker-to-host
 frame; diagnostics go exclusively to `stderr`).
 
 **Strict worker isolation and artifact handover contract:**
@@ -339,29 +341,40 @@ frame; diagnostics go exclusively to `stderr`).
 - **Zero `leaseId` or write credentials:** The local worker **never** receives
   `leaseId`, `ownerLeaseId`, host credentials, hub signing keys, slot-pool
   credentials or forge/tracker write tokens. All `leaseId` validation happens
-  strictly at the dispatcher/harness boundary.
-- **Snapshot content delivery (`snapshot`):** Every work order carries
-  `snapshot: { mode, snapshotDigest, evidenceRevision, snapshotRef }` where
-  `snapshotRef` is an immutable, read-only JSON file staged inside the
-  worker's bounded input directory containing the exact revisioned PR, issue,
-  thread, check or duty snapshot, and `snapshotDigest` is its `SHA-256` digest
-  (verified by the worker before reading). Large payloads (such as 200 review
-  threads or 32 scaffolding bundle summaries) travel in the staged snapshot
-  file (`threadsInSnapshot: true` on `review.respond`) so every `stdin` work
-  order frame stays strictly within the 16 KiB frame cap.
+  strictly at the dispatcher/harness boundary. Every work order carries
+  `authorityGeneration` alongside `workId` and `attempt` for local binding.
+- **Snapshot content delivery (`snapshot` and `workerSnapshotFile`):** Every
+  work order carries `snapshot: { mode, snapshotDigest, evidenceRevision, snapshotRef }`
+  where `snapshotRef` is an immutable, read-only JSON file staged inside the
+  worker's bounded input directory conforming to the closed `workerSnapshotFile`
+  schema (`snapshotId`, `workId`, `repo`, `evidenceRevision`,
+  `authorityGeneration`, `observedAtMs`, optional `pr`, `tracker`, `threads[]`,
+  `failedChecks[]`, `followup`, `policy`), and `snapshotDigest` is its `SHA-256`
+  digest (verified by the worker before reading). Large thread lists (over 50
+  items; `threadsInSnapshot: true` on `review.respond`) and full repository
+  context travel inside `workerSnapshotFile` so every `stdin` work-order frame
+  stays strictly within the 64 KiB cap even with 32 bundles, 32 mounts and 32
+  connectors.
 - **Execution specification (`execution`):** Every work order carries
   `execution: { workspaceRef, outputDir, procedure, model, effort?, deadlineAtMs }`
   so the worker knows its isolated checkout path, relative writable artifact
   directory (`relativePath` rejecting `..` and leading `/`), pinned procedure,
   routed model/effort and execution deadline.
-- **Artifact handover (`artifactRef`):** Proposed patches, PR drafts, review
-  replies, follow-up verdicts, tracker updates, steward records and
-  verification evidence are written by the worker as immutable files inside
-  `outputDir` and returned in the reply as
+- **Closed artifact handover (`artifactRef` and artifact content schemas):**
+  Proposed patches, PR drafts, review replies, follow-up verdicts, tracker
+  updates, steward records and verification evidence are written by the worker
+  as immutable files inside `outputDir` and returned in the reply as
   `artifactRef: { artifactId, kind, relativePath, digest, sizeBytes }` (where
   `kind` is `"patch" | "pr-draft" | "review-reply" | "followup-verdict" | "tracker-update" | "evidence" | "steward-record"`
-  and `relativePath` forbids `..` or symlinks). The dispatcher hashes every
-  returned file against `digest` before persisting `work.result` or reserving
+  and `relativePath` forbids `..` or symlinks). Structured JSON artifact files
+  conform to closed schemas in `worker.schema.json` so separately versioned
+  harnesses and publishers interoperate unambiguously:
+  - `review-reply` (`reviewReplyArtifactContent`): `{ replies: [{ threadId, threadRevision, body, resolve? }] }` (`1..200` replies in one file, keeping well under the 32-artifact cap while binding every reply explicitly to `(threadId, threadRevision)`).
+  - `pr-draft` (`prDraftArtifactContent`): `{ title, body, draft }` (providing `title` and `body` separately so the publisher computes `titleDigest` and `bodyDigest` for `forge.write` `action: "pr-open"`).
+  - `followup-verdict` (`followupVerdictArtifactContent`): `{ mergeSha, settledArms: [{ armId, status, evidenceDigest? }], summary }`.
+  - `tracker-update` (`trackerUpdateArtifactContent`): `{ updates: [{ sourceInstanceId, itemId, action, state?, assignee?, labels?, comment? }] }`.
+  The dispatcher hashes every returned file against `digest` and validates its
+  closed content schema before persisting `work.result` or reserving
   publication.
 - **Scaffolding mounts and host-brokered connectors (optional cutover hooks):**
   Any work order (`OP-WORK-02`–`OP-WORK-07`) may carry pinned
@@ -407,11 +420,11 @@ frame; diagnostics go exclusively to `stderr`).
 - **Sender → Recipient / Audience:** Dispatcher ↔ Isolated Local Worker · `local`
 - **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(trackerInstanceId, trackerNamespace, issueId, assignmentOccurrenceId)`
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt + verified `OP-ID-11` mode binding + OS worker isolation; **no `leaseId` passed to worker**
-- **Preconditions:** Bounded work order carrying `workId`, `attempt`, `repo`, `itemId`, optional multi-item `subjects[]` (for batch pickups), `baseSha`, `snapshot`, `execution`, `publicationMode: "proposal-only"`, optional `contextBundles[]`, `requiredConnectors[]`, `contextMounts[]`, `approvedConnectors[]`
-- **State transition / Durable decision point:** Worker writes proposed patch, PR draft and evidence files under `execution.outputDir` and returns `pickup.proposed` (carrying `proposedBranch`, `patchDigest`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
-- **Allowed effects:** Produces local proposed artifacts only; trusted host publisher separately publishes `git.push`, `forge.write` (`action: "pr-open"`) and `tracker.write` via `OP-EFF-01`–`OP-EFF-04`
+- **Preconditions:** Bounded work order carrying `workId`, `attempt`, `authorityGeneration`, `repo`, `itemId`, optional multi-item `subjects[]` (for batch pickups), `baseSha`, `snapshot`, `execution`, `publicationMode: "proposal-only"`, optional `contextBundles[]`, `requiredConnectors[]`, `contextMounts[]`, `approvedConnectors[]`
+- **State transition / Durable decision point:** Worker writes proposed patch, `pr-draft` (`prDraftArtifactContent`), `tracker-update` and evidence files under `execution.outputDir` and returns `pickup.proposed` (carrying `proposedBranch`, `patchDigest`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **Allowed effects:** Produces local proposed artifacts only; trusted host publisher separately publishes `git.push` (`expectedHeadSha: null` for a new branch), `forge.write` (`action: "pr-open"` creating draft by default), and `tracker.write` (`action: "assign"` / `"state-transition"`) via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
-- **Limits, Timeouts & Retries:** Order max 16 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
+- **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-03` — `conflict.resolve` (`v: 1`)
@@ -421,11 +434,11 @@ frame; diagnostics go exclusively to `stderr`).
 - **Sender → Recipient / Audience:** Dispatcher ↔ Isolated Local Worker · `local`
 - **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(forgeId, repoId, pullId, headSha, baseSha)`
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt; **no `leaseId` passed to worker**
-- **Preconditions:** `workId`, `attempt`, `repo`, `prNumber`, `branch`, exact `headSha` and `baseSha`, `snapshot`, `execution`, `publicationMode: "proposal-only"`; mismatch at invocation launches nothing
+- **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `prNumber`, `branch`, exact `headSha` and `baseSha`, `snapshot`, `execution`, `publicationMode: "proposal-only"`; mismatch at invocation launches nothing
 - **State transition / Durable decision point:** Worker returns `conflict.proposed` (`expectedHeadSha`, `patchDigest`, `artifacts[]`, `checksPassed`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
 - **Allowed effects:** Produces local patch and verification evidence only; trusted host publisher separately validates, reserves, consumes and settles `git.push` via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
-- **Limits, Timeouts & Retries:** Order max 16 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
+- **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-04` — `review.respond` (`v: 1`)
@@ -435,11 +448,11 @@ frame; diagnostics go exclusively to `stderr`).
 - **Sender → Recipient / Audience:** Dispatcher ↔ Isolated Local Worker · `local`
 - **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(forgeId, repoId, pullId, headSha, roundNumber, threads[])`
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt; **no `leaseId` passed to worker**
-- **Preconditions:** `workId`, `attempt`, `repo`, `prNumber`, `headSha`, frozen `threads[]` (max 50 inline `{ threadId, threadRevision }`—never bare `revision`; when a PR carries more threads, `threadsInSnapshot: true` directs the worker to read the full frozen list from `snapshot`), `snapshot`, `execution`, `publicationMode: "proposal-only"`
-- **State transition / Durable decision point:** Worker returns `review.proposed` (`evidenceRevision`, optional `patchDigest`, `threadOutcomes[]`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `prNumber`, `headSha`, frozen `threads[]` (max 50 inline `{ threadId, threadRevision }`—never bare `revision`; when a PR carries more threads, `threadsInSnapshot: true` directs the worker to read the full frozen list from `snapshot`), `snapshot`, `execution`, `publicationMode: "proposal-only"`
+- **State transition / Durable decision point:** Worker writes structured thread replies in a `review-reply` artifact (`reviewReplyArtifactContent`) and returns `review.proposed` (`evidenceRevision`, optional `patchDigest`, `threadOutcomes[]`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
 - **Allowed effects:** Proposes code changes and structured thread replies locally; trusted host publisher publishes push and thread replies via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
-- **Limits, Timeouts & Retries:** Order max 16 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
+- **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-05` — `ci.repair` (`v: 1`)
@@ -449,11 +462,11 @@ frame; diagnostics go exclusively to `stderr`).
 - **Sender → Recipient / Audience:** Dispatcher ↔ Isolated Local Worker · `local`
 - **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(forgeId, repoId, pullId, headSha, provider, runId, runAttempt)`
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt; **no `leaseId` passed to worker**
-- **Preconditions:** `workId`, `attempt`, `repo`, `prNumber`, `headSha`, confirmed failing `failedChecks[]`, `snapshot`, `execution`, `publicationMode: "proposal-only"`
-- **State transition / Durable decision point:** Worker returns `ci.proposed` (`expectedHeadSha`, `patchDigest`, `artifacts[]`, `checksPassed`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `prNumber`, `branch`, `headSha`, confirmed failing `failedChecks[]`, `snapshot`, `execution`, `publicationMode: "proposal-only"`
+- **State transition / Durable decision point:** Worker returns `ci.proposed` (`expectedHeadSha`, `patchDigest`, `artifacts[]`, `localChecksPassed`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
 - **Allowed effects:** Produces local repair patch and verification output; trusted host publisher publishes via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
-- **Limits, Timeouts & Retries:** Order max 16 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
+- **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-06` — `followup.execute` (`v: 1`)
@@ -463,11 +476,11 @@ frame; diagnostics go exclusively to `stderr`).
 - **Sender → Recipient / Audience:** Dispatcher ↔ Isolated Local Worker · `local`
 - **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(forgeId, repoId, pullId, mergeCommitSha)`
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt; **no `leaseId` passed to worker**
-- **Preconditions:** `workId`, `attempt`, `repo`, `prNumber`, confirmed actual `mergeSha` (a PR closed without merging starts no follow-up), `owedArms[]`, `snapshot`, `execution`, `publicationMode: "proposal-only"`
-- **State transition / Durable decision point:** Worker returns `followup.proposed` (`mergeSha`, `settledArms[]`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `prNumber`, confirmed actual `mergeSha` (a PR closed without merging starts no follow-up), `owedArms[]`, `snapshot`, `execution`, `publicationMode: "proposal-only"`
+- **State transition / Durable decision point:** Worker writes structured `followup-verdict` (`followupVerdictArtifactContent`) and returns `followup.proposed` (`evidenceRevision`, optional `mergeSha`, `settledArms[]`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
 - **Allowed effects:** Proposes follow-up settlement actions locally; trusted host publisher executes approved writes via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
-- **Limits, Timeouts & Retries:** Order max 16 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
+- **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-07` — `owner.duty` (`v: 1`)
@@ -477,11 +490,11 @@ frame; diagnostics go exclusively to `stderr`).
 - **Sender → Recipient / Audience:** Owner Dispatcher ↔ Isolated Local Worker · `local`
 - **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `dutyKind` (`steward | reflection | epic-accept | progress-review | conflict-rate-refresh | red-base-check`)
 - **Permission:** Owner dispatcher holds live `ownerLeaseId` + `ownerGeneration` + `work.claim` + consumed `launch` receipt; **no `leaseId` or `ownerLeaseId` passed to worker**
-- **Preconditions:** `workId`, `attempt`, `repo`, `dutyKind` (`notice | labels | board | steward | reflection | epic-accept | progress-review | conflict-rate-refresh | red-base-check`), `snapshot`, `execution`, `publicationMode: "proposal-only"`
+- **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `dutyKind` (`notice | labels | board | steward | reflection | epic-accept | followup-settle | red-base-check | release-tag | progress-review | conflict-rate-refresh`), `snapshot`, `execution`, `publicationMode: "proposal-only"`
 - **State transition / Durable decision point:** Worker returns `owner.duty.proposed` (`dutyKind`, `artifacts[]` carrying typed `steward-record`, reflection entries, epic verdict, conflict-rate summary or red-base check result, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
 - **Allowed effects:** Produces typed proposals only; trusted owner publisher validates every record and executes permitted writes through `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
-- **Limits, Timeouts & Retries:** Order max 16 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
+- **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 ### `OP-WORK-08` — `worker.evidence.refresh` (`v: 1`)
@@ -492,7 +505,7 @@ frame; diagnostics go exclusively to `stderr`).
 - **Hub instance / Subject:** Worker's bound `(workId, attempt, snapshotId)`
 - **Permission:** Worker may request fresh evidence strictly for its own assigned `workId` and `attempt`
 - **Preconditions:** Active worker invocation; dispatcher queries hub via `OP-HOST-08` (`world.read`) or verifies current prerequisite on source
-- **State transition / Durable decision point:** If prerequisites still match (`headSha`, `baseSha`, `evidenceRevision` compatible), dispatcher stages a new immutable snapshot file and returns `worker.evidence.updated` (`snapshot`, `evidenceRevision`); if a prerequisite changed, dispatcher returns `worker.evidence.superseded` (`currentEvidenceRevision`, `reason`), sends `OP-WORK-10` if worker does not exit promptly, and reports `work.result (terminal, aborted)`
+- **State transition / Durable decision point:** If prerequisites still match (`headSha`, `baseSha`, `evidenceRevision` compatible), dispatcher stages a new immutable `workerSnapshotFile` and returns `worker.evidence.updated` (`workId`, `attempt`, `snapshot` carrying `evidenceRevision`, `snapshotDigest`, `snapshotRef`); if a prerequisite changed, dispatcher returns `worker.evidence.superseded` (`workId`, `attempt`, `currentEvidenceRevision`, `reason`), sends `OP-WORK-10` if worker does not exit promptly, and reports `work.result (terminal, aborted)`
 - **Allowed effects:** Keeps worker evidence current without exposing hub or forge credentials to the worker
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON request/reply
 - **Limits, Timeouts & Retries:** Max 10 refresh calls per attempt; 5s deadline
@@ -504,7 +517,7 @@ frame; diagnostics go exclusively to `stderr`).
 - **Owner:** `harness`
 - **Sender → Recipient / Audience:** Person or Agent Plugin → Standalone `jig` Harness directly (no hub, no dispatcher) · `local`
 - **Hub instance / Subject:** Unmanaged repository and/or tracker namespace
-- **Permission:** Person's own local credentials; mandatory preflight `OP-ID-11` (`mode.verify`) confirming unmanaged absence proof—a `404` on `<org>/.jig-hub-authority` proves absence only when the caller proves organization/registry visibility (preventing narrow-token private-repo `404` bypass), or an explicit owner-readable `mode: "unmanaged"` record after drained transfer; otherwise fails closed with `authority-unverified`
+- **Permission:** Person's own local credentials; mandatory preflight `OP-ID-11` (`mode.verify`) confirming unmanaged status solely via one of the three verifiable proofs in `OP-ID-11` (explicit owner-readable `mode: "unmanaged"` record, confirmed `200` on `<org>/.jig-hub-authority` with `404` on `repos/<repoId>.json` and no `org-default.json`, or a verified `repository_selection: "all"` org-owner/App probe with confirmed `404` on `<org>/.jig-hub-authority`—never from a narrow token's repository list); otherwise fails closed with `authority-unverified`
 - **Preconditions:** `OP-WORK-01` harness manifest verified (offline installations retain their last verified local manifest and refuse only managed operations they cannot prove compatible); target confirmed unmanaged
 - **State transition / Durable decision point:** Executes local `do-item`, `drive-pr`, `followup` or other skills using existing local records, forge/tracker claims and `plugin/protocol/` chapters
 - **Allowed effects:** Direct local execution and publication strictly on confirmed unmanaged targets; refuses managed or unverifiable targets with `authority-unverified`
@@ -520,7 +533,7 @@ frame; diagnostics go exclusively to `stderr`).
 - **Hub instance / Subject:** Running `(workId, attempt)`
 - **Permission:** Supervising dispatcher owning the worker subprocess
 - **Preconditions:** Triggered on `work.stopped` (`OP-HOST-01`), `lease.renew` returning `work-stopped`/`lease-lost`/`grant-stale` (`OP-HOST-05`), local lease expiry during hub outage/quarantine, `worker.evidence.superseded`, or `execution.deadlineAtMs`
-- **State transition / Durable decision point:** Dispatcher writes `worker.cancel` (`workId`, `attempt`, `reason` in `work-stopped | lease-lost | grant-stale | quarantine | superseded | deadline | host-shutdown`, `cleanupDeadlineAtMs`) to worker `stdin`; worker stops work, flushes diagnostic/usage summary and exits with code `10` before `cleanupDeadlineAtMs`. If worker fails to exit by `cleanupDeadlineAtMs`, dispatcher terminates the worker's process group/cgroup and retains local slot accounting until OS-verified exit.
+- **State transition / Durable decision point:** Dispatcher writes `worker.cancel` (`workId`, `attempt`, `reason` in `work-stopped | lease-lost | lease-expired | grant-stale | quarantine-active | superseded | deadline | host-shutdown`, `cleanupDeadlineAtMs`) to worker `stdin`; worker stops work, flushes diagnostic/usage summary and exits with code `10` before `cleanupDeadlineAtMs`. If worker fails to exit by `cleanupDeadlineAtMs`, dispatcher terminates the worker's process group/cgroup and retains local slot accounting until OS-verified exit.
 - **Allowed effects:** Stops wasted spend immediately when an operator stops/holds work or a lease lapses
 - **Transport / Route & Proof:** Local `stdin` JSON frame + OS process-group signal escalation
 - **Limits, Timeouts & Retries:** Default cleanup window 15s; frame max 4 KiB

@@ -1,0 +1,8 @@
+{
+  "kind": "viewer.token.list",
+  "v": 1,
+  "id": "tok-list-01",
+  "payload": {
+    "limit": 20
+  }
+}

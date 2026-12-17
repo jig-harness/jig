@@ -65,10 +65,10 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | ID | Kind / Verb | Disposition | Scope | Idempotency | Direction | Transport / Route |
 | --- | --- | --- | --- | --- | --- | --- |
 | `OP-ID-01` | `epoch.fetch` | `new` | `cutover` | `read-idempotent` | Host / Integration → Hub | `POST /v1/epoch` (`host` bounded lane) |
-| `OP-ID-02` | `join.start` | `replaced` | `cutover` | `keyed-replay` | Host / Integration → Hub | `POST /v1/join` (`host`) |
+| `OP-ID-02` | `join.start` | `replaced` | `cutover` | `at-most-once-no-retry` | Host / Integration → Hub | `POST /v1/join` (`host`) |
 | `OP-ID-03` | `join.approve` | `replaced` | `cutover` | `state-idempotent` | Operator → Hub server CLI | Local server admin CLI |
 | `OP-ID-04` | `join.status` | `retained` | `cutover` | `read-idempotent` | Host / Integration → Hub | `POST /v1/join-status` (`host`) |
-| `OP-ID-05` | `join.redeem` | `replaced` | `cutover` | `keyed-replay` | Host / Integration → Hub | `POST /v1/join-redeem` (`host`) |
+| `OP-ID-05` | `join.redeem` | `replaced` | `cutover` | `at-most-once-no-retry` | Host / Integration → Hub | `POST /v1/join-redeem` (`host`) |
 | `OP-ID-06` | `host.hello` | `replaced` | `cutover` | `state-idempotent` | Host / Integration → Hub | `POST /v1/hello` (`host`) |
 | `OP-ID-07` | `credential.refresh` | `replaced` | `cutover` | `keyed-replay` | Host / Integration → Hub | `POST /v1/refresh` (`host`) |
 | `OP-ID-08` | `host.leave` | `new` | `cutover` | `state-idempotent` | Host / Integration → Hub | `POST /v1/leave` (`host`) |
@@ -76,7 +76,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-ID-10` | `policy.sync` | `new` | `cutover` | `keyed-replay` | Owner Dispatcher → Hub | `POST /v1/policy/sync` (`host`) |
 | `OP-ID-11` | `mode.verify` | `new` | `cutover` | `read-idempotent` | Dispatcher / Harness / Hub → Source Registry | Governed forge/tracker read |
 | `OP-ID-12` | `health.check` | `retained` | `cutover` | `read-idempotent` | Viewer / CLI / Host → Hub | `GET /health` (`feed`/`auth`), `POST /v1/health` (`host`) |
-| `OP-ID-13` | `viewer.token.manage` | `new` | `cutover` | `keyed-replay` | Viewer / Operator → Hub | `POST /feed/tokens/{issue,refresh,revoke}` (`feed`/`auth`) & admin CLI |
+| `OP-ID-13` | `viewer.token.manage` | `new` | `cutover` | `at-most-once-no-retry` | Viewer / Operator → Hub | `POST /feed/tokens/{issue,refresh,revoke,list}` (`feed`/`auth`) & admin CLI |
 | `OP-ID-14` | `admin.stop-release` | `new` | `cutover` | `keyed-replay` | Operator → Hub server CLI | Local server admin CLI (`admin.stop`, `admin.release`) |
 
 ### Boundary 2: Source systems and hub
@@ -110,6 +110,7 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-12` | `work.stop` | `new` | `cutover` | `keyed-replay` | App / CLI / MCP → Hub | `POST /feed/requests/stop` (`feed`/`auth`) & `POST /mcp` |
 | `OP-VIEW-13` | `request.show` | `new` | `cutover` | `read-idempotent` | App / CLI / MCP → Hub | `POST /feed/requests/show` (`feed`/`auth`) & `POST /mcp` |
 | `OP-VIEW-14` | `browser.personal.write` | `retained` | `cutover` | `at-most-once-no-retry` | Browser / Person → Forge / Tracker | Direct HTTPS (`ADR-0019` / `ADR-0023`) |
+| `OP-VIEW-15` | `host.capacity` | `new` | `cutover` | `read-idempotent` | App / CLI / MCP → Hub | `POST /feed/fleet/hosts` (`feed`/`auth`) & `POST /mcp` |
 
 ### Boundary 4: Hub and dispatcher
 
@@ -205,7 +206,8 @@ retirement:
 | Steer nudges (working-tree mailbox directives) | Unmanaged local runs retain `plugin/protocol/mailbox.md` (`OP-WORK-09`); managed workers run bounded short tasks so operator steers enter via `OP-VIEW-10`/`OP-VIEW-12` + `OP-WORK-10` (`worker.cancel`) and next task offer | `replaced` (managed) / `retained` (local) |
 | Stale follow-up claim release | Hub work partition tracks follow-up lease expiry (+ 60s drain) and re-offers after verifying no unresolved effect; trusted publisher updates external `followup-claim` marker via `OP-EFF-01`–`OP-EFF-04` (`forge.write`) | `replaced` |
 | Forge claims (`dispatch-launch-claim`, `drive-takeover-claim`, `drive-merge-ready`) & `drive-ledger` checkpoints | Retained at cutover: written by trusted host publisher via `OP-EFF-01`–`OP-EFF-04` (`forge.write`) so external readers and humans keep full visibility | `retained` |
-| `pr_open` tracker state moves & board synchronization | `OP-HOST-12` (`duty.board`) under live `ownerLeaseId` + `OP-EFF-01`–`OP-EFF-04` (`tracker.write`) | `replaced` |
+| `pr_open` tracker state moves, pickup assignee claim (`tracker claim`) & board synchronization | Pickup claims assign via `OP-EFF-01`–`OP-EFF-04` (`tracker.write` `action: "assign"` with `assignee`); board and state moves run under `OP-HOST-12` (`duty.board`) + `OP-EFF-01`–`OP-EFF-04` (`tracker.write`) | `replaced` |
+| Draft pull request creation & mark-ready transition (`mark-ready.ts`) | Pickup creates a draft PR via `OP-EFF-01`–`OP-EFF-04` (`forge.write` `action: "pr-open"`, creating draft by default); drive promotes a ready PR via `OP-EFF-01`–`OP-EFF-04` (`forge.write` `action: "pr-ready"`) so draft-skipping reviewers run | `replaced` |
 | Stalled pickup detection & retry | Hub evaluator monitors pickup lease/deadline and schedules `OP-HOST-01` (`work.offered` `pickup`) or `OP-HOST-10` (`duty.notice`) | `replaced` |
 | Batch pickups (`work-batch`) | Hub evaluator groups eligible same-area batchable items per policy and emits `OP-HOST-01` (`work.offered` `pickup`) with multi-item `target.subjects[]` serialized under shared tracker-item exclusivity | `replaced` |
 | Release gates & release-tag / final-park observation | Hub observes release tags and final-park comments centrally (`OP-SRC-01`, `OP-SRC-03`) and triggers `OP-HOST-16` (`duty.maintenance` `followup-settle` / `release-tag`) | `replaced` |

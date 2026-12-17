@@ -1,0 +1,28 @@
+{
+  "snapshotId": "55555555555555555555555555550084",
+  "workId": "w7",
+  "repo": "acme/app",
+  "evidenceRevision": 84,
+  "authorityGeneration": 7,
+  "observedAtMs": 1765903000000,
+  "pr": {
+    "prNumber": 7,
+    "branch": "jig/feat-7",
+    "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "mergeableState": "clean"
+  },
+  "threads": [
+    {
+      "threadId": "thr-901",
+      "threadRevision": 3,
+      "path": "src/retry.ts",
+      "resolved": false
+    }
+  ],
+  "policy": {
+    "policyDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+    "policyVersion": 1,
+    "mergeDelegated": false
+  }
+}

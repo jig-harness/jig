@@ -1,0 +1,25 @@
+{
+  "kind": "host.batch",
+  "v": 1,
+  "id": "hbatch-cfg-01",
+  "replyTo": "hfeed-01",
+  "payload": {
+    "cursor": "cur_host_1420",
+    "grantRevision": 4,
+    "grantExpiresAtMs": 1765990000000,
+    "serverTimeMs": 1765904000000,
+    "events": [
+      {
+        "kind": "host.config.updated",
+        "v": 1,
+        "id": "ev-cfg-12",
+        "payload": {
+          "streamSeq": 1420,
+          "configRevision": 12,
+          "configDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+          "updatedAtMs": 1765903999000
+        }
+      }
+    ]
+  }
+}

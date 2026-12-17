@@ -1,10 +1,72 @@
 {
-  "$comment": "Single-source-of-truth operation registry mapping every OP-* operation ID to its audience, direction, version, scope, idempotencyClass, and canonical wire request/reply schema definitions.",
+  "$comment": "Single-source-of-truth operation registry mapping every OP-* operation ID, route, audience, direction, version, scope, idempotencyClass, alternate replies, sub-operations, feed events, and shared frames to canonical JSON Schema definitions.",
   "version": 1,
+  "sharedFrames": [
+    {
+      "name": "error",
+      "audience": "any",
+      "kind": "error",
+      "schemaRef": "common.schema.json#/$defs/errorEnvelope"
+    },
+    {
+      "name": "rfc9421HeaderContext",
+      "audience": "host",
+      "schemaRef": "common.schema.json#/$defs/rfc9421HeaderContext"
+    },
+    {
+      "name": "signedReplyHeaderContext",
+      "audience": "host",
+      "schemaRef": "common.schema.json#/$defs/signedReplyHeaderContext"
+    },
+    {
+      "name": "localBurnAttestation",
+      "audience": "host",
+      "kind": "local-burn-attestation",
+      "schemaRef": "effects.schema.json#/$defs/localBurnAttestation"
+    },
+    {
+      "name": "runtimeFenceProof",
+      "audience": "host",
+      "kind": "runtime-fence",
+      "schemaRef": "effects.schema.json#/$defs/runtimeFenceProof"
+    },
+    {
+      "name": "destinationFencedProof",
+      "audience": "host",
+      "kind": "destination-fenced-guarantee",
+      "schemaRef": "effects.schema.json#/$defs/destinationFencedProof"
+    },
+    {
+      "name": "reviewReplyArtifactContent",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/reviewReplyArtifactContent"
+    },
+    {
+      "name": "prDraftArtifactContent",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/prDraftArtifactContent"
+    },
+    {
+      "name": "followupVerdictArtifactContent",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/followupVerdictArtifactContent"
+    },
+    {
+      "name": "trackerUpdateArtifactContent",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/trackerUpdateArtifactContent"
+    },
+    {
+      "name": "workerSnapshotFile",
+      "audience": "local",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile"
+    }
+  ],
   "operations": [
     {
       "opId": "OP-ID-01",
       "kind": "epoch.fetch",
+      "route": "POST /v1/epoch",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -18,11 +80,12 @@
     {
       "opId": "OP-ID-02",
       "kind": "join.start",
+      "route": "POST /v1/join",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
       "scope": "cutover",
-      "idempotencyClass": "keyed-replay",
+      "idempotencyClass": "at-most-once-no-retry",
       "requestKind": "join.start",
       "requestSchemaRef": "identity.schema.json#/$defs/joinStartRequest",
       "replyKind": "join.started",
@@ -31,6 +94,7 @@
     {
       "opId": "OP-ID-03",
       "kind": "join.approve",
+      "route": "admin-cli",
       "audience": "local",
       "direction": "admin-cli-to-hub",
       "version": 1,
@@ -40,6 +104,7 @@
     {
       "opId": "OP-ID-04",
       "kind": "join.status",
+      "route": "POST /v1/join-status",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -53,11 +118,12 @@
     {
       "opId": "OP-ID-05",
       "kind": "join.redeem",
+      "route": "POST /v1/join-redeem",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
       "scope": "cutover",
-      "idempotencyClass": "keyed-replay",
+      "idempotencyClass": "at-most-once-no-retry",
       "requestKind": "join.redeem",
       "requestSchemaRef": "identity.schema.json#/$defs/joinRedeemRequest",
       "replyKind": "join.redeemed",
@@ -66,6 +132,7 @@
     {
       "opId": "OP-ID-06",
       "kind": "host.hello",
+      "route": "POST /v1/hello",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -79,6 +146,7 @@
     {
       "opId": "OP-ID-07",
       "kind": "credential.refresh",
+      "route": "POST /v1/refresh",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -92,6 +160,7 @@
     {
       "opId": "OP-ID-08",
       "kind": "host.leave",
+      "route": "POST /v1/leave",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -105,6 +174,7 @@
     {
       "opId": "OP-ID-09",
       "kind": "admin.revoke",
+      "route": "admin-cli",
       "audience": "local",
       "direction": "admin-cli-to-hub",
       "version": 1,
@@ -114,6 +184,7 @@
     {
       "opId": "OP-ID-10",
       "kind": "policy.sync",
+      "route": "POST /v1/policy/sync",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -127,6 +198,7 @@
     {
       "opId": "OP-ID-11",
       "kind": "mode.verify",
+      "route": "outbound",
       "audience": "outbound",
       "direction": "client-to-source",
       "version": 1,
@@ -136,41 +208,97 @@
     {
       "opId": "OP-ID-12",
       "kind": "health.check",
+      "route": "GET /health",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
       "scope": "cutover",
       "idempotencyClass": "read-idempotent",
       "replyKind": "health.status",
-      "replySchemaRef": "identity.schema.json#/$defs/healthCheckReply"
+      "replySchemaRef": "identity.schema.json#/$defs/healthCheckReply",
+      "subOperations": [
+        {
+          "route": "POST /v1/health",
+          "audience": "host",
+          "direction": "client-to-hub",
+          "idempotencyClass": "read-idempotent",
+          "replyKind": "health.status",
+          "replySchemaRef": "identity.schema.json#/$defs/healthCheckReply"
+        }
+      ]
     },
     {
       "opId": "OP-ID-13",
       "kind": "viewer.token.manage",
+      "route": "POST /feed/tokens/issue",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
       "scope": "cutover",
-      "idempotencyClass": "keyed-replay",
+      "idempotencyClass": "at-most-once-no-retry",
       "requestKind": "viewer.token.issue",
       "requestSchemaRef": "identity.schema.json#/$defs/viewerTokenIssueRequest",
       "replyKind": "viewer.token.issued",
-      "replySchemaRef": "identity.schema.json#/$defs/viewerTokenIssuedReply"
+      "replySchemaRef": "identity.schema.json#/$defs/viewerTokenIssuedReply",
+      "subOperations": [
+        {
+          "route": "POST /feed/tokens/refresh",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "idempotencyClass": "at-most-once-no-retry",
+          "requestKind": "viewer.token.refresh",
+          "requestSchemaRef": "identity.schema.json#/$defs/viewerTokenRefreshRequest",
+          "replyKind": "viewer.token.issued",
+          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenIssuedReply"
+        },
+        {
+          "route": "POST /feed/tokens/revoke",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "idempotencyClass": "state-idempotent",
+          "requestKind": "viewer.token.revoke",
+          "requestSchemaRef": "identity.schema.json#/$defs/viewerTokenRevokeRequest",
+          "replyKind": "viewer.token.revoked",
+          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenRevokedReply"
+        },
+        {
+          "route": "POST /feed/tokens/list",
+          "audience": "feed",
+          "direction": "client-to-hub",
+          "idempotencyClass": "read-idempotent",
+          "requestKind": "viewer.token.list",
+          "requestSchemaRef": "identity.schema.json#/$defs/viewerTokenListRequest",
+          "replyKind": "viewer.token.list",
+          "replySchemaRef": "identity.schema.json#/$defs/viewerTokenListReply"
+        }
+      ]
     },
     {
       "opId": "OP-ID-14",
       "kind": "admin.stop-release",
+      "route": "admin-cli",
       "audience": "local",
       "direction": "admin-cli-to-hub",
       "version": 1,
       "scope": "cutover",
       "idempotencyClass": "keyed-replay",
       "requestKind": "admin.stop",
-      "requestSchemaRef": "identity.schema.json#/$defs/adminStopCommand"
+      "requestSchemaRef": "identity.schema.json#/$defs/adminStopCommand",
+      "subOperations": [
+        {
+          "route": "admin-cli",
+          "audience": "local",
+          "direction": "admin-cli-to-hub",
+          "idempotencyClass": "keyed-replay",
+          "requestKind": "admin.release",
+          "requestSchemaRef": "identity.schema.json#/$defs/adminReleaseCommand"
+        }
+      ]
     },
     {
       "opId": "OP-SRC-01",
       "kind": "webhook.github",
+      "route": "POST /webhooks/github",
       "audience": "webhooks",
       "direction": "source-to-hub",
       "version": 1,
@@ -180,6 +308,7 @@
     {
       "opId": "OP-SRC-02",
       "kind": "webhook.linear",
+      "route": "POST /webhooks/linear",
       "audience": "webhooks",
       "direction": "source-to-hub",
       "version": 1,
@@ -189,6 +318,7 @@
     {
       "opId": "OP-SRC-03",
       "kind": "source.github.read",
+      "route": "outbound",
       "audience": "outbound",
       "direction": "hub-to-source",
       "version": 1,
@@ -198,6 +328,7 @@
     {
       "opId": "OP-SRC-04",
       "kind": "source.linear.read",
+      "route": "outbound",
       "audience": "outbound",
       "direction": "hub-to-source",
       "version": 1,
@@ -207,6 +338,7 @@
     {
       "opId": "OP-SRC-05",
       "kind": "tracker.observed",
+      "route": "POST /v1/intake/tracker",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -220,6 +352,7 @@
     {
       "opId": "OP-SRC-06",
       "kind": "forge.observed",
+      "route": "POST /v1/intake/forge",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -233,6 +366,7 @@
     {
       "opId": "OP-SRC-07",
       "kind": "ci.observed",
+      "route": "POST /v1/intake/ci",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -246,6 +380,7 @@
     {
       "opId": "OP-SRC-08",
       "kind": "intake.inventory",
+      "route": "POST /v1/intake/inventory/submit",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -254,11 +389,24 @@
       "requestKind": "intake.inventory.submit",
       "requestSchemaRef": "sources.schema.json#/$defs/intakeInventorySubmitRequest",
       "replyKind": "intake.accepted",
-      "replySchemaRef": "sources.schema.json#/$defs/intakeAcceptedReply"
+      "replySchemaRef": "sources.schema.json#/$defs/intakeAcceptedReply",
+      "subOperations": [
+        {
+          "route": "POST /v1/intake/inventory/start",
+          "audience": "host",
+          "direction": "client-to-hub",
+          "idempotencyClass": "keyed-replay",
+          "requestKind": "intake.inventory.start",
+          "requestSchemaRef": "sources.schema.json#/$defs/intakeInventoryStartRequest",
+          "replyKind": "intake.inventory.boundary",
+          "replySchemaRef": "sources.schema.json#/$defs/intakeInventoryBoundaryReply"
+        }
+      ]
     },
     {
       "opId": "OP-VIEW-01",
       "kind": "viewer.hello",
+      "route": "POST /feed/hello",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -272,6 +420,7 @@
     {
       "opId": "OP-VIEW-02",
       "kind": "viewer.snapshot",
+      "route": "POST /feed/snapshot",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -285,6 +434,7 @@
     {
       "opId": "OP-VIEW-03",
       "kind": "viewer.changes",
+      "route": "POST /feed/changes",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -298,6 +448,7 @@
     {
       "opId": "OP-VIEW-04",
       "kind": "work.list",
+      "route": "POST /feed/work/list",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -311,6 +462,7 @@
     {
       "opId": "OP-VIEW-05",
       "kind": "work.show",
+      "route": "POST /feed/work/show",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -324,6 +476,7 @@
     {
       "opId": "OP-VIEW-06",
       "kind": "feed.watch",
+      "route": "POST /feed/changes",
       "audience": "feed",
       "direction": "hub-to-client",
       "version": 1,
@@ -334,6 +487,7 @@
     {
       "opId": "OP-VIEW-07",
       "kind": "feed.receipt.get",
+      "route": "POST /feed/receipt/get",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -347,6 +501,7 @@
     {
       "opId": "OP-VIEW-08",
       "kind": "feed.thread.get",
+      "route": "POST /feed/thread/get",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -360,6 +515,7 @@
     {
       "opId": "OP-VIEW-09",
       "kind": "work.retry",
+      "route": "POST /feed/requests/retry",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -373,6 +529,7 @@
     {
       "opId": "OP-VIEW-10",
       "kind": "work.hold",
+      "route": "POST /feed/requests/hold",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -386,6 +543,7 @@
     {
       "opId": "OP-VIEW-11",
       "kind": "work.release",
+      "route": "POST /feed/requests/release",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -399,6 +557,7 @@
     {
       "opId": "OP-VIEW-12",
       "kind": "work.stop",
+      "route": "POST /feed/requests/stop",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -412,6 +571,7 @@
     {
       "opId": "OP-VIEW-13",
       "kind": "request.show",
+      "route": "POST /feed/requests/show",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -425,6 +585,7 @@
     {
       "opId": "OP-VIEW-14",
       "kind": "browser.personal.write",
+      "route": "outbound",
       "audience": "outbound",
       "direction": "client-to-source",
       "version": 1,
@@ -432,8 +593,23 @@
       "idempotencyClass": "at-most-once-no-retry"
     },
     {
+      "opId": "OP-VIEW-15",
+      "kind": "host.capacity",
+      "route": "POST /feed/fleet/hosts",
+      "audience": "feed",
+      "direction": "client-to-hub",
+      "version": 1,
+      "scope": "cutover",
+      "idempotencyClass": "read-idempotent",
+      "requestKind": "host.capacity",
+      "requestSchemaRef": "viewer.schema.json#/$defs/hostCapacityRequest",
+      "replyKind": "host.capacity",
+      "replySchemaRef": "viewer.schema.json#/$defs/hostCapacityReply"
+    },
+    {
       "opId": "OP-HOST-01",
       "kind": "host.feed",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -442,11 +618,46 @@
       "requestKind": "host.feed",
       "requestSchemaRef": "host.schema.json#/$defs/hostFeedRequest",
       "replyKind": "host.batch",
-      "replySchemaRef": "host.schema.json#/$defs/hostBatchReply"
+      "replySchemaRef": "host.schema.json#/$defs/hostBatchReply",
+      "feedEvents": [
+        {
+          "kind": "pr.changed",
+          "schemaRef": "host.schema.json#/$defs/prChangedEvent"
+        },
+        {
+          "kind": "tracker.changed",
+          "schemaRef": "host.schema.json#/$defs/trackerChangedEvent"
+        },
+        {
+          "kind": "work.offered",
+          "schemaRef": "host.schema.json#/$defs/workOfferedEvent"
+        },
+        {
+          "kind": "duty.offered",
+          "schemaRef": "host.schema.json#/$defs/dutyOfferedEvent"
+        },
+        {
+          "kind": "work.stopped",
+          "schemaRef": "host.schema.json#/$defs/workStoppedEvent"
+        },
+        {
+          "kind": "grant.changed",
+          "schemaRef": "host.schema.json#/$defs/grantChangedEvent"
+        },
+        {
+          "kind": "repo.default-branch-moved",
+          "schemaRef": "host.schema.json#/$defs/repoDefaultBranchMovedEvent"
+        },
+        {
+          "kind": "host.config.updated",
+          "schemaRef": "host.schema.json#/$defs/hostConfigUpdatedEvent"
+        }
+      ]
     },
     {
       "opId": "OP-HOST-02",
       "kind": "host.ack",
+      "route": "POST /v1/ack",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -460,6 +671,7 @@
     {
       "opId": "OP-HOST-03",
       "kind": "host.status",
+      "route": "POST /v1/status",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -473,6 +685,7 @@
     {
       "opId": "OP-HOST-04",
       "kind": "work.claim",
+      "route": "POST /v1/work/claim",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -486,6 +699,7 @@
     {
       "opId": "OP-HOST-05",
       "kind": "lease.renew",
+      "route": "POST /v1/lease/renew",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -499,6 +713,7 @@
     {
       "opId": "OP-HOST-06",
       "kind": "lease.release",
+      "route": "POST /v1/lease/release",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -512,6 +727,7 @@
     {
       "opId": "OP-HOST-07",
       "kind": "work.result",
+      "route": "POST /v1/work/result",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -525,6 +741,7 @@
     {
       "opId": "OP-HOST-08",
       "kind": "world.read",
+      "route": "POST /v1/read",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -538,6 +755,7 @@
     {
       "opId": "OP-HOST-09",
       "kind": "owner.lease.acquire",
+      "route": "POST /v1/owner/acquire",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -551,6 +769,7 @@
     {
       "opId": "OP-HOST-10",
       "kind": "duty.notice",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "hub-to-client",
       "version": 1,
@@ -562,6 +781,7 @@
     {
       "opId": "OP-HOST-11",
       "kind": "duty.labels",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "hub-to-client",
       "version": 1,
@@ -573,6 +793,7 @@
     {
       "opId": "OP-HOST-12",
       "kind": "duty.board",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "hub-to-client",
       "version": 1,
@@ -584,6 +805,7 @@
     {
       "opId": "OP-HOST-13",
       "kind": "duty.steward",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "hub-to-client",
       "version": 1,
@@ -595,6 +817,7 @@
     {
       "opId": "OP-HOST-14",
       "kind": "duty.reflection",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "hub-to-client",
       "version": 1,
@@ -606,6 +829,7 @@
     {
       "opId": "OP-HOST-15",
       "kind": "duty.epic-accept",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "hub-to-client",
       "version": 1,
@@ -617,6 +841,7 @@
     {
       "opId": "OP-HOST-16",
       "kind": "duty.maintenance",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "hub-to-client",
       "version": 1,
@@ -628,6 +853,7 @@
     {
       "opId": "OP-HOST-17",
       "kind": "host.gc.candidates",
+      "route": "POST /v1/gc/candidates",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -641,6 +867,7 @@
     {
       "opId": "OP-HOST-18",
       "kind": "legacy.retired",
+      "route": "retired",
       "audience": "host",
       "direction": "retired",
       "version": 1,
@@ -650,6 +877,7 @@
     {
       "opId": "OP-HOST-19",
       "kind": "host.resync",
+      "route": "POST /v1/resync",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -663,6 +891,7 @@
     {
       "opId": "OP-HOST-20",
       "kind": "host.held-state",
+      "route": "POST /v1/held-state",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -676,6 +905,7 @@
     {
       "opId": "OP-HOST-21",
       "kind": "work.decline",
+      "route": "POST /v1/work/decline",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -689,6 +919,7 @@
     {
       "opId": "OP-WORK-01",
       "kind": "harness.handshake",
+      "route": "stdio",
       "audience": "local",
       "direction": "dispatcher-to-worker",
       "version": 1,
@@ -702,6 +933,7 @@
     {
       "opId": "OP-WORK-02",
       "kind": "pickup.execute",
+      "route": "stdio",
       "audience": "local",
       "direction": "dispatcher-to-worker",
       "version": 1,
@@ -710,11 +942,18 @@
       "requestKind": "pickup.execute",
       "requestSchemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
       "replyKind": "pickup.proposed",
-      "replySchemaRef": "worker.schema.json#/$defs/pickupProposedReply"
+      "replySchemaRef": "worker.schema.json#/$defs/pickupProposedReply",
+      "alternateReplies": [
+        {
+          "kind": "worker.refused",
+          "schemaRef": "worker.schema.json#/$defs/workerRefusedReply"
+        }
+      ]
     },
     {
       "opId": "OP-WORK-03",
       "kind": "conflict.resolve",
+      "route": "stdio",
       "audience": "local",
       "direction": "dispatcher-to-worker",
       "version": 1,
@@ -723,11 +962,18 @@
       "requestKind": "conflict.resolve",
       "requestSchemaRef": "worker.schema.json#/$defs/conflictResolveOrder",
       "replyKind": "conflict.proposed",
-      "replySchemaRef": "worker.schema.json#/$defs/conflictProposedReply"
+      "replySchemaRef": "worker.schema.json#/$defs/conflictProposedReply",
+      "alternateReplies": [
+        {
+          "kind": "worker.refused",
+          "schemaRef": "worker.schema.json#/$defs/workerRefusedReply"
+        }
+      ]
     },
     {
       "opId": "OP-WORK-04",
       "kind": "review.respond",
+      "route": "stdio",
       "audience": "local",
       "direction": "dispatcher-to-worker",
       "version": 1,
@@ -736,11 +982,18 @@
       "requestKind": "review.respond",
       "requestSchemaRef": "worker.schema.json#/$defs/reviewRespondOrder",
       "replyKind": "review.proposed",
-      "replySchemaRef": "worker.schema.json#/$defs/reviewProposedReply"
+      "replySchemaRef": "worker.schema.json#/$defs/reviewProposedReply",
+      "alternateReplies": [
+        {
+          "kind": "worker.refused",
+          "schemaRef": "worker.schema.json#/$defs/workerRefusedReply"
+        }
+      ]
     },
     {
       "opId": "OP-WORK-05",
       "kind": "ci.repair",
+      "route": "stdio",
       "audience": "local",
       "direction": "dispatcher-to-worker",
       "version": 1,
@@ -749,11 +1002,18 @@
       "requestKind": "ci.repair",
       "requestSchemaRef": "worker.schema.json#/$defs/ciRepairOrder",
       "replyKind": "ci.proposed",
-      "replySchemaRef": "worker.schema.json#/$defs/ciProposedReply"
+      "replySchemaRef": "worker.schema.json#/$defs/ciProposedReply",
+      "alternateReplies": [
+        {
+          "kind": "worker.refused",
+          "schemaRef": "worker.schema.json#/$defs/workerRefusedReply"
+        }
+      ]
     },
     {
       "opId": "OP-WORK-06",
       "kind": "followup.execute",
+      "route": "stdio",
       "audience": "local",
       "direction": "dispatcher-to-worker",
       "version": 1,
@@ -762,11 +1022,18 @@
       "requestKind": "followup.execute",
       "requestSchemaRef": "worker.schema.json#/$defs/followupExecuteOrder",
       "replyKind": "followup.proposed",
-      "replySchemaRef": "worker.schema.json#/$defs/followupProposedReply"
+      "replySchemaRef": "worker.schema.json#/$defs/followupProposedReply",
+      "alternateReplies": [
+        {
+          "kind": "worker.refused",
+          "schemaRef": "worker.schema.json#/$defs/workerRefusedReply"
+        }
+      ]
     },
     {
       "opId": "OP-WORK-07",
       "kind": "owner.duty",
+      "route": "stdio",
       "audience": "local",
       "direction": "dispatcher-to-worker",
       "version": 1,
@@ -775,11 +1042,18 @@
       "requestKind": "owner.duty",
       "requestSchemaRef": "worker.schema.json#/$defs/ownerDutyOrder",
       "replyKind": "owner.duty.proposed",
-      "replySchemaRef": "worker.schema.json#/$defs/ownerDutyProposedReply"
+      "replySchemaRef": "worker.schema.json#/$defs/ownerDutyProposedReply",
+      "alternateReplies": [
+        {
+          "kind": "worker.refused",
+          "schemaRef": "worker.schema.json#/$defs/workerRefusedReply"
+        }
+      ]
     },
     {
       "opId": "OP-WORK-08",
       "kind": "worker.evidence.refresh",
+      "route": "stdio",
       "audience": "local",
       "direction": "worker-to-dispatcher",
       "version": 1,
@@ -788,11 +1062,18 @@
       "requestKind": "worker.evidence.refresh",
       "requestSchemaRef": "worker.schema.json#/$defs/workerEvidenceRefreshRequest",
       "replyKind": "worker.evidence.updated",
-      "replySchemaRef": "worker.schema.json#/$defs/workerEvidenceUpdatedReply"
+      "replySchemaRef": "worker.schema.json#/$defs/workerEvidenceUpdatedReply",
+      "alternateReplies": [
+        {
+          "kind": "worker.evidence.superseded",
+          "schemaRef": "worker.schema.json#/$defs/workerEvidenceSupersededReply"
+        }
+      ]
     },
     {
       "opId": "OP-WORK-09",
       "kind": "local.unmanaged.run",
+      "route": "stdio",
       "audience": "local",
       "direction": "person-to-harness",
       "version": 1,
@@ -802,6 +1083,7 @@
     {
       "opId": "OP-WORK-10",
       "kind": "worker.cancel",
+      "route": "stdio",
       "audience": "local",
       "direction": "dispatcher-to-worker",
       "version": 1,
@@ -813,6 +1095,7 @@
     {
       "opId": "OP-EFF-01",
       "kind": "effect.reserve",
+      "route": "POST /v1/effect/reserve",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -821,11 +1104,18 @@
       "requestKind": "effect.reserve",
       "requestSchemaRef": "effects.schema.json#/$defs/effectReserveRequest",
       "replyKind": "effect.reserved",
-      "replySchemaRef": "effects.schema.json#/$defs/effectReservedReply"
+      "replySchemaRef": "effects.schema.json#/$defs/effectReservedReply",
+      "alternateReplies": [
+        {
+          "kind": "effect.refused",
+          "schemaRef": "effects.schema.json#/$defs/effectRefusedReply"
+        }
+      ]
     },
     {
       "opId": "OP-EFF-02",
       "kind": "effect.consume",
+      "route": "POST /v1/effect/consume",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -834,11 +1124,18 @@
       "requestKind": "effect.consume",
       "requestSchemaRef": "effects.schema.json#/$defs/effectConsumeRequest",
       "replyKind": "effect.admitted",
-      "replySchemaRef": "effects.schema.json#/$defs/effectAdmittedReply"
+      "replySchemaRef": "effects.schema.json#/$defs/effectAdmittedReply",
+      "alternateReplies": [
+        {
+          "kind": "effect.refused",
+          "schemaRef": "effects.schema.json#/$defs/effectRefusedReply"
+        }
+      ]
     },
     {
       "opId": "OP-EFF-03",
       "kind": "effect.status",
+      "route": "POST /v1/effect/status",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -852,6 +1149,7 @@
     {
       "opId": "OP-EFF-04",
       "kind": "effect.reconcile",
+      "route": "POST /v1/effect/reconcile",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -860,11 +1158,22 @@
       "requestKind": "effect.reconcile",
       "requestSchemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
       "replyKind": "effect.reconciled",
-      "replySchemaRef": "effects.schema.json#/$defs/effectReconciledReply"
+      "replySchemaRef": "effects.schema.json#/$defs/effectReconciledReply",
+      "subOperations": [
+        {
+          "route": "admin-cli",
+          "audience": "local",
+          "direction": "admin-cli-to-hub",
+          "idempotencyClass": "keyed-replay",
+          "requestKind": "admin.effect.resolve",
+          "requestSchemaRef": "effects.schema.json#/$defs/adminEffectResolveCommand"
+        }
+      ]
     },
     {
       "opId": "OP-EFF-05",
       "kind": "merge.delegate",
+      "route": "outbound",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -874,6 +1183,7 @@
     {
       "opId": "OP-EFF-06",
       "kind": "authority.transfer",
+      "route": "admin-cli",
       "audience": "local",
       "direction": "admin-cli-to-hub",
       "version": 1,
@@ -883,6 +1193,7 @@
     {
       "opId": "OP-EFF-07",
       "kind": "grant.propagate",
+      "route": "internal",
       "audience": "internal",
       "direction": "hub-internal",
       "version": 1,
@@ -892,6 +1203,7 @@
     {
       "opId": "OP-EFF-08",
       "kind": "effect.abandon",
+      "route": "POST /v1/effect/abandon",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -905,6 +1217,7 @@
     {
       "opId": "OP-EFF-09",
       "kind": "effect.escalate",
+      "route": "POST /v1/effect/escalate",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -918,6 +1231,7 @@
     {
       "opId": "OP-EXT-01",
       "kind": "chat.slack.notify",
+      "route": "outbound",
       "audience": "outbound",
       "direction": "hub-to-source",
       "version": 1,
@@ -927,6 +1241,7 @@
     {
       "opId": "OP-EXT-02",
       "kind": "chat.slack.action",
+      "route": "outbound",
       "audience": "outbound",
       "direction": "source-to-hub",
       "version": 1,
@@ -936,6 +1251,7 @@
     {
       "opId": "OP-EXT-03",
       "kind": "outbound.webhook.deliver",
+      "route": "outbound",
       "audience": "outbound",
       "direction": "hub-to-source",
       "version": 1,
@@ -945,6 +1261,7 @@
     {
       "opId": "OP-EXT-04",
       "kind": "outbound.webhook.callback",
+      "route": "POST /webhooks/callback/:subscriptionId",
       "audience": "webhooks",
       "direction": "source-to-hub",
       "version": 1,
@@ -954,6 +1271,7 @@
     {
       "opId": "OP-EXT-05",
       "kind": "slot.pool.acquire",
+      "route": "POST /v1/slot/acquire",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -963,6 +1281,7 @@
     {
       "opId": "OP-EXT-06",
       "kind": "slot.pool.start",
+      "route": "POST /v1/slot/start",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -972,6 +1291,7 @@
     {
       "opId": "OP-EXT-07",
       "kind": "slot.pool.renew-end-sync",
+      "route": "POST /v1/slot/renew",
       "audience": "host",
       "direction": "client-to-hub",
       "version": 1,
@@ -981,6 +1301,7 @@
     {
       "opId": "OP-EXT-08",
       "kind": "auth.login.start",
+      "route": "GET /auth/login",
       "audience": "auth",
       "direction": "client-to-hub",
       "version": 1,
@@ -990,6 +1311,7 @@
     {
       "opId": "OP-EXT-09",
       "kind": "auth.login.callback",
+      "route": "GET /auth/callback",
       "audience": "auth",
       "direction": "client-to-hub",
       "version": 1,
@@ -999,6 +1321,7 @@
     {
       "opId": "OP-EXT-10",
       "kind": "auth.session.manage",
+      "route": "GET /auth/me",
       "audience": "auth",
       "direction": "client-to-hub",
       "version": 1,
@@ -1008,6 +1331,7 @@
     {
       "opId": "OP-EXT-11",
       "kind": "auth.self-enroll",
+      "route": "GET /auth/enroll",
       "audience": "auth",
       "direction": "client-to-hub",
       "version": 1,
@@ -1017,6 +1341,7 @@
     {
       "opId": "OP-EXT-12",
       "kind": "inbox.post",
+      "route": "POST /feed/inbox",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -1026,6 +1351,7 @@
     {
       "opId": "OP-EXT-13",
       "kind": "inbox.list",
+      "route": "POST /feed/inbox/list",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -1035,6 +1361,7 @@
     {
       "opId": "OP-EXT-14",
       "kind": "analytics.export",
+      "route": "POST /feed/analytics/query",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
@@ -1044,6 +1371,7 @@
     {
       "opId": "OP-EXT-15",
       "kind": "teams.hierarchy",
+      "route": "admin-cli",
       "audience": "local",
       "direction": "admin-cli-to-hub",
       "version": 1,
@@ -1053,6 +1381,7 @@
     {
       "opId": "OP-EXT-16",
       "kind": "scaffolding.bundles",
+      "route": "POST /v1/feed",
       "audience": "host",
       "direction": "hub-to-client",
       "version": 1,
@@ -1062,6 +1391,7 @@
     {
       "opId": "OP-EXT-17",
       "kind": "learnings.loop",
+      "route": "outbound",
       "audience": "outbound",
       "direction": "hub-to-source",
       "version": 1,
@@ -1071,15 +1401,25 @@
     {
       "opId": "OP-EXT-18",
       "kind": "host.config.manage",
+      "route": "POST /feed/fleet/hosts/:hostId/config",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,
       "scope": "later",
-      "idempotencyClass": "keyed-replay"
+      "idempotencyClass": "keyed-replay",
+      "subOperations": [
+        {
+          "route": "POST /v1/config/get",
+          "audience": "host",
+          "direction": "client-to-hub",
+          "idempotencyClass": "read-idempotent"
+        }
+      ]
     },
     {
       "opId": "OP-EXT-19",
       "kind": "host.ownership.reassign",
+      "route": "POST /feed/fleet/hosts/:hostId/ownership",
       "audience": "feed",
       "direction": "client-to-hub",
       "version": 1,

@@ -16,6 +16,8 @@
       "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
       "journalSeq": 42,
       "journalPrevDigest": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
+      "checkpointKind": "hub-highwater",
+      "checkpointSeq": 41,
       "burnedAtMs": 1765900057000,
       "signature": "c2lnbmVkX2J1cm5fYXR0ZXN0YXRpb25fMDE"
     }

@@ -1,0 +1,27 @@
+{
+  "kind": "viewer.token.list",
+  "v": 1,
+  "id": "tok-list-01-rep",
+  "replyTo": "tok-list-01",
+  "payload": {
+    "items": [
+      {
+        "tokenId": "77777777777777777777777777770001",
+        "tokenClass": "human-cli",
+        "capabilities": ["work.read", "work.operate"],
+        "repositories": ["acme/app"],
+        "createdAtMs": 1765900000000,
+        "expiresAtMs": 1765986400000,
+        "revokedAtMs": null
+      }
+    ],
+    "page": {
+      "limit": 20,
+      "nextCursor": null,
+      "hasMore": false,
+      "watermarkRevision": 14,
+      "totalEstimate": 1
+    },
+    "serverTimeMs": 1765900500000
+  }
+}

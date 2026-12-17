@@ -5,6 +5,7 @@
   "payload": {
     "workId": "w-base-1",
     "attempt": 1,
+    "authorityGeneration": 7,
     "repo": "acme/app",
     "dutyKind": "red-base-check",
     "snapshot": {

@@ -1,0 +1,13 @@
+{
+  "kind": "join.redeem",
+  "v": 1,
+  "id": "join-redeem-01",
+  "payload": {
+    "joinGrantToken": "signed-grant-v1_h1_9a9a0001_hub-ed25519-sig",
+    "redeemChallenge": "cmVkZWVtX2NoYWxsZW5nZV8wMQ",
+    "hostKeyFingerprint": "sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "encryptionKeyFingerprint": "sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "hubKeyFingerprint": "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+    "hostProofSignature": "aG9zdF9lZDI1NTE5X3JlZGVlbV9wcm9vZl8wMQ"
+  }
+}

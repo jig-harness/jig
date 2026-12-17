@@ -37,7 +37,7 @@ function injectProtocolViolations(tempRoot: string): void {
   );
   writeFileSync(
     join(protoDir, "README.md"),
-    "# Scar test\n\nUnder D2 we do this.\n",
+    "# Scar test\n\nUnder D2 we do this. See [missing](#does-not-exist).\n",
   );
   writeFileSync(join(protoDir, "verification-matrix.md"), "# Empty matrix\n");
   writeFileSync(
@@ -52,11 +52,11 @@ describe("verifyHubProtocolDesign", () => {
     expect(summary.failures).toEqual([]);
     expect(summary.schemaCount).toBe(7);
     expect(summary.definitionCount).toBeGreaterThanOrEqual(100);
-    expect(summary.registryCount).toBe(95);
-    expect(summary.acceptedCount).toBe(75);
-    expect(summary.rejectedCount).toBe(47);
-    expect(summary.traceBlockCount).toBeGreaterThanOrEqual(45);
-    expect(summary.operationCount).toBe(95);
+    expect(summary.registryCount).toBe(96);
+    expect(summary.acceptedCount).toBe(90);
+    expect(summary.rejectedCount).toBe(54);
+    expect(summary.traceBlockCount).toBeGreaterThanOrEqual(52);
+    expect(summary.operationCount).toBe(96);
   });
 
   test("fails when a rejected fixture passes, a trace block is invalid, a scar appears, registry drifts, or an operation is dropped", () => {
@@ -71,6 +71,7 @@ describe("verifyHubProtocolDesign", () => {
       ).toBe(true);
       expect(hasFailure("traces.md block #1: missing preceding")).toBe(true);
       expect(hasFailure("shorthand decision-scar label")).toBe(true);
+      expect(hasFailure("broken anchor")).toBe(true);
       expect(hasFailure("missing from verification-matrix.md")).toBe(true);
       expect(hasFailure("missing from schemas/registry.json")).toBe(true);
     } finally {
