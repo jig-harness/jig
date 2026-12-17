@@ -147,16 +147,18 @@ beside them.
 | `running.json` | The process of a run that is going on |
 | `packet.json` | What the grader reads, claims and evidence included |
 | `key.json` | Which report each item is in, without its text |
-| `grades.json` | The grades as they were first taken |
+| `grades.json` | The grader's verdicts and the digest of the grades as they were first taken, without the text of their evidence or reasons |
+| `grades-text.json` | The sanitized evidence and reasons of the grades; expiry removes it, and the verdicts stay |
 | `report.json`, `report.md` | What the study came to. They quote no claim |
 | the store's `state.sqlite` | The evidence and the claims of every study of the repository |
 | `procedures/attempts.sqlite` | Both reports of every attempt on this host, as they were first given |
 
 The store's [`expire`](../store/README.md#expiry) clears the evidence and the
-claims in the store and removes the packet of every study of the repository, also
-of one whose words are still kept. It has no dry run and cannot be undone. Grade
-before that: a packet whose words have expired cannot be made again, and such a
-study takes no more attempts. The counts, the digests and the grades stay.
+claims in the store and removes the packet and the grader's text of every study
+of the repository, also of one whose words are still kept. It has no dry run
+and cannot be undone. Grade before that: a packet whose words have expired
+cannot be made again, and such a study takes no more attempts. The counts, the
+digests and the verdicts stay.
 
 `expire` does not reach `attempts.sqlite`, which keeps the reports so that no
 request is made twice. Erase one study's responses there with `erase`, which

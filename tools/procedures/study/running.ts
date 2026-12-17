@@ -48,24 +48,48 @@ export function notGraded(
 
 type RunningCode = StoreCode | "running" | "graded" | "damaged";
 
-/** Do `work` as the one run of the study, which nobody has graded. */
-export async function asTheRun<T, C extends string>(
+/** Take the study's marker under the store's lock, so no run starts beside the work. */
+function marked(
   { store, directory }: Pick<SealedStudy, "store" | "directory">,
-  work: () => Promise<Outcome<T, C>>,
-): Promise<Outcome<T, C | RunningCode>> {
-  const taken = store.exclusively((): Outcome<void, RunningCode> => {
-    const open = notGraded(directory);
-    if (!open.ok) return open;
+  graded: boolean,
+): Outcome<void, RunningCode> {
+  return store.exclusively((): Outcome<void, RunningCode> => {
+    if (graded) {
+      const open = notGraded(directory);
+      if (!open.ok) return open;
+    }
     const free = notRunning(directory);
     if (!free.ok) return free;
     return writeOwn(directory, MARKER, {
       owner: encodeIdentity(ownIdentity()),
     });
   });
+}
+
+/** Do `work` as the one run of the study, which nobody has graded. */
+export async function asTheRun<T, C extends string>(
+  study: Pick<SealedStudy, "store" | "directory">,
+  work: () => Promise<Outcome<T, C>>,
+): Promise<Outcome<T, C | RunningCode>> {
+  const taken = marked(study, true);
   if (!taken.ok) return taken;
   try {
     return await work();
   } finally {
-    rmSync(join(directory, MARKER), { force: true });
+    rmSync(join(study.directory, MARKER), { force: true });
+  }
+}
+
+/** Do `work` as the one process changing the study's attempts, so no run starts beside it. */
+export function asTheErase<T, C extends string>(
+  study: Pick<SealedStudy, "store" | "directory">,
+  work: () => Outcome<T, C>,
+): Outcome<T, C | RunningCode> {
+  const taken = marked(study, false);
+  if (!taken.ok) return taken;
+  try {
+    return work();
+  } finally {
+    rmSync(join(study.directory, MARKER), { force: true });
   }
 }

@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -276,7 +277,7 @@ describe("expiry", () => {
     store.close();
   });
 
-  it("removes every study's grading packet, what a killed write of one left too, and nothing else of a study", () => {
+  it("removes every study's grading packet and grader text, what a killed write of one left too, and nothing else of a study", () => {
     const store = openExample();
     const studies = ["a", "b"].map((one) =>
       studyDirectory(store.directory, one.repeat(64)),
@@ -286,6 +287,9 @@ describe("expiry", () => {
       for (const name of [
         "packet.json",
         ".packet.json.0123456789ab.tmp",
+        "grades-text.json",
+        ".grades-text.json.0123456789ab.tmp",
+        "grades.json",
         "key.json",
         "sealed.json",
       ])
@@ -294,9 +298,30 @@ describe("expiry", () => {
     expect(store.expire(AS_OF, 7).ok).toBe(true);
     for (const directory of studies)
       expect(readdirSync(directory).sort()).toEqual([
+        "grades.json",
         "key.json",
         "sealed.json",
       ]);
+    store.close();
+  });
+
+  it("leaves a packet that already holds the same text as it is", () => {
+    const store = openExample();
+    const { id } = put(store, study());
+    mkdirSync(studyDirectory(store.directory, id), { recursive: true });
+    const write = (content: string) =>
+      store.writePacket(id, AS_OF, () => ok(content));
+    const first = write("one packet");
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const old = new Date("2026-01-01T00:00:00Z");
+    utimesSync(first.value, old, old);
+    const kept = write("one packet");
+    expect(kept).toEqual(first);
+    expect(statSync(first.value).mtimeMs).toBe(old.getTime());
+    const changed = write("another packet");
+    expect(changed.ok).toBe(true);
+    expect(readFileSync(first.value, "utf8")).toBe("another packet");
     store.close();
   });
 

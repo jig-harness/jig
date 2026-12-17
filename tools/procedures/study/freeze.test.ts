@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import { settled } from "../pilot/test-pilot.ts";
 import { changedPathsReader, type EvidenceReader } from "../readers.ts";
+import { AuthorityChanged } from "../run.ts";
 import { comparison } from "../test-repo.ts";
 import { freezeCases, type Freezer } from "./freeze.ts";
 import type { Subject } from "./examine.ts";
@@ -115,6 +116,40 @@ describe("a frozen case", () => {
       stop.signal,
     );
     expect(made).toMatchObject({ ok: false, failure: { code: "stopped" } });
+  });
+
+  test("a grant that no longer holds stops the case before another launch", async () => {
+    const lost: EvidenceReader = {
+      name: "changed_paths",
+      version: "1",
+      read: async () => {
+        throw new AuthorityChanged({
+          code: "denied",
+          reason: "the grant was withdrawn",
+        });
+      },
+    };
+    const made = await freezeCases({ ...freezer(), readers: [lost] }, subject, [
+      chosen(head),
+    ]);
+    expect(made).toMatchObject({ ok: false, failure: { code: "inference" } });
+  });
+
+  test("a runner no longer confined stays an isolation blocker", async () => {
+    const lost: EvidenceReader = {
+      name: "changed_paths",
+      version: "1",
+      read: async () => {
+        throw new AuthorityChanged({
+          code: "not-confined",
+          reason: "the runner changed",
+        });
+      },
+    };
+    const made = await freezeCases({ ...freezer(), readers: [lost] }, subject, [
+      chosen(head),
+    ]);
+    expect(made).toMatchObject({ ok: false, failure: { code: "isolation" } });
   });
 
   test("that Git cannot give ends the study, and names the case", async () => {

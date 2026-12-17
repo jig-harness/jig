@@ -19,6 +19,7 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   unlinkSync,
@@ -229,20 +230,46 @@ export const studyDirectory = (dir: string, study: string): string =>
 export const PACKET_FILE = "packet.json";
 const PACKET_FILES = /^(?:packet\.json|\.packet\.json\.[0-9a-f]+\.tmp)$/;
 
-/**
- * Remove every study's grading packet, and what an interrupted write of one
- * left, since a packet quotes the text an expiry clears. Throws, so only
- * under `locked`.
- */
-export function removePackets(dir: string): void {
+/** The text of a grader's evidence and reasons, which expires while the verdicts stay. */
+export const GRADES_TEXT_FILE = "grades-text.json";
+const GRADE_TEXT_FILES =
+  /^(?:grades-text\.json|\.grades-text\.json\.[0-9a-f]+\.tmp)$/;
+
+/** Remove every grader's text of its evidence and reasons, keeping the durable verdicts. Throws, so only under `locked`. */
+export function removeGradeTexts(dir: string): void {
+  removeStudyFiles(dir, GRADE_TEXT_FILES);
+}
+
+/** Remove every file of every study of `dir` whose name matches `pattern`. Throws, so only under `locked`. */
+function removeStudyFiles(dir: string, pattern: RegExp): void {
   const studies = join(dir, "studies");
   if (entry(studies)?.isDirectory() !== true) return;
   for (const study of readdirSync(studies)) {
     const own = join(studies, study);
     if (entry(own)?.isDirectory() !== true) continue;
     for (const name of readdirSync(own))
-      if (PACKET_FILES.test(name)) removeFile(join(own, name));
+      if (pattern.test(name)) removeFile(join(own, name));
   }
+}
+
+/**
+ * Remove every study's grading packet, and what an interrupted write of one
+ * left, since a packet quotes the text an expiry clears. Throws, so only
+ * under `locked`.
+ */
+export function removePackets(dir: string): void {
+  removeStudyFiles(dir, PACKET_FILES);
+}
+
+/** Whether `path` is a regular file that already holds `content`; false when it cannot be read, or is a link. */
+export function holdsContent(path: string, content: string): boolean {
+  const stat = entry(path);
+  if (stat === undefined || stat.isSymbolicLink() || !stat.isFile())
+    return false;
+  const read = attempt("unreadable", `${path} cannot be read`, () =>
+    readFileSync(path, "utf8"),
+  );
+  return read.ok && read.value === content;
 }
 
 /** Write `content` to `name` in `dir` through an exclusive temporary file and a rename. */

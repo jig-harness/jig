@@ -180,6 +180,7 @@ describe("incidents and their controls", () => {
       "control 4",
       "incident 8",
       "control 7",
+      "control 2",
     ]);
     const cohorts = select(given).cases.map(({ cohort }) => cohort);
     expect(cohorts.lastIndexOf("ordinary")).toBeLessThan(
@@ -200,6 +201,8 @@ describe("incidents and their controls", () => {
       "control 4",
       "incident 6",
       "control 1",
+      "control 3",
+      "control 9",
     ]);
   });
 
@@ -242,14 +245,42 @@ describe("incidents and their controls", () => {
     expect(cases).toHaveLength(4);
   });
 
-  test("are marked when nothing matches, and a clean change nobody took stays ordinary", () => {
+  test("are marked when nothing matches, and every clean change is set aside as a control", () => {
     const given = input(6, {
       known: known([2], [4]),
     });
     const { unmatched, cases, counts } = select(given);
     expect(unmatched).toEqual([caseNameOf(head(2))]);
-    expect(counts).toMatchObject({ incidents: 1, matched: 0 });
-    expect(cases.find((one) => one.head === head(4))?.cohort).toBe("ordinary");
+    expect(counts).toMatchObject({
+      incidents: 1,
+      matched: 0,
+      controls: 1,
+    });
+    expect(cases.find((one) => one.head === head(4))?.cohort).toBe("control");
+    expect(
+      cases
+        .filter(({ cohort }) => cohort === "ordinary")
+        .some((one) => one.head === head(4)),
+    ).toBe(false);
+  });
+
+  test("set aside clean changes even when an incident takes another", () => {
+    const given = input(8, {
+      known: known([6], [1, 3]),
+      areasOf: (at) => ([head(3), head(6)].includes(at) ? "a b" : "a"),
+    });
+    const { cases } = select(given);
+    expect(
+      cases
+        .filter(({ cohort }) => cohort === "control")
+        .map(({ head: at, matches }) => [at, matches]),
+    ).toEqual([
+      [head(3), caseNameOf(head(6))],
+      [head(1), null],
+    ]);
+    expect(
+      cases.some((one) => one.cohort === "ordinary" && one.head === head(1)),
+    ).toBe(false);
   });
 
   test("name the incident a control belongs to", () => {

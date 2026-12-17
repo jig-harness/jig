@@ -4,5 +4,7 @@
 export const RUN_FILE = "run.json";
 /** Which report each item of the packet came from. */
 export const KEY_FILE = "key.json";
-/** The grader's file as it was first taken. */
+/** The durable verdicts of the grader's file, without its evidence or reasons. */
 export const GRADES_FILE = "grades.json";
+/** The sanitized evidence and reasons of the grader's file, which expiry removes. */
+export { GRADES_TEXT_FILE } from "../store/location.ts";

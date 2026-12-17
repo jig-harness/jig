@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseMs } from "../../../plugin/shared/time.ts";
-import { checkGrades, type ItemGrade } from "./grades.ts";
+import { checkGrades, type ItemGrade, storedGrades } from "./grades.ts";
 import { buildPacket } from "./packet.ts";
 import { pair, WORKED, WORKED_STUDY } from "./test-worked-packet.ts";
 
@@ -172,5 +172,52 @@ describe("a recommendation that is the same as another", () => {
       at === 0 ? { ...confirmed(one), same_as: other?.item } : confirmed(one),
     );
     expect(said({ observations })).toContain("only a recommendation");
+  });
+});
+
+describe("the grades kept apart from the grader's text", () => {
+  test("leave the durable verdicts without evidence or reasons and sanitize the text", () => {
+    const read = checkGrades(
+      file({
+        observations: packet.observations.map((one) => ({
+          ...confirmed(one),
+          evidence: ["at /home/example and by somebody@example.com"],
+        })),
+        recommendations: packet.recommendations.map((one) => ({
+          ...confirmed(one),
+          evidence: ["the two commits"],
+          reason: undefined,
+        })),
+      }),
+      key,
+      GRADER,
+      NOW,
+      PACKET_AT,
+    );
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    const stored = storedGrades(read.value, {
+      version: 1,
+      exact: ["/home/example"],
+    });
+    expect(stored.grades.observations[0]).toEqual({
+      item: (packet.observations[0] as { item: string }).item,
+      verdict: "confirmed",
+    });
+    expect(stored.grades.digest).toMatch(/^[0-9a-f]{64}$/);
+    const text = stored.texts.observations[0]?.evidence[0] ?? "";
+    expect(text).not.toContain("/home/example");
+    expect(text).not.toContain("somebody@example.com");
+    expect(text).toContain("<redacted>");
+  });
+
+  test("give the same durable verdicts and digest for the same sanitized grades", () => {
+    const read = checkGrades(file(), key, GRADER, NOW, PACKET_AT);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    const policy = { version: 1 as const, exact: [] };
+    const first = storedGrades(read.value, policy);
+    const second = storedGrades(read.value, policy);
+    expect(second).toEqual(first);
   });
 });

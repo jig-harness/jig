@@ -11,15 +11,23 @@ import { digestOf } from "../canonical.ts";
 import { PACKET_FILE, writeAtomically } from "../store/location.ts";
 import type { StoreCode } from "../store/store.ts";
 import { copyEnded, type RunLog, writeStudyPacket } from "./execute.ts";
-import { GRADES_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
-import { checkGrades, type Grades, type GradesCode } from "./grades.ts";
+import { GRADES_FILE, GRADES_TEXT_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
+import {
+  checkGrades,
+  type GradesCode,
+  type StoredGrades,
+  storedGrades,
+} from "./grades.ts";
 import type { StudyHost } from "./host.ts";
 import { renderStudyReport } from "./markdown.ts";
 import { type StudyReport, studyReport } from "./model.ts";
 import type { PacketKey } from "./packet.ts";
 import { completeCases } from "./pairs.ts";
+import { policyOf } from "./prepare.ts";
 import { notRunning } from "./running.ts";
 import { readOwn, type SealedStudy, writeOwn } from "./seal.ts";
+import { readStudy } from "./study-file.ts";
+import type { SanitizePolicy } from "../sanitize.ts";
 
 type GradeCode =
   | GradesCode
@@ -52,7 +60,11 @@ export function gradeStudy(
   if (!free.ok) return free;
   const copied = copyEnded(study, host);
   return copied.ok
-    ? study.store.exclusively(() => takeGrades(study, raw, host.now()))
+    ? study.store.exclusively(() => {
+        const file = readStudy(study.sealed.file);
+        if (!file.ok) return failed("damaged", file.failure.reason);
+        return takeGrades(study, raw, host.now(), policyOf(file.value, host));
+      })
     : copied;
 }
 
@@ -60,6 +72,7 @@ function takeGrades(
   study: SealedStudy,
   raw: unknown,
   nowMs: number,
+  policy: SanitizePolicy,
 ): Outcome<{ study: string; created: boolean }, GradeCode> {
   const { sealed, directory } = study;
   const free = notRunning(directory);
@@ -83,10 +96,11 @@ function takeGrades(
     packetAt.value,
   );
   if (!grades.ok) return grades;
-  const held = readOwn<Grades>(directory, GRADES_FILE);
+  const stored = storedGrades(grades.value, policy);
+  const held = readOwn<StoredGrades>(directory, GRADES_FILE);
   if (!held.ok) return held;
   if (held.value !== null)
-    return digestOf(held.value) === digestOf(grades.value)
+    return held.value.digest === stored.grades.digest
       ? ok({ study: sealed.id, created: false })
       : failed(
           "conflict",
@@ -97,7 +111,9 @@ function takeGrades(
       "other-packet",
       "a run completed more pairs after this packet was made: `report` makes the packet again, and that one is graded",
     );
-  const written = writeOwn(directory, GRADES_FILE, grades.value);
+  const texts = writeOwn(directory, GRADES_TEXT_FILE, stored.texts);
+  if (!texts.ok) return texts;
+  const written = writeOwn(directory, GRADES_FILE, stored.grades);
   return written.ok ? ok({ study: sealed.id, created: true }) : written;
 }
 
@@ -133,7 +149,7 @@ export function reportStudy(
   const { sealed, record, store, directory } = study;
   const logs = readOwn<RunLog[]>(directory, RUN_FILE);
   if (!logs.ok) return logs;
-  const grades = readOwn<Grades>(directory, GRADES_FILE);
+  const grades = readOwn<StoredGrades>(directory, GRADES_FILE);
   if (!grades.ok) return grades;
   const caught = catchUp(study, host, grades.value !== null);
   if (!caught.ok) return caught;

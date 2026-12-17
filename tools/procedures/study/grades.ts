@@ -17,6 +17,8 @@
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import { type Infer, matches, s } from "../../../plugin/shared/shapes.ts";
 import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
+import { digestOf } from "../canonical.ts";
+import { type SanitizePolicy, sanitizeText } from "../sanitize.ts";
 import { badField } from "../store/records.ts";
 import type { KeyItem, PacketKey } from "./packet.ts";
 
@@ -181,4 +183,76 @@ export function checkGrades(
     started_at: isoFromMs(parseMs(raw.started_at)),
     finished_at: isoFromMs(parseMs(raw.finished_at)),
   });
+}
+
+/** One grade without the grader's evidence or reason. */
+export type StoredGrade = Pick<ItemGrade, "item" | "verdict" | "same_as">;
+
+/** The grades of a packet without the text of their evidence or reasons. */
+export interface Verdicts {
+  version: 1;
+  packet: string;
+  grader: string;
+  produced_neither_report: true;
+  started_at: string;
+  finished_at: string;
+  minutes: number;
+  observations: StoredGrade[];
+  recommendations: StoredGrade[];
+}
+
+/** The durable verdicts, with the digest of the grades as they were first taken. */
+export interface StoredGrades extends Verdicts {
+  digest: string;
+}
+
+/** The grader's evidence and reasons, sanitized, kept apart from the durable verdicts. */
+export interface GradeTexts {
+  version: 1;
+  packet: string;
+  observations: {
+    item: string;
+    evidence: string[];
+    reason?: string | undefined;
+  }[];
+  recommendations: {
+    item: string;
+    evidence: string[];
+    reason?: string | undefined;
+  }[];
+}
+
+/** The durable verdicts, and the grader's text cleared of what the policy names. */
+export function storedGrades(
+  grades: Grades,
+  policy: SanitizePolicy,
+): { grades: StoredGrades; texts: GradeTexts } {
+  const clean = (text: string): string => sanitizeText(text, policy).text;
+  const verdictOf = ({ item, verdict, same_as }: ItemGrade): StoredGrade =>
+    same_as === undefined ? { item, verdict } : { item, verdict, same_as };
+  const textOf = ({ item, evidence, reason }: ItemGrade) =>
+    reason === undefined
+      ? { item, evidence: evidence.map(clean) }
+      : { item, evidence: evidence.map(clean), reason: clean(reason) };
+  const verdicts: Verdicts = {
+    version: 1,
+    packet: grades.packet,
+    grader: grades.grader,
+    produced_neither_report: true,
+    started_at: grades.started_at,
+    finished_at: grades.finished_at,
+    minutes: grades.minutes,
+    observations: grades.observations.map(verdictOf),
+    recommendations: grades.recommendations.map(verdictOf),
+  };
+  const texts: GradeTexts = {
+    version: 1,
+    packet: grades.packet,
+    observations: grades.observations.map(textOf),
+    recommendations: grades.recommendations.map(textOf),
+  };
+  return {
+    grades: { ...verdicts, digest: digestOf({ verdicts, texts }) },
+    texts,
+  };
 }

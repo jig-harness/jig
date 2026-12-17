@@ -12,7 +12,7 @@ import type { Facts } from "../store/facts.ts";
 import { type AttemptRow, deriveRetries, type Retry } from "../store/pairs.ts";
 import type { StudyCase } from "../store/records.ts";
 import type { RunLog } from "./execute.ts";
-import type { Grades } from "./grades.ts";
+import type { Verdicts } from "./grades.ts";
 import type { PacketKey } from "./packet.ts";
 import {
   attemptsIn,
@@ -120,7 +120,7 @@ export interface ReportInput {
   /** What the last run says; empty before there is one. */
   logs: readonly RunLog[];
   key: PacketKey | null;
-  grades: Grades | null;
+  grades: Verdicts | null;
   /** Whether the packet is there for a grader to read. */
   packet: boolean;
   nowMs: number;

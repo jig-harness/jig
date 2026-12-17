@@ -47,7 +47,7 @@ import {
   type Ready,
   readyStudy,
 } from "./prepare.ts";
-import { asTheRun, notGraded, notRunning } from "./running.ts";
+import { asTheErase, asTheRun, notGraded } from "./running.ts";
 import {
   type Sealed,
   type SealedRun,
@@ -94,23 +94,26 @@ export function eraseStudy(
   host: StudyHost,
 ): Outcome<
   { erased: number },
-  StoreCode | "unrecorded" | "running" | "damaged"
+  StoreCode | "unrecorded" | "running" | "graded" | "damaged"
 > {
-  const free = notRunning(study.directory);
-  if (!free.ok) return free;
-  // A response not yet settled in the store would be lost: copy every ended one first.
-  const copied = copyEnded(study, host);
-  if (!copied.ok) return copied;
-  const path = attemptsPath(host);
-  if (!existsSync(path)) return ok({ erased: 0 });
-  const attempts = openAttempts(path);
-  if (!attempts.ok) return attempts;
-  try {
-    const erased = eraseResponses(attempts.value, study.sealed.token);
-    return erased.ok ? ok({ erased: erased.value }) : erased;
-  } finally {
-    attempts.value.db.close();
-  }
+  return asTheErase(
+    study,
+    (): Outcome<{ erased: number }, StoreCode | "unrecorded"> => {
+      // A response not yet settled in the store would be lost: copy every ended one first.
+      const copied = copyEnded(study, host);
+      if (!copied.ok) return copied;
+      const path = attemptsPath(host);
+      if (!existsSync(path)) return ok({ erased: 0 });
+      const attempts = openAttempts(path);
+      if (!attempts.ok) return attempts;
+      try {
+        const erased = eraseResponses(attempts.value, study.sealed.token);
+        return erased.ok ? ok({ erased: erased.value }) : erased;
+      } finally {
+        attempts.value.db.close();
+      }
+    },
+  );
 }
 
 /** Build the sealed study again on this host, from its study file and Git, or `only` one case of it. */

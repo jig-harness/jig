@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { cpSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sha256 } from "../canonical.ts";
 import { CEILINGS } from "../contract.ts";
 import { settled } from "../pilot/test-pilot.ts";
 import { scratchRepo } from "../test-repo.ts";
@@ -86,34 +87,94 @@ describe("a study's departures from the pilot protocol", () => {
     ]);
   });
 
+  const pilotDir = join(import.meta.dir, "../pilot");
+  const asset = (root: string, path: string) => ({
+    path,
+    sha256: sha256(readFileSync(join(root, path))),
+  });
+  const machineProgram = () => [asset(join(pilotDir, "study"), "defaults.ts")];
+  const machinePrompt = () => asset(join(pilotDir, "study"), "defaults.md");
+  const serviceProgram = () =>
+    ["check.ts", "evidence.ts", "findings.ts"].map((path) =>
+      asset(join(pilotDir, "catalog/ci/efficiency"), path),
+    );
+  const servicePrompt = () =>
+    asset(join(pilotDir, "catalog/ci/efficiency"), "judge.md");
   const procedure = (
     id: "service-tests" | "machine-defaults" | "another",
     over: {
       paths?: string[];
       timeoutMs?: number;
       profile?: string | null;
+      context?: string[];
+      program?: { path: string; sha256: string }[];
+      prompt?: { path: string; sha256: string };
+      origin?: "inline" | "catalog";
+      qualifiedName?: string;
     } = {},
   ) =>
     ({
       id,
       requested: {
         executableSettings: {
+          version: 1,
+          name: id === "machine-defaults" ? "docs/defaults" : "ci/efficiency",
+          requires: { procedure_api: 1 },
+          triggers: ["manual"],
           selection: {
             source: "changes",
             paths:
               over.paths ??
               (id === "machine-defaults" ? ["plugin/**"] : ["**"]),
           },
-          budget: {
-            timeoutMs: over.timeoutMs ?? 300_000,
-            checkTimeoutMs: over.timeoutMs ?? 300_000,
-            judgeTimeoutMs: over.timeoutMs ?? 300_000,
-          },
+          context:
+            over.context ??
+            (id === "machine-defaults"
+              ? ["changed_paths", "configuration_reference", "setting_behavior"]
+              : [
+                  "changed_paths",
+                  "test_ownership",
+                  "validation_plan",
+                  "workflow_scope",
+                ]),
+          check: { runtime: "bun" },
           agent:
             over.profile === null
               ? null
               : { profile: over.profile ?? "investigator" },
+          access: ["judge.send", "snapshot.read"],
+          budget: {
+            timeoutMs: over.timeoutMs ?? 300_000,
+            checkTimeoutMs: over.timeoutMs ?? 300_000,
+            judgeTimeoutMs: over.timeoutMs ?? 300_000,
+            inputTokens: null,
+            outputTokens: null,
+            procedureMicros: null,
+          },
+          outputs: ["local"],
+          outcomes: {
+            metric:
+              id === "machine-defaults"
+                ? "claim_matches_behavior"
+                : "runner_minutes_per_merge",
+          },
+          parameters: {},
         },
+      },
+      executableAssets: {
+        program:
+          over.program ??
+          (id === "machine-defaults" ? machineProgram() : serviceProgram()),
+        instructions:
+          over.prompt ??
+          (id === "machine-defaults" ? machinePrompt() : servicePrompt()),
+      },
+      provenance: {
+        origin:
+          over.origin ?? (id === "machine-defaults" ? "inline" : "catalog"),
+        qualifiedName:
+          over.qualifiedName ??
+          (id === "machine-defaults" ? "docs/defaults" : "ci/efficiency"),
       },
     }) as unknown as ResolvedProcedure;
 
@@ -148,6 +209,45 @@ describe("a study's departures from the pilot protocol", () => {
         procedure("another"),
       ]),
     ).toEqual(["procedures"]);
+  });
+
+  test("name another context, check program, judge prompt or procedure source", () => {
+    const pilot = [procedure("service-tests"), procedure("machine-defaults")];
+    expect(departures(study, pilot)).toEqual([]);
+    expect(
+      departures(study, [
+        procedure("service-tests", { context: ["changed_paths"] }),
+        procedure("machine-defaults"),
+      ]),
+    ).toEqual(["settings"]);
+    expect(
+      departures(study, [
+        procedure("service-tests"),
+        procedure("machine-defaults", {
+          program: [{ path: "defaults.ts", sha256: "0".repeat(64) }],
+        }),
+      ]),
+    ).toEqual(["check"]);
+    expect(
+      departures(study, [
+        procedure("service-tests", {
+          prompt: { path: "judge.md", sha256: "0".repeat(64) },
+        }),
+        procedure("machine-defaults"),
+      ]),
+    ).toEqual(["prompt"]);
+    expect(
+      departures(study, [
+        procedure("service-tests", { origin: "inline" }),
+        procedure("machine-defaults"),
+      ]),
+    ).toEqual(["source"]);
+    expect(
+      departures(study, [
+        procedure("service-tests"),
+        procedure("machine-defaults", { qualifiedName: "docs/other" }),
+      ]),
+    ).toEqual(["source"]);
   });
 });
 

@@ -16,6 +16,7 @@ import {
   validationPlanReader,
 } from "../pilot/routing-readers.ts";
 import { settingBehaviorReader } from "../pilot/settings-behavior.ts";
+import { AuthorityChanged } from "../run.ts";
 import { configurationReferenceReader } from "../pilot/settings-reference.ts";
 import { workflowScopeReader } from "../pilot/workflow-reader.ts";
 import { changedPathsReader, type EvidenceReader } from "../readers.ts";
@@ -76,7 +77,12 @@ async function snapshotOf(
 ): Promise<
   Outcome<
     CaseSnapshot,
-    "invalid" | "unreadable" | "unsafe-evidence" | "stopped"
+    | "invalid"
+    | "unreadable"
+    | "unsafe-evidence"
+    | "inference"
+    | "isolation"
+    | "stopped"
   >
 > {
   try {
@@ -84,6 +90,11 @@ async function snapshotOf(
   } catch (error) {
     if (signal?.aborted)
       return failed("stopped", "the evidence collection was stopped");
+    if (error instanceof AuthorityChanged)
+      return failed(
+        error.failure.code === "not-confined" ? "isolation" : "inference",
+        `${error.failure.code}: ${error.failure.reason}`,
+      );
     throw error;
   }
 }
@@ -94,7 +105,9 @@ async function freezeCase(
   { instance, context }: Subject,
   { case: name, base, head, scope, eligibility }: Chosen,
   signal?: AbortSignal,
-): Promise<Outcome<FrozenCase, "evidence" | "stopped">> {
+): Promise<
+  Outcome<FrozenCase, "evidence" | "inference" | "isolation" | "stopped">
+> {
   const about = {
     study: token,
     instance,
@@ -125,7 +138,9 @@ async function freezeCase(
     const { code, reason } = again.failure;
     return code === "stopped"
       ? failed("stopped", `${name}: ${reason}`)
-      : failed("evidence", `${name}: ${reason}`, again.failure);
+      : code === "inference" || code === "isolation"
+        ? failed(code, `${name}: ${reason}`, again.failure)
+        : failed("evidence", `${name}: ${reason}`, again.failure);
   }
   if (signal?.aborted)
     return failed("stopped", `${name}: the evidence collection was stopped`);
@@ -148,7 +163,9 @@ export async function freezeCases(
   subject: Subject,
   cases: readonly Chosen[],
   signal?: AbortSignal,
-): Promise<Outcome<FrozenCase[], "evidence" | "stopped">> {
+): Promise<
+  Outcome<FrozenCase[], "evidence" | "inference" | "isolation" | "stopped">
+> {
   const frozen: FrozenCase[] = [];
   for (const one of cases) {
     if (signal?.aborted)

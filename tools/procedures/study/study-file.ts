@@ -8,12 +8,13 @@
  * `pilot/study/study.template.yaml` is an example with the values the
  * [pilot protocol](../../../docs/procedure-pilot.md) fixes.
  */
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { isMapping } from "../../../plugin/shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import { type Infer, matches, s } from "../../../plugin/shared/shapes.ts";
 import { isCalendarDate, parseMs } from "../../../plugin/shared/time.ts";
-import { canonicalJson } from "../canonical.ts";
+import { canonicalJson, sha256 } from "../canonical.ts";
 import { filePlaceProblem } from "../grants.ts";
 import { readTrustedStudyFile } from "../resolve/resolve.ts";
 import { parseStudyProcedures } from "../resolve/schema.ts";
@@ -114,36 +115,96 @@ const PROTOCOL = {
   },
 } as const;
 
-/** The five-minute timeout the pilot fixes for each check and judge, and each procedure's timeout override. */
 const PILOT_TIMEOUT_MS = 5 * 60_000;
+const PILOT_ROOT = join(import.meta.dir, "..", "pilot");
+const PILOT_STUDY = join(PILOT_ROOT, "study");
+const PILOT_CATALOG = join(PILOT_ROOT, "catalog", "ci", "efficiency");
 
-/** What the pilot protocol fixes for its two procedures: the paths each selects, the timeout and the profile of the judge. */
-const PILOT_PROCEDURES: Readonly<
-  Record<
-    string,
-    { paths: readonly string[]; timeoutMs: number; profile: string }
-  >
-> = {
-  "service-tests": {
-    paths: ["**"],
+type PilotSettings = ResolvedProcedure["requested"]["executableSettings"];
+
+interface PilotProcedure {
+  origin: ResolvedProcedure["provenance"]["origin"];
+  qualifiedName: string;
+  settings: PilotSettings;
+  program: readonly { path: string; sha256: string }[];
+  instructions: { path: string; sha256: string };
+}
+
+const pilotFile = (root: string, path: string) => ({
+  path,
+  sha256: sha256(readFileSync(join(root, path))),
+});
+
+const pilotSettings = (
+  name: string,
+  paths: readonly string[],
+  context: readonly string[],
+  metric: string,
+): PilotSettings => ({
+  version: 1,
+  name,
+  requires: { procedure_api: 1 },
+  triggers: ["manual"],
+  selection: { source: "changes", paths: [...paths] },
+  context: [...context],
+  check: { runtime: "bun" },
+  agent: { profile: "investigator" },
+  access: ["judge.send", "snapshot.read"],
+  budget: {
     timeoutMs: PILOT_TIMEOUT_MS,
-    profile: "investigator",
+    checkTimeoutMs: PILOT_TIMEOUT_MS,
+    judgeTimeoutMs: PILOT_TIMEOUT_MS,
+    inputTokens: null,
+    outputTokens: null,
+    procedureMicros: null,
+  },
+  outputs: ["local"],
+  outcomes: { metric },
+  parameters: {},
+});
+
+/** What the pilot protocol fixes for its two procedures: origin, name, settings, executable inputs and prompt. */
+const PILOT_PROCEDURES: Readonly<Record<string, PilotProcedure>> = {
+  "service-tests": {
+    origin: "catalog",
+    qualifiedName: "ci/efficiency",
+    settings: pilotSettings(
+      "ci/efficiency",
+      ["**"],
+      ["changed_paths", "test_ownership", "validation_plan", "workflow_scope"],
+      "runner_minutes_per_merge",
+    ),
+    program: ["check.ts", "evidence.ts", "findings.ts"].map((path) =>
+      pilotFile(PILOT_CATALOG, path),
+    ),
+    instructions: pilotFile(PILOT_CATALOG, "judge.md"),
   },
   "machine-defaults": {
-    paths: ["plugin/**"],
-    timeoutMs: PILOT_TIMEOUT_MS,
-    profile: "investigator",
+    origin: "inline",
+    qualifiedName: "docs/defaults",
+    settings: pilotSettings(
+      "docs/defaults",
+      ["plugin/**"],
+      ["changed_paths", "configuration_reference", "setting_behavior"],
+      "claim_matches_behavior",
+    ),
+    program: [pilotFile(PILOT_STUDY, "defaults.ts")],
+    instructions: pilotFile(PILOT_STUDY, "defaults.md"),
   },
 };
 
 const PROCEDURE_DEPARTURES = [
   "procedures",
+  "source",
+  "settings",
   "selection",
   "timeout",
   "profile",
+  "check",
+  "prompt",
 ] as const;
 
-/** The parts of a study's procedures that are not the pilot protocol's. */
+/** The parts of a study's procedures that are not the pilot protocol's, with their source, settings, executable inputs and prompt. */
 export function procedureDepartures(
   procedures: readonly ResolvedProcedure[],
 ): string[] {
@@ -155,15 +216,54 @@ export function procedureDepartures(
     const pilot = PILOT_PROCEDURES[procedure.id];
     if (pilot === undefined) continue;
     const settings = procedure.requested.executableSettings;
-    if (canonicalJson(settings.selection.paths) !== canonicalJson(pilot.paths))
+    if (
+      canonicalJson(settings.selection.paths) !==
+      canonicalJson(pilot.settings.selection.paths)
+    )
       found.add("selection");
     if (
-      settings.budget.timeoutMs !== pilot.timeoutMs ||
-      settings.budget.checkTimeoutMs !== pilot.timeoutMs ||
-      settings.budget.judgeTimeoutMs !== pilot.timeoutMs
+      settings.budget.timeoutMs !== pilot.settings.budget.timeoutMs ||
+      settings.budget.checkTimeoutMs !== pilot.settings.budget.checkTimeoutMs ||
+      settings.budget.judgeTimeoutMs !== pilot.settings.budget.judgeTimeoutMs
     )
       found.add("timeout");
-    if (settings.agent?.profile !== pilot.profile) found.add("profile");
+    if (settings.agent?.profile !== pilot.settings.agent?.profile)
+      found.add("profile");
+    const rest: PilotSettings = {
+      ...settings,
+      selection: {
+        source: settings.selection.source,
+        paths: pilot.settings.selection.paths,
+      },
+      budget: {
+        ...settings.budget,
+        timeoutMs: pilot.settings.budget.timeoutMs,
+        checkTimeoutMs: pilot.settings.budget.checkTimeoutMs,
+        judgeTimeoutMs: pilot.settings.budget.judgeTimeoutMs,
+      },
+      agent: pilot.settings.agent,
+    };
+    if (canonicalJson(rest) !== canonicalJson(pilot.settings))
+      found.add("settings");
+    const program = procedure.executableAssets.program.map(
+      ({ path, sha256: digest }) => ({ path, sha256: digest }),
+    );
+    if (canonicalJson(program) !== canonicalJson(pilot.program))
+      found.add("check");
+    const instructions =
+      procedure.executableAssets.instructions === null
+        ? null
+        : {
+            path: procedure.executableAssets.instructions.path,
+            sha256: procedure.executableAssets.instructions.sha256,
+          };
+    if (canonicalJson(instructions) !== canonicalJson(pilot.instructions))
+      found.add("prompt");
+    if (
+      procedure.provenance.origin !== pilot.origin ||
+      procedure.provenance.qualifiedName !== pilot.qualifiedName
+    )
+      found.add("source");
   }
   return PROCEDURE_DEPARTURES.filter((name) => found.has(name));
 }

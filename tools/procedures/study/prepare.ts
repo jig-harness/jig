@@ -22,7 +22,12 @@ import {
   toProcedureInstance,
 } from "../resolve/resolve.ts";
 import type { HostPolicy, ResolvedProcedure } from "../resolve/types.ts";
-import { type PreparedRun, prepareRun } from "../run.ts";
+import {
+  type LostAuthority,
+  type PreparedRun,
+  prepareRun,
+  withAuthority,
+} from "../run.ts";
 import type { SanitizePolicy } from "../sanitize.ts";
 import { authorityFor, type Blocker, blockersOf } from "./blockers.ts";
 import { chooseCases, subjectOf } from "./choose.ts";
@@ -219,6 +224,18 @@ const narrowed = (
         ),
       }));
 
+/** A runner that asks again before each probe launch that the host still grants this procedure. */
+function heldRunner(
+  runner: CheckRunner,
+  resolved: ResolvedProcedure,
+  { grants }: StudyHost,
+): CheckRunner {
+  return withAuthority(
+    runner,
+    (): Outcome<unknown, LostAuthority> => authorityFor(resolved, grants),
+  );
+}
+
 /** What the host gives each of `procedures` at this moment. */
 function hostAuthority(
   procedures: readonly ResolvedProcedure[],
@@ -296,12 +313,6 @@ export async function readyStudy(
       "changed",
       "the study file, a procedure, the archive, an evidence reader, the judge's prompt, the rubric or the protocol is no longer what was sealed: a change starts a new study",
     );
-  const freezer: Freezer = {
-    study,
-    token,
-    readers,
-    policy,
-  };
   const runs: PreparedRun[] = [];
   const wanted = narrowed(selections, expected?.only);
   for (const one of procedures) {
@@ -310,6 +321,13 @@ export async function readyStudy(
         "stopped",
         "the study was stopped before every case was frozen",
       );
+    const checked = heldRunner(runner.value, one, host);
+    const freezer: Freezer = {
+      study,
+      token,
+      readers: studyReaders(checked, archive),
+      policy,
+    };
     const run = await readyRun(
       one,
       freezer,

@@ -12,7 +12,13 @@ import { settingBehaviorReader } from "../pilot/settings-behavior.ts";
 import { type MappedSetting, SETTING_MAP } from "../pilot/settings-map.ts";
 import { configurationReferenceReader } from "../pilot/settings-reference.ts";
 import { changedPathsReader, type EvidenceReader } from "../readers.ts";
-import { authorityStill, type PreparedRun, runCheck } from "../run.ts";
+import {
+  AuthorityChanged,
+  authorityStill,
+  type PreparedRun,
+  runCheck,
+  withAuthority,
+} from "../run.ts";
 import { buildSnapshot } from "../snapshot.ts";
 import type { InterventionFact, StoredSettlement } from "../store/facts.ts";
 import { normalizeScope } from "../store/identity.ts";
@@ -116,27 +122,43 @@ function caseOf(
 async function correctedCase(
   { study, run, runner, snapshot }: Past,
   corrected: string,
-): Promise<Outcome<CaseSnapshot, "range" | "no-evidence">> {
+): Promise<Outcome<CaseSnapshot, "range" | "no-evidence" | "blocked">> {
   const source = sourceOf(study);
   const change = await changeAt(source, corrected);
   if (!change.ok) return change;
   const { manifest } = snapshot;
-  const built = await buildSnapshot(
-    {
-      study: manifest.study,
-      instance: manifest.instance,
-      case: caseNameOf(corrected),
-      repository: manifest.repository,
-      base: change.value.base,
-      head: corrected,
-      scope: manifest.scope,
-      observedAt: manifest.observedAt,
-      required: manifest.evidence.map(({ id }) => id),
-    },
-    source,
-    readersFor(runner, probedAgain(settingsIn(snapshot))),
-    run.input.policy,
-  );
+  const checked = withAuthority(runner, () => {
+    if (runner.identity !== run.input.runner)
+      return failed(
+        "not-confined",
+        "the runner is not the one this study was prepared with",
+      );
+    const authority = authorityStill(run);
+    return authority.ok ? ok(undefined) : authority;
+  });
+  let built: Awaited<ReturnType<typeof buildSnapshot>>;
+  try {
+    built = await buildSnapshot(
+      {
+        study: manifest.study,
+        instance: manifest.instance,
+        case: caseNameOf(corrected),
+        repository: manifest.repository,
+        base: change.value.base,
+        head: corrected,
+        scope: manifest.scope,
+        observedAt: manifest.observedAt,
+        required: manifest.evidence.map(({ id }) => id),
+      },
+      source,
+      readersFor(checked, probedAgain(settingsIn(snapshot))),
+      run.input.policy,
+    );
+  } catch (error) {
+    if (error instanceof AuthorityChanged)
+      return failed("blocked", error.failure.reason, error.failure);
+    throw error;
+  }
   return built.ok
     ? built
     : failed("no-evidence", built.failure.reason, built.failure);

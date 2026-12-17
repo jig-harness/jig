@@ -26,6 +26,7 @@
  */
 import {
   attempt,
+  Defect,
   type Failure,
   failed,
   JigError,
@@ -381,6 +382,35 @@ export const authorityStill = ({
   preparedAuthority(requestOf(input), input.grants, binding);
 
 const authorityNow = ({ prepared }: Run) => authorityStill(prepared);
+
+/** Why a launch outside a run may not start: the host no longer grants what the study was prepared with. */
+export type LostAuthority = "denied" | "route-drift" | "not-confined";
+
+/** Thrown as a defect, since a case launched under another authority would be observed another time. */
+export class AuthorityChanged extends Defect {
+  readonly failure: Failure<LostAuthority>;
+  constructor(failure: Failure<LostAuthority>) {
+    super(`the host no longer grants the run: ${failure.reason}`, {
+      cause: failure,
+    });
+    this.failure = failure;
+  }
+}
+
+/** A runner that asks `still` again before every launch, and launches nothing when it no longer holds. */
+export function withAuthority(
+  runner: CheckRunner,
+  still: () => Outcome<unknown, LostAuthority>,
+): CheckRunner {
+  return {
+    identity: runner.identity,
+    async run(launch) {
+      const held = still();
+      if (!held.ok) throw new AuthorityChanged(held.failure);
+      return runner.run(launch);
+    },
+  };
+}
 
 /**
  * What an attempt at the case is stored under: its evidence, and everything

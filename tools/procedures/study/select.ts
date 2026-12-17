@@ -204,7 +204,7 @@ const sampleOf = (
 export function selectCases(
   input: SelectInput,
 ): Outcome<Selection, "selection"> {
-  const { instance, changes, development, exclude } = input;
+  const { instance, changes, development, exclude, known } = input;
   const controls = input.controls.filter(
     ({ eligibility }) => eligibility.state !== "excluded",
   );
@@ -222,10 +222,23 @@ export function selectCases(
       .map((one) => one.head),
   ]);
   const incidents = matchIncidents(input, (head) => !taken.has(head));
+  const clean = changes.filter(
+    ({ head, eligibility }) =>
+      known.clean.includes(head) &&
+      !taken.has(head) &&
+      eligibility.state !== "excluded",
+  );
+  const matchedControls = new Set(
+    incidents.flatMap(({ control }) =>
+      control === null ? [] : [control.head],
+    ),
+  );
+  const unmatchedClean = clean.filter(({ head }) => !matchedControls.has(head));
   const setAside = new Set([
     ...incidents.flatMap(({ incident, control }) =>
       control === null ? [incident.head] : [incident.head, control.head],
     ),
+    ...unmatchedClean.map(({ head }) => head),
     ...controls.map(({ head }) => head),
   ]);
   const reasons = exclusionsIn(input, setAside);
@@ -250,7 +263,7 @@ export function selectCases(
       ordinary: ordinary.length,
       incidents: incidents.length,
       matched: incidents.length - unmatched.length,
-      controls: incidents.length - unmatched.length + controls.length,
+      controls: matchedControls.size + unmatchedClean.length + controls.length,
     },
     cases: [
       ...ordinary.map((one) => chosen(one, "ordinary")),
@@ -260,6 +273,7 @@ export function selectCases(
           ? []
           : [chosen(control, "control", caseNameOf(incident.head))]),
       ]),
+      ...unmatchedClean.map((one) => chosen(one, "control")),
       ...controls.map((one) => chosen(one, "control")),
     ],
     exclusions: [...reasons].map(([head, reason]) => ({

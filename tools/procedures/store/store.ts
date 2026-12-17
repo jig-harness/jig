@@ -35,9 +35,11 @@ import { type IngestCode, ingest, type RecordResult } from "./ingest.ts";
 import {
   DATABASE_FILE,
   type LocationCode,
+  holdsContent,
   PACKET_FILE,
   prepareStoreDirectory,
   removeFile,
+  removeGradeTexts,
   removePackets,
   restrictFiles,
   storeExists,
@@ -297,8 +299,10 @@ export function openStore(
         const dir = studyDirectory(directory, study);
         const made = make(loadFacts(db, asOfMs));
         if (!made.ok) return made;
+        const path = join(dir, PACKET_FILE);
+        if (holdsContent(path, made.value)) return ok(path);
         const written = writeAtomically(dir, PACKET_FILE, made.value);
-        return written.ok ? ok(join(dir, PACKET_FILE)) : written;
+        return written.ok ? ok(path) : written;
       }),
     exclusively<T, C extends string>(work: () => Outcome<T, C>) {
       const done = locked(db, () => ok(work()));
@@ -316,6 +320,7 @@ export function openStore(
         removeFile(join(directory, "report.json"));
         removeFile(join(directory, "report.md"));
         removePackets(directory);
+        removeGradeTexts(directory);
         return ok(clearExpired(db, asOfMs, cutoff));
       });
       if (!cleared.ok) return cleared;
