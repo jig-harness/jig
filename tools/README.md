@@ -34,6 +34,9 @@ also open and remove worktree workspaces by hand. `protocol/` generates the
 [Jig Protocol](../GLOSSARY.md)'s chapters in `plugin/protocol/` from the
 code's own tables and checks them
 ([Protocol maintainer reference](protocol/README.md)).
+[packages/](packages/README.md) checks the package boundaries of the hosted
+hub's stand-in packages in isolated builds (`bun run packages`): selection,
+evidence reconciliation, the cache policy and the install test.
 [outcome-check/](outcome-check/README.md) is an experimental, read-only
 study of one delivery goal's handoff to a later outcome check.
 [procedures/](procedures/README.md) is an experimental library for replaying

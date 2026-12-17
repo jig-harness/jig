@@ -37,6 +37,7 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun run quality",
     "bun run test '--path-ignore-patterns=suite/**'",
     "bun run build",
+    "bun run packages",
   ]);
   expect(full).toEqual([...fast, ...heavy]);
   // The repository checks, stated here rather than read back from CHECKS:
@@ -211,7 +212,7 @@ test("only an opted-in dispatch launch runs the targeted form", async () => {
   expect(names(targeted)).not.toContain(full);
   expect(names(targeted)).toContain("bun run audit");
   expect(omittedDispatchChecks(targeted.stages)).toBe(
-    "CI checks omitted: bun run deadcode, bun run quality, bun run build",
+    "CI checks omitted: bun run deadcode, bun run quality, bun run build, bun run packages",
   );
   expect(targeted.stages.at(-1)?.name).toBe(
     "RESOURCE_LOCK_BYPASS=1 bun scripts/test.ts --parallel=1 --timeout 60000 ./lib/bare.test.ts ./lib/plain.test.ts ./lib/thing.test.ts ./other/dollar.test.ts ./other/escaped.test.ts ./other/late.test.ts ./other/widget.test.ts",

@@ -1,0 +1,17 @@
+// Scope: stand-in for the dispatcher run on each execution host. It routes
+// one built-in work order and prints the result, so the build checks have a
+// self-contained artifact to install and run. Real code replaces it
+// (packages/README.md).
+import { MESSAGE_KINDS, PROTOCOL_VERSION, type WorkOrder } from "@jig/protocol";
+import { routeWorkOrder } from "./handlers/route-work-order.ts";
+
+const order: WorkOrder = { id: "order-1", task: "check", attempt: 1 };
+
+console.log(
+  JSON.stringify({
+    package: "@jig/dispatcher",
+    protocol: PROTOCOL_VERSION,
+    messages: MESSAGE_KINDS.length,
+    routing: routeWorkOrder(order),
+  }),
+);

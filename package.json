@@ -27,10 +27,14 @@
     "playwright-core": "1.64.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "turbo": "2.11.14",
     "typescript": "7.0.2"
   },
   "packageManager": "bun@1.4.4",
   "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "postinstall": "bun scripts/protect-installed-dependencies.ts",
     "gates": "bun scripts/gates.ts",
@@ -43,6 +47,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "build": "bun scripts/build.ts",
+    "packages": "bun tools/packages/check.ts",
     "quality": "bun modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet.ts --config tools/quality/ratchet.jsonc",
     "quality:report": "bun modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet.ts --config tools/quality/ratchet.jsonc --report",
     "pins": "bun modules/M2-generated-artifact-freshness/reference/toolchain-pins/check-toolchain-pins.ts .config/toolchain-pins.yaml"

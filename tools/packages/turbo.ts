@@ -1,0 +1,127 @@
+// Scope: running the pinned Turborepo: the command line and environment (no
+// remote cache, no telemetry, no update notice, no daemon, the platform in
+// the cache key), the dry run that says which tasks it would run, and the
+// run summary that says which of them hit the cache.
+import { join } from "node:path";
+import { isRecord } from "../../lib/record.ts";
+import { TURBO_JSON } from "./boundaries.ts";
+import type { EvidenceKey } from "./select.ts";
+
+/** Turborepo could not plan the run or gave an answer the check cannot read. */
+export class TurboError extends Error {
+  override name = "TurboError";
+}
+
+/** The tasks the check runs, in the order turbo is given them. */
+export const RUN_TASKS = [
+  "generate",
+  "typecheck",
+  "build",
+  "install-test",
+  "replay",
+];
+
+/** The flag that points turbo at the configuration under packages/. */
+const ROOT = `--root-turbo-json=${TURBO_JSON}`;
+
+/** The turbo launcher the repository's install holds. */
+export function turboCommand(root: string): string[] {
+  return [
+    process.execPath,
+    join(root, "node_modules", "turbo", "bin", "turbo"),
+  ];
+}
+
+/**
+ * The environment for turbo: the caller's, less every variable turbo reads
+ * to reach a remote cache, plus the switches that keep it local and quiet and
+ * the platform the cache key must hold.
+ */
+export function turboEnv(
+  base: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(base))
+    if (value !== undefined && !/^(TURBO_|VERCEL_)/.test(name))
+      env[name] = value;
+  return {
+    ...env,
+    TURBO_TELEMETRY_DISABLED: "1",
+    DO_NOT_TRACK: "1",
+    TURBO_NO_UPDATE_NOTIFIER: "1",
+    // The platform and the Bun running the tasks: the build and the tests run on it.
+    JIG_PACKAGES_PLATFORM: `${process.platform}-${process.arch}-bun${Bun.version}`,
+  };
+}
+
+function filters(packages: string[] | undefined): string[] {
+  return (packages ?? []).map((name) => `--filter=${name}`);
+}
+
+/** The tasks turbo would run for these packages (all of them when undefined). */
+export function plannedTasks(
+  root: string,
+  packages: string[] | undefined,
+): EvidenceKey[] {
+  const [bin = "", ...rest] = turboCommand(root);
+  const done = Bun.spawnSync(
+    [
+      bin,
+      ...rest,
+      "run",
+      ...RUN_TASKS,
+      ROOT,
+      "--dry=json",
+      ...filters(packages),
+    ],
+    { cwd: root, env: turboEnv(), stdout: "pipe", stderr: "pipe" },
+  );
+  if (done.exitCode !== 0)
+    throw new TurboError(
+      `turbo could not plan the run: ${done.stderr.toString().trim()}`,
+    );
+  const plan: unknown = JSON.parse(done.stdout.toString());
+  if (!isRecord(plan) || !Array.isArray(plan.tasks))
+    throw new TurboError("turbo's dry run has no task list");
+  return plan.tasks.flatMap((t: unknown) =>
+    isRecord(t) &&
+    typeof t.package === "string" &&
+    typeof t.task === "string" &&
+    t.command !== "<NONEXISTENT>"
+      ? [{ package: t.package, task: t.task }]
+      : [],
+  );
+}
+
+/** What a run did: turbo's exit status and, per task, whether its result came from the cache. */
+export interface RunResult {
+  status: number;
+  /** `HIT`, `MISS` or `BYPASS` by `package#task`, as turbo's log lines say. */
+  cache: Record<string, string>;
+}
+
+/** The cache line of each task in turbo's output. */
+export function parseCache(output: string): Record<string, string> {
+  const statuses: Record<string, string> = {};
+  for (const m of output.matchAll(
+    /^(@?[\w./-]+):([\w-]+): cache (hit|miss|bypass)\b/gm,
+  ))
+    statuses[`${m[1]}#${m[2]}`] = (m[3] ?? "").toUpperCase();
+  return statuses;
+}
+
+/** Run the tasks for these packages (all when undefined). */
+export function runTasks(
+  root: string,
+  packages: string[] | undefined,
+  options: { quiet?: boolean } = {},
+): RunResult {
+  const [bin = "", ...rest] = turboCommand(root);
+  const done = Bun.spawnSync(
+    [bin, ...rest, "run", ...RUN_TASKS, ROOT, ...filters(packages)],
+    { cwd: root, env: turboEnv(), stdout: "pipe", stderr: "pipe" },
+  );
+  const output = `${done.stdout.toString()}${done.stderr.toString()}`;
+  if (!options.quiet) process.stdout.write(output);
+  return { status: done.exitCode ?? 2, cache: parseCache(output) };
+}

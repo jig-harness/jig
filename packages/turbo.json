@@ -1,0 +1,40 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "cacheDir": "node_modules/.cache/turbo",
+  "noUpdateNotifier": true,
+  "ui": "stream",
+  "envMode": "strict",
+  "remoteCache": { "enabled": false },
+  "globalDependencies": [
+    "bun.lock",
+    "bunfig.toml",
+    "mise.toml",
+    "package.json",
+    "packages/turbo.json",
+    "packages/tsconfig.base.json",
+    "tools/packages/task.ts",
+    "tools/packages/build-package.ts",
+    "tools/packages/evidence.ts",
+    "tools/packages/boundaries.ts"
+  ],
+  "globalEnv": ["JIG_PACKAGES_PLATFORM"],
+  "tasks": {
+    "generate": {
+      "outputs": ["generated/**", ".evidence/generate.record"]
+    },
+    "typecheck": {
+      "dependsOn": ["generate", "^generate"],
+      "outputs": [".evidence/typecheck.record"]
+    },
+    "build": {
+      "dependsOn": ["generate", "^generate"],
+      "outputs": ["dist/**", ".evidence/build.record"]
+    },
+    "install-test": { "dependsOn": ["build"], "cache": false },
+    "replay": { "cache": false },
+    "live-check": { "cache": false },
+    "release-verify": { "dependsOn": ["install-test"], "cache": false },
+    "sign": { "dependsOn": ["release-verify"], "cache": false },
+    "publish": { "dependsOn": ["sign"], "cache": false }
+  }
+}

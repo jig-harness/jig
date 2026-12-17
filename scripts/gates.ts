@@ -300,6 +300,8 @@ export function heavyStages(test: Stage): Stage[] {
     command("run", "quality"),
     test,
     command("run", "build"),
+    // The workspace packages' builds, proofs and evidence (tools/packages/).
+    command("run", "packages"),
   ];
 }
 

@@ -373,7 +373,17 @@ design. Run all with one command: `bun run gates`. The set, cheapest first:
    (`bun plugin/jig.ts dispatch check`);
 4. unused code, and the changed files' complexity and duplication (fallow);
 5. the ratchet (below);
-6. gate self-tests, the plugin hook's tests among them, then build.
+6. gate self-tests, the plugin hook's tests among them, then build;
+7. the package-boundary check (`bun run packages`, `tools/packages/`): from
+   the base and the working tree it selects the workspace packages under
+   `packages/` the change reaches (everything when the scope is uncertain),
+   builds and proves them with a pinned Turborepo, and fails when required
+   evidence is missing, stale, skipped or failed, or when a proof mapping was
+   dropped or left pointing at a moved handler, weakened its evidence task or
+   broke the release-line map. When the base cannot be read it still runs
+   everything and exits 2 under `CI`. It runs with
+   `bun install`'s one root lockfile; `bunfig.toml` keeps the flat
+   `node_modules` layout the workspace would otherwise change.
 
 Steps 1 to 3 take seconds and run before the minutes the tests and build
 take, so a broken link is reported at the start of a run, not after the

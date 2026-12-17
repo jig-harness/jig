@@ -1,0 +1,193 @@
+import { expect, test } from "bun:test";
+import { workspace } from "./snapshot-fixture.ts";
+import { keyId, selectEvidence, uncertainty } from "./select.ts";
+
+const names = (packages: string[]) => packages.toSorted();
+const CONSUMERS = ["harness", "hub", "app", "dispatcher", "integration"].map(
+  (n) => `@jig/${n}`,
+);
+
+test("a protocol edit selects every consumer", () => {
+  const selection = selectEvidence({
+    base: workspace(),
+    candidate: workspace(),
+    changes: [{ path: "packages/protocol/schema/messages.json" }],
+  });
+  expect(selection.all).toBe(false);
+  expect(names(selection.packages)).toEqual(
+    names(["@jig/protocol", ...CONSUMERS]),
+  );
+  expect(selection.required.map(keyId)).toContain("@jig/dispatcher#replay");
+});
+
+test("the package manifests alone carry a protocol edit to every consumer", () => {
+  const withoutEdges = () => {
+    const snap = workspace();
+    for (const area of Object.values(snap.areas)) area.impliedBy = [];
+    return snap;
+  };
+  const selection = selectEvidence({
+    base: withoutEdges(),
+    candidate: withoutEdges(),
+    changes: [{ path: "packages/protocol/schema/messages.json" }],
+  });
+  expect(names(selection.packages)).toEqual(
+    names(["@jig/protocol", ...CONSUMERS]),
+  );
+});
+
+test("an app-only edit selects the app and nothing else", () => {
+  const selection = selectEvidence({
+    base: workspace(),
+    candidate: workspace(),
+    changes: [{ path: "packages/app/src/display.ts" }],
+  });
+  expect(selection.packages).toEqual(["@jig/app"]);
+  expect(selection.required.map(keyId)).toEqual([
+    "@jig/app#typecheck",
+    "@jig/app#build",
+    "@jig/app#install-test",
+  ]);
+});
+
+test("the old path of a move selects the package that lost the file", () => {
+  const selection = selectEvidence({
+    base: workspace(),
+    candidate: workspace(),
+    changes: [
+      {
+        path: "packages/hub/src/handler.ts",
+        oldPath: "packages/dispatcher/src/handlers/route-work-order.ts",
+      },
+    ],
+  });
+  expect(names(selection.packages)).toEqual(["@jig/dispatcher", "@jig/hub"]);
+});
+
+test("a catalog edge selects a package the manifests do not link", () => {
+  const candidate = workspace();
+  const base = workspace();
+  // The catalog says a hub change also affects the harness: the union keeps it.
+  for (const snap of [base, candidate]) {
+    const harness = snap.areas["package-harness"];
+    if (harness) harness.impliedBy = ["package-hub"];
+  }
+  const selection = selectEvidence({
+    base,
+    candidate,
+    changes: [{ path: "packages/hub/src/main.ts" }],
+  });
+  expect(names(selection.packages)).toEqual(["@jig/harness", "@jig/hub"]);
+});
+
+test("the union keeps what only the base said: a dependency dropped by the candidate", () => {
+  const base = workspace();
+  const candidate = workspace();
+  const app = candidate.packages.find((p) => p.name === "@jig/app");
+  if (app) app.deps = [];
+  const selection = selectEvidence({
+    base,
+    candidate,
+    changes: [{ path: "packages/protocol/schema/messages.json" }],
+  });
+  expect(selection.packages).toContain("@jig/app");
+});
+
+const uncertain: [string, Parameters<typeof selectEvidence>[0]][] = [
+  [
+    "no merge base",
+    {
+      base: undefined,
+      candidate: workspace(),
+      changes: undefined,
+      unavailable: ["no merge base with origin/main"],
+    },
+  ],
+  [
+    "an unreadable base",
+    {
+      base: undefined,
+      candidate: workspace(),
+      changes: [{ path: "packages/app/src/main.ts" }],
+    },
+  ],
+  [
+    "a base that predates packages/",
+    {
+      base: { ...workspace(), packages: [] },
+      candidate: workspace(),
+      changes: [{ path: "packages/app/src/main.ts" }],
+    },
+  ],
+  [
+    "an unreadable candidate",
+    {
+      base: workspace(),
+      candidate: undefined,
+      changes: [{ path: "packages/app/src/main.ts" }],
+    },
+  ],
+  [
+    "unlistable changes",
+    { base: workspace(), candidate: workspace(), changes: undefined },
+  ],
+  [
+    "a root toolchain file",
+    {
+      base: workspace(),
+      candidate: workspace(),
+      changes: [{ path: "bun.lock" }],
+    },
+  ],
+  [
+    "a moved root toolchain file",
+    {
+      base: workspace(),
+      candidate: workspace(),
+      changes: [{ path: "mise.next.toml", oldPath: "mise.toml" }],
+    },
+  ],
+  [
+    "the tool itself",
+    {
+      base: workspace(),
+      candidate: workspace(),
+      changes: [{ path: "tools/packages/select.ts" }],
+    },
+  ],
+  [
+    "a packages/ path no package owns",
+    {
+      base: workspace(),
+      candidate: workspace(),
+      changes: [{ path: "packages/orphan/index.ts" }],
+    },
+  ],
+];
+
+for (const [name, input] of uncertain)
+  test(`uncertain scope selects everything: ${name}`, () => {
+    const selection = selectEvidence(input);
+    expect(uncertainty(input).length).toBeGreaterThan(0);
+    expect(selection.all).toBe(true);
+    expect(selection.reasons.length).toBeGreaterThan(0);
+    if (input.candidate) {
+      expect(names(selection.packages)).toEqual(
+        names(["@jig/protocol", ...CONSUMERS]),
+      );
+      expect(selection.required.length).toBe(
+        input.candidate.packages.flatMap((p) => p.tasks).length,
+      );
+    }
+  });
+
+test("a change outside packages/ that no area reaches selects nothing", () => {
+  const selection = selectEvidence({
+    base: workspace(),
+    candidate: workspace(),
+    changes: [{ path: "docs/guide.md" }],
+  });
+  expect(selection.all).toBe(false);
+  expect(selection.packages).toEqual([]);
+  expect(selection.required).toEqual([]);
+});
