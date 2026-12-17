@@ -13,13 +13,17 @@ import {
   TEST_PATH,
 } from "./area-validation.ts";
 import { manualPlanChange, validDocument } from "./change-areas.ts";
-import { fileReader, runnableTests, testStartupFiles } from "./test-reach.ts";
+import {
+  fileReader,
+  runnableTests,
+  TEST_FILE,
+  testStartupFiles,
+} from "./test-reach.ts";
 
 type Selection =
   | { full: true; reason: string }
   | { full: false; areas: string[]; paths: string[]; quick: boolean };
 
-const TEST_FILE = /(?:\.(?:test|spec)|_(?:test|spec))\.[cm]?[jt]sx?$/;
 const EXECUTABLE = /\.[cm]?[jt]sx?$/;
 const TEST_STARTUP_CONFIG = new Set([
   "package.json",
@@ -45,11 +49,7 @@ function manualSelection(root: string, skipped: string[]): Selection {
       full: true,
       reason: "an executable file has only documentation coverage",
     };
-  if (
-    files.some(
-      (file) => TEST_STARTUP_CONFIG.has(file) || /(?:^|\/)preload/.test(file),
-    )
-  )
+  if (files.some((file) => TEST_STARTUP_CONFIG.has(file)))
     return { full: true, reason: "the change affects test startup" };
 
   // Include separate suites locally. CI runs them in their own jobs.
@@ -58,7 +58,9 @@ function manualSelection(root: string, skipped: string[]): Selection {
   const changed = new Set(files);
   const tracked = repoFiles(root);
   const read = fileReader(root);
-  const startup = testStartupFiles(tracked, read);
+  // Startup detection sees the complete change set. A deleted startup
+  // dependency is intentionally unreadable, which makes this fail closed.
+  const startup = testStartupFiles([...new Set([...tracked, ...files])], read);
   if (startup === undefined || files.some((file) => startup.includes(file)))
     return { full: true, reason: "the change affects test startup" };
   const extra = runnableTests(tracked, read).filter(

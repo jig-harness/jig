@@ -197,6 +197,7 @@ export function planChange(
   };
   const validation = jigValidation(ctx);
   const repoPaths = slashes(tracked);
+  const testFiles = runnableTests(repoPaths, read);
   // The deepest profile runs everything, so nothing needs walking.
   const reach = selectsDeepest(validation, doc)
     ? NO_REACH
@@ -205,7 +206,7 @@ export function planChange(
     validation,
     ctx.changedFiles,
     doc,
-    (dirs) => countTestFiles(repoPaths, dirs),
+    (dirs) => countTestFiles(testFiles, dirs),
     reach,
   );
   const areas = ciAreas(resolution.areas, validation, doc, reach, matrix);

@@ -278,6 +278,15 @@ test("the runnable tests leave out what the run configuration ignores", () => {
   expect(runnableTests(tracked, read)).toEqual(["a.test.ts", "b.test.tsx"]);
 });
 
+test("the runnable tests reject unsupported compound extensions", () => {
+  const { tracked, read } = repo({
+    "a.test.ts": "",
+    "b.spec.mtsx": "",
+    "c_test.cjsx": "",
+  });
+  expect(runnableTests(tracked, read)).toEqual(["a.test.ts"]);
+});
+
 test("the file reader reads under its root and refuses what is not a file", () => {
   const read = fileReader(import.meta.dir);
   expect(read("test-reach.test.ts")).toContain("the file reader reads");

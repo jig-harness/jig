@@ -35,7 +35,7 @@ import {
   applyImpliedClosure,
   matchesGlob,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
-import type { TestReach } from "./test-reach.ts";
+import { TEST_FILE, type TestReach } from "./test-reach.ts";
 
 /** One directory step of a path inside the repository: never `.` or `..`. */
 const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
@@ -44,7 +44,7 @@ const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
 const DIR = String.raw`\./(?:${STEP})+`;
 
 /** One test file as `./dir/name.test.ts`. */
-const FILE = String.raw`\./(?:${STEP})*(?!\.)[A-Za-z0-9._-]+(?:\.(?:test|spec)|_(?:test|spec))\.[cm]?[jt]sx?`;
+const FILE = String.raw`\./(?:${STEP})*(?!\.)[A-Za-z0-9._-]+(?:\.(?:test|spec)|_(?:test|spec))\.(?:[cm]?[jt]s|[jt]sx)`;
 
 /** What the gate set's environment confines a test run to: a directory or a test file. */
 export const TEST_PATH = new RegExp(`^(?:${DIR}|${FILE})$`);
@@ -377,8 +377,6 @@ export function ciAreas(
 /** The test files among `files` under `dirs`: the count CI's legs split. */
 export function countTestFiles(files: string[], dirs: string[]): number {
   return files.filter(
-    (file) =>
-      /(?:\.(?:test|spec)|_(?:test|spec))\.[cm]?[jt]sx?$/.test(file) &&
-      dirs.some((dir) => file.startsWith(dir)),
+    (file) => TEST_FILE.test(file) && dirs.some((dir) => file.startsWith(dir)),
   ).length;
 }

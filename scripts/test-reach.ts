@@ -30,6 +30,10 @@ export const NO_REACH: TestReach = { tests: [], everyRun: [] };
 
 const BUNFIG = "bunfig.toml";
 
+/** A file name Bun discovers as a test. */
+export const TEST_FILE =
+  /(?:\.(?:test|spec)|_(?:test|spec))\.(?:[cm]?[jt]s|[jt]sx)$/;
+
 /** The launcher every test run goes through (`package.json`'s `test`). */
 const LAUNCHER = "scripts/test.ts";
 
@@ -157,9 +161,7 @@ function testConfig(
 export function runnableTests(tracked: string[], read: ReadFile): string[] {
   const ignored = testConfig(new Set(tracked), read)?.ignored ?? [];
   return tracked.filter(
-    (file) =>
-      /(?:\.(?:test|spec)|_(?:test|spec))\.[cm]?[jt]sx?$/.test(file) &&
-      !ignored.some((g) => g.match(file)),
+    (file) => TEST_FILE.test(file) && !ignored.some((g) => g.match(file)),
   );
 }
 

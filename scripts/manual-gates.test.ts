@@ -144,10 +144,10 @@ test("an executable path with only docs coverage runs the full set", () => {
   full(gateRun(false, undefined, root, {}));
 });
 
-test("no diff, unknown, deep, shared preload or unavailable base keeps full coverage", () => {
+test("no diff, unknown, deep, shared startup change or unavailable base keeps full coverage", () => {
   const root = fixture();
   full(gateRun(false, undefined, root, {}));
-  for (const file of ["unknown.xyz", "package.json", "scripts/preloaded.ts"]) {
+  for (const file of ["unknown.xyz", "package.json", "scripts/common.ts"]) {
     put(root, file, "export const x = 1;");
     full(gateRun(false, undefined, root, {}));
     rmSync(join(root, file));
@@ -155,6 +155,13 @@ test("no diff, unknown, deep, shared preload or unavailable base keeps full cove
   }
   put(root, "README.md", "new");
   git(root, "update-ref", "-d", "refs/remotes/origin/main");
+  full(gateRun(false, undefined, root, {}));
+});
+
+test("a deleted transitive startup dependency keeps full coverage", () => {
+  const root = fixture();
+  git(root, "rm", "-q", "scripts/preloaded.ts");
+  put(root, "README.md", "changed");
   full(gateRun(false, undefined, root, {}));
 });
 

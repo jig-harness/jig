@@ -207,6 +207,12 @@ test("CI counts every Bun test-file form when sizing shards", () => {
       ["scripts/"],
     ),
   ).toBe(4);
+  expect(
+    countTestFiles(
+      ["scripts/sample.spec.mtsx", "scripts/example.test.cjsx"],
+      ["scripts/"],
+    ),
+  ).toBe(0);
 });
 
 const reachOf = (...tests: string[]): TestReach => ({ tests, everyRun: [] });
