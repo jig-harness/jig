@@ -706,103 +706,63 @@ describe("Jira pagers", () => {
     return { read, requests };
   };
 
+  const openingRequests: Array<[number, number]> = [
+    [0, 2],
+    [2, 2],
+    [1, 1],
+    [0, 1],
+  ];
+
+  const expectShifted = async (
+    names: string[],
+    deletions: Record<number, string[]>,
+    expected: Array<[number, number]>,
+  ) => {
+    const { read, requests } = await shiftedLabels(names, deletions);
+    expect(read.map((v) => v.name)).toEqual(names);
+    expect(requests).toEqual(
+      expected.map(([startAt, maxResults]) => ({ startAt, maxResults })),
+    );
+  };
+
   it("retries a page once when a deletion shifts a name onto the previous page", async () => {
-    const { read, requests } = await shiftedLabels(
+    await expectShifted(
       ["alpha", "beta", "gamma", "delta", "epsilon"],
       { 0: ["alpha"] },
+      [...openingRequests, [1, 2], [3, 2], [2, 1]],
     );
-    expect(read.map((v) => v.name)).toEqual([
-      "alpha",
-      "beta",
-      "gamma",
-      "delta",
-      "epsilon",
-    ]);
-    expect(requests).toEqual([
-      { startAt: 0, maxResults: 2 },
-      { startAt: 2, maxResults: 2 },
-      { startAt: 1, maxResults: 1 },
-      { startAt: 0, maxResults: 1 },
-      { startAt: 1, maxResults: 2 },
-      { startAt: 3, maxResults: 2 },
-      { startAt: 2, maxResults: 1 },
-    ]);
   });
 
   it("recovers a deletion on the last page too", async () => {
-    const { read, requests } = await shiftedLabels(
-      ["alpha", "beta", "gamma", "delta"],
-      { 0: ["alpha"] },
-    );
-    expect(read.map((v) => v.name)).toEqual([
-      "alpha",
-      "beta",
-      "gamma",
-      "delta",
-    ]);
-    expect(requests).toEqual([
-      { startAt: 0, maxResults: 2 },
-      { startAt: 2, maxResults: 2 },
-      { startAt: 1, maxResults: 1 },
-      { startAt: 0, maxResults: 1 },
-      { startAt: 1, maxResults: 2 },
+    await expectShifted(["alpha", "beta", "gamma", "delta"], { 0: ["alpha"] }, [
+      ...openingRequests,
+      [1, 2],
     ]);
   });
 
   it("bounds a later movement to one retry per page", async () => {
-    const { read, requests } = await shiftedLabels(
+    await expectShifted(
       ["a", "b", "c", "d", "e", "f", "g"],
       { 0: ["a"], 1: ["b"] },
+      [
+        ...openingRequests,
+        [1, 2],
+        [3, 2],
+        [2, 1],
+        [1, 1],
+        [2, 2],
+        [4, 2],
+        [3, 1],
+      ],
     );
-    expect(read.map((v) => v.name)).toEqual([
-      "a",
-      "b",
-      "c",
-      "d",
-      "e",
-      "f",
-      "g",
-    ]);
-    expect(requests).toEqual([
-      { startAt: 0, maxResults: 2 },
-      { startAt: 2, maxResults: 2 },
-      { startAt: 1, maxResults: 1 },
-      { startAt: 0, maxResults: 1 },
-      { startAt: 1, maxResults: 2 },
-      { startAt: 3, maxResults: 2 },
-      { startAt: 2, maxResults: 1 },
-      { startAt: 1, maxResults: 1 },
-      { startAt: 2, maxResults: 2 },
-      { startAt: 4, maxResults: 2 },
-      { startAt: 3, maxResults: 1 },
-    ]);
   });
 
   it("recovers two deletions in one page interval", async () => {
-    const { read, requests } = await shiftedLabels(
+    await expectShifted(
       ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"],
       { 0: ["alpha", "beta"] },
+      [...openingRequests, [0, 2], [2, 2], [1, 1], [4, 2], [3, 1]],
     );
-    expect(read.map((v) => v.name)).toEqual([
-      "alpha",
-      "beta",
-      "gamma",
-      "delta",
-      "epsilon",
-      "zeta",
-      "eta",
-    ]);
-    expect(requests).toEqual([
-      { startAt: 0, maxResults: 2 },
-      { startAt: 2, maxResults: 2 },
-      { startAt: 1, maxResults: 1 },
-      { startAt: 0, maxResults: 1 },
-      { startAt: 0, maxResults: 2 },
-      { startAt: 2, maxResults: 2 },
-      { startAt: 1, maxResults: 1 },
-      { startAt: 4, maxResults: 2 },
-      { startAt: 3, maxResults: 1 },
-    ]);
   });
 
   it("refuses a repeated terminal page that leaves a reported total unread", async () => {
