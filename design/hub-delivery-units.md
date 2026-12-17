@@ -48,8 +48,16 @@ Use distinct populations for analysis.
   where the process requires one. Use the latest required event time.
 - **[Epic](../GLOSSARY.md).** Retain the original commitment, additions,
   removals and independent acceptance of the resulting scope. Sum
-  distinct accepted deliverables within that scope once. Never add the
-  change and epic views to the deliverable total.
+  distinct accepted deliverables once under a fixed grouping. Never
+  add the change and epic views to the deliverable total.
+
+Pin how acceptance criteria map to deliverables at commitment. Track
+item splits and joins against that grouping. If the same scope moves to
+new items, recombine its surviving changes before scoring, credit it
+only when the whole scope has been accepted and count its costs once.
+For comparisons across periods use a common grouping or withhold the
+comparison when scope cannot be matched. Report real scope changes
+separately.
 
 For a deliverable, reconstruct the combined change for each repository
 using the ordered, attributed changes from the original baseline.
@@ -109,7 +117,8 @@ coverage, per-factor contributions and rounding rule.
    formatting, generated and vendored material zero weight. Require an
    explicit rule for other kinds. Report unsupported languages, binaries
    or truncated comparisons as gaps where they prevent classification.
-3. Apply diminishing returns once to the whole deliverable. For this
+3. Apply diminishing returns once per accepted scope under the committed
+   grouping, even if several tracker items delivered it. For this
    candidate, a verified change to a public contract adds 25 percent
    once. Test cross-package and persistent-schema changes separately
    before adding them. Charge no premium for time, models, tokens, failed
@@ -126,6 +135,11 @@ deletions and 20 test additions yield 120 weighted lines. A public
 contract change earns 4 × 2 × 1.25 = 10 DU. Splitting those lines evenly
 between pull requests and applying the curve twice would inflate output.
 Require the combined example to give 10 DU in either arrangement.
+
+Splitting tracker items can have the same effect. Without the contract
+adjustment, 120 weighted lines yield 8 DU. Scoring two halves as separate
+items would yield 5.288 DU each, or 10.576 DU for the same work. Use
+the committed grouping to recover 8 DU even across the split.
 
 These numbers are hypotheses. Freeze arithmetic and cross-runtime test
 vectors before comparing implementations. For the trial, use exact
@@ -227,8 +241,11 @@ Freeze sampling, policies, controls, minimum coverage, agreement and
 improvement thresholds before grading. Sample comparable work across
 repositories, periods and change types, including deletions, small
 critical repairs, tests, documentation and large mechanical changes.
-Keep entire related changes together. Reserve unseen repositories and
-a later time window for the final test.
+Keep related changes together. Test the same accepted scope with
+different pull requests, split tracker items and joined items. Require
+the same score when regrouping is possible and a withheld comparison
+when it is ambiguous. Reserve unseen repositories and a later time
+window for the final test.
 
 Independent engineers compare pairs for relative implementation
 difficulty, with ties and insufficient evidence allowed. Hide the
@@ -263,4 +280,6 @@ policy or promise of a financial return.
 
 ## Review
 
-Independent review pending.
+On 2026-12-17 an independent Codex reviewer examined the accounting
+rules, examples and build order at
+`4ebdf48131834c827f4150c642d3ab20b81b4b9c`.

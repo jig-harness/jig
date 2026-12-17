@@ -98,14 +98,19 @@ repository. Keep scheduled second opinions distinct from retries.
    requests for 8 each can admit only one. Reject hard-cap execution
    when a provider or shared account cannot enforce the bound. Expose a
    forecast separately where only an estimate is possible.
-3. **Run.** Recheck authority before launch and before each paid handoff.
-   Use [governed transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md)
-   and a trusted adapter that debits against the reservation. Bound model
-   turns, tokens and wall time. Record each call's identity and possible
-   send durably before invoking it. Disable implicit retries. On a timeout,
-   retain the outstanding amount until the provider confirms a charge or
-   definite non-execution. Escalate unresolved sends. A launch receipt
-   alone cannot establish what an inference provider processed.
+3. **Run.** Bound model turns, tokens and wall time. Apply the
+   [one-use admission rules](hosted-hub.md#who-may-publish) separately
+   to launch and each paid call. In one transaction check the live
+   lease, stops, current grants and input revision, debit the call's
+   bound against the reservation, consume permission and record the call
+   as possibly sent. Keep that debit in outstanding liabilities.
+   Only the original invocation may use the signed receipt. The trusted
+   adapter checks and durably marks it used before a single handoff
+   through [governed transport](../docs/adr/ADR-0021-outbound-calls-are-governed.md).
+   Disable implicit retries. On a lost reply allow status checks only.
+   Hold the amount until settlement or proof that the sender cannot
+   resume and the call cannot land. A provider seeing no request yet
+   cannot exclude a paused sender. Escalate unresolved sends.
 4. **Account.** Settle each provider charge once across reports and replays,
    including failed and superseded attempts. Retain rate revision, billing
    class, currency and attribution to calls, attempts and parent runs.
@@ -121,6 +126,16 @@ repository. Keep scheduled second opinions distinct from retries.
    managed policy. Reassess on a new head, base or governing policy. Start
    with full review of the new inputs. Enable reuse only after proving which
    prior evidence still applies and binding a new result to the new inputs.
+
+Before making a review mandatory, require both
+[readiness routes](../docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)
+and [delegated merge admission](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+to check the current requirement and result together. Invalidate stale
+readiness even if the head is unchanged and the last check is still
+green. Require the destination to enforce protected conditions
+atomically at merge. If the forge cannot enforce a required condition,
+keep the proposed policy advisory. Changing the merge contract requires
+its own decision.
 
 ### Where feedback lives
 
@@ -175,8 +190,14 @@ For example, a reviewer and a person report the same missing check.
 Investigate once, link both claims, test the correction, verify the push
 and independently verify the new revision. Address the person's thread
 under its own rules. A new comment arriving during correction invalidates
-the old decision to resolve that thread. Reconcile again before acting.
-Closing an internal claim never closes an external thread by itself.
+the old decision to resolve that thread. Closing an internal claim
+never closes an external thread by itself.
+
+An independent edit can still arrive after the publisher's final read.
+Require the forge to [check the frozen thread revision atomically](hosted-hub.md#who-may-publish)
+when resolving it. If the revision changed, refresh and triage again.
+If the forge cannot enforce the condition, refuse automatic resolution,
+leave the thread open and ask a person to act.
 
 Require independent verification before calling a correction verified.
 Record who decided each disposition and the evidence it used. Check the
@@ -221,8 +242,9 @@ implementation and test the assumptions at real adapter boundaries.
 | --- | --- |
 | One authorized paid attempt per requested occurrence | A webhook replay and restart both launch work |
 | Settled spend plus outstanding reservations stays within a hard limit | Two hosts independently admit against the same balance |
-| Only complete current evidence can satisfy a managed requirement | A capped result or old base passes after a newer decision |
-| Only a current disposition affects its occurrence | A delayed resolution closes an edited comment |
+| Uncertain calls retain their budget | A paused adapter resumes after a negative lookup freed its reservation for a second call |
+| Only complete current evidence can satisfy a managed requirement | A capped result passes, or a base or policy change leaves an old green check usable on either readiness route or for delegated admission |
+| Only a current disposition affects its occurrence | A person edits a thread after admission but before the forge applies a resolution, and the old decision closes it |
 | Publication and recovery retain exclusive authority | A new writer takes over while the earlier send is uncertain |
 | Replayed billing and results contribute once | A delayed parent report charges child usage twice or closes a later attempt |
 
@@ -264,4 +286,6 @@ been tested.
 
 ## Review
 
-Independent review pending.
+On 2026-12-17 an independent Codex reviewer examined review authority,
+recovery, verification and the build order at
+`4ebdf48131834c827f4150c642d3ab20b81b4b9c`.
