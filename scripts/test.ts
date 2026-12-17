@@ -41,6 +41,11 @@ import {
   settle,
   withoutNightlyEnv,
 } from "./nightly/invocation.ts";
+import {
+  filterReadableTimings,
+  inspectTimingsFile,
+  writeTimingsAtomic,
+} from "./test-timings.ts";
 
 /** A caller's argument this run cannot accept. */
 class InputError extends Error {}
@@ -56,6 +61,24 @@ export const TIMINGS_ENV = "JIG_TEST_TIMINGS";
 
 /** Set to "1" alongside JIG_TEST_TIMINGS to write measured timings back to the first timings file. */
 export const UPDATE_TIMINGS_ENV = "JIG_TEST_UPDATE_TIMINGS";
+
+/**
+ * Optional output path for this invocation's measured per-file durations.
+ * Safe with `--shard`: `scripts/test.ts` writes to a fresh file separate from
+ * any shared `JIG_TEST_TIMINGS` input and publishes it only when the run passes.
+ */
+export const TIMINGS_OUT_ENV = "JIG_TEST_TIMINGS_OUT";
+
+const TIMINGS_ENV_VARS = [TIMINGS_ENV, UPDATE_TIMINGS_ENV, TIMINGS_OUT_ENV];
+
+/** The environment without the timing-capture variables, so nested fixture runs never inherit CI's paths. */
+export function withoutTimingsEnv<T extends Record<string, string | undefined>>(
+  env: T,
+): T {
+  const clean = { ...env };
+  for (const name of TIMINGS_ENV_VARS) delete clean[name];
+  return clean;
+}
 
 /** How many test files one run executes at once. */
 export function workers(platform = process.platform): number {
@@ -125,6 +148,31 @@ function optionGiven(options: readonly string[], name: string): boolean {
   );
 }
 
+function splitTimingPaths(raw: string | undefined): string[] {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return [];
+  return trimmed
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
+function outTimingFlags(
+  outFile: string,
+  inputFiles: readonly string[],
+  hasTimings: boolean,
+): string[] {
+  // Bun writes measured durations to the FIRST `--timings` file while still
+  // reading every listed file for shard balancing, so putting the fresh
+  // output path first keeps shared input maps strictly read-only.
+  const extras = hasTimings
+    ? []
+    : inputFiles
+        .filter((file) => file !== outFile)
+        .map((file) => `--timings=${file}`);
+  return [`--timings=${outFile}`, ...extras, "--update-timings"];
+}
+
 /** `--timings` / `--update-timings` flags derived from `env` when not already set in `extra`. */
 export function timingsArgs(
   extra: readonly string[],
@@ -132,35 +180,91 @@ export function timingsArgs(
 ): string[] {
   const end = extra.indexOf("--");
   const options = end < 0 ? extra : extra.slice(0, end);
+  const explicitUpdate = optionGiven(options, "--update-timings");
+  const sharded = optionGiven(options, "--shard");
   // Every shard would rewrite the timing input another shard reads, so an
   // explicit combination is refused rather than silently accepted.
-  if (
-    optionGiven(options, "--update-timings") &&
-    optionGiven(options, "--shard")
-  )
+  if (explicitUpdate && sharded)
     throw new InputError(
       "bun run test refuses --update-timings with --shard: shards share the timing input",
     );
   const hasTimings = optionGiven(options, "--timings");
-  const raw = env[TIMINGS_ENV]?.trim() ?? "";
-  const files = raw
-    ? raw
-        .split(",")
-        .map((p) => p.trim())
-        .filter(Boolean)
-    : [];
-  const args: string[] = [];
-  if (!hasTimings) for (const file of files) args.push(`--timings=${file}`);
+  const files = splitTimingPaths(env[TIMINGS_ENV]);
+  const outFile = env[TIMINGS_OUT_ENV]?.trim() ?? "";
+  if (outFile && !explicitUpdate)
+    return outTimingFlags(outFile, files, hasTimings);
+  const args = hasTimings ? [] : files.map((file) => `--timings=${file}`);
   // A sharded run rewrites the timing input every invocation, so a later
   // shard would read one an earlier shard already changed: refuse the shared
   // in-place update instead.
   const update =
     env[UPDATE_TIMINGS_ENV] === "1" &&
     (hasTimings || files.length > 0) &&
-    !optionGiven(options, "--update-timings") &&
-    !optionGiven(options, "--shard");
+    !explicitUpdate &&
+    !sharded;
   if (update) args.push("--update-timings");
   return args;
+}
+
+/**
+ * Validate `JIG_TEST_TIMINGS` files before passing them to `bun test` (dropping
+ * missing or corrupt maps so the run falls back to the default split) and route
+ * `JIG_TEST_TIMINGS_OUT` through a fresh temporary file inside `workDir`.
+ */
+export function prepareTimingsEnv(
+  env: Record<string, string | undefined>,
+  workDir: string,
+  extra: readonly string[],
+  warn: (message: string) => void = (message) => console.error(message),
+): {
+  env: Record<string, string | undefined>;
+  tempOut?: string;
+  destOut?: string;
+} {
+  const end = extra.indexOf("--");
+  const options = end < 0 ? extra : extra.slice(0, end);
+  const next: Record<string, string | undefined> = { ...env };
+  const explicitUpdate = optionGiven(options, "--update-timings");
+  const destOut = explicitUpdate
+    ? undefined
+    : env[TIMINGS_OUT_ENV]?.trim() || undefined;
+  const inPlaceUpdate =
+    !destOut &&
+    !explicitUpdate &&
+    env[UPDATE_TIMINGS_ENV] === "1" &&
+    !optionGiven(options, "--shard");
+  const paths = splitTimingPaths(env[TIMINGS_ENV]);
+  if (paths.length) {
+    const readable = filterReadableTimings(paths, {
+      keepMissing: inPlaceUpdate,
+      warn,
+    });
+    if (readable.length) next[TIMINGS_ENV] = readable.join(",");
+    else delete next[TIMINGS_ENV];
+  }
+  if (!destOut) return { env: next };
+  const tempOut = join(workDir, "timings-out.json");
+  next[TIMINGS_OUT_ENV] = tempOut;
+  return { env: next, tempOut, destOut };
+}
+
+function publishTimingsOut(
+  tempOut: string,
+  destOut: string,
+  warn: (message: string) => void = (message) => console.error(message),
+): void {
+  const inspected = inspectTimingsFile(tempOut);
+  if (!inspected.ok) {
+    warn(`test timings: skipping invalid output (${inspected.reason})`);
+    return;
+  }
+  try {
+    writeTimingsAtomic(destOut, inspected.map);
+  } catch (error: unknown) {
+    warn(
+      `test timings: failed to write ${destOut} (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
 }
 
 /** The command `bun run test [extra…]` runs under the lock. */
@@ -192,7 +296,7 @@ export function lockEnv(
   return {
     // Scrub before Bun starts: its implicit child environment retains
     // startup values even after a test preload deletes process.env keys.
-    ...withoutLeakyGitEnv(withoutNightlyEnv(env)),
+    ...withoutLeakyGitEnv(withoutNightlyEnv(withoutTimingsEnv(env))),
     LOCK_TIMEOUT: env.LOCK_TIMEOUT || DEFAULT_LOCK_TIMEOUT,
     LOCK_RUN_COST:
       env.LOCK_RUN_COST || String(effectiveWorkers(extra, platform)),
@@ -212,6 +316,7 @@ if (import.meta.main)
       const split = extra.indexOf("--");
       const options = split < 0 ? extra : extra.slice(0, split);
       const passthrough = split < 0 ? [] : extra.slice(split);
+      const prepared = prepareTimingsEnv(process.env, work, extra);
       const command = testCommand(
         [
           ...options,
@@ -221,7 +326,7 @@ if (import.meta.main)
         ],
         process.execPath,
         process.platform,
-        process.env,
+        prepared.env,
       );
       const ran = await withResourceLock(
         nightly ? capturedCommand(command, tail) : command,
@@ -230,7 +335,11 @@ if (import.meta.main)
       const status = nightly ? settle(ran, { report, tail }) : ran;
       // A failed suite or lock admission must keep its own status. A suite
       // that exits successfully still has to show that it executed a test.
-      return status || checkTestsExecuted([report]);
+      const exitCode = status || checkTestsExecuted([report]);
+      if (exitCode === 0 && prepared.tempOut && prepared.destOut) {
+        publishTimingsOut(prepared.tempOut, prepared.destOut);
+      }
+      return exitCode;
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

@@ -15,8 +15,9 @@ const workflow = load(
 ) as { jobs: Record<string, Record<string, unknown>> };
 const steps = (job: Record<string, unknown>) =>
   (job.steps as unknown[]).filter(isRecord);
+const NON_TEST_JOBS = new Set(["report", "refresh-timings"]);
 const testJobs = Object.entries(workflow.jobs).filter(
-  ([id]) => id !== "report",
+  ([id]) => !NON_TEST_JOBS.has(id),
 );
 
 test("each job names itself to its results as GitHub names it", () => {

@@ -43,13 +43,20 @@ export const NIGHTLY_TRIGGERS = {
 };
 
 // The nightly's known-failure baseline (scripts/nightly/invocation.ts) is the
-// one environment a suite's job and step may set, since it decides which
-// failures fail the suite: the job names itself, and the step names the
-// baseline `bun run gates` checks (scripts/check-nightly-baseline.ts) and a
-// folder for its results. Any other variable, or another baseline file, does
-// not count, and a contract that is not the nightly's (`nightly` unset) takes
-// none of them, since a pull request's suite must not be able to excuse its
-// own failures.
+// one failure-classifying environment a suite's job and step may set, since it
+// decides which failures fail the suite: the job names itself, and the step
+// names the baseline `bun run gates` checks (scripts/check-nightly-baseline.ts)
+// and a folder for its results. Any other variable, or another baseline file,
+// does not count, and a contract that is not the nightly's (`nightly` unset)
+// takes none of them, since a pull request's suite must not be able to excuse
+// its own failures. Suite steps may also pass the read-only per-file timing
+// map and main-only shard timing output (`scripts/test.ts`), which only move
+// files between shards and never excuse failures.
+const TIMINGS_STEP_ENV: Record<string, RegExp> = {
+  JIG_TEST_TIMINGS: /^\$\{\{ runner\.temp \}\}\/test-timings\/timings\.json$/,
+  JIG_TEST_TIMINGS_OUT:
+    /^\$\{\{ (?:github\.event_name == 'push' && )?github\.ref == 'refs\/heads\/main' && format\('\{0\}\/test-timings-out\/[a-z0-9-]+-\{1\}\.json', runner\.temp, matrix\.shard\) \|\| '' \}\}$/,
+};
 const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
   job: { JIG_NIGHTLY_JOB: /^[^\n]+$/ },
   step: {
@@ -65,8 +72,14 @@ export function nightlyEnvAllowed(
   if (env === undefined) return true;
   if (typeof env !== "object" || env === null || Array.isArray(env))
     return false;
-  if (!nightly) return Object.keys(env).length === 0;
-  const allowed = NIGHTLY_ENV[scope];
+  const allowed: Record<string, RegExp> =
+    scope === "step"
+      ? nightly
+        ? { ...NIGHTLY_ENV.step, ...TIMINGS_STEP_ENV }
+        : TIMINGS_STEP_ENV
+      : nightly
+        ? NIGHTLY_ENV.job
+        : {};
   return Object.entries(env).every(([name, value]) => {
     const shape = allowed[name];
     return (

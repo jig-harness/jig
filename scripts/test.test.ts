@@ -1,15 +1,27 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { mergeTimings } from "./test-timings.ts";
 import {
   DEFAULT_LOCK_TIMEOUT,
   lockEnv,
+  prepareTimingsEnv,
   TIMINGS_ENV,
+  TIMINGS_OUT_ENV,
   testCommand,
   timingsArgs,
   UPDATE_TIMINGS_ENV,
+  withoutTimingsEnv,
 } from "./test.ts";
 
 const SCRIPT = join(import.meta.dir, "test.ts");
@@ -151,6 +163,262 @@ test("JIG_TEST_TIMINGS and JIG_TEST_UPDATE_TIMINGS add --timings flags unless ca
     "--timings=timings.json",
     "./website/",
   ]);
+});
+
+test("JIG_TEST_TIMINGS_OUT puts the write target first so sharded runs keep shared input read-only", () => {
+  expect(
+    timingsArgs(["--shard=2/4"], {
+      [TIMINGS_ENV]: "shared.json",
+      [TIMINGS_OUT_ENV]: "shard-2.json",
+    }),
+  ).toEqual([
+    "--timings=shard-2.json",
+    "--timings=shared.json",
+    "--update-timings",
+  ]);
+  expect(
+    timingsArgs(["--shard=1/4"], {
+      [TIMINGS_OUT_ENV]: "shard-1.json",
+    }),
+  ).toEqual(["--timings=shard-1.json", "--update-timings"]);
+  expect(
+    timingsArgs(["--shard=1/4"], {
+      [TIMINGS_ENV]: "same.json",
+      [TIMINGS_OUT_ENV]: "same.json",
+    }),
+  ).toEqual(["--timings=same.json", "--update-timings"]);
+  expect(
+    lockEnv({
+      [TIMINGS_ENV]: "in.json",
+      [UPDATE_TIMINGS_ENV]: "1",
+      [TIMINGS_OUT_ENV]: "out.json",
+      KEEP_ME: "yes",
+    }),
+  ).toMatchObject({ KEEP_ME: "yes" });
+  const scrubbed = withoutTimingsEnv<Record<string, string | undefined>>({
+    [TIMINGS_ENV]: "in.json",
+    [UPDATE_TIMINGS_ENV]: "1",
+    [TIMINGS_OUT_ENV]: "out.json",
+    KEEP_ME: "yes",
+  });
+  expect(scrubbed).toEqual({ KEEP_ME: "yes" });
+});
+
+test("prepareTimingsEnv drops unreadable maps and routes JIG_TEST_TIMINGS_OUT through a fresh temp file", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-prep-timings-"));
+  try {
+    const valid = join(root, "valid.json");
+    const corrupt = join(root, "corrupt.json");
+    const missing = join(root, "missing.json");
+    writeFileSync(
+      valid,
+      JSON.stringify({ version: 1, files: { "a.test.ts": 10 } }),
+    );
+    writeFileSync(corrupt, "{broken");
+    const warnings: string[] = [];
+    const prepared = prepareTimingsEnv(
+      {
+        [TIMINGS_ENV]: `${valid}, ${missing}, ${corrupt}`,
+        [TIMINGS_OUT_ENV]: join(root, "dest/out.json"),
+      },
+      root,
+      ["--shard=1/4"],
+      (m) => warnings.push(m),
+    );
+    expect(prepared.env[TIMINGS_ENV]).toBe(valid);
+    expect(prepared.tempOut).toBe(join(root, "timings-out.json"));
+    expect(prepared.destOut).toBe(join(root, "dest/out.json"));
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain(corrupt);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("sharding covers every file once with a full map, partial map, missing map, corrupt map, or none", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-shard-union-"));
+  try {
+    const files = [
+      "a01.test.ts",
+      "a02.test.ts",
+      "a03.test.ts",
+      "a04.test.ts",
+      "sub/b01.test.ts",
+      "sub/b02.test.ts",
+      "sub/b03.test.ts",
+      "sub/b04.test.ts",
+      "sub/c01.test.ts",
+      "sub/c02.test.ts",
+      "sub/c03.test.ts",
+      "sub/c04.test.ts",
+    ];
+    const logPath = join(root, "executed.log");
+    for (const file of files) {
+      const full = join(root, file);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(
+        full,
+        `import { test, expect } from "bun:test";\nimport { appendFileSync } from "node:fs";\ntest(${JSON.stringify(file)}, () => {\n  appendFileSync(${JSON.stringify(logPath)}, ${JSON.stringify(`${file}\n`)});\n  expect(true).toBe(true);\n});\n`,
+      );
+    }
+
+    const runSuite = (
+      args: string[],
+      extraEnv: Record<string, string> = {},
+    ) => {
+      writeFileSync(logPath, "");
+      const result = Bun.spawnSync(
+        [process.execPath, SCRIPT, "--parallel=1", ...args],
+        {
+          cwd: root,
+          env: { ...process.env, RESOURCE_LOCK_BYPASS: "1", ...extraEnv },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(result, 0, args.join(" "));
+      const executed = readFileSync(logPath, "utf8")
+        .split("\n")
+        .filter(Boolean);
+      return { executed, stderr: result.stderr.toString() };
+    };
+
+    const unsharded = runSuite([]).executed.sort();
+    expect(unsharded).toEqual([...files].sort());
+
+    const runShards = (extraEnv: Record<string, string> = {}) => {
+      const perShard: string[][] = [];
+      for (let i = 1; i <= 4; i++) {
+        perShard.push(runSuite([`--shard=${i}/4`], extraEnv).executed.sort());
+      }
+      const combined = perShard.flat();
+      // Every file runs at most once (no duplicates) and the union equals the unsharded list.
+      expect(combined.length).toBe(unsharded.length);
+      expect([...new Set(combined)].sort()).toEqual(unsharded);
+      return perShard;
+    };
+
+    const baseline = runShards();
+
+    const fullMapPath = join(root, "full-timings.json");
+    writeFileSync(
+      fullMapPath,
+      JSON.stringify({
+        version: 1,
+        files: Object.fromEntries(
+          files.map((file, index) => [
+            file,
+            index === 0 ? 10_000 : (index + 1) * 500,
+          ]),
+        ),
+      }),
+    );
+    const fullShards = runShards({ [TIMINGS_ENV]: fullMapPath });
+    // Skewed timings must actually move files compared to the unweighted split.
+    expect(fullShards).not.toEqual(baseline);
+
+    const partialMapPath = join(root, "partial-timings.json");
+    writeFileSync(
+      partialMapPath,
+      JSON.stringify({
+        version: 1,
+        files: {
+          "a01.test.ts": 10_000,
+          "sub/c04.test.ts": 8_000,
+          "sub/b02.test.ts": 200,
+        },
+      }),
+    );
+    runShards({ [TIMINGS_ENV]: partialMapPath });
+
+    // Missing and corrupt maps must both pass and fall back to today's split.
+    const missingShards = runShards({
+      [TIMINGS_ENV]: join(root, "does-not-exist.json"),
+    });
+    expect(missingShards).toEqual(baseline);
+
+    const corruptMapPath = join(root, "corrupt.json");
+    writeFileSync(corruptMapPath, "{not valid json");
+    const corruptShards = runShards({ [TIMINGS_ENV]: corruptMapPath });
+    expect(corruptShards).toEqual(baseline);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("sharded JIG_TEST_TIMINGS_OUT captures each shard without mutating shared input and skips failed shards", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-shard-out-"));
+  try {
+    const files = ["p1.test.ts", "p2.test.ts", "p3.test.ts", "p4.test.ts"];
+    for (const file of files) {
+      writeFileSync(
+        join(root, file),
+        `import { test, expect } from "bun:test";\ntest(${JSON.stringify(file)}, () => expect(true).toBe(true));\n`,
+      );
+    }
+    const inputPath = join(root, "shared-in.json");
+    const initialInput = JSON.stringify({
+      version: 1,
+      files: {
+        "p1.test.ts": 500,
+        "p2.test.ts": 500,
+        "p3.test.ts": 500,
+        "p4.test.ts": 500,
+      },
+    });
+    writeFileSync(inputPath, initialInput);
+
+    const partsDir = join(root, "parts");
+    for (const shard of [1, 2]) {
+      const outPath = join(partsDir, `shard-${shard}.json`);
+      const res = Bun.spawnSync(
+        [process.execPath, SCRIPT, "--parallel=1", `--shard=${shard}/2`],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            RESOURCE_LOCK_BYPASS: "1",
+            [TIMINGS_ENV]: inputPath,
+            [TIMINGS_OUT_ENV]: outPath,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(res, 0);
+      expect(existsSync(outPath)).toBe(true);
+    }
+    // Shared input stays byte-for-byte unchanged across all shards.
+    expect(readFileSync(inputPath, "utf8")).toBe(initialInput);
+
+    const merged = mergeTimings({ inputs: [partsDir] });
+    expect(merged.partsRead).toBe(2);
+    expect(Object.keys(merged.map.files).sort()).toEqual(files);
+
+    // A failing test run must not publish a timings output file.
+    writeFileSync(
+      join(root, "failing.test.ts"),
+      `import { test, expect } from "bun:test";\ntest("boom", () => expect(1).toBe(2));\n`,
+    );
+    const failOut = join(root, "failed-out.json");
+    const failed = Bun.spawnSync(
+      [process.execPath, SCRIPT, "--parallel=1", "./failing.test.ts"],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          RESOURCE_LOCK_BYPASS: "1",
+          [TIMINGS_OUT_ENV]: failOut,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(failed, 1);
+    expect(existsSync(failOut)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a run says who holds the lock, waits LOCK_TIMEOUT for a live holder and gives up with the lock's status", () => {

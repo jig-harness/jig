@@ -242,6 +242,14 @@ jobs:
             echo "XDG_RUNTIME_DIR=/run/user/$uid"
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
+      - name: Restore test timings for balanced sharding
+        if: matrix.part == 'tests'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-v1-${{ runner.os }}-
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
@@ -250,6 +258,11 @@ jobs:
           JIG_GATES_PART: ${{ matrix.part }}
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
+          # Measured per-file timings from main balance the test shards and
+          # start the slowest files first; missing or unreadable maps fall back
+          # to the default split. Full runs on main also record fresh timings.
+          JIG_TEST_TIMINGS: ${{ runner.temp }}/test-timings/timings.json
+          JIG_TEST_TIMINGS_OUT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'tests' && format('{0}/test-timings-out/gate-set-{1}.json', runner.temp, strategy.job-index) || '' }}
           # The drive-pr-suite job and the website steps below run the
           # separate suites.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"
@@ -269,6 +282,14 @@ jobs:
           # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"
         run: bun run gates
+      - name: Upload shard timings for main cache refresh
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'tests' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-gate-set-${{ github.sha }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/test-timings-out/gate-set-${{ strategy.job-index }}.json
+          if-no-files-found: ignore
+          retention-days: 1
       # The website steps run after a failed gate set too, so one run reports
       # both. The build renders the live audit example with the audit skill's
       # renderer, which needs the repository's own dependencies installed
@@ -320,8 +341,26 @@ jobs:
             bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
+      - name: Restore test timings for balanced sharding
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-v1-${{ runner.os }}-
       - name: Run this shard of the drive-pr suite
+        env:
+          JIG_TEST_TIMINGS: ${{ runner.temp }}/test-timings/timings.json
+          JIG_TEST_TIMINGS_OUT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/test-timings-out/drive-pr-{1}.json', runner.temp, matrix.shard) || '' }}
         run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
+      - name: Upload shard timings for main cache refresh
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-drive-pr-${{ github.sha }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-timings-out/drive-pr-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 1
 
   formal-proofs:
     name: formal proofs (linux)
@@ -502,3 +541,43 @@ jobs:
             echo "::error::required jobs did not pass:$failed"
             exit 1
           fi
+
+  # Refresh the Linux per-file timing map after a passing full run on main.
+  # Kept outside `gates`'s needs so the required check never waits on or fails
+  # for a cache refresh; pull requests only restore from main.
+  refresh-timings:
+    name: refresh test timings (linux)
+    needs: [gate-set, drive-pr-suite]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Restore previous test timings
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-v1-${{ runner.os }}-
+      - name: Download shard timing parts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-timings-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/test-timings-parts
+      - name: Merge shard timings
+        id: merge
+        env:
+          TIMINGS_FILE: ${{ runner.temp }}/test-timings/timings.json
+          TIMINGS_PARTS: ${{ runner.temp }}/test-timings-parts
+        run: bun scripts/test-timings.ts merge --out "$TIMINGS_FILE" --base "$TIMINGS_FILE" --repo . --github-output "$TIMINGS_PARTS"
+      - name: Save refreshed test timings cache
+        if: steps.merge.outputs.ready == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
