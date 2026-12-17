@@ -4,6 +4,7 @@
  * re-arm on the same head reads the same check and stops the same way.
  */
 import { isRecord } from "../../shared/guards.ts";
+import { log } from "../../shared/log.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   DEFAULT_REVIEWED_SHA_MARKER,
@@ -17,10 +18,14 @@ import {
   reviewerBotLogin,
   reviewerProfile,
 } from "../../shared/reviewer-profiles.ts";
-import { checkRunsFor } from "../../skills/drive-pr/scripts/lib/status/commit-observations.ts";
+import {
+  type CheckRun,
+  checkRunsFor,
+} from "../../skills/drive-pr/scripts/lib/status/commit-observations.ts";
 import {
   judgeReviewObject,
   latestReviewBy,
+  latestReviewIn,
 } from "../../skills/drive-pr/scripts/lib/status/review-object.ts";
 import { resolveMarkerSha } from "../../skills/drive-pr/scripts/lib/status/reviewed-sha.ts";
 import { reviewerStickyIn } from "../../skills/drive-pr/scripts/lib/status/reviewer-sticky.ts";
@@ -193,6 +198,12 @@ function witnessedStop(ledger: Ledger): Stop | null {
   };
 }
 
+/** Hub-served check runs and reviews for one pull request, read before the forge in `review_object` mode. */
+export interface HubReviewerReads {
+  checkRuns?: { head: string; runs: CheckRun[] } | undefined;
+  reviews?: readonly unknown[] | undefined;
+}
+
 /** Observe the same witness the drive expects on this head. */
 async function recovered(
   slug: string,
@@ -203,6 +214,7 @@ async function recovered(
   isDraft: boolean,
   cwd?: string,
   bound?: TickBound,
+  hub?: HubReviewerReads,
 ): Promise<Outcome<boolean, "unreadable">> {
   // A reviewer-failure stop is only relevant while the current policy still
   // expects reviewer evidence. Removing that policy intentionally releases
@@ -240,7 +252,10 @@ async function recovered(
       () => checkPattern(policy.checkPattern ?? defaultReviewerCheckFor(app)),
     );
     if (!pattern.ok) return pattern;
-    const runs = await checkRunsFor(owner, repo, stop.head, "observed");
+    const runs =
+      hub?.checkRuns?.head === stop.head
+        ? hub.checkRuns.runs
+        : await checkRunsFor(owner, repo, stop.head, "observed");
     if (runs === null)
       return failed(
         "unreadable",
@@ -251,16 +266,24 @@ async function recovered(
       .sort((a, b) => a.id - b.id)
       .at(-1);
     if (run === undefined || run.status !== "completed") return ok(false);
+    const bot = reviewerBotLogin(app);
+    const heldLatest =
+      hub?.reviews === undefined ? null : latestReviewIn(hub.reviews, bot);
+    if (hub?.reviews !== undefined && heldLatest === null)
+      log.warn(
+        "the hub's copy of a pull request's reviews did not read for reviewer-failure recovery, so it is read on the forge",
+        { repository: slug, pr, bot },
+      );
+    if (heldLatest !== null)
+      return ok(
+        judgeReviewObject(run, heldLatest.review, stop.head, isDraft, app)
+          .state === "witnessed",
+      );
     return unlessEnded(
       bound,
       "the reviewer's pull-request reviews were read",
       async () => {
-        const latest = await latestReviewBy(
-          owner,
-          repo,
-          String(pr),
-          reviewerBotLogin(app),
-        );
+        const latest = await latestReviewBy(owner, repo, String(pr), bot);
         if (latest === null)
           return failed(
             "unreadable",
@@ -285,6 +308,7 @@ export async function reviewerFailureDisposition(
   isDraft: boolean,
   cwd?: string,
   bound?: TickBound,
+  hub?: HubReviewerReads,
 ): Promise<{ classified: Classified; evidence: Evidence } | null> {
   const stop = witnessedStop(ledger);
   if (stop === null) return null;
@@ -318,6 +342,7 @@ export async function reviewerFailureDisposition(
     isDraft,
     cwd,
     bound,
+    hub,
   );
   if (recovery.ok && recovery.value)
     return rearm(`${label} has now reviewed ${head}`);

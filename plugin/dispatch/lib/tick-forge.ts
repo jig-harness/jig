@@ -43,6 +43,7 @@ import {
   readMergeReads,
   writeMergeReads,
 } from "./merge-reads.ts";
+import type { HubDriveReads } from "./hub-pull-reads.ts";
 import { readDrives } from "./sources/ledgers.ts";
 import { forgetClosedParkThreads } from "./sources/park-threads.ts";
 import type { Pool } from "./pool.ts";
@@ -115,6 +116,8 @@ export interface ForgeReads {
   threadsHeld?: ReadonlyMap<number, number>;
   /** The changed files of each open pull request the hub's copy served at its head (`ForgeRead.filesHeld`). */
   filesHeld?: ReadonlyMap<number, string[]>;
+  /** Hub-served parked threads, check runs and reviews for open pull requests. */
+  driveHub?: HubDriveReads;
   repository(path: string): Promise<RepositoryOutcome>;
   pullRequestComments(
     slug: string,
@@ -160,6 +163,35 @@ export function readsHeadRepository(
     (section.adopt.servedAuthors?.length ?? 0) > 0 ||
     (section.adopt.enabled && (section.adopt.trusted?.length ?? 0) > 0)
   );
+}
+
+function driveReadOptions(
+  repo: RepoTarget,
+  section: DispatchSection,
+  reads: ForgeReads,
+  pickupArms: PickupArms | undefined,
+): Parameters<typeof readDrives>[6] {
+  const readHead = reads.baseHead?.(repo.slug, repo.path);
+  return {
+    comments: (pr) => reads.comments.read(repo.slug, pr),
+    admit: (read) => reads.pool.run(read),
+    bound: reads.bound,
+    pickupArms,
+    baseHead:
+      readHead === undefined
+        ? undefined
+        : (branch) =>
+            branch === repo.defaultBranch && repo.defaultHead !== undefined
+              ? Promise.resolve({ oid: repo.defaultHead })
+              : readHead(branch),
+    reviewer: {
+      cwd: repo.path,
+      ...(section.reviewerFailures === undefined
+        ? {}
+        : { policy: section.reviewerFailures }),
+    },
+    ...(reads.driveHub === undefined ? {} : { hub: reads.driveHub }),
+  };
 }
 
 /** The forge's part of a repository's tick; `shared` opens the shared records as the login the forge names. */
@@ -245,7 +277,6 @@ export async function readForge(
     prefetch(reads.comments, repo.slug, toRead);
     const unlabeled = out.open.length - toRead.length;
     const adoption = adoptionOf(section, out.login);
-    const readHead = reads.baseHead?.(repo.slug, repo.path);
     out.drives = await readDrives(
       repo.slug,
       out.login,
@@ -253,25 +284,7 @@ export async function readForge(
       nowMs,
       labels,
       adoption,
-      {
-        comments: (pr) => reads.comments.read(repo.slug, pr),
-        admit: (read) => reads.pool.run(read),
-        bound: reads.bound,
-        pickupArms,
-        baseHead:
-          readHead === undefined
-            ? undefined
-            : (branch) =>
-                branch === repo.defaultBranch && repo.defaultHead !== undefined
-                  ? Promise.resolve({ oid: repo.defaultHead })
-                  : readHead(branch),
-        reviewer: {
-          cwd: repo.path,
-          ...(section.reviewerFailures === undefined
-            ? {}
-            : { policy: section.reviewerFailures }),
-        },
-      },
+      driveReadOptions(repo, section, reads, pickupArms),
     );
     forgetClosedParkThreads(
       repo.slug,

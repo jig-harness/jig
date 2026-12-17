@@ -159,6 +159,11 @@ import type { LabelConfig } from "../labels.ts";
 import { classifyRearm, rearmableStop } from "../rearm-binding.ts";
 import { checkedCoordinationListing, type Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
+import {
+  type HubDriveReads,
+  hubParkOf,
+  hubReviewerOf,
+} from "../hub-pull-reads.ts";
 import { readPark, type ParkReading } from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
 import { ledgerParks } from "../park-events.ts";
@@ -722,6 +727,7 @@ interface Reading {
   /** The tick's bound, where it has one: no park thread is read once it has ended. */
   bound?: TickBound;
   reviewerFailures: ReviewerFailurePolicy;
+  hub?: HubDriveReads;
   cwd?: string;
   admit: Admit;
 }
@@ -832,6 +838,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
     {},
     r.bound,
     request.rearm === true,
+    hubParkOf(r.hub, pr.number, login),
   );
   const reviewer = await r.admit(() =>
     reviewerFailureDisposition(
@@ -844,6 +851,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       pr.isDraft === true,
       r.cwd,
       r.bound,
+      hubReviewerOf(r.hub, pr.number),
     ),
   );
   const classified = classifyRearm(
@@ -937,6 +945,7 @@ export async function readDrives(
     pickupArms?: PickupArms | undefined;
     baseHead?: Reading["baseHead"] | undefined;
     reviewer?: { policy?: ReviewerFailurePolicy; cwd: string } | undefined;
+    hub?: HubDriveReads | undefined;
   } = {},
 ): Promise<DrivenPr[]> {
   const {
@@ -974,6 +983,7 @@ export async function readDrives(
         );
       }),
     reviewerFailures: reviewer?.policy ?? reviewerFailurePolicy({}),
+    ...(options.hub === undefined ? {} : { hub: options.hub }),
     ...(reviewer === undefined ? {} : { cwd: reviewer.cwd }),
     admit,
     ...(bound === undefined ? {} : { bound }),

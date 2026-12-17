@@ -13,6 +13,11 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  checkFact,
+  reviewCommentFact,
+  reviewFact,
+} from "../../hub/core/world-facts.ts";
 import { packHostRead } from "../../hub/core/host-read-size.ts";
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
@@ -239,18 +244,80 @@ function checkEntry(
       ];
 }
 
-/** One pull request's facts as the copy holds them, confirmed at `at`; an open one's changed files where the forge lists them (`files`). */
+/** A review comment as the fixture's `review-comments-<pr>.json` holds it. */
+interface ReviewCommentFixture extends Comment {
+  in_reply_to_id?: number | null;
+  thread?: string;
+}
+
+/** One pull request's facts as the copy holds them, confirmed at `at`. */
 function pullFacts(
   pr: Listed,
   comments: readonly Comment[],
   threads: number,
   at: number,
   files: readonly string[] | null = null,
+  extra: {
+    reviewComments?: readonly ReviewCommentFixture[];
+    resolvedThreads?: ReadonlySet<string>;
+    checkRuns?: readonly unknown[];
+    reviews?: readonly unknown[];
+    closedUnmerged?: boolean;
+  } = {},
 ): Record<string, unknown> {
   const head = pr.headRefOid ?? "a".repeat(40);
-  const facts: Record<string, unknown> = {
+  const closed = pr.mergedAt !== undefined || extra.closedUnmerged === true;
+  const header = {
     ...headerFacts(pr, head),
-    ...(files === null || pr.mergedAt !== undefined
+    ...(extra.closedUnmerged === true
+      ? { state: "closed", merged: false }
+      : {}),
+  };
+  const threadEntries: Array<[string, unknown]> = [];
+  const reviewCommentEntries: Array<[string, unknown]> = [];
+  if (extra.reviewComments !== undefined) {
+    const byThread = new Map<string, ReviewCommentFixture[]>();
+    for (const c of extra.reviewComments) {
+      const fact = reviewCommentFact(c);
+      if (fact !== null) reviewCommentEntries.push([fact.fact, fact.value]);
+      if (typeof c.thread === "string" && c.thread !== "") {
+        const list = byThread.get(c.thread) ?? [];
+        list.push(c);
+        byThread.set(c.thread, list);
+      }
+    }
+    for (const [id, list] of byThread) {
+      const sorted = [...list].sort((a, b) => a.id - b.id);
+      threadEntries.push([
+        `thread:${id}`,
+        {
+          resolved: extra.resolvedThreads?.has(id) === true,
+          rootCommentId: sorted[0]?.id ?? null,
+        },
+      ]);
+    }
+  } else {
+    for (let i = 0; i < threads; i++)
+      threadEntries.push([`thread:T${i}`, { resolved: false }]);
+  }
+  const checkEntries: Array<[string, unknown]> =
+    extra.checkRuns !== undefined
+      ? extra.checkRuns.flatMap((raw) => {
+          const fact = checkFact(raw, at);
+          return fact === null ? [] : [[fact.fact, fact.value]];
+        })
+      : (pr.statusCheckRollup ?? []).map((check, i) =>
+          checkEntry(check, i, head),
+        );
+  const reviewEntries: Array<[string, unknown]> = (extra.reviews ?? []).flatMap(
+    (raw) => {
+      const fact = reviewFact(raw);
+      return fact === null ? [] : [[fact.fact, fact.value]];
+    },
+  );
+  const facts: Record<string, unknown> = {
+    ...header,
+    ...(files === null || (closed && pr.mergedAt === undefined)
       ? {}
       : {
           files: {
@@ -262,21 +329,15 @@ function pullFacts(
           },
         }),
     commentsHeld: true,
+    ...(extra.reviewComments === undefined ? {} : { reviewCommentsHeld: true }),
     threadInventory: "inventory",
     ...Object.fromEntries(
       comments.map((c) => [`comment:${c.id}`, commentValue(c)]),
     ),
-    ...Object.fromEntries(
-      Array.from({ length: threads }, (_, i) => [
-        `thread:T${i}`,
-        { resolved: false },
-      ]),
-    ),
-    ...Object.fromEntries(
-      (pr.statusCheckRollup ?? []).map((check, i) =>
-        checkEntry(check, i, head),
-      ),
-    ),
+    ...Object.fromEntries(reviewCommentEntries),
+    ...Object.fromEntries(threadEntries),
+    ...Object.fromEntries(checkEntries),
+    ...Object.fromEntries(reviewEntries),
   };
   return Object.fromEntries(
     Object.entries(facts).map(([name, value]) => [name, held(value, at)]),
@@ -446,11 +507,29 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       facts: issueFacts(node, at),
     });
   }
-  for (const pr of [...open, ...merged])
+  const resolvedThreads = new Set(
+    existsSync(file("resolved-threads"))
+      ? readFileSync(file("resolved-threads"), "utf8")
+          .split("\n")
+          .filter(Boolean)
+      : [],
+  );
+  const closed = json<Listed[]>("prs-closed.json", []);
+  const addPull = (pr: Listed, closedUnmerged = false) => {
+    const head = pr.headRefOid ?? "a".repeat(40);
+    const reviewComments = existsSync(file(`review-comments-${pr.number}.json`))
+      ? json<ReviewCommentFixture[]>(`review-comments-${pr.number}.json`, [])
+      : undefined;
+    const checkRuns = existsSync(file(`ci-${head}.json`))
+      ? json<unknown[]>(`ci-${head}.json`, [])
+      : undefined;
+    const reviews = existsSync(file(`pull-reviews-${pr.number}.json`))
+      ? json<unknown[]>(`pull-reviews-${pr.number}.json`, [])
+      : undefined;
     copy.set(`pull:${pr.number}`, {
       target: `pull:${pr.number}`,
       kind: "pull",
-      open: pr.mergedAt === undefined,
+      open: pr.mergedAt === undefined && !closedUnmerged,
       departed: false,
       copiedAt: at,
       confirmedAt: at,
@@ -460,8 +539,38 @@ export function heldCopy(w: World, at = currentMs()): Copy {
         threads(pr.number),
         at,
         json<string[] | null>(`files-${pr.number}.json`, null),
+        {
+          ...(reviewComments === undefined ? {} : { reviewComments }),
+          resolvedThreads,
+          ...(checkRuns === undefined ? {} : { checkRuns }),
+          ...(reviews === undefined ? {} : { reviews }),
+          closedUnmerged,
+        },
       ),
     });
+  };
+  for (const pr of [...open, ...merged]) addPull(pr, false);
+  for (const pr of closed) addPull(pr, true);
+  const pickupStates = json<Record<string, "OPEN" | "MERGED" | "CLOSED">>(
+    "pickup-pr-states.json",
+    {},
+  );
+  for (const [numText, state] of Object.entries(pickupStates)) {
+    const number = Number(numText);
+    if (!Number.isSafeInteger(number) || copy.has(`pull:${number}`)) continue;
+    copy.set(`pull:${number}`, {
+      target: `pull:${number}`,
+      kind: "pull",
+      open: state === "OPEN",
+      departed: false,
+      copiedAt: at,
+      confirmedAt: at,
+      facts: {
+        state: held(state === "OPEN" ? "open" : "closed", at),
+        merged: held(state === "MERGED", at),
+      },
+    });
+  }
   return copy;
 }
 
