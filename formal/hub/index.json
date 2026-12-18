@@ -1304,7 +1304,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-EXT-02",
@@ -1523,7 +1523,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-HOST-03",
@@ -1737,7 +1737,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-ID-03",
@@ -1749,7 +1749,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-ID-04",
@@ -1761,7 +1761,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-ID-05",
@@ -1773,7 +1773,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-ID-06",
@@ -1835,7 +1835,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-ID-12",
@@ -1857,7 +1857,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-ID-14",
@@ -1869,7 +1869,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-SRC-01",
@@ -2071,7 +2071,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-VIEW-13",
@@ -2103,7 +2103,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#0"
+      "issue": "#3516"
     },
     {
       "id": "OP-WORK-01",
