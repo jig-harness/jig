@@ -62,8 +62,6 @@ const CODE_CHECKED_EXT = /\.(?:[cm]?[jt]sx?|json|css|astro|html|sh)$/i;
 const PLUGIN_PREFIXES = ["plugin/", ".claude-plugin/", ".agents/", "lib/"];
 /** Inputs of the plugin validator's run that are not modules its closure reaches. */
 const PLUGIN_EXACT_FILES = new Set([
-  "scripts/gates.ts",
-  "scripts/gates-runner.ts",
   "package.json",
   "bun.lock",
   "bunfig.toml",
@@ -74,14 +72,28 @@ const PLUGIN_EXACT_FILES = new Set([
 ]);
 
 /**
- * The modules that decide which checks a change owes. Each forcing set holds
- * its policy's closure, so a change to the routing that could skip a check
- * runs that check, whatever the changed routing would now decide.
+ * The routing core: the files that admit, run and scope the checks, and the
+ * scanner that derives every forcing set. They are named rather than derived,
+ * so a change that breaks the derivation cannot scope itself out: each of them
+ * forces every scoped check, whatever the changed code would now decide.
  */
-const SCOPE_POLICY = "scripts/gates-scope.ts";
-/** The plugin validator and the policy deciding when it runs. */
-const PLUGIN_CHECK_ENTRIES = ["scripts/check-plugin.ts", SCOPE_POLICY];
-/** The generated-file check, its runner and the policy selecting its checks. */
+const ROUTING_CORE: ReadonlySet<string> = new Set([
+  CATALOG,
+  "scripts/gates.ts",
+  "scripts/gates-runner.ts",
+  "scripts/gates-scope.ts",
+  "scripts/change-areas.ts",
+  "scripts/import-closure.ts",
+  "scripts/test-reach.ts",
+]);
+/**
+ * The modules the routing decision loads. The scope policy's own closure also
+ * holds the checks it schedules, which force only their own check.
+ */
+const ROUTING_ENTRIES = ["scripts/change-areas.ts"];
+/** The plugin validator. */
+const PLUGIN_CHECK_ENTRIES = ["scripts/check-plugin.ts"];
+/** The generated-file check and its runner. */
 const GENERATED_CHECK_ENTRIES = [
   "scripts/check-generated-files.ts",
   "modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts",
@@ -100,29 +112,49 @@ function closureOf(entries: readonly string[]): ReadonlySet<string> {
   return closure;
 }
 
+/**
+ * Whether `files` force the check whose modules are `entries`: a routing-core
+ * file, or a file of the check's or the routing decision's import closure.
+ * A closure that cannot be derived forces the check.
+ */
+function forcesCheck(files: readonly string[], entries: readonly string[]) {
+  if (files.some((file) => ROUTING_CORE.has(file))) return true;
+  let closure: ReadonlySet<string>;
+  try {
+    closure = closureOf([...entries, ...ROUTING_ENTRIES]);
+  } catch (error) {
+    console.error(
+      `change-areas: ${entries[0]}'s forcing set could not be derived, so it runs: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return true;
+  }
+  return files.some((file) => closure.has(file));
+}
+
 const normalizeFiles = (files: readonly string[]): string[] =>
   files.map((file) => file.replaceAll("\\", "/"));
 
 /** Whether the change touches the plugin, its manifests, marketplaces or check. */
 export function touchesPlugin(files: readonly string[]): boolean {
-  return normalizeFiles(files).some(
-    (file) =>
-      PLUGIN_EXACT_FILES.has(file) ||
-      PLUGIN_PREFIXES.some((prefix) => file.startsWith(prefix)) ||
-      closureOf(PLUGIN_CHECK_ENTRIES).has(file),
+  const normalized = normalizeFiles(files);
+  return (
+    normalized.some(
+      (file) =>
+        PLUGIN_EXACT_FILES.has(file) ||
+        PLUGIN_PREFIXES.some((prefix) => file.startsWith(prefix)),
+    ) || forcesCheck(normalized, PLUGIN_CHECK_ENTRIES)
   );
 }
 
-/** Whether a change alters the catalog or generated-file runner itself. */
+/** Whether a change alters the catalog, the generated-file runner or the routing. */
 export function allGeneratedNeeded(files: readonly string[]): boolean {
-  return normalizeFiles(files).some(
-    (file) =>
-      file === CATALOG ||
-      file === SCOPE_POLICY ||
-      closureOf(GENERATED_CHECK_ENTRIES).has(file) ||
+  const normalized = normalizeFiles(files);
+  return (
+    normalized.some((file) =>
       file.startsWith(
         "modules/M2-generated-artifact-freshness/reference/inventory/",
       ),
+    ) || forcesCheck(normalized, GENERATED_CHECK_ENTRIES)
   );
 }
 
@@ -411,7 +443,15 @@ if (import.meta.main)
     } else if (flag === "--base" && ref) {
       const files = changedFiles(root, ref);
       resolution = planChange(files, doc, repoFiles(root), fileReader(root));
-      plugin = runsPluginCheck(files, doc);
+      try {
+        plugin = runsPluginCheck(files, doc);
+      } catch (error) {
+        // A routing decision that cannot be made keeps the check.
+        console.error(
+          `change-areas: could not decide the plugin check, so it runs: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        plugin = true;
+      }
     } else {
       console.error("usage: change-areas.ts --check | --base <ref> | --all");
       return 2;

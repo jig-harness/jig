@@ -133,9 +133,11 @@ export async function runShell(
   const end = await root.ended;
   root.end("SIGKILL");
   const [stdout, stderr] = await output;
-  await child.exited;
+  // A root that outlived its end stays owned, so this process's signals still
+  // reach it; its result is not read as the command's.
+  const rootGone = await root.rootExited();
   root.release();
-  const killed = root.timedOut() || !end.reported;
+  const killed = root.timedOut() || !end.reported || !rootGone;
   return {
     exitCode: killed ? -1 : end.code,
     stdout: stdout.text,

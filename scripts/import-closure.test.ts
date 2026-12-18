@@ -1,5 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { importClosure } from "./import-closure.ts";
@@ -44,6 +50,38 @@ test("a relative import that names no file throws, so a caller can fail closed",
     "scripts/entry.ts": `import { gone } from "./gone.ts";\nexport const e = gone;\n`,
   });
   expect(() => importClosure(root, ["scripts/entry.ts"])).toThrow(
-    "scripts/entry.ts: relative import ./gone.ts names no file",
+    "scripts/entry.ts: relative import ./gone.ts names no file in the repository",
+  );
+});
+
+test("resolves as Bun does: compiled .js names, extensionless TSX and JavaScript, directory entries", () => {
+  const root = tree({
+    "scripts/entry.ts": `import { a } from "../lib/a.js";\nimport { V } from "./view";\nimport { j } from "./plain";\nimport { d } from "./pkg";\nexport const e = [a, V, j, d];\n`,
+    "lib/a.ts": `export const a = 1;\n`,
+    "scripts/view.tsx": `export const V = () => null;\n`,
+    "scripts/plain.js": `export const j = 2;\n`,
+    "scripts/pkg/index.js": `export const d = 3;\n`,
+  });
+  expect([...importClosure(root, ["scripts/entry.ts"])].sort()).toEqual([
+    "lib/a.ts",
+    "scripts/entry.ts",
+    "scripts/pkg/index.js",
+    "scripts/plain.js",
+    "scripts/view.tsx",
+  ]);
+});
+
+test("an import leaving the repository or reaching a file only through a symlink throws", () => {
+  const outside = tree({ "elsewhere.ts": `export const x = 1;\n` });
+  const root = tree({
+    "entry.ts": `import { x } from "../${outside.split("/").at(-1)}/elsewhere.ts";\nexport const e = x;\n`,
+    "linked-entry.ts": `import { x } from "./linked.ts";\nexport const e = x;\n`,
+  });
+  symlinkSync(join(outside, "elsewhere.ts"), join(root, "linked.ts"));
+  expect(() => importClosure(root, ["entry.ts"])).toThrow(
+    "names no file in the repository",
+  );
+  expect(() => importClosure(root, ["linked-entry.ts"])).toThrow(
+    "names no file in the repository",
   );
 });

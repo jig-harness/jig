@@ -252,6 +252,10 @@ async function spawnClaude(
     const end = await tree.ended;
     tree.end("SIGKILL");
     const [stdout, stderr] = await output;
+    if (!(await tree.rootExited()))
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} kept running after it was ended`,
+      );
     if (end.startError) {
       if (end.startError.code === "ENOENT") return { missing: true };
       throw new PluginValidatorError(

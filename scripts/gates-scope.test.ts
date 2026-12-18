@@ -314,6 +314,9 @@ test("plugin and generated-runner predicates match every relevant input", () => 
     "scripts/gates-scope.ts",
     "scripts/change-areas.ts",
     "scripts/area-validation.ts",
+    "scripts/import-closure.ts",
+    "scripts/test-reach.ts",
+    CATALOG,
     "lib/markdown-links.ts",
     "package.json",
     "bunfig.toml",
@@ -324,6 +327,8 @@ test("plugin and generated-runner predicates match every relevant input", () => 
   ]) {
     expect(touchesPlugin([file])).toBe(true);
   }
+  // A check the scope policy schedules forces only its own check.
+  expect(touchesPlugin(["scripts/check-generated-files.ts"])).toBe(false);
   expect(allGeneratedNeeded(["packages/hub/src/index.ts"])).toBe(false);
   expect(allGeneratedNeeded([CATALOG])).toBe(true);
   expect(allGeneratedNeeded(["scripts/check-generated-files.ts"])).toBe(true);
@@ -333,6 +338,14 @@ test("plugin and generated-runner predicates match every relevant input", () => 
   // The scoping policy that selects the generated checks.
   expect(allGeneratedNeeded(["scripts/gates-scope.ts"])).toBe(true);
   expect(allGeneratedNeeded(["scripts/change-areas.ts"])).toBe(true);
+  // The routing core: what admits, runs and derives the forcing sets.
+  for (const file of [
+    "scripts/gates.ts",
+    "scripts/gates-runner.ts",
+    "scripts/import-closure.ts",
+    "scripts/test-reach.ts",
+  ])
+    expect(allGeneratedNeeded([file])).toBe(true);
   expect(allGeneratedNeeded(["scripts/check-plugin.ts"])).toBe(false);
   expect(
     allGeneratedNeeded([

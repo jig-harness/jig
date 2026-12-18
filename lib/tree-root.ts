@@ -97,11 +97,21 @@ const TASKKILL_TIMEOUT_MS = 10_000;
 
 function endTree(pid: number, signal: NodeJS.Signals): void {
   if (!POSIX) {
-    // A tree already gone is the outcome wanted, so the result is not read.
     // The deadline keeps a hung taskkill from blocking the caller's process.
-    Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], {
-      timeout: TASKKILL_TIMEOUT_MS,
-    });
+    const result = Bun.spawnSync(
+      ["taskkill", "/PID", String(pid), "/T", "/F"],
+      {
+        timeout: TASKKILL_TIMEOUT_MS,
+      },
+    );
+    if (result.success) return;
+    // A taskkill that failed or ran out of time still leaves the root to end:
+    // terminating it is what lets the caller see the tree's root exit.
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone: the outcome wanted.
+    }
     return;
   }
   try {
@@ -110,6 +120,11 @@ function endTree(pid: number, signal: NodeJS.Signals): void {
     // Already gone: no process of the group is left to signal.
   }
 }
+
+/** Whether `child` has exited, so its pid may already be another process's. */
+const exited = (
+  child: Bun.Subprocess<"ignore", "pipe" | "inherit", "pipe" | "inherit">,
+) => child.exitCode !== null || child.signalCode !== null;
 
 /** A command's tree, which only its own caller ends. */
 export interface Rooted<
@@ -123,7 +138,15 @@ export interface Rooted<
   timedOut(): boolean;
   /** End the tree this handle owns, and no other process's. */
   end(signal: NodeJS.Signals): void;
-  /** Stop owning the tree, once its root is gone. */
+  /**
+   * Whether the tree's root has exited, waiting no longer than `KILL_GRACE_MS`
+   * after an `end`: a cleanup that failed or hung leaves the root alive.
+   */
+  rootExited(): Promise<boolean>;
+  /**
+   * Stop the tree's timers, and stop owning it once its root has exited. A
+   * root still alive stays owned, so a signal to this process still ends it.
+   */
   release(): void;
 }
 
@@ -207,10 +230,24 @@ export function spawnRooted<
       // be another process's.
       if (live.has(child.pid)) endTree(child.pid, signal);
     },
+    rootExited: async () => {
+      if (exited(child)) return true;
+      let grace: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          child.exited.then(() => true),
+          new Promise<boolean>((settle) => {
+            grace = setTimeout(() => settle(false), KILL_GRACE_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(grace);
+      }
+    },
     release: () => {
       clearTimeout(timer);
       if (escalate) clearTimeout(escalate);
-      live.delete(child.pid);
+      if (exited(child)) live.delete(child.pid);
     },
   };
 }

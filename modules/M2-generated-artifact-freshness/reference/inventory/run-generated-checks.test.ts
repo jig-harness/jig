@@ -554,11 +554,13 @@ test("a parallel check's output and verdict print in declaration order, not comp
 test("a filter keeps the declaration-order serial rule decided by every declaring entry", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-inventory-serial-"));
   try {
-    const active = join(dir, "x-active");
+    const done = join(dir, "x-done");
     const overlap = join(dir, "overlap");
     const order = join(dir, "order");
-    const x = `bun -e 'const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(order)}, "x"); fs.writeFileSync(${JSON.stringify(active)}, "1"); await Bun.sleep(60); fs.rmSync(${JSON.stringify(active)}, {force:true})'`;
-    const y = `bun -e 'const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(order)}, "y"); const deadline=Date.now()+300; while (!fs.existsSync(${JSON.stringify(active)}) && Date.now()<deadline) await Bun.sleep(5); if (fs.existsSync(${JSON.stringify(active)})) fs.writeFileSync(${JSON.stringify(overlap)}, "1")'`;
+    // x marks its end; y, started before that mark, overlapped it whatever
+    // the timing, so the check needs no race between the two children.
+    const x = `bun -e 'const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(order)}, "x"); await Bun.sleep(60); fs.writeFileSync(${JSON.stringify(done)}, "1")'`;
+    const y = `bun -e 'const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(order)}, "y"); if (!fs.existsSync(${JSON.stringify(done)})) fs.writeFileSync(${JSON.stringify(overlap)}, "1")'`;
     const entry = (where: string, check: string, parallel: boolean) => ({
       outputs: [`out/${where}.txt`],
       source: [`src/${where}.txt`],
@@ -610,18 +612,18 @@ test("a scoped run reports the coverage its checks ran, evaluating the filter on
         '  - outputs: ["out/two.txt"]',
         '    source: ["src/two.txt"]',
         '    command: "echo regen"',
-        '    check: "bun -e \\"process.exit(0) || 2\\""',
+        '    check: "bun -e \\"process.exit(2)\\""',
         "",
       ].join("\n"),
     );
     // Selects `out/one.txt` the first time it is asked about it, and nothing
     // after: a second evaluation would report no coverage for the check that ran.
-    const asked = new Set<string>();
+    const asked = new Map<string, number>();
     const filter = (entry: GeneratedEntry) => {
       const key = entry.outputs.join(",");
-      const first = !asked.has(key);
-      asked.add(key);
-      return first && key === "out/one.txt";
+      const seen = asked.get(key) ?? 0;
+      asked.set(key, seen + 1);
+      return seen === 0 && key === "out/one.txt";
     };
     const log = spyOn(console, "log").mockImplementation(() => undefined);
     let code: number;
@@ -637,6 +639,10 @@ test("a scoped run reports the coverage its checks ran, evaluating the filter on
     expect(summary).toContain(
       "1 check(s) passed for 1 selected output(s) of 2 declared output(s) in 1 of 2 declared entries",
     );
+    expect(Object.fromEntries(asked)).toEqual({
+      "out/one.txt": 1,
+      "out/two.txt": 1,
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

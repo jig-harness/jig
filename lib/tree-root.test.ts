@@ -109,29 +109,6 @@ test("a command that is ended before it ends reports no status", async () => {
   expect(await goneWithin(tree.child.pid, 5_000)).toBe(true);
 }, 20_000);
 
-test.skipIf(process.platform === "win32")(
-  "a released tree is not signalled",
-  async () => {
-    const tree = spawnRooted(sleeping, {
-      cwd,
-      stdout: "pipe",
-      stderr: "pipe",
-      timeoutSec: 30,
-    });
-    try {
-      tree.release();
-      // Once its handle has released the tree, the pid may already be
-      // another process's, so it is not signalled.
-      tree.end("SIGKILL");
-      expect(await goneWithin(tree.child.pid, 500)).toBe(false);
-    } finally {
-      process.kill(-tree.child.pid, "SIGKILL");
-      await tree.child.exited;
-    }
-  },
-  20_000,
-);
-
 test("the shim reports a command it cannot start", async () => {
   const tree = spawnRooted(["definitely-not-a-real-binary-xyz"], {
     cwd,
@@ -198,3 +175,27 @@ test("a descendant that detached itself holds the output no longer than the read
   expect(stdout.complete).toBe(false);
   expect(Date.now() - started).toBeLessThan(DRAIN_GRACE_MS + 8_000);
 }, 20_000);
+
+test.skipIf(process.platform === "win32")(
+  "a root that has not exited stays owned after release, so its end still reaches it",
+  async () => {
+    const tree = spawnRooted(sleeping, {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 30,
+    });
+    try {
+      // Nothing ended the tree, so its root is still running past the grace.
+      expect(await tree.rootExited()).toBe(false);
+      tree.release();
+      tree.end("SIGKILL");
+      expect(await tree.rootExited()).toBe(true);
+      expect(await goneWithin(tree.child.pid, 5_000)).toBe(true);
+    } finally {
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);

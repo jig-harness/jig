@@ -156,7 +156,18 @@ async function spawnCommandStage(
   const end = await tree.ended;
   tree.end("SIGKILL");
   const [stdout, stderr] = await output;
+  const rootGone = await tree.rootExited();
   tree.release();
+  // A tree whose root outlived its end may still be running the stage.
+  if (!rootGone)
+    return {
+      status: couldNotCheck(
+        stage.name,
+        `${stage.name} kept running after it was ended`,
+      ),
+      stdout: stdout.text,
+      stderr: stderr.text,
+    };
   if (tree.timedOut()) {
     return {
       status: couldNotCheck(stage.name, `${stage.name} timed out`),

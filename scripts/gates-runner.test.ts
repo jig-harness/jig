@@ -249,8 +249,11 @@ test.skipIf(process.platform === "win32" || availableParallelism() < 3)(
       [
         `import { existsSync, writeFileSync } from "node:fs";`,
         `import { join } from "node:path";`,
-        `const key = Bun.hash(process.argv.slice(2).join(" ")).toString(16);`,
-        `writeFileSync(join(${JSON.stringify(marks)}, "started-" + key), "");`,
+        // Only a strict validation of one target is the validator's call.
+        `const args = process.argv.slice(2);`,
+        `if (args.length !== 4 || args.slice(0, 3).join(" ") !== "plugin validate --strict") process.exit(3);`,
+        `const key = Bun.hash(args.join(" ")).toString(16);`,
+        `writeFileSync(join(${JSON.stringify(marks)}, "started-" + key), args[3]);`,
         `const deadline = Date.now() + 5_000;`,
         `while (!existsSync(${JSON.stringify(release)}) && Date.now() < deadline) await Bun.sleep(5);`,
         `writeFileSync(join(${JSON.stringify(marks)}, "ended-" + key), "");`,
@@ -300,6 +303,13 @@ test.skipIf(process.platform === "win32" || availableParallelism() < 3)(
     expect(outcomes.map((o) => o.status)).toEqual([0, 0]);
     expect(ranDuringClaude).toBe(true);
     expect(marked("ended-")).toBe(2);
+    // One validation of the artifact's marketplace, one of its plugin directory.
+    const targets = readdirSync(marks)
+      .filter((name) => name.startsWith("started-"))
+      .map((name) => readFileSync(join(marks, name), "utf8"))
+      .sort();
+    expect(targets).toHaveLength(2);
+    expect(targets[1]).toBe(join(targets[0] ?? "", "plugin"));
   },
   20_000,
 );
