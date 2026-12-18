@@ -1,0 +1,24 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "er-rerun-pr-only",
+  "payload": {
+    "idempotencyKey": "reserve:w7:5:rerun-checks",
+    "workId": "w7",
+    "attempt": 5,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0005",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 85,
+    "effectKind": "forge.write",
+    "effectDigest": "sha256:5454545454545454545454545454545454545454545454545454545454545454",
+    "ownerLeaseId": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a0001",
+    "ownerGeneration": 2,
+    "target": {
+      "action": "rerun-checks",
+      "repo": "acme/app",
+      "prNumber": 7,
+      "bodyDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "bindingAuthorityGeneration": 7
+    }
+  }
+}
