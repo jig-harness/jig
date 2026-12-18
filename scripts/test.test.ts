@@ -204,3 +204,40 @@ test("the suite tripwire refuses an entirely skipped shard and preserves test fa
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("duration check reports file durations and scrubs its env vars from child tests", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-duration-runner-"));
+  try {
+    writeFileSync(
+      join(root, "check-env.test.ts"),
+      `import { expect, test } from "bun:test";
+test("scrubbed", () => {
+  expect(process.env.JIG_TEST_DURATION_CHECK).toBeUndefined();
+  expect(process.env.JIG_TEST_DURATION_BASELINE).toBeUndefined();
+});
+`,
+    );
+    const baseline = join(root, "baseline.yaml");
+    writeFileSync(baseline, "version: 1\nfiles: []\n");
+    const result = Bun.spawnSync(
+      [process.execPath, SCRIPT, "--shard=1/1", "./check-env.test.ts"],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          RESOURCE_LOCK_BYPASS: "1",
+          JIG_TEST_DURATION_CHECK: "1",
+          JIG_TEST_DURATION_BASELINE: baseline,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(result, 0, "duration check via scripts/test.ts");
+    expect(result.stdout.toString()).toMatch(
+      /test-durations: 1 test file\(s\)\n\s+\d+\.\d{2}s {2}check-env\.test\.ts/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -62,6 +62,7 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun scripts/check-schedules-declared.ts",
     "bun scripts/check-hub-telemetry.ts",
     "bun scripts/check-nightly-baseline.ts",
+    "bun scripts/check-slow-tests-baseline.ts",
     "bun scripts/check-lifecycle-map.ts",
     "bun scripts/check-changelog.ts",
     "bun scripts/check-audit-fit.ts",

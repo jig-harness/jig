@@ -17,7 +17,13 @@ import {
 import type { ProbeRequest, ProbeTask } from "./assets/probe.ts";
 import { sha256 } from "./canonical.ts";
 import type { StagedFile } from "./contract.ts";
-import { launchConfined, type Profile, type Seam } from "./launch.ts";
+import {
+  launchConfined,
+  type Profile,
+  type Seam,
+  type StagedRuntime,
+  stageRuntime,
+} from "./launch.ts";
 import { type BoundedOutput, readBounded } from "./output.ts";
 import { type Fixture, plantFixture } from "./probe-fixture.ts";
 import {
@@ -44,6 +50,8 @@ interface ProbeOptions {
   signal?: AbortSignal | undefined;
   /** A hole made on purpose, to see the probe behind it report the hole. */
   seam?: Seam | undefined;
+  /** Pre-staged runtime shared with the runner in a bounded scope. */
+  runtime?: StagedRuntime | undefined;
 }
 
 interface Session extends ProbeOptions {
@@ -107,7 +115,8 @@ async function confined(
   session: Session,
   task: ProbeTask,
 ): Tried<ProbeRun & { group: string }> {
-  const { profile, fixture, program, environment, signal, seam } = session;
+  const { profile, fixture, program, environment, signal, seam, runtime } =
+    session;
   const launched = await launchConfined(
     profile,
     {
@@ -124,7 +133,11 @@ async function confined(
       timeoutMs: RUN_MS,
       ...(signal === undefined ? {} : { signal }),
     },
-    { environment, ...(seam === undefined ? {} : { seam }) },
+    {
+      environment,
+      ...(seam === undefined ? {} : { seam }),
+      ...(runtime === undefined ? {} : { runtime }),
+    },
   );
   if (!launched.ok)
     return failed(
@@ -243,6 +256,42 @@ async function probeDescendant(session: Session): Tried<ProbeResult[]> {
   return ok([descendantResult(inside.value, left, outlived)]);
 }
 
+/** Wait for every started probe before releasing shared resources, then answer the first failure in order. */
+async function settledProbes(session: Session): Tried<ProbeResult[]> {
+  const settled = await Promise.allSettled([
+    probeAttempts(session),
+    probeMemory(session),
+    probeDescendant(session),
+  ]);
+  const results: ProbeResult[] = [];
+  for (const outcome of settled) {
+    if (outcome.status === "rejected") throw outcome.reason;
+    const tried = outcome.value;
+    if (!tried.ok) return tried;
+    results.push(...tried.value);
+  }
+  return ok(results);
+}
+
+/** Close the fixture and remove the staged runtime each on its own. */
+function releaseProbes(
+  fixture: Fixture | undefined,
+  runtime: StagedRuntime | undefined,
+): void {
+  try {
+    fixture?.close();
+  } catch (error) {
+    swallow(error, "the probe fixture could not be closed");
+  }
+  if (runtime !== undefined) {
+    try {
+      runtime.remove();
+    } catch (error) {
+      swallow(error, "the staged runtime could not be removed");
+    }
+  }
+}
+
 /** Try everything a check must not reach, with a verdict for each. */
 export async function runProbes(
   profile: Profile,
@@ -254,31 +303,33 @@ export async function runProbes(
     () => readFileSync(PROGRAM),
   );
   if (!program.ok) return program;
-  const fixture = plantFixture();
-  if (!fixture.ok) return fixture;
-  const session: Session = {
-    ...options,
-    profile,
-    fixture: fixture.value,
-    program: {
-      path: "probe.ts",
-      bytes: program.value,
-      sha256: sha256(program.value),
-    },
-    environment: { SYNTHETIC_CREDENTIAL: fixture.value.credential },
-  };
+  const owned = options.runtime === undefined ? stageRuntime(profile) : null;
+  if (owned !== null && !owned.ok)
+    return failed(
+      "not-confined",
+      `no check can be confined: ${owned.failure.reason}`,
+      owned.failure.cause,
+    );
+  const runtime = options.runtime ?? (owned?.ok ? owned.value : undefined);
+  let fixture: Fixture | undefined;
   try {
-    const results: ProbeResult[] = [];
-    for (const tried of await Promise.all([
-      probeAttempts(session),
-      probeMemory(session),
-      probeDescendant(session),
-    ])) {
-      if (!tried.ok) return tried;
-      results.push(...tried.value);
-    }
-    return ok(results);
+    const planted = plantFixture();
+    if (!planted.ok) return planted;
+    fixture = planted.value;
+    const session: Session = {
+      ...options,
+      runtime,
+      profile,
+      fixture,
+      program: {
+        path: "probe.ts",
+        bytes: program.value,
+        sha256: sha256(program.value),
+      },
+      environment: { SYNTHETIC_CREDENTIAL: fixture.credential },
+    };
+    return await settledProbes(session);
   } finally {
-    fixture.value.close();
+    releaseProbes(fixture, owned?.ok ? owned.value : undefined);
   }
 }

@@ -45,6 +45,7 @@ import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
 import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
 import { checkHubTelemetry } from "./check-hub-telemetry.ts";
 import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
+import { checkSlowTestsBaseline } from "./check-slow-tests-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
 import { checkRoadmap } from "./check-roadmap.ts";
 import { checkReviewRisk } from "./review-risk.ts";
@@ -251,6 +252,7 @@ export const CHECKS: Stage[] = [
   check("check-schedules-declared.ts", checkSchedulesDeclared),
   check("check-hub-telemetry.ts", checkHubTelemetry),
   check("check-nightly-baseline.ts", checkNightlyBaseline),
+  check("check-slow-tests-baseline.ts", checkSlowTestsBaseline),
   check("check-lifecycle-map.ts", checkLifecycleMap),
   check("check-changelog.ts", checkChangelog),
   check("check-audit-fit.ts", checkAuditFit),

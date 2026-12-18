@@ -1,0 +1,275 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  DURATION_BASELINE_ENV,
+  DURATION_CHECK_ENV,
+  evaluateFileDurations,
+  extractFileDurations,
+  normalizeTestPath,
+  readSlowTestsBaseline,
+  shouldCheckDurations,
+  withoutDurationEnv,
+} from "./test-durations.ts";
+import { parseJunitReport } from "../plugin/shared/junit-report.ts";
+
+const SCRIPT = join(import.meta.dir, "test-durations.ts");
+const roots: string[] = [];
+
+afterAll(() => {
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+});
+
+function scratch(): string {
+  const dir = mkdtempSync(join(tmpdir(), "jig-test-durations-"));
+  roots.push(dir);
+  return dir;
+}
+
+function junitXml(suites: { file: string; time: number }[]): string {
+  const body = suites
+    .map(
+      ({ file, time }) =>
+        `  <testsuite name="${file}" file="${file}" tests="1" failures="0" skipped="0" time="${time}">\n` +
+        `    <testcase name="runs" classname="" time="${time}" file="${file}" />\n` +
+        "  </testsuite>",
+    )
+    .join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test">\n${body}\n</testsuites>\n`;
+}
+
+function runCli(args: string[], env: Record<string, string | undefined> = {}) {
+  return Bun.spawnSync([process.execPath, SCRIPT, ...args], {
+    env: { ...process.env, GITHUB_ACTIONS: undefined, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+}
+
+describe("readSlowTestsBaseline", () => {
+  test("parses valid entries and rejects unknown fields, bad paths, bad issues and duplicates", () => {
+    const ok = readSlowTestsBaseline(`version: 1
+files:
+  - path: plugin/dispatch/__tests__/pickup.test.ts
+    issue: "#1234"
+    reason: "Slow dispatch integration suite."
+`);
+    expect(ok.problems).toEqual([]);
+    expect(ok.entries).toEqual([
+      {
+        path: "plugin/dispatch/__tests__/pickup.test.ts",
+        issue: "#1234",
+        reason: "Slow dispatch integration suite.",
+      },
+    ]);
+
+    const bad = readSlowTestsBaseline(`version: 1
+files:
+  - path: ../escape.test.ts
+    issue: "1234"
+    reason: ""
+    extra: true
+  - path: ok/a.test.ts
+    issue: "#10"
+    reason: "first"
+  - path: ok/a.test.ts
+    issue: "#11"
+    reason: "duplicate"
+`);
+    expect(bad.problems).toEqual([
+      { where: "files[0]", problem: 'unknown field "extra"' },
+      {
+        where: "files[0]",
+        problem: "path must be a repo-relative path with forward slashes",
+      },
+      {
+        where: "files[0]",
+        problem: 'issue must be the owning issue as "#<number>"',
+      },
+      { where: "files[0]", problem: "reason must say why the file is slow" },
+      { where: "files[2]", problem: '"ok/a.test.ts" is listed twice' },
+    ]);
+    expect(bad.entries).toEqual([
+      { path: "ok/a.test.ts", issue: "#10", reason: "first" },
+    ]);
+  });
+});
+
+describe("shouldCheckDurations and withoutDurationEnv", () => {
+  test("enables automatically on Linux non-nightly CI and honors explicit overrides", () => {
+    expect(shouldCheckDurations({ CI: "true" }, "linux", false)).toBe(true);
+    expect(shouldCheckDurations({ CI: "true" }, "linux", true)).toBe(false);
+    expect(shouldCheckDurations({ CI: "true" }, "darwin", false)).toBe(false);
+    expect(shouldCheckDurations({ CI: "true" }, "win32", false)).toBe(false);
+    expect(shouldCheckDurations({}, "linux", false)).toBe(false);
+    expect(
+      shouldCheckDurations({ [DURATION_CHECK_ENV]: "1" }, "darwin", true),
+    ).toBe(true);
+    expect(
+      shouldCheckDurations(
+        { CI: "true", [DURATION_CHECK_ENV]: "0" },
+        "linux",
+        false,
+      ),
+    ).toBe(false);
+
+    const scrubbed: Record<string, string | undefined> = withoutDurationEnv({
+      PATH: "/usr/bin",
+      [DURATION_CHECK_ENV]: "1",
+      [DURATION_BASELINE_ENV]: "/tmp/b.yaml",
+    });
+    expect(scrubbed).toEqual({ PATH: "/usr/bin" });
+  });
+});
+
+describe("duration check thresholds and baseline", () => {
+  test("warns on a seeded 46 s file, fails on a seeded 91 s file, and passes a baselined one", () => {
+    const dir = scratch();
+    const baseline = join(dir, "baseline.yaml");
+    writeFileSync(
+      baseline,
+      `version: 1
+files:
+  - path: suite/baselined.test.ts
+    issue: "#999"
+    reason: "Pre-existing slow suite tracked for splitting."
+`,
+    );
+
+    // 1. Seeded 46 s file: warns and exits 0.
+    const warnReport = join(dir, "warn.xml");
+    writeFileSync(
+      warnReport,
+      junitXml([
+        { file: "suite/fast.test.ts", time: 2.5 },
+        { file: "suite/warn-46s.test.ts", time: 46 },
+      ]),
+    );
+    const warned = runCli([warnReport, baseline], { GITHUB_ACTIONS: "true" });
+    expectSpawnExit(warned, 0, "46s warning");
+    expect(warned.stderr.toString()).toContain("suite/warn-46s.test.ts");
+    expect(warned.stderr.toString()).toContain("46.0s");
+    expect(warned.stdout.toString()).toContain(
+      "::warning file=suite/warn-46s.test.ts,title=slow test file::",
+    );
+    // Every test file's duration is reported in the group, slowest first.
+    expect(warned.stdout.toString()).toMatch(
+      /::group::test file durations \(2 files\)\n\s+46\.00s {2}suite\/warn-46s\.test\.ts\n\s+2\.50s {2}suite\/fast\.test\.ts\n::endgroup::/,
+    );
+
+    // 2. Seeded 91 s unbaselined file: fails with exit 1 and reports finding.
+    const failReport = join(dir, "fail.xml");
+    writeFileSync(
+      failReport,
+      junitXml([{ file: "suite/too-slow-91s.test.ts", time: 91 }]),
+    );
+    const failed = runCli([failReport, baseline], { GITHUB_ACTIONS: "true" });
+    expectSpawnExit(failed, 1, "91s failure");
+    expect(failed.stderr.toString()).toContain("suite/too-slow-91s.test.ts");
+    expect(failed.stderr.toString()).toContain("91.0s");
+    expect(failed.stdout.toString()).toContain(
+      "::error file=suite/too-slow-91s.test.ts",
+    );
+
+    // 3. Seeded 91 s baselined file: passes with exit 0 and notes the issue.
+    const baselinedReport = join(dir, "baselined.xml");
+    writeFileSync(
+      baselinedReport,
+      junitXml([{ file: "suite/baselined.test.ts", time: 91 }]),
+    );
+    const passed = runCli([baselinedReport, baseline]);
+    expectSpawnExit(passed, 0, "baselined 91s pass");
+    expect(passed.stdout.toString()).toContain("baselined:");
+    expect(passed.stdout.toString()).toContain("suite/baselined.test.ts");
+    expect(passed.stdout.toString()).toContain("#999");
+  });
+
+  test("fails closed on missing or unreadable reports and malformed baselines", () => {
+    const dir = scratch();
+    expectSpawnExit(runCli([join(dir, "missing.xml")]), 2, "missing report");
+
+    const noTime = join(dir, "no-time.xml");
+    writeFileSync(
+      noTime,
+      `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite name="a.test.ts" file="a.test.ts"><testcase name="x" /></testsuite></testsuites>\n`,
+    );
+    expectSpawnExit(runCli([noTime]), 2, "missing suite time");
+
+    const caseTimes = join(dir, "case-times.xml");
+    writeFileSync(
+      caseTimes,
+      `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite name="a.test.ts" file="a.test.ts"><testcase name="x" time="91" /></testsuite></testsuites>\n`,
+    );
+    expectSpawnExit(
+      runCli([caseTimes]),
+      2,
+      "case times do not replace file time",
+    );
+
+    const empty = join(dir, "empty.xml");
+    writeFileSync(empty, `<?xml version="1.0"?><testsuites/>`);
+    expectSpawnExit(runCli([empty]), 2, "empty report");
+
+    const noFile = join(dir, "no-file.xml");
+    writeFileSync(
+      noFile,
+      `<?xml version="1.0"?><testsuites><testsuite name="a.test.ts" time="1"><testsuite name="slow" file="slow.test.ts" time="91"/></testsuite></testsuites>`,
+    );
+    expectSpawnExit(runCli([noFile]), 2, "suite without a file attribute");
+
+    const nested = join(dir, "nested.xml");
+    writeFileSync(
+      nested,
+      `<?xml version="1.0"?><testsuites><testsuite name="a.test.ts" file="a.test.ts" time="1"><testsuite name="slow" file="slow.test.ts" time="91"/></testsuite></testsuites>`,
+    );
+    expectSpawnExit(runCli([nested]), 2, "nested suite naming another file");
+
+    const duplicate = join(dir, "duplicate.xml");
+    writeFileSync(
+      duplicate,
+      junitXml([
+        { file: "suite/same.test.ts", time: 50 },
+        { file: "suite/same.test.ts", time: 50 },
+      ]),
+    );
+    expectSpawnExit(runCli([duplicate]), 2, "duplicate file suites");
+
+    const goodReport = join(dir, "good.xml");
+    writeFileSync(goodReport, junitXml([{ file: "a.test.ts", time: 1 }]));
+    const badBaseline = join(dir, "bad.yaml");
+    writeFileSync(badBaseline, "version: 2\nfiles: []\n");
+    expectSpawnExit(runCli([goodReport, badBaseline]), 1, "malformed baseline");
+  });
+
+  test("normalizes report paths against the same root as the baseline", () => {
+    const root = resolve(import.meta.dir, "..");
+    expect(normalizeTestPath(`${root}/suite/a.test.ts`, root)).toBe(
+      "suite/a.test.ts",
+    );
+    expect(normalizeTestPath("a.test.ts", join(root, "scripts"))).toBe(
+      "scripts/a.test.ts",
+    );
+    const report = parseJunitReport(
+      junitXml([{ file: `${root}/suite/a.test.ts`, time: 2 }]),
+    );
+    expect(extractFileDurations(report, root)).toEqual({
+      files: [{ file: "suite/a.test.ts", seconds: 2, executed: 1 }],
+    });
+  });
+
+  test("boundary values: 45.0s is ok, 90.0s warns only, >90.0s fails", () => {
+    const res = evaluateFileDurations(
+      [
+        { file: "a.test.ts", seconds: 45, executed: 1 },
+        { file: "b.test.ts", seconds: 90, executed: 1 },
+        { file: "c.test.ts", seconds: 90.1, executed: 1 },
+      ],
+      [],
+    );
+    expect(res.warned.map((f) => f.file)).toEqual(["b.test.ts"]);
+    expect(res.failed.map((f) => f.file)).toEqual(["c.test.ts"]);
+    expect(res.status).toBe(1);
+  });
+});
