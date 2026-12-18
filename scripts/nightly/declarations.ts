@@ -112,16 +112,25 @@ const isNode = (value: unknown): value is AstNode =>
   value !== null &&
   typeof (value as { type?: unknown }).type === "string";
 
-/** A node's child nodes, in source order. */
-const childrenOf = (node: AstNode): AstNode[] =>
-  Object.entries(node)
-    .filter(([key]) => key !== "parent")
-    .flatMap(([, value]) => (Array.isArray(value) ? value : [value]))
-    .filter(isNode);
+/** Visit each child node of `node` in source order without allocating intermediate arrays. */
+function forEachChild(node: AstNode, each: (child: AstNode) => void): void {
+  for (const key in node) {
+    if (key === "parent") continue;
+    const value = node[key];
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        const item = value[i];
+        if (isNode(item)) each(item);
+      }
+    } else if (isNode(value)) {
+      each(value);
+    }
+  }
+}
 
 function walk(node: AstNode, visit: (node: AstNode) => void): void {
   visit(node);
-  for (const child of childrenOf(node)) walk(child, visit);
+  forEachChild(node, (child) => walk(child, visit));
 }
 
 const identifier = (node: unknown): string | undefined =>
@@ -393,7 +402,7 @@ class Collector {
         ? declares(node.callee, this.bound)
         : undefined;
     if (kind) this.declaration(node, kind, within);
-    else for (const child of childrenOf(node)) this.visit(child, within);
+    else forEachChild(node, (child) => this.visit(child, within));
   }
 
   /** The arguments in a declarer's callee (`.each`'s rows, `.if`'s condition): a modifier's own call declares nothing. */
@@ -432,7 +441,7 @@ class Collector {
     this.callee(node.callee, scope);
     for (const argument of [first, ...rest].filter(isNode))
       if (argument !== first && FUNCTIONS.has(argument.type))
-        for (const child of childrenOf(argument)) this.visit(child, inner);
+        forEachChild(argument, (child) => this.visit(child, inner));
       else this.visit(argument, scope);
   }
 }
