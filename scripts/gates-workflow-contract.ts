@@ -328,6 +328,48 @@ function timingEntries(
   );
 }
 
+function timingEntriesAllowed(
+  record: Record<string, unknown>,
+  scope: "job" | "step",
+  timings?: TimingEnv,
+): boolean {
+  if (scope !== "step") return true;
+  const actual = timingEntries(record);
+  return timings === undefined
+    ? Object.keys(actual).length === 0
+    : sameEnv(actual, timings);
+}
+
+function requiredExtraAllowed(
+  record: Record<string, unknown>,
+  extra: Record<string, RegExp>,
+): boolean {
+  return Object.keys(extra).every(
+    (name) =>
+      typeof record[name] === "string" && extra[name]?.test(record[name]),
+  );
+}
+
+function entriesAllowed(
+  record: Record<string, unknown>,
+  scope: "job" | "step",
+  nightly: boolean,
+  timings: TimingEnv | undefined,
+  extra: Record<string, RegExp>,
+): boolean {
+  const allowed: Record<string, RegExp> = {
+    ...(nightly ? NIGHTLY_ENV[scope] : {}),
+    ...extra,
+  };
+  return Object.entries(record).every(([name, value]) => {
+    if (scope === "step" && isTimingsEnv(name)) return timings !== undefined;
+    const shape = allowed[name];
+    return (
+      shape !== undefined && typeof value === "string" && shape.test(value)
+    );
+  });
+}
+
 export function nightlyEnvAllowed(
   env: unknown,
   scope: "job" | "step",
@@ -335,44 +377,18 @@ export function nightlyEnvAllowed(
   timings?: TimingEnv,
   extra: Record<string, RegExp> = {},
 ): boolean {
-  const requiredKeys = Object.keys(extra);
   if (env === undefined)
     return (
-      requiredKeys.length === 0 && (scope === "job" || timings === undefined)
+      Object.keys(extra).length === 0 &&
+      (scope === "job" || timings === undefined)
     );
   if (typeof env !== "object" || env === null || Array.isArray(env))
     return false;
   const record = env as Record<string, unknown>;
-  if (scope === "step") {
-    const actual = timingEntries(record);
-    const timingMismatch =
-      timings === undefined
-        ? Object.keys(actual).length > 0
-        : !sameEnv(actual, timings);
-    if (timingMismatch) return false;
-  }
-  const allowed: Record<string, RegExp> = {
-    ...(scope === "step"
-      ? nightly
-        ? NIGHTLY_ENV.step
-        : {}
-      : nightly
-        ? NIGHTLY_ENV.job
-        : {}),
-    ...extra,
-  };
   return (
-    requiredKeys.every(
-      (name) =>
-        typeof record[name] === "string" && extra[name]?.test(record[name]),
-    ) &&
-    Object.entries(record).every(([name, value]) => {
-      if (scope === "step" && isTimingsEnv(name)) return timings !== undefined;
-      const shape = allowed[name];
-      return (
-        shape !== undefined && typeof value === "string" && shape.test(value)
-      );
-    })
+    timingEntriesAllowed(record, scope, timings) &&
+    requiredExtraAllowed(record, extra) &&
+    entriesAllowed(record, scope, nightly, timings, extra)
   );
 }
 
