@@ -71,14 +71,13 @@ export async function processWorktreeIdle(
 }
 
 /**
- * A record from before `pending` was kept has no per-launch association, but
- * each witnessed launch adds an identity: while launches outnumber identities,
- * a launch is still unwitnessed, so the record counts as a start in progress
- * for the grace and is judged by its identities afterwards.
+ * A record from before `pending` was kept has no per-launch association, and
+ * one launch may record several identities, so no count of identities proves
+ * every launch witnessed: it counts every launch as unwitnessed, holding the
+ * checkout for the grace alone and judging it by its identities afterwards.
  */
 function unwitnessedLaunches(owner: ProcessWorktreeOwner): string[] {
-  if (owner.pending !== undefined) return owner.pending;
-  return owner.launches.length > owner.processes.length ? owner.launches : [];
+  return owner.pending ?? owner.launches;
 }
 
 function ownerMatches(
