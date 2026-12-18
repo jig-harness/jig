@@ -194,7 +194,7 @@ export function extractPackageRun(input: PackageRun): {
     packages: [...byKey.values()].sort((a, b) =>
       keyId(a) < keyId(b) ? -1 : keyId(a) > keyId(b) ? 1 : 0,
     ),
-    unparsed: [...unparsed].sort(),
+    unparsed: [...unparsed].sort((a, b) => a.localeCompare(b)),
   };
 }
 
