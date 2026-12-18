@@ -1,0 +1,131 @@
+{
+  "id": "unassigned-thread-reply",
+  "title": "A drafted reply to a thread outside the page, or to another revision of an assigned one, is refused",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1", "thread th-2@1", "review-body body-1/f-1@3"],
+    "pages": [1, 2]
+  },
+  "steps": [
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 20,
+      "do": "propose",
+      "order": "o-1",
+      "replies": ["thread th-1@1", "thread th-2@1"]
+    },
+    {
+      "at": 30,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 40,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 50,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 1
+    },
+    {
+      "at": 60,
+      "do": "restart",
+      "attempt": 2
+    },
+    {
+      "at": 70,
+      "do": "read"
+    },
+    {
+      "at": 80,
+      "do": "handoff",
+      "order": "o-3",
+      "offset": 0
+    },
+    {
+      "at": 90,
+      "do": "propose",
+      "order": "o-3",
+      "replies": ["thread th-1@2"]
+    },
+    {
+      "at": 100,
+      "do": "settle",
+      "order": "o-3"
+    },
+    {
+      "at": 110,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 120,
+      "do": "handoff",
+      "order": "o-4",
+      "offset": 1
+    }
+  ],
+  "expect": {
+    "findings": [],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-3",
+        "attempt": 2,
+        "offset": 0,
+        "count": 1
+      }
+    ],
+    "refusals": [
+      {
+        "at": 20,
+        "code": "effect-forbidden"
+      },
+      {
+        "at": 50,
+        "code": "round-incomplete"
+      },
+      {
+        "at": 90,
+        "code": "stale-revision"
+      },
+      {
+        "at": 120,
+        "code": "round-incomplete"
+      }
+    ],
+    "covered": false,
+    "reviewSatisfied": false,
+    "admittedWrites": []
+  }
+}
