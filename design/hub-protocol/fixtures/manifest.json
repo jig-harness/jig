@@ -7,6 +7,12 @@
       "description": "Valid Layer 1 RFC 9421 request header context"
     },
     {
+      "path": "accepted/rfc9421-headers-traceparent.json",
+      "schemaRef": "common.schema.json#/$defs/rfc9421HeaderContext",
+      "expect": "accept",
+      "description": "Request header context carrying the optional W3C traceparent hint"
+    },
+    {
       "path": "accepted/signed-reply-headers.json",
       "schemaRef": "common.schema.json#/$defs/signedReplyHeaderContext",
       "expect": "accept",
@@ -1715,6 +1721,16 @@
       "expect": "reject",
       "description": "Rejects a review page whose offset and count exceed total",
       "expectedSemanticRule": "review-assignment-range"
+    },
+    {
+      "path": "rejected/rfc9421-headers-zero-trace.json",
+      "schemaRef": "common.schema.json#/$defs/rfc9421HeaderContext",
+      "expect": "reject",
+      "description": "A traceparent with an all-zero trace identifier is refused",
+      "expectedKeywords": [
+        "pattern"
+      ],
+      "expectedInstancePath": "/traceparent"
     }
   ]
 }

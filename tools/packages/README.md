@@ -19,9 +19,12 @@ Pull request CI passes `--base HEAD^1`, the first parent of the merge it checks
 out (the base the area resolver diffs against), so neither the configuration
 nor a branch that moved since the run began can change the base. Locally and in
 the nightly workflow it runs as a heavy stage of
-`bun run gates`; in pull-request and `main` CI (`.github/workflows/gates.yml`)
+`bun run gates`; in pull-request, `main` and `hub-1.0` CI (`.github/workflows/gates.yml`)
 it runs in its own `packages` job with a cached `node_modules/.cache/turbo`
-directory, selected by the `packages` change area and on every push to `main`.
+directory, selected by the `packages` change area and on every push to `main` or `hub-1.0`.
+A push checks everything (`--all`) and compares with the tip the branch had
+before it; a pull request compares with the first parent of its merge
+(`--base HEAD^1`), which is the tip of its own base branch.
 It exits 0 when it passes, 1 on a violation and 2 when it could not check (the
 pinned [Turborepo](../../GLOSSARY.md#turborepo) missing, an unreadable
 configuration), as the gates do.
