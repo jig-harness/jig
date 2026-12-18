@@ -63,6 +63,23 @@ class InputError extends Error {}
 /** The fixed `bun test` arguments; the caller's extra ones follow them. */
 export const TEST_ARGS = ["test", "--timeout", "30000"];
 
+/** How long the failure recorder may run before the launcher moves on, in milliseconds. */
+const RECORDER_TIMEOUT_MS = 30_000;
+
+/**
+ * The line naming a failed recorder run, or undefined when it succeeded. A
+ * recorder that could not start has an `error`, a null status and no `stderr`.
+ */
+export function recorderFailure(recorded: {
+  error?: Error;
+  status: number | null;
+  stderr?: string | null;
+}): string | undefined {
+  if (!recorded.error && recorded.status === 0) return undefined;
+  const detail = recorded.error?.message ?? recorded.stderr ?? "";
+  return `selection-audit failure record not written: ${detail.trim().slice(-400)}`;
+}
+
 /** How long one run waits for another worktree's run, in seconds. */
 export const DEFAULT_LOCK_TIMEOUT = "3600";
 
@@ -437,13 +454,11 @@ if (import.meta.main)
             join(import.meta.dir, "selection-audit", "record-test-failures.ts"),
             report,
           ],
-          { env: process.env, encoding: "utf8" },
+          { env: process.env, encoding: "utf8", timeout: RECORDER_TIMEOUT_MS },
         );
         // The record is best-effort; a failed write is named, never fatal.
-        if (recorded.status !== 0)
-          console.error(
-            `selection-audit failure record not written: ${recorded.stderr.trim().slice(-400)}`,
-          );
+        const note = recorderFailure(recorded);
+        if (note) console.error(note);
       }
       return suiteStatus(status, report, nightly);
     } finally {
