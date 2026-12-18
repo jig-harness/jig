@@ -11,7 +11,7 @@ import type { BoardCard } from "../lib/board.ts";
 import { buildLine, type RepoLineInput } from "../lib/line.ts";
 import { lineInputOf } from "../lib/tick-line.ts";
 import type { Action } from "../lib/types.ts";
-import type { PrLinkText } from "../lib/work-links.ts";
+import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
 import { input, PATH, record, REPO, report } from "./line-fixtures.ts";
 
 const SESSIONS = { ok: true, source: "fake", workspaces: [] } as const;

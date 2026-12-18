@@ -437,8 +437,7 @@ function parseTarget(values: { environment?: string; ssh?: string }): Target {
 
 /**
  * The `open` command line for these options and target, as `parseOpen` reads
- * it back: what a caller that runs this tool as a process (the launcher's
- * Orca provider) hands it.
+ * it back: what a caller that runs this tool as a process hands it.
  */
 export function openArgs(options: OpenOptions, target: Target = {}): string[] {
   const optional = (flag: string, value: string | undefined) =>

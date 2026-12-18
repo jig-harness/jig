@@ -64,7 +64,7 @@ describe("scope", () => {
       false,
     );
     expect(inScope("plugin/skills/do-item/SKILL.md")).toBe(false);
-    expect(inScope("tools/launcher/trackers/linear.ts")).toBe(false);
+    expect(inScope("tools/herdr/kickoff.ts")).toBe(false);
   });
 });
 

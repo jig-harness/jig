@@ -13,7 +13,7 @@ import { releaseNamedSiblings, wholeBatchQuestion } from "./batch-question.ts";
 import { holdsItem } from "./launch-pickups.ts";
 import { readEnded } from "./launches.ts";
 import { setPersonPickupHold } from "./person-pickup-holds.ts";
-import { parsePickupPr } from "./pickup-condition.ts";
+import { parsePickupPr } from "../../shared/pickup-condition.ts";
 import type { ActedAnswer, AnswerRow } from "./station-answer-store.ts";
 import type {
   BatchContinuation,

@@ -132,7 +132,7 @@ import {
   servedPeople,
 } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { duration, optionalDuration } from "./duration.ts";
+import { duration, optionalDuration } from "../../shared/duration.ts";
 import {
   type ProbeIntervals,
   type ProbeService,

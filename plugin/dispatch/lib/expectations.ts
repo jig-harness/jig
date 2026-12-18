@@ -43,7 +43,7 @@ import type {
 } from "./types.ts";
 import { currentIso, parseMs } from "../../shared/time.ts";
 import { testLockNote } from "./test-lock-waits.ts";
-import { minutes } from "./duration.ts";
+import { minutes } from "../../shared/duration.ts";
 
 /** A drive record still running: its wrapper alive. */
 function runningDrive(r: ReadRecord): boolean {

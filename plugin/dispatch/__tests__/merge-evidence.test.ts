@@ -24,10 +24,12 @@ const comparison = {
   merge_base_commit: { sha: BASE },
 };
 
-const actualForge = await import("../lib/forge.ts");
+const actualForge = await import(
+  "../../skills/drive-pr/scripts/lib/default-branch.ts"
+);
 type JsonRead = Awaited<ReturnType<typeof actualForge.ghJson>>;
 let overlayAnswer: JsonRead = ok(null);
-mock.module("../lib/forge.ts", () => ({
+mock.module("../../skills/drive-pr/scripts/lib/default-branch.ts", () => ({
   ...actualForge,
   ghJson: async (args: string[]) =>
     args[1] === "graphql" ? overlayAnswer : ok(comparison),

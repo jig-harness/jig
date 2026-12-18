@@ -19,7 +19,7 @@
  * read, a directive already in force, and a `resume` with nothing to
  * withdraw.
  */
-import { failureText } from "../../dispatch/lib/text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import {
   appendDirective,

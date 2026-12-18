@@ -2,7 +2,11 @@
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { readRoomMs, type ApplyState } from "./actions/launch.ts";
-import { commentOnPull, ghJson, ghText } from "./forge.ts";
+import { commentOnPull } from "./forge.ts";
+import {
+  ghJson,
+  ghText,
+} from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import { releaseRerunChecksNotice, rerunChecksNotice } from "./notices.ts";
 import { readFailureOf } from "./read-failures.ts";
 import { classed } from "./sources/base-heads.ts";

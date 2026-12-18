@@ -343,7 +343,7 @@ describe("a repository Orca does not have", () => {
 });
 
 describe("the clone's command line", () => {
-  test("reads back what the launcher hands it", () => {
+  test("reads back what a caller hands it", () => {
     const parsed = parseOpen(openArgs(cloning));
     expect(parsed.clone).toEqual(cloning.clone);
   });

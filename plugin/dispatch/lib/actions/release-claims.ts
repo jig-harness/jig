@@ -20,7 +20,7 @@ import { beginRelease, finishRelease } from "../followup-releases.ts";
 import { holdingAgain } from "../holding.ts";
 import type { LogRow } from "../log.ts";
 import { stateRoot } from "../../receipts.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type {
   Action,
   ReleaseOutcome,

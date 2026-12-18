@@ -6,9 +6,9 @@ import {
   commentOnPull,
   createLabel,
   editLabels,
-  ghJson,
   pullRequestLabels,
 } from "./forge.ts";
+import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import { type EventRow, insertRow } from "./log.ts";
 import type { MergeAdmission } from "./merge-policy.ts";
 import { MERGE_JOURNAL_KEY_PREFIX, pickupReads } from "./pickup-reads.ts";

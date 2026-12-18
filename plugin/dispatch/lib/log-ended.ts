@@ -21,7 +21,7 @@ import { type SeenEnd, settleUnreported } from "./end-report.ts";
 import { readTranscriptCopy } from "./transcript-copy.ts";
 import { openCodeDiagnosticPath } from "./opencode-diagnostic.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import {
   asResult,
   isDrive,
@@ -30,7 +30,7 @@ import {
   writeRecord,
 } from "./launches.ts";
 import { endedRow, endTime, hasEnded, insertRow } from "./log.ts";
-import { waitsOf } from "./pickup-refusal.ts";
+import { waitsOf } from "../../shared/pickup-refusal.ts";
 import { framedOf } from "./framed-result.ts";
 import { inTransaction, stateDb } from "./state.ts";
 import type { DrivenPr } from "./types.ts";

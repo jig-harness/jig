@@ -3,11 +3,11 @@ import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { ForgeFacts } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
-import { ghJson } from "./forge.ts";
-import { branchPattern } from "./section.ts";
+import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
+import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { Tracked } from "./tick-tracker.ts";
-import { mergeItemKeys } from "./work-links.ts";
+import { mergeItemKeys } from "../../skills/followup/scripts/lib/work-links.ts";
 
 interface MergeFile {
   path: string;

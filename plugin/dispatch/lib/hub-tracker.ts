@@ -68,7 +68,7 @@ import { type PickupReads, pickupReads } from "./pickup-reads.ts";
 import { readFailureOfError } from "./read-failures.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import { type FacetBound, facetBound } from "./sources/tracker-facets.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { tickBound, type TickContext } from "./tick-context.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
 import { readsQueue, trackerFor } from "./tick-trackers.ts";

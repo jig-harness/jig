@@ -10,7 +10,7 @@
 import { attempt } from "../../shared/outcome.ts";
 import { stateRoot } from "../receipts.ts";
 import { writeRow } from "./log.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { ApplyStage, Defect } from "./types.ts";
 import { currentIso } from "../../shared/time.ts";
 

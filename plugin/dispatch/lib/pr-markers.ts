@@ -29,7 +29,7 @@ import {
   wantsAutomationLabel,
 } from "./automation.ts";
 import type { LabelSpec } from "./labels.ts";
-import { owesSteps } from "./owed-steps.ts";
+import { owesSteps } from "../../shared/owed-steps.ts";
 
 /** What the markers read of one pull request. */
 export interface MarkedLabels {

@@ -10,7 +10,7 @@ import { decisionDigest } from "../../shared/decisions/digest.ts";
 import type { ParkedDecision } from "../../shared/decisions/park.ts";
 import { buildLine } from "../lib/line.ts";
 import type { Action } from "../lib/types.ts";
-import type { WorkLinks } from "../lib/work-links.ts";
+import type { WorkLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 import { input, PATH, report } from "./line-fixtures.ts";
 
 function need(action: Partial<Action> & Pick<Action, "cause" | "target">) {

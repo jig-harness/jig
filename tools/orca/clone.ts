@@ -116,7 +116,7 @@ export function redactUrl(url: string): string {
 
 /**
  * Refuse a clone source that is neither one of `CLONE_URL_FORMS` nor a local
- * path. The launcher checks its configuration with this too, so a source the
+ * path. A caller checking its configuration can use this too, so a source the
  * clone would refuse is refused when the configuration is checked.
  */
 export function assertCloneUrl(url: string): void {

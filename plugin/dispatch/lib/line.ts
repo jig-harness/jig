@@ -65,7 +65,7 @@ import type { SessionsReport } from "./runtime/port.ts";
 import type { FinalParks } from "./park-events.ts";
 import { stuckWhy, type UnclaimedClock } from "./stuck-launches.ts";
 import type { RepoEvidence } from "./repo-evidence.ts";
-import type { WorkLinks } from "./work-links.ts";
+import type { WorkLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 import type {
   Action,
   DrivenPr,

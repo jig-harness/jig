@@ -11,7 +11,7 @@ import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-st
 import type { SummaryReport } from "../../skills/drive-pr/scripts/summary-findings.ts";
 import { trustedEntryFor } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
 import { rulesOf } from "./board.ts";
-import { ghJson } from "./forge.ts";
+import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import { isNeed } from "./line.ts";
 import { carriesSet, type LabelConfig } from "./labels.ts";
 import type { MergeTrackerFacts } from "./merge-evidence.ts";

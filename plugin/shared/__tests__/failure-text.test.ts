@@ -1,6 +1,6 @@
 /** dispatch: a failure as one line, whatever was thrown. */
 import { describe, expect, it } from "bun:test";
-import { failureText } from "../lib/text.ts";
+import { failureText } from "../failure-text.ts";
 
 describe("failureText", () => {
   it("takes an error's first line", () => {
