@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { DOCUMENTS, registry } from "../src/contract/index.ts";
+import { formatted } from "./contract/format.ts";
 import { contractOutputs } from "./contract/outputs.ts";
 
 interface Schema {
@@ -126,50 +127,6 @@ function schemaProblem(value: unknown): string | undefined {
 
 const root = join(import.meta.dir, "..");
 
-/**
- * The formatter's executable, resolved from the installed dependency the way
- * the package's own imports are, so it does not depend on where the package
- * sits relative to the repository root.
- */
-function biomeBin(): string {
-  const manifest = Bun.resolveSync("@biomejs/biome/package.json", root);
-  return join(dirname(manifest), "bin", "biome");
-}
-
-/**
- * The text as the repository's formatter writes it, so the format gate holds
- * the generated TypeScript and JSON to the same rules as the rest of the tree
- * without an exclusion. Other files are left as generated.
- */
-async function formatted(name: string, text: string): Promise<string> {
-  if (!/\.(ts|json)$/.test(name)) return text;
-  const run = Bun.spawn(
-    [
-      process.execPath,
-      biomeBin(),
-      "format",
-      `--stdin-file-path=packages/protocol/generated/${name}`,
-    ],
-    {
-      cwd: root,
-      stdin: Buffer.from(text),
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 30_000,
-    },
-  );
-  const [out, err, code] = await Promise.all([
-    new Response(run.stdout).text(),
-    new Response(run.stderr).text(),
-    run.exited,
-  ]);
-  if (code !== 0)
-    throw new SchemaError(
-      `the formatter failed on generated/${name}: ${err.trim()}`,
-    );
-  return out;
-}
-
 /** The generated text, written the way the formatter writes it (short lists on one line). */
 function render(schema: Schema): string {
   const names = schema.messages.map((m) => JSON.stringify(m.name));
@@ -209,7 +166,7 @@ outputs["outputs.json"] = `${JSON.stringify(Object.keys(outputs))}\n`;
 // than the formatting.
 await Promise.all(
   Object.entries(outputs).map(async ([name, text]) => {
-    outputs[name] = await formatted(name, text);
+    outputs[name] = await formatted(root, name, text);
   }),
 );
 mkdirSync(dir, { recursive: true });

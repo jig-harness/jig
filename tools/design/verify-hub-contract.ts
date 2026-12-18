@@ -31,6 +31,7 @@ import {
   type Registry,
   registry,
 } from "../../packages/protocol/src/contract/index.ts";
+import { formatted } from "../../packages/protocol/scripts/contract/format.ts";
 import {
   ContractError,
   contractOutputs,
@@ -189,17 +190,24 @@ function ignored(root: string, path: string, failures: string[]): boolean {
 }
 
 /** Every file the generator leaves is an expected output, ignored by git and byte for byte what a second run makes. */
-function outputInventory(
+async function outputInventory(
   root: string,
   outputs: ReadonlyMap<string, string>,
   failures: string[],
-): void {
+): Promise<void> {
+  const packageRoot = join(root, PACKAGE);
   const expected = new Map(outputs);
   expected.set(
     "outputs.json",
     `${JSON.stringify(["messages.ts", ...outputs.keys()])}\n`,
   );
-  const dir = join(root, PACKAGE, "generated");
+  // The generator writes each file through the formatter, so a second run is the formatted text.
+  await Promise.all(
+    [...expected].map(async ([name, text]) => {
+      expected.set(name, await formatted(packageRoot, name, text));
+    }),
+  );
+  const dir = join(packageRoot, "generated");
   const present = generatedFiles(dir);
   for (const path of new Set([...present, "messages.ts", ...expected.keys()])) {
     if (!ignored(root, `${PACKAGE}/generated/${path}`, failures))
@@ -239,11 +247,11 @@ function outputProblem(
 }
 
 /** Phase 1: run the generator and hold its outputs to the tree and to a second run. */
-function regenerate(
+async function regenerate(
   root: string,
   outputs: ReadonlyMap<string, string>,
   failures: string[],
-): void {
+): Promise<void> {
   const before = treeState(root, failures);
   const run = spawnSync(process.execPath, ["scripts/generate.ts"], {
     cwd: join(root, PACKAGE),
@@ -263,7 +271,7 @@ function regenerate(
     failures.push(
       "regeneration changed a tracked file or left an untracked one",
     );
-  outputInventory(root, outputs, failures);
+  await outputInventory(root, outputs, failures);
 }
 
 /** A JSON document that must be an object. */
