@@ -4,7 +4,8 @@
 # `checks` leg runs every stage but the tests, which reports in a couple of
 # minutes, and the `tests` legs run the test stage split into parallel shards.
 # The drive-pr suite is long too, so it runs in its own job, split the same way
-# (the catalog's separate suites, read by scripts/gates.ts); the website's
+# (the catalog's separate suites, read by scripts/gates.ts); the workspace
+# packages run in their own `packages` job with a Turborepo cache; the website's
 # checks, tests and build run in the `checks` leg after the gate set, so they
 # cost no job of their own.
 #
@@ -251,8 +252,9 @@ jobs:
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
           # The drive-pr-suite job and the website steps below run the
-          # separate suites.
+          # separate suites; the packages job below runs `bun run packages`.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"
+          JIG_GATES_SKIP_PACKAGES: "1"
           # The runner image has Google Chrome, so a sheet's browser checks
           # fail here when it is missing instead of being skipped with a
           # warning.
@@ -375,6 +377,42 @@ jobs:
           JIG_REQUIRE_LEAN: "1"
         run: bun run test tools/formal/check-formal.test.ts
 
+  packages:
+    name: packages (linux)
+    needs: areas
+    if: ${{ contains(needs.areas.outputs.areas, '"packages"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The package check compares obligations against the merge base with
+          # main, which a shallow checkout does not have.
+          fetch-depth: 0
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Install locked dependencies, scripts off
+        run: bun install --frozen-lockfile --ignore-scripts
+      # Turborepo caches deterministic outputs (generate, typecheck, build)
+      # only; tools/packages/cache-policy.ts forbids caching install-test,
+      # replay or release-verify, and check.ts still verifies output digests on
+      # every cache hit.
+      - name: Cache Turborepo outputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/turbo
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-${{ hashFiles('packages/**') }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-
+      - name: Run package boundary checks
+        run: bun run packages
+
   # Branch protection requires a check named `gates`; this job reports it,
   # passing only when the areas resolved, the gate set passed, and the
   # drive-pr suite passed or was not needed. It runs on `!cancelled()`, not
@@ -396,7 +434,7 @@ jobs:
   # its deadline, which outlasts the longest real run and ends inside the job's
   # timeout.
   gates:
-    needs: [areas, gate-set, drive-pr-suite, formal-proofs]
+    needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 50 || 5 }}
@@ -484,6 +522,8 @@ jobs:
           DRIVE_PR_SELECTED: ${{ contains(needs.areas.outputs.areas, '"drive-pr"') }}
           FORMAL: ${{ needs.formal-proofs.result }}
           FORMAL_SELECTED: ${{ contains(needs.areas.outputs.areas, '"formal"') }}
+          PACKAGES: ${{ needs.packages.result }}
+          PACKAGES_SELECTED: ${{ contains(needs.areas.outputs.areas, '"packages"') }}
         run: |
           failed=""
           [ "$AREAS" = success ] || failed="$failed areas($AREAS)"
@@ -497,6 +537,11 @@ jobs:
             [ "$FORMAL" = success ] || failed="$failed formal-proofs($FORMAL)"
           else
             [ "$FORMAL" = skipped ] || failed="$failed formal-proofs($FORMAL)"
+          fi
+          if [ "$PACKAGES_SELECTED" = true ]; then
+            [ "$PACKAGES" = success ] || failed="$failed packages($PACKAGES)"
+          else
+            [ "$PACKAGES" = skipped ] || failed="$failed packages($PACKAGES)"
           fi
           if [ -n "$failed" ]; then
             echo "::error::required jobs did not pass:$failed"
