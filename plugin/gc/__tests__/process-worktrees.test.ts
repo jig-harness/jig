@@ -107,6 +107,13 @@ test.skipIf(
     writeWorktreeOwner(admin, { ...owner, pending: [], processes: [dead] });
     await prove("dead");
     writeAged({ ...owner, pending: [id], processes: [dead] }); await prove("dead");
+    const next = "20261114T234949Z-470fe362";
+    writeWorktreeOwner(admin, { ...owner, launches: [id, next], processes: [dead] });
+    const legacyStart = await prove("unverified");
+    if (!legacyStart.reason.includes("is not recorded yet")) throw Error("a fresh legacy owner with an unwitnessed launch was not kept: " + JSON.stringify(legacyStart));
+    writeWorktreeOwner(admin, { ...owner, launches: [id, next], processes: [dead, { ...dead, pid: 2147483646 }] });
+    await prove("dead");
+    writeAged({ ...owner, launches: [id, next], processes: [dead] }); await prove("dead");
     writeFileSync(join(admin, "jig-process-owner.json"), "malformed"); await prove("unverified");
     writeAged(owner); await prove("dead");
     writeFileSync(flag, "");

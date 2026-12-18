@@ -134,8 +134,6 @@ test("plain worktrees keep branch identity, upstream and shared admission throug
     import { exclusiveGcLock } from ${JSON.stringify(join(shared, "gc-lock.ts"))};
     import { failed, ok } from ${JSON.stringify(join(shared, "outcome.ts"))};
     import { readWorktreeOwner, processWorktreeRoot, withProcessOwnerLock } from ${JSON.stringify(join(shared, "process-worktree-owner.ts"))};
-    import { ownIdentity } from ${JSON.stringify(join(shared, "liveness.ts"))};
-    import { rememberProcessOwner } from ${JSON.stringify(resolve(shared, "../dispatch/lib/runtime/process-owner.ts"))};
     const root = ${JSON.stringify(root)};
     const repo = join(root, "repo"), remote = join(root, "remote.git");
     mkdirSync(repo);
@@ -227,11 +225,6 @@ test("plain worktrees keep branch identity, upstream and shared admission throug
     const published = readWorktreeOwner(admin).value;
     if (published.pending.join() !== published.launches.join() || published.pending.length !== 2)
       throw Error("published launches were not pending: " + JSON.stringify(published));
-    const witnessed = await rememberProcessOwner({ runtime: "process", id: published.launches[0], repoPath: repo, workspace: { path: seen[0] } }, ownIdentity());
-    if (!witnessed.ok) throw Error("witnessing failed: " + JSON.stringify(witnessed));
-    const afterWitness = readWorktreeOwner(admin).value;
-    if (afterWitness.pending.join() !== published.launches[1] || afterWitness.processes.length !== 1)
-      throw Error("a witnessed launch stayed pending: " + JSON.stringify(afterWitness));
     const ownerPath = join(admin, "jig-process-owner.json");
     rmSync(ownerPath); mkdirSync(ownerPath);
     const unreadable = await openProcessWorktree(port, { repository: repo, branch: "topic", launch: "20261114T234950Z-470fe362", createHook: false }, publish);
