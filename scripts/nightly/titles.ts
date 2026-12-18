@@ -3,17 +3,20 @@
 // test's full name is its `describe` titles and its own, joined by ` > `. It
 // exists when a test declaration (declarations.ts) in the test file, or in a
 // file it imports, directly or not, by a relative path, carries that chain
-// of titles: shared suites declare tests for the files that import them. The
-// named test file is checked first, and imports are expanded one depth at a
-// time only while the test is not found, so files the search never reaches
-// are not read or parsed. Each reached file is parsed, so a string that only
-// looks like a title (an assertion's expected text, a fixture, a comment)
-// never counts, and a test moved to another block no longer answers to its
-// old name. Prefilter mode deliberately narrows "cannot check" coverage: a
-// recorded test found before an unparsable file deeper in its import
-// closure passes instead of reporting that the closure cannot be checked.
-// Only a test not found sooner expands far enough to reach the unparsable
-// file and report it. A test declared in a
+// of titles: shared suites declare tests for the files that import them. In
+// prefilter mode (the default) the named test file is checked first, and
+// imports are expanded one depth at a time only while the test is not
+// found, so files the search never reaches are not read or parsed; with
+// `prefilter: false` the whole closure is read before answering, so an
+// unparsable import throws even when the named file declares the test.
+// Each reached file is parsed, so a string that only looks like a title (an
+// assertion's expected text, a fixture, a comment) never counts, and a test
+// moved to another block no longer answers to its old name. Prefilter mode
+// deliberately narrows "cannot check" coverage: a recorded test found
+// before an unparsable file deeper in its import closure passes instead of
+// reporting that the closure cannot be checked. Only a test not found
+// sooner expands far enough to reach the unparsable file and report it. A
+// test declared in a
 // floating function (a shared suite, a helper) may sit under any nesting of
 // the closure's blocks before its own chain, since its caller decides where
 // it runs. A runner passes from one file to another only as an object
@@ -170,7 +173,10 @@ interface Frontier {
 }
 
 export interface TitleIndexOptions {
-  /** Check the named test file first and expand imports lazily by depth. Default: `true`. */
+  /**
+   * Check the named test file first and expand imports lazily by depth;
+   * `false` reads the whole import closure before answering. Default: `true`.
+   */
   prefilter?: boolean;
 }
 
@@ -396,10 +402,12 @@ export class TitleIndex {
    * Whether `name` is declared: a test's chain of titles, or for a hook's
    * failure, `(unnamed)`, a block's, matches the name's parts, a title
    * holding ` > ` matched as a run of parts. A floating declaration's chain
-   * may follow any nesting of the closure's blocks. Checks the named test
-   * file first, then expands imports one depth at a time; an import that
-   * does not parse throws an UnparsableSource only when the test is not
-   * found in the files reached before it.
+   * may follow any nesting of the closure's blocks. In prefilter mode (the
+   * default) checks the named test file first, then expands imports one
+   * depth at a time, so an import that does not parse throws an
+   * UnparsableSource only when the test is not found in the files reached
+   * before it; with `prefilter: false` it reads the whole closure first and
+   * throws even when the named file declares the test.
    */
   has(file: string, name: string): boolean {
     const parts = name.split(" > ");

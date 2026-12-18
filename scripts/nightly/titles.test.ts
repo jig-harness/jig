@@ -412,6 +412,7 @@ describe("finding a recorded test in the source", () => {
       "lib/plain.ts": [
         'import "./each.ts";',
         "export const plain = () => ({ row: test });",
+        'export const named = () => test("costs $5 in the deeper case", () => {});',
       ].join("\n"),
       "lib/a.test.ts": [
         'import { plain } from "./plain.ts";',
@@ -422,6 +423,12 @@ describe("finding a recorded test in the source", () => {
     const prefiltered = new TitleIndex(root);
     const unfiltered = new TitleIndex(root, { prefilter: false });
     expect(prefiltered.has("lib/a.test.ts", "costs $a 1")).toBe(false);
+    expect(
+      prefiltered.has("lib/a.test.ts", "costs $5 in the deeper case"),
+    ).toBe(true);
     expect(unfiltered.has("lib/a.test.ts", "costs $a 1")).toBe(false);
+    expect(unfiltered.has("lib/a.test.ts", "costs $5 in the deeper case")).toBe(
+      true,
+    );
   });
 });
