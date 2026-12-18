@@ -70,7 +70,7 @@ const IMPLIED = [
  * scanned once rather than from every position.
  */
 const FILE_NAME =
-  /(?<![\w./-])[\w./-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|sh|py|ya?ml|json|toml|txt|tsv|md)\b/g;
+  /(?<![\w./-])[\w./-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|sh|py|ya?ml|json|toml|txt|tsv|sql|md)\b/g;
 
 /** An import or re-export of types alone: its path names nothing that runs. */
 const TYPE_ONLY =
@@ -79,9 +79,17 @@ const TYPE_ONLY =
 /** Helpers beside the tests: they start scripts on the tests' behalf. */
 const TEST_SUPPORT = /(?:^|\/)(?:__tests__|test-helpers)\//;
 
-/** Prose leads to tests only as a fixture, which a test reads as data. */
+/**
+ * Documents a verifier parses as its input, so a change to one is a change to
+ * what its test checks. Other prose reaches no test.
+ */
+const PARSED_DOCUMENTS = /^design\/hub-storage\/[^/]+\.md$/;
+
+/** Prose leads to tests only as a fixture or parsed document, which a test reads as data. */
 const isProse = (file: string) =>
-  /\.md$/.test(file) && !/(?:^|\/)fixtures\//.test(file);
+  /\.md$/.test(file) &&
+  !/(?:^|\/)fixtures\//.test(file) &&
+  !PARSED_DOCUMENTS.test(file);
 
 const isDeclaration = (file: string) => /\.d\.[cm]?ts$/.test(file);
 

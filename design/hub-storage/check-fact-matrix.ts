@@ -22,12 +22,6 @@ const COLUMNS = [
 ];
 const DECISIONS = ["Stored", "Local", "Deferred", "Unsupported"] as const;
 type Decision = (typeof DECISIONS)[number];
-/** The schema file each operation family's messages are defined in. */
-const FAMILY_FILES: Record<string, string> = {
-  SRC: "sources.schema.json",
-  HOST: "host.schema.json",
-  WORK: "worker.schema.json",
-};
 const schemas = join(import.meta.dir, "..", "hub-protocol", "schemas");
 const loaded = new Map<string, Record<string, unknown>>();
 
@@ -88,6 +82,35 @@ function resolves(file: string, path: string): boolean {
   return current.length > 0;
 }
 
+/** Every `file#definition` a schema reference reaches through `$ref`. */
+function reachable(ref: string, into = new Set<string>()): Set<string> {
+  const [file = "", pointer = ""] = ref.split("#");
+  const name = pointer.replace("/$defs/", "");
+  const key = `${file}#${name}`;
+  if (into.has(key)) return into;
+  into.add(key);
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) node.forEach(walk);
+    else if (isRecord(node))
+      for (const [k, v] of Object.entries(node))
+        if (k === "$ref" && typeof v === "string") {
+          const [target = "", frag = ""] = v.split("#");
+          reachable(`${target || file}#${frag}`, into);
+        } else walk(v);
+  };
+  walk(definition(file, name).node);
+  return into;
+}
+
+/** The definitions each cited operation's request or reply can carry. */
+function carried(ops: string[]): Set<string> {
+  const all = new Set<string>();
+  for (const op of registry.operations.filter((o) => ops.includes(o.opId)))
+    for (const ref of [op.requestSchemaRef, op.replySchemaRef])
+      if (ref) reachable(ref, all);
+  return all;
+}
+
 const cells = (line: string) =>
   line
     .split("|")
@@ -95,6 +118,11 @@ const cells = (line: string) =>
     .map((cell) => cell.trim());
 const ticked = (cell: string) =>
   [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
+
+interface Legends {
+  access: Set<string>;
+  retention: Set<string>;
+}
 
 interface FactRow {
   table: number;
@@ -117,14 +145,17 @@ function blocks(text: string): string[][][] {
 }
 
 /** Split the document into legend codes and fact rows, numbering each table. */
-function tables(text: string): { codes: Set<string>; rows: FactRow[] } {
-  const codes = new Set<string>();
+function tables(text: string): { codes: Legends; rows: FactRow[] } {
+  const codes: Legends = { access: new Set(), retention: new Set() };
   const rows: FactRow[] = [];
   blocks(text).forEach(([header = [], ...body], table) => {
     // Legend tables define the access and retention codes rows may cite.
     if (header[0] === "Code") {
+      const legend = /^Access/.test(header[1] ?? "")
+        ? codes.access
+        : codes.retention;
       for (const row of body)
-        for (const code of ticked(row[0] ?? "")) codes.add(code);
+        for (const code of ticked(row[0] ?? "")) legend.add(code);
       return;
     }
     assert.deepEqual(
@@ -145,7 +176,7 @@ function checkLocation(
   db: Database,
   fact: string,
   location: string,
-  family: string | undefined,
+  ops: string[],
 ): number {
   let storage = 0;
   for (const token of ticked(location)) {
@@ -163,9 +194,12 @@ function checkLocation(
       storage += 1;
     }
     if (wire) {
+      // The path must sit under a definition one of the cited operations
+      // carries; a row naming the hub may also cite hub-read replies.
+      const [root = ""] = (wire[2] ?? "").split(".");
       assert(
-        family === undefined || wire[1] === family,
-        `${fact}: ${token} is not in its producer's ${family}`,
+        ops.length === 0 || carried(ops).has(`${wire[1]}#${root}`),
+        `${fact}: ${token} is not carried by ${ops.join(", ")}`,
       );
       assert(
         resolves(wire[1] ?? "", wire[2] ?? ""),
@@ -181,17 +215,17 @@ function checkLocation(
  * schema file its wire paths must come from when one operation family
  * produces the fact; a row naming the hub or several families may cite any.
  */
-function checkProducer(fact: string, producer: string): string | undefined {
+function checkProducer(
+  fact: string,
+  producer: string,
+): { ops: string[]; hub: boolean } {
   const operations = new Set(registry.operations.map((op) => op.opId));
   const ops = producer.match(/OP-[A-Z]+-\d+/g) ?? [];
   for (const op of ops)
     assert(operations.has(op), `${fact}: unknown producer ${op}`);
   const hub = /\bhub\b/i.test(producer);
   assert(ops.length > 0 || hub || producer === "None", `${fact}: no producer`);
-  const families = new Set(ops.map((op) => op.split("-")[1] ?? ""));
-  return hub || families.size !== 1
-    ? undefined
-    : FAMILY_FILES[[...families][0] ?? ""];
+  return { ops, hub };
 }
 
 /** A kept fact names where; a deferred or unsupported one says None. */
@@ -213,7 +247,7 @@ function checkDecision(
     assert(storage > 0, `${fact}: Local needs a storage column`);
 }
 
-function checkRow(db: Database, codes: Set<string>, row: string[]): Decision {
+function checkRow(db: Database, codes: Legends, row: string[]): Decision {
   const [
     fact = "",
     producer = "",
@@ -228,20 +262,22 @@ function checkRow(db: Database, codes: Set<string>, row: string[]): Decision {
     row.length === COLUMNS.length && row.every((cell) => cell.length > 0),
     `${fact}: empty cell`,
   );
-  const kind = DECISIONS.find((d) => decision.replace(/\*/g, "").startsWith(d));
+  // The whole leading word is the decision: `StoredUnexpected` is not one.
+  const word = /^\**([A-Za-z]+)/.exec(decision)?.[1];
+  const kind = DECISIONS.find((d) => d === word);
   assert(kind, `${fact}: decision must start with ${DECISIONS.join(", ")}`);
-  const family = checkProducer(fact, producer);
+  const { ops } = checkProducer(fact, producer);
   const cited = ticked(access);
+  // Each cited code is known, with at least one from each legend.
   assert(
-    cited.length >= 2 && cited.every((code) => codes.has(code)),
+    cited.every(
+      (code) => codes.access.has(code) || codes.retention.has(code),
+    ) &&
+      cited.some((code) => codes.access.has(code)) &&
+      cited.some((code) => codes.retention.has(code)),
     `${fact}: unknown access or retention ${access}`,
   );
-  checkDecision(
-    fact,
-    kind,
-    location,
-    checkLocation(db, fact, location, family),
-  );
+  checkDecision(fact, kind, location, checkLocation(db, fact, location, ops));
   return kind;
 }
 

@@ -38,6 +38,7 @@ export interface Tracker {
   deliveryHistory?: { coverage: string; events: HistoryEvent[] };
 }
 export interface Forge {
+  sourceInstanceId: string;
   repo: string;
   prNumber: number;
   sourceRevision: number;
@@ -91,6 +92,9 @@ export interface Result {
   };
 }
 
+/** A pull's identity names its forge: repositories repeat across forges. */
+export const pullId = (forge: string, repo: string, prNumber: number) =>
+  `${forge}:${repo}#${prNumber}`;
 export const tuple = (...parts: (string | number)[]) => JSON.stringify(parts);
 export const chargeKey = (c: ChargeKey) =>
   tuple(c.provider, c.accountId, c.chargeId);
@@ -136,6 +140,18 @@ export function foldTracker(db: Database, o: Tracker, observe: Observe) {
     o.sourceRevision,
     o.closedAtMs ?? null,
   );
+  // A slice that is not complete can omit a later scope change, so the
+  // newest observation's coverage decides whether the scope is known.
+  observe({
+    p,
+    source: tuple("tracker", o.sourceInstanceId, o.itemId),
+    event: tuple("historycov", o.itemId),
+    revision: o.sourceRevision,
+    binding: o.itemId,
+    observed: o.observedAtMs,
+    coverage: o.deliveryHistory?.coverage ?? "unknown",
+    details: { coverage: o.deliveryHistory?.coverage ?? "unknown" },
+  });
   for (const event of o.deliveryHistory?.events ?? [])
     observe({
       p,
@@ -151,7 +167,8 @@ export function foldTracker(db: Database, o: Tracker, observe: Observe) {
 }
 
 export function foldForge(db: Database, o: Forge, observe: Observe) {
-  const p = `repo:${o.repo}`;
+  const p = `repo:${o.sourceInstanceId}:${o.repo}`;
+  const pull = pullId(o.sourceInstanceId, o.repo, o.prNumber);
   db.query(`INSERT INTO source_item(p,item,source_kind,source_state,repo,pr_number,head_sha,base_sha,
       family_revision,evidence_rev,presence)
     VALUES (?,?,'pull',?,?,?,?,?,'{}',?,'{}') ON CONFLICT(p,item) DO UPDATE SET
@@ -159,7 +176,7 @@ export function foldForge(db: Database, o: Forge, observe: Observe) {
       evidence_rev=excluded.evidence_rev
     WHERE excluded.evidence_rev>source_item.evidence_rev`).run(
     p,
-    `${o.repo}#${o.prNumber}`,
+    pull,
     o.state ?? null,
     o.repo,
     o.prNumber,
@@ -169,8 +186,8 @@ export function foldForge(db: Database, o: Forge, observe: Observe) {
   );
   const row = {
     p,
-    source: tuple("forge", o.repo, o.prNumber),
-    binding: `${o.repo}#${o.prNumber}`,
+    source: tuple("forge", o.sourceInstanceId, o.repo, o.prNumber),
+    binding: pull,
     observed: o.observedAtMs,
   };
   if (o.landed)
@@ -180,7 +197,9 @@ export function foldForge(db: Database, o: Forge, observe: Observe) {
       revision: o.landed.revision,
       occurred: o.landed.occurredAtMs,
       coverage: "complete",
-      details: o.landed,
+      // The merge keeps the head this observation saw, so its checks are
+      // read for that head and never for a later one.
+      details: { ...o.landed, headSha: o.headSha },
     });
   for (const event of o.approvalEvidence?.events ?? [])
     observe({
@@ -196,7 +215,7 @@ export function foldForge(db: Database, o: Forge, observe: Observe) {
 
 export function foldCi(o: Ci, observe: Observe) {
   observe({
-    p: `repo:${o.repo}`,
+    p: `repo:${o.sourceInstanceId}:${o.repo}`,
     source: tuple("ci", o.sourceInstanceId, o.repo),
     event: tuple(o.provider, o.runId, o.checkName, o.runAttempt),
     revision: o.sourceRevision,
@@ -247,6 +266,8 @@ function foldChecks(
 
 function foldCharges(
   hub: Fold,
+  r: Result,
+  run: Run,
   completedAtMs: number,
   charges: Charge[],
   row: Base,
@@ -256,11 +277,16 @@ function foldCharges(
   for (const charge of charges) {
     observe({
       ...row,
+      // Each reporting attempt and run keeps its own observation of the
+      // charge; the charge itself still folds once under its provider key.
       event: tuple(
         "charge",
         charge.provider,
         charge.accountId,
         charge.chargeId,
+        r.workId,
+        r.attempt,
+        run.runId ?? "",
       ),
       revision: charge.revision,
       occurred: charge.occurredAtMs,
@@ -320,5 +346,5 @@ export function foldResult(
     details: { outcome, evidenceRevision, completedAtMs, run },
   });
   foldChecks(r, run, verification, row, observe);
-  foldCharges(hub, completedAtMs, charges, row, observe);
+  foldCharges(hub, r, run, completedAtMs, charges, row, observe);
 }

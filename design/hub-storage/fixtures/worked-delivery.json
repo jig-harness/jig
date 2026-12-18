@@ -104,6 +104,17 @@
         "chargeId": "charge2",
         "workId": "item"
       }
+    ],
+    "requiredChecks": [
+      "test"
+    ],
+    "verdicts": [
+      {
+        "workId": "accept",
+        "evidenceRevision": 9,
+        "disposition": "accepted",
+        "settledAtMs": 5401000
+      }
     ]
   },
   "stream": [
@@ -446,8 +457,52 @@
               "observedAtMs": 5402000,
               "state": "Done",
               "deliveryHistory": {
-                "coverage": "partial",
+                "coverage": "complete",
                 "events": [
+                  {
+                    "eventId": "entered",
+                    "revision": 1,
+                    "occurredAtMs": 1000,
+                    "eventKind": "workflow",
+                    "state": "Todo"
+                  },
+                  {
+                    "eventId": "scope-1",
+                    "revision": 1,
+                    "occurredAtMs": 1001,
+                    "eventKind": "scope",
+                    "criteriaDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "actor": "planner",
+                    "reason": "initial delivery scope",
+                    "requiredPulls": [
+                      {
+                        "forgeId": "forge",
+                        "repo": "sample/app",
+                        "prNumber": 1
+                      }
+                    ]
+                  },
+                  {
+                    "eventId": "scope-2",
+                    "revision": 1,
+                    "occurredAtMs": 1201000,
+                    "eventKind": "scope",
+                    "criteriaDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "actor": "planner",
+                    "reason": "added required change",
+                    "requiredPulls": [
+                      {
+                        "forgeId": "forge",
+                        "repo": "sample/app",
+                        "prNumber": 1
+                      },
+                      {
+                        "forgeId": "forge",
+                        "repo": "sample/app",
+                        "prNumber": 2
+                      }
+                    ]
+                  },
                   {
                     "eventId": "done",
                     "revision": 1,
@@ -472,15 +527,15 @@
           "event": "scope-1",
           "effectiveMinute": 0,
           "required": [
-            "sample/app#1"
+            "forge:sample/app#1"
           ]
         },
         {
           "event": "scope-2",
           "effectiveMinute": 20,
           "required": [
-            "sample/app#1",
-            "sample/app#2"
+            "forge:sample/app#1",
+            "forge:sample/app#2"
           ]
         }
       ]
@@ -493,10 +548,10 @@
         "forge review-a at A: changes-requested"
       ],
       "coveringCurrentHead": {
-        "sample/app#1": [
+        "forge:sample/app#1": [
           "item/2"
         ],
-        "sample/app#2": []
+        "forge:sample/app#2": []
       }
     },
     "reviewAttempts": {
@@ -510,13 +565,13 @@
       }
     },
     "charges": {
-      "charge1": {
+      "engine/bill/charge1": {
         "revision": 1,
         "minute": 40,
         "micros": 1000000,
         "reports": 2
       },
-      "charge2": {
+      "engine/bill/charge2": {
         "revision": 2,
         "minute": 49,
         "micros": 2000000,
@@ -535,36 +590,38 @@
     },
     "merges": [
       {
-        "pull": "sample/app#1",
+        "pull": "forge:sample/app#1",
         "minute": 60,
         "before": "C",
         "after": "D"
       },
       {
-        "pull": "sample/app#2",
+        "pull": "forge:sample/app#2",
         "minute": 80,
         "before": "D",
         "after": "F"
       }
     ],
     "checksAtMerge": {
-      "sample/app#1": "passed",
-      "sample/app#2": "passed"
+      "forge:sample/app#1": "passed",
+      "forge:sample/app#2": "passed"
     },
     "acceptance": {
       "coversCurrentScope": true,
       "minute": 90
     },
-    "deliveredUnits": 1,
+    "deliveredUnits": null,
     "commitmentToAcceptanceMinutes": 90,
     "refused": [],
-    "disputed": []
+    "disputed": [],
+    "acceptedEpics": 1
   },
   "cases": [
     {
       "name": "first Todo transition missing",
       "drop": [
-        "scope"
+        "scope",
+        "done"
       ],
       "add": [
         {
@@ -614,6 +671,77 @@
                       "prNumber": 2
                     }
                   ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "done-nofirst",
+          "at": 5404000,
+          "caller": "connector",
+          "message": {
+            "kind": "tracker.observed",
+            "v": 1,
+            "id": "done-nofirst",
+            "payload": {
+              "idempotencyKey": "done-nofirst",
+              "observations": [
+                {
+                  "sourceInstanceId": "tracker",
+                  "itemId": "item",
+                  "sourceRevision": 5,
+                  "observedAtMs": 5402000,
+                  "state": "Done",
+                  "deliveryHistory": {
+                    "coverage": "complete",
+                    "events": [
+                      {
+                        "eventId": "scope-1",
+                        "revision": 1,
+                        "occurredAtMs": 1001,
+                        "eventKind": "scope",
+                        "criteriaDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "actor": "planner",
+                        "reason": "initial delivery scope",
+                        "requiredPulls": [
+                          {
+                            "forgeId": "forge",
+                            "repo": "sample/app",
+                            "prNumber": 1
+                          }
+                        ]
+                      },
+                      {
+                        "eventId": "scope-2",
+                        "revision": 1,
+                        "occurredAtMs": 1201000,
+                        "eventKind": "scope",
+                        "criteriaDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                        "actor": "planner",
+                        "reason": "added required change",
+                        "requiredPulls": [
+                          {
+                            "forgeId": "forge",
+                            "repo": "sample/app",
+                            "prNumber": 1
+                          },
+                          {
+                            "forgeId": "forge",
+                            "repo": "sample/app",
+                            "prNumber": 2
+                          }
+                        ]
+                      },
+                      {
+                        "eventId": "done",
+                        "revision": 1,
+                        "occurredAtMs": 5401000,
+                        "eventKind": "workflow",
+                        "state": "Done"
+                      }
+                    ]
+                  }
                 }
               ]
             }
@@ -720,7 +848,7 @@
           "reportedUnconfirmedMicros": 0,
           "incompleteReports": [],
           "totalMicros": 3500000,
-          "perDeliveredUnitMicros": 3500000
+          "perDeliveredUnitMicros": null
         },
         "reviewAttempts": {
           "A": {
@@ -733,19 +861,19 @@
           }
         },
         "charges": {
-          "charge0": {
+          "engine/bill/charge0": {
             "revision": 1,
             "minute": 31,
             "micros": 500000,
             "reports": 1
           },
-          "charge1": {
+          "engine/bill/charge1": {
             "revision": 1,
             "minute": 40,
             "micros": 1000000,
             "reports": 2
           },
-          "charge2": {
+          "engine/bill/charge2": {
             "revision": 2,
             "minute": 49,
             "micros": 2000000,
@@ -781,13 +909,13 @@
       ],
       "expect": {
         "charges": {
-          "charge1": {
+          "engine/bill/charge1": {
             "revision": 2,
             "minute": 40,
             "micros": 1500000,
             "reports": 3
           },
-          "charge2": {
+          "engine/bill/charge2": {
             "revision": 2,
             "minute": 49,
             "micros": 2000000,
@@ -841,10 +969,10 @@
             "forge review-a at A: changes-requested"
           ],
           "coveringCurrentHead": {
-            "sample/app#1": [
+            "forge:sample/app#1": [
               "item/2"
             ],
-            "sample/app#2": []
+            "forge:sample/app#2": []
           }
         }
       }
@@ -857,17 +985,16 @@
       "expect": {
         "merges": [
           {
-            "pull": "sample/app#1",
+            "pull": "forge:sample/app#1",
             "minute": 60,
             "before": "C",
             "after": "D"
           }
         ],
-        "deliveredUnits": null,
         "commitmentToAcceptanceMinutes": 90,
         "checksAtMerge": {
-          "sample/app#1": "passed",
-          "sample/app#2": null
+          "forge:sample/app#1": "passed",
+          "forge:sample/app#2": null
         },
         "reviews": {
           "history": [
@@ -877,12 +1004,13 @@
             "forge review-a at A: changes-requested"
           ],
           "coveringCurrentHead": {
-            "sample/app#1": [
+            "forge:sample/app#1": [
               "item/2"
             ],
-            "sample/app#2": null
+            "forge:sample/app#2": null
           }
-        }
+        },
+        "acceptedEpics": null
       }
     },
     {
@@ -892,8 +1020,8 @@
       ],
       "expect": {
         "acceptance": null,
-        "deliveredUnits": null,
-        "commitmentToAcceptanceMinutes": null
+        "commitmentToAcceptanceMinutes": null,
+        "acceptedEpics": null
       }
     },
     {
@@ -919,9 +1047,17 @@
           "coversCurrentScope": false,
           "minute": 90
         },
-        "deliveredUnits": null,
-        "commitmentToAcceptanceMinutes": null
-      }
+        "commitmentToAcceptanceMinutes": null,
+        "acceptedEpics": null
+      },
+      "verdicts": [
+        {
+          "workId": "accept",
+          "evidenceRevision": 5,
+          "disposition": "accepted",
+          "settledAtMs": 5401000
+        }
+      ]
     },
     {
       "name": "check observation missing",
@@ -930,8 +1066,8 @@
       ],
       "expect": {
         "checksAtMerge": {
-          "sample/app#1": "passed",
-          "sample/app#2": null
+          "forge:sample/app#1": "passed",
+          "forge:sample/app#2": null
         }
       }
     },
@@ -942,8 +1078,8 @@
       ],
       "expect": {
         "checksAtMerge": {
-          "sample/app#1": null,
-          "sample/app#2": "passed"
+          "forge:sample/app#1": null,
+          "forge:sample/app#2": "passed"
         }
       }
     },
@@ -982,7 +1118,7 @@
             "payload.observations.0.approvalEvidence": {
               "baseRef": "main",
               "forgeDecision": "approved",
-              "coverage": "partial",
+              "coverage": "complete",
               "events": [
                 {
                   "eventId": "review-e",
@@ -1011,10 +1147,10 @@
             "forge review-e at E: approved"
           ],
           "coveringCurrentHead": {
-            "sample/app#1": [
+            "forge:sample/app#1": [
               "item/2"
             ],
-            "sample/app#2": []
+            "forge:sample/app#2": []
           }
         }
       }
@@ -1058,7 +1194,7 @@
     },
     {
       "name": "divergent redelivery",
-      "ordered": true,
+      "ordered": false,
       "add": [
         {
           "label": "check-b-divergent",
@@ -1074,6 +1210,86 @@
         "refused": [
           "check-b-divergent"
         ]
+      },
+      "refusedAnyOf": [
+        [
+          "check-b-divergent"
+        ],
+        [
+          "check-b-failed",
+          "check-b-redelivered"
+        ]
+      ]
+    },
+    {
+      "name": "later partial history may omit a scope change",
+      "drop": [
+        "done"
+      ],
+      "add": [
+        {
+          "label": "done-partial",
+          "at": 5404000,
+          "caller": "connector",
+          "message": {
+            "kind": "tracker.observed",
+            "v": 1,
+            "id": "done-partial",
+            "payload": {
+              "idempotencyKey": "done-partial",
+              "observations": [
+                {
+                  "sourceInstanceId": "tracker",
+                  "itemId": "item",
+                  "sourceRevision": 5,
+                  "observedAtMs": 5402000,
+                  "state": "Done",
+                  "deliveryHistory": {
+                    "coverage": "partial",
+                    "events": [
+                      {
+                        "eventId": "done",
+                        "revision": 1,
+                        "occurredAtMs": 5401000,
+                        "eventKind": "workflow",
+                        "state": "Done"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expect": {
+        "scope": {
+          "current": null,
+          "revisions": []
+        },
+        "acceptance": null,
+        "acceptedEpics": null,
+        "commitmentToAcceptanceMinutes": null,
+        "trackerState": "Done",
+        "checksAtMerge": {},
+        "reviews": {
+          "history": [
+            "check item/1 at B: failed",
+            "check item/2 at B: passed",
+            "check review-a/1 at A: passed",
+            "forge review-a at A: changes-requested"
+          ],
+          "coveringCurrentHead": {}
+        }
+      }
+    },
+    {
+      "name": "completed acceptance without a published accepted verdict",
+      "verdicts": [],
+      "expect": {
+        "acceptance": null,
+        "acceptedEpics": null,
+        "commitmentToAcceptanceMinutes": null
       }
     }
   ]

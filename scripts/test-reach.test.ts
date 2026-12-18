@@ -165,8 +165,10 @@ test("a data file or a Markdown fixture leads to the tests naming it, and other 
     "config/list.txt": "a\n",
     "m/fixtures/good.md": "# Good\n",
     "docs/page.md": "# Page\n",
+    "design/hub-storage/matrix.md": "# Matrix\n",
+    "design/hub-storage/schema.sql": "select 1;\n",
     "tests/rules.test.ts":
-      'const names = ["rules.yaml", "table.json", "tool.toml", "rows.tsv", "list.txt", "good.md", "page.md"];\nnames;\n',
+      'const names = ["rules.yaml", "table.json", "tool.toml", "rows.tsv", "list.txt", "good.md", "page.md", "matrix.md", "schema.sql"];\nnames;\n',
   };
   for (const data of [
     "config/rules.yaml",
@@ -175,6 +177,8 @@ test("a data file or a Markdown fixture leads to the tests naming it, and other 
     "config/rows.tsv",
     "config/list.txt",
     "m/fixtures/good.md",
+    "design/hub-storage/matrix.md",
+    "design/hub-storage/schema.sql",
   ])
     expect(reach(files, data).tests).toEqual(["tests/rules.test.ts"]);
   expect(reach(files, "docs/page.md").tests).toEqual([]);

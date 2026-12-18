@@ -62,6 +62,15 @@ export interface Ledger {
     atMs: number;
   }[];
   verifiedCharges: (ChargeKey & { workId: string })[];
+  /** Checks the hub itself requires of a merge. */
+  requiredChecks: string[];
+  /** Verdicts the hub published and settled for an acceptance duty. */
+  verdicts: {
+    workId: string;
+    evidenceRevision: number;
+    disposition: string;
+    settledAtMs: number;
+  }[];
 }
 
 export interface Hub {
@@ -69,6 +78,8 @@ export interface Hub {
   epic: string;
   refused: Set<string>;
   disputed: Set<string>;
+  /** Observation identities (source, event, revision) whose content differs. */
+  disputedKeys: Set<string>;
   apply(arrival: Arrival): void;
 }
 
@@ -102,12 +113,27 @@ export function openHub(
       o.atMs,
       JSON.stringify({ scope: o.scope, revision: o.scopeRevision }),
     );
+  const verdict = db.prepare(
+    `INSERT INTO event_record VALUES ('work','published-verdict',?,?,?,?,?)`,
+  );
+  for (const v of ledger.verdicts)
+    verdict.run(
+      v.workId,
+      v.evidenceRevision,
+      epic,
+      v.settledAtMs,
+      JSON.stringify({
+        disposition: v.disposition,
+        settledAtMs: v.settledAtMs,
+      }),
+    );
   const attributed = new Map(verified.map((c) => [chargeKey(c), c.workId]));
   const hub: Hub = {
     db,
     epic,
     refused: new Set(),
     disputed: new Set(),
+    disputedKeys: new Set(),
     apply: (arrival) => apply(hub, attributed, arrival),
   };
   return hub;
@@ -142,7 +168,7 @@ const observations = <T>(payload: Record<string, unknown>) =>
 const first = <T>(payload: Record<string, unknown>): Partial<T> =>
   observations<T>(payload)[0] ?? {};
 const repoPartition = (payload: Record<string, unknown>): [string, string] => [
-  `repo:${first<Ci>(payload).repo}`,
+  `repo:${first<Ci>(payload).sourceInstanceId}:${first<Ci>(payload).repo}`,
   "repo",
 ];
 
@@ -188,6 +214,17 @@ const handlers: Record<string, Handler> = {
   },
 };
 
+/** JSON with object keys in code-point order, so property order never matters. */
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object")
+    return `{${Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)
+      .join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+
 /**
  * Record the replay key. A redelivery adds nothing; a changed payload under
  * the same key is refused. Returns whether the message is new.
@@ -201,7 +238,7 @@ function recordReplay(
   const { operation } = handler;
   const key = String(message.payload.idempotencyKey);
   const digest = createHash("sha256")
-    .update(JSON.stringify(message.payload))
+    .update(canonical(message.payload))
     .digest("hex");
   const [partition, kind] = handler.partition(message.payload);
   db.query(`INSERT OR IGNORE INTO partition_head VALUES (?,?,0,NULL,NULL)`).run(
@@ -241,6 +278,13 @@ const UNSET = {
   actor: null,
 };
 
+export const disputeKey = (
+  p: string,
+  source: string,
+  event: string,
+  revision: number,
+) => tuple(p, source, event, revision);
+
 /** Write one observation row; the same key with other content is disputed. */
 function observer(hub: Hub, label: string): Observe {
   const insert = hub.db.query(OBSERVE);
@@ -248,7 +292,7 @@ function observer(hub: Hub, label: string): Observe {
     `SELECT details FROM observation WHERE p=? AND source=? AND event_id=? AND revision=?`,
   );
   return (row) => {
-    const details = JSON.stringify(row.details);
+    const details = canonical(row.details);
     const values = { ...UNSET, ...row, details };
     insert.run(
       Object.fromEntries(
@@ -261,7 +305,12 @@ function observer(hub: Hub, label: string): Observe {
     const stored = kept.get(row.p, row.source, row.event, row.revision) as {
       details: string;
     };
-    if (stored.details !== details) hub.disputed.add(`${label} ${row.event}`);
+    if (stored.details !== details) {
+      hub.disputed.add(`${label} ${row.event}`);
+      hub.disputedKeys.add(
+        disputeKey(row.p, row.source, row.event, row.revision),
+      );
+    }
   };
 }
 

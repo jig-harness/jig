@@ -6,6 +6,7 @@ import {
   checkDelivery,
   type WorkedDelivery,
 } from "../../design/hub-storage/check-delivery.ts";
+import { canonical } from "../../design/hub-storage/replay-delivery.ts";
 import { checkFactMatrix } from "../../design/hub-storage/check-fact-matrix.ts";
 import fixture from "../../design/hub-storage/fixtures/worked-delivery.json";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -104,7 +105,22 @@ describe("fact matrix", () => {
     [
       "`host.schema.json#workResultTerminalPayload.runEvidence.stage`",
       "`sources.schema.json#workResultTerminalPayload.runEvidence.stage`",
-      /not in its producer's host\.schema\.json/,
+      /is not carried by OP-HOST-07/,
+    ],
+    [
+      "`sources.schema.json#trackerObservation.state`",
+      "`sources.schema.json#forgeObservation.headSha`",
+      /is not carried by OP-SRC-05/,
+    ],
+    [
+      "`tracker`, `current` | An unseen item",
+      "`tracker`, `repo` | An unseen item",
+      /unknown access or retention/,
+    ],
+    [
+      "**Stored.** Totals",
+      "**StoredUnexpected.** Totals",
+      /decision must start/,
     ],
   ])("rejects a drifted cell %s", (from, to, message) => {
     expect(text).toContain(from);
@@ -121,4 +137,11 @@ describe("fact matrix", () => {
       /Review request: listed twice in one table/,
     );
   });
+});
+
+test("a payload hashes the same whatever order its properties arrive in", () => {
+  expect(canonical({ a: 1, b: { c: [1, { d: 2, e: 3 }], f: null } })).toBe(
+    canonical({ b: { f: null, c: [1, { e: 3, d: 2 }] }, a: 1 }),
+  );
+  expect(canonical({ a: [1, 2] })).not.toBe(canonical({ a: [2, 1] }));
 });

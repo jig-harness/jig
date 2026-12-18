@@ -37,7 +37,11 @@ interface Variation {
   drop?: string[] | undefined;
   add?: Entry[] | undefined;
   verify?: Verified[] | undefined;
+  /** Verdicts the hub published, replacing the ledger's. */
+  verdicts?: Ledger["verdicts"] | undefined;
   ordered?: boolean | undefined;
+  /** Which message a divergent pair refuses depends on arrival order. */
+  refusedAnyOf?: string[][] | undefined;
   expect: Loose<Projection>;
 }
 export interface WorkedDelivery {
@@ -180,10 +184,15 @@ function replay(
   worked: WorkedDelivery,
   arrivals: readonly Arrival[],
   verified: readonly Verified[],
+  verdicts: Ledger["verdicts"],
 ): Projection {
-  const hub = openHub(worked.ledger, worked.epic, verified);
+  const hub = openHub({ ...worked.ledger, verdicts }, worked.epic, verified);
   for (const arrival of arrivals) hub.apply(arrival);
-  const result = project(hub, { ...worked, verified });
+  const result = project(hub, {
+    ...worked,
+    requiredChecks: worked.ledger.requiredChecks,
+    verified,
+  });
   hub.db.close();
   return result;
 }
@@ -192,8 +201,10 @@ interface Expectation {
   name: string;
   arrivals: readonly Arrival[];
   verified: readonly Verified[];
+  verdicts: Ledger["verdicts"];
   expected: Projection;
   ordered: boolean;
+  refusedAnyOf?: string[][] | undefined;
 }
 
 /** Every order a stream is replayed in: arrival order, or also scrambled. */
@@ -216,14 +227,23 @@ function ordersOf(
 function expectAll(worked: WorkedDelivery, e: Expectation): number {
   const orders = ordersOf(e.arrivals, e.ordered);
   for (const [order, list] of orders) {
-    const actual = replay(worked, list, e.verified);
+    const actual = replay(worked, list, e.verified, e.verdicts);
     assert.deepEqual(
       Object.keys(actual).sort(),
       Object.keys(e.expected).sort(),
     );
     // Name the variation, order and each differing measure.
     const differ = (Object.keys(e.expected) as (keyof Projection)[])
-      .filter((key) => !isDeepStrictEqual(actual[key], e.expected[key]))
+      .filter(
+        (key) =>
+          !isDeepStrictEqual(actual[key], e.expected[key]) &&
+          !(
+            key === "refused" &&
+            e.refusedAnyOf?.some((one) =>
+              isDeepStrictEqual(actual.refused, one),
+            )
+          ),
+      )
       .map(
         (key) =>
           `  ${key}\n    expected ${JSON.stringify(e.expected[key])}\n    actual   ${JSON.stringify(actual[key])}`,
@@ -258,8 +278,10 @@ function variationOf(
       ...added,
     ].sort((a, b) => a.at - b.at),
     verified: [...worked.ledger.verifiedCharges, ...(variation.verify ?? [])],
+    verdicts: variation.verdicts ?? worked.ledger.verdicts,
     expected: { ...worked.expected, ...variation.expect } as Projection,
     ordered: variation.ordered ?? false,
+    refusedAnyOf: variation.refusedAnyOf,
   };
 }
 
@@ -278,6 +300,7 @@ export function checkDelivery(worked = workedDelivery): {
   });
   const base = {
     verified: worked.ledger.verifiedCharges,
+    verdicts: worked.ledger.verdicts,
     expected: worked.expected,
   };
   let replays = expectAll(worked, {
@@ -293,7 +316,15 @@ export function checkDelivery(worked = workedDelivery): {
     arrivals: [...stream, ...stream],
     ordered: true,
   });
-  for (const variation of worked.cases)
-    replays += expectAll(worked, variationOf(worked, stream, variation, check));
+  for (const variation of worked.cases) {
+    const one = variationOf(worked, stream, variation, check);
+    replays += expectAll(worked, one);
+    // A variation delivered twice, in every arrival order, changes nothing.
+    replays += expectAll(worked, {
+      ...one,
+      name: `${one.name}, delivered twice`,
+      arrivals: [...one.arrivals, ...one.arrivals].sort((a, b) => a.at - b.at),
+    });
+  }
   return { variations: worked.cases.length, replays };
 }
