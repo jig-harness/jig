@@ -84,13 +84,16 @@ observed `runAttempt`, `1` before any re-run, and the host's owner
 generation), and an `owner` event moves the target's owner lease to a new
 generation. A `run` event is the source showing a failed run at a later
 `runAttempt` with no authorization counted, as when the release workflow
-retries it or a sent re-run moves it; a run's attempt never moves back. The hub sends a re-run while `runAttempt <= authorizedReruns`:
+retries it or a sent re-run moves it; a run's attempt never moves back.
+The hub sends a re-run while `runAttempt <= authorizedReruns`:
 with the pin at the observed attempt `N`, the reservation at `N` is sent
 and one at `N + 1` is refused, so each authorization admits exactly one
 more re-run whether the run failed on its first attempt, after a cancelled
 check's retry or after the release workflow's spent automatic retries. The
 case refuses a run with no authorization (`not-authorized`), a second
-reservation of the same run and attempt (`exclusivity-held`), a re-run
+reservation of the same run and attempt, by the same release or
+another release of the repository (`exclusivity-held`; a run's pin,
+attempt and exclusivity are kept per repository and run), a re-run
 past its authorization, a second authorization counted at the same attempt
 included (`budget-exhausted`), and one from a stale owner generation
 (`stale-generation`). The owner host, reading the run before it reserves,

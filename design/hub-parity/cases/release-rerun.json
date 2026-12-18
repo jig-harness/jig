@@ -1,6 +1,6 @@
 {
   "id": "release-rerun",
-  "title": "A release's failed runs re-run once per counted authorization under the owner lease, whatever attempts the run already used; a run with no authorization, a second reservation of a run, a re-run past its authorization, one naming an attempt its run has moved past (by a re-run or by the release workflow) and a stale owner generation are refused",
+  "title": "A release's failed runs re-run once per counted authorization under the owner lease, whatever attempts the run already used; a run with no authorization, a second reservation of a run (by the same release or another), a re-run past its authorization, one naming an attempt its run has moved past (by a re-run or by the release workflow) and a stale owner generation are refused",
   "kind": "replay",
   "clock": "2026-12-01T09:00:00Z",
   "enrollment": {
@@ -242,6 +242,26 @@
       "ownerGeneration": 2
     },
     {
+      "type": "observe",
+      "at": 29,
+      "target": "sandbox/app",
+      "item": "release-4",
+      "revision": 1,
+      "attempt": 1,
+      "task": "duty.release-tag",
+      "state": "ready",
+      "via": ["dispatcher:release-tag"]
+    },
+    {
+      "type": "rerun",
+      "at": 29,
+      "target": "sandbox/app",
+      "item": "release-4",
+      "runId": 101,
+      "runAttempt": 1,
+      "ownerGeneration": 2
+    },
+    {
       "type": "authorize",
       "at": 30,
       "target": "sandbox/app",
@@ -275,6 +295,7 @@
         "forge.rerun-checks:sandbox/app#release-3/run-101@1",
         "forge.rerun-checks:sandbox/app#release-3/run-102@2",
         "forge.rerun-checks:sandbox/app#release-3/run-103@3",
+        "duty.release-tag:sandbox/app#release-4@1",
         "forge.rerun-checks:sandbox/app#release-3/run-101@2"
       ],
       "refused": [
@@ -289,6 +310,7 @@
         "forge.rerun-checks:sandbox/app#release-3/run-105@1!stale-attempt",
         "forge.rerun-checks:sandbox/app#release-3/run-105@2!budget-exhausted",
         "forge.rerun-checks:sandbox/app#release-3/run-103@3!stale-attempt",
+        "forge.rerun-checks:sandbox/app#release-4/run-101@1!exclusivity-held",
         "forge.rerun-checks:sandbox/app#release-3/run-101@3!budget-exhausted"
       ]
     },
@@ -322,6 +344,10 @@
       {
         "id": "sandbox/app#release-3",
         "status": "started"
+      },
+      {
+        "id": "sandbox/app#release-4",
+        "status": "started"
       }
     ],
     "blockers": [],
@@ -345,6 +371,10 @@
       },
       {
         "id": "forge.rerun-checks:sandbox/app#release-3/run-101@2",
+        "outcome": "applied"
+      },
+      {
+        "id": "duty.release-tag:sandbox/app#release-4@1",
         "outcome": "applied"
       },
       {
@@ -394,6 +424,10 @@
       {
         "id": "forge.rerun-checks:sandbox/app#release-3/run-103@3!stale-attempt",
         "outcome": "refused"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-4/run-101@1!exclusivity-held",
+        "outcome": "refused"
       }
     ],
     "effects": [
@@ -416,6 +450,11 @@
         "id": "forge.rerun-checks:sandbox/app#release-3/run-103@3",
         "receiver": "sandbox://app",
         "work": "sandbox/app#release-3"
+      },
+      {
+        "id": "duty.release-tag:sandbox/app#release-4@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#release-4"
       },
       {
         "id": "forge.rerun-checks:sandbox/app#release-3/run-101@2",

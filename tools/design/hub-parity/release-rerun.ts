@@ -27,7 +27,8 @@
  * failed jobs, or the forge refuses a run still in progress, and the pin and
  * the run's exclusivity still bound the hub to one re-run per authorization.
  *
- * The hub also refuses a second reservation of the same run and attempt
+ * The hub also refuses a second reservation of the same run and attempt,
+ * by the same release or another release of the repository
  * (`exclusivity-held`) and one from a stale owner generation
  * (`stale-generation`). A run with no counted authorization gets no
  * reservation (`not-authorized`). The release station's one re-run per
@@ -73,7 +74,7 @@ export interface RerunView {
   /** The run's attempt the owner host reads before reserving: the latest the source showed. */
   currentAttempt: number;
   ownerGeneration: number;
-  /** Whether a reservation for this run and attempt is already held or sent. */
+  /** Whether a reservation for this run and attempt, by any release of the repository, is already held or sent. */
   held: boolean;
   /** Why the hub cannot admit any effect for this work now (grant, pause, hold, decision, outage). */
   blocked: readonly string[];
@@ -131,18 +132,22 @@ export function rerunRefusal(
   return null;
 }
 
-/** A run of a release's work, the key its pin is kept under. */
-export function runOf(work: string, runId: number): string {
-  return `${work}/run-${runId}`;
+/**
+ * A run's identity across its repository (`target`), whichever release
+ * reserves it: the hub keeps the run's pin, its attempt and its exclusivity
+ * under it, as `(repo, runId, runAttempt)`.
+ */
+export function runOf(target: string, runId: number): string {
+  return `${target}/run-${runId}`;
 }
 
-/** A re-run's identity: the release's work, the run and the attempt it re-runs. */
+/** A re-run's identity: the release's work it is attributed to, the run and the attempt it re-runs. */
 export function rerunKey(
   work: string,
   runId: number,
   runAttempt: number,
 ): string {
-  return `${RERUN_EFFECT}:${runOf(work, runId)}@${runAttempt}`;
+  return `${RERUN_EFFECT}:${work}/run-${runId}@${runAttempt}`;
 }
 
 /** A refused request as an assertion and a receipt names it. */

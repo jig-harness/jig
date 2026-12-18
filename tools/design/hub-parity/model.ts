@@ -209,6 +209,8 @@ class Hub {
   readonly pins = new Map<string, number>();
   /** Each failed run's latest attempt the source showed (an authorization or a `run` observation), which the owner host reads before reserving (release-rerun.ts). */
   readonly attempts = new Map<string, number>();
+  /** Each run's admitted re-run at an attempt (`runOf(target, runId)@runAttempt`) → the effect that holds its exclusivity. */
+  readonly reservations = new Map<string, string>();
   /** Refused re-run requests, in order, each named once by its re-run and reason. */
   readonly refused = new Set<string>();
   grants: Record<string, Set<string>>;
@@ -366,7 +368,7 @@ class Hub {
   /** Pin a failed run's `authorizedReruns` to the attempt observed when an authorization is counted. */
   authorize(event: Extract<Event, { type: "authorize" }>): void {
     if (!this.enrolled(event.target)) return;
-    const run = runOf(`${event.target}#${event.item}`, event.runId);
+    const run = runOf(event.target, event.runId);
     this.pins.set(run, pinnedReruns(event.runAttempt));
     this.observeRun(event);
   }
@@ -374,7 +376,7 @@ class Hub {
   /** Record a failed run's attempt the source shows; a run's attempt only grows, so a late observation never moves it back. */
   observeRun(event: Extract<Event, { type: "authorize" | "run" }>): void {
     if (!this.enrolled(event.target)) return;
-    const run = runOf(`${event.target}#${event.item}`, event.runId);
+    const run = runOf(event.target, event.runId);
     this.attempts.set(
       run,
       Math.max(this.attempts.get(run) ?? 1, event.runAttempt),
@@ -387,7 +389,9 @@ class Hub {
     const work = `${event.target}#${event.item}`;
     const key = rerunKey(work, event.runId, event.runAttempt);
     const release = this.items.get(work);
-    const run = runOf(work, event.runId);
+    const run = runOf(event.target, event.runId);
+    const reservation = `${run}@${event.runAttempt}`;
+    const holder = this.reservations.get(reservation);
     const reason = rerunRefusal(
       event,
       {
@@ -395,7 +399,7 @@ class Hub {
         authorizedReruns: this.pins.get(run),
         currentAttempt: this.attempts.get(run) ?? 1,
         ownerGeneration: this.owners.get(event.target) ?? 1,
-        held: this.sent.has(key),
+        held: holder !== undefined && this.sent.has(holder),
         blocked:
           release === undefined
             ? []
@@ -407,8 +411,10 @@ class Hub {
       },
       this.faults,
     );
-    if (reason === null) this.deliver(key, event.target);
-    else this.refused.add(refusalKey(key, reason));
+    if (reason === null) {
+      this.reservations.set(reservation, key);
+      this.deliver(key, event.target);
+    } else this.refused.add(refusalKey(key, reason));
   }
 
   ask(item: Item): void {

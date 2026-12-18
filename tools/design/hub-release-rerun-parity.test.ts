@@ -183,6 +183,26 @@ describe("counted release re-runs in the model", () => {
     });
   });
 
+  test("a run's exclusivity holds across the repository's releases", () => {
+    const run = runModel({
+      enrollment,
+      events: [
+        observe(),
+        observe({ item: "release-4" }),
+        authorize(101, 1),
+        rerun(101, 1),
+        { ...rerun(101, 1), item: "release-4" },
+      ],
+    });
+    expect(
+      run.deliveries.filter((d) => d.effect.startsWith("forge.")).length,
+    ).toBe(1);
+    expect(run.outcome.receipts).toContainEqual({
+      id: "forge.rerun-checks:sandbox/app#release-4/run-101@1!exclusivity-held",
+      outcome: "refused",
+    });
+  });
+
   test("a held release sends no re-run", () => {
     const run = runModel({
       enrollment,
