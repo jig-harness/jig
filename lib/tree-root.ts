@@ -42,11 +42,20 @@ const KILL_GRACE_MS = 2_000;
 /** A deadline a caller supplied that cannot be used. */
 class DeadlineError extends Error {}
 
+/** Why the tree root could not start the command at all. */
+export interface StartError {
+  /** The start error's code, such as `ENOENT` for a missing executable. */
+  code?: string | undefined;
+  message: string;
+}
+
 export interface Ended {
   /** The command's exit code, or the process's own when it was killed. */
   code: number;
   /** False when the process ended before it reported the command's code. */
   reported: boolean;
+  /** Set when the tree root could not start the command, so it never ran. */
+  startError?: StartError | undefined;
 }
 
 /**
@@ -138,14 +147,30 @@ export function spawnRooted<
       `a command's deadline must be a positive number of seconds, not ${seconds}`,
     );
   forwardSignals();
-  const report = Promise.withResolvers<number>();
+  const report = Promise.withResolvers<
+    { exitCode: number } | { startError: StartError }
+  >();
   const child = Bun.spawn([process.execPath, import.meta.path, ...argv], {
     ...spawned,
     stdin: "ignore",
     detached: POSIX,
     ipc: (message: unknown) => {
-      if (isRecord(message) && typeof message.exitCode === "number")
-        report.resolve(message.exitCode);
+      if (!isRecord(message)) return;
+      if (typeof message.exitCode === "number")
+        report.resolve({ exitCode: message.exitCode });
+      else if (
+        isRecord(message.startError) &&
+        typeof message.startError.message === "string"
+      )
+        report.resolve({
+          startError: {
+            code:
+              typeof message.startError.code === "string"
+                ? message.startError.code
+                : undefined,
+            message: message.startError.message,
+          },
+        });
     },
   }) as Bun.Subprocess<"ignore", Out, Err>;
   live.add(child.pid);
@@ -159,7 +184,15 @@ export function spawnRooted<
   return {
     child,
     ended: Promise.race([
-      report.promise.then((code) => ({ code, reported: true })),
+      report.promise.then((message) =>
+        "exitCode" in message
+          ? { code: message.exitCode, reported: true }
+          : {
+              code: 127,
+              reported: false,
+              startError: message.startError,
+            },
+      ),
       child.exited.then((code) => ({ code, reported: false })),
     ]),
     timedOut: () => timedOut,
@@ -251,11 +284,22 @@ class UsageError extends Error {}
 /** Run the command, report its code, and stay the tree's root until it is ended. */
 async function main(argv: string[]): Promise<number> {
   if (argv.length === 0) throw new UsageError("a command is required");
-  const child = Bun.spawn(argv, { stdio: ["ignore", "inherit", "inherit"] });
-  const code = await child.exited;
-  // Without a caller to report to, this process is the command: it ends with it.
+  let code: number;
+  let startError: StartError | undefined;
+  try {
+    const child = Bun.spawn(argv, { stdio: ["ignore", "inherit", "inherit"] });
+    code = await child.exited;
+  } catch (error) {
+    // Without a caller to report to, this process is the command: it ends with it.
+    if (!process.send) throw error;
+    startError = {
+      code: (error as NodeJS.ErrnoException | undefined)?.code,
+      message: error instanceof Error ? error.message : String(error),
+    };
+    code = 127;
+  }
   if (!process.send) return code;
-  process.send({ exitCode: code });
+  process.send(startError ? { startError } : { exitCode: code });
   // Stay alive as the tree's root until the caller ends the tree, or leaves.
   const alive = setInterval(() => undefined, 60_000);
   process.on("disconnect", () => clearInterval(alive));

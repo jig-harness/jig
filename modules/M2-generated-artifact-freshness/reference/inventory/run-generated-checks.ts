@@ -344,7 +344,7 @@ function describe(result: Omit<CheckResult, "check" | "entries">): string {
 
 export interface CheckResult {
   check: string;
-  /** The entries that declare this check. */
+  /** The selected entries that declare this check. */
   entries: GeneratedEntry[];
   exitCode: number;
   outcome: Outcome;
@@ -412,15 +412,21 @@ function flushBufferedOutput(executed: ExecutedCheck): void {
     );
 }
 
-interface CheckItem {
+interface CheckGroup {
   check: string;
+  /** Every entry that declares this check, in declaration order. */
   owners: GeneratedEntry[];
-  /** Declaration index, for the run's `[i/n]` heading. */
+  /** The declaring entries the run's filter selects; findings name these. */
+  selected: GeneratedEntry[];
+}
+
+interface CheckItem extends CheckGroup {
+  /** Position among the checks this run executes, for `[i/n]`. */
   index: number;
 }
 
 /** A check runs concurrently only when every entry declaring it opted in. */
-function parallelCheck(item: CheckItem): boolean {
+function parallelCheck(item: CheckGroup): boolean {
   return item.owners.every((entry) => entry.parallel === true);
 }
 
@@ -430,13 +436,18 @@ function parallelCheck(item: CheckItem): boolean {
  * every other check runs alone, in declaration order, showing its output as
  * it runs. Either way the output and verdict print in declaration order, and
  * every check runs whatever the earlier ones did, a check that cannot start
- * or times out included, so one run reports every stale artifact.
+ * or times out included, so one run reports every stale artifact. When
+ * `filter` is set, every declaring entry still decides whether its check runs
+ * concurrently and the checks are grouped in full declaration order before
+ * the filter selects which of them run.
  */
 export interface RunChecksOptions {
   /** Shared concurrency slot limiter (e.g. from scripts/gates-runner.ts). */
   withSlot?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
   /** Maximum concurrent parallel checks when `withSlot` is not provided. */
   maxConcurrency?: number | undefined;
+  /** When set, run only the checks with at least one matching entry. */
+  filter?: ((entry: GeneratedEntry) => boolean) | undefined;
 }
 
 export async function runChecks(
@@ -447,9 +458,16 @@ export async function runChecks(
   const byCheck = new Map<string, GeneratedEntry[]>();
   for (const entry of entries)
     byCheck.set(entry.check, [...(byCheck.get(entry.check) ?? []), entry]);
-  const items: CheckItem[] = [...byCheck.entries()].map(
-    ([check, owners], index) => ({ check, owners, index }),
+  const grouped: CheckGroup[] = [...byCheck.entries()].map(
+    ([check, owners]) => ({
+      check,
+      owners,
+      selected: options.filter ? owners.filter(options.filter) : owners,
+    }),
   );
+  const items: CheckItem[] = grouped
+    .filter((group) => group.selected.length > 0)
+    .map((group, index) => ({ ...group, index }));
   const total = items.length;
   const limit = options.maxConcurrency ?? 4;
   const concurrency = Math.max(
@@ -466,7 +484,7 @@ export async function runChecks(
   const record = (item: CheckItem, executed: ExecutedCheck) => {
     results.push({
       check: item.check,
-      entries: item.owners,
+      entries: item.selected,
       ...executed.result,
     });
   };
@@ -567,7 +585,8 @@ function summarizeRun(
   findings: Finding[],
   selectedCount: number,
   totalEntries: number,
-  outputs: number,
+  selectedOutputs: number,
+  declaredOutputs: number,
   scoped: boolean,
 ): number {
   const undecided = results.filter(
@@ -582,17 +601,20 @@ function summarizeRun(
     );
   if (findings.length) {
     console.error(
-      `${RULE}: ${findings.length} finding(s) over ${results.length} check(s) and ${outputs} declared output(s)`,
+      `${RULE}: ${findings.length} finding(s) over ${results.length} check(s) and ${declaredOutputs} declared output(s)`,
     );
     return 1;
   }
   const noun = totalEntries === 1 ? "entry" : "entries";
-  const scopeNote =
-    scoped && selectedCount < totalEntries
-      ? `${selectedCount} of ${totalEntries} declared ${noun} (declarations verified for all ${totalEntries})`
-      : `${totalEntries} ${noun}`;
+  const partial = scoped && selectedCount < totalEntries;
+  const scopeNote = partial
+    ? `${selectedCount} of ${totalEntries} declared ${noun} (declarations verified for all ${totalEntries})`
+    : `${totalEntries} ${noun}`;
+  const outputsNote = partial
+    ? `${selectedOutputs} selected output(s) of ${declaredOutputs} declared output(s)`
+    : `${declaredOutputs} declared output(s)`;
   console.log(
-    `${RULE}: OK — ${results.length} check(s) passed for ${outputs} declared output(s) in ${scopeNote}`,
+    `${RULE}: OK — ${results.length} check(s) passed for ${outputsNote} in ${scopeNote}`,
   );
   return 0;
 }
@@ -602,25 +624,53 @@ export async function main(
   args: string[],
   { cwd = process.cwd(), filter, withSlot, maxConcurrency }: MainOptions = {},
 ): Promise<number> {
+  const charge = <T>(fn: () => T): Promise<T> =>
+    withSlot ? withSlot(async () => fn()) : Promise.resolve().then(fn);
   const { list, path } = parseArgs(args);
   const inventory = resolve(cwd, path);
-  const entries = parseInventory(loadYaml(readRegularFile(inventory)));
   if (list) {
+    const entries = await charge(() =>
+      parseInventory(loadYaml(readRegularFile(inventory))),
+    );
     for (const entry of entries) console.log(listEntry(entry));
     return 0;
   }
-  const findings = inventoryFindings(entries, cwd, repoPath(cwd, inventory));
-  const selected = filter ? entries.filter(filter) : entries;
-  const results = await runChecks(selected, cwd, { withSlot, maxConcurrency });
-  findings.push(...staleFindings(results));
-  reportFindings(findings);
-  const outputs = selected.reduce((n, entry) => n + entry.outputs.length, 0);
+  const loaded = await charge(() => {
+    const entries = parseInventory(loadYaml(readRegularFile(inventory)));
+    return {
+      entries,
+      findings: inventoryFindings(entries, cwd, repoPath(cwd, inventory)),
+    };
+  });
+  const { entries, findings } = loaded;
+  const results = await runChecks(entries, cwd, {
+    withSlot,
+    maxConcurrency,
+    filter,
+  });
+  const counts = await charge(() => {
+    findings.push(...staleFindings(results));
+    reportFindings(findings);
+    const selected = filter ? entries.filter(filter) : entries;
+    return {
+      selectedCount: selected.length,
+      selectedOutputs: selected.reduce(
+        (n, entry) => n + entry.outputs.length,
+        0,
+      ),
+      declaredOutputs: entries.reduce(
+        (n, entry) => n + entry.outputs.length,
+        0,
+      ),
+    };
+  });
   return summarizeRun(
     results,
     findings,
-    selected.length,
+    counts.selectedCount,
     entries.length,
-    outputs,
+    counts.selectedOutputs,
+    counts.declaredOutputs,
     filter !== undefined,
   );
 }

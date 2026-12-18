@@ -55,6 +55,10 @@ export function runnerConcurrency(
   override?: number,
 ): number {
   const safeCores = Math.max(1, Math.floor(cores));
+  if (override !== undefined && (!Number.isFinite(override) || override < 1))
+    throw new RangeError(
+      `maxConcurrency must be a positive finite number, not ${override}`,
+    );
   const cap = override === undefined ? Math.min(4, safeCores) : override;
   return Math.max(1, Math.min(Math.floor(cap), safeCores));
 }

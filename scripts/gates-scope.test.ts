@@ -13,13 +13,17 @@ import { dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
-import { CATALOG, validDocument } from "./change-areas.ts";
-import { checkGeneratedFiles } from "./check-generated-files.ts";
-import { BASE_ENV, gateRun } from "./gates.ts";
+import { CATALOG, changedFiles, validDocument } from "./change-areas.ts";
+import {
+  checkGeneratedFiles,
+  matchesChangedFiles,
+} from "./check-generated-files.ts";
+import { BASE_ENV, gateRun, runStages } from "./gates.ts";
 import {
   allGeneratedNeeded,
   DOCS_CHECK_NAMES,
   isDocsOnlyChange,
+  runsPluginCheck,
   touchesPlugin,
 } from "./gates-scope.ts";
 
@@ -81,10 +85,20 @@ test("changing a generator's source runs that generator's check, an unrelated ch
     root,
     CATALOG,
     [
+      "profiles:",
+      "  docs:",
+      '    localChecks: ["bun run gates --fast"]',
+      '    verificationChecks: ["bun run gates --fast"]',
       "areas:",
       "  docs:",
       '    title: "Docs"',
+      "    category: docs",
       '    paths: ["src/**", "out/**", "docs/**"]',
+      "    workspace: []",
+      "    impliedBy: []",
+      "    deployTier: none",
+      "    validation:",
+      "      profile: docs",
       "    generated:",
       '      - outputs: ["out/a.out"]',
       '        source: ["src/a.txt"]',
@@ -97,6 +111,32 @@ test("changing a generator's source runs that generator's check, an unrelated ch
       "",
     ].join("\n"),
   );
+  git(root, "init", "-q");
+  writeFileSync(join(root, ".git", "excludes"), "");
+  git(root, "config", "core.excludesFile", join(root, ".git", "excludes"));
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "base");
+  git(root, "commit", "--allow-empty", "-qm", "head");
+
+  // The inventory's outputs are literal paths, normalized like the
+  // declaration validator normalizes them; glob metacharacters stay literal.
+  expect(
+    matchesChangedFiles(
+      { source: ["src/**"], outputs: ["./out/a.out", "out/[b].out"] },
+      ["out/a.out"],
+    ),
+  ).toBe(true);
+  expect(
+    matchesChangedFiles(
+      { source: ["src/**"], outputs: ["./out/a.out", "out/[b].out"] },
+      ["out/b.out"],
+    ),
+  ).toBe(false);
+  expect(
+    matchesChangedFiles({ source: ["src/**"], outputs: ["out/[b].out"] }, [
+      "out/[b].out",
+    ]),
+  ).toBe(true);
 
   // Changing gen-a's source runs only gen-a's check.
   expect(await checkGeneratedFiles(root, { changedFiles: ["src/a.txt"] })).toBe(
@@ -115,6 +155,40 @@ test("changing a generator's source runs that generator's check, an unrelated ch
 
   // A full run (no changedFiles filter) runs every generator check.
   expect(await checkGeneratedFiles(root)).toBe(0);
+  expect(existsSync(logA)).toBe(true);
+  expect(existsSync(logB)).toBe(true);
+
+  // The generated stage the gates planner selects passes its filter through
+  // for an output-only change: only gen-a's check runs.
+  rmSync(logA);
+  rmSync(logB);
+  put(root, "out/a.out", "changed\n");
+  const ciPrEnv = { CI: "true", [BASE_ENV]: "HEAD^1" };
+  const outputRun = gateRun(false, "checks", root, ciPrEnv);
+  const outputStage = outputRun.stages.find(
+    (stage) => stage.name === "bun scripts/check-generated-files.ts",
+  );
+  expect(outputStage).toBeDefined();
+  expect(
+    await runStages(outputStage ? [outputStage] : [], root).then((outcomes) =>
+      outcomes.map((outcome) => outcome.status),
+    ),
+  ).toEqual([0]);
+  expect(existsSync(logA)).toBe(true);
+  expect(existsSync(logB)).toBe(false);
+
+  // `--full` keeps every generator check even when only one output changed.
+  rmSync(logA);
+  const fullRun = gateRun(false, "checks", root, ciPrEnv, true);
+  const fullStage = fullRun.stages.find(
+    (stage) => stage.name === "bun scripts/check-generated-files.ts",
+  );
+  expect(fullStage).toBeDefined();
+  expect(
+    await runStages(fullStage ? [fullStage] : [], root).then((outcomes) =>
+      outcomes.map((outcome) => outcome.status),
+    ),
+  ).toEqual([0]);
   expect(existsSync(logA)).toBe(true);
   expect(existsSync(logB)).toBe(true);
 });
@@ -226,6 +300,7 @@ test("docs-only fails closed on catalog edits, gate scripts, code extensions, un
 
 test("plugin and generated-runner predicates match every relevant input", () => {
   expect(touchesPlugin(["packages/hub/src/index.ts"])).toBe(false);
+  expect(touchesPlugin(["tools/packages/check.ts"])).toBe(false);
   expect(touchesPlugin(["docs/LIFECYCLE.md"])).toBe(false);
   for (const file of [
     "plugin/skills/audit/SKILL.md",
@@ -234,8 +309,15 @@ test("plugin and generated-runner predicates match every relevant input", () => 
     ".agents/plugins/marketplace.json",
     "tools/plugin/artifact.ts",
     "scripts/check-plugin.ts",
+    "scripts/gates.ts",
+    "scripts/gates-runner.ts",
+    "scripts/gates-scope.ts",
     "lib/markdown-links.ts",
     "package.json",
+    "bunfig.toml",
+    "mise.toml",
+    ".gitattributes",
+    ".gitignore",
     ".github/workflows/gates.yml",
   ]) {
     expect(touchesPlugin([file])).toBe(true);
@@ -243,11 +325,82 @@ test("plugin and generated-runner predicates match every relevant input", () => 
   expect(allGeneratedNeeded(["packages/hub/src/index.ts"])).toBe(false);
   expect(allGeneratedNeeded([CATALOG])).toBe(true);
   expect(allGeneratedNeeded(["scripts/check-generated-files.ts"])).toBe(true);
+  expect(allGeneratedNeeded(["lib/bounded-shell.ts"])).toBe(true);
   expect(
     allGeneratedNeeded([
       "modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts",
     ]),
   ).toBe(true);
+  const triad =
+    validDocument(repoRoot).areas["module-reference"]?.generated?.[0];
+  expect(triad).toBeDefined();
+  if (triad)
+    expect(
+      matchesChangedFiles(triad, [
+        "modules/M2-generated-artifact-freshness/reference/triad/check-index-fresh.ts",
+      ]),
+    ).toBe(true);
+});
+
+test("the shared plugin decision agrees with the planned plugin stage for empty diffs, tools and validator inputs", () => {
+  const ciPrEnv = { CI: "true", [BASE_ENV]: "HEAD^1" };
+
+  // Empty PR diff: the runner keeps every check, so the download and stage run.
+  const empty = repoFixture();
+  git(empty, "commit", "--allow-empty", "-qm", "empty");
+  expect(
+    runsPluginCheck(changedFiles(empty, "HEAD^1"), validDocument(empty)),
+  ).toBe(true);
+  expect(
+    gateRun(false, "checks", empty, ciPrEnv).stages.map((s) => s.name),
+  ).toContain("bun scripts/check-plugin.ts");
+
+  // An unrelated tools edit selects the `tools` area but not the plugin check.
+  const tools = repoFixture();
+  put(tools, "tools/packages/check.ts");
+  git(tools, "add", "tools/packages/check.ts");
+  git(tools, "commit", "-qm", "tools");
+  expect(
+    runsPluginCheck(changedFiles(tools, "HEAD^1"), validDocument(tools)),
+  ).toBe(false);
+  expect(
+    gateRun(false, "checks", tools, ciPrEnv).stages.map((s) => s.name),
+  ).not.toContain("bun scripts/check-plugin.ts");
+
+  // An unmatched path fails closed to the full check set, so the download
+  // decision and the planned plugin stage both run.
+  const unmatched = repoFixture();
+  put(unmatched, "unmatched-stray.txt", "stray\n");
+  git(unmatched, "add", "unmatched-stray.txt");
+  git(unmatched, "commit", "-qm", "unmatched");
+  expect(
+    runsPluginCheck(
+      changedFiles(unmatched, "HEAD^1"),
+      validDocument(unmatched),
+    ),
+  ).toBe(true);
+  expect(
+    gateRun(false, "checks", unmatched, ciPrEnv).stages.map((s) => s.name),
+  ).toContain("bun scripts/check-plugin.ts");
+
+  // A validator input (a plugin file, a launch script, or a toolchain file)
+  // runs the plugin check.
+  for (const [file, text] of [
+    ["plugin/skills/audit/SKILL.md", "# Audited\n"],
+    ["scripts/gates-runner.ts", "export {};\n"],
+    ["bunfig.toml", '[test]\npreload = ["./scripts/common.ts"]\n'],
+  ] as const) {
+    const root = repoFixture();
+    put(root, file, text);
+    git(root, "add", file);
+    git(root, "commit", "-qm", "validator input");
+    expect(
+      runsPluginCheck(changedFiles(root, "HEAD^1"), validDocument(root)),
+    ).toBe(true);
+    expect(
+      gateRun(false, "checks", root, ciPrEnv).stages.map((s) => s.name),
+    ).toContain("bun scripts/check-plugin.ts");
+  }
 });
 
 test("gates.yml passes JIG_GATES_BASE on pull requests and clears it on pushes to main", () => {

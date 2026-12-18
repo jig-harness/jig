@@ -20,15 +20,20 @@ import {
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import {
-  CATALOG,
+  allGeneratedNeeded,
   changedFiles,
   type Document,
+  isDocsOnlyChange,
   manualPlanChange,
+  runsPluginCheck,
+  touchesPlugin,
   validDocument,
 } from "./change-areas.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
 import { checkPlugin } from "./check-plugin.ts";
 import type { RunnableStage } from "./gates-runner.ts";
+
+export { allGeneratedNeeded, isDocsOnlyChange, runsPluginCheck, touchesPlugin };
 
 /**
  * Git ref a CI pull-request run diffs against (`HEAD^1` in gates.yml).
@@ -55,73 +60,11 @@ export const DOCS_CHECK_NAMES: ReadonlySet<string> = new Set([
   "bun scripts/check-voice.ts",
 ]);
 
-/** Extensions checked by Biome, TypeScript, Fallow or the source-size ratchet. */
-const CODE_CHECKED_EXT = /\.(?:[cm]?[jt]sx?|json|css|astro|html|sh)$/i;
-
 const GENERATED_CHECK_STAGE = "bun scripts/check-generated-files.ts";
 const PLUGIN_CHECK_STAGE = "bun scripts/check-plugin.ts";
 
 const normalize = (files: readonly string[]): string[] =>
   files.map((file) => file.replaceAll("\\", "/"));
-
-const PLUGIN_PREFIXES = ["plugin/", ".claude-plugin/", ".agents/", "lib/"];
-const PLUGIN_EXACT_FILES = new Set([
-  "tools/plugin/artifact.ts",
-  "scripts/check-plugin.ts",
-  "package.json",
-  "bun.lock",
-  "mise.toml",
-  ".github/workflows/gates.yml",
-]);
-
-/** Whether the change touches the plugin, its manifests, marketplaces or check. */
-export function touchesPlugin(files: readonly string[]): boolean {
-  return normalize(files).some(
-    (file) =>
-      PLUGIN_EXACT_FILES.has(file) ||
-      PLUGIN_PREFIXES.some((prefix) => file.startsWith(prefix)),
-  );
-}
-
-/** Whether a change alters the catalog or generated-file runner itself. */
-export function allGeneratedNeeded(files: readonly string[]): boolean {
-  return normalize(files).some(
-    (file) =>
-      file === CATALOG ||
-      file === "scripts/check-generated-files.ts" ||
-      file.startsWith(
-        "modules/M2-generated-artifact-freshness/reference/inventory/",
-      ),
-  );
-}
-
-/**
- * Whether every changed file stays strictly inside the docs profile with no
- * code-checked extension, catalog edit or gate script. Fails closed.
- */
-export function isDocsOnlyChange(
-  files: readonly string[],
-  doc: Document,
-): boolean {
-  const normalized = normalize(files);
-  if (normalized.length === 0) return false;
-  if (
-    normalized.some(
-      (file) =>
-        file === CATALOG ||
-        file.startsWith("scripts/") ||
-        file.startsWith(".github/") ||
-        CODE_CHECKED_EXT.test(file),
-    )
-  )
-    return false;
-  const { validation, unmatched } = manualPlanChange(normalized, doc);
-  if (unmatched.length > 0) return false;
-  return (
-    validation.profiles.length > 0 &&
-    validation.profiles.every((profile) => profile === "docs")
-  );
-}
 
 function isCi(env: Record<string, string | undefined>): boolean {
   return env.CI === "true" || env.CI === "1" || Boolean(env.GITHUB_ACTIONS);
@@ -225,7 +168,8 @@ export function scopeCheckStages(
   const docsOnly = isDocsOnlyChange(normalized, doc);
   const policy: StageRewritePolicy = {
     docsOnly,
-    includePlugin: !docsOnly && touchesPlugin(normalized),
+    includePlugin:
+      !docsOnly && (unmatched.length > 0 || touchesPlugin(normalized)),
     scopeGenerated: unmatched.length === 0 && !allGeneratedNeeded(normalized),
     normalized,
     env,
@@ -260,5 +204,10 @@ export function applyCheckScope(
     swallow(error, "check scoping could not read catalog, running all checks");
     return { stages, notes: [], docsOnly: false };
   }
-  return scopeCheckStages(stages, files, doc, env);
+  try {
+    return scopeCheckStages(stages, files, doc, env);
+  } catch (error) {
+    swallow(error, "check scoping could not classify, running all checks");
+    return { stages, notes: [], docsOnly: false };
+  }
 }

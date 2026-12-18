@@ -55,6 +55,105 @@ import { generatedListProblems } from "../modules/M2-generated-artifact-freshnes
 
 export const CATALOG = ".config/change-areas.yaml";
 
+/** Extensions checked by Biome, TypeScript, Fallow or the source-size ratchet. */
+const CODE_CHECKED_EXT = /\.(?:[cm]?[jt]sx?|json|css|astro|html|sh)$/i;
+
+const PLUGIN_PREFIXES = ["plugin/", ".claude-plugin/", ".agents/", "lib/"];
+const PLUGIN_EXACT_FILES = new Set([
+  "tools/plugin/artifact.ts",
+  "scripts/check-plugin.ts",
+  "scripts/gates.ts",
+  "scripts/gates-runner.ts",
+  "scripts/gates-scope.ts",
+  "package.json",
+  "bun.lock",
+  "bunfig.toml",
+  "mise.toml",
+  ".gitattributes",
+  ".gitignore",
+  ".github/workflows/gates.yml",
+]);
+
+/** Files the generated-check runner's own run depends on: changing one runs every generator. */
+const GENERATED_RUNNER_FILES = new Set([
+  "lib/bounded-shell.ts",
+  "lib/cli.ts",
+  "lib/files.ts",
+  "lib/findings.ts",
+  "lib/record.ts",
+  "lib/vendor/js-yaml.mjs",
+]);
+
+const normalizeFiles = (files: readonly string[]): string[] =>
+  files.map((file) => file.replaceAll("\\", "/"));
+
+/** Whether the change touches the plugin, its manifests, marketplaces or check. */
+export function touchesPlugin(files: readonly string[]): boolean {
+  return normalizeFiles(files).some(
+    (file) =>
+      PLUGIN_EXACT_FILES.has(file) ||
+      PLUGIN_PREFIXES.some((prefix) => file.startsWith(prefix)),
+  );
+}
+
+/** Whether a change alters the catalog or generated-file runner itself. */
+export function allGeneratedNeeded(files: readonly string[]): boolean {
+  return normalizeFiles(files).some(
+    (file) =>
+      file === CATALOG ||
+      file === "scripts/check-generated-files.ts" ||
+      GENERATED_RUNNER_FILES.has(file) ||
+      file.startsWith(
+        "modules/M2-generated-artifact-freshness/reference/inventory/",
+      ),
+  );
+}
+
+/**
+ * Whether every changed file stays strictly inside the docs profile with no
+ * code-checked extension, catalog edit or gate script. Fails closed.
+ */
+export function isDocsOnlyChange(
+  files: readonly string[],
+  doc: Document,
+): boolean {
+  const normalized = normalizeFiles(files);
+  if (normalized.length === 0) return false;
+  if (
+    normalized.some(
+      (file) =>
+        file === CATALOG ||
+        file.startsWith("scripts/") ||
+        file.startsWith(".github/") ||
+        CODE_CHECKED_EXT.test(file),
+    )
+  )
+    return false;
+  const { validation, unmatched } = manualPlanChange(normalized, doc);
+  if (unmatched.length > 0) return false;
+  return (
+    validation.profiles.length > 0 &&
+    validation.profiles.every((profile) => profile === "docs")
+  );
+}
+
+/**
+ * Whether the plugin validator runs for `files`, or for every check when
+ * `files` is `null` (a full run, unknown diff or CI without a base). An
+ * unmatched path fails closed to the full check set, as does an empty diff.
+ */
+export function runsPluginCheck(
+  files: readonly string[] | null,
+  doc: Document,
+): boolean {
+  if (files === null) return true;
+  const normalized = normalizeFiles(files);
+  if (normalized.length === 0) return true;
+  if (isDocsOnlyChange(normalized, doc)) return false;
+  if (manualPlanChange(normalized, doc).unmatched.length > 0) return true;
+  return touchesPlugin(normalized);
+}
+
 /** The fields Jig's catalog adds to the shipped schema. */
 const FIELDS: FieldExtensions = {
   area: { reviewRisk: ["high"] },
@@ -266,12 +365,12 @@ export function checkChangeAreas(root = "."): number {
   return 0;
 }
 
-function writeOutputs(areas: string[], matrix: Matrix): void {
+function writeOutputs(areas: string[], matrix: Matrix, plugin: boolean): void {
   const output = process.env.GITHUB_OUTPUT;
   if (!output) return;
   appendFileSync(
     output,
-    `areas=${JSON.stringify(areas)}\nmatrix=${JSON.stringify(matrix)}\n`,
+    `areas=${JSON.stringify(areas)}\nmatrix=${JSON.stringify(matrix)}\nplugin=${plugin}\n`,
   );
 }
 
@@ -282,7 +381,8 @@ if (import.meta.main)
     if (flag === "--check") return checkChangeAreas(root);
     const doc = validDocument(root);
     let resolution: Resolution & { matrix: Matrix };
-    if (flag === "--all")
+    let plugin: boolean;
+    if (flag === "--all") {
       resolution = {
         changedFiles: [],
         seedAreas: [],
@@ -290,18 +390,16 @@ if (import.meta.main)
         unmatched: [],
         matrix: fullMatrix(),
       };
-    else if (flag === "--base" && ref)
-      resolution = planChange(
-        changedFiles(root, ref),
-        doc,
-        repoFiles(root),
-        fileReader(root),
-      );
-    else {
+      plugin = true;
+    } else if (flag === "--base" && ref) {
+      const files = changedFiles(root, ref);
+      resolution = planChange(files, doc, repoFiles(root), fileReader(root));
+      plugin = runsPluginCheck(files, doc);
+    } else {
       console.error("usage: change-areas.ts --check | --base <ref> | --all");
       return 2;
     }
     console.log(JSON.stringify(resolution, null, 2));
-    writeOutputs(resolution.areas, resolution.matrix);
+    writeOutputs(resolution.areas, resolution.matrix, plugin);
     return 0;
   });

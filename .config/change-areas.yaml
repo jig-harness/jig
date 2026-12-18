@@ -1150,6 +1150,7 @@ areas:
       - outputs: ["modules/M2-generated-artifact-freshness/reference/triad/fixture/docs/index.md"]
         source:
           - "modules/M2-generated-artifact-freshness/reference/triad/generate-index.ts"
+          - "modules/M2-generated-artifact-freshness/reference/triad/check-index-fresh.ts"
           - "modules/M2-generated-artifact-freshness/reference/triad/fixture/docs/**/*.md"
         command: "bun modules/M2-generated-artifact-freshness/reference/triad/generate-index.ts modules/M2-generated-artifact-freshness/reference/triad/fixture/docs"
         check: "bun modules/M2-generated-artifact-freshness/reference/triad/check-index-fresh.ts modules/M2-generated-artifact-freshness/reference/triad/fixture/docs"

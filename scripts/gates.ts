@@ -587,9 +587,11 @@ export function gateRun(
   const notes = skipped.length
     ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
     : [];
+  let manualFull = false;
   if (automatic && unreadable === undefined && isManual(env)) {
     const manual = manualRun(repository, skipped, notes, env);
     if (manual) return manual;
+    manualFull = true;
   }
   const test: Stage =
     unreadable === undefined
@@ -604,7 +606,7 @@ export function gateRun(
           },
         };
   const planned = plan(fast, test, part);
-  if (!full && (fast || part === "checks")) {
+  if (!full && (fast || part === "checks" || manualFull)) {
     const scoped = applyCheckScope(planned, repository, env, false);
     return {
       stages: scoped.stages,

@@ -71,7 +71,7 @@ test("gates.yml fetches Claude Code only on checks and caches Bun packages", () 
   );
   expect(claudeStep).toBeDefined();
   expect(claudeStep?.if).toBe(
-    `matrix.part == 'checks' && (github.event_name != 'pull_request' || contains(needs.areas.outputs.areas, '"plugin"') || contains(needs.areas.outputs.areas, '"gates"') || contains(needs.areas.outputs.areas, '"tools"'))`,
+    `matrix.part == 'checks' && needs.areas.outputs.plugin == 'true'`,
   );
   expect(hasBunCacheStep(wf.jobs["gate-set"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs["drive-pr-suite"])).toBe(true);

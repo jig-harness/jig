@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -15,6 +16,7 @@ import {
   generatedListProblems,
   outcomeOf,
   parseInventory,
+  runChecks,
 } from "./run-generated-checks.ts";
 
 const runner = join(import.meta.dir, "run-generated-checks.ts"),
@@ -541,6 +543,39 @@ test("a parallel check's output and verdict print in declaration order, not comp
     expect(out.indexOf("1\n")).toBeGreaterThan(out.indexOf("[1/2]"));
     expect(out.indexOf("[2/2]")).toBeGreaterThan(out.indexOf("1\n"));
     expect(out.indexOf("2\n")).toBeGreaterThan(out.indexOf("[2/2]"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a filter keeps the declaration-order serial rule decided by every declaring entry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-inventory-serial-"));
+  try {
+    const active = join(dir, "x-active");
+    const overlap = join(dir, "overlap");
+    const x = `bun -e 'const fs=require("node:fs"); fs.writeFileSync(${JSON.stringify(active)}, "1"); await Bun.sleep(60); fs.rmSync(${JSON.stringify(active)}, {force:true})'`;
+    const y = `bun -e 'const fs=require("node:fs"); const deadline=Date.now()+300; while (!fs.existsSync(${JSON.stringify(active)}) && Date.now()<deadline) await Bun.sleep(5); if (fs.existsSync(${JSON.stringify(active)})) fs.writeFileSync(${JSON.stringify(overlap)}, "1")'`;
+    const entry = (where: string, check: string, parallel: boolean) => ({
+      outputs: [`out/${where}.txt`],
+      source: [`src/${where}.txt`],
+      command: "echo regen",
+      check,
+      parallel,
+      where,
+    });
+    const outcomes = await runChecks(
+      [entry("e1", x, false), entry("e2", y, true), entry("e3", x, true)],
+      dir,
+      {
+        filter: (candidate) =>
+          candidate.where === "e2" || candidate.where === "e3",
+      },
+    );
+    expect(outcomes.map((outcome) => outcome.outcome)).toEqual([
+      "passed",
+      "passed",
+    ]);
+    expect(existsSync(overlap)).toBe(false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

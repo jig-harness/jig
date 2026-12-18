@@ -93,6 +93,7 @@ jobs:
     outputs:
       areas: ${{ steps.resolve.outputs.areas }}
       matrix: ${{ steps.resolve.outputs.matrix }}
+      plugin: ${{ steps.resolve.outputs.plugin }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -167,7 +168,7 @@ jobs:
       # registry's integrity record for the pinned version; no hash of it is
       # kept here. Only the checks leg runs check-plugin.ts.
       - name: Fetch Claude Code for the plugin check
-        if: matrix.part == 'checks' && (github.event_name != 'pull_request' || contains(needs.areas.outputs.areas, '"plugin"') || contains(needs.areas.outputs.areas, '"gates"') || contains(needs.areas.outputs.areas, '"tools"'))
+        if: matrix.part == 'checks' && needs.areas.outputs.plugin == 'true'
         env:
           # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
           CLAUDE_CODE_VERSION: 2.1.316

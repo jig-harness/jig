@@ -132,6 +132,22 @@ test.skipIf(process.platform === "win32")(
   20_000,
 );
 
+test("the shim reports a command it cannot start", async () => {
+  const tree = spawnRooted(["definitely-not-a-real-binary-xyz"], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeoutSec: 30,
+  });
+  const output = readBounded(tree.child.stdout, tree.ended);
+  const end = await tree.ended;
+  tree.end("SIGKILL");
+  await output;
+  tree.release();
+  expect(end.startError?.code).toBe("ENOENT");
+  expect(end.reported).toBe(false);
+}, 20_000);
+
 test("an unusable deadline is refused before the command starts", async () => {
   const marker = join(
     tmpdir(),

@@ -26,15 +26,13 @@ import {
   type Finding,
   reportFindings,
 } from "../lib/findings.ts";
+import { readWithin, spawnRooted } from "../lib/tree-root.ts";
 import {
   MARKETPLACE_FILES,
   PLUGIN_DIR,
   writeWorkingArtifact,
 } from "../tools/plugin/artifact.ts";
-import {
-  spawn,
-  withoutLeakyGitEnv,
-} from "../plugin/shared/guarded-git-spawn.ts";
+import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 
 const RULE = "plugin-as-installed";
 
@@ -202,7 +200,8 @@ function resolvesInside(out: string, path: string, target: string): boolean {
   );
 }
 
-const VALIDATE_TIMEOUT_MS = 120_000;
+const VALIDATE_TIMEOUT_SEC = 120;
+const KEEP_BYTES = 64 * 1024;
 
 class PluginValidatorError extends Error {
   override name = "PluginValidatorError";
@@ -217,53 +216,87 @@ type SpawnClaudeResult =
   | { missing: true }
   | { missing: false; code: number | null; output: string };
 
-/** Run `claude <args>` asynchronously without blocking the gate runner. */
-function spawnClaude(
+interface Drained {
+  text: string;
+  truncated: boolean;
+  complete: boolean;
+}
+
+/** Read `stream` to its end (bounded after the command ends), keeping only its tail. */
+async function drainBounded(
+  stream: ReadableStream<Uint8Array>,
+  ended: Promise<unknown>,
+): Promise<Drained> {
+  let kept = new Uint8Array(0);
+  let truncated = false;
+  const complete = await readWithin(stream, ended, (chunk) => {
+    const joined = new Uint8Array(kept.length + chunk.length);
+    joined.set(kept);
+    joined.set(chunk, kept.length);
+    if (joined.length > KEEP_BYTES) truncated = true;
+    kept = truncated ? joined.slice(-KEEP_BYTES) : joined;
+  });
+  return { text: new TextDecoder().decode(kept), truncated, complete };
+}
+
+function claudeOutput(stdout: Drained, stderr: Drained): string {
+  const truncated = [
+    stdout.truncated ? "stdout" : "",
+    stderr.truncated ? "stderr" : "",
+  ].filter(Boolean);
+  const note = truncated.length
+    ? `\n(output truncated: only the last ${KEEP_BYTES / 1024} KiB of ${truncated.join(" and ")} is shown)`
+    : "";
+  return `${stdout.text}${stderr.text}${note}`;
+}
+
+/**
+ * Run `claude <args>` asynchronously in a process tree the caller owns:
+ * ended with it, its pipes drained with a bound after it ends, and its
+ * missing binary reported directly. It never blocks the gate runner.
+ */
+async function spawnClaude(
   args: string[],
   env: Record<string, string | undefined>,
 ): Promise<SpawnClaudeResult> {
   const childEnv = withoutLeakyGitEnv(env);
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const child = spawn("claude", args, {
-      env: childEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, VALIDATE_TIMEOUT_MS);
-    child.stdout?.on("data", (chunk: Buffer | string) => {
-      stdout += String(chunk);
-    });
-    child.stderr?.on("data", (chunk: Buffer | string) => {
-      stderr += String(chunk);
-    });
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error.code === "ENOENT") resolve({ missing: true });
-      else reject(error);
-    });
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (timedOut) {
-        reject(
-          new PluginValidatorError(
-            `claude ${args.join(" ")} did not finish within ${VALIDATE_TIMEOUT_MS / 1000} seconds`,
-          ),
-        );
-        return;
-      }
-      resolve({ missing: false, code, output: stdout + stderr });
-    });
+  const tree = spawnRooted(["claude", ...args], {
+    cwd: process.cwd(),
+    env: childEnv,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeoutSec: VALIDATE_TIMEOUT_SEC,
   });
+  const output = Promise.all([
+    drainBounded(tree.child.stdout, tree.ended),
+    drainBounded(tree.child.stderr, tree.ended),
+  ]);
+  try {
+    const end = await tree.ended;
+    tree.end("SIGKILL");
+    const [stdout, stderr] = await output;
+    if (end.startError) {
+      if (end.startError.code === "ENOENT") return { missing: true };
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} could not start: ${end.startError.message}`,
+      );
+    }
+    if (tree.timedOut())
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} did not finish within ${VALIDATE_TIMEOUT_SEC} seconds`,
+      );
+    if (!stdout.complete || !stderr.complete)
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} output was not read to its end`,
+      );
+    return {
+      missing: false,
+      code: end.reported ? end.code : null,
+      output: claudeOutput(stdout, stderr),
+    };
+  } finally {
+    tree.release();
+  }
 }
 
 type ValidateOutcome =
@@ -319,10 +352,24 @@ async function validatorFindings(
   env: Record<string, string | undefined>,
   withSlot?: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<Finding[] | null> {
-  const outcomes = await Promise.all([
+  const settled = await Promise.allSettled([
     validate(out, CLAUDE_MARKETPLACE, env, withSlot),
     validate(join(out, PLUGIN_DIR), PLUGIN_DIR, env, withSlot),
   ]);
+  const outcomes: ValidateOutcome[] = [];
+  let failed = false;
+  let failure: unknown;
+  for (const outcome of settled) {
+    if (outcome.status === "rejected") {
+      failed = true;
+      failure ??= outcome.reason;
+      continue;
+    }
+    outcomes.push(outcome.value);
+  }
+  // Let the sibling validator finish (or release its slot) before the caller
+  // removes the artifact, then report the original error.
+  if (failed) throw failure;
   if (outcomes.some((outcome) => outcome.kind === "missing")) return null;
   return outcomes
     .map((outcome) => (outcome.kind === "finding" ? outcome.finding : null))
@@ -334,21 +381,30 @@ export async function checkPlugin(
   env: Record<string, string | undefined> = process.env,
   options: PluginCheckOptions = {},
 ): Promise<number> {
+  const { withSlot } = options;
+  const charge = <T>(fn: () => T): Promise<T> =>
+    withSlot ? withSlot(async () => fn()) : Promise.resolve().then(fn);
   const out = mkdtempSync(join(tmpdir(), "jig-plugin-artifact-"));
   try {
-    let written: string[];
-    try {
-      written = writeWorkingArtifact(root, out);
-    } catch (error) {
-      return couldNotCheck(
-        RULE,
-        `building the artifact failed: ${error instanceof Error ? error.message : String(error)}`,
-        env,
-      );
-    }
-    const files = readFiles(out);
-    if (typeof files === "string") return couldNotCheck(RULE, files, env);
-    const validated = await validatorFindings(out, env, options.withSlot);
+    const built = await charge(
+      ():
+        | { written: string[]; files: Record<string, Json> }
+        | { problem: string } => {
+        let written: string[];
+        try {
+          written = writeWorkingArtifact(root, out);
+        } catch (error) {
+          return {
+            problem: `building the artifact failed: ${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
+        const files = readFiles(out);
+        if (typeof files === "string") return { problem: files };
+        return { written, files };
+      },
+    );
+    if ("problem" in built) return couldNotCheck(RULE, built.problem, env);
+    const validated = await validatorFindings(out, env, withSlot);
     if (validated === null && env.JIG_REQUIRE_CLAUDE === "1")
       return couldNotCheck(
         RULE,
@@ -359,11 +415,11 @@ export async function checkPlugin(
       console.warn(
         `${RULE}: claude is not on PATH, so the plugin was not run through Claude Code's validator; set JIG_REQUIRE_CLAUDE=1 to make that an error`,
       );
-    const findings = [
-      ...manifestFindings(files),
-      ...linkFindings(out, written),
+    const findings = await charge(() => [
+      ...manifestFindings(built.files),
+      ...linkFindings(out, built.written),
       ...(validated ?? []),
-    ];
+    ]);
     if (findings.length) {
       reportFindings(findings, env);
       return 1;
@@ -373,7 +429,7 @@ export async function checkPlugin(
     );
     return 0;
   } finally {
-    rmSync(out, { recursive: true, force: true });
+    await charge(() => rmSync(out, { recursive: true, force: true }));
   }
 }
 

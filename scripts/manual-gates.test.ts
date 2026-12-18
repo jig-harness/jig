@@ -107,6 +107,12 @@ const full = (run: ReturnType<typeof gateRun>) => {
   expect(names(run)).toEqual(names(explicit));
   expect(testCommand(run)).toEqual(testCommand(explicit));
 };
+/** The full manual plan keeps its conservative test suite while the known diff scopes checks. */
+const fullTestPlan = (run: ReturnType<typeof gateRun>) => {
+  const explicit = gateRun(false, undefined, ".", {}, true);
+  expect(testCommand(run)).toEqual(testCommand(explicit));
+  expect(testNames(run)).toHaveLength(1);
+};
 
 test("a manual docs change runs the docs checks without code scanners or an empty test command", async () => {
   const { DOCS_CHECK_NAMES } = await import("./gates-scope.ts");
@@ -194,18 +200,20 @@ test("a changed test under a docs path still runs across discovery forms", () =>
   }
 });
 
-test("an executable path with only docs coverage runs the full set", () => {
+test("an executable path with only docs coverage keeps the full test plan and scopes the plugin check", () => {
   const root = fixture();
   put(root, "design/prototype.ts");
-  full(gateRun(false, undefined, root, {}));
+  const run = gateRun(false, undefined, root, {});
+  fullTestPlan(run);
+  expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
 });
 
 test("an untracked workflow file runs the full manual gates for the deepest profile", () => {
   const root = fixture("whole");
   put(root, ".github/workflows/test.yml", "name: test\n");
   const run = gateRun(false, undefined, root, {});
-  full(run);
-  expect(testNames(run)).toHaveLength(1);
+  fullTestPlan(run);
+  expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
   expect(run.notes).toContain(
     "manual gates: full run (the change selects the whole profile)",
   );
@@ -217,8 +225,8 @@ test("an executable file with docs-only coverage beside a tested area runs the f
   put(root, "design/prototype.ts");
   put(root, "tools/added.ts");
   const run = gateRun(false, undefined, root, {});
-  full(run);
-  expect(testNames(run)).toHaveLength(1);
+  fullTestPlan(run);
+  expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
   expect(run.notes).toContain(
     "manual gates: full run (an executable file has only documentation coverage)",
   );
@@ -229,7 +237,9 @@ test.skipIf(process.platform === "win32")(
   () => {
     const root = fixture();
     put(root, "design\\prototype.ts");
-    full(gateRun(false, undefined, root, {}));
+    const run = gateRun(false, undefined, root, {});
+    fullTestPlan(run);
+    expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
   },
 );
 
@@ -258,8 +268,8 @@ test("combining a workflow change with a tested area still runs the full manual 
   put(root, ".github/workflows/test.yml", "name: test\n");
   put(root, "tools/added.ts");
   const run = gateRun(false, undefined, root, {});
-  full(run);
-  expect(testNames(run)).toHaveLength(1);
+  fullTestPlan(run);
+  expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
   expect(run.notes).toContain(
     "manual gates: full run (the change selects the deep profile)",
   );
@@ -268,37 +278,44 @@ test("combining a workflow change with a tested area still runs the full manual 
 test("no diff, unknown, deep, shared startup change or unavailable base keeps full coverage", () => {
   const root = fixture();
   full(gateRun(false, undefined, root, {}));
-  for (const file of ["unknown.xyz", "package.json", "scripts/common.ts"]) {
+  for (const file of ["unknown.xyz", "package.json"]) {
     put(root, file, "export const x = 1;");
     full(gateRun(false, undefined, root, {}));
     rmSync(join(root, file));
-    if (file.startsWith("scripts/")) git(root, "restore", file);
   }
+  put(root, "scripts/common.ts", "export const x = 1;");
+  {
+    const run = gateRun(false, undefined, root, {});
+    fullTestPlan(run);
+    expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
+  }
+  git(root, "restore", "scripts/common.ts");
   put(root, "README.md", "new");
   git(root, "update-ref", "-d", "refs/remotes/origin/main");
   full(gateRun(false, undefined, root, {}));
 });
 
-test("a deleted transitive startup dependency keeps full coverage", () => {
+test("a deleted transitive startup dependency keeps the full test plan and scopes checks", () => {
   const root = fixture();
   git(root, "rm", "-q", "scripts/preloaded.ts");
   put(root, "README.md", "changed");
-  full(gateRun(false, undefined, root, {}));
+  const run = gateRun(false, undefined, root, {});
+  fullTestPlan(run);
+  expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
 });
 
-test("an inherited Bun preload keeps full coverage", () => {
+test("an inherited Bun preload keeps the full test plan and scopes checks", () => {
   const root = fixture();
   put(root, "README.md", "changed");
-  full(
-    gateRun(false, undefined, root, {
-      BUN_OPTIONS: "--preload=./scripts/preloaded.ts",
-    }),
-  );
-  full(
-    gateRun(false, undefined, root, {
-      BUN_OPTIONS: "-r ./scripts/preloaded.ts",
-    }),
-  );
+  for (const options of [
+    "--preload=./scripts/preloaded.ts",
+    "-r ./scripts/preloaded.ts",
+  ]) {
+    const run = gateRun(false, undefined, root, { BUN_OPTIONS: options });
+    fullTestPlan(run);
+    expect(names(run)).not.toContain("bun run lint");
+    expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
+  }
 });
 
 test("manual scoping respects explicit modes, CI, and a dispatched opt-out", () => {

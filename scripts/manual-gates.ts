@@ -14,7 +14,11 @@ import {
   selectsDeepest,
   TEST_PATH,
 } from "./area-validation.ts";
-import { manualPlanChange, validDocument } from "./change-areas.ts";
+import {
+  isDocsOnlyChange,
+  manualPlanChange,
+  validDocument,
+} from "./change-areas.ts";
 import {
   fileReader,
   runnableTests,
@@ -104,7 +108,7 @@ function manualSelection(
     full: false,
     areas,
     paths,
-    quick: validation.profiles.every((p) => p === "docs"),
+    quick: isDocsOnlyChange(files, doc),
   };
 }
 
