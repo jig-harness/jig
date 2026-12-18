@@ -205,39 +205,55 @@ function merged(
   );
 }
 
+/** Why one declaration cannot be generated: an unknown operation, a forbidden listener. */
+function oneDeclarationProblems(
+  decl: BindingDeclaration,
+  opIds: Set<string>,
+): string[] {
+  const unknown = [...(decl.operations ?? []), ...(decl.exclude ?? [])]
+    .filter((id) => !opIds.has(id))
+    .map(
+      (id) =>
+        `binding ${decl.name} names ${id}, which the registry does not hold`,
+    );
+  const forbidden = decl.listeners
+    .filter((listener) => decl.forbiddenListeners.includes(listener))
+    .map(
+      (listener) =>
+        `binding ${decl.name} admits the ${listener} listener it must never reach`,
+    );
+  return [...unknown, ...forbidden];
+}
+
+function capabilityProblems(
+  opIds: Set<string>,
+  capabilities: ReadonlySet<string>,
+): string[] {
+  return Object.entries(REQUIRED_CAPABILITIES).flatMap(([id, capability]) => [
+    ...(opIds.has(id)
+      ? []
+      : [
+          `a capability is required for ${id}, which the registry does not hold`,
+        ]),
+    ...(capabilities.has(capability)
+      ? []
+      : [`${id} requires ${capability}, which is not a viewer capability`]),
+  ]);
+}
+
 function declarationProblems(
   decls: readonly BindingDeclaration[],
   opIds: Set<string>,
   capabilities: ReadonlySet<string>,
 ): string[] {
-  const problems: string[] = [];
-  const names = new Set<string>();
-  for (const decl of decls) {
-    if (names.has(decl.name))
-      problems.push(`binding ${decl.name} is declared twice`);
-    names.add(decl.name);
-    for (const id of [...(decl.operations ?? []), ...(decl.exclude ?? [])])
-      if (!opIds.has(id))
-        problems.push(
-          `binding ${decl.name} names ${id}, which the registry does not hold`,
-        );
-    for (const listener of decl.listeners)
-      if (decl.forbiddenListeners.includes(listener))
-        problems.push(
-          `binding ${decl.name} admits the ${listener} listener it must never reach`,
-        );
-  }
-  for (const [id, capability] of Object.entries(REQUIRED_CAPABILITIES)) {
-    if (!opIds.has(id))
-      problems.push(
-        `a capability is required for ${id}, which the registry does not hold`,
-      );
-    if (!capabilities.has(capability))
-      problems.push(
-        `${id} requires ${capability}, which is not a viewer capability`,
-      );
-  }
-  return problems;
+  const twice = decls
+    .filter((d, i) => decls.findIndex((x) => x.name === d.name) !== i)
+    .map((d) => `binding ${d.name} is declared twice`);
+  return [
+    ...twice,
+    ...decls.flatMap((decl) => oneDeclarationProblems(decl, opIds)),
+    ...capabilityProblems(opIds, capabilities),
+  ];
 }
 
 /** The values the common schema's `viewerCapability` enumerates. */

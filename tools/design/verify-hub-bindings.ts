@@ -27,7 +27,7 @@ import {
 import { isRecord } from "../../lib/record.ts";
 import { artifactProblems, installAndRun } from "../packages/artifact-check.ts";
 import { buildPackage } from "../packages/build-package.ts";
-import { definitionSamples } from "./verify-hub-contract.ts";
+import { definitionSamples, timed } from "./verify-hub-contract.ts";
 
 const GENERATE_TIMEOUT_MS = 180_000;
 
@@ -286,81 +286,115 @@ function deliveryCases(b: string, route: PlannedRoute, ctx: Context): void {
   }
 }
 
-/** Each installed client asked for what it must not do, and the hub asked to read a request on the wrong binding. */
-function refusalCases(plan: PlannedBinding[], ctx: Context): void {
-  const expectRefusal = (
-    program: string,
-    step: Step,
-    code: string,
-    what: string,
-  ) =>
-    ctx.first.add(program, step, (o) => {
-      if (!o.ok && o.code === code) ctx.report.counts.refusals++;
-      else
-        ctx.report.failures.push(
-          `${program} ${what}: expected ${code}, got ${o.ok ? "ok" : o.code}`,
-        );
-    });
-  for (const [program, held] of Object.entries(PROGRAMS)) {
-    if (program === HUB) continue;
-    for (const { declaration, routes } of plan) {
-      const own = held.includes(declaration.name);
-      for (const route of routes) {
-        if (route.request === undefined) continue;
-        const message = ctx.samples.get(
-          definition(route.request.schemaRef),
-        )?.[0];
-        const foreign = held.every(
-          (h) =>
-            !plan
-              .find((p) => p.declaration.name === h)
-              ?.routes.some((r) => r.name === route.name),
-        );
-        if (!own && foreign)
-          for (const binding of [held[0] as string, declaration.name])
-            expectRefusal(
-              program,
-              {
-                binding,
-                op: "write-request",
-                name: route.name,
-                message,
-                peer: ALL,
-              },
-              "not-found",
-              `${binding} ${route.name}`,
-            );
-        if (!own) continue;
-        const name = declaration.name;
-        expectRefusal(
-          program,
-          {
-            binding: name,
-            op: "write-request",
-            name: route.name,
-            message,
-            peer: { ...ALL, versions: [2] },
-          },
-          "version-incompatible",
-          `${name} ${route.name} at version 2`,
-        );
-        if (route.capability !== undefined)
-          expectRefusal(
-            program,
-            {
-              binding: name,
-              op: "write-request",
-              name: route.name,
-              message,
-              peer: { versions: [1] },
-            },
-            "outside-scope",
-            `${name} ${route.name} without ${route.capability}`,
-          );
-      }
-    }
-  }
+/** Expects the step to be refused with `code`, and counts it. */
+function expectRefusal(
+  ctx: Context,
+  program: string,
+  step: Step,
+  code: string,
+): void {
+  const what = `${step.binding} ${"name" in step ? step.name : step.op}`;
+  ctx.first.add(program, step, (o) => {
+    if (!o.ok && o.code === code) ctx.report.counts.refusals++;
+    else
+      ctx.report.failures.push(
+        `${program} ${what}: expected ${code}, got ${o.ok ? "ok" : o.code}`,
+      );
+  });
 }
+
+/** Whether none of the program's bindings holds a route of this name. */
+const foreignTo = (
+  plan: PlannedBinding[],
+  held: readonly string[],
+  name: string,
+): boolean =>
+  !plan.some(
+    (p) =>
+      held.includes(p.declaration.name) &&
+      p.routes.some((r) => r.name === name),
+  );
+
+/** A route of a binding the program does not hold: refused through its own binding and through the foreign one. */
+function wrongAudience(
+  ctx: Context,
+  program: string,
+  binding: string,
+  route: PlannedRoute,
+  message: unknown,
+): void {
+  const held = PROGRAMS[program] ?? [];
+  for (const through of [held[0] as string, binding])
+    expectRefusal(
+      ctx,
+      program,
+      {
+        binding: through,
+        op: "write-request",
+        name: route.name,
+        message,
+        peer: ALL,
+      },
+      "not-found",
+    );
+}
+
+/** A route the program holds, at a version the peer does not accept and without a capability it needs. */
+function ownRefusals(
+  ctx: Context,
+  program: string,
+  binding: string,
+  route: PlannedRoute,
+  message: unknown,
+): void {
+  const step = {
+    binding,
+    op: "write-request" as const,
+    name: route.name,
+    message,
+  };
+  expectRefusal(
+    ctx,
+    program,
+    { ...step, peer: { ...ALL, versions: [2] } },
+    "version-incompatible",
+  );
+  if (route.capability !== undefined)
+    expectRefusal(
+      ctx,
+      program,
+      { ...step, peer: { versions: [1] } },
+      "outside-scope",
+    );
+}
+
+/** One route's refusals for one installed client. */
+function routeRefusals(
+  ctx: Context,
+  plan: PlannedBinding[],
+  program: string,
+  binding: string,
+  route: PlannedRoute,
+): void {
+  if (route.request === undefined) return;
+  const held = PROGRAMS[program] ?? [];
+  const message = ctx.samples.get(definition(route.request.schemaRef))?.[0];
+  if (held.includes(binding))
+    ownRefusals(ctx, program, binding, route, message);
+  else if (foreignTo(plan, held, route.name))
+    wrongAudience(ctx, program, binding, route, message);
+}
+
+/** Each installed client asked for what it must not do. */
+function refusalCases(plan: PlannedBinding[], ctx: Context): void {
+  for (const program of Object.keys(PROGRAMS).filter((p) => p !== HUB))
+    for (const { declaration, routes } of plan)
+      for (const route of routes)
+        routeRefusals(ctx, plan, program, declaration.name, route);
+}
+
+const messagesOf = (r: PlannedRoute) =>
+  [r.request, ...r.replies, ...r.deliveries].flatMap((m) => (m ? [m] : []));
 
 /** Route paths and request kinds of the bindings a program does not hold, which its artifact must not contain. */
 export function foreignStrings(
@@ -368,31 +402,24 @@ export function foreignStrings(
   held: readonly string[],
 ): string[] {
   const own = plan.filter((b) => held.includes(b.declaration.name));
+  const others = plan.filter((b) => !held.includes(b.declaration.name));
+  const ownRoutes = own.flatMap((b) => b.routes);
   const ownPaths = new Set(
-    own.flatMap((b) => b.routes.flatMap((r) => r.endpoints.map((e) => e.path))),
+    ownRoutes.flatMap((r) => r.endpoints.map((e) => e.path)),
   );
   const ownKinds = new Set(
-    own.flatMap((b) =>
-      b.routes.flatMap((r) => [
-        r.name,
-        ...[r.request, ...r.replies, ...r.deliveries].flatMap((m) =>
-          m ? [m.kind] : [],
-        ),
-      ]),
-    ),
+    ownRoutes.flatMap((r) => [r.name, ...messagesOf(r).map((m) => m.kind)]),
   );
-  const out = new Set<string>();
-  for (const b of plan) {
-    if (held.includes(b.declaration.name)) continue;
-    for (const r of b.routes) {
-      for (const e of r.endpoints)
-        if (e.path !== "" && !ownPaths.has(e.path))
-          out.add(JSON.stringify(e.path));
-      if (r.request !== undefined && !ownKinds.has(r.request.kind))
-        out.add(JSON.stringify(r.request.kind));
-    }
-  }
-  return [...out].sort();
+  const routes = others.flatMap((b) => b.routes);
+  const paths = routes
+    .flatMap((r) => r.endpoints.map((e) => e.path))
+    .filter((path) => path !== "" && !ownPaths.has(path));
+  const kinds = routes
+    .flatMap((r) => (r.request ? [r.request.kind] : []))
+    .filter((kind) => !ownKinds.has(kind));
+  return [
+    ...new Set([...paths, ...kinds].map((v) => JSON.stringify(v))),
+  ].sort();
 }
 
 function inspect(
@@ -417,19 +444,6 @@ function inspect(
       );
   }
 }
-
-const timed = async <T>(
-  timings: Record<string, number>,
-  phase: string,
-  run: () => T | Promise<T>,
-): Promise<T> => {
-  const start = performance.now();
-  try {
-    return await run();
-  } finally {
-    timings[phase] = Math.round(performance.now() - start);
-  }
-};
 
 /** Builds, installs and exercises every binding from the tree at `root`. */
 export async function verifyHubBindings(root: string): Promise<BindingsReport> {

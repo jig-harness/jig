@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { browser } from "../../src/bindings/browser.ts";
+import { type BrowserCalls, browser } from "../../src/bindings/browser.ts";
 import {
   type AudienceBinding,
   createClient,
@@ -187,8 +187,18 @@ describe("a client refuses before calling its transport", () => {
   test("a route of another audience", async () => {
     calls.length = 0;
     const client = createClient(browser, PEER, transport);
-    // @ts-expect-error the browser binding has no host route
-    const out = await client.call("work.claim", { kind: "work.claim", v: 1 });
+    // The browser's calls have no host route, in its types as at run time.
+    const hostOnly: Extract<"work.claim", keyof BrowserCalls> extends never
+      ? true
+      : false = true;
+    expect(hostOnly).toBe(true);
+    const out = await client.call(
+      "work.claim" as never,
+      {
+        kind: "work.claim",
+        v: 1,
+      } as never,
+    );
     expect(out).toMatchObject({ ok: false, code: "not-found" });
     expect(calls).toEqual([]);
   });

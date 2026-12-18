@@ -720,7 +720,8 @@ export function samples(
   }
 }
 
-const timed = async <T>(
+/** Runs one phase and records its milliseconds under `phase`. */
+export const timed = async <T>(
   timings: Record<string, number>,
   phase: string,
   run: () => T | Promise<T>,
