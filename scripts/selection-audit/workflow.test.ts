@@ -93,10 +93,15 @@ function expectRecordSteps(
       allowed: nightlyEnvAllowed(auditEnv, "step", false),
     }).toEqual({ id, producer, allowed: true });
   }
+  // A job may also upload other artifacts (its timing part); the failure
+  // records are the upload whose artifact is the job's selection-audit results.
   const upload = jobSteps.find(
     (s) =>
       typeof s.uses === "string" &&
-      s.uses.startsWith("actions/upload-artifact@"),
+      s.uses.startsWith("actions/upload-artifact@") &&
+      isRecord(s.with) &&
+      typeof s.with.name === "string" &&
+      s.with.name.startsWith("selection-audit-results-"),
   );
   expect(upload?.if).toBe(
     `\${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`,
