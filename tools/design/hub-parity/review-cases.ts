@@ -223,6 +223,35 @@ function changeIssues(step: Change): string[] {
   return found;
 }
 
+/**
+ * A change that names a digest names one the case has not used, since every
+ * digest keys the one inventory frozen under it, and the evidence revision only
+ * moves forward.
+ */
+function sequenceIssues(c: ReviewCase): string[] {
+  let { inventoryDigest: digest, evidenceRevision: evidence } = c.binding;
+  const used = new Set([digest]);
+  const found: string[] = [];
+  for (const step of c.steps) {
+    if (step.do !== "change") continue;
+    if (step.inventoryDigest === digest)
+      found.push(`change at ${step.at}s repeats the digest in force`);
+    else if (
+      step.inventoryDigest !== undefined &&
+      used.has(step.inventoryDigest)
+    )
+      found.push(`change at ${step.at}s reuses an earlier digest`);
+    if ((step.evidenceRevision ?? Infinity) <= evidence)
+      found.push(
+        `change at ${step.at}s does not move the evidence revision forward`,
+      );
+    digest = step.inventoryDigest ?? digest;
+    evidence = step.evidenceRevision ?? evidence;
+    used.add(digest);
+  }
+  return found;
+}
+
 function inventoryIssues(findings: string[], pages: number[]): string[] {
   const total = findings.flatMap((line) => parseFindings(line) ?? []).length;
   const sum = pages.reduce((a, b) => a + b, 0);
@@ -292,6 +321,7 @@ export function parseReviewCase(text: string): LoadedReview {
       ? []
       : [`repository ${c.binding.repo} is not a sandbox repository`]),
     ...stepIssues(c.steps),
+    ...sequenceIssues(c),
     ...inventoryIssues(c.inventory.findings, c.inventory.pages),
     ...c.steps.flatMap((s) =>
       s.do === "change" && s.findings
@@ -342,13 +372,16 @@ function mismatch(field: string, want: unknown, got: unknown): string[] {
   ];
 }
 
-/** Hold a replay against the complete reading of the inventory it walked. */
-function againstReference(c: ReviewCase, run: Run): string[] {
+/**
+ * Hold a replay against the complete reading of the inventory it walked. Only
+ * a run that walked nothing is held against the empty reading.
+ */
+export function againstReference(c: ReviewCase, run: Run): string[] {
   const readings = referenceReadings(c);
-  const whole: Reading = (run.walked && readings.get(run.walked)) || {
-    findings: [],
-    pages: [],
-  };
+  const read = run.walked === null ? undefined : readings.get(run.walked);
+  if (run.walked !== null && !read)
+    return [`the walked inventory ${run.walked} is none the case holds`];
+  const whole: Reading = read ?? { findings: [], pages: [] };
   const seen = new Set(run.findings);
   const attempt = run.assignments.at(-1)?.attempt;
   const walk = run.assignments

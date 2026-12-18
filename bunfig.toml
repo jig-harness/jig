@@ -12,8 +12,9 @@ minimumReleaseAge = 259200
 linker = "hoisted"
 
 [test]
-# Fixtures are input data, including deliberate .test.ts examples.
-pathIgnorePatterns = ["**/fixtures/**", "**/fixture/**", ".context/**", "dist/**", "seeds/**"]
+# Fixtures are input data, including deliberate .test.ts examples; package
+# replays run under the package gate (packages/bunfig.toml), not the root suite.
+pathIgnorePatterns = ["**/fixtures/**", "**/fixture/**", ".context/**", "dist/**", "seeds/**", "packages/*/replay/**"]
 # The spawn observer runs first so every launch any other preload makes is
 # observed; a preload that runs before it leaves startup coverage unknown,
 # and the observer then keeps its teardown process-table read.

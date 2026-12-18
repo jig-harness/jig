@@ -1,7 +1,7 @@
 // The command, run as a subprocess in scratch copies of the workspace with a
 // real `main` branch to compare against: a pass, a violation and a run that
 // could not check, with the exit convention the gates use (0, 1, 2).
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -17,7 +17,12 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { git } from "../plugin/artifact.ts";
-import { checkPackages, clearStaleLock, comparisonStatus } from "./check.ts";
+import {
+  checkPackages,
+  clearStaleLock,
+  comparisonStatus,
+  writeSummary,
+} from "./check.ts";
 import { commitAll, copyWorkspace } from "./scratch-workspace.ts";
 
 const root = join(import.meta.dirname, "..", "..");
@@ -53,6 +58,25 @@ function branch(name: string): void {
   git(ws, ["checkout", "-q", "main"]);
   git(ws, ["checkout", "-q", "-B", name]);
 }
+
+test("a step summary that cannot be written only warns", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-summary-"));
+  try {
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      // A directory cannot be appended to: the summary warns instead of throwing.
+      writeSummary(dir, "text");
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+    const file = join(dir, "summary.md");
+    writeSummary(file, "text");
+    expect(readFileSync(file, "utf8")).toBe("text");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("a lock that cannot be cleared is waited on, never retried at once", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-lock-"));

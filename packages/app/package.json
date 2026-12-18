@@ -7,8 +7,8 @@
     "@jig/protocol": "workspace:*"
   },
   "scripts": {
-    "typecheck": "bun run --cwd ../protocol generate && bun ../../tools/packages/task.ts typecheck",
-    "build": "bun run --cwd ../protocol generate && bun ../../tools/packages/task.ts build",
+    "typecheck": "bun ../../tools/packages/task.ts typecheck",
+    "build": "bun ../../tools/packages/task.ts build",
     "install-test": "bun ../../tools/packages/task.ts install-test"
   }
 }
