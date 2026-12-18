@@ -23,7 +23,7 @@
 //
 // Exit 1 on a finding, 2 when it cannot check.
 import { existsSync, lstatSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { join, posix } from "node:path";
 import { parseSync } from "oxc-parser";
 import { cli } from "../lib/cli.ts";
 import { readRegularFile, repoFiles } from "../lib/files.ts";
@@ -215,7 +215,7 @@ export function resolveImport(
   specifier: string,
   files: ReadonlySet<string>,
 ): string | null {
-  const base = posix.normalize(posix.join(dirname(from), specifier));
+  const base = posix.normalize(posix.join(posix.dirname(from), specifier));
   for (const extension of EXTENSIONS) {
     const candidate = `${base}${extension}`;
     if (files.has(candidate)) return candidate;
