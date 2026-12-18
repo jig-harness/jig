@@ -17,6 +17,10 @@
       "action": "rerun-checks",
       "repo": "acme/app",
       "prNumber": 7,
+      "headSha": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
+      "runId": "4401",
+      "runAttempt": 1,
+      "authorizedReruns": 1,
       "bodyDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
       "bindingAuthorityGeneration": 7
     }
