@@ -246,6 +246,68 @@ test.skipIf(process.platform === "win32")(
 
 class TaskkillStartError extends Error {}
 
+test.skipIf(process.platform === "win32")(
+  "a descendant in the tree's group that ignores SIGTERM is ended by the deadline",
+  async () => {
+    const tree = spawnRooted(
+      bun(
+        "const c = Bun.spawn([process.execPath, '-e', 'process.on(\"SIGTERM\", () => {}); console.log(process.pid); setTimeout(() => {}, 30000)'], { stdout: 'pipe', stderr: 'inherit' }); const { value } = await c.stdout.getReader().read(); process.stdout.write(value); setTimeout(() => {}, 30000)",
+      ),
+      { cwd, stdout: "pipe", stderr: "pipe", timeoutSec: 1 },
+    );
+    const output = readBounded(tree.child.stdout, tree.ended);
+    try {
+      const end = await tree.ended;
+      expect(end.reported).toBe(false);
+      expect(tree.timedOut()).toBe(true);
+      tree.end("SIGKILL");
+      const stdout = await output;
+      const pid = Number(stdout.text.trim());
+      expect(pid).toBeGreaterThan(0);
+      // The deadline killed the whole group at once, so a descendant that
+      // ignores SIGTERM was ended with the root.
+      expect(await goneWithin(pid, 5_000)).toBe(true);
+      expect(await tree.rootExited()).toBe(true);
+    } finally {
+      tree.release();
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a deadline whose cleanup cannot end the root settles the end unreported and keeps the root owned",
+  async () => {
+    const tree = spawnRooted(sleeping, {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 0.15,
+      endTree: () => "cleanup refused",
+    });
+    try {
+      const end = await tree.ended;
+      expect(end.reported).toBe(false);
+      expect(tree.timedOut()).toBe(true);
+      expect(tree.cleanupError()).toBe("cleanup refused");
+      expect(await tree.rootExited()).toBe(false);
+      const owned = ownedTreeCount();
+      tree.release();
+      // Still alive, so still owned: a signal to this process still ends it.
+      expect(ownedTreeCount()).toBe(owned);
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+      expect(ownedTreeCount()).toBe(owned - 1);
+    } finally {
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
 test("endWindowsTree falls back to killing the shim and reports failure when taskkill throws or fails", () => {
   const killed: number[] = [];
   expect(

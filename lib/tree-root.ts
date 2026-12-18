@@ -209,7 +209,10 @@ export interface Rooted<
   Err extends "pipe" | "inherit",
 > {
   child: Bun.Subprocess<"ignore", Out, Err>;
-  /** The command's end, read from the tree's root. */
+  /**
+   * The command's end, read from the tree's root; unreported when the
+   * deadline's kill could not end the root within its grace.
+   */
   ended: Promise<Ended>;
   /** The deadline ended the tree before the command did. */
   timedOut(): boolean;
@@ -293,20 +296,30 @@ export function spawnRooted<
   const entry: OwnedTree = { child, endTree };
   live.add(entry);
   let timedOut = false;
-  let escalate: ReturnType<typeof setTimeout> | undefined;
+  let abandon: ReturnType<typeof setTimeout> | undefined;
   void child.exited.finally(() => {
     live.delete(entry);
-    if (escalate) clearTimeout(escalate);
+    clearTimeout(abandon);
   });
+  // The deadline ends the tree in one hard-kill step: a softer signal first
+  // could end the root while a descendant that ignores it stays in the group,
+  // and once the root has exited its group is no longer signalled. A root the
+  // kill leaves alive settles `ended` as unreported after the grace, so no
+  // caller waits on a hung command forever, and stays owned until it exits.
+  const abandoned = Promise.withResolvers<Ended>();
   const timer = setTimeout(() => {
     timedOut = true;
-    endOwned(entry, "SIGTERM");
+    endOwned(entry, "SIGKILL");
     if (live.has(entry) && !exited(child))
-      escalate = setTimeout(() => endOwned(entry, "SIGKILL"), KILL_GRACE_MS);
+      abandon = setTimeout(
+        () => abandoned.resolve({ code: 1, reported: false }),
+        KILL_GRACE_MS,
+      );
   }, seconds * 1000);
   return {
     child,
     ended: Promise.race([
+      abandoned.promise,
       report.promise.then((message) =>
         "exitCode" in message
           ? { code: message.exitCode, reported: true }
@@ -341,7 +354,6 @@ export function spawnRooted<
     cleanupError: () => entry.cleanupError,
     release: () => {
       clearTimeout(timer);
-      if (escalate) clearTimeout(escalate);
       if (exited(child)) live.delete(entry);
     },
   };
