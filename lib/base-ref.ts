@@ -2,6 +2,7 @@
 // package-boundary check must diff against the branch the pull request
 // targets: against the default branch, a branch based on an integration
 // branch would pick up every change the integration branch has diverged by.
+import { JigError } from "../plugin/shared/errors.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
 import {
   spawnSync,
@@ -20,13 +21,16 @@ type Env = Record<string, string | undefined>;
 function setting(value: unknown, source: string): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string" || value.trim() === "")
-    throw new Error(`${source} must be a nonempty string`);
+    throw new JigError("config-invalid", `${source} must be a nonempty string`);
   return value.trim();
 }
 
 function branchName(name: string, source: string): string {
   if (!BRANCH_NAME.test(name))
-    throw new Error(`${source} is not a branch name: ${JSON.stringify(name)}`);
+    throw new JigError(
+      "config-invalid",
+      `${source} is not a branch name: ${JSON.stringify(name)}`,
+    );
   return name;
 }
 
@@ -42,7 +46,7 @@ function remoteHeadBranch(root: string, remote: string): string | undefined {
       "--short",
       `refs/remotes/${remote}/HEAD`,
     ],
-    { stdio: ["ignore", "pipe", "ignore"], env: withoutLeakyGitEnv() },
+    { stdio: ["ignore", "pipe", "pipe"], env: withoutLeakyGitEnv() },
   );
   const name = child.stdout.trim();
   return child.status === 0 && name.startsWith(`${remote}/`)
