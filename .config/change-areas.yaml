@@ -820,7 +820,7 @@ areas:
   # same dependents from the package manifests, and a consumer never implies
   # another consumer.
   package-protocol:
-    title: "Stand-in shared protocol (internal, no release line)"
+    title: "Shared protocol: the hosted hub contract and stand-in messages (internal, no release line)"
     category: library
     paths: ["packages/protocol/**"]
     workspace: ["packages/protocol"]

@@ -1,0 +1,432 @@
+/**
+ * Scope: the samples the contract check runs through the old and the new
+ * validators. Valid samples come from the reconciled inventory: every value
+ * an accepted fixture holds where its schema refers to a definition. Hostile
+ * samples are mutations of a valid one whose rejection follows from the
+ * schema alone (an unknown key, an omitted required field, null where null
+ * is not allowed, a number sent as a string, an integer past its bound or
+ * past 2^53, a map key outside its pattern), so both validators must refuse
+ * them. Opaque samples add keys to a map, which must pass unchanged.
+ */
+import { isRecord } from "../../lib/record.ts";
+
+export type Json = Record<string, unknown>;
+
+/** A definition by name; names are unique across the documents. */
+export interface Definitions {
+  get(name: string): Json | undefined;
+}
+
+const REF = /#\/\$defs\/([A-Za-z0-9]+)$/;
+
+export const refName = (ref: unknown): string | undefined =>
+  typeof ref === "string" ? REF.exec(ref)?.[1] : undefined;
+
+/** The node a schema stands for once its references are followed. */
+export function resolved(node: Json, defs: Definitions): Json {
+  let current = node;
+  for (let hops = 0; hops < 32; hops++) {
+    const name = refName(current.$ref);
+    const next = name === undefined ? undefined : defs.get(name);
+    if (next === undefined) return current;
+    current = next;
+  }
+  return current;
+}
+
+/** Whether a node admits null, following references and `oneOf` branches. */
+export function admitsNull(node: Json, defs: Definitions): boolean {
+  const target = resolved(node, defs);
+  if (target.type === "null" || target.const === null) return true;
+  return (
+    Array.isArray(target.oneOf) &&
+    (target.oneOf as Json[]).some((b) => admitsNull(b, defs))
+  );
+}
+
+/**
+ * Every (definition, value) pair inside `value`, read along `schema`: each
+ * value sits where the schema refers to that definition. A `oneOf` is walked
+ * through every branch, so a pair may be a candidate only; the caller keeps
+ * those the old validator accepts.
+ */
+export function harvest(
+  value: unknown,
+  schema: Json,
+  defs: Definitions,
+  into: Map<string, unknown[]>,
+  depth = 0,
+): void {
+  if (depth > 64) return;
+  const name = refName(schema.$ref);
+  if (name !== undefined) {
+    const target = defs.get(name);
+    if (target === undefined) return;
+    const list = into.get(name) ?? [];
+    list.push(value);
+    into.set(name, list);
+    harvest(value, target, defs, into, depth + 1);
+    return;
+  }
+  for (const branch of (schema.oneOf as Json[] | undefined) ?? [])
+    harvest(value, branch, defs, into, depth + 1);
+  if (Array.isArray(value) && isRecord(schema.items))
+    for (const item of value)
+      harvest(item, schema.items, defs, into, depth + 1);
+  if (!isRecord(value)) return;
+  if (isRecord(schema.properties)) {
+    for (const [key, item] of Object.entries(value)) {
+      const child = schema.properties[key];
+      if (isRecord(child)) harvest(item, child, defs, into, depth + 1);
+    }
+  } else if (isRecord(schema.additionalProperties))
+    for (const item of Object.values(value))
+      harvest(item, schema.additionalProperties, defs, into, depth + 1);
+}
+
+/** A mutated sample and why its verdict is known in advance. */
+export interface Hostile {
+  label: string;
+  value: unknown;
+}
+
+/** A sample the validators must both accept and leave unchanged. */
+export interface Opaque {
+  label: string;
+  value: unknown;
+}
+
+/** `workId` → `work_id`; a name without capitals gets a suffix instead. */
+export const snake = (key: string): string => {
+  const out = key.replaceAll(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  return out === key ? `${key}_x` : out;
+};
+
+const clone = <T>(value: T): T => structuredClone(value);
+
+/** `root` with the value at `path` replaced by `make(current)`. */
+function replaced(
+  root: unknown,
+  path: string[],
+  make: (at: unknown) => unknown,
+): unknown {
+  if (path.length === 0) return make(root);
+  const copy = clone(root) as Json;
+  let at = copy;
+  for (const key of path.slice(0, -1)) at = at[key] as Json;
+  const last = path.at(-1) as string;
+  at[last] = make(at[last]);
+  return copy;
+}
+
+const OMIT = Symbol("omit");
+
+function setField(
+  root: unknown,
+  path: string[],
+  key: string,
+  value: unknown,
+): unknown {
+  return replaced(root, path, (at) => {
+    const object = { ...(at as Json) };
+    if (value === OMIT) delete object[key];
+    else object[key] = value;
+    return object;
+  });
+}
+
+function scalarMutations(
+  node: Json,
+  value: unknown,
+  where: string,
+): [string, unknown][] {
+  const out: [string, unknown][] = [];
+  if (
+    Array.isArray(node.enum) ||
+    ("const" in node && typeof node.const === "string")
+  )
+    out.push([`${where}: value outside the enum`, "__not-a-member__"]);
+  if (node.type === "integer" && typeof value === "number") {
+    out.push([`${where}: integer sent as a string`, String(value)]);
+    out.push([`${where}: fraction in an integer`, value + 0.5]);
+    out.push([`${where}: 2^53 (integer overflow)`, 2 ** 53]);
+    if (
+      typeof node.maximum === "number" &&
+      node.maximum < Number.MAX_SAFE_INTEGER
+    )
+      out.push([`${where}: maximum + 1`, node.maximum + 1]);
+  }
+  if (node.type === "number" && typeof value === "number")
+    out.push([`${where}: number sent as a string`, String(value)]);
+  if (node.type === "boolean" && typeof value === "boolean")
+    out.push([`${where}: boolean sent as a string`, String(value)]);
+  if (node.type === "string" && typeof value === "string") {
+    out.push([`${where}: number in a string field`, 42]);
+    if (typeof node.maxLength === "number")
+      out.push([
+        `${where}: longer than maxLength`,
+        value.padEnd(node.maxLength + 1, value.at(-1) ?? "a"),
+      ]);
+  }
+  return out;
+}
+
+function arrayMutations(
+  node: Json,
+  value: unknown[],
+  where: string,
+): [string, unknown][] {
+  const out: [string, unknown][] = [[`${where}: object in a list field`, {}]];
+  if (typeof node.maxItems === "number" && value.length > 0)
+    out.push([
+      `${where}: more than maxItems`,
+      Array.from({ length: node.maxItems + 1 }, () => value[0]),
+    ]);
+  return out;
+}
+
+interface Collect {
+  defs: Definitions;
+  hostile: Hostile[];
+  opaque: Opaque[];
+  root: unknown;
+}
+
+function mapMutations(
+  node: Json,
+  value: Json,
+  path: string[],
+  c: Collect,
+): void {
+  const where = `/${path.join("/")}`;
+  const pattern = (node.propertyNames as Json | undefined)?.pattern;
+  const sampleValue = Object.values(value)[0];
+  if (sampleValue === undefined) return;
+  const room =
+    typeof node.maxProperties === "number"
+      ? node.maxProperties - Object.keys(value).length
+      : 2;
+  if (typeof pattern === "string" && room > 0) {
+    const keys = ["aB", "zz9Q", "workId"]
+      .filter((k) => !(k in value))
+      .slice(0, room);
+    c.opaque.push({
+      label: `${where}: opaque keys ${keys.join(", ")}`,
+      value: replaced(c.root, path, (at) => ({
+        ...(at as Json),
+        ...Object.fromEntries(keys.map((k) => [k, sampleValue])),
+      })),
+    });
+    c.hostile.push({
+      label: `${where}: map key outside its pattern`,
+      value: replaced(c.root, path, (at) => ({
+        ...(at as Json),
+        work_id: sampleValue,
+      })),
+    });
+  }
+  if (typeof node.maxProperties === "number")
+    c.hostile.push({
+      label: `${where}: more than maxProperties keys`,
+      value: replaced(c.root, path, () =>
+        Object.fromEntries(
+          Array.from({ length: (node.maxProperties as number) + 1 }, (_, i) => [
+            `k${i}`,
+            sampleValue,
+          ]),
+        ),
+      ),
+    });
+}
+
+function fieldMutations(
+  node: Json,
+  value: Json,
+  path: string[],
+  c: Collect,
+): void {
+  const where = `/${path.join("/")}`;
+  const properties = node.properties as Record<string, Json>;
+  const required = new Set((node.required as string[]) ?? []);
+  const present = Object.keys(value);
+  const camel = present.find((k) => /[A-Z]/.test(k)) ?? present[0];
+  if (camel !== undefined) {
+    c.hostile.push({
+      label: `${where}: unknown key ${snake(camel)} beside ${camel}`,
+      value: setField(c.root, path, snake(camel), value[camel]),
+    });
+    c.hostile.push({
+      label: `${where}: unknown key ${snake(camel)} in place of ${camel}`,
+      value: replaced(c.root, path, (at) => {
+        const { [camel]: moved, ...rest } = at as Json;
+        return { ...rest, [snake(camel)]: moved };
+      }),
+    });
+  }
+  for (const [key, child] of Object.entries(properties)) {
+    if (required.has(key))
+      c.hostile.push({
+        label: `${where}: required ${key} omitted`,
+        value: setField(c.root, path, key, OMIT),
+      });
+    if (!admitsNull(child, c.defs))
+      c.hostile.push({
+        label: `${where}: null in non-nullable ${key}`,
+        value: setField(c.root, path, key, null),
+      });
+    if (!(key in value)) continue;
+    const target = resolved(child, c.defs);
+    for (const [label, mutated] of scalarMutations(
+      target,
+      value[key],
+      `${where}/${key}`,
+    ))
+      c.hostile.push({ label, value: setField(c.root, path, key, mutated) });
+    if (child.$ref === undefined) mutate(target, value[key], [...path, key], c);
+  }
+}
+
+/** Collects mutations of the value at `path`, descending through inline objects. */
+function mutate(node: Json, value: unknown, path: string[], c: Collect): void {
+  if (isRecord(value) && isRecord(node.properties))
+    fieldMutations(node, value, path, c);
+  else if (
+    isRecord(value) &&
+    node.type === "object" &&
+    isRecord(node.additionalProperties)
+  )
+    mapMutations(node, value, path, c);
+  else if (Array.isArray(value) && node.type === "array") {
+    for (const [label, mutated] of arrayMutations(
+      node,
+      value,
+      `/${path.join("/")}`,
+    ))
+      c.hostile.push({ label, value: replaced(c.root, path, () => mutated) });
+  }
+}
+
+/** The hostile and opaque samples derived from one valid sample of `schema`. */
+export function derived(
+  schema: Json,
+  sample: unknown,
+  defs: Definitions,
+): { hostile: Hostile[]; opaque: Opaque[] } {
+  const c: Collect = { defs, hostile: [], opaque: [], root: sample };
+  const node = resolved(schema, defs);
+  const branches =
+    Array.isArray(node.oneOf) && node.properties === undefined
+      ? (node.oneOf as Json[]).map((b) => resolved(b, defs))
+      : undefined;
+  if (branches !== undefined && isRecord(sample))
+    c.hostile.push({
+      label: "/: unknown key beside a closed branch",
+      value: { ...sample, unknown_key: true },
+    });
+  else mutate(node, sample, [], c);
+  // A nullable wrapper has one branch besides null; its mutations are that branch's.
+  const single = branches?.filter((b) => b.type !== "null" && b.const !== null);
+  const scalarNode = single?.length === 1 ? (single[0] as Json) : node;
+  if (!isRecord(sample) && !Array.isArray(sample))
+    for (const [label, mutated] of scalarMutations(scalarNode, sample, ""))
+      c.hostile.push({ label, value: mutated });
+  c.hostile.push({
+    label: "/: a closed object where this value belongs",
+    value: { unknown_key: true },
+  });
+  if (!admitsNull(node, defs))
+    c.hostile.push({ label: "/: null", value: null });
+  return c;
+}
+
+/** Strings tried, in order, where a pattern constrains a synthesized value. */
+const STRING_SEEDS = ["a", "a1", "ab", "x", "0", "A", "a.b", "a-b", "aa:bb"];
+
+function stringSample(node: Json): string | undefined {
+  const min = typeof node.minLength === "number" ? node.minLength : 0;
+  const max = typeof node.maxLength === "number" ? node.maxLength : 64;
+  const pattern =
+    typeof node.pattern === "string"
+      ? new RegExp(node.pattern, "u")
+      : undefined;
+  for (const seed of STRING_SEEDS) {
+    const text = seed.padEnd(Math.max(min, seed.length), seed.at(-1));
+    if (text.length <= max && (pattern === undefined || pattern.test(text)))
+      return text;
+  }
+  return undefined;
+}
+
+/** Where a synthesized value may come from: harvested values first. */
+export interface Sources {
+  defs: Definitions;
+  /** A valid sample of the named definition, if one is known. */
+  known(name: string): unknown;
+}
+
+function objectSamples(node: Json, sources: Sources, depth: number): unknown[] {
+  const properties = node.properties as Record<string, Json>;
+  const required = new Set((node.required as string[]) ?? []);
+  const minimal: Json = {};
+  const full: Json = {};
+  for (const [key, child] of Object.entries(properties)) {
+    const value = synthesize(child, sources, depth + 1)[0];
+    if (value === undefined) {
+      if (required.has(key)) return [];
+      continue;
+    }
+    full[key] = value;
+    if (required.has(key)) minimal[key] = value;
+  }
+  return [minimal, full];
+}
+
+/**
+ * Candidate values for `node`, built from its schema and the known samples of
+ * the definitions it refers to. The caller keeps a candidate only when the
+ * old validator accepts it, so a wrong guess costs nothing but a retry.
+ */
+export function synthesize(node: Json, sources: Sources, depth = 0): unknown[] {
+  if (depth > 24) return [];
+  const name = refName(node.$ref);
+  if (name !== undefined) {
+    const known = sources.known(name);
+    if (known !== undefined) return [known];
+    const target = sources.defs.get(name);
+    return target === undefined ? [] : synthesize(target, sources, depth + 1);
+  }
+  if ("const" in node) return [node.const];
+  if (Array.isArray(node.enum)) return [node.enum[0]];
+  if (node.type === undefined && Array.isArray(node.oneOf))
+    return (node.oneOf as Json[])
+      .flatMap((b) => synthesize(b, sources, depth + 1))
+      .slice(0, 6);
+  switch (node.type) {
+    case "string": {
+      const text = stringSample(node);
+      return text === undefined ? [] : [text];
+    }
+    case "integer":
+    case "number":
+      return [typeof node.minimum === "number" ? node.minimum : 0];
+    case "boolean":
+      return [true];
+    case "null":
+      return [null];
+    case "array": {
+      const item = synthesize(node.items as Json, sources, depth + 1)[0];
+      const count = Math.max(
+        typeof node.minItems === "number" ? node.minItems : 0,
+        1,
+      );
+      return item === undefined
+        ? [[]]
+        : [Array.from({ length: count }, () => item), []];
+    }
+    case "object":
+      if (isRecord(node.properties)) return objectSamples(node, sources, depth);
+      return [{}];
+    default:
+      return [];
+  }
+}

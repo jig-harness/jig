@@ -333,6 +333,14 @@ dispatcher handler with a replay. `bun run packages`
   access, shells and workers denied. This checks Jig's own artifacts. It
   is not a sandbox.
 
+The hosted hub contract is declared once in `packages/protocol`
+([how it works](../packages/README.md#the-hosted-hub-contract)), and its
+`generate` step writes the schemas, the validators compiled ahead of time,
+the types and the chapters. `bun tools/design/verify-hub-contract.ts`
+holds the declarations to the frozen schemas and runs the fixtures, the
+trace examples and hostile samples derived from them through both the
+reviewed schemas and the generated validators, which must agree.
+
 Review covers what the checks cannot judge: which release line a package
 belongs to, the quality of a replay's assertions and its case counts.
 

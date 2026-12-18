@@ -657,7 +657,10 @@ export const ErrorEnvelope = Type.Object(
             Type.String({ pattern: "^[a-z][A-Za-z0-9]{0,63}$" }),
             Type.Union([
               Type.String({ maxLength: 256 }),
-              Type.Integer(),
+              Type.Integer({
+                minimum: -9007199254740991,
+                maximum: 9007199254740991,
+              }),
               Type.Boolean(),
               Type.Null(),
             ]),

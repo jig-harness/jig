@@ -1,7 +1,7 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
   "version": 1,
-  "aggregateDigest": "eab65d8469ade41f90724c329be5ffccba922974a8af099528a6c2c7a6c2683f",
+  "aggregateDigest": "f7854ba2e75d73df1bef679c4693d7615d9e662d68f7f0c220e16d9d0151153f",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
@@ -51,7 +51,7 @@
     {
       "path": "design/hub-protocol/fixtures",
       "role": "examples",
-      "sha256": "088ef9f8e1d77c686bb91b88597bc1209fcc45592a22ccba0790bc45db0786bf"
+      "sha256": "43b74ab056a728b25a5d8eefae32da32c99ad48897f8f179ade25ea0a9013eb4"
     },
     {
       "path": "design/hub-protocol/ordering-and-recovery.md",
@@ -66,7 +66,7 @@
     {
       "path": "design/hub-protocol/schemas",
       "role": "schemas and operation registry",
-      "sha256": "d57ce10fb60b02072df4462d6c80452c8104603b4ce2178842bd0255b666df20"
+      "sha256": "87fb8a253ee94cc15bf2623b51057e69c2c10c7bd1b0a726862fb15992b6982a"
     },
     {
       "path": "design/hub-protocol/traces.md",
@@ -76,7 +76,7 @@
     {
       "path": "design/hub-protocol/typebox-blueprint.md",
       "role": "generator blueprint",
-      "sha256": "89384beb7a806ca79c6655c0f151a89a16f9fc5f8f1a2e4ec59acc297b732236"
+      "sha256": "8b91d6ab3515a6f9a819c433fa7a6f5e83d0118e4088ff0b69e64c98c1a1be45"
     },
     {
       "path": "design/hub-protocol/verification-matrix.md",

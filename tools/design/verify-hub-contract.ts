@@ -1,0 +1,450 @@
+#!/usr/bin/env bun
+/**
+ * Scope: the portable contract check (`bun tools/design/verify-hub-contract.ts`).
+ * It proves the TypeBox declarations in `packages/protocol/src/contract/`
+ * reproduce the frozen contract and that the validators generated from them
+ * judge values as the reviewed schemas do:
+ *
+ * 1. Regeneration: the package's generate step runs, changes no tracked file,
+ *    writes only ignored outputs, and matches a second, in-process run byte
+ *    for byte.
+ * 2. Unchanged output: each generated schema equals the frozen one under
+ *    `design/hub-protocol/schemas/` (a `const` fixes its own type).
+ * 3. Old and new validators: Ajv over the frozen schemas (old) and the
+ *    generated modules (new) must agree on every fixture in
+ *    `design/hub-protocol/fixtures/manifest.json`, on valid samples
+ *    harvested from the accepted fixtures, on hostile mutations of them,
+ *    which both must refuse, and on opaque map keys, which both must accept
+ *    without changing the value. Every generated validator gets at least one
+ *    valid and one invalid sample.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import Ajv2020 from "ajv/dist/2020";
+import { isRecord } from "../../lib/record.ts";
+import {
+  type ContractDocument,
+  DOCUMENTS,
+  type Registry,
+  registry,
+} from "../../packages/protocol/src/contract/index.ts";
+import { contractOutputs } from "../../packages/protocol/scripts/contract/outputs.ts";
+import {
+  type Definitions,
+  derived,
+  harvest,
+  type Json,
+  synthesize,
+} from "./hub-contract-samples.ts";
+import { registerSchemas, TRACE_JSON_BLOCK_RE } from "./verify-hub-protocol.ts";
+
+const PACKAGE = "packages/protocol";
+const FROZEN = "design/hub-protocol/schemas";
+const FIXTURES = "design/hub-protocol/fixtures";
+/** Valid samples kept per definition: enough variety, bounded time. */
+const SAMPLES_PER_DEFINITION = 3;
+
+type Check = (value: unknown) => boolean;
+
+export interface ContractReport {
+  failures: string[];
+  counts: {
+    definitions: number;
+    fixtures: number;
+    valid: number;
+    hostile: number;
+    opaque: number;
+    /** Definitions whose valid samples were built from their schema, not found in the inventory. */
+    synthesized: number;
+  };
+  /** Milliseconds per phase, in the order they ran. */
+  timings: Record<string, number>;
+}
+
+/** Sorted keys; a `const` fixes its own type, so a `type` beside it is dropped. */
+export function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!isRecord(value)) return value;
+  const copy: Json = { ...value };
+  if ("const" in copy) delete copy.type;
+  return Object.fromEntries(
+    Object.keys(copy)
+      .sort()
+      .map((key) => [key, canonical(copy[key])]),
+  );
+}
+
+/** The tree's state where generation could write: the package and the frozen inputs. */
+const status = (root: string): string =>
+  spawnSync(
+    "git",
+    [
+      "-C",
+      root,
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+      "--",
+      PACKAGE,
+      "design/hub-protocol",
+    ],
+    { encoding: "utf8" },
+  ).stdout;
+
+/** Phase 1: run the generator and hold its outputs to the tree and to a second run. */
+function regenerate(
+  root: string,
+  outputs: ReadonlyMap<string, string>,
+  failures: string[],
+): void {
+  const before = status(root);
+  const run = spawnSync(process.execPath, ["scripts/generate.ts"], {
+    cwd: join(root, PACKAGE),
+    encoding: "utf8",
+  });
+  if (run.status !== 0) {
+    failures.push(`generate failed: ${(run.stderr || run.stdout).trim()}`);
+    return;
+  }
+  const after = status(root);
+  if (after !== before)
+    failures.push(`regeneration changed the tree:\n${after}`);
+  const ignored = spawnSync("git", [
+    "-C",
+    root,
+    "check-ignore",
+    "-q",
+    `${PACKAGE}/generated/contract/index.ts`,
+  ]);
+  if (ignored.status !== 0)
+    failures.push(
+      `${PACKAGE}/generated/ is not ignored, so its outputs would become tracked inputs`,
+    );
+  for (const [path, text] of outputs) {
+    const file = join(root, PACKAGE, "generated", path);
+    if (!existsSync(file) || readFileSync(file, "utf8") !== text)
+      failures.push(
+        `generated/${path} differs from a second run of the generator`,
+      );
+  }
+}
+
+/** Phase 2: each generated schema document equals the frozen one. */
+function unchangedOutput(
+  root: string,
+  outputs: ReadonlyMap<string, string>,
+  documents: readonly ContractDocument[],
+  failures: string[],
+): void {
+  for (const file of [...documents.map((d) => d.file), "registry.json"]) {
+    const frozenPath = join(root, FROZEN, file);
+    const generated = outputs.get(`contract/schemas/${file}`);
+    if (!existsSync(frozenPath) || generated === undefined) {
+      failures.push(
+        `${file}: missing on one side (frozen ${existsSync(frozenPath)}, generated ${generated !== undefined})`,
+      );
+      continue;
+    }
+    const frozen = canonical(
+      JSON.parse(readFileSync(frozenPath, "utf8")),
+    ) as Json;
+    const fresh = canonical(JSON.parse(generated)) as Json;
+    const frozenDefs = (frozen.$defs ?? {}) as Json;
+    const freshDefs = (fresh.$defs ?? {}) as Json;
+    for (const name of new Set([
+      ...Object.keys(frozenDefs),
+      ...Object.keys(freshDefs),
+    ]))
+      if (JSON.stringify(frozenDefs[name]) !== JSON.stringify(freshDefs[name]))
+        failures.push(
+          `${file}#/$defs/${name}: the declaration does not reproduce the frozen schema`,
+        );
+    const { $defs: _a, ...frozenRest } = frozen;
+    const { $defs: _b, ...freshRest } = fresh;
+    if (JSON.stringify(frozenRest) !== JSON.stringify(freshRest))
+      failures.push(
+        `${file}: the document fields ($id, title, registry entries) differ from the frozen file`,
+      );
+  }
+}
+
+/** The old and new validators by definition name, and the frozen definitions. */
+export interface Judges {
+  old: Map<string, Check>;
+  fresh: Map<string, Check>;
+  defs: Definitions & Map<string, Json>;
+}
+
+export async function judges(
+  root: string,
+  documents: readonly ContractDocument[],
+  failures: string[],
+): Promise<Judges> {
+  const ajv = new Ajv2020({ strict: true, allErrors: true });
+  const { schemaIdByFile, schemaDocsByFile } = registerSchemas(
+    join(root, FROZEN),
+    ajv,
+    failures,
+  );
+  const old = new Map<string, Check>();
+  const defs = new Map<string, Json>();
+  for (const [file, doc] of schemaDocsByFile)
+    for (const [name, schema] of Object.entries((doc.$defs ?? {}) as Json)) {
+      defs.set(name, schema as Json);
+      const validate = ajv.getSchema(
+        `${schemaIdByFile.get(file)}#/$defs/${name}`,
+      );
+      if (validate !== undefined)
+        old.set(name, (value) => validate(value) === true);
+    }
+  // Loaded at run time: the generated modules exist only after phase 1.
+  const index = join(root, PACKAGE, "generated/contract/validators.ts");
+  const module = (await import(index)) as { validators: Record<string, Check> };
+  const fresh = new Map(Object.entries(module.validators));
+  for (const doc of documents)
+    for (const name of Object.keys(doc.definitions)) {
+      if (!fresh.has(name))
+        failures.push(`${doc.file}#/$defs/${name}: no generated validator`);
+      if (!old.has(name))
+        failures.push(
+          `${doc.file}#/$defs/${name}: no frozen schema to compare with`,
+        );
+    }
+  for (const name of fresh.keys())
+    if (!documents.some((d) => Object.hasOwn(d.definitions, name)))
+      failures.push(`generated validator ${name} has no declaration`);
+  return { old, fresh, defs };
+}
+
+interface FixtureEntry {
+  path: string;
+  schemaRef: string;
+  expect: "accept" | "reject";
+  expectedKeywords?: string[];
+}
+
+/** Phase 3: every fixture, judged by both; the accepted ones also seed samples. */
+export function fixtures(
+  root: string,
+  j: Judges,
+  harvested: Map<string, unknown[]>,
+  failures: string[],
+): number {
+  const manifest = JSON.parse(
+    readFileSync(join(root, FIXTURES, "manifest.json"), "utf8"),
+  ) as { fixtures: FixtureEntry[] };
+  for (const entry of manifest.fixtures) {
+    const name = /#\/\$defs\/([A-Za-z0-9]+)$/.exec(entry.schemaRef)?.[1] ?? "";
+    const [old, fresh] = [j.old.get(name), j.fresh.get(name)];
+    if (old === undefined || fresh === undefined) {
+      failures.push(
+        `fixture ${entry.path}: no validator for ${entry.schemaRef}`,
+      );
+      continue;
+    }
+    const value: unknown = JSON.parse(
+      readFileSync(join(root, FIXTURES, entry.path), "utf8"),
+    );
+    const [o, n] = [old(value), fresh(value)];
+    if (o !== n)
+      failures.push(
+        `fixture ${entry.path}: old ${o ? "accepts" : "refuses"}, new ${n ? "accepts" : "refuses"}`,
+      );
+    if (entry.expect === "accept" && !n)
+      failures.push(
+        `fixture ${entry.path}: expected acceptance, the generated validator refuses`,
+      );
+    if (entry.expectedKeywords !== undefined && n)
+      failures.push(
+        `fixture ${entry.path}: expected a schema refusal, the generated validator accepts`,
+      );
+    if (entry.expect === "accept")
+      harvest(value, { $ref: entry.schemaRef }, j.defs, harvested);
+  }
+  return manifest.fixtures.length;
+}
+
+/** Phase 3b: the trace blocks are reconciled examples too; harvest those the old validator accepts. */
+export function traces(
+  root: string,
+  j: Judges,
+  harvested: Map<string, unknown[]>,
+): void {
+  const text = readFileSync(
+    join(root, "design/hub-protocol/traces.md"),
+    "utf8",
+  );
+  for (const match of text.matchAll(TRACE_JSON_BLOCK_RE)) {
+    const schemaRef = match[1];
+    if (schemaRef === undefined) continue;
+    const name = /#\/\$defs\/([A-Za-z0-9]+)$/.exec(schemaRef)?.[1] ?? "";
+    const value: unknown = JSON.parse(match[2] ?? "null");
+    if (j.old.get(name)?.(value) === true)
+      harvest(value, { $ref: schemaRef }, j.defs, harvested);
+  }
+}
+
+/** The first distinct candidates the old validator accepts. */
+function validSamples(
+  name: string,
+  candidates: unknown[],
+  j: Judges,
+): unknown[] {
+  const old = j.old.get(name);
+  const seen = new Set<string>();
+  const out: unknown[] = [];
+  for (const candidate of candidates) {
+    const key = JSON.stringify(candidate);
+    if (seen.has(key) || old === undefined || !old(candidate)) continue;
+    seen.add(key);
+    out.push(candidate);
+    if (out.length === SAMPLES_PER_DEFINITION) break;
+  }
+  return out;
+}
+
+/** Phase 4: valid, hostile and opaque samples for every definition. */
+export function samples(
+  j: Judges,
+  harvested: Map<string, unknown[]>,
+  report: ContractReport,
+): void {
+  const { failures, counts } = report;
+  for (const [name, fresh] of j.fresh) {
+    const old = j.old.get(name);
+    const schema = j.defs.get(name);
+    if (old === undefined || schema === undefined) continue;
+    let valid = validSamples(name, harvested.get(name) ?? [], j);
+    if (valid.length === 0) {
+      const sources = {
+        defs: j.defs,
+        known: (ref: string) =>
+          validSamples(ref, harvested.get(ref) ?? [], j)[0],
+      };
+      valid = validSamples(name, synthesize(schema, sources), j);
+      if (valid.length > 0) counts.synthesized++;
+    }
+    if (valid.length === 0) {
+      failures.push(
+        `${name}: neither the inventory nor its schema gives a valid sample for its validator; add a fixture`,
+      );
+      continue;
+    }
+    let refused = 0;
+    for (const sample of valid) {
+      counts.valid++;
+      if (!fresh(sample))
+        failures.push(
+          `${name}: the generated validator refuses a sample the frozen schema accepts: ${JSON.stringify(sample).slice(0, 200)}`,
+        );
+      const { hostile, opaque } = derived(schema, sample, j.defs);
+      for (const h of hostile) {
+        counts.hostile++;
+        const [o, n] = [old(h.value), fresh(h.value)];
+        if (!o && !n) refused++;
+        else
+          failures.push(
+            `${name} ${h.label}: old ${o ? "accepts" : "refuses"}, new ${n ? "accepts" : "refuses"}; both must refuse`,
+          );
+      }
+      for (const p of opaque) {
+        counts.opaque++;
+        const before = JSON.stringify(p.value);
+        const [o, n] = [old(p.value), fresh(p.value)];
+        if (!(o && n))
+          failures.push(
+            `${name} ${p.label}: old ${o ? "accepts" : "refuses"}, new ${n ? "accepts" : "refuses"}; both must accept`,
+          );
+        if (JSON.stringify(p.value) !== before)
+          failures.push(`${name} ${p.label}: validation changed the value`);
+      }
+    }
+    if (refused === 0)
+      failures.push(
+        `${name}: no invalid sample could be derived for its validator`,
+      );
+  }
+}
+
+const timed = async <T>(
+  timings: Record<string, number>,
+  phase: string,
+  run: () => T | Promise<T>,
+): Promise<T> => {
+  const start = performance.now();
+  try {
+    return await run();
+  } finally {
+    timings[phase] = Math.round(performance.now() - start);
+  }
+};
+
+/** Runs every phase against the tree at `root`. */
+export async function verifyHubContract(
+  root: string,
+  documents: readonly ContractDocument[] = DOCUMENTS,
+  contractRegistry: Registry = registry,
+): Promise<ContractReport> {
+  const report: ContractReport = {
+    failures: [],
+    counts: {
+      definitions: 0,
+      fixtures: 0,
+      valid: 0,
+      hostile: 0,
+      opaque: 0,
+      synthesized: 0,
+    },
+    timings: {},
+  };
+  const { failures, timings } = report;
+  let outputs: Map<string, string>;
+  try {
+    outputs = await timed(timings, "declarations", () =>
+      contractOutputs(documents, contractRegistry),
+    );
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+    return report;
+  }
+  report.counts.definitions = documents.reduce(
+    (n, d) => n + Object.keys(d.definitions).length,
+    0,
+  );
+  await timed(timings, "regenerate", () => regenerate(root, outputs, failures));
+  await timed(timings, "unchanged output", () =>
+    unchangedOutput(root, outputs, documents, failures),
+  );
+  if (failures.length > 0) return report;
+  const j = await timed(timings, "load validators", () =>
+    judges(root, documents, failures),
+  );
+  const harvested = new Map<string, unknown[]>();
+  report.counts.fixtures = await timed(timings, "fixtures", () =>
+    fixtures(root, j, harvested, failures),
+  );
+  await timed(timings, "traces", () => traces(root, j, harvested));
+  await timed(timings, "samples", () => samples(j, harvested, report));
+  return report;
+}
+
+if (import.meta.main) {
+  const root = resolve(import.meta.dir, "..", "..");
+  const start = performance.now();
+  const report = await verifyHubContract(root);
+  const total = Math.round(performance.now() - start);
+  const phases = Object.entries(report.timings)
+    .map(([p, ms]) => `${p} ${ms} ms`)
+    .join(", ");
+  if (report.failures.length > 0) {
+    console.error(`hub contract: ${report.failures.length} failure(s)`);
+    for (const failure of report.failures) console.error(`  - ${failure}`);
+    console.error(`(${phases}; total ${total} ms)`);
+    process.exit(1);
+  }
+  const c = report.counts;
+  console.log(
+    `hub contract: OK — ${c.definitions} definitions, ${c.fixtures} fixtures, ${c.valid} valid, ${c.hostile} hostile and ${c.opaque} opaque samples agree; ${c.synthesized} definitions sampled from their schema (${phases}; total ${total} ms)`,
+  );
+}

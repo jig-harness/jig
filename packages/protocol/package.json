@@ -4,10 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./contract": "./src/contract/entry.ts"
   },
   "scripts": {
     "generate": "bun scripts/generate.ts && bun ../../tools/packages/task.ts generate",
     "typecheck": "bun ../../tools/packages/task.ts typecheck"
+  },
+  "dependencies": {
+    "typebox": "1.4.9"
   }
 }
