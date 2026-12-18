@@ -30,11 +30,21 @@ export const cell = (text: string) =>
 
 /** Cap a list at LIST_LIMIT lines, naming the rest. */
 export function capLines(lines: readonly string[]): string[] {
-  if (lines.length <= LIST_LIMIT) return [...lines];
-  return [
-    ...lines.slice(0, LIST_LIMIT),
-    `- and ${lines.length - LIST_LIMIT} more`,
-  ];
+  return capItems(lines, (line) => line);
+}
+
+/**
+ * Cap a list at LIST_LIMIT items, naming the rest; `format` renders only the
+ * items kept, so a long list is never formatted in full before the cut.
+ */
+export function capItems<T>(
+  items: readonly T[],
+  format: (item: T) => string,
+): string[] {
+  const shown = items.slice(0, LIST_LIMIT).map(format);
+  return items.length <= LIST_LIMIT
+    ? shown
+    : [...shown, `- and ${items.length - LIST_LIMIT} more`];
 }
 
 /** Cut `text` between lines at BODY_LIMIT, appending `tail` when it was cut. */
