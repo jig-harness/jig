@@ -62,7 +62,15 @@ export async function browserSuite() {
   };
 
   afterAll(async () => {
-    for (const server of running.values()) await (await server).stop();
+    // Every fixture server is stopped, even when one fails to stop: stopping
+    // them together keeps one stalled server from leaving the rest running.
+    const results = await Promise.allSettled(
+      [...running.values()].map(async (server) => (await server).stop()),
+    );
+    const failure = results.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    if (failure !== undefined) throw failure.reason;
   });
 
   return {

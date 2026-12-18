@@ -10,7 +10,7 @@
 # that launches a browser runs this.
 set -euo pipefail
 shipped=/etc/apparmor.d/chrome
-if [ -e "$shipped" ]; then
+if [[ -e "$shipped" ]]; then
   if ! sudo grep -Eq '^[[:space:]]*userns,' "$shipped"; then
     echo "::error::$shipped attaches Chrome but does not allow user namespaces"
     exit 1

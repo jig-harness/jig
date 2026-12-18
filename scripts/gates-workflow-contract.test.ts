@@ -63,10 +63,17 @@ test("a nightly matrix job names each platform with its matching runner and no o
   for (const include of [
     undefined,
     "macos",
+    [null],
     [{ os: "macos" }],
     [{ os: "macos", runner: "windows-latest" }],
     [{ os: "macos", runner: "macos-latest", extra: true }],
     [{ os: 1, runner: "1-latest" }],
+    [{ os: "macos", runner: "macos-latest" }, null],
+    [
+      { os: "macos", runner: "macos-latest" },
+      { os: "windows", runner: "windows-latest" },
+      { os: "macos" },
+    ],
   ])
     expect(nightlyMatrixPlatforms(job(include))).toEqual([]);
 });

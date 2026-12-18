@@ -61,11 +61,16 @@ export function nightlyMatrixPlatforms(job: MatrixJob): string[] {
   const rows = include as Record<string, unknown>[];
   const valid = rows.every(
     (row) =>
+      typeof row === "object" &&
+      row !== null &&
+      !Array.isArray(row) &&
       Object.keys(row).length === 2 &&
       typeof row.os === "string" &&
       row.runner === `${row.os}-latest`,
   );
-  return valid ? rows.map((row) => String(row.os)).sort() : [];
+  return valid
+    ? rows.map((row) => String(row.os)).sort((a, b) => a.localeCompare(b))
+    : [];
 }
 
 /**

@@ -17,6 +17,26 @@ class BrowserCheckError extends Error {
 
 const SERVE = join(import.meta.dir, "..", "serve-fixture.ts");
 const DEADLINE_MS = 15_000;
+/** How long the fixture server is given to stop before it is killed. */
+const STOP_DEADLINE_MS = 5_000;
+
+/** `wait`'s answer, or `undefined` when `ms` passes first; the timer is cleared either way. */
+async function withDeadline<T>(
+  ms: number,
+  wait: Promise<T>,
+): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      wait,
+      new Promise<undefined>((settle) => {
+        timer = setTimeout(() => settle(undefined), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function chromiumPath(): string | null {
   // JIG_CHROMIUM is this suite's own override; JIG_TEST_CHROMIUM is the one CI
@@ -100,12 +120,23 @@ export async function start(scenario: ScenarioId): Promise<Served> {
       // Ending a process from outside on Windows bypasses its handlers, so
       // the server is asked to stop over its stdin, which it answers on
       // every platform by closing its listener and temporary state and
-      // exiting 0. A server that already exited fails its assertion below.
+      // exiting 0. The graceful attempt is bounded: a server that ignores
+      // the request is killed and reaped, and the stall is reported here
+      // rather than waiting on an outer timeout with other fixtures left.
+      // A server that already exited fails its assertion below.
       try {
         await child.stdin.write("stop\n");
         await child.stdin.end();
       } catch {
         // Its exit status is the assertion below.
+      }
+      const exitCode = await withDeadline(STOP_DEADLINE_MS, child.exited);
+      if (exitCode === undefined) {
+        child.kill("SIGKILL");
+        const reaped = await withDeadline(STOP_DEADLINE_MS, child.exited);
+        throw new BrowserCheckError(
+          `the ${scenario} fixture server did not stop within ${STOP_DEADLINE_MS} ms (SIGKILL${reaped === undefined ? " not yet reaped" : ` exit ${reaped}`})`,
+        );
       }
       await expectSpawnExited(child, 0, `the ${scenario} fixture server`);
     },
