@@ -1,0 +1,159 @@
+{
+  "id": "reopened-thread",
+  "title": "A resolved thread that gets a new comment blocks the merge until its new revision is resolved",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1"],
+    "pages": [1]
+  },
+  "steps": [
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 20,
+      "do": "propose",
+      "order": "o-1",
+      "disposition": "fixed",
+      "replies": ["thread th-1@1"]
+    },
+    {
+      "at": 30,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 40,
+      "do": "result",
+      "coverage": "complete"
+    },
+    {
+      "at": 50,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@1"
+    },
+    {
+      "at": 60,
+      "do": "change",
+      "findings": ["thread th-1@2"],
+      "evidenceRevision": 83,
+      "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "at": 70,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 80,
+      "do": "restart",
+      "attempt": 2
+    },
+    {
+      "at": 90,
+      "do": "read"
+    },
+    {
+      "at": 100,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 0
+    },
+    {
+      "at": 110,
+      "do": "propose",
+      "order": "o-2"
+    },
+    {
+      "at": 120,
+      "do": "settle",
+      "order": "o-2"
+    },
+    {
+      "at": 125,
+      "do": "write",
+      "kind": "push"
+    },
+    {
+      "at": 130,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 140,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@1"
+    },
+    {
+      "at": 150,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@2"
+    },
+    {
+      "at": 160,
+      "do": "write",
+      "kind": "merge"
+    }
+  ],
+  "expect": {
+    "findings": ["thread th-1@2"],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-2",
+        "attempt": 2,
+        "offset": 0,
+        "count": 1
+      }
+    ],
+    "refusals": [
+      {
+        "at": 70,
+        "code": "stale-revision"
+      },
+      {
+        "at": 125,
+        "code": "proposal-mismatch"
+      },
+      {
+        "at": 130,
+        "code": "effect-forbidden"
+      },
+      {
+        "at": 140,
+        "code": "stale-revision"
+      }
+    ],
+    "covered": true,
+    "reviewSatisfied": true,
+    "admittedWrites": [50, 150, 160]
+  }
+}

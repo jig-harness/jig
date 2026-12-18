@@ -215,11 +215,14 @@ test("only an opted-in dispatch launch runs the targeted form", async () => {
   expect(targeted.dispatch).toBe(true);
   expect(names(targeted)).not.toContain(full);
   expect(names(targeted)).toContain("bun run audit");
+  expect(names(targeted)).toContain("bun run quality --changed-only");
+  expect(names(targeted)).not.toContain("bun run packages");
   expect(omittedDispatchChecks(targeted.stages)).toBe(
     "CI checks omitted: bun run deadcode, bun run quality, bun run build, bun run packages",
   );
+  const expectedWorkers = process.platform === "win32" ? 1 : 4;
   expect(targeted.stages.at(-1)?.name).toBe(
-    "RESOURCE_LOCK_BYPASS=1 bun scripts/test.ts --parallel=1 --timeout 60000 ./lib/bare.test.ts ./lib/plain.test.ts ./lib/thing.test.ts ./other/dollar.test.ts ./other/escaped.test.ts ./other/late.test.ts ./other/widget.test.ts",
+    `bun scripts/test.ts --parallel=${expectedWorkers} --timeout 60000 ./lib/bare.test.ts ./lib/plain.test.ts ./lib/thing.test.ts ./other/dollar.test.ts ./other/escaped.test.ts ./other/late.test.ts ./other/prefix.test.ts ./other/template.test.ts ./other/widget.test.ts`,
   );
   for (const run of [
     gateRun(false, undefined, off, launch),
@@ -358,15 +361,19 @@ test("the configuration layers decide the targeted form, the environment last", 
   expect(gateRun(false, undefined, on, launch).dispatch).toBe(true);
 });
 
-test("the targeted tests run outside the lock, without the line's variables", async () => {
+test("the targeted tests take a worker-sized lock share, without the line's variables", async () => {
   const { dispatchPlan } = await import("./gates.ts");
-  const stage = dispatchPlan(["scripts/example.test.ts"], {
-    JIG_LAUNCH: launch.JIG_LAUNCH,
-    JIG_DISPATCHED_FROM: launch.JIG_LAUNCH,
-    DRIVE_PR_TARGET: "14",
-    PATH: "/bin",
-  }).at(-1);
-  expect(stage).toMatchObject({
+  const single = dispatchPlan(
+    ["scripts/example.test.ts"],
+    {
+      JIG_LAUNCH: launch.JIG_LAUNCH,
+      JIG_DISPATCHED_FROM: launch.JIG_LAUNCH,
+      DRIVE_PR_TARGET: "14",
+      PATH: "/bin",
+    },
+    { platform: "linux" },
+  ).at(-1);
+  expect(single).toMatchObject({
     command: [
       "scripts/test.ts",
       "--parallel=1",
@@ -374,12 +381,29 @@ test("the targeted tests run outside the lock, without the line's variables", as
       "60000",
       "./scripts/example.test.ts",
     ],
-    env: { PATH: "/bin", RESOURCE_LOCK_BYPASS: "1" },
+    env: { PATH: "/bin", LOCK_RUN_COST: "1" },
   });
-  expect(Object.keys((stage as { env: object }).env).sort()).toEqual([
+  expect(Object.keys((single as { env: object }).env).sort()).toEqual([
+    "LOCK_RUN_COST",
     "PATH",
-    "RESOURCE_LOCK_BYPASS",
   ]);
+  const triple = dispatchPlan(
+    ["scripts/a.test.ts", "scripts/b.test.ts", "scripts/c.test.ts"],
+    { PATH: "/bin" },
+    { platform: "linux" },
+  ).at(-1);
+  expect(triple).toMatchObject({
+    command: [
+      "scripts/test.ts",
+      "--parallel=3",
+      "--timeout",
+      "60000",
+      "./scripts/a.test.ts",
+      "./scripts/b.test.ts",
+      "./scripts/c.test.ts",
+    ],
+    env: { PATH: "/bin", LOCK_RUN_COST: "3" },
+  });
 });
 
 test("the website's tests run only where its dependencies are installed", async () => {
@@ -432,14 +456,15 @@ test("a catalog the gates cannot read leaves the test stage unable to check, and
   );
 });
 
-test("a test whose imports cannot be read stops the selection", async () => {
+test("an unscannable test counts as reached rather than being silently dropped", async () => {
   const { dispatchTestPaths } = await import("./dispatch-gates.ts");
   const root = changedRepository("gates:\n  dispatch_fast: true\n");
   writeFileSync(join(root, "other/broken.test.ts"), "const = ;\n");
   git(root, "add", "other/broken.test.ts");
   git(root, "commit", "-qm", "an unchanged test the parser cannot read");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
-  expect(() => dispatchTestPaths(root)).toThrow("other/broken.test.ts");
+  writeFileSync(join(root, "lib/thing.ts"), "export const thing = 3;\n");
+  expect(dispatchTestPaths(root).tests).toContain("other/broken.test.ts");
 });
 
 test("a change that selects no test adds no test stage", async () => {
@@ -452,10 +477,20 @@ test("a change that selects no test adds no test stage", async () => {
     "bun run --cwd packages/protocol generate",
     ...quick,
     "bun run audit",
+    "bun run quality --changed-only",
+  ]);
+  expect(
+    dispatchPlan([], {}, { packages: true }).map((stage) => stage.name),
+  ).toEqual([
+    ...quick,
+    "bun run --cwd packages/protocol generate",
+    "bun run audit",
+    "bun run quality --changed-only",
+    "bun run packages",
   ]);
 });
 
-test("targeted gates select changed tests and nearby tests named for changed sources", async () => {
+test("targeted gates select changed tests, nearby tests and reached tests", async () => {
   const { selectDispatchTests } = await import("./dispatch-gates.ts");
   expect(
     selectDispatchTests(
@@ -473,8 +508,7 @@ test("targeted gates select changed tests and nearby tests named for changed sou
         "plugin/other/__tests__/run.test.ts",
         "scripts/gates-plan.test.ts",
       ],
-      (test) =>
-        test.endsWith("/session.test.ts") ? ["plugin/dispatch/lib/run.ts"] : [],
+      ["plugin/dispatch/__tests__/session.test.ts"],
     ),
   ).toEqual({
     tests: [
@@ -487,14 +521,14 @@ test("targeted gates select changed tests and nearby tests named for changed sou
   });
 });
 
-test("the limit keeps changed tests first, then nearby ones, then importers", async () => {
+test("the limit keeps changed tests first, then nearby ones, then reached tests", async () => {
   const { selectDispatchTests } = await import("./dispatch-gates.ts");
-  const importers = ["a", "b", "c", "d"].map((name) => `t/${name}.test.ts`);
+  const reached = ["a", "b", "c", "d"].map((name) => `t/${name}.test.ts`);
   const select = (limit: number) =>
     selectDispatchTests(
       ["lib/run.ts", "t/z.test.ts"],
-      [...importers, "t/z.test.ts", "lib/run.test.ts"],
-      (test) => (importers.includes(test) ? ["lib/run.ts"] : []),
+      [...reached, "t/z.test.ts", "lib/run.test.ts"],
+      reached,
       limit,
     );
   expect(select(3)).toEqual({

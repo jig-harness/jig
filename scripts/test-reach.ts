@@ -5,7 +5,9 @@
 // and gives no edge) and, since tests also start scripts and read data files
 // by path, each file of the test code that names its file name. A Markdown file
 // gives no such edge unless it is a fixture (under a `fixtures/` directory),
-// so a change to prose alone reaches no test. CI's test legs run the test files the walk reaches (scripts/area-validation.ts).
+// so a change to prose alone reaches no test, except the documents the hub
+// storage verifiers parse (design/hub-storage), which lead to the tests that
+// import those verifiers. CI's test legs run the test files the walk reaches (scripts/area-validation.ts).
 //
 // Every doubt falls toward running more: a code file that cannot be read or
 // scanned may import anything, so it counts as reached by every change. The
@@ -70,7 +72,7 @@ const IMPLIED = [
  * scanned once rather than from every position.
  */
 const FILE_NAME =
-  /(?<![\w./-])[\w./-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|sh|py|ya?ml|json|toml|txt|tsv|md)\b/g;
+  /(?<![\w./-])[\w./-]+\.(?:tsx?|mts|cts|jsx?|mjs|cjs|sh|py|ya?ml|json|toml|txt|tsv|sql|md)\b/g;
 
 /** An import or re-export of types alone: its path names nothing that runs. */
 const TYPE_ONLY =
@@ -79,9 +81,23 @@ const TYPE_ONLY =
 /** Helpers beside the tests: they start scripts on the tests' behalf. */
 const TEST_SUPPORT = /(?:^|\/)(?:__tests__|test-helpers)\//;
 
-/** Prose leads to tests only as a fixture, which a test reads as data. */
+/**
+ * Verifier sources that read the parsed documents and data files themselves;
+ * the names they spell lead to them, and their importers lead to the tests.
+ */
+const VERIFIER_INPUTS = /^design\/hub-storage\/[^/]+\.ts$/;
+
+/**
+ * Documents a verifier parses as its input, so a change to one is a change to
+ * what its test checks. Other prose reaches no test.
+ */
+const PARSED_DOCUMENTS = /^design\/hub-storage\/[^/]+\.md$/;
+
+/** Prose leads to tests only as a fixture or parsed document, which a test reads as data. */
 const isProse = (file: string) =>
-  /\.md$/.test(file) && !/(?:^|\/)fixtures\//.test(file);
+  /\.md$/.test(file) &&
+  !/(?:^|\/)fixtures\//.test(file) &&
+  !PARSED_DOCUMENTS.test(file);
 
 const isDeclaration = (file: string) => /\.d\.[cm]?ts$/.test(file);
 
@@ -205,7 +221,12 @@ function addEdges(
   );
   edges.imports.set(file, targets);
   for (const target of targets) append(edges.importers, target, file);
-  if (!tests.has(file) && !TEST_SUPPORT.test(file)) return;
+  if (
+    !tests.has(file) &&
+    !TEST_SUPPORT.test(file) &&
+    !VERIFIER_INPUTS.test(file)
+  )
+    return;
   const text = source.replace(TYPE_ONLY, "");
   for (const spelled of new Set(text.match(FILE_NAME))) {
     const path = spelled.replace(/^(?:\.{0,2}\/)+/, "");

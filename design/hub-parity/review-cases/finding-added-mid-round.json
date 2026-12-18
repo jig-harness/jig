@@ -1,0 +1,166 @@
+{
+  "id": "finding-added-mid-round",
+  "title": "A finding added after a handoff needs a new attempt that starts at zero",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-2@1", "review-body body-1/f-1@1"],
+    "pages": [1, 1]
+  },
+  "steps": [
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 20,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 30,
+      "do": "propose",
+      "order": "o-1",
+      "disposition": "fixed"
+    },
+    {
+      "at": 40,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 50,
+      "do": "change",
+      "findings": [
+        "thread th-2@1",
+        "thread th-1@1",
+        "review-body body-1/f-1@1"
+      ],
+      "pages": [2, 1],
+      "evidenceRevision": 83,
+      "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "at": 60,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 1
+    },
+    {
+      "at": 70,
+      "do": "read"
+    },
+    {
+      "at": 75,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 0
+    },
+    {
+      "at": 80,
+      "do": "restart",
+      "attempt": 2
+    },
+    {
+      "at": 90,
+      "do": "read"
+    },
+    {
+      "at": 100,
+      "do": "handoff",
+      "order": "o-3",
+      "offset": 0
+    },
+    {
+      "at": 110,
+      "do": "propose",
+      "order": "o-3",
+      "disposition": "fixed"
+    },
+    {
+      "at": 120,
+      "do": "settle",
+      "order": "o-3"
+    },
+    {
+      "at": 130,
+      "do": "read",
+      "offset": 2
+    },
+    {
+      "at": 140,
+      "do": "handoff",
+      "order": "o-4",
+      "offset": 2
+    },
+    {
+      "at": 150,
+      "do": "propose",
+      "order": "o-4"
+    },
+    {
+      "at": 160,
+      "do": "settle",
+      "order": "o-4"
+    },
+    {
+      "at": 170,
+      "do": "write",
+      "kind": "push"
+    }
+  ],
+  "expect": {
+    "findings": ["thread th-1@1", "thread th-2@1", "review-body body-1/f-1@1"],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-3",
+        "attempt": 2,
+        "offset": 0,
+        "count": 2
+      },
+      {
+        "order": "o-4",
+        "attempt": 2,
+        "offset": 2,
+        "count": 1
+      }
+    ],
+    "refusals": [
+      {
+        "at": 60,
+        "code": "stale-revision"
+      },
+      {
+        "at": 75,
+        "code": "attempt-spent"
+      }
+    ],
+    "covered": true,
+    "reviewSatisfied": false,
+    "admittedWrites": [170]
+  }
+}
