@@ -4,6 +4,7 @@
  * and `trackerCheck`, also read the user file and the environment.
  */
 import { dirname, join } from "node:path";
+import { swallow } from "../../../../shared/errors.ts";
 import {
   machineFilePath,
   readMachineFile,
@@ -64,7 +65,9 @@ function localOverrideSetsWorkers(): boolean {
       join(dirname(machineFilePath()), "dispatch.local.yaml"),
     );
     return local !== null && local.workers !== undefined;
-  } catch {
+  } catch (error) {
+    // The dispatcher reports an override it cannot read.
+    swallow(error, "dispatch.local.yaml unreadable; override not checked");
     return false;
   }
 }
