@@ -6,8 +6,9 @@
  * reads and the filters one scenario at a time. What a person opens and copies
  * is `browser-interactions.test.ts`; the keys are `browser-keys.test.ts`.
  *
- * It drives Chromium through `playwright-core`, from `JIG_CHROMIUM`, `JIG_TEST_CHROMIUM` or the
- * Playwright cache. Where none is found the checks cannot run and are skipped
+ * It drives Chromium through `playwright-core`, from `JIG_CHROMIUM`, `JIG_TEST_CHROMIUM`,
+ * an installed Chrome on macOS or Windows, or the Playwright cache. Where none
+ * is found the checks cannot run and are skipped
  * with a warning. Set `JIG_REQUIRE_BROWSER=1` on a machine that must run them:
  * there a missing browser is a failing test, so a suite that never ran cannot
  * read as a pass. Set `DASHBOARD_SHOTS=<dir>` to also write one image per

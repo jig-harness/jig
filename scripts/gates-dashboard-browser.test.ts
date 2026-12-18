@@ -1,11 +1,16 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../lib/test-helpers/expect-spawn-exit.ts";
 import { nightlyEnvAllowed } from "./gates-workflow-contract.ts";
 
 const root = resolve(import.meta.dir, "..");
 
 type WorkflowStep = {
+  name?: string;
   env?: Record<string, string>;
   run?: string;
 };
@@ -35,12 +40,60 @@ test("the dashboard browser job runs for dashboard-browser under the CI hold and
   );
   expect(suite?.env?.JIG_REQUIRE_BROWSER).toBe("1");
   expect(suite?.env?.JIG_TEST_CHROMIUM).toBe("/opt/google/chrome/chrome");
-  const status = (jobs.gates?.steps ?? []).find((step) =>
-    (step.run ?? "").includes("required jobs did not pass"),
+  const status = (jobs.gates?.steps ?? []).find(
+    (step) => step.name === "Require every selected job",
   );
-  expect(status?.run).toContain("dashboard-browser-suite($DASHBOARD_BROWSER)");
-  expect(status?.env?.DASHBOARD_BROWSER_SELECTED).toContain(
-    '"dashboard-browser"',
+  // The result comes from the suite job, and the selection from the areas.
+  expect(status?.env?.DASHBOARD_BROWSER).toBe(
+    `\${{ needs.dashboard-browser-suite.result }}`,
+  );
+  expect(status?.env?.DASHBOARD_BROWSER_SELECTED).toBe(
+    `\${{ contains(needs.areas.outputs.areas, '"dashboard-browser"') }}`,
+  );
+  const script = status?.run ?? "";
+  expect(script).not.toBe("");
+  const run = (env: Record<string, string>) =>
+    Bun.spawnSync(["bash", "-e", "-c", script], {
+      env: {
+        PATH: process.env.PATH ?? "",
+        AREAS: "success",
+        GATE_SET: "success",
+        DRIVE_PR: "skipped",
+        DRIVE_PR_SELECTED: "false",
+        FORMAL: "skipped",
+        FORMAL_SELECTED: "false",
+        ...env,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  // A selected suite that failed or skipped fails the check.
+  for (const outcome of ["failure", "skipped"]) {
+    const result = run({
+      DASHBOARD_BROWSER: outcome,
+      DASHBOARD_BROWSER_SELECTED: "true",
+    });
+    expectSpawnExitNot(result, 0, `dashboard-browser-suite(${outcome})`);
+    expect(`${result.stdout}${result.stderr}`).toContain(
+      `dashboard-browser-suite(${outcome})`,
+    );
+  }
+  // A selected suite that passed passes it.
+  expectSpawnExit(
+    run({ DASHBOARD_BROWSER: "success", DASHBOARD_BROWSER_SELECTED: "true" }),
+    0,
+    "the selected dashboard browser suite passed",
+  );
+  // An unselected suite must have been skipped.
+  expectSpawnExit(
+    run({ DASHBOARD_BROWSER: "skipped", DASHBOARD_BROWSER_SELECTED: "false" }),
+    0,
+    "the unselected dashboard browser suite skipped",
+  );
+  expectSpawnExitNot(
+    run({ DASHBOARD_BROWSER: "success", DASHBOARD_BROWSER_SELECTED: "false" }),
+    0,
+    "the unselected dashboard browser suite passed",
   );
 });
 

@@ -25,6 +25,16 @@ export function chromiumPath(): string | null {
     const named = process.env[name];
     if (named !== undefined && named !== "") return named;
   }
+  // macOS and Windows runners install Chrome at its standard path; the
+  // design-brief browser tests find it there the same way.
+  const installed = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    join(
+      process.env.PROGRAMFILES ?? "C:/Program Files",
+      "Google/Chrome/Application/chrome.exe",
+    ),
+  ].find(existsSync);
+  if (installed !== undefined) return installed;
   const cache = join(homedir(), ".cache/ms-playwright");
   if (!existsSync(cache)) return null;
   for (const dir of readdirSync(cache).sort().reverse()) {

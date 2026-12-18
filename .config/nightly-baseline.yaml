@@ -178,28 +178,6 @@ groups:
       tools/plugin/bootstrap-git.test.ts:
         - "real Git refuses dirty source despite inherited configuration and core.worktree"
   - platform: macos
-    issue: "#818"
-    reason: "The dashboard's browser suites find no Chromium in the Playwright cache, though the job requires a browser."
-    tests:
-      dashboard/browser/browser-interactions.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-keys.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-links.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-load.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-needs.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-picks.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-retention.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-ticks.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser.test.ts:
-        - "a browser is available where one is required"
-  - platform: macos
     issue: "#816"
     reason: "policy-base.ts exports no base commit on macOS, so the drive cannot read its ceiling there."
     tests:
@@ -576,25 +554,3 @@ groups:
         - "the configured review command accepts Jig's catalog and runs the full gates for configuration"
       tools/plugin/bootstrap-powershell.test.ts:
         - "Windows preview checks auth and registration without installer or profile writes"
-  - platform: windows
-    issue: "#319"
-    reason: "The dashboard's browser suites find no Chromium in the Playwright cache, though the job requires a browser."
-    tests:
-      dashboard/browser/browser-interactions.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-keys.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-links.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-load.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-needs.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-picks.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-retention.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser-ticks.test.ts:
-        - "a browser is available where one is required"
-      dashboard/browser/browser.test.ts:
-        - "a browser is available where one is required"

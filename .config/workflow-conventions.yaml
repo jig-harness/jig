@@ -10,7 +10,8 @@
 heavy:
   - nightly.yml
   # The gate set, the drive-pr suite and the dashboard browser suite run per
-  # change, and the CI hold skips them between review rounds.
+  # change (the drive-pr and dashboard browser suites on changes that select
+  # them), and the CI hold skips them between review rounds.
   - gates.yml#gate-set
   - gates.yml#drive-pr-suite
   - gates.yml#dashboard-browser-suite

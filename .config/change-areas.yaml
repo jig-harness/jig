@@ -1126,8 +1126,8 @@ areas:
     title: "The source of the page jig dispatch dashboard serves"
     # Built into plugin/dispatch/dashboard-page/, whose generated-file entry
     # lists this source; the page reads the dispatcher's types. Its browser
-    # suite runs in its own CI job (`dashboard-browser`), leaving the unit
-    # tests here in the gate set.
+    # suite runs in its own CI job (`dashboard-browser-suite`), leaving the
+    # unit tests here in the gate set.
     category: tooling
     paths: ["dashboard/**"]
     workspace: []

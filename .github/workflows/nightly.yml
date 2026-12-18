@@ -1,13 +1,15 @@
-# Once a day, the gate set and the drive-pr suite run on macOS and Windows
-# against main. Pull requests and pushes to main run on Linux only
-# (gates.yml): a run on every platform per change costs several times the
-# Linux run and is the slowest part of it, while what breaks only on macOS or
-# Windows is rare enough that finding it within a day is soon enough.
+# Once a day, the gate set, the drive-pr suite and the dashboard browser
+# suite run on macOS and Windows against main. Pull requests and pushes to
+# main run on Linux only (gates.yml): a run on every platform per change
+# costs several times the Linux run and is the slowest part of it, while what
+# breaks only on macOS or Windows is rare enough that finding it within a day
+# is soon enough.
 #
 # The website parser tests run in their own job on both platforms, with the
 # website dependencies installed. The drive-pr suite runs in its own jobs, one
-# per platform, split into parallel shards; the do-item suite runs inside the
-# gate set on both. On Windows the gate script leaves out only the POSIX-only
+# per platform, split into parallel shards; the dashboard browser suite runs
+# in its own job on both platforms; the do-item suite runs inside the gate
+# set on both. On Windows the gate script leaves out only the POSIX-only
 # and separate suites. Its test legs each take one part of the test files,
 # while the dedicated checks leg runs the non-test gates once.
 # Before its gates, Windows exercises the documented pickup and drive
