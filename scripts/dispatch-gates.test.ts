@@ -21,7 +21,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
-import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import { git as runGit } from "../tools/plugin/artifact.ts";
 import {
   commitAll,
@@ -56,12 +55,10 @@ afterAll(() => {
   for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-function git(cwd: string, ...args: string[]): void {
-  const child = Bun.spawnSync(
-    ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
-    { cwd, env: withoutLeakyGitEnv(process.env) },
-  );
-  expectSpawnExit(child, 0, `git ${args.join(" ")}`);
+function writeFixture(root: string, path: string, text: string): void {
+  const file = join(root, path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
 }
 
 test("affectsPackages triggers on packages/, tools/packages/, and shared package toolchain files", () => {
@@ -88,14 +85,11 @@ test("targeted selection includes a test that reaches the change through two imp
       'import { mid } from "../src/middle.ts";\nconsole.log(mid);\n',
     "tests/unrelated.test.ts": "export const ok = true;\n",
   };
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-  git(root, "init", "-q");
-  git(root, "add", ".");
-  git(root, "commit", "-qm", "base");
-  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  for (const [path, text] of Object.entries(files))
+    writeFixture(root, path, text);
+  runGit(root, ["init", "-q"]);
+  commitAll(root, "base");
+  runGit(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
 
   writeFileSync(join(root, "src/leaf.ts"), "export const leaf = 2;\n");
 
@@ -247,6 +241,27 @@ describe.skipIf(
     };
   }
 
+  function growDisplayPastSourceLimit(): void {
+    const displayPath = join(ws, "packages/app/src/display.ts");
+    const original = readFileSync(displayPath, "utf8");
+    const padding = Array.from({ length: 1005 }, (_, i) => `// line ${i}`);
+    writeFileSync(displayPath, `${original}\n${padding.join("\n")}\n`);
+  }
+
+  function runChangedOnlyRatchet(
+    stageEnv?: Record<string, string | undefined>,
+  ) {
+    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
+    expect(run.dispatch).toBe(true);
+    const ratchetStage = run.stages.find(
+      (s) => s.name === "bun run quality --changed-only",
+    );
+    expect(ratchetStage).toBeDefined();
+    if (!ratchetStage || !("command" in ratchetStage))
+      throw new Error("expected changed-only ratchet command stage");
+    return runStageCaptured(ratchetStage, stageEnv);
+  }
+
   beforeAll(() => {
     const scratch = realpathSync.native(
       mkdtempSync(join(tmpdir(), "jig-dispatch-ws-")),
@@ -362,24 +377,10 @@ describe.skipIf(
 
   test("dispatched run fails locally on a source-size breach in under 5 s (#3545, #3366)", async () => {
     resetToMain("source-size-breach");
-    const displayPath = join(ws, "packages/app/src/display.ts");
-    const original = readFileSync(displayPath, "utf8");
-    const padding = Array.from({ length: 1005 }, (_, i) => `// line ${i}`).join(
-      "\n",
-    );
-    writeFileSync(displayPath, `${original}\n${padding}\n`);
+    growDisplayPastSourceLimit();
     commitAll(ws, "grow display.ts past the source-size limit");
 
-    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
-    expect(run.dispatch).toBe(true);
-    const ratchetStage = run.stages.find(
-      (s) => s.name === "bun run quality --changed-only",
-    );
-    expect(ratchetStage).toBeDefined();
-    if (!ratchetStage || !("command" in ratchetStage))
-      throw new Error("expected changed-only ratchet command stage");
-
-    const res = runStageCaptured(ratchetStage);
+    const res = runChangedOnlyRatchet();
     expectSpawnExit(res.spawn, 1, "source-size breach");
     expect(res.text).toContain("source-size excess-lines");
     expect(res.text).toContain("packages/app/src/display.ts");
@@ -388,23 +389,9 @@ describe.skipIf(
 
   test("changed-file ratchet catches uncommitted source-size growth", async () => {
     resetToMain("uncommitted-source-size-breach");
-    const displayPath = join(ws, "packages/app/src/display.ts");
-    const original = readFileSync(displayPath, "utf8");
-    const padding = Array.from({ length: 1005 }, (_, i) => `// line ${i}`).join(
-      "\n",
-    );
-    writeFileSync(displayPath, `${original}\n${padding}\n`);
+    growDisplayPastSourceLimit();
 
-    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
-    expect(run.dispatch).toBe(true);
-    const ratchetStage = run.stages.find(
-      (s) => s.name === "bun run quality --changed-only",
-    );
-    expect(ratchetStage).toBeDefined();
-    if (!ratchetStage || !("command" in ratchetStage))
-      throw new Error("expected changed-only ratchet command stage");
-
-    const res = runStageCaptured(ratchetStage, cleanLockEnv());
+    const res = runChangedOnlyRatchet(cleanLockEnv());
     expectSpawnExit(res.spawn, 1, "uncommitted source-size breach");
     expect(res.text).toContain("source-size excess-lines");
     expect(res.text).toContain("packages/app/src/display.ts");
