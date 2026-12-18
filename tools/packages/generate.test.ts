@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,8 +22,15 @@ let scratch: string;
 const dir = () => scratch;
 beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-generate-")));
-  for (const sub of ["scripts", "schema"])
+  // The generator also reads the contract declarations in src/, which import
+  // the package's dependencies from the root's hoisted node_modules.
+  for (const sub of ["scripts", "schema", "src"])
     cpSync(join(protocol, sub), join(dir(), sub), { recursive: true });
+  symlinkSync(
+    join(protocol, "..", "..", "node_modules"),
+    join(dir(), "node_modules"),
+    "junction",
+  );
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
