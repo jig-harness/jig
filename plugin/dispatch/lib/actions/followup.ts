@@ -84,7 +84,7 @@ import {
 } from "../runtime/port.ts";
 import { failed, type Outcome } from "../../../shared/outcome.ts";
 import { OWNER_EFFECT_MS, OWNER_WAIT } from "../owner-effects.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type {
   Action,
   DispatchSection,

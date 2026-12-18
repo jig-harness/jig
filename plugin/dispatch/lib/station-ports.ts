@@ -79,9 +79,9 @@ import type {
 import { clearBlock } from "./stranded-holds.ts";
 import { joinedTo, retryable } from "./stuck-launches.ts";
 import { readTrackerAnswers } from "./tracker-answers.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { DispatchSection, RepoTarget } from "./types.ts";
-import type { WorkLinks } from "./work-links.ts";
+import type { WorkLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 import { giveBackLaunch } from "./provider-spend.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
 

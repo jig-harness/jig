@@ -4,22 +4,27 @@
  * the tick works beside pull requests' head branches, and a section read
  * there would let an unreviewed change choose what a timer starts.
  */
-import { isMapping, parseConfigText } from "../../shared/config-layers.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { isMapping } from "../../shared/config-layers.ts";
+import { ok } from "../../shared/outcome.ts";
 import {
-  parseTrackerConfig,
-  type TrackerConfig,
-} from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import {
-  CANONICAL_STATES,
-  type CanonicalState,
-  type PoolQuery,
+  type Checked,
+  invalid,
+  labelsAndAdopt,
+  pickup,
+  readSectionWith,
+  states,
+  text,
+  trackerOf,
+  withTrusted,
+} from "../../skills/do-item/scripts/lib/dispatch-section.ts";
+import type { TrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import type {
+  CanonicalState,
+  PoolQuery,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { parseLabelConfig } from "../../shared/pr-labels/config.ts";
-import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
-import type { LabelConfig } from "./labels.ts";
+import { unknownKeys } from "../../shared/unknown-keys.ts";
 import { duration } from "./machine-config.ts";
-import { parseOverlap, unknownKeys } from "./overlap-config.ts";
+import { parseOverlap } from "./overlap-config.ts";
 import { allowedProviders } from "./provider-allow.ts";
 import { redriveSection } from "./redrive-config.ts";
 import {
@@ -28,14 +33,12 @@ import {
 } from "./reviewer-failure.ts";
 import { followupRoutine } from "./routine-questions.ts";
 import type {
-  AdoptRule,
   DispatchSection,
   MissingPriority,
   StalledRelaunch,
   StalledScope,
 } from "./types.ts";
 
-export const DEFAULT_DISPATCH_STATES = ["todo"];
 /** The command a follow-up runs where the repository names none: the plugin's own follow-up skill. */
 export const DEFAULT_FOLLOWUP_COMMAND = "/jig:followup";
 /** `stalled_after` and `blocked_after`'s default. */
@@ -83,103 +86,6 @@ const KEYS = [
   "redrive",
   "allowed_providers",
 ];
-const ADOPT_KEYS = ["enabled", "authors", "within", "trusted_automation"];
-/** `adopt.within`'s default: a week. */
-const DEFAULT_ADOPT_WITHIN_MS = 168 * 3_600_000;
-
-/** `pull_requests.branch_name`'s default, the branch form of an item. */
-const BRANCH_PATTERN = "{key_lower}-{slug}";
-
-/** The repository's `pull_requests.branch_name`, from the same configuration as its section. */
-export function branchPattern(values: Record<string, unknown>): string {
-  const prs = values.pull_requests;
-  const pattern =
-    typeof prs === "object" && prs !== null
-      ? (prs as Record<string, unknown>).branch_name
-      : undefined;
-  return typeof pattern === "string" && pattern !== ""
-    ? pattern
-    : BRANCH_PATTERN;
-}
-
-/**
- * The tracker configuration of a repository's configuration `values`: GitHub
- * Issues with no repository named are the forge repository `slug`'s own.
- * The tick and `jig send` both derive their tracker here, from the default
- * branch's values.
- */
-export function trackerConfigOf(
-  values: Record<string, unknown>,
-  slug: string,
-): TrackerConfig {
-  const parsed = parseTrackerConfig(values);
-  return parsed.adapter === "github" && parsed.github.repository === null
-    ? { ...parsed, github: { ...parsed.github, repository: slug } }
-    : parsed;
-}
-
-/** A value of the section, or why it does not validate. */
-type Checked<T> = Outcome<T, "invalid">;
-
-function invalid(reason: string): Checked<never> {
-  return failed("invalid", reason);
-}
-
-function text(value: unknown, field: string): Checked<string | null> {
-  if (value === undefined || value === null) return ok(null);
-  if (typeof value !== "string" || value.trim() === "")
-    return invalid(`dispatch.${field} must be a nonempty string`);
-  return ok(value.trim());
-}
-
-function states(
-  value: unknown,
-  tracker: Pick<TrackerConfig, "states">,
-  field = "states",
-): Checked<string[]> {
-  if (value === undefined || value === null) return ok(DEFAULT_DISPATCH_STATES);
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    value.some((s) => !(CANONICAL_STATES as readonly unknown[]).includes(s))
-  )
-    return invalid(
-      `dispatch.${field} must be a nonempty list of canonical states (${CANONICAL_STATES.join(", ")})`,
-    );
-  if (new Set(value).size !== value.length)
-    return invalid(`dispatch.${field} lists a state twice`);
-  // `do-item`'s claim moves an item there: a claimed item is never a pickup.
-  if (value.includes("in_progress"))
-    return invalid(
-      `dispatch.${field} cannot list in_progress, the state do-item's claim moves an item to`,
-    );
-  // An item there has a pull request open: it is claimed work, never a pickup.
-  if (value.includes("pr_open"))
-    return invalid(
-      `dispatch.${field} cannot list pr_open, the state of an item whose pull request is open`,
-    );
-  // Only the drive-ledger projection or a person moves an item out of it.
-  if (value.includes("blocked"))
-    return invalid(
-      `dispatch.${field} cannot list blocked, the state of an item whose drive stopped on parked work`,
-    );
-  const prOpen = tracker.states.pr_open?.trim().toLowerCase();
-  const alias =
-    prOpen === undefined
-      ? undefined
-      : (value as string[]).find(
-          (state) =>
-            tracker.states[state as keyof TrackerConfig["states"]]
-              ?.trim()
-              .toLowerCase() === prOpen,
-        );
-  if (alias !== undefined)
-    return invalid(
-      `dispatch.${field} cannot list ${alias}, which shares the '${tracker.states.pr_open}' state name with pr_open; items there have a pull request open and are never pickups`,
-    );
-  return ok(value as string[]);
-}
-
 function rounds(value: unknown): Checked<number> {
   if (value === undefined || value === null) return ok(DEFAULT_ROUNDS_FLAT);
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
@@ -228,93 +134,6 @@ function noticesBranch(value: unknown): Checked<string | null> {
       "dispatch.notices_branch must be a branch name, with no space",
     );
   return named;
-}
-
-/** `dispatch.labels`, checked as every writer of the state labels checks it. */
-function labels(value: unknown): Checked<LabelConfig> {
-  return parseLabelConfig(value);
-}
-
-/** `dispatch.adopt.authors`: a nonempty list of logins; `null` (the dispatcher's own login) when absent. */
-function authors(value: unknown): Checked<string[] | null> {
-  if (value === undefined || value === null) return ok(null);
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    value.some((a) => typeof a !== "string" || a.trim() === "" || /\s/.test(a))
-  )
-    return invalid(
-      "dispatch.adopt.authors must be a nonempty list of forge logins, each without spaces",
-    );
-  return ok(value as string[]);
-}
-
-/** `dispatch.adopt`: off unless `enabled`. */
-function adoptRule(value: unknown): Checked<AdoptRule> {
-  const off: AdoptRule = {
-    enabled: false,
-    authors: null,
-    withinMs: DEFAULT_ADOPT_WITHIN_MS,
-  };
-  if (value === undefined || value === null) return ok(off);
-  if (!isMapping(value)) return invalid("dispatch.adopt must be a mapping");
-  const raw = value as Record<string, unknown>;
-  const refused = unknownKeys("dispatch.adopt", raw, ADOPT_KEYS);
-  if (refused !== null) return refused;
-  if (raw.enabled !== undefined && typeof raw.enabled !== "boolean")
-    return invalid("dispatch.adopt.enabled must be true or false");
-  if (
-    raw.trusted_automation !== undefined &&
-    typeof raw.trusted_automation !== "boolean"
-  )
-    return invalid("dispatch.adopt.trusted_automation must be true or false");
-  const logins = authors(raw.authors);
-  if (!logins.ok) return logins;
-  const withinMs = wait(raw.within, "adopt.within", DEFAULT_ADOPT_WITHIN_MS);
-  if (!withinMs.ok) return withinMs;
-  return ok({
-    enabled: raw.enabled === true,
-    authors: logins.value,
-    withinMs: withinMs.value,
-    ...(raw.trusted_automation === false ? { excludeTrusted: true } : {}),
-  });
-}
-
-/** `dispatch.labels` and `dispatch.adopt`, and what the adoption rule needs of the labels. */
-function labelsAndAdopt(
-  section: Record<string, unknown>,
-): Checked<Pick<DispatchSection, "labels" | "adopt">> {
-  const labelConfig = labels(section.labels);
-  if (!labelConfig.ok) return labelConfig;
-  const adopt = adoptRule(section.adopt);
-  if (!adopt.ok) return adopt;
-  if (adopt.value.enabled && !labelConfig.value.enabled)
-    return invalid(
-      "dispatch.adopt needs dispatch.labels.enabled: the rule never adopts a pull request carrying the hold label, which is read only with the labels on",
-    );
-  if (adopt.value.enabled && labelConfig.value.onlyLabeled)
-    return invalid(
-      "dispatch.adopt needs dispatch.labels.only_labeled off: under only_labeled a pull request with no label of the set is never read, so none could be adopted",
-    );
-  return ok({ labels: labelConfig.value, adopt: adopt.value });
-}
-
-/** Who picks up work, from which states, and the follow-up's command. */
-function pickup(
-  section: Record<string, unknown>,
-  tracker: Pick<TrackerConfig, "states">,
-): Checked<Pick<DispatchSection, "identity" | "states" | "followupCommand">> {
-  const identity = text(section.identity, "identity");
-  if (!identity.ok) return identity;
-  const pickupStates = states(section.states, tracker);
-  if (!pickupStates.ok) return pickupStates;
-  const followupCommand = text(section.followup_command, "followup_command");
-  if (!followupCommand.ok) return followupCommand;
-  return ok({
-    identity: identity.value,
-    states: pickupStates.value,
-    followupCommand: followupCommand.value,
-  });
 }
 
 const POOL_KEYS = [
@@ -633,14 +452,6 @@ function launchPolicy(
   });
 }
 
-function trackerOf(values: Record<string, unknown>): Checked<TrackerConfig> {
-  try {
-    return ok(parseTrackerConfig(values));
-  } catch (error) {
-    return invalid(error instanceof Error ? error.message : String(error));
-  }
-}
-
 /**
  * The `dispatch` section of parsed configuration values, with defaults;
  * `invalid`, its reason naming the setting, for the first value that does
@@ -710,25 +521,6 @@ function stopRules(section: Record<string, unknown>) {
 }
 
 /**
- * The adoption rule with the bots `pull_requests.trusted_automation` names.
- * Without the opt-out, an unreadable list names none and the board reports
- * why on the bots' cards. With the opt-out, the dispatcher must know which
- * bots to exclude before it can start their drives.
- */
-function withTrusted(
-  adopt: AdoptRule,
-  values: Record<string, unknown>,
-): Checked<AdoptRule> {
-  const list = trustedAutomationOf(values);
-  if (!list.ok)
-    return adopt.excludeTrusted === true
-      ? invalid(list.failure.reason)
-      : ok(adopt);
-  if (list.value.length === 0) return ok(adopt);
-  return ok({ ...adopt, trusted: list.value.map((e) => e.login) });
-}
-
-/**
  * The command a repository's follow-ups run on this host: its
  * `dispatch.followup_command`, else `DEFAULT_FOLLOWUP_COMMAND` where this
  * host's machine file lists `followup` among the repository's `stages`;
@@ -744,28 +536,7 @@ export function followupCommandOn(
   return stages.has("followup") ? DEFAULT_FOLLOWUP_COMMAND : null;
 }
 
-/**
- * The configuration file's values, and its `dispatch` section. A file that
- * does not parse as configuration is `unreadable`, with the parser's
- * message as the reason; a section that does not validate is `invalid`.
- */
-export function readSection(
-  file: string | null,
-  where: string,
-): Outcome<
-  { values: Record<string, unknown>; section: DispatchSection },
-  "unreadable" | "invalid"
-> {
-  let values: Record<string, unknown>;
-  try {
-    values = file === null ? {} : parseConfigText(file, where);
-  } catch (error) {
-    return failed(
-      "unreadable",
-      error instanceof Error ? error.message : String(error),
-      error,
-    );
-  }
-  const section = dispatchSection(values);
-  return section.ok ? ok({ values, section: section.value }) : section;
+/** The configuration file's values, and its `dispatch` section. */
+export function readSection(file: string | null, where: string) {
+  return readSectionWith(file, where, dispatchSection);
 }

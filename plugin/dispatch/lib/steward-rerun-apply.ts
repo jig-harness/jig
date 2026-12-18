@@ -2,7 +2,11 @@
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { readRoomMs, type ApplyState } from "./actions/launch.ts";
-import { commentOnPull, ghJson, ghText } from "./forge.ts";
+import { commentOnPull } from "./forge.ts";
+import {
+  ghJson,
+  ghText,
+} from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import { releaseRerunChecksNotice, rerunChecksNotice } from "./notices.ts";
 import { readFailureOf } from "./read-failures.ts";
 import { classed } from "./sources/base-heads.ts";
@@ -16,7 +20,7 @@ import {
   type WorkflowRunReading,
 } from "./steward-rerun.ts";
 import { type KeptStewardRecord, refuseStewardRecord } from "./steward.ts";
-import type { StewardRecord } from "./steward-record-shapes.ts";
+import type { StewardRecord } from "../../shared/records/steward-record-shapes.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { releaseRerunTarget } from "./steward-rerun-release.ts";
 import { currentMs } from "../../shared/time.ts";

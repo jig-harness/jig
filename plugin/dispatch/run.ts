@@ -176,7 +176,7 @@ import {
   stewardPassArgv,
   sessionArgv,
 } from "./lib/session.ts";
-import { failureText } from "./lib/text.ts";
+import { failureText } from "../shared/failure-text.ts";
 import { configuredPassArgs } from "../skills/drive-pr/scripts/lib/pass-args.ts";
 import {
   effectivePassAt,

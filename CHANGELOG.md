@@ -429,7 +429,7 @@ changes are marked **Breaking** and say what a consumer changes.
   clipboard and into the worktree's Orca comment, for the person to start the
   agent, model and effort they choose. Set `agent` (with optional `model`,
   `effort` and `surface`) to keep the agent started
-  ([tools/launcher](tools/launcher/README.md)).
+  ([tools/launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md)).
 - [ADR-0005](docs/adr/ADR-0005-herdr-is-the-primary-workspace-runtime.md)
   is amended: Herdr stays the first workspace runtime for Jig's tooling,
   except the planned dispatcher, which targets Orca first.
@@ -12543,7 +12543,7 @@ A pull request can be driven from any working tree of its clone, from the clone'
   repository label starts from, `{label}` read as the label, so a machine
   that opens every repository the same way (one Orca server, say) needs an
   entry only for a label that differs from its repository
-  ([tools/launcher](tools/launcher/README.md#configuration)).
+  ([tools/launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md#configuration)).
 - The Orca workspace tool clones a repository Orca does not have yet, adds
   it to Orca and opens it, once however many launches reach it at the same
   time, when given `--clone-url` and `--clone-root`; the launcher's Orca
@@ -12575,7 +12575,7 @@ A pull request can be driven from any working tree of its clone, from the clone'
 
 ### Added
 
-- **Orca as a workspace runtime.** The [workspace launcher](tools/launcher/README.md)
+- **Orca as a workspace runtime.** The [workspace launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md)
   gains an `orca` provider: a tracker issue opens as an
   [Orca](https://www.onorca.dev) worktree, in Orca on this machine or on a
   paired Orca server, with the issue's branch named as the repository names
@@ -12836,7 +12836,7 @@ session reflections there.
   findings before removing it.
 - The launcher's `herdr` provider opens a tracker issue through that tool;
   set `provider: herdr` and `repos.<label>.herdr` in the launcher
-  configuration ([launcher](tools/launcher/README.md#providers)).
+  configuration ([launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md#providers)).
 - [M12](modules/M12-parallel-agent-ergonomics/mappings.md)'s worktree
   lifecycle runs in Herdr: a repository's `.config/worktree-hooks/create` runs
   in each new worktree, through a Herdr plugin, before an agent starts there,

@@ -20,7 +20,8 @@ import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { timeLeftMs, type ApplyState } from "./actions/launch.ts";
 import { pickupClaimed } from "./actions/pickup-hold.ts";
 import { boundedGit } from "./bounded-git.ts";
-import { ghJson, openPullRequests } from "./forge.ts";
+import { openPullRequests } from "./forge.ts";
+import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import { holding } from "./holding.ts";
 import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
@@ -50,7 +51,7 @@ import {
   type StewardDigest,
   type StewardRecord,
 } from "./steward.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { readSessions, type RepoObservation } from "./tick-observe.ts";
 import { lowBudget } from "./tick-reads.ts";
 import type { Action } from "./types.ts";

@@ -15,7 +15,7 @@
  * The state comes from the shared projection (`shared/pr-labels/`), the one
  * the dispatcher's tick projects with, and the setting from `dispatch.labels`
  * on the repository's default branch, as the tick and the label setup read it
- * (`dispatch/lib/label-config.ts`), so a repository with no dispatcher turns
+ * (`default-branch-labels.ts`), so a repository with no dispatcher turns
  * the labels on the same way. The write is best effort and bounded: every
  * `gh` call goes through `ghCall`'s deadline, and the edit is made only when
  * the labels disagree; a refusal is one line on the drive's output and never
@@ -48,7 +48,7 @@ import {
   ownWriteLine,
   writeOwnState,
 } from "../../../../../shared/pr-labels/write.ts";
-import { defaultBranchLabels } from "../../../../../dispatch/lib/label-config.ts";
+import { defaultBranchLabels } from "../default-branch-labels.ts";
 import {
   type ParkLike,
   parkCauses,

@@ -35,6 +35,33 @@ describe("readRows", () => {
     expect(read.rows[1]?.ms).toBe(T0 + 2 * HOUR);
   });
 
+  it("counts a damaged row as unreadable, so it never replaces an earlier valid copy of its key", () => {
+    const good = event({ at: T0, event: "nudge", key: "k" });
+    const damaged = (patch: Record<string, unknown>) =>
+      JSON.stringify({ ...JSON.parse(good), ...patch });
+    const run = JSON.parse(
+      ended({ launch: T0, minutes: 5, stage: "pickup", target: "#1" }),
+    );
+    const lines = [
+      damaged({ durationMs: -1 }),
+      damaged({ durationMs: "5" }),
+      damaged({ durationMs: 7 }).replace(
+        '"durationMs":7',
+        '"durationMs":1e309',
+      ),
+      damaged({ release: ["0.314.0"] }),
+      damaged({ class: "not a class" }),
+      JSON.stringify({ ...run, class: "not a class" }),
+      JSON.stringify({ ...run, account: null }),
+      JSON.stringify({ ...run, durationMs: -5 }),
+    ];
+    const read = readRows([good, ...lines]);
+    expect(read.unreadable).toBe(lines.length);
+    expect(read.repeated).toBe(0);
+    expect(read.rows.map((r) => r.key)).toEqual(["k"]);
+    expect(read.rows[0]?.kind === "event" && read.rows[0].event).toBe("nudge");
+  });
+
   it("places a run at its launch, its end less its duration", () => {
     const [row] = readRows([
       ended({ launch: T0, minutes: 30, stage: "pickup", target: "#1" }),

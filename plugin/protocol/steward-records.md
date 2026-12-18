@@ -80,7 +80,7 @@ The registry's kind the host keeps the submitted records as:
 
 ## The record kinds
 
-<!-- protocol:generated source=plugin/dispatch/lib/steward-record-values.ts#STEWARD_RECORD_KINDS -->
+<!-- protocol:generated source=plugin/shared/records/steward-record-values.ts#STEWARD_RECORD_KINDS -->
 
 | Kind | Meaning |
 | --- | --- |
@@ -102,7 +102,7 @@ The registry's kind the host keeps the submitted records as:
 Every record carries `kind` and `reason`, and its kind's own fields beside
 them, every one required, and no other.
 
-<!-- protocol:generated source=plugin/dispatch/lib/steward-record-values.ts#STEWARD_COMMON_FIELDS,STEWARD_RECORD_KINDS -->
+<!-- protocol:generated source=plugin/shared/records/steward-record-values.ts#STEWARD_COMMON_FIELDS,STEWARD_RECORD_KINDS -->
 
 | Kind | Field | Type | Meaning |
 | --- | --- | --- | --- |
@@ -136,7 +136,7 @@ them, every one required, and no other.
 
 ## The causes a run's record names
 
-<!-- protocol:generated source=plugin/dispatch/lib/steward-record-values.ts#STEWARD_CAUSE_VALUES -->
+<!-- protocol:generated source=plugin/shared/records/steward-record-values.ts#STEWARD_CAUSE_VALUES -->
 
 | Cause | Meaning |
 | --- | --- |
@@ -152,7 +152,7 @@ them, every one required, and no other.
 
 ## The bounds
 
-<!-- protocol:generated source=plugin/dispatch/lib/steward-record-values.ts#STEWARD_RECORD_LIMITS -->
+<!-- protocol:generated source=plugin/shared/records/steward-record-values.ts#STEWARD_RECORD_LIMITS -->
 
 | Bound | Value | Meaning |
 | --- | --- | --- |

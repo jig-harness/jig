@@ -13,7 +13,7 @@ import {
   readMachineConfig,
   type MachineConfig,
 } from "../../../../dispatch/lib/machine-config.ts";
-import { dispatchSection } from "../../../../dispatch/lib/section.ts";
+import { localSection } from "./dispatch-section.ts";
 import { isMapping } from "../../../../shared/config-layers.ts";
 import { consumerRoot } from "../../../../shared/consumer.ts";
 import { EXIT_OF_CLASS } from "../../../../shared/outbound/failure.ts";
@@ -162,7 +162,7 @@ async function startConfig(root: string) {
       "refused",
       "the default branch's Jig configuration must be a mapping",
     );
-  const section = dispatchSection(config);
+  const section = localSection(config);
   if (!section.ok)
     throw new TrackerRequestError("refused", section.failure.reason);
   return { section: section.value, tracker: parseTrackerConfig(config) };

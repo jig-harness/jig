@@ -20,7 +20,7 @@
  * the follow-up leaves open, with its state and who closes it.
  */
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
-import { armTags } from "../../../../dispatch/lib/followup-waits.ts";
+import { armTags } from "../../../../shared/arm-tags.ts";
 import { armTitle, repoArmOf } from "./arms.ts";
 import {
   leftOpen,

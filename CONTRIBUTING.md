@@ -302,8 +302,7 @@ natively under the pinned Bun runtime. That version has one source,
 `bun run pins` (in the gates) fails when one differs
 ([M2](modules/M2-generated-artifact-freshness/README.md#one-version-source)).
 
-The [Orca workspace tool](tools/orca/README.md) and the launcher's `orca`
-provider run only on POSIX hosts: the tool drives the host it works on, this
+The [Orca workspace tool](tools/orca/README.md) runs only on POSIX hosts: the tool drives the host it works on, this
 machine or a paired Orca server's, with `sh`, `test` and `mkdir`. A hook on
 this machine runs under the supervisor it shares with the Herdr tool, which
 reads `/proc` or `ps`; one on a server's host runs as one SSH command under
@@ -348,7 +347,12 @@ for the whole set. The stages below are listed cheapest first.
    no origin references; plugin code reaching Linear only through the
    tracker interface (`scripts/check-tracker-boundary.ts`, with the files
    that still bypass it, each under its reason, in
-   `scripts/tracker-boundary-allow.txt`); every hidden marker, drive state
+   `scripts/tracker-boundary-allow.txt`); no kept code importing an area the
+   hosted-hub program retires (the dispatcher, chat, hub, `send`, `ask`,
+   `worker` and root dashboard, listed in `RETIRING_AREAS`:
+   `scripts/check-retiring-boundary.ts`, with the edges
+   that remain, each tagged with the item that removes it, in
+   `scripts/retiring-boundary-allow.txt`); every hidden marker, drive state
    family and table the plugin's code names held by the
    [records registry](GLOSSARY.md), and every registry entry still named
    (`scripts/check-records-registry.ts`); no throw in the dispatcher,
@@ -381,10 +385,7 @@ for the whole set. The stages below are listed cheapest first.
    matching the catalog's `reviewRisk: high` areas
    (`bun scripts/review-risk.ts --write` regenerates them); every
    ROADMAP.md item in `design/plan.md` in the same group and order
-   (`scripts/check-roadmap.ts`); and the configuration the dispatcher's
-   tick reads from this repository (its `dispatch` section, its issue
-   facets, its change-area catalog) read with the tick's own readers
-   (`bun plugin/jig.ts dispatch check`);
+   (`scripts/check-roadmap.ts`);
 4. unused code, and the changed files' complexity and duplication (fallow);
 5. the ratchet (below);
 6. gate self-tests, the plugin hook's tests among them, then build;
@@ -632,7 +633,6 @@ meet a rule:
 | `check-licences`, `check-changelog`, `check-audit-fit`, `change-areas --check`, `review-risk --check`, `check-workflow-safety` | Findings name no rule and are not annotated in CI | Their messages already name the file and the fix in prose; moving them to the shared format is open work |
 | `check-instruction-paths` | Findings name no rule or fix | It reports through M2's referenced-paths check, whose output format belongs to M2 |
 | `check-schedules-declared` | Findings name no rule and no file or line, and are not annotated in CI | It reports through M11's heartbeat check (`UNDECLARED <id> …`), whose output format belongs to M11 |
-| `check-hub-telemetry` | Findings name no rule and are not annotated in CI | It reports through M11's no-dark-instruments, event-schema and heartbeat checks, whose output formats belong to M11 |
 | The ratchet (`bun run quality`) | A missing merge base passes locally, reported as skipped | So the pre-push hook works in a shallow clone; CI, the authority, exits 2 |
 | Unused code (`bun run deadcode`, fallow) | Entry points are declared by folder pattern in `.fallowrc.jsonc` (the scripts, tools, skill scripts and reference gates folders) rather than file by file | Those folders hold the scripts a hook, CI, a skill or a reader runs by path; listing each from its invocation is open work |
 
@@ -920,8 +920,8 @@ work as part of the plugin:
   `tools/plugin/plugin.test.ts` when the skill reads consumer files. A suite
   that can only run on a POSIX system is listed in `POSIX_ONLY_SUITES` in
   [scripts/gates.ts](scripts/gates.ts), with the reason, so Windows CI
-  leaves it out (the launcher's, the Herdr tool's and the Orca tool's suites
-  today; § Toolchain says why the Orca tool's are); a suite too long for the
+  leaves it out (the Herdr and Orca tools' suites among them; § Toolchain
+  says why the Orca tool's are); a suite too long for the
   gate job is marked `validation.separateSuite: true` on its area in
   `.config/change-areas.yaml` (`scripts/gates.ts` reads the separate suites
   from there) and gets its own sharded job in

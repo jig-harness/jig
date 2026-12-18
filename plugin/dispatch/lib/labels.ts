@@ -32,7 +32,6 @@ export {
   labelChange,
   labelSet,
   type LabelSpec,
-  MAX_LABEL,
   type Projected,
 } from "../../shared/pr-labels/projection.ts";
 

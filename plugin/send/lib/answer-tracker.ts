@@ -31,11 +31,12 @@ import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { localWriter } from "../../shared/records/writer.ts";
 import { currentIso } from "../../shared/time.ts";
 import { countsAsSent } from "../../dispatch/lib/station-answers.ts";
-import { readSection, trackerConfigOf } from "../../dispatch/lib/section.ts";
+import { readSection } from "../../dispatch/lib/section.ts";
+import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { readDefaultConfig } from "../../ask/lib/forge.ts";
 import { ownsRepository } from "../../ask/lib/local.ts";
 import { issueKeysOf } from "../../skills/do-item/scripts/lib/tracker/keys.ts";
-import { failureText } from "../../dispatch/lib/text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
 import type {
   Tracker,
