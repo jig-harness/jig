@@ -440,7 +440,7 @@ make, use the entry's term instead.
   but fails any change that adds to them, so the count can only go down. A
   rule held at a ratchet is promoted to a hard error once its count reaches
   zero.
-- **GritQL** — a query language for matching patterns in source code by its
+- <a id="gritql"></a>**GritQL** — a query language for matching patterns in source code by its
   structure rather than its text, used to write custom lint rules. Biome runs
   GritQL rules as plugins.
 - **Failure channel** — one of the three ways a failure travels, decided by

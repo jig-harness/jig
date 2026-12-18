@@ -19,8 +19,14 @@ export const external = { work_id: 1, "run-url": "x" };
 export const label = Type.Literal("work_id");
 const key = "dynamic_name";
 export const Computed = Type.Object({ [key]: Type.String() });
-// Schema keywords are not field names.
+// Schema options are data: a keyword, or an example that carries an external name.
 export const Keyword = Type.Object({ id: Type.String() }, { $id: "Keyword" });
 export const Format = Type.String({ "x-format": "uri" });
+export const Examples = Type.Object(
+  { id: Type.String() },
+  { examples: [{ work_id: "external" }], "x-source": { run_url: "u" } },
+);
 const okStamp = { sentAtMs: Type.Integer() };
 export const Stamped = Type.Object({ ...okStamp });
+declare const workId: unknown;
+export const Shorthand = Type.Object({ workId });

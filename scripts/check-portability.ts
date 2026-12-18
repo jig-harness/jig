@@ -47,7 +47,7 @@
 // reached through imports, the chain of imports from the root that brought
 // it in. Exit 1 on a finding, 2 when it cannot check: a root missing, a file
 // unreadable or not parsing, or a relative import that resolves to no file.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { join, posix } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -80,11 +80,27 @@ export const PORTABLE_ROOTS: readonly string[] = [
  */
 export const PLANNED_ROOTS: readonly string[] = ["packages/hub/src/core/"];
 
-/** `PORTABLE_ROOTS` and every `PLANNED_ROOTS` entry whose directory exists under `root`. */
+/**
+ * Whether anything is at `path`, a link to nothing and an entry that cannot
+ * be looked up included: only genuine absence (no such entry, or a parent
+ * that is not a directory) counts as absent, so a planned root that is
+ * present but invalid reaches `missingScope` and is reported as unchecked.
+ */
+function entryPresent(path: string): boolean {
+  try {
+    lstatSync(path.replace(/\/+$/, ""));
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return !(code === "ENOENT" || code === "ENOTDIR");
+  }
+}
+
+/** `PORTABLE_ROOTS` and every `PLANNED_ROOTS` entry present under `root`. */
 export function portableRoots(root: string): string[] {
   return [
     ...PORTABLE_ROOTS,
-    ...PLANNED_ROOTS.filter((dir) => existsSync(join(root, dir))),
+    ...PLANNED_ROOTS.filter((dir) => entryPresent(join(root, dir))),
   ];
 }
 
@@ -610,7 +626,13 @@ function resolveImport(
   specifier: string,
 ): string | null {
   const base = posix.normalize(posix.join(posix.dirname(from), specifier));
-  for (const candidate of [base, `${base}.ts`, `${base}/index.ts`]) {
+  for (const candidate of [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}/index.ts`,
+    `${base}/index.tsx`,
+  ]) {
     if (candidate.startsWith("../")) return null;
     const path = join(root, candidate);
     if (existsSync(path) && statSync(path).isFile()) return candidate;

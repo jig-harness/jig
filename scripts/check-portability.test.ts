@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -356,6 +362,18 @@ describe("when it cannot check", () => {
   });
 });
 
+describe("imports of component files", () => {
+  test("an extensionless import resolves to a .tsx file or a .tsx index", () => {
+    const dir = scratch({
+      "plugin/hub/core/a.ts": `import "./screen";\nimport "./panel";\n`,
+      "plugin/hub/core/screen.tsx": "export const s = 1;\n",
+      "plugin/hub/core/panel/index.tsx": "export const p = 1;\n",
+    });
+    expect(found(dir)).toEqual([]);
+    expect(checkPortability(dir, CORE)).toBe(0);
+  });
+});
+
 describe("the core of the packages", () => {
   const PLANNED = "packages/hub/src/core/";
 
@@ -374,6 +392,16 @@ describe("the core of the packages", () => {
       [`${PLANNED}unit.ts`]: "export const b = 2;\n",
     });
     expect(portableRoots(withCore)).toEqual([...PORTABLE_ROOTS, PLANNED]);
+  });
+
+  test("a planned root that is present but invalid is unchecked, not skipped", () => {
+    const dir = scratch({
+      "plugin/hub/core/unit.ts": "export const a = 1;\n",
+    });
+    mkdirSync(join(dir, "packages/hub/src"), { recursive: true });
+    symlinkSync(join(dir, "gone"), join(dir, PLANNED.slice(0, -1)));
+    expect(portableRoots(dir)).toEqual([...PORTABLE_ROOTS, PLANNED]);
+    expect(checkPortability(dir)).toBe(2);
   });
 
   test("a framework import in the packages' core is reported with the design sentence", () => {

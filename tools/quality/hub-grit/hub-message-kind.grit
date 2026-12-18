@@ -1,10 +1,17 @@
 // Flags a message kind that is not lowercase words separated by dots
 // (`pr.changed`) when it is a string literal passed as the first argument of
-// an envelope builder (RequestEnvelope, ReplyEnvelope). A segment after the
-// first may join words with a hyphen (`repo.default-branch-moved`), as the
-// frozen kinds do; the first segment names a family and stays one word. A kind held in a
-// variable is not followed.
-or { `RequestEnvelope($kind, $...)`, `ReplyEnvelope($kind, $...)` } as $call where {
+// an envelope builder (RequestEnvelope, ReplyEnvelope) or the literal of a
+// wire schema's `kind` property (`kind: Type.Literal('health.status')`). A
+// segment after the first may join words with a hyphen
+// (`repo.default-branch-moved`), as the frozen kinds do; the first segment
+// names a family and stays one word. A kind held in a variable is not
+// followed, and a builder is read under the name the design gives it, so one
+// imported under another name is not followed.
+or {
+  `RequestEnvelope($kind, $...)`,
+  `ReplyEnvelope($kind, $...)`,
+  JsPropertyObjectMember(name = r"[\"']?kind[\"']?", value = `Type.Literal($kind, $...)`)
+} as $call where {
   $kind <: string(),
   $kind <: not r"^[\"'`][a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*[\"'`]$",
   register_diagnostic(

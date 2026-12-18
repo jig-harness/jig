@@ -5,12 +5,12 @@
       "**/*.ts",
       "**/*.tsx",
       "**/*.json",
-      "!**/fixtures/**",
-      "!**/templates/**",
-      "!seeds/**",
-      "!docs/**",
-      "!.context/**",
-      "!dist/**",
+      "!**/fixtures",
+      "!**/templates",
+      "!seeds",
+      "!docs",
+      "!.context",
+      "!dist",
       "!renovate.json5"
     ]
   },
@@ -89,8 +89,7 @@
         "packages/*/src/**/*.ts",
         "packages/*/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts",
-        "!**/replay/**"
+        "!**/*.test.ts"
       ]
     },
     {
@@ -99,8 +98,7 @@
         "packages/*/src/**/*.ts",
         "packages/*/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts",
-        "!**/replay/**"
+        "!**/*.test.ts"
       ]
     },
     {
@@ -109,8 +107,7 @@
         "packages/*/src/**/*.ts",
         "packages/*/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts",
-        "!**/replay/**"
+        "!**/*.test.ts"
       ]
     },
     {
@@ -119,8 +116,7 @@
         "packages/*/src/**/*.ts",
         "packages/*/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts",
-        "!**/replay/**"
+        "!**/*.test.ts"
       ]
     },
     {
@@ -129,9 +125,9 @@
         "packages/app/src/**/*.ts",
         "packages/app/src/**/*.tsx",
         "packages/harness/src/**/*.ts",
+        "packages/harness/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts",
-        "!**/replay/**"
+        "!**/*.test.ts"
       ]
     },
     {
@@ -140,8 +136,7 @@
         "packages/app/src/**/*.ts",
         "packages/app/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts",
-        "!**/replay/**"
+        "!**/*.test.ts"
       ]
     }
   ],

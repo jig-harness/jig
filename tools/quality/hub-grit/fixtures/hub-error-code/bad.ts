@@ -1,4 +1,5 @@
 // expect: 8
+// at: 4, 5, 6, 7, 8, 9, 12, 13
 declare const Type: { Literal(value: string): unknown; Union(values: unknown[]): unknown };
 export const A = { code: "rateLimited" };
 export const B = { code: "rate_limited" };

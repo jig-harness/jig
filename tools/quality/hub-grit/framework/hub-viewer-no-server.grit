@@ -3,27 +3,33 @@
 // viewer's source: the server framework (`elysia`, its plugins; the client
 // `@elysia/eden` is not server code), the packages that run on the server
 // side (`@jig/hub`, `@jig/dispatcher`, `@jig/integration`, `@jig/harness`)
-// and a relative path that climbs to a sibling package's `src/` of the same
-// names (the viewer's own folder of that name is not one). Elysia 2 names its
-// plugins `@elysia/<name>`; `@elysia/eden` is the client.
-// An import, an `export … from` and a dynamic `import()` of a literal are
-// read; only a file's own imports are read: what the imported files import in turn
-// stays with the bundle inspection the design requires.
+// and a relative path that climbs at least two directories to a sibling
+// package's `src/` of the same names. A viewer's source lives in
+// `packages/app/src/`, so one climb (`../hub/src`) stays inside the viewer's
+// package and is not a sibling; the importer's depth is not known, so a path
+// that climbs out of a deeper folder is judged by its spelling alone. Elysia 2
+// names its plugins `@elysia/<name>`; `@elysia/eden` is the client.
+// An import (an `import x = require()` included), an `export … from`, a
+// `require()` and a dynamic `import()` of a literal are read; only a file's own
+// imports are read: what the imported files import in turn stays with the
+// bundle inspection the design requires. A specifier is read as written, so a
+// package name spelled with escapes is not decoded.
 or {
   JsModuleSource() as $source,
-  `import($source)`
+  `import($source)`,
+  `require($source)`
 } as $import where {
   $source <: or {
     r"[\"']elysia(?:/.*)?[\"']",
     r"[\"']@elysiajs/.*[\"']",
     r"[\"']@elysia/.*[\"']",
     r"[\"']@jig/(?:hub|dispatcher|integration|harness)(?:/.*)?[\"']",
-    r"[\"'](?:\.\./)+(?:packages/)?(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+    r"[\"'](?:\.\./){2,}(?:packages/)?(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
   },
   $source <: not r"[\"']@elysia/eden(?:/.*)?[\"']",
   register_diagnostic(
     span = $import,
-    message = "jig/hub-viewer-no-server: a viewer build pulls in no server code. design/hub-interfaces.md, HTTP and reconnects: “A viewer build must neither expose host methods in its types nor pull in the server at runtime.”",
+    message = "jig/hub-viewer-no-server: a viewer build pulls in no server code. design/hub-interfaces.md, HTTP and reconnects: “A viewer build must neither expose host methods in its types nor pull in the server at runtime.” This rule reads a file's own imports of server code; the part about types and the imports of imported files stay with the checks the design names.",
     severity = "error"
   )
 }
