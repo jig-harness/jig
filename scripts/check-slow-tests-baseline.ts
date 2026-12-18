@@ -328,12 +328,41 @@ function renameTargets(
   return targets;
 }
 
+/** Where the commit that last touched `path` moved it, for a `path` HEAD no longer holds. */
+function lastMoveTargets(root: string, path: string, env: Env): string[] {
+  if (gitOutput(root, ["cat-file", "-e", `HEAD:${path}`], env).ok) return [];
+  const last = gitOutput(
+    root,
+    [
+      "log",
+      "-1",
+      "--full-history",
+      "--no-merges",
+      "--topo-order",
+      "--format=%H",
+      "HEAD",
+      "--",
+      path,
+    ],
+    env,
+  );
+  const sha = last.ok ? last.stdout.trim() : "";
+  if (!sha) return [];
+  const change = gitOutput(
+    root,
+    ["diff", "-M", "--name-status", "-z", `${sha}^`, sha],
+    env,
+  );
+  return change.ok ? renameTargets(change.stdout, new Set([path])) : [];
+}
+
 /**
  * The paths base entries moved to: a renamed test file keeps its entry under
  * its new path. A move is read from git's rename detection, between the
  * comparison commit and the working tree, and in the commit that last touched
- * each base path missing from HEAD (a move the base itself made). A git error
- * carries nothing over, so the entry still counts as added.
+ * each base path missing from HEAD (a move the base itself made), followed
+ * through repeated moves. A git error carries nothing over, so the entry still
+ * counts as added.
  */
 function movedEntryPaths(
   root: string,
@@ -350,24 +379,16 @@ function movedEntryPaths(
   );
   if (sinceBase.ok)
     for (const to of renameTargets(sinceBase.stdout, sources)) moved.add(to);
-  for (const path of sources) {
-    if (gitOutput(root, ["cat-file", "-e", `HEAD:${path}`], env).ok) continue;
-    const last = gitOutput(
-      root,
-      ["log", "-1", "--format=%H", "HEAD", "--", path],
-      env,
-    );
-    const sha = last.ok ? last.stdout.trim() : "";
-    if (!sha) continue;
-    const change = gitOutput(
-      root,
-      ["diff", "-M", "--name-status", "-z", `${sha}^`, sha],
-      env,
-    );
-    if (!change.ok) continue;
-    for (const to of renameTargets(change.stdout, new Set([path])))
+  // A path the base moved twice (a to b, later b to c) is followed hop by hop
+  // until a path HEAD holds; a path already moved to is not followed again, so a
+  // rename cycle ends.
+  const pending = [...sources];
+  for (let path = pending.pop(); path !== undefined; path = pending.pop())
+    for (const to of lastMoveTargets(root, path, env)) {
+      if (moved.has(to)) continue;
       moved.add(to);
-  }
+      pending.push(to);
+    }
   return moved;
 }
 

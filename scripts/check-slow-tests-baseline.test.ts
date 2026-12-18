@@ -227,6 +227,51 @@ files:
     expect(added.stderr.toString()).not.toContain("tests/moved/a.test.ts was");
   });
 
+  test("an entry follows its file through two renames the base made", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    // Each hop keeps most of the file, but the first and last paths share too
+    // little for one rename detection to pair them.
+    const lines = (replaced: number[]) =>
+      Array.from({ length: 10 }, (_, line) =>
+        replaced.includes(line)
+          ? `export const changed${line} = ${line};\n`
+          : `export const original${line} = ${line};\n`,
+      ).join("");
+    git(root, ["checkout", "main"]);
+    write(root, "tests/a.test.ts", lines([]));
+    git(root, ["commit", "-am", "give the file a body"]);
+    git(root, ["mv", "tests/a.test.ts", "tests/moved-once.test.ts"]);
+    write(root, "tests/moved-once.test.ts", lines([0, 1, 2, 3]));
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "first move"]);
+    git(root, ["mv", "tests/moved-once.test.ts", "tests/moved-twice.test.ts"]);
+    write(root, "tests/moved-twice.test.ts", lines([0, 1, 2, 3, 4, 5, 6, 7]));
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "second move"]);
+    git(root, ["checkout", "feature"]);
+    git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved-twice.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(
+      runCheck(root),
+      0,
+      "the entry follows both of the base's moves",
+    );
+  });
+
   test("introducing the baseline when absent on the base branch passes", () => {
     const root = initRepo();
     write(
