@@ -6,7 +6,7 @@
  */
 import { ghJson } from "../../../../shared/detect.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import { dispatchSection } from "../../../../dispatch/lib/section.ts";
+import { localSection } from "../../../do-item/scripts/lib/dispatch-section.ts";
 import { trustedAutomationOf } from "../../../drive-pr/scripts/lib/trusted-automation.ts";
 import { labelFindings } from "./label-fit.ts";
 import { at, type Finding } from "./schema.ts";
@@ -94,7 +94,7 @@ export function trustedFit(config: Config): Finding[] {
       message:
         "pull_requests.trusted_automation does not change the approval requirement for merge now without review.reviewer_app: a person's approval is then the witness of every review and also satisfies the author condition",
     });
-  const dispatch = dispatchSection(config);
+  const dispatch = localSection(config);
   if (!dispatch.ok) return findings;
   const { adopt, labels } = dispatch.value;
   if (adopt.excludeTrusted === true)

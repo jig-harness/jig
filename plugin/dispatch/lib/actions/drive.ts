@@ -22,7 +22,7 @@ import {
   type SessionsReport,
 } from "../runtime/port.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { sameFacts } from "../recovery-facts.ts";
 import { stewardFresh } from "../steward-apply.ts";
 import { markStewardEffect } from "../steward.ts";

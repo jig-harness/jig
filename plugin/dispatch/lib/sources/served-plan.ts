@@ -10,7 +10,7 @@ import {
   type LiveIssue,
   type ExecutionPlan,
 } from "../../../skills/do-item/scripts/lib/execution-plan.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { PERSON_HOLD } from "../queue-rank.ts";
 
 /** Every issue a plan names (its steps and its edges' predecessors), after `first`, once each. */

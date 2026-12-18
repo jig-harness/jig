@@ -18,7 +18,7 @@ import {
   type MergeIdentity,
   type MergeMethod,
 } from "./merge-policy.ts";
-import { ghJson } from "./forge.ts";
+import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import {
   type AppDependencies,
   type AppInstallation,

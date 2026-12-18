@@ -1,9 +1,10 @@
 /**
- * `dispatch.labels`, checked in one place: the dispatcher's section reader
- * (`dispatch/lib/section.ts`) checks it with the rest of the section, and
+ * `dispatch.labels`, checked in one place: the local section reader
+ * (`do-item/scripts/lib/dispatch-section.ts`) checks it, as the dispatcher's
+ * does with the rest of the section, and
  * every writer of the pull request state labels (the drive, the follow-up
  * and the dispatcher's tick) reads it from the repository's default branch
- * through that reader (`dispatch/lib/label-config.ts`). A repository with no
+ * through that reader (`default-branch-labels.ts`). A repository with no
  * dispatcher turns the labels on with the same setting.
  */
 import { isMapping } from "../config-layers.ts";

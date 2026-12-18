@@ -50,7 +50,7 @@ import {
   type MarkedLabels,
   markerChange,
 } from "../pr-markers.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import {
   createsSettled,
   createWaits,

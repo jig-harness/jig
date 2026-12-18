@@ -4,7 +4,7 @@ import {
   hidesIndexChanges,
 } from "../../shared/idle-holder.ts";
 import { gitIdentityEnv, run } from "../../shared/proc.ts";
-import { probeFailure } from "./text.ts";
+import { probeFailure } from "../../shared/failure-text.ts";
 
 export async function retirementCheckoutVeto(
   path: string,

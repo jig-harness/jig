@@ -335,7 +335,11 @@ for the whole set. The stages below are listed cheapest first.
    no origin references; plugin code reaching Linear only through the
    tracker interface (`scripts/check-tracker-boundary.ts`, with the files
    that still bypass it, each under its reason, in
-   `scripts/tracker-boundary-allow.txt`); every hidden marker, drive state
+   `scripts/tracker-boundary-allow.txt`); no kept code importing an area the
+   hosted-hub program retires (the dispatcher, hub, `send`, `ask`, `worker`
+   and root dashboard: `scripts/check-retiring-boundary.ts`, with the edges
+   that remain, each tagged with the item that removes it, in
+   `scripts/retiring-boundary-allow.txt`); every hidden marker, drive state
    family and table the plugin's code names held by the
    [records registry](GLOSSARY.md), and every registry entry still named
    (`scripts/check-records-registry.ts`); no throw in the dispatcher,

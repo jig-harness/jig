@@ -27,7 +27,7 @@
 import { prSubject } from "../../shared/orca-tabs.ts";
 import { type Holding, holding, holdingAgain, liveAgents } from "./holding.ts";
 import type { SessionsReport, TabsClosed, Workspace } from "./runtime/port.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { Action, RepoReport } from "./types.ts";
 
 /** The runtime's `closeIdleTabs`, bound to the time the tick has left. */

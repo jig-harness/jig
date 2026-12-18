@@ -8,8 +8,10 @@
  * refused, and a claim that allows a state the dispatcher never picks up
  * from is easy to miss, so a difference is reported.
  */
-import { DEFAULT_DISPATCH_STATES } from "../../../../dispatch/lib/section.ts";
-import { SERVED_OPEN_STATES } from "../../../../dispatch/lib/sources/served-reads.ts";
+import {
+  DEFAULT_DISPATCH_STATES,
+  SERVED_OPEN_STATES,
+} from "../../../do-item/scripts/lib/dispatch-section.ts";
 import { at, type Finding } from "./schema.ts";
 
 type Config = Record<string, unknown>;

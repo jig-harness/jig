@@ -75,7 +75,7 @@ import {
 import type { HostRanking } from "./host-order.ts";
 import type { EpicsSource } from "./progress-review-epics.ts";
 import { attempt } from "../../shared/outcome.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { RepoReport, Unplaced, WantedItem } from "./types.ts";
 
 /** How many prospective starts the report-only shortlist proposes. */

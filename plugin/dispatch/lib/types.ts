@@ -14,6 +14,7 @@ import type {
   SharedOp,
 } from "../../shared/records/shared.ts";
 import type { FailureClass, QuotaHold } from "../../shared/outbound/failure.ts";
+import type { ForgeRepo } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import type { BoardRead } from "./board.ts";
 import type { SerialReport } from "./contention.ts";
 import type { LabelConfig } from "./labels.ts";
@@ -113,13 +114,8 @@ export interface AdoptRule {
   excludeTrusted?: true;
 }
 
-/** One repository as the tick dispatches for it. */
-export interface RepoTarget {
-  /** The local checkout `--repo` named. */
-  path: string;
-  /** `owner/name` on the forge. */
-  slug: string;
-  defaultBranch: string;
+/** One repository as the tick dispatches for it: the repository a read of its default branch names, and the head the tick observed. */
+export interface RepoTarget extends ForgeRepo {
   defaultHead?: string;
 }
 

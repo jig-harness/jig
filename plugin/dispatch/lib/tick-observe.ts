@@ -73,11 +73,11 @@ import type {
 import { sectionRefusal } from "./configuration-refusals.ts";
 import { releaseStationOn } from "./release-handoff.ts";
 import {
-  branchPattern,
   DEFAULT_FOLLOWUP_COMMAND,
   followupCommandOn,
   readSection,
 } from "./section.ts";
+import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { type PhaseTimer, settled } from "./phase-timer.ts";
 import {
   type RepoReflection,
@@ -118,7 +118,7 @@ import {
 } from "./world-view.ts";
 import { lowBudget, type TickReads, type TickBudget } from "./tick-reads.ts";
 import { openShared, readDriveClaims, type TickShared } from "./tick-shared.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { type Failure, failed, type Outcome } from "../../shared/outcome.ts";
 import { clearsByWaiting } from "../../shared/outbound/failure.ts";
 import {

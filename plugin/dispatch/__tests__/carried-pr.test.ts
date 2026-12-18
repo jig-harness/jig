@@ -39,7 +39,7 @@ import type {
   MarkedPr,
   MergedPr,
 } from "../lib/types.ts";
-import type { PrLinkText } from "../lib/work-links.ts";
+import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
 import { input as lineInput, REPO, report } from "./line-fixtures.ts";
 import { planInput } from "./plan-input-fixtures.ts";
 import { BRANCH, endedPickup, idleSessions } from "./ended-pickup-fixtures.ts";

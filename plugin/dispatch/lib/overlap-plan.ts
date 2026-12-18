@@ -39,10 +39,10 @@ import {
 import { countHotspots, readWaits, settleWaits } from "./overlap-waits.ts";
 import { membersOf } from "./priorities-order.ts";
 import type { BatchFootprintContext } from "./queue-batch-footprints.ts";
-import { branchPattern } from "./section.ts";
+import { branchPattern } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { allRecords, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
-import { workLinks } from "./work-links.ts";
+import { workLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 import type { Action, LaunchOutcome } from "./types.ts";
 
 const DAY_MS = 86_400_000;

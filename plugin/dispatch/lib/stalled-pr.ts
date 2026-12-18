@@ -29,7 +29,7 @@ import { holdsItem } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import type { ClaimedItem, PrOpenMove } from "./types.ts";
-import type { PrLinkText } from "./work-links.ts";
+import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
 
 /** What the rule reads beside the plan's own input. */
 export interface StalledPrInput {

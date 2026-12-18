@@ -1,7 +1,7 @@
 import { parseFollowupSettings } from "../../../followup/scripts/lib/settings.ts";
 import { parseDeclaration } from "../../../../gc/config.ts";
-import { manualOpsLabel } from "../../../../dispatch/lib/owed-steps.ts";
-import { dispatchSection } from "../../../../dispatch/lib/section.ts";
+import { manualOpsLabel } from "../../../../shared/owed-steps.ts";
+import { localSection } from "../../../do-item/scripts/lib/dispatch-section.ts";
 import { parkClasses, resolveAutonomy } from "../../../../shared/autonomy.ts";
 import { ExitError } from "../../../../shared/cli.ts";
 import { isMapping as isRecord } from "../../../../shared/config-layers.ts";
@@ -241,7 +241,7 @@ export function skillValidation(
   if (!rules.ok) refuse("every skill (rule matcher)", rules.failure.reason);
   const gc = parseDeclaration(config.gc, root);
   if (!gc.ok) refuse("gc", gc.failure.reason);
-  const dispatch = dispatchSection(config);
+  const dispatch = localSection(config);
   if (!dispatch.ok) refuse("dispatch", dispatch.failure.reason);
   else if (dispatch.value.labels.enabled) {
     const manualOps = manualOpsLabel(config, dispatch.value.labels.prefix);
