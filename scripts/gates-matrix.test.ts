@@ -59,11 +59,10 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
     /^actions\/upload-artifact@[0-9a-f]{40}$/,
   );
   expect(upload?.with).toEqual({
-    name: `test-timings-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}`,
-    path: `\${{ runner.temp }}/test-timings-out/gate-set-\${{ strategy.job-index }}.json`,
+    name: `test-timings-part-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}-\${{ github.run_attempt }}`,
+    path: `\${{ runner.temp }}/test-timings-out/gate-set-\${{ strategy.job-index }}-\${{ github.run_attempt }}.json`,
     "if-no-files-found": "ignore",
     "retention-days": 1,
-    overwrite: true,
   });
   // The legs come from the change's resolution, written by the areas job.
   expect(job.strategy?.matrix).toBe(GATE_SET_MATRIX);

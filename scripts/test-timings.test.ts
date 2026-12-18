@@ -15,8 +15,10 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
   nightlyEnvAllowed,
   PIN_JOB,
+  TIMINGS_PIN_ARTIFACT,
   TIMINGS_PIN_KEY,
   TIMINGS_REFRESH_KEY,
+  TIMINGS_REFRESH_LOOKUP_KEY,
   TIMINGS_RESTORE_PREFIX,
   TIMINGS_STEP_ENV,
   TIMINGS_UPLOAD_STEP,
@@ -334,6 +336,10 @@ const restoreSteps = (job: WorkflowJob | undefined) =>
   cacheSteps(job, "actions/cache/restore@");
 const saveSteps = (job: WorkflowJob | undefined) =>
   cacheSteps(job, "actions/cache/save@");
+const downloadSteps = (job: WorkflowJob | undefined) =>
+  cacheSteps(job, "actions/download-artifact@");
+const uploadSteps = (job: WorkflowJob | undefined) =>
+  cacheSteps(job, "actions/upload-artifact@");
 const jobOf = (name: string, jobId: string): WorkflowJob => {
   const job = WORKFLOWS.find(([w]) => w === name)?.[1].jobs[jobId];
   if (job === undefined) throw new Error(`${name} has no ${jobId} job`);
@@ -342,11 +348,24 @@ const jobOf = (name: string, jobId: string): WorkflowJob => {
 
 test("CI workflows pin one timing snapshot per run and refresh it on main", () => {
   expect(gatesWf.jobs.gates?.needs).not.toContain("refresh-timings");
+  const refreshPattern: Record<string, string> = {
+    "gates.yml": "test-timings-part-*",
+    "nightly.yml": `test-timings-part-\${{ matrix.os }}-*`,
+  };
+  const publishIf: Record<string, string | undefined> = {
+    "gates.yml gate-set": "matrix.part == 'tests'",
+    "gates.yml drive-pr-suite": undefined,
+    "nightly.yml platform-gates": "matrix.part != 'checks'",
+    "nightly.yml drive-pr-suite": undefined,
+    "nightly.yml drive-pr-suite-windows": undefined,
+  };
 
   // One timing snapshot is pinned for a whole workflow run before any suite
-  // leg starts: the pin job resolves the latest snapshot (or an empty map)
-  // once, and the refresh merges onto that pinned snapshot and publishes the
-  // refreshed map for later runs under an attempt-specific key.
+  // leg starts and published as a run-scoped artifact every suite leg
+  // downloads, so a rerun recovers the pinned snapshot after a cache
+  // eviction. The refresh job restores the latest shared map at refresh time
+  // and publishes the refreshed map for later runs under an attempt-specific
+  // key.
   for (const [name, wf] of WORKFLOWS) {
     const pin = wf.jobs[PIN_JOB];
     if (pin === undefined) throw new Error(`${name} has no ${PIN_JOB} job`);
@@ -356,50 +375,92 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
       key: TIMINGS_PIN_KEY,
       "restore-keys": `${TIMINGS_RESTORE_PREFIX}\n`,
     });
-    expect(saveSteps(pin), `${name} pin save`).toHaveLength(1);
-    expect(saveSteps(pin)[0]?.with, `${name} pin save`).toEqual({
-      path: `\${{ runner.temp }}/test-timings`,
-      key: TIMINGS_PIN_KEY,
-    });
-    expect(saveSteps(pin)[0]?.if, `${name} pin save`).toBe(
-      "steps.restore.outputs.cache-hit != 'true'",
+    expect(
+      restoreSteps(pin)[0]?.["continue-on-error"],
+      `${name} pin restore`,
+    ).toBe(true);
+    expect(saveSteps(pin), `${name} pin save`).toHaveLength(0);
+    const pinUploads = uploadSteps(pin);
+    expect(pinUploads, `${name} pin upload`).toHaveLength(1);
+    expect(pinUploads[0]?.["continue-on-error"], `${name} pin upload`).toBe(
+      true,
     );
+    expect(pinUploads[0]?.with, `${name} pin upload`).toEqual({
+      name: TIMINGS_PIN_ARTIFACT,
+      path: `\${{ runner.temp }}/test-timings/timings.json`,
+      "if-no-files-found": "error",
+      "retention-days": 1,
+      overwrite: true,
+    });
 
     const refresh = wf.jobs["refresh-timings"];
     expect(refresh?.if, `${name} refresh`).toContain("refs/heads/main");
     expect(restoreSteps(refresh), `${name} refresh restore`).toHaveLength(1);
     expect(restoreSteps(refresh)[0]?.with, `${name} refresh restore`).toEqual({
       path: `\${{ runner.temp }}/test-timings`,
-      key: TIMINGS_PIN_KEY,
+      key: TIMINGS_REFRESH_LOOKUP_KEY,
+      "restore-keys": `${TIMINGS_RESTORE_PREFIX}\n`,
     });
     expect(saveSteps(refresh), `${name} refresh save`).toHaveLength(1);
     expect(saveSteps(refresh)[0]?.with, `${name} refresh save`).toEqual({
       path: `\${{ runner.temp }}/test-timings`,
       key: TIMINGS_REFRESH_KEY,
     });
+    expect(downloadSteps(refresh), `${name} refresh download`).toHaveLength(1);
+    expect(
+      downloadSteps(refresh)[0]?.with,
+      `${name} refresh download`,
+    ).toMatchObject({
+      pattern: refreshPattern[name] as string,
+      "merge-multiple": true,
+      path: `\${{ runner.temp }}/test-timings-parts`,
+    });
   }
 
-  // Every suite leg starts after the pin and restores its exact snapshot
-  // alone, so a selective re-run assigns files to the same shards the first
-  // attempt ran instead of picking up a snapshot another attempt or run
-  // published in between.
+  // Every suite leg starts after the pin and downloads the pinned snapshot
+  // alone: a leg that cannot recover the selected input fails rather than
+  // running the default split beside weighted peers, while a cache restore
+  // error pins an empty map so every leg of the platform falls back together.
   for (const [name, jobId] of SUITE_JOBS) {
     const job = jobOf(name, jobId);
     expect(job.needs, `${name} ${jobId} needs`).toContain(PIN_JOB);
-    expect(restoreSteps(job).length, `${name} ${jobId}`).toBeGreaterThan(0);
-    for (const step of restoreSteps(job))
-      expect(step.with, `${name} ${jobId} restore`).toEqual({
-        path: `\${{ runner.temp }}/test-timings`,
-        key: TIMINGS_PIN_KEY,
-      });
+    expect(job.if, `${name} ${jobId} if`).toContain("!cancelled()");
+    const key = `${name} ${jobId}`;
+    const downloads = downloadSteps(job);
+    expect(downloads, `${key} download`).toHaveLength(1);
+    const download = downloads[0];
+    expect(download?.with, `${key} download`).toEqual({
+      name: TIMINGS_PIN_ARTIFACT,
+      path: `\${{ runner.temp }}/test-timings`,
+    });
+    expect(download?.if, `${key} download`).toBe(publishIf[key]);
+    expect(download?.["continue-on-error"], `${key} download`).toBeUndefined();
+    const steps = job.steps ?? [];
+    const suite = steps.find((step) =>
+      Object.keys(step.env ?? {}).some((name) => isTimingsEnv(name)),
+    );
+    if (suite === undefined) throw new Error(`${key} has no suite step`);
+    expect(
+      steps.indexOf(download as WorkflowStep),
+      `${key} download order`,
+    ).toBeGreaterThanOrEqual(0);
+    expect(
+      steps.indexOf(download as WorkflowStep),
+      `${key} download order`,
+    ).toBeLessThan(steps.indexOf(suite));
+    expect(
+      restoreSteps(job).length,
+      `${key} restores no cache snapshot itself`,
+    ).toBe(0);
   }
 });
 
 test("CI workflows set each suite step's timing env exactly as its job contracts", () => {
   // Every timing variable in the workflows is exactly the pair contracted for
-  // its job, on the expected step alone: a step never hides an extra timing
-  // control (JIG_TEST_UPDATE_TIMINGS included) or one variable of the pair.
-  const timingSteps: Record<string, string[]> = {};
+  // its job, on the expected suite step alone: a step never hides an extra
+  // timing control (JIG_TEST_UPDATE_TIMINGS included), one variable of the
+  // pair, or the pair on a no-op step beside the command that runs the suite.
+  const timingSteps: Record<string, { name: string; run: string }[]> = {};
   for (const [name, wf] of WORKFLOWS) {
     for (const [jobId, job] of Object.entries(wf.jobs)) {
       expect(
@@ -413,7 +474,10 @@ test("CI workflows set each suite step's timing env exactly as its job contracts
         );
         if (Object.keys(timings).length === 0) continue;
         const key = `${name} ${jobId}`;
-        timingSteps[key] = [...(timingSteps[key] ?? []), step.name ?? ""];
+        timingSteps[key] = [
+          ...(timingSteps[key] ?? []),
+          { name: step.name ?? "", run: step.run ?? "" },
+        ];
         expect(
           nightlyEnvAllowed(
             timings,
@@ -426,52 +490,60 @@ test("CI workflows set each suite step's timing env exactly as its job contracts
       }
     }
   }
+  const drivePrRun = `bun run test --shard=\${{ matrix.shard }}/4 ./plugin/skills/drive-pr/`;
   expect(timingSteps).toEqual({
-    "gates.yml gate-set": ["Run gate set"],
-    "gates.yml drive-pr-suite": ["Run this shard of the drive-pr suite"],
-    "nightly.yml platform-gates": ["Run gate set"],
-    "nightly.yml drive-pr-suite": ["Run this shard of the drive-pr suite"],
+    "gates.yml gate-set": [{ name: "Run gate set", run: "bun run gates" }],
+    "gates.yml drive-pr-suite": [
+      { name: "Run this shard of the drive-pr suite", run: drivePrRun },
+    ],
+    "nightly.yml platform-gates": [
+      { name: "Run gate set", run: "bun run gates" },
+    ],
+    "nightly.yml drive-pr-suite": [
+      { name: "Run this shard of the drive-pr suite", run: drivePrRun },
+    ],
     "nightly.yml drive-pr-suite-windows": [
-      "Run this shard of the drive-pr suite",
+      { name: "Run this shard of the drive-pr suite", run: drivePrRun },
     ],
   });
 });
 
 test("CI workflows upload each shard's timing part as a best-effort artifact", () => {
-  // Each suite leg uploads its timing part as the best-effort artifact that
-  // replaces the same shard's earlier attempt in this run, so the refresh
-  // merges one part per shard and a failed cache refresh never turns the
-  // required check red.
+  // Each suite leg uploads its timing part under an attempt-specific artifact
+  // name and file, so multiple attempts of one shard coexist and a failed
+  // upload of a retry cannot delete the earlier attempt's part; the refresh
+  // merges every attempt's part in index order, and a failed cache refresh
+  // never turns the required check red.
   const uploads = [
     {
       key: "gates.yml gate-set",
       when: `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'tests' }}`,
-      name: `test-timings-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}`,
-      file: `gate-set-\${{ strategy.job-index }}.json`,
+      name: `test-timings-part-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}-\${{ github.run_attempt }}`,
+      file: `gate-set-\${{ strategy.job-index }}-\${{ github.run_attempt }}.json`,
     },
     {
       key: "gates.yml drive-pr-suite",
       when: `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}`,
-      name: `test-timings-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}`,
-      file: `drive-pr-\${{ matrix.shard }}.json`,
+      name: `test-timings-part-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}-\${{ github.run_attempt }}`,
+      file: `drive-pr-\${{ matrix.shard }}-\${{ github.run_attempt }}.json`,
     },
     {
       key: "nightly.yml platform-gates",
       when: `\${{ github.ref == 'refs/heads/main' && matrix.part != 'checks' }}`,
-      name: `test-timings-\${{ matrix.os }}-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}`,
-      file: `\${{ matrix.os }}-gate-set-\${{ strategy.job-index }}.json`,
+      name: `test-timings-part-\${{ matrix.os }}-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}-\${{ github.run_attempt }}`,
+      file: `\${{ matrix.os }}-gate-set-\${{ strategy.job-index }}-\${{ github.run_attempt }}.json`,
     },
     {
       key: "nightly.yml drive-pr-suite",
       when: `\${{ github.ref == 'refs/heads/main' }}`,
-      name: `test-timings-macos-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}`,
-      file: `macos-drive-pr-\${{ matrix.shard }}.json`,
+      name: `test-timings-part-macos-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}-\${{ github.run_attempt }}`,
+      file: `macos-drive-pr-\${{ matrix.shard }}-\${{ github.run_attempt }}.json`,
     },
     {
       key: "nightly.yml drive-pr-suite-windows",
       when: `\${{ github.ref == 'refs/heads/main' }}`,
-      name: `test-timings-windows-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}`,
-      file: `windows-drive-pr-\${{ matrix.shard }}.json`,
+      name: `test-timings-part-windows-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}-\${{ github.run_attempt }}`,
+      file: `windows-drive-pr-\${{ matrix.shard }}-\${{ github.run_attempt }}.json`,
     },
   ];
   for (const expected of uploads) {
@@ -491,7 +563,6 @@ test("CI workflows upload each shard's timing part as a best-effort artifact", (
       path: `\${{ runner.temp }}/test-timings-out/${expected.file}`,
       "if-no-files-found": "ignore",
       "retention-days": 1,
-      overwrite: true,
     });
     const run = steps.findIndex((step) =>
       /^bun run (test|gates)\b/.test(step.run ?? ""),

@@ -53,6 +53,11 @@ test("a timing step sets exactly its job's pair of variables and nothing else", 
   expect(nightlyEnvAllowed({ ...expected }, "step", false, expected)).toBe(
     true,
   );
+  // A step under a timing contract may not omit the pair entirely: no env and
+  // an env without a timing variable are both rejected.
+  expect(nightlyEnvAllowed(undefined, "step", false, expected)).toBe(false);
+  expect(nightlyEnvAllowed({}, "step", false, expected)).toBe(false);
+  expect(nightlyEnvAllowed(undefined, "job", false, expected)).toBe(true);
   expect(
     nightlyEnvAllowed(
       { ...expected, JIG_NIGHTLY_RESULTS: RESULTS },

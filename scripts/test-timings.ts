@@ -128,6 +128,13 @@ export function filterReadableTimings(
   return kept;
 }
 
+/**
+ * Sort paths deterministically, comparing digit runs numerically so part names
+ * with a larger shard, job or attempt index apply after smaller ones.
+ */
+const byPath = (a: string, b: string): number =>
+  a.localeCompare(b, undefined, { numeric: true });
+
 /** Recursively collect `.json` files from the given files or directories, sorted deterministically. */
 export function collectTimingPartFiles(
   inputs: readonly string[],
@@ -156,7 +163,7 @@ export function collectTimingPartFiles(
     if (!stat.isDirectory()) return;
     let entries: string[];
     try {
-      entries = readdirSync(target).sort((a, b) => a.localeCompare(b));
+      entries = readdirSync(target).sort(byPath);
     } catch (error: unknown) {
       warn?.(
         `test timings: could not read directory ${target} (${error instanceof Error ? error.message : String(error)}); skipping`,
@@ -166,7 +173,7 @@ export function collectTimingPartFiles(
     for (const entry of entries) walk(join(target, entry));
   };
   for (const input of inputs) walk(input);
-  return found.sort((a, b) => a.localeCompare(b));
+  return found.sort(byPath);
 }
 
 /** Sort a timing map's files by descending duration, tie-breaking by path. */

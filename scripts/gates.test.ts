@@ -1344,17 +1344,15 @@ test("a suite counts as run only by an allowlisted job and command", async () =>
         PR_SUITE,
       ),
     ).toBe(false);
-    const pr = {
-      needs: PR_SUITE.needs as string | string[],
-      if: PR_SUITE.if as string,
-    };
-    expect(
-      runsSuite({ ...all, ...pr, steps: [{ run: sharded }] }, dir, PR_SUITE),
-    ).toBe(true);
+    const pr = { needs: PR_SUITE.needs, if: PR_SUITE.if };
+    const step = { run: sharded, env: { ...(PR_SUITE.timings ?? {}) } };
+    expect(runsSuite({ ...all, ...pr, steps: [step] }, dir, PR_SUITE)).toBe(
+      true,
+    );
     for (const condition of ["false", `${DRIVE_PR_AREA} && false`])
       expect(
         runsSuite(
-          { ...all, ...pr, if: condition, steps: [{ run: sharded }] },
+          { ...all, ...pr, if: condition, steps: [step] },
           dir,
           PR_SUITE,
         ),
@@ -1362,11 +1360,7 @@ test("a suite counts as run only by an allowlisted job and command", async () =>
     // A dependency that can be skipped skips the suite with it.
     for (const needs of ["skipped-job", ["areas", "skipped-job"], ["areas"]])
       expect(
-        runsSuite(
-          { ...all, ...pr, needs, steps: [{ run: sharded }] },
-          dir,
-          PR_SUITE,
-        ),
+        runsSuite({ ...all, ...pr, needs, steps: [step] }, dir, PR_SUITE),
       ).toBe(false);
     expect(
       runsSuite(

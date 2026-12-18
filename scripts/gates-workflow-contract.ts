@@ -16,13 +16,19 @@ export type SuiteContract = {
 };
 
 /**
- * The timing cache keys the workflows share. A run pins one snapshot under
- * `TIMINGS_PIN_KEY` before any suite leg starts, every suite leg of every
- * attempt restores that exact snapshot, and the refresh job merges onto it and
- * publishes the refreshed map for later runs under `TIMINGS_REFRESH_KEY`.
+ * The timing lookups and keys the workflows share. A run pins one snapshot
+ * before any suite leg starts and publishes it as `TIMINGS_PIN_ARTIFACT`, a
+ * run-scoped artifact every suite leg of every attempt downloads, so a rerun
+ * recovers the pinned snapshot even after a cache eviction. The pin job looks
+ * up the latest shared map through `TIMINGS_RESTORE_PREFIX` under
+ * `TIMINGS_PIN_KEY` (a key no job saves), and the refresh job merges onto the
+ * latest shared map at refresh time under `TIMINGS_REFRESH_LOOKUP_KEY`, then
+ * publishes the refreshed map under `TIMINGS_REFRESH_KEY`.
  */
 export const TIMINGS_PIN_KEY = `test-timings-pin-v1-\${{ runner.os }}-\${{ github.run_id }}`;
+export const TIMINGS_PIN_ARTIFACT = `test-timings-pin-\${{ runner.os }}-\${{ github.sha }}`;
 export const TIMINGS_REFRESH_KEY = `test-timings-v1-\${{ runner.os }}-\${{ github.run_id }}-\${{ github.run_attempt }}`;
+export const TIMINGS_REFRESH_LOOKUP_KEY = `test-timings-base-v1-\${{ runner.os }}-\${{ github.run_id }}-\${{ github.run_attempt }}`;
 export const TIMINGS_RESTORE_PREFIX = `test-timings-v1-\${{ runner.os }}-`;
 /** The job that pins a run's snapshot, and the best-effort timing upload step. */
 export const PIN_JOB = "pin-timings";
@@ -32,33 +38,41 @@ export const TIMINGS_UPLOAD_STEP =
 /**
  * The one timing input and output a sharded suite step sets, per workflow and
  * job: every filename, leg condition and index is the one that job's matrix
- * reads, and only `main` passes write an output.
+ * reads, and only `main` passes write an output. Every test leg downloads the
+ * run's pinned snapshot; when a cache restore error pinned an empty map, every
+ * leg of the platform falls back to the default split together.
  */
 const TIMINGS_INPUT = `\${{ runner.temp }}/test-timings/timings.json`;
+const GATE_SET_TIMINGS_INPUT = `\${{ matrix.part == 'tests' && format('{0}/test-timings/timings.json', runner.temp) || '' }}`;
+const NIGHTLY_TIMINGS_INPUT = `\${{ matrix.part != 'checks' && format('{0}/test-timings/timings.json', runner.temp) || '' }}`;
 const output = (main: string, file: string, args: string, leg = "") =>
   `\${{ ${main} && ${leg}format('{0}/test-timings-out/${file}', runner.temp, ${args}) || '' }}`;
 const PR_OUTPUT = `github.event_name == 'push' && github.ref == 'refs/heads/main'`;
 const MAIN_OUTPUT = `github.ref == 'refs/heads/main'`;
 
 const GATE_SET_TIMINGS: TimingEnv = {
-  JIG_TEST_TIMINGS: TIMINGS_INPUT,
+  JIG_TEST_TIMINGS: GATE_SET_TIMINGS_INPUT,
   JIG_TEST_TIMINGS_OUT: output(
     PR_OUTPUT,
-    "gate-set-{1}.json",
-    "strategy.job-index",
+    "gate-set-{1}-{2}.json",
+    "strategy.job-index, github.run_attempt",
     "matrix.part == 'tests' && ",
   ),
 };
 const PR_DRIVE_PR_TIMINGS: TimingEnv = {
   JIG_TEST_TIMINGS: TIMINGS_INPUT,
-  JIG_TEST_TIMINGS_OUT: output(PR_OUTPUT, "drive-pr-{1}.json", "matrix.shard"),
+  JIG_TEST_TIMINGS_OUT: output(
+    PR_OUTPUT,
+    "drive-pr-{1}-{2}.json",
+    "matrix.shard, github.run_attempt",
+  ),
 };
 const NIGHTLY_GATE_SET_TIMINGS: TimingEnv = {
-  JIG_TEST_TIMINGS: TIMINGS_INPUT,
+  JIG_TEST_TIMINGS: NIGHTLY_TIMINGS_INPUT,
   JIG_TEST_TIMINGS_OUT: output(
     MAIN_OUTPUT,
-    "{1}-gate-set-{2}.json",
-    "matrix.os, strategy.job-index",
+    "{1}-gate-set-{2}-{3}.json",
+    "matrix.os, strategy.job-index, github.run_attempt",
     "matrix.part != 'checks' && ",
   ),
 };
@@ -66,16 +80,16 @@ const NIGHTLY_DRIVE_PR_TIMINGS: TimingEnv = {
   JIG_TEST_TIMINGS: TIMINGS_INPUT,
   JIG_TEST_TIMINGS_OUT: output(
     MAIN_OUTPUT,
-    "macos-drive-pr-{1}.json",
-    "matrix.shard",
+    "macos-drive-pr-{1}-{2}.json",
+    "matrix.shard, github.run_attempt",
   ),
 };
 const NIGHTLY_WINDOWS_DRIVE_PR_TIMINGS: TimingEnv = {
   JIG_TEST_TIMINGS: TIMINGS_INPUT,
   JIG_TEST_TIMINGS_OUT: output(
     MAIN_OUTPUT,
-    "windows-drive-pr-{1}.json",
-    "matrix.shard",
+    "windows-drive-pr-{1}-{2}.json",
+    "matrix.shard, github.run_attempt",
   ),
 };
 
@@ -93,18 +107,24 @@ export const TIMINGS_STEP_ENV: Record<string, Record<string, TimingEnv>> = {
 
 // On pull requests the drive-pr suite runs when its area is affected, the CI
 // hold is off and the event is not another label's, after the jobs that resolve
-// the areas and pin the run's timing snapshot; every night it runs
-// unconditionally after the pin. The website's suite runs in the gate-set job,
-// which runs whenever the hold is off and the event is not another label's, as
-// a step selected by the website area and run in the one matrix leg that takes
-// the checks part, so no other leg repeats it.
+// the areas and pin the run's timing snapshot; every night it runs after the
+// pin. A failed pin does not skip either: the timing setup is optional, so the
+// checks leg runs without it and the test legs fall back to the default split
+// together. The website's suite runs in the gate-set job, which runs whenever
+// the hold is off and the event is not another label's, as a step selected by
+// the website area and run in the one matrix leg that takes the checks part,
+// so no other leg repeats it.
 export const DRIVE_PR_AREA = `contains(needs.areas.outputs.areas, '"drive-pr"')`;
 const NOT_HELD = `!contains(github.event.pull_request.labels.*.name, 'ci:hold')`;
 const NOT_A_MIRROR = `!(github.event.label.name && github.event.label.name != 'ci:hold')`;
-export const PR_SUITE: SuiteContract = {
+export const PR_SUITE = {
   needs: ["areas", PIN_JOB],
-  if: `\${{ ${DRIVE_PR_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
+  if: `\${{ !cancelled() && needs.areas.result == 'success' && ${DRIVE_PR_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
   timings: PR_DRIVE_PR_TIMINGS,
+} satisfies SuiteContract & {
+  needs: string[];
+  if: string;
+  timings: TimingEnv;
 };
 // The gate-set job's legs are the matrix the change-area resolution writes
 // (scripts/area-validation.ts), which always holds the checks leg.
@@ -112,9 +132,11 @@ export const GATE_SET_MATRIX = `\${{ fromJSON(needs.areas.outputs.matrix) }}`;
 export const WEBSITE_STEP = `\${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}`;
 export const PR_WEBSITE_SUITE: SuiteContract = {
   needs: ["areas", PIN_JOB],
-  if: `\${{ ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
+  if: `\${{ !cancelled() && needs.areas.result == 'success' && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
   stepIf: WEBSITE_STEP,
 };
+/** The nightly suite jobs run even when the pin leg failed, falling back together. */
+export const NIGHTLY_SUITE_IF = `\${{ !cancelled() }}`;
 // Pull requests list the hold label's events beside the default types.
 export const PR_TRIGGERS = {
   pull_request: {
@@ -140,7 +162,7 @@ export function suiteContract(
     job === "drive-pr-suite-windows"
       ? NIGHTLY_WINDOWS_DRIVE_PR_TIMINGS
       : NIGHTLY_DRIVE_PR_TIMINGS;
-  return { on, nightly: true, needs: PIN_JOB, timings };
+  return { on, nightly: true, if: NIGHTLY_SUITE_IF, needs: PIN_JOB, timings };
 }
 
 // The nightly's known-failure baseline (scripts/nightly/invocation.ts) is the
@@ -172,25 +194,31 @@ const sameEnv = (
   );
 };
 
+function timingEntries(
+  record: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(record).filter(([name]) => isTimingsEnv(name)),
+  );
+}
+
 export function nightlyEnvAllowed(
   env: unknown,
   scope: "job" | "step",
   nightly = false,
   timings?: TimingEnv,
 ): boolean {
-  if (env === undefined) return true;
+  if (env === undefined) return scope === "job" || timings === undefined;
   if (typeof env !== "object" || env === null || Array.isArray(env))
     return false;
   const record = env as Record<string, unknown>;
   if (scope === "step") {
-    const actual = Object.fromEntries(
-      Object.entries(record).filter(([name]) => isTimingsEnv(name)),
-    );
-    if (
-      Object.keys(actual).length > 0 &&
-      (timings === undefined || !sameEnv(actual, timings))
-    )
-      return false;
+    const actual = timingEntries(record);
+    const timingMismatch =
+      timings === undefined
+        ? Object.keys(actual).length > 0
+        : !sameEnv(actual, timings);
+    if (timingMismatch) return false;
   }
   const allowed: Record<string, RegExp> =
     scope === "step"
