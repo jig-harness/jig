@@ -1,0 +1,82 @@
+// Part of the provisional framework rules (README.md, "Framework rules"): it
+// goes with the framework choice. Flags an import of server code from a
+// viewer's source: the server framework (`elysia`, its plugins; the client
+// `@elysia/eden` is not server code), the packages that run on the server
+// side (`@jig/hub`, `@jig/dispatcher`, `@jig/integration`, `@jig/harness`)
+// and a relative path that resolves to a sibling package's `src/` of the same
+// names. A viewer's source lives in `packages/app/src/`; the importing file's
+// path (`$filename`) gives how many folders it sits below `src/`, and the
+// specifier must climb that many plus two to leave the viewer's package
+// (`../../hub/src` from `src/`, `../../../hub/src` from `src/components/`) or
+// that many plus three when it spells `packages/` (`../../../packages/hub/src`
+// from `src/`). A specifier that climbs less resolves inside the viewer's
+// package and is not read; so is any import from a file more than five
+// folders below `src/`, which a test keeps the viewer's source from reaching.
+// Elysia 2 names its plugins `@elysia/<name>`; `@elysia/eden` is the client.
+// An import (an `import x = require()` included), an `export … from`, a
+// `require()` and a dynamic `import()` of a literal are read; only a file's own
+// imports are read: what the imported files import in turn stays with the
+// bundle inspection the design requires. A specifier is read as written, so a
+// package name spelled with escapes is not decoded.
+or {
+  JsModuleSource() as $source,
+  `import($source)`,
+  `require($source)`
+} as $import where {
+  or {
+    $source <: or {
+      r"[\"']elysia(?:/.*)?[\"']",
+      r"[\"']@elysiajs/.*[\"']",
+      r"[\"']@elysia/.*[\"']",
+      r"[\"']@jig/(?:hub|dispatcher|integration|harness)(?:/.*)?[\"']"
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){0}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){2}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){3}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){1}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){3}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){4}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){2}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){4}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){5}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){3}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){5}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){6}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){4}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){6}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){7}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){5}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){7}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){8}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    }
+  },
+  $source <: not r"[\"']@elysia/eden(?:/.*)?[\"']",
+  register_diagnostic(
+    span = $import,
+    message = "jig/hub-viewer-no-server: a viewer build pulls in no server code. design/hub-interfaces.md, HTTP and reconnects: “A viewer build must neither expose host methods in its types nor pull in the server at runtime.” This rule reads a file's own imports of server code; the part about types and the imports of imported files stay with the checks the design names.",
+    severity = "error"
+  )
+}
