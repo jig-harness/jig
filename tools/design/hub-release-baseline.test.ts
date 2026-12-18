@@ -283,6 +283,51 @@ describe("capturing a release", () => {
     expect(checkReleases(repo, parity)).toEqual(["v1.0.0: its digest changed"]);
   });
 
+  test("a release without agents or hooks is captured with none", () => {
+    const { repo, parity } = fixtureRepo();
+    git(repo, ["rm", "-q", "-r", "plugin/agents", "plugin/hooks"]);
+    release(repo, "v1.0.1", ["alpha"]);
+    editInventory(parity, (list) => {
+      list.splice(
+        0,
+        list.length,
+        ...list.filter(
+          (w) => w.id.startsWith("cli:") || w.id.startsWith("skill:"),
+        ),
+      );
+    });
+    const [record] = captureTags(repo, parity, ["v1.0.1"]);
+    expect(record?.workflows.map((w) => w.id)).toEqual([
+      "cli:alpha",
+      "skill:one",
+    ]);
+  });
+
+  test("a tag older than the last captured release, or no release tag, is refused", () => {
+    const { repo, parity } = fixtureRepo();
+    release(repo, "v1.0.1", ["alpha"]);
+    captureTags(repo, parity, ["v1.0.1"]);
+    expect(() => captureTags(repo, parity, ["v1.0.0"])).toThrow(
+      "v1.0.0 is older than v1.0.1, the last captured release",
+    );
+    expect(() => captureTags(repo, parity, ["HEAD"])).toThrow(
+      "HEAD is not a release tag HEAD contains",
+    );
+  });
+
+  test("an unreadable index stops the capture instead of being replaced", () => {
+    const { repo, parity } = fixtureRepo();
+    captureTags(repo, parity, ["v1.0.0"]);
+    writeFileSync(join(parity, "release-baseline.json"), '{"pinned": 1}');
+    release(repo, "v1.0.1", ["alpha"]);
+    expect(() => captureTags(repo, parity, ["v1.0.1"])).toThrow(
+      "release-baseline.json is not a release index",
+    );
+    expect(readFileSync(join(parity, "release-baseline.json"), "utf8")).toBe(
+      '{"pinned": 1}',
+    );
+  });
+
   test("the command fails on a problem and passes once the inventory maps the release", () => {
     const { repo, parity } = fixtureRepo();
     editInventory(parity, (list) => {

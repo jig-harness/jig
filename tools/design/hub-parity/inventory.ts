@@ -267,7 +267,7 @@ function isWorkflow(value: unknown): value is Workflow {
     optional(value.cases, Array.isArray),
     optional(value.retirement, isString),
     optional(value.catalogRow, isString),
-    optional(value.arguments, Array.isArray),
+    optional(value.arguments, (v) => Array.isArray(v) && v.every(isString)),
     optional(value.retiredMechanism, isString),
   ].every(Boolean);
 }

@@ -123,10 +123,12 @@ and the first comparison against a captured run checks it.
 The inventory is written by hand, so it can miss something the released
 plugin really does. The [release baseline](../../GLOSSARY.md#release-baseline)
 checks it against the installed bytes. The capture installs a release
-tag's plugin directory outside the checkout, digests every file, and runs
-each installed workflow the way a host would run it: with an empty home,
-no inherited settings and a clock fixed at one instant. It records, for
-each workflow:
+tag's plugin directory outside the checkout and digests every file. It
+runs each installed `jig` command as a host's dispatcher launches it, but
+with an empty home, only `PATH` inherited, no standard input, no package
+installs, a time limit per command and a clock fixed at one instant. It
+reads skills, agents and hooks from their installed files without running
+them. It records, for each workflow:
 
 | Kind | Entry point | Arguments | Result | Refusal |
 | --- | --- | --- | --- | --- |
@@ -135,10 +137,14 @@ each workflow:
 | Agent | its name | none | its description and tools | none |
 | Hook | the event it registers on | none | its registration | none |
 
-Output is stored with the run's own paths and every timestamp replaced by
-placeholders, beside the SHA-256 digest of each output. The first release
-captured is the pinned one; each release published after it is captured
-in turn, until the cutover names the last full release.
+A command's recorded result is its help, not a run against live state,
+and a hook's refusals at run time are not observed: those stay with the
+replay cases above and the plugin's own tests. Output is stored with the
+run's own paths and every timestamp replaced by placeholders, beside the
+SHA-256 digest of each output. The first release captured is the pinned
+one; each release published after it is captured in turn, until the
+cutover names the last full release. A release tag older than the last
+captured one, or a revision that is not a release tag, is refused.
 
 The comparison fails parity acceptance when a captured release installs
 a workflow with no inventory entry, an entry point the entry does not
@@ -146,7 +152,9 @@ name, or an argument the entry does not list; when a command accepts an
 argument it does not take; when an archived output no longer matches its
 digest; or when the inventory lists an argument no captured release
 installs. These checks need no installed release, so they run with the
-rest of the parity check.
+rest of the parity check. A new argument is therefore mapped once a
+release that installs it is captured, not in the pull request that adds
+it.
 
 Capturing needs the release tags:
 
@@ -167,6 +175,7 @@ has no entry, an entry names a missing case or no exercising event in
 it, a retirement names no section or row, a required condition has no
 case with the assertions that show it, or any case fails its
 comparison, and when a captured release disagrees with the inventory.
-Removing a workflow's entry or its case therefore fails the check. Its tests also break one guard at a time in the model (pausing,
-revision order, grants, crash recovery, resending a possibly-sent
-effect) and require the cases to catch each break.
+Removing a workflow's entry or its case therefore fails the check. Its
+tests also break one guard at a time in the model (pausing, revision
+order, grants, crash recovery, resending a possibly-sent effect) and
+require the cases to catch each break.

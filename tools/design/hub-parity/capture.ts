@@ -25,6 +25,8 @@ import {
 } from "./release.ts";
 
 const CLOCK = "2026-01-01T00:00:00.000Z";
+/** How long one installed command may run before the capture gives up on it. */
+const COMMAND_TIMEOUT_MS = 30_000;
 const FIXED_CLOCK = join(import.meta.dir, "fixed-clock.ts");
 /** A capture that cannot proceed: a missing tag, a failed install or a usage error. */
 export class ReleaseCaptureError extends Error {
@@ -70,11 +72,16 @@ function install(repo: string, tag: string): { root: string; commit: string } {
   return { root, commit };
 }
 
-/** Runs the installed `jig` as dispatch launches it, with an empty home, no inherited settings and the fixed clock. */
+/**
+ * Runs the installed `jig` as dispatch launches it, with an empty home, only
+ * PATH inherited, no standard input, no package installs and the fixed clock.
+ * Each run that fails is noted in `failures`.
+ */
 function installedRunner(
   plugin: string,
   home: string,
   work: string,
+  failures: string[],
 ): JigRunner {
   const env = {
     PATH: process.env.PATH ?? "",
@@ -92,6 +99,7 @@ function installedRunner(
     const result = Bun.spawnSync(
       [
         "bun",
+        "--no-install",
         "--no-env-file",
         `--config=${join(plugin, "dispatch", "bunfig.toml")}`,
         "--preload",
@@ -99,13 +107,20 @@ function installedRunner(
         join(plugin, "jig.ts"),
         ...args,
       ],
-      { cwd: work, env, stdout: "pipe", stderr: "pipe" },
+      {
+        cwd: work,
+        env,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: COMMAND_TIMEOUT_MS,
+      },
     );
-    return {
-      exit: result.exitCode,
-      stdout: result.stdout.toString(),
-      stderr: result.stderr.toString(),
-    };
+    const exit = result.exitCode ?? -1;
+    const stderr = result.stderr.toString();
+    if (exit !== 0)
+      failures.push(`jig ${args.join(" ")} exited ${exit}: ${stderr.trim()}`);
+    return { exit, stdout: result.stdout.toString(), stderr };
   };
 }
 
@@ -124,14 +139,15 @@ export function captureRelease(repo: string, tag: string): ReleaseRecord {
       [repo, "<checkout>"],
       [tmpdir(), "<tmp>"],
     ]);
+    const failures: string[] = [];
     const workflows = observeWorkflows(
       plugin,
-      installedRunner(plugin, home, work),
+      installedRunner(plugin, home, work, failures),
       clean,
     );
     if (workflows === null)
       throw new ReleaseCaptureError(
-        `${tag}: the installed jig --help would not print`,
+        `${tag}: a command list would not print: ${clean(failures.at(-1) ?? "")}`,
       );
     return {
       tag,
@@ -149,12 +165,19 @@ export function captureRelease(repo: string, tag: string): ReleaseRecord {
 
 const serialize = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-export function writeRecord(parity: string, record: ReleaseRecord): void {
+/** The captured releases' index; null only when none is captured yet. A present but unreadable index stops the capture. */
+function capturedIndex(parity: string): ReleaseIndex | null {
+  const { index, problems } = loadReleases(parity);
+  if (index !== null || problems[0] === `${INDEX_FILE} is missing`)
+    return index;
+  throw new ReleaseCaptureError(problems.join("\n"));
+}
+
+function writeRecord(parity: string, record: ReleaseRecord): void {
+  const next = capturedIndex(parity) ?? { pinned: record.tag, releases: [] };
+  if (!next.releases.includes(record.tag)) next.releases.push(record.tag);
   mkdirSync(join(parity, "releases"), { recursive: true });
   writeFileSync(recordPath(parity, record.tag), serialize(record));
-  const { index } = loadReleases(parity);
-  const next: ReleaseIndex = index ?? { pinned: record.tag, releases: [] };
-  if (!next.releases.includes(record.tag)) next.releases.push(record.tag);
   writeFileSync(
     join(parity, INDEX_FILE),
     serialize({
@@ -165,9 +188,9 @@ export function writeRecord(parity: string, record: ReleaseRecord): void {
   );
 }
 
-/** Release tags the checkout's HEAD contains, after the last captured one, in version order. */
-export function interveningTags(repo: string, captured: string[]): string[] {
-  const tags = git(repo, [
+/** The release tags the checkout's HEAD contains, in version order. */
+function releaseTags(repo: string): string[] {
+  return git(repo, [
     "tag",
     "--list",
     "v*",
@@ -177,13 +200,32 @@ export function interveningTags(repo: string, captured: string[]): string[] {
   ])
     .split("\n")
     .filter(Boolean);
+}
+
+/** Release tags the checkout's HEAD contains, after the last captured one, in version order. */
+export function interveningTags(repo: string, captured: string[]): string[] {
+  const tags = releaseTags(repo);
   const last = captured.at(-1);
   if (last === undefined)
-    throw new ReleaseCaptureError("no release is pinned yet");
+    throw new ReleaseCaptureError(
+      "no release is pinned yet: capture one with --release",
+    );
   const at = tags.indexOf(last);
   if (at < 0)
     throw new ReleaseCaptureError(`${last} is not a release HEAD contains`);
   return tags.slice(at + 1);
+}
+
+/** A tag may be captured when HEAD contains it and it is not older than the last captured release. */
+function refusedTag(repo: string, parity: string, tag: string): string | null {
+  const tags = releaseTags(repo);
+  const captured = capturedIndex(parity)?.releases ?? [];
+  const last = captured.at(-1);
+  if (!tags.includes(tag)) return `${tag} is not a release tag HEAD contains`;
+  if (captured.includes(tag)) return null;
+  if (last !== undefined && tags.indexOf(tag) < tags.indexOf(last))
+    return `${tag} is older than ${last}, the last captured release`;
+  return null;
 }
 
 /** Field-level differences between two captures of the same release. */
@@ -206,15 +248,17 @@ export function captureTags(
   tags: string[],
 ): ReleaseRecord[] {
   return tags.map((tag) => {
+    const refused = refusedTag(repo, parity, tag);
+    if (refused !== null) throw new ReleaseCaptureError(refused);
     const record = captureRelease(repo, tag);
     writeRecord(parity, record);
     return record;
   });
 }
 
-/** The tags after the last captured release, or every one when none is captured. */
+/** The release tags after the last captured release; refused when none is captured or the index is unreadable. */
 export function uncapturedTags(repo: string, parity: string): string[] {
-  return interveningTags(repo, loadReleases(parity).index?.releases ?? []);
+  return interveningTags(repo, capturedIndex(parity)?.releases ?? []);
 }
 
 /**

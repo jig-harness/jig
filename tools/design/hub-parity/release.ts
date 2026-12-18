@@ -53,14 +53,18 @@ function helpCommands(run: JigRunner, args: string[]): string[] | null {
     .filter((name) => !HIDDEN.has(name));
 }
 
+/** A directory's entries; none when the release does not have it. */
+const entriesOf = (dir: string): string[] =>
+  existsSync(dir) ? readdirSync(dir) : [];
+
 function skillNames(plugin: string): string[] {
-  return readdirSync(join(plugin, "skills")).filter((name) =>
+  return entriesOf(join(plugin, "skills")).filter((name) =>
     existsSync(join(plugin, "skills", name, "SKILL.md")),
   );
 }
 
 function agentNames(plugin: string): string[] {
-  return readdirSync(join(plugin, "agents"))
+  return entriesOf(join(plugin, "agents"))
     .filter((name) => name.endsWith(".md"))
     .map((name) => name.slice(0, -3));
 }
@@ -114,9 +118,11 @@ function registrationsIn(file: string, text: string): HookRegistration[] {
 
 /** Every hook command the plugin's hook files register. */
 function hookRegistrations(plugin: string): HookRegistration[] {
-  return ["hooks.json", "codex-hooks.json"].flatMap((file) =>
-    registrationsIn(file, readFileSync(join(plugin, "hooks", file), "utf8")),
-  );
+  return ["hooks.json", "codex-hooks.json"]
+    .filter((file) => existsSync(join(plugin, "hooks", file)))
+    .flatMap((file) =>
+      registrationsIn(file, readFileSync(join(plugin, "hooks", file), "utf8")),
+    );
 }
 
 /** The commands and subcommands `jig` lists, as [command, subcommand?] paths; null when a help would not print. */
