@@ -393,12 +393,12 @@ function addedEntryFindings(
   current: readonly SlowTestEntry[],
   base: readonly SlowTestEntry[],
   renames: Renames,
-): Finding[] {
+): { finding: Finding; path: string }[] {
   const allowed = new Set(base.map((entry) => entry.path));
   const kept = new Set(current.map((entry) => entry.path));
   const claimed = new Set<string>();
   const sources = new Map([...renames.map].map(([from, to]) => [to, from]));
-  const findings: Finding[] = [];
+  const findings: { finding: Finding; path: string }[] = [];
   for (const entry of current) {
     if (allowed.has(entry.path)) continue;
     const from = sources.get(entry.path);
@@ -412,10 +412,13 @@ function addedEntryFindings(
       continue;
     }
     findings.push({
-      rule: RULE,
-      file: SLOW_TESTS_BASELINE_FILE,
-      problem: `${entry.path} was added to the slow-tests baseline, which may only shrink`,
-      remedy: `split ${entry.path} so it runs in 90s or less instead of adding it to ${SLOW_TESTS_BASELINE_FILE}`,
+      path: entry.path,
+      finding: {
+        rule: RULE,
+        file: SLOW_TESTS_BASELINE_FILE,
+        problem: `${entry.path} was added to the slow-tests baseline, which may only shrink`,
+        remedy: `split ${entry.path} so it runs in 90s or less instead of adding it to ${SLOW_TESTS_BASELINE_FILE}`,
+      },
     });
   }
   return findings;
@@ -539,12 +542,11 @@ function compareWithMergeBase(
 ): BaseComparison {
   if ("error" in base) return base;
   if ("note" in base) return { findings: [], note: base.note };
-  const added = addedEntryFindings(entries, base.entries, renames).map(
-    (finding) => ({
-      ...finding,
-      remedy: `${finding.remedy}; only if a person asked for the addition, add the commit trailer "${LOOSEN_TRAILER}"`,
-    }),
-  );
+  const addedEntries = addedEntryFindings(entries, base.entries, renames);
+  const added = addedEntries.map(({ finding }) => ({
+    ...finding,
+    remedy: `${finding.remedy}; only if a person asked for the addition, add the commit trailer "${LOOSEN_TRAILER}"`,
+  }));
   if (added.length === 0) return { findings: [], note: "" };
   const loosened = loosenNames(
     root,
@@ -556,7 +558,7 @@ function compareWithMergeBase(
   if (!loosened.names.has(RULE)) {
     if (!renames.complete)
       return {
-        error: `git skipped rename detection because more than ${RENAME_LIMIT} files changed, so ${added.length} added baseline entr${added.length === 1 ? "y" : "ies"} cannot be told from a move; split the change or add the commit trailer "${LOOSEN_TRAILER}" if a person asked for it`,
+        error: `git skipped rename detection because more than ${RENAME_LIMIT} files changed, so ${added.length} added baseline entr${added.length === 1 ? "y" : "ies"} (${addedEntries.map(({ path }) => oneLine(path)).join(", ")}) cannot be told from a move; split the change or add the commit trailer "${LOOSEN_TRAILER}" if a person asked for it`,
       };
     return { findings: added, note: "" };
   }

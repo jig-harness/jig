@@ -639,12 +639,18 @@ describe("check-slow-tests-baseline loosening", () => {
       const result = runCheck(root);
       expectSpawnExit(result, 0, "a waived path with a line break");
       const lines = result.stdout.toString().split("\n");
-      expect(lines.some((line) => line.startsWith("name.test.ts"))).toBe(false);
-      expect(lines.some((line) => line.includes("LOOSENED"))).toBe(true);
+      expect(
+        lines.some(
+          (line) =>
+            line.includes("LOOSENED") &&
+            line.includes("tests/odd\\u000aname.test.ts"),
+        ),
+      ).toBe(true);
+      expect(lines.some((line) => /^\s*name\.test\.ts/.test(line))).toBe(false);
     },
   );
 
-  test("a squash merge's message carries the trailer on a push event, not on a pull request", () => {
+  test("a squash merge's message carries the trailer on a push event, not outside one", () => {
     const message =
       "feat: baseline b (#1)\n\n* baseline b\n\nRatchet-Loosen: slow-tests-baseline: asked for\n\n* later commit";
     const root = addedEntryRepo(message);
