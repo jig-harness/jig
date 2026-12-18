@@ -5,7 +5,7 @@
  * maps it to reproducible cases or to an explicit design retirement, and
  * require every case to pass.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
 import { collectAnchors } from "../hub-protocol-anchors.ts";
@@ -17,6 +17,13 @@ import {
   runCase,
 } from "./cases.ts";
 import type { Event } from "./model.ts";
+import {
+  capturedWorkflows,
+  isObservedChange,
+  type ObservedChange,
+  releaseProblems,
+} from "./baseline.ts";
+import { type JigRunner, listWorkflows } from "./release.ts";
 import { reviewProblems } from "./review.ts";
 import { timed, type Timing } from "./timing.ts";
 
@@ -29,6 +36,8 @@ export interface Workflow {
   failures: string[];
   duties: string[];
   evidence: string;
+  arguments?: string[];
+  observedChanges?: ObservedChange[];
   cases?: string[];
   retirement?: string;
   retiredMechanism?: string;
@@ -37,22 +46,6 @@ export interface Workflow {
 const CATALOG = "design/hub-protocol/catalog.md";
 const PARITY_HEADING = "## Complete surviving dispatcher-action parity mapping";
 const RETIREMENT_HEADING = "## Explicit cutover retirements";
-const COMMAND_LINE = /^ {2}([a-z][a-z-]*)\s{2,}/;
-
-/** The commands a `jig … --help` lists, or null when the help would not print. */
-function helpCommands(root: string, args: string[]): string[] | null {
-  const result = Bun.spawnSync(["bun", "plugin/jig.ts", ...args, "--help"], {
-    cwd: root,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (result.exitCode !== 0) return null;
-  return result.stdout
-    .toString()
-    .split("\n")
-    .flatMap((line) => COMMAND_LINE.exec(line)?.[1] ?? [])
-    .filter((name) => name !== "help" && name !== "completion");
-}
 
 /** First cells of the table under one of the protocol catalog's headings. */
 function catalogRows(root: string, heading = PARITY_HEADING): string[] {
@@ -66,37 +59,25 @@ function catalogRows(root: string, heading = PARITY_HEADING): string[] {
     .map((line) => (line.split(" | ")[0] ?? "").slice(2).trim());
 }
 
+/** Runs the plugin in this tree's `jig` command from the repository root. */
+function treeRunner(root: string): JigRunner {
+  return (args) => {
+    const result = Bun.spawnSync(["bun", "plugin/jig.ts", ...args], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return {
+      exit: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  };
+}
+
 /** Every workflow the plugin in this tree supports, by inventory id; null when its commands cannot be listed. */
 export function releasedWorkflows(root: string): string[] | null {
-  const plugin = join(root, "plugin");
-  const skills = readdirSync(join(plugin, "skills")).filter((name) =>
-    existsSync(join(plugin, "skills", name, "SKILL.md")),
-  );
-  const agents = readdirSync(join(plugin, "agents"))
-    .filter((name) => name.endsWith(".md"))
-    .map((name) => name.slice(0, -3));
-  const hooks = ["hooks.json", "codex-hooks.json"].flatMap((file) =>
-    [
-      ...readFileSync(join(plugin, "hooks", file), "utf8").matchAll(
-        /hooks\/([a-z0-9-]+)\.ts/g,
-      ),
-    ].map((match) => match[1] ?? ""),
-  );
-  const commands = helpCommands(root, []);
-  if (commands === null) return null;
-  const subcommands: string[] = [];
-  for (const name of commands) {
-    const listed = helpCommands(root, [name]);
-    if (listed === null) return null;
-    subcommands.push(...listed.map((s) => `cli:${name} ${s}`));
-  }
-  return [
-    ...skills.map((s) => `skill:${s}`),
-    ...agents.map((a) => `agent:${a}`),
-    ...new Set(hooks.map((h) => `hook:${h}`)),
-    ...commands.map((c) => `cli:${c}`),
-    ...subcommands,
-  ].sort((a, b) => a.localeCompare(b));
+  return listWorkflows(join(root, "plugin"), treeRunner(root));
 }
 
 function fieldProblems(w: Workflow): string[] {
@@ -143,7 +124,11 @@ function entryProblems(
   ];
 }
 
-function releaseCoverage(ids: string[], released: string[]): string[] {
+function releaseCoverage(
+  ids: string[],
+  released: string[],
+  captured: Set<string>,
+): string[] {
   return [
     ...ids
       .filter((id, i) => ids.indexOf(id) !== i)
@@ -152,8 +137,13 @@ function releaseCoverage(ids: string[], released: string[]): string[] {
       .filter((id) => !ids.includes(id))
       .map((id) => `${id} is supported by the release but has no parity entry`),
     ...ids
-      .filter((id) => !id.startsWith("dispatcher:") && !released.includes(id))
-      .map((id) => `${id} is not a workflow of the release`),
+      .filter(
+        (id) =>
+          !id.startsWith("dispatcher:") &&
+          !released.includes(id) &&
+          !captured.has(id),
+      )
+      .map((id) => `${id} is not a workflow of the tree or a captured release`),
   ];
 }
 
@@ -174,13 +164,23 @@ function catalogCoverage(root: string, workflows: Workflow[]): string[] {
   ];
 }
 
-function coverage(root: string, workflows: Workflow[]): string[] {
-  const released = releasedWorkflows(root);
+function coverage(
+  root: string,
+  parityDir: string,
+  workflows: Workflow[],
+): string[] {
+  let released: string[] | null;
+  try {
+    released = releasedWorkflows(root);
+  } catch (error) {
+    return [error instanceof Error ? error.message : String(error)];
+  }
   if (released === null) return ["the plugin's jig --help would not print"];
   return [
     ...releaseCoverage(
       workflows.map((w) => w.id),
       released,
+      capturedWorkflows(parityDir),
     ),
     ...catalogCoverage(root, workflows),
   ];
@@ -283,6 +283,11 @@ function isWorkflow(value: unknown): value is Workflow {
     optional(value.cases, Array.isArray),
     optional(value.retirement, isString),
     optional(value.catalogRow, isString),
+    optional(value.arguments, (v) => Array.isArray(v) && v.every(isString)),
+    optional(
+      value.observedChanges,
+      (v) => Array.isArray(v) && v.every(isObservedChange),
+    ),
     optional(value.retiredMechanism, isString),
   ].every(Boolean);
 }
@@ -309,7 +314,8 @@ export function verifyHubParity(
   const { workflows } = record;
   const cases = loadCases(join(parityDir, "cases"));
   return [
-    ...coverage(root, workflows),
+    ...coverage(root, parityDir, workflows),
+    ...releaseProblems(parityDir, workflows),
     ...workflows.flatMap((w) => entryProblems(root, w, cases)),
     ...viaProblems(workflows, cases),
     ...exerciseProblems(workflows, cases),

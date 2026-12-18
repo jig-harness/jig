@@ -12,8 +12,21 @@ import { cli } from "../lib/cli.ts";
 import { main as runGeneratedChecks } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
 import { CATALOG } from "./change-areas.ts";
 
-export function checkGeneratedFiles(root = "."): Promise<number> {
-  return runGeneratedChecks([CATALOG], { cwd: root });
+export interface GeneratedCheckOptions {
+  /** Shared concurrency slot limiter (e.g. from scripts/gates-runner.ts). */
+  withSlot?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
+  maxConcurrency?: number | undefined;
+}
+
+export function checkGeneratedFiles(
+  root = ".",
+  options: GeneratedCheckOptions = {},
+): Promise<number> {
+  return runGeneratedChecks([CATALOG], {
+    cwd: root,
+    withSlot: options.withSlot,
+    maxConcurrency: options.maxConcurrency,
+  });
 }
 
 if (import.meta.main) cli(() => checkGeneratedFiles());

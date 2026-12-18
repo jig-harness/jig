@@ -1,8 +1,9 @@
 /** Freezes the chosen cases of one procedure: the evidence its readers find in each, with what a manifest says of it. */
 import {
+  Defect,
+  type Failure,
   failed,
   ok,
-  type Failure,
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
 import type {
@@ -157,7 +158,45 @@ async function freezeCase(
   });
 }
 
-/** Freeze `cases` in their order. The first that this host cannot freeze ends it: git failed, or an extra control is no comparison, which says nothing of the procedure. */
+/** How many independent cases are frozen concurrently. */
+const FREEZE_CONCURRENCY = 4;
+
+/**
+ * Run `worker` for each index from 0 to `total - 1`, `limit` at a time. Every
+ * started worker is awaited; outcomes and thrown errors stay at the item's
+ * index, and the first outcome `stop` accepts stops further launches.
+ */
+export async function runWorkers<T>(
+  limit: number,
+  total: number,
+  worker: (index: number) => Promise<T>,
+  stop: (outcome: PromiseSettledResult<T>) => boolean = () => false,
+): Promise<(PromiseSettledResult<T> | undefined)[]> {
+  const count = Math.min(limit, total);
+  const outcomes = new Array<PromiseSettledResult<T> | undefined>(total);
+  let next = 0;
+  let stopped = false;
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      for (;;) {
+        if (stopped) return;
+        const index = next++;
+        if (index >= total) return;
+        let outcome: PromiseSettledResult<T>;
+        try {
+          outcome = { status: "fulfilled", value: await worker(index) };
+        } catch (error) {
+          outcome = { status: "rejected", reason: error };
+        }
+        outcomes[index] = outcome;
+        if (stop(outcome)) stopped = true;
+      }
+    }),
+  );
+  return outcomes;
+}
+
+/** Freeze `cases` concurrently, preserving their order and returning the first failure in that order. */
 export async function freezeCases(
   freezer: Freezer,
   subject: Subject,
@@ -166,16 +205,42 @@ export async function freezeCases(
 ): Promise<
   Outcome<FrozenCase[], "evidence" | "inference" | "isolation" | "stopped">
 > {
+  if (cases.length === 0) return ok([]);
+  if (signal?.aborted)
+    return failed(
+      "stopped",
+      "the study was stopped before every case was frozen",
+    );
+  const outcomes = await runWorkers(
+    FREEZE_CONCURRENCY,
+    cases.length,
+    (index) => {
+      const one = cases[index];
+      if (one === undefined) throw new Defect("case index out of range");
+      if (signal?.aborted)
+        return Promise.resolve(
+          failed(
+            "stopped",
+            "the study was stopped before every case was frozen",
+          ),
+        );
+      return freezeCase(freezer, subject, one, signal);
+    },
+    (outcome) =>
+      outcome.status === "rejected" ||
+      (outcome.status === "fulfilled" && !outcome.value.ok),
+  );
   const frozen: FrozenCase[] = [];
-  for (const one of cases) {
-    if (signal?.aborted)
-      return failed(
-        "stopped",
-        "the study was stopped before every case was frozen",
-      );
-    const made = await freezeCase(freezer, subject, one, signal);
-    if (!made.ok) return made;
-    frozen.push(made.value);
+  for (const outcome of outcomes) {
+    if (outcome === undefined) continue;
+    if (outcome.status === "rejected") throw outcome.reason;
+    if (!outcome.value.ok) return outcome.value;
+    frozen.push(outcome.value.value);
   }
+  if (frozen.length !== cases.length)
+    return failed(
+      "stopped",
+      "the study was stopped before every case was frozen",
+    );
   return ok(frozen);
 }

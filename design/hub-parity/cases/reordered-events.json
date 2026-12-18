@@ -88,6 +88,22 @@
       "duty": "failure",
       "outcome": "failed",
       "result": "the hub refuses the request"
+    },
+    {
+      "type": "exercise",
+      "at": 24,
+      "workflow": "cli:hub rotate webhook",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "the secret rotated"
+    },
+    {
+      "type": "exercise",
+      "at": 25,
+      "workflow": "cli:hub rotate webhook",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the hub refuses the request"
     }
   ],
   "baseline": {

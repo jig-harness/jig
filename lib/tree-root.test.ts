@@ -3,7 +3,13 @@ import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExited } from "./test-helpers/expect-spawn-exit.ts";
-import { DRAIN_GRACE_MS, readBounded, spawnRooted } from "./tree-root.ts";
+import {
+  DRAIN_GRACE_MS,
+  endWindowsTree,
+  ownedTreeCount,
+  readBounded,
+  spawnRooted,
+} from "./tree-root.ts";
 
 const cwd = tmpdir();
 const TREE_ROOT = join(import.meta.dir, "tree-root.ts");
@@ -109,28 +115,21 @@ test("a command that is ended before it ends reports no status", async () => {
   expect(await goneWithin(tree.child.pid, 5_000)).toBe(true);
 }, 20_000);
 
-test.skipIf(process.platform === "win32")(
-  "a released tree is not signalled",
-  async () => {
-    const tree = spawnRooted(sleeping, {
-      cwd,
-      stdout: "pipe",
-      stderr: "pipe",
-      timeoutSec: 30,
-    });
-    try {
-      tree.release();
-      // Once its handle has released the tree, the pid may already be
-      // another process's, so it is not signalled.
-      tree.end("SIGKILL");
-      expect(await goneWithin(tree.child.pid, 500)).toBe(false);
-    } finally {
-      process.kill(-tree.child.pid, "SIGKILL");
-      await tree.child.exited;
-    }
-  },
-  20_000,
-);
+test("the shim reports a command it cannot start", async () => {
+  const tree = spawnRooted(["definitely-not-a-real-binary-xyz"], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeoutSec: 30,
+  });
+  const output = readBounded(tree.child.stdout, tree.ended);
+  const end = await tree.ended;
+  tree.end("SIGKILL");
+  await output;
+  tree.release();
+  expect(end.startError?.code).toBe("ENOENT");
+  expect(end.reported).toBe(false);
+}, 20_000);
 
 test("an unusable deadline is refused before the command starts", async () => {
   const marker = join(
@@ -182,3 +181,194 @@ test("a descendant that detached itself holds the output no longer than the read
   expect(stdout.complete).toBe(false);
   expect(Date.now() - started).toBeLessThan(DRAIN_GRACE_MS + 8_000);
 }, 20_000);
+
+test.skipIf(process.platform === "win32")(
+  "a root that has not exited stays owned after release, so its end still reaches it",
+  async () => {
+    const tree = spawnRooted(sleeping, {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 30,
+    });
+    try {
+      // Nothing ended the tree, so its root is still running past the grace.
+      expect(await tree.rootExited()).toBe(false);
+      tree.release();
+      tree.end("SIGKILL");
+      expect(await tree.rootExited()).toBe(true);
+      expect(await goneWithin(tree.child.pid, 5_000)).toBe(true);
+    } finally {
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a root released before exit is dropped from ownership once it exits",
+  async () => {
+    const signalled: number[] = [];
+    const before = ownedTreeCount();
+    const tree = spawnRooted(sleeping, {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 30,
+      endTree: (pid) => {
+        signalled.push(pid);
+        return undefined;
+      },
+    });
+    try {
+      expect(ownedTreeCount()).toBe(before + 1);
+      // Release while the root is still alive: ownership stays until exit.
+      tree.release();
+      expect(ownedTreeCount()).toBe(before + 1);
+      // Root exits later on its own (after release).
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+      const deadline = Date.now() + 2_000;
+      while (ownedTreeCount() > before && Date.now() < deadline)
+        await Bun.sleep(10);
+      expect(ownedTreeCount()).toBe(before);
+      // A subsequent end must not signal the already-exited PID.
+      tree.end("SIGKILL");
+      expect(signalled).toEqual([]);
+    } finally {
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+class TaskkillStartError extends Error {}
+
+test.skipIf(process.platform === "win32")(
+  "a descendant in the tree's group that ignores SIGTERM is ended by the deadline",
+  async () => {
+    const tree = spawnRooted(
+      bun(
+        "const c = Bun.spawn([process.execPath, '-e', 'process.on(\"SIGTERM\", () => {}); console.log(process.pid); setTimeout(() => {}, 30000)'], { stdout: 'pipe', stderr: 'inherit' }); const { value } = await c.stdout.getReader().read(); process.stdout.write(value); setTimeout(() => {}, 30000)",
+      ),
+      { cwd, stdout: "pipe", stderr: "pipe", timeoutSec: 1 },
+    );
+    const output = readBounded(tree.child.stdout, tree.ended);
+    try {
+      const end = await tree.ended;
+      expect(end.reported).toBe(false);
+      expect(tree.timedOut()).toBe(true);
+      tree.end("SIGKILL");
+      const stdout = await output;
+      const pid = Number(stdout.text.trim());
+      expect(pid).toBeGreaterThan(0);
+      // The deadline killed the whole group at once, so a descendant that
+      // ignores SIGTERM was ended with the root.
+      expect(await goneWithin(pid, 5_000)).toBe(true);
+      expect(await tree.rootExited()).toBe(true);
+    } finally {
+      tree.release();
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a deadline whose cleanup cannot end the root settles the end unreported and keeps the root owned",
+  async () => {
+    const tree = spawnRooted(sleeping, {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 0.15,
+      endTree: () => "cleanup refused",
+    });
+    try {
+      const end = await tree.ended;
+      expect(end.reported).toBe(false);
+      expect(tree.timedOut()).toBe(true);
+      expect(tree.cleanupError()).toBe("cleanup refused");
+      expect(await tree.rootExited()).toBe(false);
+      const owned = ownedTreeCount();
+      tree.release();
+      // Still alive, so still owned: a signal to this process still ends it.
+      expect(ownedTreeCount()).toBe(owned);
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+      expect(ownedTreeCount()).toBe(owned - 1);
+    } finally {
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+test("endWindowsTree falls back to killing the shim and reports failure when taskkill throws or fails", () => {
+  const killed: number[] = [];
+  expect(
+    endWindowsTree(
+      42,
+      () => ({ success: true, exitCode: 0, stderr: "" }),
+      (pid) => killed.push(pid),
+    ),
+  ).toBeUndefined();
+  expect(killed).toEqual([]);
+
+  const threw = endWindowsTree(
+    43,
+    () => {
+      throw new TaskkillStartError("spawn ENOENT");
+    },
+    (pid) => killed.push(pid),
+  );
+  expect(threw).toContain("taskkill could not start");
+  expect(threw).toContain("spawn ENOENT");
+  expect(killed).toEqual([43]);
+
+  const failed = endWindowsTree(
+    44,
+    () => ({ success: false, exitCode: 128, stderr: "access denied" }),
+    (pid) => killed.push(pid),
+  );
+  expect(failed).toContain("taskkill exited 128");
+  expect(failed).toContain("access denied");
+  expect(killed).toEqual([43, 44]);
+});
+
+test.skipIf(process.platform === "win32")(
+  "deadline cleanup failure kills the shim without throwing and surfaces cleanupError separately from rootExited",
+  async () => {
+    const tree = spawnRooted(sleeping, {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 0.15,
+      endTree: (pid) =>
+        endWindowsTree(
+          pid,
+          () => {
+            throw new TaskkillStartError("taskkill missing");
+          },
+          (target) => process.kill(-target, "SIGKILL"),
+        ),
+    });
+    try {
+      const end = await tree.ended;
+      expect(end.reported).toBe(false);
+      expect(tree.timedOut()).toBe(true);
+      expect(await tree.rootExited()).toBe(true);
+      expect(tree.cleanupError()).toContain("taskkill could not start");
+      expect(tree.cleanupError()).toContain("taskkill missing");
+    } finally {
+      tree.release();
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);

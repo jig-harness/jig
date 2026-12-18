@@ -22,11 +22,15 @@ in this folder and in `tools/design/hub-parity/`.
   The inventory follows the plugin in the same tree, so it describes
   the release that tree ships, and a release that adds a workflow fails
   the check until the workflow is mapped. Each entry names the installed
-  entry point, its inputs, the observable result, its failure cases, the
-  duties it carries and the acceptance evidence, and maps it either to
+  entry point, the arguments it installs, its inputs, the observable
+  result, its failure cases, the duties it carries and the acceptance
+  evidence, and maps it either to
   reproducible cases or to an explicit
   [cutover retirement](../hub-protocol/catalog.md#explicit-cutover-retirements),
   naming the row of that table that retires it.
+- [The release baseline](#the-release-baseline) records what each
+  captured full release installs, in [`release-baseline.json`](release-baseline.json)
+  and `releases/`.
 - The cases in `cases/` are portable scenarios. Each holds a synthetic
   history of source observations under a controlled clock (every event
   carries its second from the case's start), explicit enrollment of
@@ -113,6 +117,70 @@ It is written by hand from the released plugin's documented behaviour,
 not captured from a run: until a comparison adapter can replay a history
 through the released runtime, the recorded baseline is the reference,
 and the first comparison against a captured run checks it.
+
+## The release baseline
+
+The inventory is written by hand, so it can miss something the released
+plugin really does. The [release baseline](../../GLOSSARY.md#release-baseline)
+checks it against the installed bytes. The capture installs a release
+tag's shipped artifact outside the checkout: the marketplace files and
+`plugin/`, with the files the release filter leaves out (`__tests__/`,
+`AGENTS.md`, `CLAUDE.md`) omitted, and digests every file it installs. It
+runs each installed `jig` command as a host's dispatcher launches it,
+inside the host's verified confinement (`tools/procedures`): no network,
+no host files, an empty home, only a minimal `PATH`, no standard input,
+no package installs, a time limit per command and a clock fixed at one
+instant. It reads skills, agents and hooks from their installed files
+without running them: YAML frontmatter is parsed as YAML, and a hook
+registration is read independently of its script's extension, while an
+unrecognized registration fails the capture. It records, for each
+workflow:
+
+| Kind | Entry point | Arguments | Result | Refusal |
+| --- | --- | --- | --- | --- |
+| `jig` command | `jig <command> [<subcommand>…]` | each option and operand its help lists, not an example | its help, with its exit status | the parser's answer to an argument it does not take |
+| Skill | `/jig:<name>` | its argument hint | its description | none |
+| Agent | its name | none | its description and tools | none |
+| Hook | the event it registers on | none | its registration | none |
+
+A command's recorded result is its help, not a run against live state,
+and a hook's refusals at run time are not observed: those stay with the
+replay cases above and the plugin's own tests. A command's refusal must
+be the parser's own refusal of the unknown argument, not any nonzero
+exit that echoes it. Output is stored with the run's own paths and every
+timestamp replaced by placeholders, beside the SHA-256 digest of each
+output. The first release captured is the pinned one; each release
+published after it is captured in turn, until the cutover names the last
+full release. Once a release is pinned, a capture takes only the
+release right after the last captured one, so no release in between is
+skipped; a revision that is not a release tag is refused. Recapturing
+an already-captured release installs it again and refuses to replace
+its record when anything changed.
+
+The comparison fails parity acceptance when a captured release installs
+a workflow with no inventory entry, an entry point the entry does not
+name at a command boundary, or an argument the entry does not list; when
+a command accepts an argument it does not take; when an archived output
+no longer matches its digest; when the inventory lists an argument no
+captured release installs; or when a later release's result or refusal
+changed from the previous one and the entry does not acknowledge that
+change (`observedChanges`, naming both releases, both digests and the
+reason). These checks need no installed release, so they run with the
+rest of the parity check. A new argument is therefore mapped once a
+release that installs it is captured, not in the pull request that adds
+it.
+
+Capturing needs the release tags:
+
+- `bun tools/design/capture-hub-release.ts --release <tag>` captures one
+  release; the first one captured becomes the pinned release.
+- `--intervening` captures every release tag after the last captured one
+  that the checked-out commit contains.
+- `--check` reinstalls every captured release, fails on any byte or
+  behaviour that changed, fails when the indexed releases are not the
+  contiguous release tags from the pinned one, fails while a later
+  release is not yet captured on the release source, and fails closed
+  when the release source cannot be read.
 
 ## Review cases
 
@@ -248,10 +316,11 @@ dispatcher actions from the protocol catalog, then fails when a workflow
 has no entry, an entry names a missing case or no exercising event in
 it, a retirement names no section or row, a required condition has no
 case with the assertions that show it, or any case fails its
-comparison. Removing a workflow's entry or its case therefore fails the
-check. It also replays the review cases and names each required review
-condition that no passing case shows. Add `--timings` to print each
-scenario's wall time, slowest first.
+comparison, and when a captured release disagrees with the inventory.
+Removing a workflow's entry or its case therefore fails the check. It
+also replays the review cases and names each required review condition
+that no passing case shows. Add `--timings` to print each scenario's wall
+time, slowest first.
 
 Its tests also break one guard at a time in the models and require the
 cases to catch each break: pausing, revision order, grants, crash recovery

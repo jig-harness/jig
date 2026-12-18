@@ -12,9 +12,23 @@ import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
 import { readBounded, spawnRooted } from "../lib/tree-root.ts";
 
+export interface StageContext {
+  /** Acquire a slot from the runner's shared concurrency budget. */
+  withSlot: <T>(fn: () => Promise<T>) => Promise<T>;
+  /** Maximum concurrent workers this run allows across commands and checks. */
+  concurrency: number;
+}
+
 export type RunnableStage = { name: string } & (
   | { command: string[]; env?: Record<string, string | undefined> }
-  | { check: (root: string) => number | Promise<number> }
+  | {
+      check: (root: string) => number | Promise<number>;
+      asyncHeavy?: false;
+    }
+  | {
+      check: (root: string, ctx?: StageContext) => number | Promise<number>;
+      asyncHeavy: true;
+    }
 );
 
 export interface StageOutcome {
@@ -22,7 +36,70 @@ export interface StageOutcome {
   status: number;
 }
 
-const ASYNC_HEAVY_CHECKS = new Set(["bun scripts/check-generated-files.ts"]);
+export interface RunStagesOptions {
+  /** Override the concurrency cap (still bounded by available cores). */
+  maxConcurrency?: number | undefined;
+}
+
+const ASYNC_HEAVY_CHECKS = new Set([
+  "bun scripts/check-generated-files.ts",
+  "bun scripts/check-plugin.ts",
+]);
+
+/** A concurrency override that is not a positive finite number. */
+class ConcurrencyOverrideError extends RangeError {}
+
+/**
+ * Shared concurrency cap across command stages, async check workers, and
+ * synchronous checks: never exceeds the machine's available cores.
+ */
+export function runnerConcurrency(
+  cores = availableParallelism(),
+  override?: number,
+): number {
+  const safeCores = Math.max(1, Math.floor(cores));
+  if (override !== undefined && (!Number.isFinite(override) || override < 1))
+    throw new ConcurrencyOverrideError(
+      `maxConcurrency must be a positive finite number, not ${override}`,
+    );
+  const cap = override === undefined ? Math.min(4, safeCores) : override;
+  return Math.max(1, Math.min(Math.floor(cap), safeCores));
+}
+
+/** FIFO counting semaphore keeping active leaf workers within `limit`. */
+class Semaphore {
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+  private readonly limit: number;
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+
+  private acquire(): Promise<void> {
+    if (this.active < this.limit) {
+      this.active += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.waiters.push(resolve);
+    });
+  }
+
+  private release(): void {
+    const next = this.waiters.shift();
+    if (next) next();
+    else this.active -= 1;
+  }
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    await this.acquire();
+    try {
+      return await fn();
+    } finally {
+      this.release();
+    }
+  }
+}
 
 function isTestStage(stage: RunnableStage): boolean {
   if (!("command" in stage)) return false;
@@ -39,6 +116,23 @@ interface BufferedResult {
   status: number;
   stdout: string;
   stderr: string;
+}
+
+function stageFailureReason(
+  name: string,
+  rootGone: boolean,
+  cleanupError: string | undefined,
+  timedOut: boolean,
+  complete: boolean,
+  reported: boolean,
+): string | undefined {
+  if (!rootGone) return `${name} kept running after it was ended`;
+  if (cleanupError)
+    return `${name} process tree cleanup failed: ${cleanupError}`;
+  if (timedOut) return `${name} timed out`;
+  if (!complete) return `${name} ended before its output was read`;
+  if (!reported) return `${name} ended without a status`;
+  return undefined;
 }
 
 async function spawnCommandStage(
@@ -79,30 +173,22 @@ async function spawnCommandStage(
   const end = await tree.ended;
   tree.end("SIGKILL");
   const [stdout, stderr] = await output;
+  const rootGone = await tree.rootExited();
+  const cleanupError = tree.cleanupError();
   tree.release();
-  if (tree.timedOut()) {
+  // Tree cleanup failure is reported separately from shim exit so a failed
+  // whole-tree termination cannot pass even if the root shim exited.
+  const reason = stageFailureReason(
+    stage.name,
+    rootGone,
+    cleanupError,
+    tree.timedOut(),
+    stdout.complete && stderr.complete,
+    end.reported,
+  );
+  if (reason !== undefined)
     return {
-      status: couldNotCheck(stage.name, `${stage.name} timed out`),
-      stdout: stdout.text,
-      stderr: stderr.text,
-    };
-  }
-  // A stage whose output was cut off at the read's grace did not report all
-  // of it, so its output cannot be read as what the stage said.
-  if (!stdout.complete || !stderr.complete)
-    return {
-      status: couldNotCheck(
-        stage.name,
-        `${stage.name} ended before its output was read`,
-      ),
-      stdout: stdout.text,
-      stderr: stderr.text,
-    };
-  // A stage whose root ended before it reported the command's code was ended
-  // from outside, which cannot pass: it never looked like one.
-  if (!end.reported)
-    return {
-      status: couldNotCheck(stage.name, `${stage.name} ended without a status`),
+      status: couldNotCheck(stage.name, reason),
       stdout: stdout.text,
       stderr: stderr.text,
     };
@@ -110,14 +196,14 @@ async function spawnCommandStage(
 }
 
 async function runSingleCheck(
-  stage: Extract<
-    RunnableStage,
-    { check: (root: string) => number | Promise<number> }
-  >,
+  stage: Exclude<RunnableStage, { command: string[] }>,
   root: string,
+  ctx?: StageContext,
 ): Promise<number> {
   try {
-    return await stage.check(root);
+    return stage.asyncHeavy
+      ? await stage.check(root, ctx)
+      : await stage.check(root);
   } catch (error: unknown) {
     return couldNotCheck(
       stage.name,
@@ -143,6 +229,24 @@ async function runSingleCommandSafe(
   }
 }
 
+function writeStream(stream: NodeJS.WriteStream, text: string): void {
+  if (!text) return;
+  stream.write(text.endsWith("\n") ? text : `${text}\n`);
+}
+
+/** Report a failing stage's output and exit status as soon as it finishes. */
+function reportFailure(
+  stage: RunnableStage,
+  status: number,
+  out?: BufferedResult,
+): void {
+  if (out) {
+    writeStream(process.stdout, out.stdout);
+    writeStream(process.stderr, out.stderr);
+  }
+  process.stderr.write(`gates: ${stage.name} failed (exit ${status})\n`);
+}
+
 interface BatchPlan {
   commandIndices: number[];
   asyncCheckIndices: number[];
@@ -157,10 +261,24 @@ function classifyBatch(stages: RunnableStage[]): BatchPlan {
   };
   stages.forEach((stage, i) => {
     if ("command" in stage) plan.commandIndices.push(i);
-    else if (ASYNC_HEAVY_CHECKS.has(stage.name)) plan.asyncCheckIndices.push(i);
+    else if (stage.asyncHeavy || ASYNC_HEAVY_CHECKS.has(stage.name))
+      plan.asyncCheckIndices.push(i);
     else plan.syncCheckIndices.push(i);
   });
   return plan;
+}
+
+async function runAndReportCheck(
+  stages: RunnableStage[],
+  index: number,
+  root: string,
+  statuses: number[],
+  ctx: StageContext,
+): Promise<void> {
+  const stage = stages[index] as Exclude<RunnableStage, { command: string[] }>;
+  const status = await runSingleCheck(stage, root, ctx);
+  statuses[index] = status;
+  if (status !== 0) reportFailure(stage, status);
 }
 
 async function runSyncChecks(
@@ -168,18 +286,19 @@ async function runSyncChecks(
   plan: BatchPlan,
   root: string,
   statuses: number[],
+  semaphore: Semaphore,
+  ctx: StageContext,
 ): Promise<void> {
-  // Yield between synchronous repository checks so subprocess completions
-  // (lint, generated-files workers, command pool) schedule promptly instead
-  // of waiting behind the full synchronous check queue.
-  for (const index of plan.syncCheckIndices) {
-    await Bun.sleep(0);
-    const stage = stages[index] as Extract<
-      RunnableStage,
-      { check: (root: string) => number | Promise<number> }
-    >;
-    statuses[index] = await runSingleCheck(stage, root);
-  }
+  if (plan.syncCheckIndices.length === 0) return;
+  // Hold one slot from the shared budget while synchronous checks occupy the
+  // main thread, yielding between checks so completed subprocesses report
+  // immediately.
+  await semaphore.run(async () => {
+    for (const index of plan.syncCheckIndices) {
+      await Bun.sleep(0);
+      await runAndReportCheck(stages, index, root, statuses, ctx);
+    }
+  });
 }
 
 async function runCommandBatch(
@@ -188,11 +307,11 @@ async function runCommandBatch(
   root: string,
   bufferedOutputs: Map<number, BufferedResult>,
   statuses: number[],
+  semaphore: Semaphore,
+  concurrency: number,
 ): Promise<void> {
-  const concurrency = Math.max(
-    1,
-    Math.min(4, availableParallelism(), plan.commandIndices.length || 1),
-  );
+  const workers = Math.min(concurrency, plan.commandIndices.length);
+  if (workers === 0) return;
   let nextPos = 0;
 
   const worker = async (): Promise<void> => {
@@ -202,25 +321,39 @@ async function runCommandBatch(
         RunnableStage,
         { command: string[] }
       >;
-      const res = await runSingleCommandSafe(stage, root, true);
-      bufferedOutputs.set(index, res);
+      const res = await semaphore.run(() =>
+        runSingleCommandSafe(stage, root, true),
+      );
       statuses[index] = res.status;
+      if (res.status !== 0) reportFailure(stage, res.status, res);
+      else bufferedOutputs.set(index, res);
     }
   };
 
-  await Promise.all(Array.from({ length: concurrency }, worker));
+  await Promise.all(Array.from({ length: workers }, worker));
 }
 
 async function runConcurrentBatch(
   stages: RunnableStage[],
   root: string,
+  options: RunStagesOptions,
 ): Promise<StageOutcome[]> {
+  const concurrency = runnerConcurrency(
+    availableParallelism(),
+    options.maxConcurrency,
+  );
+  const semaphore = new Semaphore(concurrency);
+  const ctx: StageContext = {
+    withSlot: (fn) => semaphore.run(fn),
+    concurrency,
+  };
   if (stages.length === 1) {
     const only = stages[0] as RunnableStage;
     const status =
       "command" in only
         ? (await runSingleCommandSafe(only, root, false)).status
-        : await runSingleCheck(only, root);
+        : await runSingleCheck(only, root, ctx);
+    if (status !== 0) reportFailure(only, status);
     return [{ name: only.name, status }];
   }
 
@@ -228,18 +361,24 @@ async function runConcurrentBatch(
   const statuses = new Array<number>(stages.length).fill(2);
   const bufferedOutputs = new Map<number, BufferedResult>();
 
+  // Start synchronous checks first so they claim their single slot before
+  // command workers fill the remaining cores.
   await Promise.all([
-    runCommandBatch(stages, plan, root, bufferedOutputs, statuses),
-    Promise.all(
-      plan.asyncCheckIndices.map(async (index) => {
-        const stage = stages[index] as Extract<
-          RunnableStage,
-          { check: (root: string) => number | Promise<number> }
-        >;
-        statuses[index] = await runSingleCheck(stage, root);
-      }),
+    runSyncChecks(stages, plan, root, statuses, semaphore, ctx),
+    runCommandBatch(
+      stages,
+      plan,
+      root,
+      bufferedOutputs,
+      statuses,
+      semaphore,
+      concurrency,
     ),
-    runSyncChecks(stages, plan, root, statuses),
+    Promise.all(
+      plan.asyncCheckIndices.map((index) =>
+        runAndReportCheck(stages, index, root, statuses, ctx),
+      ),
+    ),
   ]);
 
   for (let i = 0; i < stages.length; i++) {
@@ -255,26 +394,27 @@ async function runConcurrentBatch(
 }
 
 /**
- * Split `stages` around any test stage, running each non-test batch
- * concurrently under one shared `repoFiles()` snapshot and each test stage
- * alone with inherited stdio.
+ * Split `stages` around any test or prepare stage, running each concurrent
+ * batch under one shared `repoFiles()` snapshot and bounded CPU slot budget,
+ * and each test or prepare stage alone with inherited stdio.
  */
 export async function runStagesConcurrent(
   stages: RunnableStage[],
   root: string,
+  options: RunStagesOptions = {},
 ): Promise<StageOutcome[]> {
   return withRepoFilesCache(async () => {
     const outcomes: StageOutcome[] = [];
     let batch: RunnableStage[] = [];
     const flush = async () => {
       if (batch.length === 0) return;
-      outcomes.push(...(await runConcurrentBatch(batch, root)));
+      outcomes.push(...(await runConcurrentBatch(batch, root, options)));
       batch = [];
     };
     for (const stage of stages) {
       if (isTestStage(stage) || isPrepareStage(stage)) {
         await flush();
-        outcomes.push(...(await runConcurrentBatch([stage], root)));
+        outcomes.push(...(await runConcurrentBatch([stage], root, options)));
       } else {
         batch.push(stage);
       }

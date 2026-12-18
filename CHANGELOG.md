@@ -279,6 +279,7 @@ changes are marked **Breaking** and say what a consumer changes.
   The proposal separates agent extensions, local tools and hub releases.
   Installed behavior is unchanged.
 - Added `--changed-only` to [M1's ratchet gate](modules/M1-gates-enforcement-ladder/reference/ratchet/README.md) so fast local and dispatched runs can check per-file counters (`file-lines` and `grep`) against merge-base blobs from Git without checking out a second worktree.
+- The M2 generated-file inventory runner now accepts programmatic `withSlot` and `maxConcurrency` options (and `main` takes a `cwd`), so callers such as the repository gate runner can share a concurrency budget across generated-file checks. Its command-line arguments and behaviour are unchanged.
 
 ### Changed
 
@@ -499,6 +500,12 @@ changes are marked **Breaking** and say what a consumer changes.
   under it.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
+
+## [0.442.4] - 2026-12-18
+
+### Added
+
+- `parseJunitReport` (`plugin/shared/junit-report.ts`) now preserves optional suite `file` attributes and optional suite and case `time` attributes in seconds for duration reporting and enforcement.
 
 ## [0.442.3] - 2026-12-17
 
@@ -15910,7 +15917,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.4...HEAD
+[0.442.4]: https://github.com/jig-harness/jig/compare/v0.442.3...v0.442.4
 [0.442.3]: https://github.com/jig-harness/jig/compare/v0.442.2...v0.442.3
 [0.442.2]: https://github.com/jig-harness/jig/compare/v0.442.1...v0.442.2
 [0.442.1]: https://github.com/jig-harness/jig/compare/v0.442.0...v0.442.1
