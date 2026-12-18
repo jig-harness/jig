@@ -847,7 +847,7 @@ criteria:
     # Worktree create/remove hooks are wired — create allocates and surfaces the port slot, remove nudges reflection.
     # prior: absent: No worktree create/remove hooks tracked: git ls-files has no workspace-tool config, .claude/settings, lefthook/husky/.githooks (only modules/M1-gates-enforcement-ladder/templates/lefthook.yml, a template)
     score: absent
-    evidence: "No tracked worktree create/remove hooks: no workspace-tool config, .claude/settings or hook manager; tools/launcher opens workspaces but allocates and nudges nothing"
+    evidence: "No tracked worktree create/remove hooks: no workspace-tool config, .claude/settings or hook manager"
   M12/worktree-namespaces-keyed-and-reaped:   # standard, requires mechanical
     # Where worktrees share a database server, each worktree's data namespace is derived from its identity by a script, created with an owner and an expiry, and reaped by its owner through a command that reports before it drops and refuses the production namespace (expected-absent for a repository with no database or no parallel worktrees).
     score: expected-absent

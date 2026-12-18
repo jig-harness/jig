@@ -67,7 +67,7 @@ with others and still run separately.
 | Local harness [command-line interface](../GLOSSARY.md) (CLI) | Machine installation of `jig` with local skills, worker runtime and a direct hub client | `harness-v<version>` |
 | Hub | Server, storage, scheduler and outbound notifications on the team's infrastructure | `hub-v<version>` |
 | App | Separately built dashboard served by the hub to a browser or phone. No additional server. | Hub |
-| Dispatcher | Supervised on each execution host with workspace launcher, hub client and trusted publisher | Hub |
+| Dispatcher | Supervised on each execution host with the session runtime that M2 ([#3559](https://github.com/jig-harness/jig/issues/3559)) builds (host selection, capacity leases and isolated worker environments), hub client and trusted publisher | Hub |
 | [Integration runtime](../GLOSSARY.md#integration-runtime) | Separately installed poller where it can read sources and submit observations to a private hub | Hub |
 
 One more package, [`packages/protocol`](hub-interfaces.md#one-definition-for-each-message),

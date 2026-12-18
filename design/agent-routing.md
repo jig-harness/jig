@@ -22,7 +22,8 @@ wins.
 This is the design of the routing work whose open steps are the backlog
 issues [#1319](https://github.com/jig-harness/jig/issues/1319), [#1320](https://github.com/jig-harness/jig/issues/1320) and [#1321](https://github.com/jig-harness/jig/issues/1321), a change to `do-item` and
 `work-batch`, with one line added to the
-[workspace launcher](../tools/launcher/README.md)'s first prompt. The
+workspace launcher's first prompt (the launcher left with the `hub-1.0`
+cutover and lives on `main`). The
 derivation and the complexity tiers ([build order](#build-order) steps 1
 and 2) are built, of step 4 the known-families list, `routing.family_tiers`
 and the loader's checks, and of step 5 the forwarding in dispatched passes behind a declared

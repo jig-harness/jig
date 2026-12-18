@@ -28,7 +28,7 @@ them, and the plugin ships the skills.
 
 | # | Station | What happens | Run by |
 |---|---------|--------------|--------|
-| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and the dispatcher starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md); the tracker's "open in coding agent" button through the [launcher](tools/launcher/README.md) |
+| 1 | Pick up | A tracker item becomes a branch, a workspace and a plan, and goes to the right agent. Each session takes one sub-issue of an epic, and the dispatcher starts its ready sub-issues in parallel. | [`do-item`](plugin/skills/do-item/SKILL.md) |
 | 2 | Build | The agent makes the change and its validation plan. A review before the first push checks it in tiers. A small change skips the tiers and keeps the reviews its areas require. | `do-item`, [`review`](plugin/skills/review/SKILL.md) |
 | 3 | Open | A pull request shaped by the repository's declared policy: draft or ready, its base, its size. Several small items from one area can share one. | `do-item`; [`work-batch`](plugin/skills/work-batch/README.md) for a batch |
 | 4 | Drive | Review rounds run unattended. Each round waits for the reviewers and gives every finding one recorded outcome. Then it fixes, verifies, pushes and resolves. An arbiter rules on contested findings. | [`drive-pr`](plugin/skills/drive-pr/README.md), [`resolve-review-comments`](plugin/skills/resolve-review-comments/README.md), the [`review-arbiter`](plugin/agents/review-arbiter.md) agent |
@@ -326,9 +326,9 @@ repository without them gives the skills little to work from.
   between them. The [tracker interface](GLOSSARY.md) has adapters for GitHub
   Issues, Linear and Jira
   ([how to add another](plugin/EXTENDING.md#issue-tracker)), and the
-  pull-request skills have no forge interface yet. The [workspace launcher](tools/launcher/README.md)
-  opens workspaces in Herdr, which Jig's tooling targets first, in Orca and
-  in Conductor. The skills run in Claude Code, Codex and
+  pull-request skills have no forge interface yet. The [Herdr](tools/herdr/README.md) and
+  [Orca](tools/orca/README.md) workspace tools open workspaces by hand; Herdr
+  is the runtime Jig's tooling targets first. The skills run in Claude Code, Codex and
   [interactive Antigravity CLI sessions](plugin/README.md#antigravity-cli).
   The pull-request skills work with GitHub. An organization's own skills,
   gates and review lenses live in its own repositories, beside Jig's.

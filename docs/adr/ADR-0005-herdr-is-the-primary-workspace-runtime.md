@@ -25,8 +25,8 @@ session in it. Jig's practices need one only through
 [M12](../../modules/M12-parallel-agent-ergonomics/README.md)'s invariants
 (each workspace gets its own ports and locks, a lifecycle with a create and a
 remove step), and they name none. Jig's runnable tooling does touch one: the
-[workspace launcher](../../tools/launcher/README.md) opens workspaces through
-a provider per runtime, and the skills that supervise or read agent sessions
+workspace launcher opened workspaces through a provider per runtime (it left
+with the `hub-1.0` cutover and lives on `main`), and the skills that supervise or read agent sessions
 run inside whatever runtime started them.
 
 Without a stated target, the only runtime the tooling is built and tested
@@ -91,9 +91,8 @@ presented as Jig's default.
 
 Not yet checked by a gate. `reflect` records Herdr as the session's wrapper
 when `HERDR_ENV` is set (`plugin/skills/reflect/__tests__/events.test.ts`).
-The Herdr workspace tool and the launcher's Herdr provider carry their own
-tests (`tools/herdr/__tests__/`, `tools/launcher/herdr-provider.test.ts`),
-and the tool's README lists the Herdr commands and output it relies on.
+The Herdr workspace tool carries its own tests (`tools/herdr/__tests__/`; the
+launcher's Herdr provider and its tests left with the `hub-1.0` cutover), and the tool's README lists the Herdr commands and output it relies on.
 
 ## Amendments
 

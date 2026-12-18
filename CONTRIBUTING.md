@@ -289,8 +289,7 @@ natively under the pinned Bun runtime. That version has one source,
 `bun run pins` (in the gates) fails when one differs
 ([M2](modules/M2-generated-artifact-freshness/README.md#one-version-source)).
 
-The [Orca workspace tool](tools/orca/README.md) and the launcher's `orca`
-provider run only on POSIX hosts: the tool drives the host it works on, this
+The [Orca workspace tool](tools/orca/README.md) runs only on POSIX hosts: the tool drives the host it works on, this
 machine or a paired Orca server's, with `sh`, `test` and `mkdir`. A hook on
 this machine runs under the supervisor it shares with the Herdr tool, which
 reads `/proc` or `ps`; one on a server's host runs as one SSH command under
@@ -902,7 +901,7 @@ work as part of the plugin:
   `tools/plugin/plugin.test.ts` when the skill reads consumer files. A suite
   that can only run on a POSIX system is listed in `POSIX_ONLY_SUITES` in
   [scripts/gates.ts](scripts/gates.ts), with the reason, so Windows CI
-  leaves it out (the launcher's, the Herdr tool's and the Orca tool's suites
+  leaves it out (the Herdr tool's and the Orca tool's suites
   today; § Toolchain says why the Orca tool's are); a suite too long for the
   gate job is marked `validation.separateSuite: true` on its area in
   `.config/change-areas.yaml` (`scripts/gates.ts` reads the separate suites

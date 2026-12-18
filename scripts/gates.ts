@@ -67,12 +67,10 @@ import { checkPortability } from "./check-portability.ts";
 const root = join(import.meta.dir, "..");
 
 /**
- * Suites that need a POSIX system: the launcher's put a `/bin/sh` stub on
- * `PATH` and check file modes, so they cannot run on Windows; the Herdr
- * workspace tool's serve a runtime that runs on macOS and Linux; and the Orca
- * workspace tool's reach the clone through `sh`, `test` and `mkdir` on its
- * host and the hook supervisor and process records the Herdr tool shares with
- * it, which read `/proc` or `ps`; and the dispatcher's, whose session runtime
+ * Suites that need a POSIX system: the Herdr workspace tool's serve a runtime
+ * that runs on macOS and Linux; and the Orca workspace tool's reach the clone
+ * through `sh`, `test` and `mkdir` on its host and the hook supervisor and
+ * process records the Herdr tool shares with it, which read `/proc` or `ps`; and the dispatcher's, whose session runtime
  * is Orca, which runs only on POSIX hosts; and the gates workflow's mirror
  * step's, which runs that step's script under bash as GitHub's Linux runner
  * does; the worker CLI's, which spawns POSIX shell stubs and process-group
@@ -83,7 +81,6 @@ const root = join(import.meta.dir, "..");
  * win32 and names the work that lifts the skip.
  */
 export const POSIX_ONLY_SUITES = [
-  "tools/launcher/**",
   "tools/herdr/**",
   "tools/orca/**",
   "plugin/dispatch/**",
