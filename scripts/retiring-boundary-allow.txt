@@ -31,34 +31,6 @@ tools/procedures/grants.ts -> plugin/dispatch/lib/provider-environment.ts #3651
 tools/procedures/judge.ts -> plugin/dispatch/lib/credential-env.ts #3651
 tools/procedures/judge.ts -> plugin/dispatch/lib/provider-credential.ts #3651
 
-# #3652: The delivery tooling (gate runner, protocol chapters, procedures, review-capacity, formal checks) still imports dispatcher or send code. Moving the shared parts into kept code removes these edges.
-scripts/gates.ts -> plugin/dispatch/check-command.ts #3652
-tools/formal/__tests__/delegated-merge-trace-child.ts -> plugin/dispatch/lib/merge-journal.ts #3652
-tools/formal/__tests__/delegated-merge-trace-child.ts -> plugin/dispatch/lib/merge-pause.ts #3652
-tools/formal/__tests__/delegated-merge-trace-child.ts -> plugin/dispatch/lib/merge-transport.ts #3652
-tools/formal/delegated-merge-conformance.test.ts -> plugin/dispatch/lib/merge-policy.ts #3652
-tools/procedures/canonical.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/pilot/routing-ownership.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/pilot/settings-closure.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/pilot/settings-observed.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/resolve/preview.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/resolve/resolve.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/sanitize.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/snapshot.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/study/conclude.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/study/examine.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/study/packet.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/study/select.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/procedures/study/study-file.ts -> plugin/dispatch/lib/progress-review-digest.ts #3652
-tools/protocol/__tests__/schemas.test.ts -> plugin/dispatch/lib/steward.ts #3652
-tools/protocol/__tests__/sources.test.ts -> plugin/dispatch/lib/steward-record-values.ts #3652
-tools/protocol/__tests__/sources.test.ts -> plugin/send/lib/verb-values.ts #3652
-tools/protocol/chapters/addresses.ts -> plugin/send/lib/verb-values.ts #3652
-tools/protocol/chapters/steward-records.ts -> plugin/dispatch/lib/steward-record-shapes.ts #3652
-tools/protocol/chapters/steward-records.ts -> plugin/dispatch/lib/steward-record-values.ts #3652
-tools/review-capacity/needs.ts -> plugin/dispatch/lib/dashboard-contract.ts #3652
-tools/review-capacity/rows.ts -> plugin/dispatch/lib/log.ts #3652
-
 # #3653: gc, priorities and the plugin-level and shared tests still read dispatcher state or fixtures. Cutting those reads removes these edges.
 plugin/__tests__/jig-entry.test.ts -> plugin/dispatch/install.ts #3653
 plugin/__tests__/upgrade-doctor.test.ts -> plugin/dispatch/receipts.ts #3653
@@ -112,7 +84,6 @@ plugin/jig.ts -> plugin/worker/command.ts #3654
 plugin/jig.ts -> plugin/worker/component.ts #3654
 plugin/skills/operator/__tests__/skill.test.ts -> plugin/ask/cli.ts #3654
 plugin/skills/operator/__tests__/skill.test.ts -> plugin/send/cli.ts #3654
-plugin/skills/operator/__tests__/skill.test.ts -> plugin/send/lib/verb-values.ts #3654
 plugin/skills/operator/__tests__/skill.test.ts -> plugin/send/lib/verbs.ts #3654
 
 # #3655: The hub plugin and the drive-pr, tooling and test code tied to it. Deleting the hub removes these edges.
