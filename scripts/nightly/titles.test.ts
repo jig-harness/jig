@@ -405,4 +405,23 @@ describe("finding a recorded test in the source", () => {
       false,
     );
   });
+
+  test("does not short-circuit a dollar title before checking deeper .each runner upgrades", () => {
+    const root = repo({
+      "lib/each.ts": "export const rows = () => ({ row: test.each([[1]]) });\n",
+      "lib/plain.ts": [
+        'import "./each.ts";',
+        "export const plain = () => ({ row: test });",
+      ].join("\n"),
+      "lib/a.test.ts": [
+        'import { plain } from "./plain.ts";',
+        "const { row } = plain();",
+        `row(\`costs $a \${1}\`, () => {});`,
+      ].join("\n"),
+    });
+    const prefiltered = new TitleIndex(root);
+    const unfiltered = new TitleIndex(root, { prefilter: false });
+    expect(prefiltered.has("lib/a.test.ts", "costs $a 1")).toBe(false);
+    expect(unfiltered.has("lib/a.test.ts", "costs $a 1")).toBe(false);
+  });
 });
