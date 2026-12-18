@@ -901,8 +901,8 @@ work as part of the plugin:
   `tools/plugin/plugin.test.ts` when the skill reads consumer files. A suite
   that can only run on a POSIX system is listed in `POSIX_ONLY_SUITES` in
   [scripts/gates.ts](scripts/gates.ts), with the reason, so Windows CI
-  leaves it out (the Herdr tool's and the Orca tool's suites
-  today; § Toolchain says why the Orca tool's are); a suite too long for the
+  leaves it out (the Herdr and Orca tools' suites among them; § Toolchain
+  says why the Orca tool's are); a suite too long for the
   gate job is marked `validation.separateSuite: true` on its area in
   `.config/change-areas.yaml` (`scripts/gates.ts` reads the separate suites
   from there) and gets its own sharded job in

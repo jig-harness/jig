@@ -3,9 +3,9 @@
  * to these limits (`withLimit` in runner.ts): every git and Herdr call, hook
  * run, pause and parking of the reflection journal (each of its git calls
  * included) is cut to the time left, so a run ends at its limit whatever
- * its steps add up to. A deadline set around the tool (an SSH session, a
- * caller's budget) is the limit plus `TRANSPORT_MS`, and so never ends a
- * run the tool itself allows.
+ * its steps add up to. The deadline the tool sets around an SSH session is
+ * the limit plus `TRANSPORT_MS`, and so never ends a run the tool itself
+ * allows; a caller that sets a deadline of its own should allow the same.
  *
  * The limits are sized from the tool's own phases so an ordinary slow run
  * fits. `open` may wait for the plugin event to take the create hook, wait

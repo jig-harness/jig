@@ -71,10 +71,10 @@ Reconsider a provider when each prerequisite can be checked:
   currently relies on Tailscale identity or a private connection such as an
   SSH socket forward while fuller authentication is planned.
 
-The first integration would be a [workspace provider](../../GLOSSARY.md) for
-the workspace launcher (removed with the `hub-1.0` cutover; it lives on
-`main`). The dispatcher's
-[session runtime](../../GLOSSARY.md) would follow only once Jig supplies the
+The first integration was planned as a [workspace provider](../../GLOSSARY.md)
+for the workspace launcher, which the `hub-1.0` cutover removed (that plan
+holds on `main` only). On this line the integration point is the dispatcher's
+[session runtime](../../GLOSSARY.md), which would follow only once Jig supplies the
 subscription-account binding itself: Rex's operating-system accounts do not
 provide the subscription-account roster and session binding the dispatcher
 needs ([ADR-0011](../../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)).
@@ -126,10 +126,10 @@ Reconsider a provider when each prerequisite can be checked:
 - Jig's plugin skills and hooks are confirmed to load in its threads, under
   each provider instance's configuration directory.
 
-The first integration would be a workspace provider for the
-workspace launcher (removed with the `hub-1.0` cutover; it lives on `main`).
-The dispatcher's
-[session runtime](../../GLOSSARY.md) would follow once its account usage is
+The first integration was planned as a workspace provider for the workspace
+launcher, which the `hub-1.0` cutover removed (that plan holds on `main`
+only). On this line the integration point is the dispatcher's
+[session runtime](../../GLOSSARY.md), which would follow once its account usage is
 readable and the dispatcher's subscription-account binding
 ([ADR-0011](../../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md))
 can map onto its provider instances.

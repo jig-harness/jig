@@ -73,9 +73,9 @@ resolved on the host.
 Each command holds itself to a time limit
 ([`limits.ts`](limits.ts)): every git and Herdr call, hook run and pause is
 cut to the time left, so a run ends at its limit, saying so, however many
-steps it took. The SSH session of a `--host` run, and a caller's budget,
-are that limit plus two minutes for the connection, so neither ends a run
-the tool allows.
+steps it took. The SSH session of a `--host` run is that limit plus two
+minutes for the connection, so it never ends a run the tool allows; a caller
+that wraps the tool in a deadline of its own should allow the same.
 
 Exit codes: 0 done; 1 a step failed, and the message says what to do; 2
 usage.

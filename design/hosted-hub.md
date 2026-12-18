@@ -454,6 +454,14 @@ reproducible cases, the check that every workflow stays mapped and the
 [release baseline](hub-parity/README.md#the-release-baseline) that holds
 the inventory against each installed full release.
 
+One workflow lies outside that inventory because it never ran from the
+plugin: the workspace launcher, which wired an issue tracker's "open in
+coding agent" button to a workspace on the machine. This design retires it
+explicitly. A session starts through the dispatcher's session runtime or
+through `do-item`, never from a tracker button, so the hub line carries
+no replacement and no acceptance test for it. The launcher and its
+documentation live on `main`.
+
 Keep the released plugin authoritative while the new packages mature.
 Build replacements alongside it with no production credentials, writable
 production paths or delivery routes. Reuse shared logic through a single

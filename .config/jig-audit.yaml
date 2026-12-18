@@ -823,7 +823,7 @@ criteria:
     # The branch reuse-before-create rule and the shared-state footgun bans (no git stash across worktrees, no root install with the wrong package manager) are written down where agents will read them.
     # prior: absent: AGENTS.md says only 'feature branches with pull requests against main'; no reuse-before-create rule and no stash or wrong-manager ban (git grep stash in AGENTS.md, */AGENTS.md, README.md: none), though Jig is worked in parallel worktrees
     score: absent
-    evidence: "No branch-reuse rule, stash ban or package-manager ban in AGENTS.md, plugin/AGENTS.md, modules/AGENTS.md, README.md or tools/README.md, though plugin/skills/drive-pr/scripts/lib/state/lock.ts treats many worktrees on one clone as the normal case and tools/launcher opens a workspace per item"
+    evidence: "No branch-reuse rule, stash ban or package-manager ban in AGENTS.md, plugin/AGENTS.md, modules/AGENTS.md, README.md or tools/README.md, though plugin/skills/drive-pr/scripts/lib/state/lock.ts treats many worktrees on one clone as the normal case"
   M12/port-allocation-convention-exists:   # lite, requires convention
     # A per-worktree port-allocation convention exists, so two worktrees do not default to the same port.
     # prior: expected-absent: Jig runs no dev server or network service: git grep 'Bun.serve|createServer|listen(' over non-fixture/reference/template .ts finds nothing, so worktrees have no ports to share
