@@ -522,6 +522,7 @@ export const REQUIRED_FEATURES = [
   "hub-outage",
   "pending-decision-recovery",
   "inventory-without-dispatchers",
+  "counted-release-rerun",
 ] as const;
 
 const pausedBy = (e: Event): string[] | null =>

@@ -7,7 +7,6 @@
  * (compare.ts) holds both against the released plugin's recorded baseline.
  */
 import {
-  pastCount,
   refusalKey,
   RELEASE_TASK,
   type RerunFaults,
@@ -286,7 +285,6 @@ class Hub {
       .map((other) => `blocked-by:${other}`);
     if (item.hold || this.carriedHolds.has(item.work)) reasons.push("hold");
     if (pending(item)) reasons.push("decision");
-    if (pastCount(item, this.faults)) reasons.push("budget-exhausted");
     return reasons;
   }
 
@@ -361,6 +359,7 @@ class Hub {
             ? []
             : [
                 ...this.authorityBlockers(release),
+                ...this.sourceBlockers(release),
                 ...this.availabilityBlockers(release),
               ],
       },

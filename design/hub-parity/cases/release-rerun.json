@@ -91,6 +91,14 @@
     },
     {
       "type": "rerun",
+      "at": 105,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "attempt": 1,
+      "ownerGeneration": 2
+    },
+    {
+      "type": "rerun",
       "at": 110,
       "target": "sandbox/app",
       "item": "release-3",
@@ -102,10 +110,12 @@
       "at": 110,
       "effects": [
         "duty.release-tag:sandbox/app#release-3@1",
+        "duty.release-tag:sandbox/app#release-3@2",
         "forge.rerun-checks:sandbox/app#release-3@1"
       ],
       "refused": [
         "forge.rerun-checks:sandbox/app#release-3@1!already-consumed",
+        "forge.rerun-checks:sandbox/app#release-3@1!attempt-closed",
         "forge.rerun-checks:sandbox/app#release-3@1!stale-generation",
         "forge.rerun-checks:sandbox/app#release-3@2!budget-exhausted"
       ]
@@ -139,16 +149,10 @@
     "work": [
       {
         "id": "sandbox/app#release-3",
-        "status": "blocked"
+        "status": "started"
       }
     ],
-    "blockers": [
-      {
-        "id": "sandbox/app#release-3/budget-exhausted",
-        "work": "sandbox/app#release-3",
-        "reason": "budget-exhausted"
-      }
-    ],
+    "blockers": [],
     "decisions": [],
     "receipts": [
       {
@@ -160,11 +164,19 @@
         "outcome": "applied"
       },
       {
+        "id": "duty.release-tag:sandbox/app#release-3@2",
+        "outcome": "applied"
+      },
+      {
         "id": "forge.rerun-checks:sandbox/app#release-3@1!stale-generation",
         "outcome": "refused"
       },
       {
         "id": "forge.rerun-checks:sandbox/app#release-3@1!already-consumed",
+        "outcome": "refused"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3@1!attempt-closed",
         "outcome": "refused"
       },
       {
@@ -180,6 +192,11 @@
       },
       {
         "id": "forge.rerun-checks:sandbox/app#release-3@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#release-3"
+      },
+      {
+        "id": "duty.release-tag:sandbox/app#release-3@2",
         "receiver": "sandbox://app",
         "work": "sandbox/app#release-3"
       }

@@ -81,7 +81,8 @@ duty's `attempt`), an `owner` event moves the target's owner lease to a
 new generation, and the release's observation carries its counted
 authorizations and the repository's `changelog.release.rerun_failed_gates`.
 The hub sends one re-run per release, none when that setting is `0`, and
-refuses a repeat (`already-consumed`), a re-run past the count
+refuses a repeat (`already-consumed`), a request naming an earlier
+attempt (`attempt-closed`), a re-run past the count
 (`budget-exhausted`) and one from a stale owner generation
 (`stale-generation`); an `expect` event's `refused` list asserts those
 refusals. In a baseline, a refused row records that the released station

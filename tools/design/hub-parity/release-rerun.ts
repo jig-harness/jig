@@ -22,6 +22,7 @@ export const RERUN_REFUSALS = [
   "not-offered",
   "not-admitted",
   "stale-generation",
+  "attempt-closed",
   "budget-exhausted",
   "already-consumed",
 ] as const;
@@ -49,7 +50,7 @@ export interface RerunView {
   release: ReleaseFacts | undefined;
   ownerGeneration: number;
   consumed: boolean;
-  /** Why the hub cannot admit any effect for this work now (grant, pause, outage). */
+  /** Why the hub cannot admit any effect for this work now (grant, pause, hold, decision, outage). */
   blocked: readonly string[];
 }
 
@@ -62,15 +63,6 @@ export interface RerunFaults {
 export function authorizedReruns(release: ReleaseFacts): number {
   if (release.rerunFailedGates === 0) return 0;
   return Math.max(0, Math.min(release.authorized ?? 0, RERUNS_PER_RELEASE));
-}
-
-/** Whether a release-tag duty attempt lies past the authorized re-run count, so the hub offers no re-run for it. */
-export function pastCount(release: ReleaseFacts, faults: RerunFaults): boolean {
-  return (
-    release.task === RELEASE_TASK &&
-    faults.ignoreRerunCount !== true &&
-    (release.attempt ?? 1) > authorizedReruns(release)
-  );
 }
 
 /** Why the hub refuses `request`, or `null` when it admits the re-run. */
@@ -92,6 +84,7 @@ export function rerunRefusal(
     request.ownerGeneration !== view.ownerGeneration
   )
     return "stale-generation";
+  if (request.attempt !== (release.attempt ?? 1)) return "attempt-closed";
   if (
     faults.ignoreRerunCount !== true &&
     request.attempt > authorizedReruns(release)

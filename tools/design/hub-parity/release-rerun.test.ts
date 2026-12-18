@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   authorizedReruns,
-  pastCount,
   type ReleaseFacts,
   rerunRefusal,
   type RerunView,
@@ -39,9 +38,12 @@ describe("counted release re-runs", () => {
   });
 
   test("a re-run past the authorized count is refused", () => {
-    expect(rerunRefusal({ attempt: 2, ownerGeneration: 1 }, view())).toBe(
-      "budget-exhausted",
-    );
+    expect(
+      rerunRefusal(
+        { attempt: 2, ownerGeneration: 1 },
+        view({ release: release({ attempt: 2, authorized: 2 }) }),
+      ),
+    ).toBe("budget-exhausted");
   });
 
   test("a release has one re-run whatever the repository's numeric budget", () => {
@@ -51,7 +53,9 @@ describe("counted release re-runs", () => {
     expect(
       rerunRefusal(
         { attempt: 2, ownerGeneration: 1 },
-        view({ release: release({ authorized: 2, rerunFailedGates: 3 }) }),
+        view({
+          release: release({ attempt: 2, authorized: 2, rerunFailedGates: 3 }),
+        }),
       ),
     ).toBe("budget-exhausted");
   });
@@ -99,12 +103,12 @@ describe("counted release re-runs", () => {
     );
   });
 
-  test("a duty attempt past the authorized count is not offered", () => {
-    expect(pastCount(release({ attempt: 2 }), {})).toBe(true);
-    expect(pastCount(release({ attempt: 1 }), {})).toBe(false);
-    expect(pastCount(release({ attempt: 2, task: "pickup" }), {})).toBe(false);
-    expect(pastCount(release({ attempt: 2 }), { ignoreRerunCount: true })).toBe(
-      false,
-    );
+  test("a request naming an attempt the hub no longer holds is refused", () => {
+    expect(
+      rerunRefusal(
+        { attempt: 1, ownerGeneration: 1 },
+        view({ release: release({ attempt: 2, authorized: 2 }) }),
+      ),
+    ).toBe("attempt-closed");
   });
 });

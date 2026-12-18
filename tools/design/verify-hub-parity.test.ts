@@ -508,6 +508,45 @@ describe("difference classes and declarations", () => {
   });
 });
 
+describe("counted release re-runs in the model", () => {
+  const enrollment = {
+    targets: [{ id: "sandbox/app", receiver: "sandbox://app" }],
+    grants: { coordinator: ["sandbox/app"], viewer: ["sandbox/app"] },
+  };
+
+  test("a held release sends no re-run", () => {
+    const run = runModel({
+      enrollment,
+      events: [
+        {
+          type: "observe",
+          at: 0,
+          target: "sandbox/app",
+          item: "release-3",
+          revision: 1,
+          task: "duty.release-tag",
+          state: "ready",
+          hold: true,
+          authorized: 1,
+        },
+        {
+          type: "rerun",
+          at: 1,
+          target: "sandbox/app",
+          item: "release-3",
+          attempt: 1,
+          ownerGeneration: 1,
+        },
+      ],
+    });
+    expect(run.deliveries).toEqual([]);
+    expect(run.outcome.receipts).toContainEqual({
+      id: "forge.rerun-checks:sandbox/app#release-3@1!not-admitted",
+      outcome: "refused",
+    });
+  });
+});
+
 describe("replay conditions require matching assertions", () => {
   test("a hub outage needs an assertion that the ready work was not sent", () => {
     const c = caseOf("hub-outage");
@@ -526,6 +565,26 @@ describe("replay conditions require matching assertions", () => {
     for (const e of c.events)
       if (e.type === "observe" && e.answer !== undefined) e.item = "5";
     expect(features(c).has("pending-decision-recovery")).toBe(false);
+  });
+
+  test("a missing counted release re-run case fails the parity record", () => {
+    const dir = copyParity();
+    rmSync(join(dir, "cases", "release-rerun.json"));
+    editWorkflows(dir, (list) =>
+      list.map((w) =>
+        w.id === "dispatcher:release-tag"
+          ? {
+              ...w,
+              duties: ["settle the release"],
+              failures: ["the tag is missing"],
+              cases: ["followup-settle"],
+            }
+          : w,
+      ),
+    );
+    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
+      "no case exercises counted-release-rerun",
+    );
   });
 
   test("a counted release re-run needs its refusals asserted beside the sent re-run", () => {
