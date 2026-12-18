@@ -205,37 +205,30 @@ const resolvedThenReopened: Condition = (c) =>
   ) &&
   refusedSteps(c, "write", "effect-forbidden").some((w) => w.kind === "merge");
 
+/** The threads an admitted resolve names between two seconds. */
+const resolvedBetween = (c: ReviewCase, after: number, before: number) =>
+  steps(c, "write")
+    .filter(
+      (w) =>
+        w.kind === "resolve" && admitted(c, w) && w.at > after && w.at < before,
+    )
+    .map((w) => w.target);
+
 /**
  * A thread resolved before the evidence moved, keeping its own revision, holds
  * the merge until it is resolved again.
  */
-const reopenedAtSameRevision: Condition = (c) =>
-  completes(c) &&
-  steps(c, "change").some((s) => {
-    const writes = steps(c, "write");
-    const merge = refusedSteps(c, "write", "effect-forbidden").find(
-      (w) => w.kind === "merge" && w.at > s.at,
-    );
-    const resolved = (target: string | undefined, after: number) =>
-      writes.some(
-        (w) =>
-          w.kind === "resolve" &&
-          w.target === target &&
-          admitted(c, w) &&
-          w.at > after,
-      );
-    return (
-      only(altered(c, s), "evidenceRevision") &&
-      merge !== undefined &&
-      writes.some(
-        (w) =>
-          w.kind === "resolve" &&
-          admitted(c, w) &&
-          w.at < s.at &&
-          resolved(w.target, merge.at),
-      )
-    );
-  });
+const reopenedAtSameRevision: Condition = (c) => {
+  const merge = refusedSteps(c, "write", "effect-forbidden").find(
+    (w) => w.kind === "merge",
+  );
+  const change = steps(c, "change").find(
+    (s) => only(altered(c, s), "evidenceRevision") && s.at < (merge?.at ?? -1),
+  );
+  if (!merge || !change || !completes(c)) return false;
+  const before = resolvedBetween(c, -1, change.at);
+  return resolvedBetween(c, merge.at, Infinity).some((t) => before.includes(t));
+};
 
 /** A thread a worker answered `needs-human` is neither resolved nor merged over. */
 const awaitsPerson: Condition = (c) =>
