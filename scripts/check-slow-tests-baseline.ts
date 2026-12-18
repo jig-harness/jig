@@ -307,30 +307,50 @@ function missingFileFindings(
   return { findings, errors };
 }
 
+type NameStatus = { status: string; from: string; to: string };
+
+/**
+ * The records of a `--name-status -z` listing, in order. A rename or copy
+ * record names two paths, any other one path in `from`; a `git log` listing's
+ * commit header fields are skipped.
+ */
+function nameStatusRecords(listing: string): NameStatus[] {
+  const fields = listing.split("\0");
+  const records: NameStatus[] = [];
+  for (let at = 0; at < fields.length; ) {
+    const status = (fields[at] ?? "").trim();
+    if (!status || status.startsWith("\u0001")) {
+      at += 1;
+      continue;
+    }
+    const pair = /^[RC]\d*$/.test(status);
+    records.push({
+      status,
+      from: fields[at + 1] ?? "",
+      to: pair ? (fields[at + 2] ?? "") : "",
+    });
+    at += pair ? 3 : 2;
+  }
+  return records;
+}
+
 /** The targets git's rename detection pairs with each source in `sources`, from one `--name-status -z` listing. */
 function renameTargets(
   listing: string,
   sources: ReadonlySet<string>,
 ): string[] {
-  const fields = listing.split("\0");
-  const targets: string[] = [];
-  for (let at = 0; at < fields.length; ) {
-    const status = fields[at] ?? "";
-    if (!/^[RC]\d*$/.test(status)) {
-      at += status ? 2 : 1;
-      continue;
-    }
-    const from = fields[at + 1] ?? "";
-    const to = fields[at + 2] ?? "";
-    if (status.startsWith("R") && sources.has(from) && to) targets.push(to);
-    at += 3;
-  }
-  return targets;
+  return nameStatusRecords(listing)
+    .filter((r) => r.status.startsWith("R") && sources.has(r.from) && r.to)
+    .map((r) => r.to);
 }
 
-/** Where the commit that last touched `path` moved it, for a `path` HEAD no longer holds. */
-function lastMoveTargets(root: string, path: string, env: Env): string[] {
-  if (gitOutput(root, ["cat-file", "-e", `HEAD:${path}`], env).ok) return [];
+/** The commit that last touched `path` and the path it moved it to, for a `path` HEAD no longer holds. */
+function lastMove(
+  root: string,
+  path: string,
+  env: Env,
+): { to: string; sha: string } | null {
+  if (gitOutput(root, ["cat-file", "-e", `HEAD:${path}`], env).ok) return null;
   const last = gitOutput(
     root,
     [
@@ -347,13 +367,56 @@ function lastMoveTargets(root: string, path: string, env: Env): string[] {
     env,
   );
   const sha = last.ok ? last.stdout.trim() : "";
-  if (!sha) return [];
+  if (!sha) return null;
   const change = gitOutput(
     root,
     ["diff", "-M", "--name-status", "-z", `${sha}^`, sha],
     env,
   );
-  return change.ok ? renameTargets(change.stdout, new Set([path])) : [];
+  const to = change.ok
+    ? renameTargets(change.stdout, new Set([path]))[0]
+    : undefined;
+  return to ? { to, sha } : null;
+}
+
+/**
+ * The path HEAD holds the file at that sat at `path` after commit `sha`: each
+ * later commit that renames the file moves it on, and a commit that deletes it
+ * ends it. A different file created at a path the file left is never the file,
+ * so only the final identity is returned, and null when the file is gone.
+ */
+function finalPath(
+  root: string,
+  path: string,
+  sha: string,
+  env: Env,
+): string | null {
+  const log = gitOutput(
+    root,
+    [
+      "log",
+      "--reverse",
+      "--no-merges",
+      "--full-history",
+      "--topo-order",
+      "-M",
+      "--name-status",
+      "-z",
+      "--format=%x01%H",
+      `${sha}..HEAD`,
+    ],
+    env,
+  );
+  if (!log.ok) return null;
+  let current = path;
+  for (const record of nameStatusRecords(log.stdout)) {
+    if (record.from !== current) continue;
+    if (record.status === "D") return null;
+    if (record.status.startsWith("R") && record.to) current = record.to;
+  }
+  return gitOutput(root, ["cat-file", "-e", `HEAD:${current}`], env).ok
+    ? current
+    : null;
 }
 
 /**
@@ -361,8 +424,9 @@ function lastMoveTargets(root: string, path: string, env: Env): string[] {
  * its new path. A move is read from git's rename detection, between the
  * comparison commit and the working tree, and in the commit that last touched
  * each base path missing from HEAD (a move the base itself made), followed
- * through repeated moves. A git error carries nothing over, so the entry still
- * counts as added.
+ * through its later moves to the path HEAD holds the file at. A different file
+ * created at a path the entry passed through does not inherit it. A git error
+ * carries nothing over, so the entry still counts as added.
  */
 function movedEntryPaths(
   root: string,
@@ -379,16 +443,11 @@ function movedEntryPaths(
   );
   if (sinceBase.ok)
     for (const to of renameTargets(sinceBase.stdout, sources)) moved.add(to);
-  // A path the base moved twice (a to b, later b to c) is followed hop by hop
-  // until a path HEAD holds; a path already moved to is not followed again, so a
-  // rename cycle ends.
-  const pending = [...sources];
-  for (let path = pending.pop(); path !== undefined; path = pending.pop())
-    for (const to of lastMoveTargets(root, path, env)) {
-      if (moved.has(to)) continue;
-      moved.add(to);
-      pending.push(to);
-    }
+  for (const path of sources) {
+    const hop = lastMove(root, path, env);
+    const final = hop ? finalPath(root, hop.to, hop.sha, env) : null;
+    if (final) moved.add(final);
+  }
   return moved;
 }
 
