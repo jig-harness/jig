@@ -80,7 +80,7 @@ test("a change to one skill runs that skill's own tests beside the quick gates",
   expect(plan.localChecks).toEqual([
     "bun run gates --fast",
     "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
-    "bun run test ./scripts/area-validation-jig-catalog.test.ts ./scripts/validation-plan.test.ts",
+    "bun run test ./scripts/area-validation-jig-routing.test.ts ./scripts/validation-plan.test.ts",
   ]);
   expect(plan.verificationChecks).not.toContain("bun run gates");
   expect(plan.verificationChecks).toContain(
