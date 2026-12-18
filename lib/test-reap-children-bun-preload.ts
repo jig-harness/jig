@@ -24,21 +24,49 @@
 // records), which a scheduled host sweep covers. The hooks carry their own
 // timeout rather than inheriting the runner's (5 s for a bare `bun test`),
 // which one process-table read and the reap's own deadline can outlast.
+//
+// Whether anything ran before this preload is read from the runtime's module
+// registry, which holds every module evaluated so far whatever loaded it (a
+// `bunfig.toml`, `--config`, `--preload`, BUN_OPTIONS). Only built-in modules
+// are imported statically, so the registry is read before any repository
+// module of this preload's own joins it; the rest load afterwards.
 import { afterAll, afterEach } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { swallow } from "../plugin/shared/errors.ts";
-import {
-  fixtureObserverActive,
-  type ShellCallable,
-  wrapShellTemplate,
-} from "../plugin/shared/fixture-observer.ts";
-import {
-  type ReapReport,
-  recordDescendants,
-  reapSurvivingDescendants,
-} from "./test-reap-children.ts";
-import { currentMs } from "../plugin/shared/time.ts";
+import { writeFileSync } from "node:fs";
+import type { ShellCallable } from "../plugin/shared/fixture-observer.ts";
+import type { ReapReport } from "./test-reap-children.ts";
+
+/** Why the module registry could not be read, reported once `swallow` loads. */
+let registryUnreadable: unknown;
+
+/**
+ * Whether a module was evaluated before this preload: a launch-capable module
+ * ahead of the wrappers could start a child this realm never observes, so the
+ * teardown read is kept whenever one was (or the registry cannot be read).
+ */
+function precededByModule(): boolean {
+  try {
+    const self = import.meta.path;
+    return Object.keys(require.cache).some((path) => path !== self);
+  } catch (error) {
+    registryUnreadable = error;
+    return true;
+  }
+}
+
+const preceded = precededByModule();
+const { swallow } = await import("../plugin/shared/errors.ts");
+if (registryUnreadable !== undefined)
+  swallow(
+    registryUnreadable,
+    "the module registry could not be read; keeping the teardown read",
+  );
+const { fixtureObserverActive, wrapShellTemplate } = await import(
+  "../plugin/shared/fixture-observer.ts"
+);
+const { recordDescendants, reapSurvivingDescendants } = await import(
+  "./test-reap-children.ts"
+);
+const { currentMs } = await import("../plugin/shared/time.ts");
 
 const CAPTURE_INTERVAL_MS = 2_000;
 const HOOK_TIMEOUT_MS = 30_000;
@@ -223,33 +251,6 @@ function observeWorker(creator: unknown): unknown {
   });
 }
 
-/**
- * Whether this preload may be preceded by another in `bunfig.toml`'s test
- * preloads: a launch-capable preload ahead of the wrappers could start a child
- * this realm never observes, so the teardown read is kept whenever this
- * preload is not first (or the preloads cannot be read).
- */
-function precededByPreload(): boolean {
-  try {
-    const { test } = Bun.TOML.parse(readFileSync("bunfig.toml", "utf8")) as {
-      test?: { preload?: unknown };
-    };
-    const preloads = Array.isArray(test?.preload)
-      ? test.preload.filter(
-          (entry): entry is string => typeof entry === "string",
-        )
-      : [];
-    const self = resolve(import.meta.dir, "test-reap-children-bun-preload.ts");
-    return preloads.findIndex((entry) => resolve(entry) === self) !== 0;
-  } catch (error) {
-    swallow(
-      error,
-      "the test preloads could not be read; keeping the teardown read",
-    );
-    return true;
-  }
-}
-
 /** Install one wrapper: a failure keeps observation incomplete and the teardown read. */
 function install(what: string, apply: () => void): void {
   try {
@@ -263,7 +264,7 @@ function install(what: string, apply: () => void): void {
 function installSpawnObserver(): void {
   if (activity.installed) return;
   activity.installed = true;
-  if (precededByPreload()) activity.observerIncomplete = true;
+  if (preceded) activity.observerIncomplete = true;
   const origSpawn = Bun.spawn.bind(Bun);
   const origSpawnSync = Bun.spawnSync.bind(Bun);
   install("Bun.spawn", () => {

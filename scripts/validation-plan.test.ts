@@ -69,9 +69,11 @@ test("a change to one skill runs that skill's own tests beside the quick gates",
   const plan = jigPlan("plugin/skills/explain/scripts/sheet.ts");
   expect(plan.profiles).toEqual(["area"]);
   // The quick gates hold the typecheck and every generated-file check.
+  // The tests naming its files elsewhere run too, as CI's legs select them.
   expect(plan.localChecks).toEqual([
     "bun run gates --fast",
     "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
+    "bun run test ./scripts/area-validation.test.ts ./scripts/validation-plan.test.ts",
   ]);
   expect(plan.verificationChecks).not.toContain("bun run gates");
   expect(plan.verificationChecks).toContain(
@@ -104,6 +106,19 @@ test("a change to a shared test preload runs the full gates through the configur
     expect(plan.localChecks).toEqual(["bun run gates"]);
     expect(plan.verificationChecks).toEqual(["bun run gates"]);
   }
+});
+
+test("a change to a shared module runs the tests that reach it outside its own tests, or the full gates", () => {
+  // plugin/shared/outbound/budget.ts is exercised by a lib/ test its own
+  // tests do not hold; the plan must run that test, by path or in the gates.
+  const plan = jigPlan("plugin/shared/outbound/budget.ts");
+  for (const checks of [plan.localChecks, plan.verificationChecks])
+    expect(
+      checks.includes("bun run gates") ||
+        checks.some((check) =>
+          check.split(" ").includes("./lib/test-tmpdir-bun-preload.test.ts"),
+        ),
+    ).toBe(true);
 });
 
 test("review routing preserves closure, deduplication, deleted paths and strict schema", () => {

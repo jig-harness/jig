@@ -80,19 +80,22 @@ const fixture: SharedCatalog = {
   },
 };
 
-function plan(files: string[], catalog = fixture) {
-  return jigValidation({
-    changedFiles: files,
-    catalog,
-    seed: new Set(
-      Object.keys(catalog.areas).filter((id) =>
-        files.some((f) =>
-          catalog.areas[id]?.paths.some((g) => new Bun.Glob(g).match(f)),
+function plan(files: string[], catalog = fixture, reach = NO_REACH) {
+  return jigValidation(
+    {
+      changedFiles: files,
+      catalog,
+      seed: new Set(
+        Object.keys(catalog.areas).filter((id) =>
+          files.some((f) =>
+            catalog.areas[id]?.paths.some((g) => new Bun.Glob(g).match(f)),
+          ),
         ),
       ),
-    ),
-    resolved: new Set(),
-  });
+      resolved: new Set(),
+    },
+    reach,
+  );
 }
 
 test("own tests take one shape CI can route, and a separate suite names its tests", () => {
@@ -146,6 +149,33 @@ test("a file only an area without own tests holds is untested, and deepens the p
       localChecks: ["all"],
       verificationChecks: ["all"],
     });
+});
+
+test("a local plan runs the reached tests no seed area's own tests hold, and deepens when it cannot pass them", () => {
+  const reach: TestReach = {
+    tests: ["app/x.test.ts", "misc/uses-lib.test.ts", "long/y.test.ts"],
+    everyRun: [],
+  };
+  const run =
+    "bun run test ./app/x.test.ts ./misc/uses-lib.test.ts ./long/y.test.ts";
+  expect(plan(["lib/x.ts"], fixture, reach)).toMatchObject({
+    profiles: ["area"],
+    localChecks: ["quick", "bun run test ./lib/", run],
+    verificationChecks: ["quick", "slow", "bun run test ./lib/", run],
+  });
+  // A reached test the seed area's own tests already hold adds nothing.
+  expect(
+    plan(["lib/x.ts"], fixture, { tests: ["lib/x.test.ts"], everyRun: [] }),
+  ).toMatchObject({ localChecks: ["quick", "bun run test ./lib/"] });
+  const deep = { localChecks: ["all"], verificationChecks: ["all"] };
+  // A list too long to pass, or a changed file every run loads, runs it all.
+  const many = Array.from({ length: 2_000 }, (_, i) => `misc/t${i}.test.ts`);
+  expect(
+    plan(["lib/x.ts"], fixture, { tests: many, everyRun: [] }),
+  ).toMatchObject(deep);
+  expect(
+    plan(["lib/x.ts"], fixture, { tests: [], everyRun: ["lib/x.ts"] }),
+  ).toMatchObject(deep);
 });
 
 test("CI tests what the changed files' tested areas reach, never the separate suites, and outermost directories once", () => {

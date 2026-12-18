@@ -42,6 +42,7 @@ function runPreloadProbe(
   name: string,
   preloads: (dir: string) => string[],
   setup: (dir: string) => void,
+  bunArgs: (dir: string) => string[] = () => [],
 ): ReapStats {
   const dir = mkdtempSync(join(tmpdir(), `jig-test-reap-${name}-`));
   const statsFile = join(dir, "stats.json");
@@ -61,13 +62,16 @@ test("pure js", () => {
 });
 `,
     );
-    const run = Bun.spawnSync([process.execPath, "test", "probe.test.ts"], {
-      cwd: dir,
-      env: { ...process.env, JIG_TEST_REAP_STATS: statsFile },
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 30_000,
-    });
+    const run = Bun.spawnSync(
+      [process.execPath, ...bunArgs(dir), "test", "probe.test.ts"],
+      {
+        cwd: dir,
+        env: { ...process.env, JIG_TEST_REAP_STATS: statsFile },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 30_000,
+      },
+    );
     expectSpawnExit(run, 0, name);
     return JSON.parse(readFileSync(statsFile, "utf8")) as ReapStats;
   } finally {
@@ -88,6 +92,27 @@ test("teardown read still runs when a preload ahead of the observer starts a chi
   );
   // The child started before the observer ran: no launch was observed, but
   // the startup coverage is unknown, so the teardown read runs.
+  expect(stats).toMatchObject({ hasSpawned: false, reapCalls: 1 });
+});
+
+test("teardown read still runs when an explicit config loads a preload ahead of the observer", () => {
+  const stats = runPreloadProbe(
+    "explicit-config",
+    () => [PRELOAD],
+    (dir) => {
+      writeFileSync(
+        join(dir, "spawn-child.ts"),
+        `Bun.spawnSync([process.execPath, "-e", ""]);\n`,
+      );
+      writeFileSync(
+        join(dir, "explicit.toml"),
+        `[test]\npreload = [${JSON.stringify(join(dir, "spawn-child.ts"))}, ${JSON.stringify(PRELOAD)}]\n`,
+      );
+    },
+    (dir) => [`--config=${join(dir, "explicit.toml")}`],
+  );
+  // The working directory's config lists the observer first, but the run
+  // loaded another: what ran first is read from the run, not from that file.
   expect(stats).toMatchObject({ hasSpawned: false, reapCalls: 1 });
 });
 

@@ -35,7 +35,7 @@ import {
   applyImpliedClosure,
   matchesGlob,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
-import { TEST_FILE, type TestReach } from "./test-reach.ts";
+import { NO_REACH, TEST_FILE, type TestReach } from "./test-reach.ts";
 
 /** One directory step of a path inside the repository: never `.` or `..`. */
 const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
@@ -186,24 +186,65 @@ export function untestedFiles(
 }
 
 /**
+ * The test run a local plan owes for the reached tests no seed area's own
+ * tests hold, as `./path` arguments to `bun run test`; `[]` when none is
+ * owed, and `undefined` when the paths cannot be passed safely.
+ */
+function reachedTestPaths(
+  plan: ValidationPlan,
+  catalog: SharedCatalog,
+  tests: readonly string[],
+): string[] | undefined {
+  const dirs = outermost(
+    plan.sourceAreas.flatMap((id) => ownTestDirs(catalog.areas[id])),
+  );
+  const paths = tests
+    .filter((file) => !dirs.some((dir) => file.startsWith(dir)))
+    .map((file) => `./${file}`);
+  if (
+    paths.some((path) => !TEST_PATH.test(path)) ||
+    paths.join(" ").length > MAX_TEST_COMMAND_PATHS_LENGTH
+  )
+    return undefined;
+  return paths;
+}
+
+/**
  * Jig's validation plan: the generic plan, deepened when a changed file no
- * own test covers or `everyRun` says every test run loads a changed file,
- * with only the generators the change touches. A plan that selects the deepest profile runs that
- * profile's checks alone, since they hold every narrower check and every
- * suite; the seed areas' generators still come first.
+ * own test covers or every test run loads a changed file (`reach.everyRun`),
+ * with only the generators the change touches. The test files the change
+ * reaches outside the seed areas' own tests (`reach.tests`, the walk CI's
+ * legs use) join both check lists as one more test run, so a local plan runs
+ * what CI would select; a run too long to pass deepens the plan instead. A
+ * plan that selects the deepest profile runs that profile's checks alone,
+ * since they hold every narrower check and every suite; the seed areas'
+ * generators still come first.
  */
 export function jigValidation(
   whole: ResolutionContext,
-  everyRun = false,
+  reach: TestReach = NO_REACH,
 ): ValidationPlan {
   const ctx = touchedGenerators(whole);
   const plan = defaultValidation(ctx);
   const deepest = deepestProfile(ctx.catalog);
   if (deepest === undefined) return plan;
+  const reached = reachedTestPaths(plan, ctx.catalog, reach.tests);
   const profiles = new Set(plan.profiles);
-  if (everyRun || untestedFiles(ctx.changedFiles, ctx.catalog).length > 0)
+  if (
+    reach.everyRun.length > 0 ||
+    reached === undefined ||
+    untestedFiles(ctx.changedFiles, ctx.catalog).length > 0
+  )
     profiles.add(deepest);
-  if (!profiles.has(deepest)) return plan;
+  if (!profiles.has(deepest)) {
+    if (reached === undefined || reached.length === 0) return plan;
+    const command = `bun run test ${reached.join(" ")}`;
+    return {
+      ...plan,
+      localChecks: [...plan.localChecks, command],
+      verificationChecks: [...plan.verificationChecks, command],
+    };
+  }
   const definition = ctx.catalog.profiles?.[deepest];
   const lists: CheckLists = foldGenerated(
     {
