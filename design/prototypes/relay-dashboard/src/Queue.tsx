@@ -93,7 +93,13 @@ export default function Queue({
   scope: Scope;
   selected?: number;
 }) {
-  return <QueueView key={scope} scope={scope} selected={selected} />;
+  return (
+    <QueueView
+      key={`${scope}-${selected ?? "queue"}`}
+      scope={scope}
+      selected={selected}
+    />
+  );
 }
 
 function Dependency({ dep }: { dep: number | null }) {
