@@ -27,7 +27,8 @@ interface Order {
   result?: Proposal;
 }
 
-const asksForAnother = ({
+/** A proposal step that names anything asks the worker for a new result. */
+export const asksForAnother = ({
   findings,
   evidenceRevision,
   disposition,

@@ -56,15 +56,22 @@ function protocol(): Protocol {
 /** The error codes of the protocol catalog. */
 export const errorCodes = (): ReadonlySet<string> => protocol().codes;
 
-/** Every way a frame breaks its schema, its byte limit or the shared rules. */
-export function frameIssues(name: FrameName, frame: unknown): string[] {
-  const [file, definition, limit] = FRAMES[name];
+/** How a frame breaks its schema, if it does. */
+export function schemaIssues(name: FrameName, frame: unknown): string[] {
+  const [file, definition] = FRAMES[name];
   const { ajv, ids } = protocol();
   const validate = ajv.getSchema(
     `${ids.get(`${file}.schema.json`)}#/$defs/${definition}`,
   );
   if (!validate) throw new ReplayError(`no schema for ${name}`);
-  if (!validate(frame)) return [`${name}: ${ajv.errorsText(validate.errors)}`];
+  return validate(frame) ? [] : [`${name}: ${ajv.errorsText(validate.errors)}`];
+}
+
+/** Every way a frame breaks its schema, its byte limit or the shared rules. */
+export function frameIssues(name: FrameName, frame: unknown): string[] {
+  const schema = schemaIssues(name, frame);
+  if (schema.length > 0) return schema;
+  const limit = FRAMES[name][2];
   const bytes = Buffer.byteLength(`${JSON.stringify(frame)}\n`);
   return [
     ...(bytes > limit ? [`${name}: ${bytes} bytes exceed ${limit}`] : []),
