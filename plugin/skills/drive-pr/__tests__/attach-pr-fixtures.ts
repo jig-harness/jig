@@ -133,13 +133,24 @@ export interface Clone {
   commit(cwd: string, file: string): string;
 }
 
-function cleanEnv(): Record<string, string> {
+/**
+ * The fixture's environment: the invoking process's, without what a drive
+ * pass or a person's shell leaks into it. `JIG_DRIVE_PASS_` is the family a
+ * pass sets for its own process tree (`JIG_DRIVE_PASS_GUARD`,
+ * `JIG_DRIVE_PASS_SHIM_DIR`, `JIG_DRIVE_PASS_SHIM_DEPTH`,
+ * `JIG_DRIVE_PASS_TOKEN`): a leaked shim directory makes `base-sync.ts` and
+ * `start-merge.ts` treat the fixture's merge as running inside a guarded pass.
+ */
+export function cleanEnv(
+  source: Record<string, string | undefined> = process.env,
+): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env))
+  for (const [k, v] of Object.entries(source))
     if (
       v !== undefined &&
       !k.startsWith("GIT_") &&
       !k.startsWith("DRIVE_PR_") &&
+      !k.startsWith("JIG_DRIVE_PASS_") &&
       k !== "GH_REPO" &&
       k !== "JIG_OVERLAY" &&
       k !== "CLAUDE_PID"

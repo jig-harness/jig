@@ -970,6 +970,18 @@ make, use the entry's term instead.
   A fact with no field or column is recorded as a deferral or an
   unsupported measure rather than assumed.
   See [the hosted hub's fact matrix](design/hub-storage/fact-matrix.md).
+- <a id="contract-input-set"></a>**Contract input set** — the versioned
+  list of reconciled documents, schemas, examples, storage files and
+  regression cases that shared validators and clients are generated from,
+  each with its digest, recorded beside the decisions taken on them:
+  deferrals with the measure each withholds, unsupported measures,
+  required workflows and settled conflicts. See
+  [the hosted hub's input set](design/hub-protocol/contract-inputs.json).
+- <a id="contract-freeze-gate"></a>**Contract freeze gate** — the check that
+  blocks generating shared contracts until the *contract input set* is
+  current and every required fact reaches its reader, every stored record
+  kind is registered, no conflict is open and the regression cases hold.
+  See [`verify-hub-freeze.ts`](tools/design/verify-hub-freeze.ts).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in

@@ -449,6 +449,28 @@
       "expectedInstancePath": "/payload/absenceEvidence/observedProcesses"
     },
     {
+      "path": "rejected/effect-reserve-rerun-without-run.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "A rerun-checks target must name the commit, the run and its counted authorization",
+      "expectedKeywords": [
+        "required",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target"
+    },
+    {
+      "path": "rejected/effect-reserve-rerun-zero-budget.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "A rerun-checks target authorizes at least one re-run",
+      "expectedKeywords": [
+        "minimum",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target/authorizedReruns"
+    },
+    {
       "path": "rejected/effect-reserve-review-page-unchained.json",
       "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
       "expect": "reject",
@@ -738,7 +760,13 @@
       "path": "accepted/effect-reserve-steward-rerun.json",
       "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
       "expect": "accept",
-      "description": "effect.reserve for steward rerun-checks under ownerLeaseId"
+      "description": "effect.reserve for steward rerun-checks under ownerLeaseId, naming the failed run and the commit it ran on"
+    },
+    {
+      "path": "accepted/effect-reserve-release-rerun.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "effect.reserve for a counted rerun-checks on a releasing commit, with no prNumber"
     },
     {
       "path": "accepted/effect-reconcile-destination-fenced.json",
@@ -1669,6 +1697,24 @@
         "required"
       ],
       "expectedInstancePath": "/payload/observations/0/approvalEvidence"
+    },
+    {
+      "path": "rejected/effect-consume-override-assignment.json",
+      "schemaRef": "effects.schema.json#/$defs/effectConsumeRequest",
+      "expect": "reject",
+      "description": "Rejects a caller-supplied reviewAssignment override on effect.consume",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload",
+      "expectedAdditionalProperty": "reviewAssignment"
+    },
+    {
+      "path": "rejected/review-assignment-out-of-range.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "Rejects a review page whose offset and count exceed total",
+      "expectedSemanticRule": "review-assignment-range"
     }
   ]
 }

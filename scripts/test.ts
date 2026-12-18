@@ -52,7 +52,7 @@ import {
 import {
   recordTestFailures,
   withoutSelectionAuditEnv,
-} from "./selection-audit/records.ts";
+} from "./selection-audit/test-records.ts";
 import {
   filterReadableTimings,
   inspectTimingsFile,

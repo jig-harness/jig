@@ -3,6 +3,29 @@
  * benchmark start an isolated local database with Docker.
  */
 import { cli, strictOptions } from "../../lib/cli.ts";
+import { checkStorage } from "../../design/hub-storage/check.ts";
+import { checkAuthority } from "../../design/hub-storage/check-authority.ts";
+
+function optionError(values: {
+  reverse?: boolean;
+  smoke?: boolean;
+  benchmark?: boolean;
+}): string | undefined {
+  return (values.reverse || values.smoke) && !values.benchmark
+    ? "--reverse and --smoke require --benchmark"
+    : undefined;
+}
+
+async function runChecks(values: {
+  trial?: boolean;
+  benchmark?: boolean;
+}): Promise<void> {
+  await checkStorage();
+  checkAuthority();
+  if (values.trial) await import("../../design/hub-storage/trial/run.ts");
+  if (values.benchmark)
+    await import("../../design/hub-storage/benchmark/run.ts");
+}
 
 async function main(): Promise<number> {
   const { values } = strictOptions(
@@ -16,15 +39,12 @@ async function main(): Promise<number> {
     },
     "bun tools/design/verify-hub-storage.ts [--trial] [--benchmark [--reverse] [--smoke]]",
   );
-  if ((values.reverse || values.smoke) && !values.benchmark) {
-    console.error("--reverse and --smoke require --benchmark");
+  const error = optionError(values);
+  if (error !== undefined) {
+    console.error(error);
     return 2;
   }
-  await import("../../design/hub-storage/check.ts");
-  await import("../../design/hub-storage/check-authority.ts");
-  if (values.trial) await import("../../design/hub-storage/trial/run.ts");
-  if (values.benchmark)
-    await import("../../design/hub-storage/benchmark/run.ts");
+  await runChecks(values);
   return 0;
 }
 
