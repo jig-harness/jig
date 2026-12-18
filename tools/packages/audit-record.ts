@@ -63,10 +63,21 @@ function collectEvidenceFailures(
   }
 }
 
+/** Whether `problem` names `pkg` as a whole package name, never as the start of a longer one. */
+function mentionsPackage(problem: string, pkg: string): boolean {
+  const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\w@./-])${escaped}(?![\\w@/-]|\\.[\\w-])`).test(
+    problem,
+  );
+}
+
+/** A package finding as a failed task, or as text no task could be read from. */
+type Parsed = PackageTaskFailure | { unparsed: string } | undefined;
+
 function findingToFailure(
   finding: Finding,
   required: readonly EvidenceKey[],
-): PackageTaskFailure | undefined {
+): Parsed {
   if (!TASK_FAILURE_RULES.has(finding.rule)) return undefined;
   const matched = TASK_KEY_PATTERN.exec(finding.problem);
   if (matched?.[1] && matched[2]) {
@@ -77,11 +88,13 @@ function findingToFailure(
       problem: finding.problem,
     };
   }
-  if (finding.rule !== "obligation-handler-not-reached") return undefined;
-  const pkg = required.find(
-    (k) => k.task === "replay" && finding.problem.includes(k.package),
+  const unparsed = { unparsed: `${finding.rule}: ${finding.problem}` };
+  if (finding.rule !== "obligation-handler-not-reached") return unparsed;
+  const named = required.filter(
+    (k) => k.task === "replay" && mentionsPackage(finding.problem, k.package),
   );
-  if (!pkg) return undefined;
+  const [pkg] = named;
+  if (!pkg || named.length > 1) return unparsed;
   return {
     package: pkg.package,
     task: pkg.task,
@@ -118,13 +131,31 @@ function collectUnpassedRequired(
  * Derive failed `{ package, task }` entries from a package-check run's
  * findings, evidence records and required task list.
  */
-export function extractPackageFailures(input: {
+export function extractPackageFailures(
+  input: PackageRun,
+): PackageTaskFailure[] {
+  return extractPackageRun(input).packages;
+}
+
+/** What a package-check run gives the audit. */
+interface PackageRun {
   findings: readonly Finding[];
   evidence: readonly Evidence[];
   required: readonly EvidenceKey[];
   ranStatus: number;
-}): PackageTaskFailure[] {
+}
+
+/**
+ * The failed tasks of a package-check run, and the task failures it reported
+ * that no task could be read from: each of those is a failure the audit cannot
+ * compare, so it is recorded rather than dropped.
+ */
+export function extractPackageRun(input: PackageRun): {
+  packages: PackageTaskFailure[];
+  unparsed: string[];
+} {
   const byKey = new Map<string, PackageTaskFailure>();
+  const unparsed = new Set<string>();
   const add: AddFailure = (entry) => {
     const id = keyId(entry);
     if (!byKey.has(id)) byKey.set(id, entry);
@@ -132,10 +163,16 @@ export function extractPackageFailures(input: {
   collectEvidenceFailures(input.evidence, add);
   for (const finding of input.findings) {
     const failure = findingToFailure(finding, input.required);
-    if (failure) add(failure);
+    if (failure && "unparsed" in failure) unparsed.add(failure.unparsed);
+    else if (failure) add(failure);
   }
   collectUnpassedRequired(input.evidence, input.required, input.ranStatus, add);
-  return [...byKey.values()].sort((a, b) => keyId(a).localeCompare(keyId(b)));
+  return {
+    packages: [...byKey.values()].sort((a, b) =>
+      keyId(a).localeCompare(keyId(b)),
+    ),
+    unparsed: [...unparsed].sort(),
+  };
 }
 
 /**
@@ -143,19 +180,17 @@ export function extractPackageFailures(input: {
  * `JIG_SELECTION_AUDIT_RESULTS` is set. Best-effort; never alters exit status.
  */
 export function recordPackageFailures(
-  input: {
-    findings: readonly Finding[];
-    evidence: readonly Evidence[];
-    required: readonly EvidenceKey[];
-    ranStatus: number;
-  },
+  input: PackageRun,
   env: Record<string, string | undefined> = process.env,
 ): void {
   const dir = env[AUDIT_RESULTS_ENV]?.trim();
   if (!dir) return;
   try {
-    const packages = extractPackageFailures(input);
-    if (!packages.length) return;
+    const { packages, unparsed } = extractPackageRun(input);
+    if (!packages.length && !unparsed.length) return;
+    const gaps = unparsed.map(
+      (text) => `package task failure not recognised: ${text}`,
+    );
     const job =
       env[AUDIT_PRODUCER_ENV] ||
       env.JIG_NIGHTLY_JOB ||
@@ -166,7 +201,7 @@ export function recordPackageFailures(
     const file = join(dir, `package-failures-${crypto.randomUUID()}.json`);
     writeFileSync(
       file,
-      `${JSON.stringify({ kind: "package-failures", ...(job ? { job } : {}), ...(step ? { step } : {}), packages }, null, 2)}\n`,
+      `${JSON.stringify({ kind: "package-failures", ...(job ? { job } : {}), ...(step ? { step } : {}), packages, ...(gaps.length ? { gaps } : {}) }, null, 2)}\n`,
     );
   } catch (error) {
     swallow(error, "selection-audit: could not record package failures");

@@ -537,8 +537,12 @@ to main and the nightly run still run every suite; after the full run,
 observed test or package task failure against what the merged pull request's
 narrowed selection ran (and weekly replays recent merged pull requests against
 their full runs on `main`), reporting misses in the run summary and opening or
-updating a high-priority tracking issue. A new area, or a new
-directory of tests, declares its profile and own tests in the same change, or
+updating a high-priority tracking issue (its type and Priority field are set
+natively, and a failed update is reported). Evidence that cannot be read never
+reads as clean: a failed job that never started or wrote no record, a test
+file that failed to load, a package failure whose task could not be named, and
+a failed lookup of a replayed run each leave the audit unverified. A new area,
+or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
 ### Local validation in dispatched passes

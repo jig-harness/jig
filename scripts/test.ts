@@ -33,6 +33,7 @@ import {
   existsSync,
   mkdtempSync,
   opendirSync,
+  readFileSync,
   rmSync,
   statSync,
 } from "node:fs";
@@ -49,7 +50,9 @@ import {
   settle,
   withoutNightlyEnv,
 } from "./nightly/invocation.ts";
+import { readSummary } from "./nightly/classify.ts";
 import {
+  AUDIT_RESULTS_ENV,
   recordTestFailures,
   withoutSelectionAuditEnv,
 } from "./selection-audit/records.ts";
@@ -404,6 +407,16 @@ function suiteStatus(status: number, report: string, nightly: boolean): number {
   );
 }
 
+/** The end of bun's output the capture script kept, or nothing when it never wrote it. */
+function readTail(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    swallow(error, `${path} is unreadable; read as empty`);
+    return "";
+  }
+}
+
 if (import.meta.main)
   cli(async () => {
     const extra = process.argv.slice(2);
@@ -426,12 +439,21 @@ if (import.meta.main)
         process.platform,
         process.env,
       );
+      // The audit reads bun's closing summary too: a file that fails to load
+      // is counted there and never appears in the JUnit report.
+      const audited =
+        !nightly && Boolean(process.env[AUDIT_RESULTS_ENV]?.trim());
       const ran = await withResourceLock(
-        nightly ? capturedCommand(command, tail) : command,
+        nightly || audited ? capturedCommand(command, tail) : command,
         lockEnv(process.env, process.platform, extra),
       );
       const status = nightly ? settle(ran, { report, tail }) : ran;
-      if (!nightly && status !== 0) recordTestFailures(report, process.env);
+      if (!nightly && status !== 0)
+        recordTestFailures(
+          report,
+          process.env,
+          audited ? (readSummary(readTail(tail)) ?? null) : undefined,
+        );
       return suiteStatus(status, report, nightly);
     } finally {
       rmSync(work, { recursive: true, force: true });

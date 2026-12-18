@@ -22,7 +22,7 @@ import {
 } from "../../tools/packages/audit-record.ts";
 import { keyId } from "../../tools/packages/select.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
-import { outcomes } from "../nightly/classify.ts";
+import { outcomes, type Summary } from "../nightly/classify.ts";
 import {
   parseRunJobList,
   readResults as readNightlyResults,
@@ -57,6 +57,12 @@ export interface SelectionAuditRecord {
   step?: string;
   tests?: TestFailure[];
   packages?: PackageTaskFailure[];
+  /**
+   * Failures the producer saw but could not name as a test or package task
+   * (a test file that failed to load, a package finding it could not parse):
+   * evidence the full run failed beyond the entries listed.
+   */
+  gaps?: string[];
 }
 
 /** Collected failures across all full-run artifacts. */
@@ -71,6 +77,8 @@ export interface AuditFailures {
    * of that job wrote one; a producer without step-named records is absent.
    */
   producerSteps?: Record<string, number>;
+  /** Failures the producers recorded without being able to name them; each keeps the evidence incomplete. */
+  recordedGaps: string[];
 }
 
 type Env = Record<string, string | undefined>;
@@ -105,6 +113,32 @@ function writeRecord(
 }
 
 /**
+ * What bun's closing summary counts beyond the failing cases the JUnit report
+ * lists: errors outside any test, and failures the report left out, both of
+ * which a test file that failed to load produces. A caller that captured the
+ * output passes the summary, or null when none was found, which cannot be shown
+ * complete either; one that did not capture it passes nothing.
+ */
+function testRunGaps(
+  listed: number,
+  summary: Summary | null | undefined,
+): string[] {
+  if (summary === undefined) return [];
+  if (summary === null)
+    return ["bun's closing summary is missing from its output"];
+  const gaps: string[] = [];
+  if (summary.error > 0)
+    gaps.push(
+      `bun reported ${summary.error} error(s) outside any test, such as a test file that failed to load`,
+    );
+  if (summary.fail > listed)
+    gaps.push(
+      `bun counted ${summary.fail} failure(s) but the report lists ${listed}`,
+    );
+  return gaps;
+}
+
+/**
  * Extract failing tests from a JUnit XML report and write them for the
  * selection audit. No-op when `JIG_SELECTION_AUDIT_RESULTS` is unset or empty.
  * Best-effort: never changes the caller's exit status.
@@ -112,6 +146,7 @@ function writeRecord(
 export function recordTestFailures(
   junitPath: string,
   env: Env = process.env,
+  summary?: Summary | null,
 ): void {
   const dir = env[AUDIT_RESULTS_ENV]?.trim();
   if (!dir) return;
@@ -132,13 +167,15 @@ export function recordTestFailures(
       seen.add(key);
       tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
     }
-    if (!tests.length) return;
+    const gaps = testRunGaps(tests.length, summary);
+    if (!tests.length && !gaps.length) return;
     const step = env.GITHUB_ACTION || undefined;
     writeRecord(dir, "test-failures", {
       kind: "test-failures",
       ...(job ? { job } : {}),
       ...(step ? { step } : {}),
       tests,
+      ...(gaps.length ? { gaps } : {}),
     });
   } catch (error) {
     swallow(error, "selection-audit: could not record test failures");
@@ -161,6 +198,14 @@ const isPackageFailure = (value: unknown): value is PackageTaskFailure =>
 function isAuditRecord(value: unknown): value is SelectionAuditRecord {
   if (!isRecord(value)) return false;
   if (value.step !== undefined && typeof value.step !== "string") return false;
+  if (
+    value.gaps !== undefined &&
+    !(
+      Array.isArray(value.gaps) &&
+      value.gaps.every((gap) => typeof gap === "string")
+    )
+  )
+    return false;
   if (value.kind === "test-failures")
     return Array.isArray(value.tests) && value.tests.every(isTestFailure);
   if (value.kind === "package-failures")
@@ -219,7 +264,13 @@ function mergeAuditRecord(
   testsByKey: Map<string, TestFailure>,
   pkgsByKey: Map<string, PackageTaskFailure>,
   producers: Producers,
+  recordedGaps: Set<string>,
 ): void {
+  if (parsed.gaps?.length) {
+    addProducer(producers, parsed.job, parsed.step);
+    for (const gap of parsed.gaps)
+      recordedGaps.add(parsed.job ? `${parsed.job}: ${gap}` : gap);
+  }
   // A record's kind decides which list it carries: a test record's stray
   // `packages` (or the reverse) would credit the envelope job as a producer
   // beside the job each test names.
@@ -239,6 +290,7 @@ function readAuditDir(
   pkgsByKey: Map<string, PackageTaskFailure>,
   unreadable: string[],
   producers: Producers,
+  recordedGaps: Set<string>,
 ): void {
   if (!existsSync(dir)) return;
   const files = readdirSync(dir)
@@ -248,7 +300,13 @@ function readAuditDir(
     try {
       const parsed: unknown = JSON.parse(readFileSync(join(dir, name), "utf8"));
       if (isAuditRecord(parsed))
-        mergeAuditRecord(parsed, testsByKey, pkgsByKey, producers);
+        mergeAuditRecord(
+          parsed,
+          testsByKey,
+          pkgsByKey,
+          producers,
+          recordedGaps,
+        );
       else unreadable.push(name);
     } catch {
       unreadable.push(name);
@@ -267,6 +325,7 @@ function readNightlyFailures(
   pkgsByKey: Map<string, PackageTaskFailure>,
   unreadable: string[],
   producers: Producers,
+  recordedGaps: Set<string>,
 ): void {
   const nightly = readNightlyResults(dir);
   unreadable.push(...nightly.unreadable);
@@ -281,7 +340,14 @@ function readNightlyFailures(
   }
   const nested = join(dir, "selection-audit");
   if (existsSync(nested))
-    readAuditDir(nested, testsByKey, pkgsByKey, unreadable, producers);
+    readAuditDir(
+      nested,
+      testsByKey,
+      pkgsByKey,
+      unreadable,
+      producers,
+      recordedGaps,
+    );
 }
 
 export function readAuditFailures(dirs: {
@@ -292,9 +358,17 @@ export function readAuditFailures(dirs: {
   const pkgsByKey = new Map<string, PackageTaskFailure>();
   const unreadable: string[] = [];
   const producers: Producers = { jobs: new Set(), steps: new Map() };
+  const recordedGaps = new Set<string>();
 
   if (dirs.auditDir)
-    readAuditDir(dirs.auditDir, testsByKey, pkgsByKey, unreadable, producers);
+    readAuditDir(
+      dirs.auditDir,
+      testsByKey,
+      pkgsByKey,
+      unreadable,
+      producers,
+      recordedGaps,
+    );
   if (dirs.nightlyDir && existsSync(dirs.nightlyDir))
     readNightlyFailures(
       dirs.nightlyDir,
@@ -302,6 +376,7 @@ export function readAuditFailures(dirs: {
       pkgsByKey,
       unreadable,
       producers,
+      recordedGaps,
     );
 
   return {
@@ -316,6 +391,7 @@ export function readAuditFailures(dirs: {
     producerSteps: Object.fromEntries(
       [...producers.steps].map(([job, steps]) => [job, steps.size]),
     ),
+    recordedGaps: [...recordedGaps].sort(compareText),
   };
 }
 
@@ -346,6 +422,9 @@ function isProducerJob(
   producerStep: string,
 ): boolean {
   if (!Array.isArray(job.steps)) return true;
+  // A failed job with no steps never started (the runner was lost), so its
+  // tests never ran: it is a producer that left no record, not an aggregate job.
+  if (job.steps.length === 0) return true;
   return job.steps.some((step) => isRecord(step) && step.name === producerStep);
 }
 
@@ -413,18 +492,22 @@ export function failedProducersFromRun(
  * Why a run's failure records do not cover its failed producers: a failed job
  * with no readable record, or one that ran more than one recording step (the
  * checks leg runs the gate set and the website's tests) whose failed steps
- * outnumber the steps that left a record. Empty when the evidence is complete.
+ * outnumber the steps that left a record, or a failure a producer recorded
+ * without being able to name it. Empty when the evidence is complete.
  */
 export function producerEvidenceGaps(
   failures: AuditFailures,
   failed: FailedProducers,
   context = "",
 ): string[] {
+  const gaps = failures.recordedGaps.map(
+    (gap) => `${context}failure the records could not name: ${gap}`,
+  );
   if (!failed.complete)
     return [
+      ...gaps,
       `${context}failed jobs could not be determined: ${failed.reason ?? "unavailable"}`,
     ];
-  const gaps: string[] = [];
   for (const name of failed.names) {
     if (!failures.producers.includes(name)) {
       gaps.push(`failed job ${name} produced no failure records`);

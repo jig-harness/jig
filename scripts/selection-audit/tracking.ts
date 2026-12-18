@@ -1,6 +1,6 @@
 // Scope: the selection audit's one high-priority tracking issue. A selection
 // miss opens it (labelled `area:gates`, best-effort native `Bug` type and
-// `High` priority), or comments on it when it is already open, so repeated
+// `High` priority set through GitHub's Priority field), or comments on it when it is already open, so repeated
 // misses accumulate in one place rather than opening duplicates; when two runs
 // race to open it, later misses go to the oldest open one. Passing runs
 // leave an open issue alone: a later unrelated commit passing does not prove
@@ -41,12 +41,21 @@ export interface SelectionIssueContent {
   priority?: "High";
 }
 
+/**
+ * A created issue, with what could not be set on it: the issue exists and the
+ * miss is reported either way, so a failed type or priority update is carried
+ * back rather than thrown.
+ */
+export interface CreatedSelectionIssue extends TrackerIssue {
+  warnings?: string[];
+}
+
 export interface SelectionTrackingPort {
   listOpen(signal?: AbortSignal): Promise<TrackerIssue[]>;
   create(
     content: SelectionIssueContent,
     signal?: AbortSignal,
-  ): Promise<TrackerIssue>;
+  ): Promise<CreatedSelectionIssue>;
   comment(id: string, body: string, signal?: AbortSignal): Promise<void>;
 }
 
@@ -62,6 +71,8 @@ export interface SelectionTrackingInput {
 export interface SelectionTrackingResult {
   action: "created" | "commented" | "unchanged";
   issue?: TrackerIssue;
+  /** Native type or priority updates that failed on a created issue. */
+  warnings?: string[];
 }
 
 function runBounded<T>(
@@ -124,10 +135,15 @@ export async function reconcileSelectionMissIssue(
       signal,
     ),
   );
-  return { action: "created", issue: created };
+  const { warnings, ...issue } = created;
+  return {
+    action: "created",
+    issue,
+    ...(warnings?.length ? { warnings } : {}),
+  };
 }
 
-function parseCreatedIssue(stdout: string): TrackerIssue {
+function parseCreatedIssue(stdout: string): TrackerIssue & { nodeId?: string } {
   let value: unknown;
   try {
     value = JSON.parse(stdout);
@@ -150,13 +166,22 @@ function parseCreatedIssue(stdout: string): TrackerIssue {
     id: String(num),
     title,
     body: typeof value.body === "string" ? value.body : "",
+    ...(typeof value.node_id === "string" ? { nodeId: value.node_id } : {}),
   };
 }
 
+/** GitHub's name for the native field the selection audit sets its priority in. */
+export const PRIORITY_FIELD = "Priority";
+
+const SET_PRIORITY = `mutation SelectionAuditPriority($id: ID!, $field: String!, $value: String!) {
+  updateIssue(input: {id: $id, issueFieldUpdates: [{fieldName: $field, operation: SET, value: $value}]}) { issue { id } }
+}`;
+
 /**
  * GitHub implementation of `SelectionTrackingPort`. Reuses `githubTracking`
- * for listing and commenting, and creates new issues with configured labels
- * plus best-effort native issue type.
+ * for listing and commenting, and creates new issues with configured labels,
+ * then sets the native issue type and the native Priority field. The issue
+ * exists once created, so a failed update is returned as a warning.
  */
 export function githubSelectionTracking(
   repository: string,
@@ -192,18 +217,45 @@ export function githubSelectionTracking(
         throw new SelectionTrackingError(
           `GitHub issue create failed: ${created.stderr}`,
         );
-      const issue = parseCreatedIssue(created.stdout);
-      // Best-effort: set native issue type when supported by the repository.
+      const { nodeId, ...issue } = parseCreatedIssue(created.stdout);
+      const warnings: string[] = [];
       if (content.type) {
-        call([
+        const typed = call([
           `${endpoint}/${issue.id}`,
           "--method",
           "PATCH",
           "-f",
           `type=${content.type}`,
         ]);
+        if (!typed.ok)
+          warnings.push(
+            `setting the issue type to ${content.type} failed: ${typed.stderr.trim() || "no detail"}`,
+          );
       }
-      return issue;
+      if (content.priority) {
+        const prioritised = nodeId
+          ? call([
+              "graphql",
+              "-f",
+              `query=${SET_PRIORITY}`,
+              "-f",
+              `id=${nodeId}`,
+              "-f",
+              `field=${PRIORITY_FIELD}`,
+              "-f",
+              `value=${content.priority}`,
+            ])
+          : undefined;
+        if (!prioritised)
+          warnings.push(
+            "setting the priority failed: the created issue has no node id",
+          );
+        else if (!prioritised.ok || /"errors"\s*:/.test(prioritised.stdout))
+          warnings.push(
+            `setting the ${PRIORITY_FIELD} field to ${content.priority} failed: ${prioritised.stderr.trim() || prioritised.stdout.trim() || "no detail"}`,
+          );
+      }
+      return { ...issue, ...(warnings.length ? { warnings } : {}) };
     },
   };
 }

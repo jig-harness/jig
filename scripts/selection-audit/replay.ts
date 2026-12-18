@@ -34,8 +34,11 @@ export interface ReplayCandidate {
 
 /** Full-run evidence retrieved for a single historical commit on main. */
 export interface FullRunOutcome {
-  status: "passed" | "failed" | "missing";
+  /** `error`: the lookup itself failed (see `error`), so the commit's run is unknown, not absent. */
+  status: "passed" | "failed" | "missing" | "error";
   runUrl?: string;
+  /** What the GitHub API said when a lookup of the run or its artifacts failed. */
+  error?: string;
   failures?: AuditFailures;
   /** True when the full run failed but uploaded no selection-audit artifacts (e.g. non-test check or pre-audit run). */
   noArtifacts?: boolean;
@@ -106,6 +109,10 @@ function unverifiedReasons(fullRun: FullRunOutcome): string[] {
   const reasons: string[] = [...(fullRun.evidenceGaps ?? [])];
   if (fullRun.status === "missing")
     reasons.unshift("no completed gates.yml push run on main was found");
+  if (fullRun.status === "error")
+    reasons.unshift(
+      `the full run could not be looked up: ${fullRun.error ?? "no detail"}`,
+    );
   if (fullRun.status === "failed" && !fullRun.failures)
     reasons.unshift(
       "the full run failed with no failure records (artifacts missing or expired after 7 days)",
@@ -218,20 +225,30 @@ function parseJsonSafe(stdout: string): unknown {
   }
 }
 
+/** A lookup's answer, or the API error that kept it from answering. */
+type Lookup<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** The API's own words for a failed call, with the call named. */
+function apiError(what: string, stderr: string): string {
+  return `${what} failed: ${stderr.trim() || "no detail"}`;
+}
+
 function latestCompletedRun(
   repository: string,
   sha: string,
   api: GhTransport,
-): WorkflowRunSummary | undefined {
+): Lookup<WorkflowRunSummary | undefined> {
+  const what = `listing the gates.yml push runs for ${sha.slice(0, 12)}`;
   const res = api(
     [
       `repos/${repository}/actions/workflows/gates.yml/runs?head_sha=${encodeURIComponent(sha)}&event=push&branch=main&per_page=10`,
     ],
     API_DEADLINE_MS,
   );
-  if (!res.ok) return undefined;
+  if (!res.ok) return { ok: false, error: apiError(what, res.stderr) };
   const value = parseJsonSafe(res.stdout);
-  if (!isRecord(value) || !Array.isArray(value.workflow_runs)) return undefined;
+  if (!isRecord(value) || !Array.isArray(value.workflow_runs))
+    return { ok: false, error: `${what} returned an unreadable response` };
   const runs = value.workflow_runs.filter(
     (r): r is WorkflowRunSummary =>
       isRecord(r) &&
@@ -240,31 +257,39 @@ function latestCompletedRun(
       (r.conclusion === null || typeof r.conclusion === "string") &&
       (r.run_attempt === undefined || typeof r.run_attempt === "number"),
   );
-  return runs
-    .filter((r) => r.status === "completed")
-    .sort((a, b) => b.id - a.id)[0];
+  return {
+    ok: true,
+    value: runs
+      .filter((r) => r.status === "completed")
+      .sort((a, b) => b.id - a.id)[0],
+  };
 }
 
 function listAuditArtifacts(
   repository: string,
   runId: number,
   api: GhTransport,
-): ArtifactSummary[] {
+): Lookup<ArtifactSummary[]> {
+  const what = `listing the artifacts of run ${runId}`;
   const res = api(
     [`repos/${repository}/actions/runs/${runId}/artifacts?per_page=100`],
     API_DEADLINE_MS,
   );
-  if (!res.ok) return [];
+  if (!res.ok) return { ok: false, error: apiError(what, res.stderr) };
   const value = parseJsonSafe(res.stdout);
-  if (!isRecord(value) || !Array.isArray(value.artifacts)) return [];
-  return value.artifacts.filter(
-    (a): a is ArtifactSummary =>
-      isRecord(a) &&
-      typeof a.id === "number" &&
-      typeof a.name === "string" &&
-      a.name.startsWith("selection-audit-results-") &&
-      a.expired !== true,
-  );
+  if (!isRecord(value) || !Array.isArray(value.artifacts))
+    return { ok: false, error: `${what} returned an unreadable response` };
+  return {
+    ok: true,
+    value: value.artifacts.filter(
+      (a): a is ArtifactSummary =>
+        isRecord(a) &&
+        typeof a.id === "number" &&
+        typeof a.name === "string" &&
+        a.name.startsWith("selection-audit-results-") &&
+        a.expired !== true,
+    ),
+  };
 }
 
 function extractZip(zipBytes: Uint8Array, destDir: string): boolean {
@@ -320,7 +345,13 @@ function downloadRunFailures(
     }
     if (extracted === 0)
       return {
-        failures: { tests: [], packages: [], unreadable: [], producers: [] },
+        failures: {
+          tests: [],
+          packages: [],
+          unreadable: [],
+          producers: [],
+          recordedGaps: [],
+        },
         gaps,
       };
     const failures = readAuditFailures({ auditDir: work });
@@ -344,12 +375,16 @@ export function githubFullRunFetcher(
   token: string,
 ): FullRunFetcher {
   return (sha: string): FullRunOutcome => {
-    const completed = latestCompletedRun(repository, sha, api);
+    const lookup = latestCompletedRun(repository, sha, api);
+    if (!lookup.ok) return { status: "error", error: lookup.error };
+    const completed = lookup.value;
     if (!completed) return { status: "missing" };
     const urlPart = completed.html_url ? { runUrl: completed.html_url } : {};
     if (completed.conclusion === "success")
       return { status: "passed", ...urlPart };
-    const artifacts = listAuditArtifacts(repository, completed.id, api);
+    const listed = listAuditArtifacts(repository, completed.id, api);
+    if (!listed.ok) return { status: "error", ...urlPart, error: listed.error };
+    const artifacts = listed.value;
     if (!artifacts.length)
       return { status: "failed", ...urlPart, noArtifacts: true };
     const downloaded = downloadRunFailures(repository, artifacts, token);

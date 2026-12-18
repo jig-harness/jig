@@ -93,6 +93,8 @@ export interface AuditRunOutput {
   reportText: string;
   trackingAction?: "created" | "commented" | "unchanged";
   trackingIssueId?: string;
+  /** Native type or priority updates that failed on the tracking issue just created. */
+  trackingWarnings?: string[];
   status: number;
 }
 
@@ -648,6 +650,7 @@ export async function runSelectionAudit(
     reportText: report.text,
     ...(tracked ? { trackingAction: tracked.action } : {}),
     ...(tracked?.issue ? { trackingIssueId: tracked.issue.id } : {}),
+    ...(tracked?.warnings ? { trackingWarnings: tracked.warnings } : {}),
     status: report.unverified ? 1 : 0,
   };
 }
@@ -741,6 +744,10 @@ function emitOutput(result: AuditRunOutput): void {
       `selection-audit tracking issue: ${result.trackingAction}${result.trackingIssueId ? ` #${result.trackingIssueId}` : ""}`,
     );
   }
+  for (const warning of result.trackingWarnings ?? [])
+    console.log(
+      `::warning title=selection-audit tracking issue::${escapeData(warning)}`,
+    );
 }
 
 async function main(): Promise<number> {
