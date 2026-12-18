@@ -38,6 +38,101 @@
         },
         "bindingAuthorityGeneration": {
           "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "reviewAssignment": {
+          "$ref": "#/$defs/reviewAssignment"
+        }
+      },
+      "dependentSchemas": {
+        "reviewAssignment": {
+          "properties": {
+            "workflow": {
+              "const": "review.respond"
+            }
+          }
+        }
+      }
+    },
+    "reviewAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inventoryDigest",
+        "offset",
+        "count",
+        "total",
+        "orderId",
+        "assignmentDigest",
+        "predecessorReservationId"
+      ],
+      "properties": {
+        "inventoryDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "offset": {
+          "$ref": "common.schema.json#/$defs/nonNegSeq"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "orderId": {
+          "$ref": "common.schema.json#/$defs/idToken"
+        },
+        "assignmentDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "predecessorReservationId": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/hex128"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "offset": {
+              "const": 0
+            },
+            "predecessorReservationId": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "offset": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "predecessorReservationId": {
+              "$ref": "common.schema.json#/$defs/hex128"
+            }
+          }
+        }
+      ]
+    },
+    "reviewPageResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assignmentDigest", "resultDigest"],
+      "properties": {
+        "assignmentDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "resultDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
         }
       }
     },
@@ -1314,6 +1409,9 @@
             },
             "exitedAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "reviewPageResult": {
+              "$ref": "#/$defs/reviewPageResult"
             }
           }
         }
