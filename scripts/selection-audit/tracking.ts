@@ -382,30 +382,42 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** Whether a field-values answer holds a Priority value; unreadable, or too long to be sure, is neither. */
-function priorityState(stdout: string): "set" | "unset" | undefined {
+/** A field-values answer's `issueFieldValues`, or undefined when it is unreadable or partial. */
+function issueFieldValues(stdout: string): unknown {
   const answer = parseJson(stdout);
+  if (!isRecord(answer)) return undefined;
+  if (Array.isArray(answer.errors) && answer.errors.length) return undefined;
   let values: unknown = answer;
   for (const key of ["data", "node", "issueFieldValues"])
     values = isRecord(values) ? values[key] : undefined;
+  return values;
+}
+
+/** A returned value's single-select field name, null for another type, undefined when unreadable. */
+function valueFieldName(node: unknown): string | null | undefined {
+  if (!isRecord(node) || typeof node.__typename !== "string") return undefined;
+  if (node.__typename !== "IssueFieldSingleSelectValue") return null;
+  const field = node.field;
+  return isRecord(field) && typeof field.name === "string"
+    ? field.name
+    : undefined;
+}
+
+/** Whether a field-values answer holds a Priority value; unreadable, or too long to be sure, is neither. */
+function priorityState(stdout: string): "set" | "unset" | undefined {
+  const values = issueFieldValues(stdout);
   if (!isRecord(values) || !Array.isArray(values.nodes)) return undefined;
-  const fields = values.nodes.map((node) =>
-    isRecord(node) ? node.field : undefined,
-  );
-  if (fields.some((f) => isRecord(f) && f.name === PRIORITY_FIELD))
-    return "set";
-  // A value whose field did not come back readable might be the Priority.
-  if (
-    values.nodes.some(
-      (node) =>
-        isRecord(node) &&
-        node.__typename === "IssueFieldSingleSelectValue" &&
-        !isRecord(node.field),
-    )
-  )
-    return undefined;
-  const more = isRecord(values.pageInfo) && values.pageInfo.hasNextPage;
-  return more === false ? "unset" : undefined;
+  let priority = false;
+  for (const node of values.nodes) {
+    const name = valueFieldName(node);
+    if (name === undefined) return undefined;
+    if (name === PRIORITY_FIELD) priority = true;
+  }
+  if (priority) return "set";
+  const pageInfo = values.pageInfo;
+  return isRecord(pageInfo) && pageInfo.hasNextPage === false
+    ? "unset"
+    : undefined;
 }
 
 /**

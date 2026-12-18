@@ -483,15 +483,27 @@ describe("an open tracking issue that lacks native fields", () => {
   });
 
   test("an unreadable or partial field list sets no priority and says so", async () => {
-    const unreadableNode = {
+    const singleSelect = (field: unknown) => ({
       __typename: "IssueFieldSingleSelectValue",
-      field: null,
-    };
+      field,
+    });
     for (const read of [
       repaired({ type: null, values: values([], true) }),
-      repaired({ type: null, values: values([unreadableNode]) }),
+      repaired({ type: null, values: values([null]) }),
+      repaired({ type: null, values: values([{}]) }),
+      repaired({ type: null, values: values([singleSelect(null)]) }),
+      repaired({ type: null, values: values([singleSelect({})]) }),
+      repaired({ type: null, values: values([singleSelect({ name: 3 })]) }),
       repaired({ type: null, values: {} }),
       repaired({ type: null, values: {} }, false),
+      repaired({
+        type: null,
+        values: { data: { node: { issueFieldValues: { nodes: [] } } } },
+      }),
+      repaired({
+        type: null,
+        values: { ...values([]), errors: [{ message: "partial" }] },
+      }),
     ]) {
       const out = await read;
       expect(out?.warnings).toHaveLength(1);
