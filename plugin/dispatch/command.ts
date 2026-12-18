@@ -126,7 +126,7 @@ const local = command(
   }),
   {
     brief: message`Read this host alone (its gauges, each recorded run's processes, the sessions) and wake the ticks that have something to act on.`,
-    description: message`One run of the local loop, which its own timer runs every local_loop.interval: the gauges as the tick's load factor reads them, whether each recorded run's processes are alive, and each session's state, every value stamped with the time it was read. With --apply it writes that local view, which the dashboard shows beside the tick's line, and wakes a repository's tick for a run that is gone with no end recorded, a session that ended while its launch record is open, or a launch held for load that the gauges would now let start. It calls nothing outside the host and starts nothing itself.`,
+    description: message`One run of the local loop, which its own timer runs every local_loop.interval: the gauges as the tick's load factor reads them, whether each recorded run's processes are alive, and each session's state, every value stamped with the time it was read. With --apply it writes that local view, which the line JSON carries beside the tick's line, and wakes a repository's tick for a run that is gone with no end recorded, a session that ended while its launch record is open, or a launch held for load that the gauges would now let start. It calls nothing outside the host and starts nothing itself.`,
   },
 );
 
@@ -492,8 +492,8 @@ const line = command(
     }),
   }),
   {
-    brief: message`Print the newest tick's line as JSON, as the dashboard's GET /state answers.`,
-    description: message`Reads the state database and prints one JSON document, the answer the dashboard's GET /state gives: {"ok":true,"value":{now, timeZone, plugin, schema, line}}, its line versioned by the line's own version field. It takes no lock and never creates the database; with no database or no line yet, line is null and it exits 0. A line that cannot be read exits 1 with one line on standard error.`,
+    brief: message`Print the newest tick's line as JSON.`,
+    description: message`Reads the state database and prints one JSON document: {"ok":true,"value":{now, timeZone, plugin, schema, line}}, its line versioned by the line's own version field. It takes no lock and never creates the database; with no database or no line yet, line is null and it exits 0. A line that cannot be read exits 1 with one line on standard error.`,
   },
 );
 

@@ -439,8 +439,8 @@ jobs:
           retention-days: 7
 
   # Branch protection requires a check named `gates`; this job reports it,
-  # passing only when the areas resolved, the gate set passed, and the
-  # drive-pr suite passed or was not needed.
+  # passing only when the areas resolved and every job selected for this
+  # run (see `Require every selected job` below) passed or was not needed.
   # It runs on `!cancelled()`, not `always()`: `always()` also runs when a
   # newer push cancelled this run, and would then report a failure for a head
   # that is already superseded. It is never guarded by the hold: a skipped

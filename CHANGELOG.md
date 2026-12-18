@@ -4005,7 +4005,7 @@ Issues can be held to their labels when they are opened, whatever filed them.
 
 ### Added
 
-- The dispatch dashboard has a guarded act route, off unless the machine file sets `dashboard.acts` with the tailnet logins that may act. On the private socket alone, `POST /act/plan` runs `jig send … --dry-run` and answers its plan, the plan's digest and a single-use nonce; `POST /act/send` with that nonce and digest runs the same command once; `GET /acts` answers the act log. A request needs a listed login and the tailnet grant's capability `jig-harness.dev/cap/dashboard` with `acts: true`, and a plan or a send the dashboard's own origin and `Sec-Fetch-Site: same-origin`. `merge` is refused, at most ten sends start a minute, one act runs per target at a time, and every send (after a `started` line, and only when its plan, run again, still has the confirmed digest) and every refused act request is a line in `dashboard/acts.jsonl`, which moves to `acts.jsonl.1` past 4 MiB under the state root. See [CONFIGURATION.md](plugin/CONFIGURATION.md) and [the phone guide](https://github.com/jig-harness/jig/blob/main/plugin/phone-access.md#acts).
+- The dispatch dashboard has a guarded act route, off unless the machine file sets `dashboard.acts` with the tailnet logins that may act. On the private socket alone, `POST /act/plan` runs `jig send … --dry-run` and answers its plan, the plan's digest and a single-use nonce; `POST /act/send` with that nonce and digest runs the same command once; `GET /acts` answers the act log. A request needs a listed login and the tailnet grant's capability `jig-harness.dev/cap/dashboard` with `acts: true`, and a plan or a send the dashboard's own origin and `Sec-Fetch-Site: same-origin`. `merge` is refused, at most ten sends start a minute, one act runs per target at a time, and every send (after a `started` line, and only when its plan, run again, still has the confirmed digest) and every refused act request is a line in `dashboard/acts.jsonl`, which moves to `acts.jsonl.1` past 4 MiB under the state root. See [CONFIGURATION.md](plugin/CONFIGURATION.md) and [the phone guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md#acts).
 - `jig send` run with `JIG_SEND_VIA=hub`, as the act route runs it, marks the answer record it writes with `via: "hub"`. Readers ignore the field, and such an answer is never an attested class's answer.
 
 ### Fixed
@@ -4446,7 +4446,7 @@ The dispatch dashboard can also listen on a private Unix socket for a private-ne
 
 ### Added
 
-- `dashboard.socket` in the machine's dispatch file names an absolute path. The reader then also listens there, on a socket created mode 0600 so only its own user and root can open it, with the same read routes and the same `405` to every request that is not a read as its address, and no token to carry. A front points at it with `tailscale serve --bg --https=8443 unix:<path>`; [phone-access.md](https://github.com/jig-harness/jig/blob/main/plugin/phone-access.md#a-private-socket-for-the-front) says how, and holds the probe a person runs to see what the front adds to a request. Changing the setting restarts the installed reader.
+- `dashboard.socket` in the machine's dispatch file names an absolute path. The reader then also listens there, on a socket created mode 0600 so only its own user and root can open it, with the same read routes and the same `405` to every request that is not a read as its address, and no token to carry. A front points at it with `tailscale serve --bg --https=8443 unix:<path>`; [phone-access.md](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md#a-private-socket-for-the-front) says how, and holds the probe a person runs to see what the front adds to a request. Changing the setting restarts the installed reader.
 - `jig dispatch dashboard --status` prints a `socket:` and a `funnel:` line and now fails when the configured socket is missing, is not mode 0600 and the reader's own, or does not answer, and when Tailscale Funnel publishes a route to the socket or the dashboard's port. A Funnel for another service is not named.
 
 ## [0.328.1] - 2026-11-28
@@ -8893,7 +8893,7 @@ Every need on the dispatch dashboard's Needs you is now a framed decision a pers
   before, draws no code for it, and says on standard error how to set one up.
   The QR code is drawn by the plugin itself, with no program to install. See
   [CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)
-  and [the phone-access guide](https://github.com/jig-harness/jig/blob/main/plugin/phone-access.md).
+  and [the phone-access guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md).
 
 ## [0.213.1] - 2026-11-12
 
@@ -9040,7 +9040,7 @@ A served person's blocked items and assigned epics now keep the line moving.
 - The planned page for watching and steering the line, which grows from the
   dispatch dashboard, keeps the name dispatch dashboard: its design is now
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md), and the
-  [phone access guide](https://github.com/jig-harness/jig/blob/main/plugin/phone-access.md) links there. The glossary
+  [phone access guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md) links there. The glossary
   entry Hub becomes Dispatch dashboard, and the commands, settings and
   record the design plans are named `jig dashboard`, `dashboard.*` and
   `operator-conversation`. Nothing that is built changes.
@@ -9068,7 +9068,7 @@ A served person's blocked items and assigned epics now keep the line moving.
 - The planned page for watching and steering the line, which grows from the
   dispatch dashboard, keeps the name dispatch dashboard: its design is now
   [design/dispatch-dashboard.md](design/dispatch-dashboard.md), and the
-  [phone access guide](https://github.com/jig-harness/jig/blob/main/plugin/phone-access.md) links there. The glossary
+  [phone access guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md) links there. The glossary
   entry Hub becomes Dispatch dashboard, and the commands, settings and
   record the design plans are named `jig dashboard`, `dashboard.*` and
   `operator-conversation`. Nothing that is built changes.
@@ -9140,7 +9140,7 @@ The dispatch dashboard can be installed on a phone as an app.
   A dashboard that asks for a token refuses the manifest with every other
   request without the token, so only a dashboard served without a token, behind
   an HTTPS front, is offered for install. The
-  [phone access guide](https://github.com/jig-harness/jig/blob/main/plugin/phone-access.md#install-it-as-an-app) has the
+  [phone access guide](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md#install-it-as-an-app) has the
   steps and the check.
 
 ## [0.207.0] - 2026-11-11
@@ -9322,7 +9322,7 @@ spent limit stops every request on the host until the reset.
 ### Added
 
 - A guide for opening the dispatch dashboard from a phone
-  ([plugin/phone-access.md](https://github.com/jig-harness/jig/blob/main/plugin/phone-access.md)):
+  ([plugin/phone-access.md](https://github.com/jig-harness/jig/blob/13e3426ca6bbb73a7935b14c41968604440ceb10/plugin/phone-access.md)):
   a private HTTPS address through Tailscale Serve, or through an
   authenticated reverse proxy without Tailscale or Orca, with no token in the
   address; the private-HTTP fallback and what it costs; the owner-only

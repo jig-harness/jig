@@ -306,7 +306,10 @@ jig dispatch [--apply] [--repo <path>]... [--followup-since <date>] [--json]
 `jig dispatch probe --help`, `jig dispatch local --help`, `jig dispatch sweeps --help`,
 `jig dispatch capacity --help` and
 `jig dispatch check --help` list those of
-each subcommand. For each
+each subcommand. Where this guide says the dispatch dashboard shows
+something, it means the dashboard retired on the `hub-1.0` line: its
+facts stay in `jig dispatch line --json`, `jig ask` and `jig dispatch log`,
+and the hosted hub's Relay page is meant to show them once it ships. For each
 repository (`--repo`, else the machine file's, else the current one) it
 prints every action it would take, each with the record that wants it and
 the evidence: a pickup for an item assigned to the repository's factory
@@ -918,17 +921,12 @@ conflict repair pass, whose transcripts `launches.sessions` does not list. The e
 onto the shared claim carries the report's `cause` and who wrote it
 (`by`), never its text.
 
-The dispatch dashboard and `jig ask` show the report. On the History view,
-each run's line carries what it concluded, the next step it suggests and
-its cause, or says it ended without a report; the log filters on the
-report's cause and on who wrote it; and a row opens to all runs of its
-piece of work, newest first, each with its report, the next step the
-report suggests beside the tick's own next owner where the two name
-different owners, with nothing decided between them. *Needs you* shows a
-report's `question` and framed `decision` where it shows a pass's
-`Question:` line, with what the run concluded beside them. A run that ended
-without a report shows the path of its transcript's copy while there is
-one. `jig ask`'s answer prints the last run's stage, when it ended, what it
+`jig ask` and `jig dispatch log` show the report: each run's row carries what
+it concluded, the next step it suggests and its cause, or says it ended
+without a report, and the log filters on the report's cause and on who wrote
+it. A run that ended without a report shows the path of its transcript's copy
+while there is one. The dispatch dashboard that once showed the report in its
+History and *Needs you* views has been removed. `jig ask`'s answer prints the last run's stage, when it ended, what it
 concluded and the next step it suggests as `last.run`, or, for a run that
 left no report, the copy's path.
 
@@ -1606,8 +1604,8 @@ database:
 bun --no-env-file --config=<plugin>/dispatch/bunfig.toml <plugin>/jig.ts dispatch line --json
 ```
 
-It prints one JSON document, the answer the dashboard's `GET /state` gives
-for the same database, from the same read:
+It prints one JSON document, read from the state database (the removed
+dashboard's `GET /state` gave the same answer):
 `{"ok":true,"value":{"now":…,"timeZone":…,"plugin":…,"schema":…,"line":…}}`.
 That answer is the contract: `line` is the tick's snapshot
 (`LineSnapshot` in `dispatch/lib/dashboard-contract.ts`), versioned by its own
@@ -1649,7 +1647,7 @@ Its exit codes:
 - `2`: the command line was refused.
 
 **When a class recurs.** The tick tunes none of its own dials. A class that
-recurs (the dashboard's definition above) is a finding about the
+recurs (as defined above) is a finding about the
 scaffolding. Where reflection is on for the repository (a
 [`reflection` section](CONFIGURATION.md#reflection) in any configuration
 layer, the repository's own read from its default branch), a tick with
@@ -1660,12 +1658,10 @@ as `dispatch-recurring-gates-failed`), with the repository, the stage, the
 days, the row count, the reasons the rows give most often, up to ten rows it
 counted (the pull request or item, when, the head commit where a launch
 record names it, the reason and what the run's closing report concluded; any
-remaining rows are counted but need not appear in History, whose matching-row
-view is limited to its newest 5,000 rows)
-and the dashboard filter that shows them. The dashboard counts every matching
-row, while History shows its newest 5,000 matching rows. A drive's stall that
-the once-per-head re-drive followed is that re-drive's to settle: it is left
-out of the count, so stalls the dispatcher already handles never recur as a
+remaining rows are counted but need not appear in the finding) and the
+outcome-log filter that selects them (`jig dispatch log`). The count covers
+every matching row. A drive's stall that the once-per-head re-drive
+followed is that re-drive's to settle: it is left out of the count, so stalls the dispatcher already handles never recur as a
 class, and the finding names the stalls it left out. A later tick that week records nothing
 new; a class still recurring the next week is a new occurrence, so the
 default escalation, at three occurrences of a class, is reached after three
@@ -1701,8 +1697,8 @@ unread workspace, read the framed decision, and comment `answer <key>: …` on
 the pull request; the next tick re-arms the drive. Settle what a
 notification says only a person can (a failed follow-up's marker, a stalled
 pickup, a stop with its handoff, a drifting stage), then merge what
-converged: the dispatcher never merges. To see how the night went, open the
-dashboard on Yesterday.
+converged: the dispatcher never merges. To see how the night went, read
+`jig dispatch log --since <date>` (the removed dashboard showed it on Yesterday).
 
 **`jig install dispatch`** previews the timer that runs `--apply` every
 interval (the machine file's `interval`, five minutes by default), and
@@ -1775,7 +1771,7 @@ timer, which runs `jig dispatch local --apply` every 30 seconds
 earlier `jig dispatch install` form): it reads this host alone, the gauges
 the load factor reads, whether each recorded run's processes are alive,
 and each session's state, writes that as the [local view](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
-which the dashboard's Running view shows beside the last tick's record with
+which `jig dispatch line` carries beside the last tick's record with
 each one's age, and wakes a repository's tick once, its receipt naming
 `local` as what started it, when a recorded run's processes are gone with
 no end recorded, a session ended while its launch record is open, or a
@@ -1932,7 +1928,7 @@ An entry whose notice did not reach a person at that tick (held for room in
 the notices comment, lost, or its destination out of reach) says why in
 `notice`, and as a `notice not delivered:` line in text. In JSON,
 `questionGroup` names the [question group](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) the need is in:
-entries that share it are one card on the dispatch dashboard's Needs you,
+entries that share it are one card on the retired dashboard's Needs you,
 settled by one answer that goes to each of them; it is `null` for a need
 that is always a card of its own. When the newest
 tick could not read a repository (the forge refused it, or its configuration
@@ -1946,12 +1942,12 @@ repository's tracker, the line keeps that repository's item cards and the
 needs about items from the last reading that had one, and the answer lists
 it in `trackerKept` (`repo`, `readAt`, `runId` and `reason`; `readAt` is
 `null` when no tick has read its tracker with a credential), and in text as
-a `the tracker part is kept:` block. The dispatch dashboard marks the same
+a `the tracker part is kept:` block. The retired dashboard marked the same
 repository `tracker kept` in its list of repositories, with that reading's
 time and the reason.
 
 **`--settled`** lists what left the line in the last 24 hours and how, the
-list the dashboard shows as Settled recently, from the newest tick's line and
+list the retired dashboard showed as Settled recently, from the newest tick's line and
 with no forge or tracker call. Each entry in `settled` names its repository
 and `targets` (several when one answer settled them), the `cause` and
 question the need carried, when it left (`at`), `by` whom (`person`, `tick`,

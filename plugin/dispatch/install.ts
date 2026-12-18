@@ -35,7 +35,7 @@
  * applying runs apart), and one that fails or hangs then never delays a
  * sweep, nor a sweep it.
  */
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { ExitError, failureExit } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
 import { log } from "../shared/log.ts";
@@ -414,6 +414,29 @@ function localNote(change: JobChange): string | null {
   );
 }
 
+/** The job an earlier release's `jig dispatch dashboard --install` wrote; no command runs it any more. */
+export function retiredDashboardJobSpec(): JobSpec {
+  return {
+    name: "jig-dispatch-dashboard",
+    label: "dev.jig.dispatch-dashboard",
+    description: "Jig read-only dashboard reader",
+    timerDescription: "Retry the dashboard reader every minute",
+    stateRoot: join(stateRoot(), "dashboard"),
+    args: ["dispatch", "dashboard", "--scheduled"],
+    schedule: { everyMinutes: 1, afterExit: true },
+    deadlineSec: 86400,
+  };
+}
+
+/**
+ * The removal of the retired dashboard job, written with every install and
+ * removal: `updateJobs` leaves a job that is not there alone, so a host
+ * that never had one changes nothing, and a preview does not list it.
+ */
+function retiredDashboardChange(): JobChange {
+  return { spec: retiredDashboardJobSpec(), remove: true };
+}
+
 /** Print each job's preview, the probes' floors and the loop's cron note; false when a preview could not be built. */
 function printPreviews(
   changes: JobChange[],
@@ -454,6 +477,7 @@ export async function installDispatch(
   const forge = probes.intervals.find((p) => p.service === "forge");
   const jira = probes.intervals.find((p) => p.service === "jira");
   const linear = probes.intervals.find((p) => p.service === "linear");
+  const retired = retiredDashboardChange();
   const changes: JobChange[] = [
     {
       spec: dispatchJobSpec(
@@ -476,9 +500,19 @@ export async function installDispatch(
       spec: linearProbeJobSpec(machine, process.env, captured, linear?.minutes),
       remove: options.uninstall || linear === undefined,
     },
+    retired,
     localChange(options, machine, captured),
   ];
-  if (!printPreviews(changes, probes)) return 1;
+  if (
+    !printPreviews(
+      changes.filter((change) => change !== retired),
+      probes,
+    )
+  )
+    return 1;
+  console.log(
+    "A dashboard job an earlier release installed is removed too, where this host has one.",
+  );
   if (!options.confirm) {
     console.log("Preview only. Repeat with --yes to write the jobs.");
     return 0;
