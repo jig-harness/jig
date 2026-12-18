@@ -9,6 +9,26 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
+function spawnProgram(root: string, program: string) {
+  const config = join(root, "bunfig.toml");
+  Bun.write(config, "");
+  return Bun.spawnSync(
+    [process.execPath, "--no-env-file", `--config=${config}`, "-e", program],
+    {
+      env: {
+        ...process.env,
+        HOME: join(root, "home"),
+        USERPROFILE: join(root, "home"),
+        JIG_HOME: join(root, "jig"),
+        JIG_USER_LAYER: "off",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 60_000,
+    },
+  );
+}
+
 test("witnessing a launch's process records its identity and ends only that launch's pending start", () => {
   const root = mkdtempSync(join(tmpdir(), "process-owner-"));
   roots.push(root);
@@ -40,23 +60,7 @@ test("witnessing a launch's process records its identity and ends only that laun
       throw Error("unexpected owner: " + JSON.stringify(owner));
     console.log("witnessed");
   `;
-  const config = join(root, "bunfig.toml");
-  Bun.write(config, "");
-  const child = Bun.spawnSync(
-    [process.execPath, "--no-env-file", `--config=${config}`, "-e", program],
-    {
-      env: {
-        ...process.env,
-        HOME: join(root, "home"),
-        USERPROFILE: join(root, "home"),
-        JIG_HOME: join(root, "jig"),
-        JIG_USER_LAYER: "off",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 60_000,
-    },
-  );
+  const child = spawnProgram(root, program);
   expectSpawnExit(child, 0);
   expect(child.stdout.toString()).toContain("witnessed");
 }, 60_000);
@@ -92,23 +96,7 @@ test("witnessing one launch keeps a legacy owner's launches unwitnessed until th
       throw Error("legacy pending uncertainty changed: " + JSON.stringify(owner));
     console.log("legacy kept");
   `;
-  const config = join(root, "bunfig.toml");
-  Bun.write(config, "");
-  const child = Bun.spawnSync(
-    [process.execPath, "--no-env-file", `--config=${config}`, "-e", program],
-    {
-      env: {
-        ...process.env,
-        HOME: join(root, "home"),
-        USERPROFILE: join(root, "home"),
-        JIG_HOME: join(root, "jig"),
-        JIG_USER_LAYER: "off",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 60_000,
-    },
-  );
+  const child = spawnProgram(root, program);
   expectSpawnExit(child, 0);
   expect(child.stdout.toString()).toContain("legacy kept");
 }, 60_000);
