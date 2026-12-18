@@ -120,13 +120,14 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/do-item/ ./plugin/shared/__tests__/"
 
-  # The areas below sit inside `plugin` and add no CI job of their own:
-  # only `website` and `drive-pr` select one, and no edge below leads to
-  # either; their own tests join the gate set's test legs. Each lists the
-  # areas whose changes should also run its own tests; a test that imports a
-  # changed file runs whether listed or not (scripts/test-reach.ts). Top-level
-  # plugin code with no narrower area (such as `plugin/jig.ts`) is reached
-  # through `plugin` alone and falls back to the deepest profile.
+  # The plugin areas below add no CI job of their own: `website` and
+  # `drive-pr` select one, as do `packages` and `formal` further down. No
+  # edge below leads to `drive-pr` or `website`; their own tests join the
+  # gate set's test legs. Each lists the areas whose changes should also run
+  # its own tests; a test that imports a changed file runs whether listed or
+  # not (scripts/test-reach.ts). Top-level plugin code with no narrower area
+  # (such as `plugin/jig.ts`) is reached through `plugin` alone and falls
+  # back to the deepest profile.
   dispatch:
     title: "The dispatcher (jig dispatch) and its dashboard server"
     category: skill

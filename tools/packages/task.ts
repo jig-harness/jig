@@ -37,6 +37,7 @@ import {
   inputDigest,
   listPackages,
   npmAllowed,
+  readEvidence,
   writeEvidence,
 } from "./evidence.ts";
 
@@ -64,9 +65,32 @@ export function generatorPackages(
 }
 
 /**
+ * Why a generator's evidence does not show it ran on the package's current
+ * inputs, or undefined. Under Turborepo `TURBO_HASH` is set by the task runner;
+ * missing or stale evidence means the generation was skipped.
+ */
+export function generationProblem(
+  evidence: Evidence[],
+  name: string,
+  digest: string,
+): string | undefined {
+  const record = evidence.find(
+    (e) => e.package === name && e.task === "generate",
+  );
+  if (!record)
+    return `${name}#generate left no evidence record while TURBO_HASH is set; unset TURBO_HASH and rerun`;
+  if (record.status !== "passed")
+    return `${name}#generate failed while TURBO_HASH is set; unset TURBO_HASH and rerun`;
+  if (record.inputDigest !== digest)
+    return `${name}#generate ran on other inputs than the current ones while TURBO_HASH is set; unset TURBO_HASH and rerun`;
+  return undefined;
+}
+
+/**
  * Ensure generated files exist when a package script runs on its own outside
  * Turborepo. Under Turborepo (`TURBO_HASH` set), `dependsOn: ["generate", "^generate"]`
- * has already run each generator once.
+ * has already run each generator once; its evidence must show it ran on the
+ * current inputs.
  */
 async function ensureGenerated(
   root: string,
@@ -74,8 +98,18 @@ async function ensureGenerated(
   packages: PackageInfo[],
   env: Record<string, string | undefined> = process.env,
 ): Promise<string | undefined> {
-  if (env.TURBO_HASH) return undefined;
   for (const gen of generatorPackages(packages, pkg.name)) {
+    if (env.TURBO_HASH) {
+      if (!existsSync(join(root, gen.dir, "generated", OUTPUTS_MANIFEST)))
+        return `${gen.name}#generate left no generated/${OUTPUTS_MANIFEST} while TURBO_HASH is set; unset TURBO_HASH and rerun`;
+      const why = generationProblem(
+        readEvidence(root).evidence,
+        gen.name,
+        inputDigest(root, gen.name, packages),
+      );
+      if (why) return why;
+      continue;
+    }
     const done = await run(
       [process.execPath, "run", "generate"],
       join(root, gen.dir),

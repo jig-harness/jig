@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  generationProblem,
   generatorPackages,
   junitCounts,
   junitReport,
@@ -12,7 +13,7 @@ import {
   replayCommand,
   samePath,
 } from "./task.ts";
-import { digestFiles, inputDigest } from "./evidence.ts";
+import { digestFiles, type Evidence, inputDigest } from "./evidence.ts";
 import { parseCache, runArguments, turboEnv } from "./turbo.ts";
 
 const REPORT = `<?xml version="1.0"?>
@@ -206,6 +207,42 @@ test("generatorPackages orders transitive workspace generators dependencies-firs
   expect(
     generatorPackages(packages, "@jig/protocol").map((p) => p.name),
   ).toEqual(["@jig/protocol"]);
+});
+
+test("a generator's evidence must show it ran on the current inputs", () => {
+  const record = (over: Partial<Evidence> = {}): Evidence => ({
+    package: "@jig/protocol",
+    task: "generate",
+    inputDigest: "now",
+    status: "passed",
+    cases: 1,
+    skipped: 0,
+    ...over,
+  });
+  expect(generationProblem([record()], "@jig/protocol", "now")).toBeUndefined();
+  expect(generationProblem([], "@jig/protocol", "now")).toContain(
+    "no evidence record",
+  );
+  expect(
+    generationProblem(
+      [record({ package: "@jig/app" })],
+      "@jig/protocol",
+      "now",
+    ),
+  ).toContain("no evidence record");
+  expect(
+    generationProblem([record({ task: "typecheck" })], "@jig/protocol", "now"),
+  ).toContain("no evidence record");
+  expect(
+    generationProblem([record({ status: "failed" })], "@jig/protocol", "now"),
+  ).toContain("failed");
+  expect(
+    generationProblem(
+      [record({ inputDigest: "other" })],
+      "@jig/protocol",
+      "now",
+    ),
+  ).toContain("other inputs");
 });
 
 test("replayCommand uses packages/bunfig.toml, parallel workers, and --no-isolate", () => {

@@ -9,6 +9,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { repoFiles } from "../lib/files.ts";
 import { isRecord } from "../lib/record.ts";
 import { load } from "../lib/vendor/js-yaml.mjs";
@@ -61,6 +62,21 @@ test("change-area planning selects packages for package and toolchain edits, not
     expect(planned.areas).not.toContain("packages");
   }
   expect(Object.keys(doc.areas)).toContain("packages");
+});
+
+test("change-areas --all selects every area, the workspace packages included", () => {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key, value]) => value !== undefined && key !== "GITHUB_OUTPUT",
+    ),
+  ) as Record<string, string>;
+  const run = Bun.spawnSync(
+    [process.execPath, join(ROOT, "scripts", "change-areas.ts"), "--all"],
+    { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", timeout: 120_000 },
+  );
+  expectSpawnExit(run, 0, "change-areas --all");
+  const resolved = JSON.parse(run.stdout.toString()) as { areas: string[] };
+  expect(resolved.areas).toContain("packages");
 });
 
 test("gates.yml runs the workspace packages in their own cached job and skips them in gate-set", () => {

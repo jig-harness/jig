@@ -5,28 +5,22 @@
 // - replay tests run in parallel without root preloads, and a dropped replay
 //   obligation still fails the package gate.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { git } from "../plugin/artifact.ts";
 import { CACHED_TASKS } from "./cache-policy.ts";
-import { commitAll, copyWorkspace } from "./scratch-workspace.ts";
+import {
+  commitAll,
+  type ScratchCopy,
+  scratchWorkspace,
+} from "./scratch-workspace.ts";
 import { parseCache } from "./turbo.ts";
 
 const root = join(import.meta.dirname, "..", "..");
 const SLOW = 240_000;
 
-let scratch: string;
+let copy: ScratchCopy;
 let ws: string;
 
 function spawnClean(
@@ -59,11 +53,6 @@ function spawnClean(
   return { ...run, text: `${run.stdout.toString()}${run.stderr.toString()}` };
 }
 
-function branch(name: string): void {
-  git(ws, ["checkout", "-q", "main"]);
-  git(ws, ["checkout", "-q", "-B", name]);
-}
-
 describe.skipIf(
   skipsOnWindows(
     "file-system",
@@ -71,17 +60,15 @@ describe.skipIf(
   ),
 )("workspace package pipeline", () => {
   beforeAll(() => {
-    scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-pkg-pipe-")));
-    ws = join(scratch, "ws");
-    mkdirSync(ws);
-    copyWorkspace(root, ws);
+    copy = scratchWorkspace(root, "jig-pkg-pipe-");
+    ws = copy.ws;
   });
-  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+  afterAll(() => rmSync(copy.scratch, { recursive: true, force: true }));
 
   test(
     "a cold full run generates the protocol once, and a warm run hits only cached tasks",
     () => {
-      branch("cold-and-warm");
+      copy.branch("cold-and-warm");
       rmSync(join(ws, "node_modules", ".cache", "turbo"), {
         recursive: true,
         force: true,
@@ -91,7 +78,7 @@ describe.skipIf(
         force: true,
       });
 
-      const summaryFile = join(scratch, "step-summary.md");
+      const summaryFile = join(copy.scratch, "step-summary.md");
       const cold = spawnClean(
         [
           process.execPath,
@@ -144,7 +131,7 @@ describe.skipIf(
   test(
     "a standalone package typecheck still generates the protocol outside Turborepo",
     () => {
-      branch("standalone");
+      copy.branch("standalone");
       const generatedFile = join(
         ws,
         "packages",
@@ -172,7 +159,7 @@ describe.skipIf(
   test(
     "replay runs without root preloads and fails when a replay obligation is dropped",
     () => {
-      branch("replay-checks");
+      copy.branch("replay-checks");
       const testFile = join(
         ws,
         "packages",

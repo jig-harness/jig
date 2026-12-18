@@ -206,6 +206,17 @@ function describeSelection(selection: Selection): string {
     : "packages: no package is affected";
 }
 
+/** Append the package summary to the step summary file; a report that cannot be written only warns. */
+export function writeSummary(path: string, text: string): void {
+  try {
+    appendFileSync(path, text);
+  } catch (error) {
+    console.warn(
+      `packages: the step summary cannot be written: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /** Run the selected packages' tasks; the tasks turbo planned and its exit status. */
 async function runSelected(
   root: string,
@@ -224,12 +235,11 @@ async function runSelected(
   console.log(
     `packages: turbo exited ${status}; ${hits} task(s) restored from the cache (${misses} miss, ${bypasses} bypass)`,
   );
-  if (env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(
+  if (env.GITHUB_STEP_SUMMARY)
+    writeSummary(
       env.GITHUB_STEP_SUMMARY,
       `### Packages Turborepo cache\n\n- Hits: ${hits}\n- Misses: ${misses}\n- Bypasses (uncached tasks): ${bypasses}\n`,
     );
-  }
   return { selected, status };
 }
 

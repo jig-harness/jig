@@ -389,7 +389,10 @@ for the whole set. The stages below are listed cheapest first.
    still runs everything
    and exits 2 under `CI`; when HEAD is the merge base, `CI` runs everything. It runs with
    `bun install`'s one root lockfile; `bunfig.toml` keeps the flat
-   `node_modules` layout the workspace would otherwise change.
+   `node_modules` layout the workspace would otherwise change. In CI the
+   gate-set job skips this stage (`JIG_GATES_SKIP_PACKAGES=1`) and the
+   dedicated `packages` job runs it; locally and in the nightly run it stays a
+   gate stage.
 
 Steps 1 to 3 take seconds and run before the minutes the tests and build
 take, so a broken link is reported at the start of a run, not after the
@@ -406,13 +409,14 @@ their own subprocesses; bounding file workers keeps those fixtures within
 their deadlines when several workspaces run checks on one machine.
 
 CI selects its own scope on Linux for every pull request
-(`.github/workflows/gates.yml`) as parallel legs, one for every stage but the
-tests and the workspace packages, several that split the test files between
-them (`JIG_GATES_PART` and `JIG_GATES_TEST_SHARD`, scripts/gates.ts), and a
-dedicated `packages` job with a Turborepo cache for the workspace packages, so
-a format or lint failure reports in minutes, not after the suite; the catalog
-decides which of its jobs and steps a pull request needs. macOS and Windows run
-once a day against `main`
+(`.github/workflows/gates.yml`): the gate set's parallel legs cover every
+stage but the tests, and several legs split the test files between them
+(`JIG_GATES_PART` and `JIG_GATES_TEST_SHARD`, scripts/gates.ts); the workspace
+packages run in their own dedicated `packages` job with a Turborepo cache (the
+gate-set job skips them with `JIG_GATES_SKIP_PACKAGES=1`), so a format or lint
+failure reports in minutes, not after the suite. The catalog decides which of
+its jobs and steps a pull request needs. macOS and Windows run once a day
+against `main`
 (`.github/workflows/nightly.yml`), and on demand from the Actions tab for a
 branch likely to break on one of them; their known failures are recorded as
 described in [Known failures on the nightly run](#known-failures-on-the-nightly-run).
