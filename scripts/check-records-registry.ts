@@ -213,40 +213,86 @@ function drizzleTables(
   return found;
 }
 
-/** The markers, families and tables one file names. */
-export function namedIn(path: string, text: string): Named[] {
-  const consts = constants(text);
-  const family = path.startsWith(STATE_LIBRARY);
+export interface NamedInOptions {
+  /** Skip scans that cannot match a file's text. Default: `true`. */
+  prefilter?: boolean;
+}
+
+/** Markers and drive-state families on one non-comment line. */
+function namedOnLine(
+  source: string,
+  at: { file: string; line: number },
+  consts: Map<string, string>,
+  scanMarkers: boolean,
+  family: boolean,
+  prefilter: boolean,
+): Named[] {
+  const found: Named[] = [];
+  if (scanMarkers && (!prefilter || source.includes("<!--")))
+    for (const text of markersOn(source, consts))
+      found.push({ what: "marker", text, ...at });
+  if (family && (!prefilter || source.includes("family:")))
+    for (const text of captures(source, FAMILY))
+      found.push({ what: "family", text, ...at });
+  return found;
+}
+
+/** Markers and drive-state families on non-comment lines of one file. */
+function lineNamed(
+  path: string,
+  text: string,
+  family: boolean,
+  prefilter: boolean,
+): Named[] {
+  const scanMarkers = !prefilter || text.includes("<!--");
+  if (!scanMarkers && !family) return [];
+  const consts =
+    scanMarkers && (!prefilter || text.includes("${"))
+      ? constants(text)
+      : new Map<string, string>();
+  const named: Named[] = [];
   const lines = text.split("\n");
-  const named = lines.flatMap((source, index): Named[] => {
-    if (COMMENT_LINE.test(source)) return [];
-    const at = { file: path, line: index + 1 };
-    return [
-      ...markersOn(source, consts).map((t) => ({
-        what: "marker" as const,
-        text: t,
-        ...at,
-      })),
-      ...(family ? captures(source, FAMILY) : []).map((t) => ({
-        what: "family" as const,
-        text: t,
-        ...at,
-      })),
-    ];
-  });
-  for (const { name, line } of [
-    ...sqlTables(text),
-    ...drizzleTables(path, text),
-  ]) {
-    named.push({
+  for (let index = 0; index < lines.length; index++) {
+    const source = lines[index] as string;
+    if (COMMENT_LINE.test(source)) continue;
+    named.push(
+      ...namedOnLine(
+        source,
+        { file: path, line: index + 1 },
+        consts,
+        scanMarkers,
+        family,
+        prefilter,
+      ),
+    );
+  }
+  return named;
+}
+
+/** SQLite and Drizzle table declarations in one file. */
+function tableNamed(path: string, text: string, prefilter: boolean): Named[] {
+  return [...sqlTables(text, { prefilter }), ...drizzleTables(path, text)].map(
+    ({ name, line }) => ({
       what: "table",
       text: name ?? "unclassified table declaration",
       ...(name === null ? { unclassified: true } : {}),
       file: path,
       line,
-    });
-  }
-  return named;
+    }),
+  );
+}
+
+/** The markers, families and tables one file names. */
+export function namedIn(
+  path: string,
+  text: string,
+  options: NamedInOptions = {},
+): Named[] {
+  const prefilter = options.prefilter ?? true;
+  return [
+    ...lineNamed(path, text, path.startsWith(STATE_LIBRARY), prefilter),
+    ...tableNamed(path, text, prefilter),
+  ];
 }
 
 /** Whether marker text `text` opens with `marker`, the next character unable to continue a name. */
