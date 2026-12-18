@@ -81,13 +81,16 @@ def eventFields : Event → String × Option String × List (String × String)
   | .escalate r i =>
     ("effect.escalate", some "OP-EFF-09", [("reservation", jsonNat r), ("invocation", jsonNat i)])
   | .abandon r => ("effect.abandon", some "OP-EFF-08", [("reservation", jsonNat r)])
-  | .adminResolve r (.applied ev) =>
+  | .senderExclude r =>
+    ("hub.verify-sender-exclusion", none, [("reservation", jsonNat r)])
+  | .destinationExclude r =>
+    ("hub.verify-destination-exclusion", none, [("reservation", jsonNat r)])
+  | .adminResolve r .applied =>
     ("admin.effect.resolve", some "OP-EFF-04",
-      [("reservation", jsonNat r), ("decision", str "applied"), ("appliedEvidence", jsonBool ev)])
-  | .adminResolve r (.absent sender dest) =>
+      [("reservation", jsonNat r), ("decision", str "applied")])
+  | .adminResolve r .absent =>
     ("admin.effect.resolve", some "OP-EFF-04",
-      [("reservation", jsonNat r), ("decision", str "absent"),
-       ("senderExclusion", jsonBool sender), ("destinationExclusion", jsonBool dest)])
+      [("reservation", jsonNat r), ("decision", str "absent")])
 
 def serializeEvent (e : Event) : String :=
   let (op, catalogId, args) := eventFields e
@@ -143,6 +146,10 @@ def serializeReservation (s : State) (r : Nat) : String :=
   jsonObj
     [ ("id", jsonNat r)
     , ("attempt", jsonNat (s.resAttempt r))
+    , ("host", jsonNat (s.resHost r))
+    , ("grantRevision", jsonNat (s.resRev r))
+    , ("incarnation", jsonNat (s.resInc r))
+    , ("lease", jsonNat (s.resLease r))
     , ("state", str state)
     , ("evidence", jsonOpt str evidence)
     , ("invocation", jsonOpt jsonNat (s.invocation r))
@@ -152,6 +159,8 @@ def serializeReservation (s : State) (r : Nat) : String :=
     , ("receiptInFlight", jsonBool (s.packet r))
     , ("journal", str (journalCode (s.journal r)))
     , ("fenced", jsonBool (s.fenced r))
+    , ("senderExcluded", jsonBool (s.senderExcluded r))
+    , ("destinationExcluded", jsonBool (s.destinationExcluded r))
     , ("handoffs", jsonNat (s.handoffs r))
     , ("launches", jsonNat (s.launches r)) ]
 
@@ -164,7 +173,8 @@ def serializeState (s : State) : String :=
         , ("incarnation", jsonNat (s.incarnation h)) ]))
     , ("quarantine", jsonBool s.quarantine)
     , ("lease", jsonOpt (fun l => jsonObj
-        [ ("attempt", jsonNat l.attempt)
+        [ ("id", jsonNat l.id)
+        , ("attempt", jsonNat l.attempt)
         , ("host", jsonNat l.host)
         , ("incarnation", jsonNat l.inc)
         , ("grantRevision", jsonNat l.rev) ]) s.lease)
@@ -192,7 +202,7 @@ def serializeScenario (name : String) (trace : List Event) : String :=
 /-- Each negative control: its name, the fault, and the history it replays. -/
 def controls : List (String × String × Fault × List Event) :=
   [ ("any_enabled_grant_admits_stale_consume", "anyGrant", { anyGrant := true },
-      staleGrantRace.take 5)
+      widenedGrantLiveLease)
   , ("rival_claims_after_expiry_with_unresolved_send", "rivalAfterExpiry",
       { rivalAfterExpiry := true }, rivalAfterLeaseExpiry)
   , ("recovery_restores_right_to_answer", "regrantOnRecover", { regrantOnRecover := true },

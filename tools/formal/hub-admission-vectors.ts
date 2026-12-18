@@ -2,7 +2,12 @@
 // the Lean hub-admission model emits into formal/vectors/hub-admission.json
 // (formal/JigFormal/HubAdmission/). The hosted hub has no implementation yet,
 // so nothing here replays against production code: the checks restate the
-// model's safety rules over each recorded step without trusting Lean.
+// model's safety rules over each recorded step without trusting Lean. They
+// read the recorded events, decisions and the authority facts each state
+// summary carries (grants, incarnations, quarantine, lease, and what each
+// reservation was checked under), and count receipts, handoffs and launches
+// from the decisions themselves; the model's own audit flag and counters are
+// compared only as a cross-check.
 
 /** Every operation a step can name, with its catalog identifier (null for a
     step no hub request carries) and the arguments it records. */
@@ -39,6 +44,14 @@ const EVENT_SHAPES = {
   "host.crash": { catalogId: null, fields: { host: "number" } },
   "host.launch": { catalogId: null, fields: { reservation: "number" } },
   "host.runtime-fence": { catalogId: null, fields: { reservation: "number" } },
+  "hub.verify-sender-exclusion": {
+    catalogId: null,
+    fields: { reservation: "number" },
+  },
+  "hub.verify-destination-exclusion": {
+    catalogId: null,
+    fields: { reservation: "number" },
+  },
   "effect.reconcile": {
     catalogId: "OP-EFF-04",
     fields: {
@@ -58,17 +71,11 @@ const EVENT_SHAPES = {
   },
   "admin.effect.resolve": {
     catalogId: "OP-EFF-04",
-    fields: {
-      reservation: "number",
-      decision: "adminDecision",
-      appliedEvidence: "boolean?",
-      senderExclusion: "boolean?",
-      destinationExclusion: "boolean?",
-    },
+    fields: { reservation: "number", decision: "adminDecision" },
   },
 } as const;
 
-type FieldKind = "number" | "boolean?" | "evidence" | "adminDecision";
+type FieldKind = "number" | "evidence" | "adminDecision";
 
 export type Operation = keyof typeof EVENT_SHAPES;
 
@@ -92,9 +99,6 @@ export interface HubEvent {
   invocation?: number;
   evidence?: Evidence;
   decision?: "applied" | "absent";
-  appliedEvidence?: boolean;
-  senderExclusion?: boolean;
-  destinationExclusion?: boolean;
 }
 
 export const REFUSAL_CODES = [
@@ -111,6 +115,7 @@ export const REFUSAL_CODES = [
   "receipt-unusable",
   "handoff-already-decided",
   "no-continuation",
+  "no-invocation",
 ] as const;
 export type RefusalCode = (typeof REFUSAL_CODES)[number];
 
@@ -120,6 +125,7 @@ const LOCAL_REFUSALS: ReadonlySet<RefusalCode> = new Set([
   "receipt-unusable",
   "handoff-already-decided",
   "no-continuation",
+  "no-invocation",
 ]);
 
 export const SETTLED_STATES = [
@@ -139,6 +145,16 @@ export const SETTLEMENT_EVIDENCE = [
   "sender-and-destination-exclusion",
 ] as const;
 export type SettlementEvidence = (typeof SETTLEMENT_EVIDENCE)[number];
+
+/** The settled state each kind of settlement evidence produces. */
+const SETTLED_BY: Record<SettlementEvidence, SettledState> = {
+  "confirmed-applied": "confirmed-applied",
+  "definite-refusal": "definite-refusal",
+  "local-burn-attestation": "confirmed-absent",
+  "runtime-fence": "confirmed-absent",
+  "applied-evidence": "operator-resolved",
+  "sender-and-destination-exclusion": "operator-resolved",
+};
 
 const PLAIN_DECISIONS = [
   "ack",
@@ -183,6 +199,7 @@ export interface HostSummary {
 }
 
 export interface LeaseSummary {
+  id: number;
   attempt: number;
   host: number;
   incarnation: number;
@@ -192,6 +209,10 @@ export interface LeaseSummary {
 export interface ReservationSummary {
   id: number;
   attempt: number;
+  host: number;
+  grantRevision: number;
+  incarnation: number;
+  lease: number;
   state: ReservationState;
   evidence: SettlementEvidence | null;
   invocation: number | null;
@@ -201,6 +222,8 @@ export interface ReservationSummary {
   receiptInFlight: boolean;
   journal: (typeof JOURNAL_ENTRIES)[number];
   fenced: boolean;
+  senderExcluded: boolean;
+  destinationExcluded: boolean;
   handoffs: number;
   launches: number;
 }
@@ -304,8 +327,7 @@ function nullable<T>(value: unknown, read: () => T): T | null {
 function checkField(kind: FieldKind, value: unknown, path: string): void {
   if (kind === "number") nat(value, path);
   else if (kind === "evidence") oneOf(value, EVIDENCE, path);
-  else if (kind === "adminDecision") oneOf(value, ["applied", "absent"], path);
-  else if (value !== undefined) bool(value, path);
+  else oneOf(value, ["applied", "absent"], path);
 }
 
 function parseEvent(value: unknown, path: string): HubEvent {
@@ -334,15 +356,20 @@ const DECISION_FIELDS: Record<string, readonly string[]> = {
   refused: ["code", "catalogCode"],
 };
 
+/** A settled state with the evidence that produces it. */
+function settledPair(state: unknown, evidence: unknown, path: string): void {
+  const ev = oneOf(evidence, SETTLEMENT_EVIDENCE, `${path}.evidence`);
+  if (oneOf(state, SETTLED_STATES, `${path}.state`) !== SETTLED_BY[ev]) {
+    fail(`${path}.state`, `${SETTLED_BY[ev]} for ${ev}`);
+  }
+}
+
 function parseDecisionFields(obj: Json, kind: string, path: string): void {
   if (kind === "released")
     bool(obj.exclusivityStillHeld, `${path}.exclusivityStillHeld`);
   if (kind === "reserved") nat(obj.reservation, `${path}.reservation`);
   if (kind === "admitted") nat(obj.invocation, `${path}.invocation`);
-  if (kind === "settled") {
-    oneOf(obj.state, SETTLED_STATES, `${path}.state`);
-    oneOf(obj.evidence, SETTLEMENT_EVIDENCE, `${path}.evidence`);
-  }
+  if (kind === "settled") settledPair(obj.state, obj.evidence, path);
   if (kind === "refused") {
     const code = oneOf(obj.code, REFUSAL_CODES, `${path}.code`);
     if (
@@ -383,12 +410,14 @@ function parseHost(value: unknown, path: string): HostSummary {
 
 function parseLease(value: unknown, path: string): LeaseSummary {
   const obj = record(value, path, [
+    "id",
     "attempt",
     "host",
     "incarnation",
     "grantRevision",
   ]);
   return {
+    id: nat(obj.id, `${path}.id`),
     attempt: nat(obj.attempt, `${path}.attempt`),
     host: nat(obj.host, `${path}.host`),
     incarnation: nat(obj.incarnation, `${path}.incarnation`),
@@ -399,6 +428,10 @@ function parseLease(value: unknown, path: string): LeaseSummary {
 const RESERVATION_KEYS = [
   "id",
   "attempt",
+  "host",
+  "grantRevision",
+  "incarnation",
+  "lease",
   "state",
   "evidence",
   "invocation",
@@ -408,20 +441,35 @@ const RESERVATION_KEYS = [
   "receiptInFlight",
   "journal",
   "fenced",
+  "senderExcluded",
+  "destinationExcluded",
   "handoffs",
   "launches",
 ] as const;
 
+/** Settled states carry their evidence; every other state carries none. */
+function reservationOutcome(obj: Json, path: string): void {
+  const state = oneOf(obj.state, RESERVATION_STATES, `${path}.state`);
+  if ((SETTLED_STATES as readonly string[]).includes(state)) {
+    settledPair(state, obj.evidence, path);
+  } else if (obj.evidence !== null) {
+    fail(`${path}.evidence`, `null for ${state}`);
+  }
+}
+
 function parseReservation(value: unknown, path: string): ReservationSummary {
   const obj = record(value, path, RESERVATION_KEYS);
   const at = (key: string) => `${path}.${key}`;
+  reservationOutcome(obj, path);
   return {
     id: nat(obj.id, at("id")),
     attempt: nat(obj.attempt, at("attempt")),
-    state: oneOf(obj.state, RESERVATION_STATES, at("state")),
-    evidence: nullable(obj.evidence, () =>
-      oneOf(obj.evidence, SETTLEMENT_EVIDENCE, at("evidence")),
-    ),
+    host: nat(obj.host, at("host")),
+    grantRevision: nat(obj.grantRevision, at("grantRevision")),
+    incarnation: nat(obj.incarnation, at("incarnation")),
+    lease: nat(obj.lease, at("lease")),
+    state: obj.state as ReservationState,
+    evidence: obj.evidence as SettlementEvidence | null,
     invocation: nullable(obj.invocation, () =>
       nat(obj.invocation, at("invocation")),
     ),
@@ -431,6 +479,11 @@ function parseReservation(value: unknown, path: string): ReservationSummary {
     receiptInFlight: bool(obj.receiptInFlight, at("receiptInFlight")),
     journal: oneOf(obj.journal, JOURNAL_ENTRIES, at("journal")),
     fenced: bool(obj.fenced, at("fenced")),
+    senderExcluded: bool(obj.senderExcluded, at("senderExcluded")),
+    destinationExcluded: bool(
+      obj.destinationExcluded,
+      at("destinationExcluded"),
+    ),
     handoffs: nat(obj.handoffs, at("handoffs")),
     launches: nat(obj.launches, at("launches")),
   };
@@ -514,13 +567,16 @@ export function parseHubAdmissionVectors(raw: unknown): HubAdmissionVectors {
 // Safety facts, checked on every recorded step independently of Lean.
 
 export type SafetyRule =
+  | "admission-authority"
   | "one-admission-per-reservation"
   | "refusal-leaves-state"
   | "one-exclusivity-holder"
+  | "one-unsettled-effect"
   | "no-bare-read-settlement"
   | "absent-settlement-backed"
   | "settled-outcome-immutable"
   | "one-receipt-one-handoff"
+  | "recorded-counts-match"
   | "admission-audited";
 
 export interface Violation {
@@ -528,6 +584,8 @@ export interface Violation {
   step: number;
   detail: string;
 }
+
+type Finding = [SafetyRule, string];
 
 const OPEN_STATES: ReadonlySet<ReservationState> = new Set([
   "possibly-sent",
@@ -549,113 +607,234 @@ export function holders(state: StateSummary): Set<number> {
   return result;
 }
 
-/** Receipts at most one, launches within handoffs, handoffs within one and
-    within the receipts issued. */
-function countsHold(r: ReservationSummary): boolean {
-  const handoffsBounded = r.handoffs <= Math.min(1, r.receiptsIssued);
-  return r.receiptsIssued <= 1 && r.launches <= r.handoffs && handoffsBounded;
+/** What the history so far did to one reservation, counted from accepted
+    decisions and events rather than read from the state summary. */
+interface Tally {
+  admissions: number;
+  receipts: number;
+  handoffs: number;
+  launches: number;
+  burned: boolean;
+  fenced: boolean;
+  senderExcluded: boolean;
+  destinationExcluded: boolean;
 }
 
-const FENCE_EVIDENCE: ReadonlySet<SettlementEvidence | null> = new Set([
-  "runtime-fence",
-  "sender-and-destination-exclusion",
-]);
-
-/** An absent outcome rests on a journal that never started a handoff or on
-    a fence that bars any later start. */
-function absentBacked(r: ReservationSummary): boolean {
-  const absent =
-    r.state === "confirmed-absent" ||
-    r.evidence === "sender-and-destination-exclusion";
-  if (!absent) return true;
-  if (FENCE_EVIDENCE.has(r.evidence)) return r.fenced;
-  const burned = r.journal === "burned-unused" && r.handoffs === 0;
-  return r.evidence === "local-burn-attestation" && burned;
+function emptyTally(): Tally {
+  return {
+    admissions: 0,
+    receipts: 0,
+    handoffs: 0,
+    launches: 0,
+    burned: false,
+    fenced: false,
+    senderExcluded: false,
+    destinationExcluded: false,
+  };
 }
 
-function reservationFacts(r: ReservationSummary): [SafetyRule, string][] {
-  const facts: [SafetyRule, boolean, string][] = [
-    ["one-receipt-one-handoff", countsHold(r), "counts"],
-    [
-      "admission-audited",
-      UNADMITTED.has(r.state) || r.auditOk,
-      "admitted without audit",
-    ],
-    ["absent-settlement-backed", absentBacked(r), "absent without proof"],
-  ];
-  return facts
-    .filter(([, holds]) => !holds)
-    .map(([rule, , detail]) => [rule, `reservation ${r.id} ${detail}`]);
-}
+const DECISION_TALLY: Partial<Record<HubDecision["kind"], (t: Tally) => void>> =
+  {
+    admitted: (t) => {
+      t.admissions += 1;
+    },
+    "receipt-issued": (t) => {
+      t.receipts += 1;
+    },
+    "handoff-started": (t) => {
+      t.handoffs += 1;
+    },
+    launched: (t) => {
+      t.launches += 1;
+    },
+    "burned-unused": (t) => {
+      t.burned = true;
+    },
+  };
 
-function stateViolations(state: StateSummary, step: number): Violation[] {
-  const found: Violation[] = [];
-  if (holders(state).size > 1) {
-    found.push({ rule: "one-exclusivity-holder", step, detail: "two holders" });
-  }
-  for (const r of state.reservations) {
-    for (const [rule, detail] of reservationFacts(r))
-      found.push({ rule, step, detail });
-  }
+const EVENT_TALLY: Partial<Record<Operation, (t: Tally) => void>> = {
+  "host.runtime-fence": (t) => {
+    t.fenced = true;
+  },
+  "hub.verify-sender-exclusion": (t) => {
+    t.senderExcluded = true;
+  },
+  "hub.verify-destination-exclusion": (t) => {
+    t.destinationExcluded = true;
+  },
+};
+
+type Tallies = Map<number, Tally>;
+
+function tallyOf(tallies: Tallies, r: number): Tally {
+  const found = tallies.get(r) ?? emptyTally();
+  tallies.set(r, found);
   return found;
 }
 
-function settledChanges(prev: StateSummary, next: StateSummary): string[] {
-  return prev.reservations
+/** Fold one accepted step into the per-reservation tallies. */
+function recordStep(tallies: Tallies, step: HubStep): void {
+  const r = step.event.reservation;
+  if (step.decision.kind === "refused" || r === undefined) return;
+  const t = tallyOf(tallies, r);
+  DECISION_TALLY[step.decision.kind]?.(t);
+  EVENT_TALLY[step.event.op]?.(t);
+}
+
+function enabledRevision(state: StateSummary, host: number): number | null {
+  return state.hosts.find((h) => h.host === host)?.enabledRevision ?? null;
+}
+
+/** Why the previous state gave no authority to admit reservation `r`, or
+    null when it did: the reservation's checked revision is its host's
+    enabled one, its creating incarnation is live, no quarantine is active,
+    and the live lease is the reservation's own under an enabled revision. */
+function missingAuthority(prev: StateSummary, r: number): string | null {
+  const res = prev.reservations.find((x) => x.id === r);
+  if (res?.state !== "reserved") return `reservation ${r} not reserved`;
+  const host = prev.hosts.find((h) => h.host === res.host);
+  const lease = prev.lease;
+  const checks: [boolean, string][] = [
+    [enabledRevision(prev, res.host) === res.grantRevision, "revision"],
+    [host?.incarnation === res.incarnation, "incarnation"],
+    [!prev.quarantine, "quarantine"],
+    [lease?.id === res.lease && lease.attempt === res.attempt, "lease"],
+    [
+      lease !== null &&
+        enabledRevision(prev, lease.host) === lease.grantRevision,
+      "lease revision",
+    ],
+  ];
+  const failed = checks.find(([holds]) => !holds);
+  return failed === undefined ? null : `reservation ${r} ${failed[1]}`;
+}
+
+/** Evidence an absent settlement needs, read from the counted history. */
+const ABSENT_PROOF: Partial<Record<SettlementEvidence, (t: Tally) => boolean>> =
+  {
+    "local-burn-attestation": (t) =>
+      t.burned && t.handoffs === 0 && t.launches === 0,
+    "runtime-fence": (t) => t.fenced && t.launches === 0,
+    "sender-and-destination-exclusion": (t) =>
+      t.senderExcluded && t.destinationExcluded,
+  };
+
+interface StepContext {
+  prev: StateSummary;
+  step: HubStep;
+  /** Tallies including this step. */
+  tallies: Tallies;
+}
+
+type StepCheck = (ctx: StepContext) => Finding[];
+
+const checkAdmission: StepCheck = ({ prev, step, tallies }) => {
+  const r = step.event.reservation;
+  if (step.decision.kind !== "admitted" || r === undefined) return [];
+  const found: Finding[] = [];
+  const missing = missingAuthority(prev, r);
+  if (missing !== null) found.push(["admission-authority", missing]);
+  if ((tallies.get(r)?.admissions ?? 0) > 1) {
+    found.push(["one-admission-per-reservation", `reservation ${r}`]);
+  }
+  return found;
+};
+
+const checkRefusal: StepCheck = ({ prev, step }) =>
+  step.decision.kind === "refused" && !Bun.deepEquals(prev, step.state, true)
+    ? [["refusal-leaves-state", step.decision.code]]
+    : [];
+
+const checkBareRead: StepCheck = ({ step }) =>
+  step.event.evidence === "bare-absence-read" &&
+  step.decision.kind !== "refused"
+    ? [["no-bare-read-settlement", step.decision.kind]]
+    : [];
+
+const checkAbsent: StepCheck = ({ step, tallies }) => {
+  const { decision } = step;
+  const r = step.event.reservation;
+  if (decision.kind !== "settled" || r === undefined) return [];
+  const proof = ABSENT_PROOF[decision.evidence];
+  if (proof === undefined || proof(tallyOf(tallies, r))) return [];
+  return [
+    ["absent-settlement-backed", `reservation ${r} ${decision.evidence}`],
+  ];
+};
+
+const checkSettled: StepCheck = ({ prev, step }) =>
+  prev.reservations
     .filter((r) => TERMINAL.has(r.state))
     .filter((r) => {
-      const later = next.reservations.find((n) => n.id === r.id);
+      const later = step.state.reservations.find((n) => n.id === r.id);
       return later?.state !== r.state || later.evidence !== r.evidence;
     })
-    .map((r) => `reservation ${r.id} left ${r.state}`);
-}
+    .map((r) => ["settled-outcome-immutable", `reservation ${r.id} left`]);
 
-function stepViolations(
-  prev: StateSummary,
-  step: HubStep,
-  index: number,
-  admitted: Set<number>,
-): Violation[] {
-  const found = stateViolations(step.state, index);
-  const { event, decision } = step;
-  if (decision.kind === "refused" && !Bun.deepEquals(prev, step.state, true)) {
-    found.push({
-      rule: "refusal-leaves-state",
-      step: index,
-      detail: decision.code,
-    });
+/** Receipts at most one, handoffs within one and within the receipts,
+    launches within the handoffs, all counted from decisions. */
+const checkCounts: StepCheck = ({ tallies }) =>
+  [...tallies.entries()]
+    .filter(
+      ([, t]) =>
+        t.receipts > 1 ||
+        t.handoffs > Math.min(1, t.receipts) ||
+        t.launches > t.handoffs,
+    )
+    .map(([r]) => ["one-receipt-one-handoff", `reservation ${r}`]);
+
+/** Cross-check: the model's counters and audit flag agree with the counted
+    history. */
+function crossCheck(r: ReservationSummary, t: Tally): Finding[] {
+  const found: Finding[] = [];
+  const counted = [t.receipts, t.handoffs, t.launches];
+  const recorded = [r.receiptsIssued, r.handoffs, r.launches];
+  if (!Bun.deepEquals(counted, recorded)) {
+    found.push(["recorded-counts-match", `reservation ${r.id}`]);
   }
-  if (decision.kind === "admitted") {
-    const r = event.reservation ?? -1;
-    if (admitted.has(r)) {
-      found.push({
-        rule: "one-admission-per-reservation",
-        step: index,
-        detail: `reservation ${r}`,
-      });
-    }
-    admitted.add(r);
-  }
-  if (event.evidence === "bare-absence-read" && decision.kind !== "refused") {
-    found.push({
-      rule: "no-bare-read-settlement",
-      step: index,
-      detail: decision.kind,
-    });
-  }
-  for (const detail of settledChanges(prev, step.state)) {
-    found.push({ rule: "settled-outcome-immutable", step: index, detail });
+  if (!UNADMITTED.has(r.state) && !r.auditOk) {
+    found.push(["admission-audited", `reservation ${r.id}`]);
   }
   return found;
 }
+
+const checkState: StepCheck = ({ step, tallies }) => {
+  const { state } = step;
+  const found: Finding[] = [];
+  if (holders(state).size > 1) {
+    found.push(["one-exclusivity-holder", "two holders"]);
+  }
+  if (state.reservations.filter((r) => OPEN_STATES.has(r.state)).length > 1) {
+    found.push(["one-unsettled-effect", "two unsettled effects"]);
+  }
+  for (const r of state.reservations) {
+    found.push(...crossCheck(r, tallies.get(r.id) ?? emptyTally()));
+  }
+  return found;
+};
+
+const STEP_CHECKS: readonly StepCheck[] = [
+  checkAdmission,
+  checkRefusal,
+  checkBareRead,
+  checkAbsent,
+  checkSettled,
+  checkCounts,
+  checkState,
+];
 
 /** Every safety fact a recorded history breaks, in step order. */
 export function safetyViolations(scenario: HubScenario): Violation[] {
-  const admitted = new Set<number>();
-  const found = stateViolations(scenario.initial, -1);
+  const tallies: Tallies = new Map();
+  const found: Violation[] = [];
   let prev = scenario.initial;
   scenario.steps.forEach((step, index) => {
-    found.push(...stepViolations(prev, step, index, admitted));
+    recordStep(tallies, step);
+    for (const check of STEP_CHECKS) {
+      for (const [rule, detail] of check({ prev, step, tallies })) {
+        found.push({ rule, step: index, detail });
+      }
+    }
     prev = step.state;
   });
   return found;

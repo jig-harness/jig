@@ -51,6 +51,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -88,6 +89,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -97,6 +99,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -106,6 +112,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -140,6 +148,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -149,6 +158,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -158,6 +171,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -190,6 +205,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -199,6 +215,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -208,6 +228,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -240,6 +262,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -249,6 +272,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -258,6 +285,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -290,6 +319,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -299,6 +329,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -308,6 +342,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -345,6 +381,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -354,6 +391,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-applied",
                 "evidence": "confirmed-applied",
                 "invocation": 7,
@@ -363,6 +404,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -400,6 +443,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-applied",
                 "evidence": "confirmed-applied",
                 "invocation": 7,
@@ -409,6 +456,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -443,6 +492,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -452,6 +502,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-applied",
                 "evidence": "confirmed-applied",
                 "invocation": 7,
@@ -461,6 +515,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -519,6 +575,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -556,6 +613,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -565,6 +623,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -574,6 +636,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -608,6 +672,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -617,6 +682,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -626,6 +695,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -658,6 +729,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -667,6 +739,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -676,6 +752,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -708,6 +786,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -717,6 +796,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -726,6 +809,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -757,6 +842,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -766,6 +852,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -775,6 +865,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -806,6 +898,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -815,6 +908,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -824,6 +921,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -859,6 +958,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -868,6 +968,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -877,6 +981,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -911,6 +1017,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -920,6 +1027,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -929,6 +1040,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -961,6 +1074,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -970,6 +1084,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -979,6 +1097,8 @@
                 "receiptInFlight": false,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1013,6 +1133,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1022,6 +1143,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -1031,6 +1156,8 @@
                 "receiptInFlight": false,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1068,6 +1195,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1077,6 +1205,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -1086,6 +1218,8 @@
                 "receiptInFlight": false,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1144,6 +1278,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1181,6 +1316,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1190,6 +1326,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1199,6 +1339,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1233,6 +1375,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1242,6 +1385,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -1251,6 +1398,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1283,6 +1432,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1292,6 +1442,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -1301,6 +1455,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1333,6 +1489,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1342,6 +1499,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -1351,6 +1512,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -1385,6 +1548,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1394,6 +1558,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -1403,6 +1571,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -1435,6 +1605,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1444,6 +1615,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -1453,6 +1628,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -1487,6 +1664,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1496,6 +1674,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -1505,6 +1687,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -1563,6 +1747,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1600,6 +1785,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -1609,6 +1795,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1618,6 +1808,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1649,16 +1841,15 @@
               }
             ],
             "quarantine": false,
-            "lease": {
-              "attempt": 1,
-              "host": 1,
-              "incarnation": 1,
-              "grantRevision": 1
-            },
+            "lease": null,
             "reservations": [
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1668,6 +1859,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1699,16 +1892,15 @@
               }
             ],
             "quarantine": false,
-            "lease": {
-              "attempt": 1,
-              "host": 1,
-              "incarnation": 1,
-              "grantRevision": 1
-            },
+            "lease": null,
             "reservations": [
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1718,6 +1910,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1752,62 +1946,15 @@
               }
             ],
             "quarantine": false,
-            "lease": {
-              "attempt": 1,
-              "host": 1,
-              "incarnation": 1,
-              "grantRevision": 1
-            },
-            "reservations": [
-              {
-                "id": 0,
-                "attempt": 1,
-                "state": "reserved",
-                "evidence": null,
-                "invocation": null,
-                "auditOk": false,
-                "replyRight": false,
-                "receiptsIssued": 0,
-                "receiptInFlight": false,
-                "journal": "undecided",
-                "fenced": false,
-                "handoffs": 0,
-                "launches": 0
-              }
-            ]
-          }
-        },
-        {
-          "event": {
-            "op": "lease.release",
-            "catalogId": "OP-HOST-06",
-            "attempt": 1
-          },
-          "decision": {
-            "kind": "released",
-            "exclusivityStillHeld": false
-          },
-          "state": {
-            "hosts": [
-              {
-                "host": 1,
-                "enabledRevision": 2,
-                "issuedRevision": 2,
-                "incarnation": 1
-              },
-              {
-                "host": 2,
-                "enabledRevision": 1,
-                "issuedRevision": 1,
-                "incarnation": 1
-              }
-            ],
-            "quarantine": false,
             "lease": null,
             "reservations": [
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1817,6 +1964,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1851,6 +2000,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -1860,6 +2010,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1869,6 +2023,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1904,6 +2060,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -1913,6 +2070,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1922,12 +2083,18 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 2,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1937,6 +2104,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -1971,6 +2140,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -1980,6 +2150,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -1989,12 +2163,18 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 2,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 8,
@@ -2004,6 +2184,722 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoked_lease_cannot_reserve",
+      "initial": {
+        "hosts": [
+          {
+            "host": 1,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          },
+          {
+            "host": 2,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          }
+        ],
+        "quarantine": false,
+        "lease": null,
+        "reservations": []
+      },
+      "steps": [
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "grant.revoke",
+            "catalogId": "OP-EFF-07",
+            "host": 1
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": null,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "grant.issue",
+            "catalogId": "OP-EFF-07",
+            "host": 1
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 2,
+                "issuedRevision": 2,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 2
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "lease-lost",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 2,
+                "issuedRevision": 2,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "invalid-request",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 2,
+                "issuedRevision": 2,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "reclaimed_attempt_number",
+      "initial": {
+        "hosts": [
+          {
+            "host": 1,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          },
+          {
+            "host": 2,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          }
+        ],
+        "quarantine": false,
+        "lease": null,
+        "reservations": []
+      },
+      "steps": [
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "lease.release",
+            "catalogId": "OP-HOST-06",
+            "attempt": 1
+          },
+          "decision": {
+            "kind": "released",
+            "exclusivityStillHeld": false
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 2,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 1,
+              "attempt": 1,
+              "host": 2,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "lease-lost",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 1,
+              "attempt": 1,
+              "host": 2,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "widened_grant_live_lease",
+      "initial": {
+        "hosts": [
+          {
+            "host": 1,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          },
+          {
+            "host": 2,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          }
+        ],
+        "quarantine": false,
+        "lease": null,
+        "reservations": []
+      },
+      "steps": [
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "grant.issue",
+            "catalogId": "OP-EFF-07",
+            "host": 1
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 2,
+                "issuedRevision": 2,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "grant-stale",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 2,
+                "issuedRevision": 2,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2062,6 +2958,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2099,6 +2996,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2108,6 +3006,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2117,6 +3019,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2149,6 +3053,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2158,6 +3063,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2167,6 +3076,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2202,6 +3113,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2211,6 +3123,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2220,6 +3136,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2254,6 +3172,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2263,6 +3182,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2272,6 +3195,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2330,6 +3255,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2367,6 +3293,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2376,6 +3303,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2385,6 +3316,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2416,6 +3349,7 @@
             ],
             "quarantine": true,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2425,6 +3359,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2434,6 +3372,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2469,6 +3409,7 @@
             ],
             "quarantine": true,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2478,6 +3419,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2487,6 +3432,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2518,6 +3465,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2527,6 +3475,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2536,6 +3488,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2570,6 +3524,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2579,6 +3534,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -2588,6 +3547,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2646,6 +3607,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2684,6 +3646,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2721,6 +3684,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2730,6 +3694,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2739,6 +3707,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2773,6 +3743,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2782,6 +3753,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -2791,6 +3766,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2826,6 +3803,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2835,6 +3813,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -2844,6 +3826,371 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "two_effects_one_attempt",
+      "initial": {
+        "hosts": [
+          {
+            "host": 1,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          },
+          {
+            "host": 2,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          }
+        ],
+        "quarantine": false,
+        "lease": null,
+        "reservations": []
+      },
+      "steps": [
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "reserved",
+            "reservation": 1
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              },
+              {
+                "id": 1,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": true,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              },
+              {
+                "id": 1,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 1,
+            "invocation": 8
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "exclusivity-held",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": true,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              },
+              {
+                "id": 1,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2902,6 +4249,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2939,6 +4287,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -2948,6 +4297,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -2957,6 +4310,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -2991,6 +4346,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3000,6 +4356,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3009,6 +4369,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -3041,6 +4403,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3050,6 +4413,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3059,6 +4426,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -3091,6 +4460,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3100,6 +4470,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3109,6 +4483,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -3141,6 +4517,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3150,6 +4527,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3159,6 +4540,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -3195,6 +4578,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3204,6 +4591,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -3244,6 +4633,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3253,6 +4646,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -3311,6 +4706,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3348,6 +4744,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3357,6 +4754,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -3366,6 +4767,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -3400,6 +4803,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3409,6 +4813,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3418,6 +4826,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -3450,6 +4860,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3459,6 +4870,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3468,6 +4883,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -3500,6 +4917,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3509,6 +4927,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3518,6 +4940,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -3550,6 +4974,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3559,6 +4984,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3568,6 +4997,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -3604,6 +5035,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3613,6 +5048,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -3654,6 +5091,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3663,6 +5104,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -3703,6 +5146,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3712,8 +5159,952 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "runtime_fence_after_launch",
+      "initial": {
+        "hosts": [
+          {
+            "host": 1,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          },
+          {
+            "host": 2,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          }
+        ],
+        "quarantine": false,
+        "lease": null,
+        "reservations": []
+      },
+      "steps": [
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": true,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.admitted",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "receipt-issued"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.record-handoff",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "handoff-started"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.launch",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "launched"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 1
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.runtime-fence",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": true,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 1
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reconcile",
+            "catalogId": "OP-EFF-04",
+            "reservation": 0,
+            "invocation": 7,
+            "attempt": 1,
+            "evidence": "runtime-fence"
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "reconciliation-proof-invalid",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": true,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "runtime_fence_before_launch",
+      "initial": {
+        "hosts": [
+          {
+            "host": 1,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          },
+          {
+            "host": 2,
+            "enabledRevision": 1,
+            "issuedRevision": 1,
+            "incarnation": 1
+          }
+        ],
+        "quarantine": false,
+        "lease": null,
+        "reservations": []
+      },
+      "steps": [
+        {
+          "event": {
+            "op": "work.claim",
+            "catalogId": "OP-HOST-04",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "claimed"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": []
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reserve",
+            "catalogId": "OP-EFF-01",
+            "attempt": 1,
+            "host": 1,
+            "grantRevision": 1
+          },
+          "decision": {
+            "kind": "reserved",
+            "reservation": 0
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "reserved",
+                "evidence": null,
+                "invocation": null,
+                "auditOk": false,
+                "replyRight": false,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.consume",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0,
+            "invocation": 7
+          },
+          "decision": {
+            "kind": "admitted",
+            "invocation": 7
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": true,
+                "receiptsIssued": 0,
+                "receiptInFlight": false,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.admitted",
+            "catalogId": "OP-EFF-02",
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "receipt-issued"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "undecided",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 0,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.record-handoff",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "handoff-started"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.runtime-fence",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": true,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "host.launch",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "no-continuation",
+            "catalogCode": false
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "possibly-sent",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": true,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 0
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "effect.reconcile",
+            "catalogId": "OP-EFF-04",
+            "reservation": 0,
+            "invocation": 7,
+            "attempt": 1,
+            "evidence": "runtime-fence"
+          },
+          "decision": {
+            "kind": "settled",
+            "state": "confirmed-absent",
+            "evidence": "runtime-fence"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": {
+              "id": 0,
+              "attempt": 1,
+              "host": 1,
+              "incarnation": 1,
+              "grantRevision": 1
+            },
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "confirmed-absent",
+                "evidence": "runtime-fence",
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": true,
+                "journal": "handoff-started",
+                "fenced": true,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 0
               }
             ]
           }
@@ -3770,6 +6161,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3807,6 +6199,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3816,6 +6209,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -3825,6 +6222,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -3859,6 +6258,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3868,6 +6268,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3877,6 +6281,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -3909,6 +6315,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3918,6 +6325,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3927,6 +6338,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -3959,6 +6372,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -3968,6 +6382,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -3977,6 +6395,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -4009,6 +6429,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4018,6 +6439,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -4027,6 +6452,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4059,6 +6486,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4068,6 +6496,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -4077,6 +6509,8 @@
                 "receiptInFlight": false,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4110,6 +6544,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4119,6 +6554,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "escalated",
                 "evidence": null,
                 "invocation": 7,
@@ -4128,6 +6567,8 @@
                 "receiptInFlight": false,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4165,6 +6606,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4174,6 +6616,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "escalated",
                 "evidence": null,
                 "invocation": 7,
@@ -4183,6 +6629,8 @@
                 "receiptInFlight": false,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4220,6 +6668,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "escalated",
                 "evidence": null,
                 "invocation": 7,
@@ -4229,6 +6681,8 @@
                 "receiptInFlight": false,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4269,6 +6723,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "escalated",
                 "evidence": null,
                 "invocation": 7,
@@ -4278,6 +6736,8 @@
                 "receiptInFlight": false,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4289,9 +6749,7 @@
             "op": "admin.effect.resolve",
             "catalogId": "OP-EFF-04",
             "reservation": 0,
-            "decision": "absent",
-            "senderExclusion": true,
-            "destinationExclusion": false
+            "decision": "absent"
           },
           "decision": {
             "kind": "refused",
@@ -4319,6 +6777,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "escalated",
                 "evidence": null,
                 "invocation": 7,
@@ -4328,6 +6790,59 @@
                 "receiptInFlight": false,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 1
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "hub.verify-sender-exclusion",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "escalated",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": true,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4339,9 +6854,112 @@
             "op": "admin.effect.resolve",
             "catalogId": "OP-EFF-04",
             "reservation": 0,
-            "decision": "absent",
-            "senderExclusion": true,
-            "destinationExclusion": true
+            "decision": "absent"
+          },
+          "decision": {
+            "kind": "refused",
+            "code": "reconciliation-proof-invalid",
+            "catalogCode": true
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "escalated",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": true,
+                "destinationExcluded": false,
+                "handoffs": 1,
+                "launches": 1
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "hub.verify-destination-exclusion",
+            "catalogId": null,
+            "reservation": 0
+          },
+          "decision": {
+            "kind": "ack"
+          },
+          "state": {
+            "hosts": [
+              {
+                "host": 1,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              },
+              {
+                "host": 2,
+                "enabledRevision": 1,
+                "issuedRevision": 1,
+                "incarnation": 1
+              }
+            ],
+            "quarantine": false,
+            "lease": null,
+            "reservations": [
+              {
+                "id": 0,
+                "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
+                "state": "escalated",
+                "evidence": null,
+                "invocation": 7,
+                "auditOk": true,
+                "replyRight": false,
+                "receiptsIssued": 1,
+                "receiptInFlight": false,
+                "journal": "handoff-started",
+                "fenced": false,
+                "senderExcluded": true,
+                "destinationExcluded": true,
+                "handoffs": 1,
+                "launches": 1
+              }
+            ]
+          }
+        },
+        {
+          "event": {
+            "op": "admin.effect.resolve",
+            "catalogId": "OP-EFF-04",
+            "reservation": 0,
+            "decision": "absent"
           },
           "decision": {
             "kind": "settled",
@@ -4369,6 +6987,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "operator-resolved",
                 "evidence": "sender-and-destination-exclusion",
                 "invocation": 7,
@@ -4377,7 +6999,9 @@
                 "receiptsIssued": 1,
                 "receiptInFlight": false,
                 "journal": "handoff-started",
-                "fenced": true,
+                "fenced": false,
+                "senderExcluded": true,
+                "destinationExcluded": true,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4412,6 +7036,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 2,
               "incarnation": 1,
@@ -4421,6 +7046,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "operator-resolved",
                 "evidence": "sender-and-destination-exclusion",
                 "invocation": 7,
@@ -4429,7 +7058,9 @@
                 "receiptsIssued": 1,
                 "receiptInFlight": false,
                 "journal": "handoff-started",
-                "fenced": true,
+                "fenced": false,
+                "senderExcluded": true,
+                "destinationExcluded": true,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -4488,6 +7119,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4525,6 +7157,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4534,6 +7167,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -4543,6 +7180,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -4577,6 +7216,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4586,6 +7226,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -4595,6 +7239,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -4627,6 +7273,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4636,6 +7283,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -4645,6 +7296,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -4677,6 +7330,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4686,6 +7340,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -4695,6 +7353,8 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -4732,6 +7392,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -4741,6 +7402,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -4750,6 +7415,8 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -4787,6 +7454,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -4796,6 +7467,8 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -4830,6 +7503,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -4839,6 +7513,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -4848,6 +7526,8 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -4883,6 +7563,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -4892,6 +7573,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -4901,12 +7586,18 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -4916,6 +7607,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -4950,6 +7643,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -4959,6 +7653,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -4968,12 +7666,18 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 8,
@@ -4983,6 +7687,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -5015,6 +7721,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -5024,6 +7731,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -5033,12 +7744,18 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 8,
@@ -5048,6 +7765,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -5080,6 +7799,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -5089,6 +7809,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -5098,12 +7822,18 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 8,
@@ -5113,6 +7843,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -5145,6 +7877,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -5154,6 +7887,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -5163,12 +7900,18 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 8,
@@ -5178,6 +7921,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -5215,6 +7960,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -5224,6 +7970,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -5233,12 +7983,18 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 8,
@@ -5248,6 +8004,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -5285,6 +8043,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 1,
               "incarnation": 1,
@@ -5294,6 +8053,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -5303,12 +8066,18 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               },
               {
                 "id": 1,
                 "attempt": 2,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 1,
                 "state": "confirmed-applied",
                 "evidence": "confirmed-applied",
                 "invocation": 8,
@@ -5318,6 +8087,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -5379,6 +8150,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5416,6 +8188,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5425,56 +8198,10 @@
               {
                 "id": 0,
                 "attempt": 1,
-                "state": "reserved",
-                "evidence": null,
-                "invocation": null,
-                "auditOk": false,
-                "replyRight": false,
-                "receiptsIssued": 0,
-                "receiptInFlight": false,
-                "journal": "undecided",
-                "fenced": false,
-                "handoffs": 0,
-                "launches": 0
-              }
-            ]
-          }
-        },
-        {
-          "event": {
-            "op": "grant.revoke",
-            "catalogId": "OP-EFF-07",
-            "host": 1
-          },
-          "decision": {
-            "kind": "ack"
-          },
-          "state": {
-            "hosts": [
-              {
                 "host": 1,
-                "enabledRevision": null,
-                "issuedRevision": 1,
-                "incarnation": 1
-              },
-              {
-                "host": 2,
-                "enabledRevision": 1,
-                "issuedRevision": 1,
-                "incarnation": 1
-              }
-            ],
-            "quarantine": false,
-            "lease": {
-              "attempt": 1,
-              "host": 1,
-              "incarnation": 1,
-              "grantRevision": 1
-            },
-            "reservations": [
-              {
-                "id": 0,
-                "attempt": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -5484,6 +8211,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -5516,6 +8245,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5525,6 +8255,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -5534,6 +8268,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -5568,6 +8304,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5577,6 +8314,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -5586,6 +8327,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -5645,6 +8388,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5682,6 +8426,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5691,6 +8436,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -5700,6 +8449,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -5734,6 +8485,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5743,6 +8495,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -5752,6 +8508,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -5784,6 +8542,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5793,6 +8552,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -5802,6 +8565,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -5834,6 +8599,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5843,6 +8609,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -5852,6 +8622,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -5884,6 +8656,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -5893,6 +8666,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -5902,6 +8679,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -5938,6 +8717,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -5947,6 +8730,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -5981,6 +8766,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 2,
               "incarnation": 1,
@@ -5990,6 +8776,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -5999,6 +8789,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -6058,6 +8850,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6095,6 +8888,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6104,6 +8898,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -6113,6 +8911,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6147,6 +8947,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6156,6 +8957,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6165,6 +8970,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6197,6 +9004,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6206,6 +9014,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6215,6 +9027,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6247,6 +9061,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6256,6 +9071,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6265,6 +9084,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6296,6 +9117,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6305,6 +9127,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6314,6 +9140,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6345,6 +9173,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6354,6 +9183,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6363,6 +9196,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6398,6 +9233,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6407,6 +9243,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6416,6 +9256,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6448,6 +9290,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6457,6 +9300,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6466,6 +9313,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6498,6 +9347,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6507,6 +9357,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6516,6 +9370,8 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6550,6 +9406,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6559,6 +9416,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6568,6 +9429,8 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6605,6 +9468,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6614,6 +9478,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "local-burn-attestation",
                 "invocation": 7,
@@ -6623,6 +9491,8 @@
                 "receiptInFlight": true,
                 "journal": "burned-unused",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6682,6 +9552,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6719,6 +9590,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6728,6 +9600,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "reserved",
                 "evidence": null,
                 "invocation": null,
@@ -6737,6 +9613,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6771,6 +9649,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6780,6 +9659,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6789,6 +9672,8 @@
                 "receiptInFlight": false,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6821,6 +9706,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6830,6 +9716,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6839,6 +9729,8 @@
                 "receiptInFlight": true,
                 "journal": "undecided",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 0,
                 "launches": 0
               }
@@ -6871,6 +9763,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6880,6 +9773,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6889,6 +9786,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 0
               }
@@ -6921,6 +9820,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 0,
               "attempt": 1,
               "host": 1,
               "incarnation": 1,
@@ -6930,6 +9830,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6939,6 +9843,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -6975,6 +9881,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "possibly-sent",
                 "evidence": null,
                 "invocation": 7,
@@ -6984,6 +9894,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -7025,6 +9937,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "runtime-fence",
                 "invocation": 7,
@@ -7034,6 +9950,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }
@@ -7068,6 +9986,7 @@
             ],
             "quarantine": false,
             "lease": {
+              "id": 1,
               "attempt": 2,
               "host": 2,
               "incarnation": 1,
@@ -7077,6 +9996,10 @@
               {
                 "id": 0,
                 "attempt": 1,
+                "host": 1,
+                "grantRevision": 1,
+                "incarnation": 1,
+                "lease": 0,
                 "state": "confirmed-absent",
                 "evidence": "runtime-fence",
                 "invocation": 7,
@@ -7086,6 +10009,8 @@
                 "receiptInFlight": true,
                 "journal": "handoff-started",
                 "fenced": false,
+                "senderExcluded": false,
+                "destinationExcluded": false,
                 "handoffs": 1,
                 "launches": 1
               }

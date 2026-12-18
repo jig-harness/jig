@@ -11,31 +11,47 @@ can map each step to one request.
 ## Domains
 
 Hosts, attempts, reservations and invocations are arbitrary natural numbers.
-Reservation identifiers are allocated in order by `effect.reserve`; every
-other identifier is chosen by the caller. Grant revisions and incarnations
-are natural numbers that only grow. The partition holds one shared branch
-and work-item lease, so exclusivity has one slot. Clocks are abstracted:
-lease expiry is its own event, and receipt deadlines, suspend detection and
-retry windows are outside the model. One effect kind stands for launches,
-pushes and merges; its uncertain state `possiblySent` covers the catalog's
-`possibly-started`, `running` and `possibly-sent`.
+Reservation identifiers are allocated in order by `effect.reserve` and lease
+identifiers by `work.claim`; neither is ever reused. Every other identifier
+is chosen by the caller. Grant revisions and incarnations are natural
+numbers that only grow. The partition holds one shared branch and work-item
+lease, so exclusivity has one slot, and at most one admitted effect is
+unsettled at a time. Clocks are abstracted: lease expiry is its own event,
+and receipt deadlines, suspend detection and retry windows are outside the
+model. One effect kind stands for launches, pushes and merges; its uncertain
+state `possiblySent` covers the catalog's `possibly-started`, `running` and
+`possibly-sent`, and its one runtime or transport call is `launch`.
 
 ## Assumptions
 
 - Each hub step is one atomic, serialized work-partition transaction whose
-  recovery-log append is fenced, so a crash loses only the volatile right to
-  answer a consume and never a committed decision.
+  recovery-log append and signing are fenced, so a crash loses only the
+  volatile right to answer a consume and never a committed decision. The
+  separate append and commit steps of the single-reservation experiment in
+  `design/hub-storage/proof/` are collapsed into one atomic `effect.consume`
+  step by this assumption.
 - Receipts are signed and bound to their reservation and invocation, and
   the host verifies that binding before a handoff.
 - The host's admission journal and its rollback guard never roll back, and
   a host crash ends every invocation it was running.
 - Every typed settlement proof the hub accepts is authentic: an applied or
   refused result reports a real handoff, a burn attestation reports a
-  journal that never started a handoff, and a runtime or sender fence
-  really bars any later start. The model reads those facts from the host's
-  journal and fence instead of from signatures.
+  journal that never started a handoff, a runtime fence really bars any
+  later start, and a verified sender or destination exclusion holds. The
+  model reads those facts from the host's journal, fence and exclusion
+  state instead of from signatures.
 - Requests are authenticated, so a request names the host, incarnation and
   reservation it was issued for.
+
+## What an absent settlement means
+
+`confirmed-absent` on the host route means the invocation never made its
+runtime or transport call and never can: a burn attestation shows no
+handoff started, and a runtime fence counts only if it landed before the
+call. The catalog limits the runtime fence to launches, so for a push or
+merge that was handed off the only route to absence is
+`admin.effect.resolve`, which needs both a verified sender exclusion and a
+verified destination exclusion.
 
 Under those assumptions `reachable_safe` proves `Safe` for every finite
 history from `init`, whatever its order, duplication, loss or crashes.
@@ -46,8 +62,9 @@ namespace JigFormal.HubAdmission.Model
 
 /-! ## Vocabulary -/
 
-/-- Why a step refused. The first group are the catalog's reply codes; the
-    last four are host-local or internal outcomes that no hub reply carries. -/
+/-- Why a step refused. The first group are reply codes the catalog lists for
+    the operation that returns them; the last five are host-local or internal
+    outcomes that no hub reply carries. -/
 inductive Refusal where
   | grantStale
   | incarnationFenced
@@ -62,6 +79,7 @@ inductive Refusal where
   | receiptUnusable
   | handoffAlreadyDecided
   | noContinuation
+  | noInvocation
   deriving DecidableEq, Repr
 
 def Refusal.code : Refusal → String
@@ -78,10 +96,12 @@ def Refusal.code : Refusal → String
   | .receiptUnusable => "receipt-unusable"
   | .handoffAlreadyDecided => "handoff-already-decided"
   | .noContinuation => "no-continuation"
+  | .noInvocation => "no-invocation"
 
 /-- Whether the code is one of the catalog's reply codes. -/
 def Refusal.catalog : Refusal → Bool
-  | .noReplyRight | .receiptUnusable | .handoffAlreadyDecided | .noContinuation => false
+  | .noReplyRight | .receiptUnusable | .handoffAlreadyDecided | .noContinuation
+  | .noInvocation => false
   | _ => true
 
 /-- A terminal settlement, named with the evidence that produced it. -/
@@ -131,10 +151,11 @@ inductive Evidence where
   | operatorResolved
   deriving DecidableEq, Repr
 
-/-- An administrator's `admin.effect.resolve` decision and its proofs. -/
+/-- An administrator's `admin.effect.resolve` decision. The proofs it needs
+    are read from the state, never from the request. -/
 inductive AdminDecision where
-  | applied (appliedEvidence : Bool)
-  | absent (senderExclusion destinationExclusion : Bool)
+  | applied
+  | absent
   deriving DecidableEq, Repr
 
 inductive Event where
@@ -178,6 +199,12 @@ inductive Event where
   | launch (r : Nat)
   /-- The host places an operating-system or runtime fence on the invocation. -/
   | runtimeFence (r : Nat)
+  /-- The hub verifies a sender exclusion: the invocation's sender can no
+      longer start or send. -/
+  | senderExclude (r : Nat)
+  /-- The hub verifies a destination exclusion: no request of the invocation
+      can still commit at the destination. -/
+  | destinationExclude (r : Nat)
   /-- `effect.reconcile` on the host route. -/
   | reconcile (r inv attempt : Nat) (ev : Evidence)
   /-- `effect.escalate`. -/
@@ -208,6 +235,8 @@ inductive Decision where
 /-! ## State -/
 
 structure Lease where
+  /-- Allocated by `work.claim`; never reused. -/
+  id : Nat
   attempt : Nat
   host : Nat
   inc : Nat
@@ -231,6 +260,8 @@ structure State where
   quarantine : Bool
   /-- The shared branch and work-item lease. -/
   lease : Option Lease
+  /-- The next lease identifier. -/
+  nextLease : Nat
   /-- The next reservation identifier; every later one is still free. -/
   next : Nat
   phase : Nat → Phase
@@ -240,10 +271,13 @@ structure State where
   resInc : Nat → Nat
   /-- The grant revision the reservation was checked under. -/
   resRev : Nat → Nat
+  /-- The lease the reservation was made under. -/
+  resLease : Nat → Nat
   /-- The invocation bound at admission. -/
   invocation : Nat → Option Nat
   /-- Audit record: at admission the checked revision was the enabled one,
-      the creating incarnation was live and no quarantine was active. -/
+      the creating incarnation was live, no quarantine was active and the
+      live lease was the reservation's own under an enabled revision. -/
   auditOk : Nat → Bool
   /-- Volatile right to answer the original consume request. -/
   pending : Nat → Bool
@@ -256,8 +290,12 @@ structure State where
   journal : Nat → Journal
   /-- Volatile continuation after the `handoff-started` write. -/
   ready : Nat → Bool
-  /-- A runtime or sender fence bars any later start. -/
+  /-- A runtime fence bars any later start. -/
   fenced : Nat → Bool
+  /-- A verified sender exclusion bars the sender. -/
+  senderExcluded : Nat → Bool
+  /-- A verified destination exclusion: nothing in flight can still commit. -/
+  destinationExcluded : Nat → Bool
   /-- Handoffs recorded (observed only). -/
   handoffs : Nat → Nat
   /-- Runtime or transport calls (observed only). -/
@@ -270,12 +308,14 @@ def init : State where
   incarnation := fun _ => 1
   quarantine := false
   lease := none
+  nextLease := 0
   next := 0
   phase := fun _ => .free
   resHost := fun _ => 0
   resAttempt := fun _ => 0
   resInc := fun _ => 0
   resRev := fun _ => 0
+  resLease := fun _ => 0
   invocation := fun _ => none
   auditOk := fun _ => false
   pending := fun _ => false
@@ -285,13 +325,16 @@ def init : State where
   journal := fun _ => .empty
   ready := fun _ => false
   fenced := fun _ => false
+  senderExcluded := fun _ => false
+  destinationExcluded := fun _ => false
   handoffs := fun _ => 0
   launches := fun _ => 0
 
 /-- Deliberate faults for the negative controls. The real transition has
     every flag off. -/
 structure Fault where
-  /-- Admit when some revision is enabled instead of the checked one. -/
+  /-- Admit when some revision is enabled instead of the checked one, for
+      the reservation and for its lease. -/
   anyGrant : Bool := false
   /-- Let a rival claim once the lease is gone, ignoring unsettled effects. -/
   rivalAfterExpiry : Bool := false
@@ -330,7 +373,7 @@ def reconcileWith (f : Fault) (s : State) (r : Nat) : Evidence → State × Deci
     if s.journal r = .burnedUnused then settle s r .absentByBurn
     else (s, .refused .reconciliationProofInvalid)
   | .runtimeFence =>
-    if s.fenced r = true then settle s r .absentByFence
+    if s.fenced r = true ∧ s.launches r = 0 then settle s r .absentByFence
     else (s, .refused .reconciliationProofInvalid)
   | .bareAbsenceRead =>
     if f.bareReadSettles then settle s r .absentByFence
@@ -338,7 +381,12 @@ def reconcileWith (f : Fault) (s : State) (r : Nat) : Evidence → State × Deci
   | .operatorResolved => (s, .refused .invalidRequest)
 
 def stepWith (f : Fault) (s : State) : Event → State × Decision
-  | .grantRevoke h => ({ s with grant := upd s.grant h none }, .ack)
+  | .grantRevoke h =>
+    ({ s with
+        grant := upd s.grant h none
+        lease := match s.lease with
+          | some l => if l.host = h then none else some l
+          | none => none }, .ack)
   | .grantIssue h =>
     ({ s with grant := upd s.grant h (some (s.issued h + 1)),
               issued := upd s.issued h (s.issued h + 1) }, .ack)
@@ -351,8 +399,10 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
     else if s.lease.isSome || !(f.rivalAfterExpiry || noOpen s) then
       (s, .refused .exclusivityHeld)
     else
-      ({ s with lease := some { attempt := a, host := h, inc := s.incarnation h, rev := rev } },
-        .claimed)
+      ({ s with
+          lease := some { id := s.nextLease, attempt := a, host := h, inc := s.incarnation h,
+                          rev := rev }
+          nextLease := s.nextLease + 1 }, .claimed)
   | .renew a =>
     match s.lease with
     | none => (s, .refused .leaseLost)
@@ -364,7 +414,7 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
       else (s, .renewed)
   | .release a =>
     if s.lease.map Lease.attempt = some a then ({ s with lease := none }, .released (!noOpen s))
-    else (s, .refused .leaseLost)
+    else (s, .refused .notFound)
   | .expire => ({ s with lease := none }, .released (!noOpen s))
   | .reserve a h rev =>
     match s.lease with
@@ -381,7 +431,8 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
             resHost := upd s.resHost s.next h
             resAttempt := upd s.resAttempt s.next a
             resInc := upd s.resInc s.next l.inc
-            resRev := upd s.resRev s.next rev }, .reserved s.next)
+            resRev := upd s.resRev s.next rev
+            resLease := upd s.resLease s.next l.id }, .reserved s.next)
   | .consume r inv =>
     match s.phase r with
     | .free => (s, .refused .invalidRequest)
@@ -390,15 +441,21 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
       if s.quarantine then (s, .refused .quarantineActive)
       else if s.resInc r ≠ s.incarnation (s.resHost r) then (s, .refused .incarnationFenced)
       else if !grantOk f s (s.resHost r) (s.resRev r) then (s, .refused .grantStale)
-      else if s.lease.map Lease.attempt ≠ some (s.resAttempt r) then (s, .refused .leaseLost)
-      else
-        ({ s with
-            phase := upd s.phase r .possiblySent
-            invocation := upd s.invocation r (some inv)
-            pending := upd s.pending r true
-            auditOk := upd s.auditOk r
-              (s.grant (s.resHost r) == some (s.resRev r) &&
-                s.resInc r == s.incarnation (s.resHost r) && !s.quarantine) }, .admitted inv)
+      else match s.lease with
+        | none => (s, .refused .leaseLost)
+        | some l =>
+          if l.id ≠ s.resLease r ∨ l.attempt ≠ s.resAttempt r then (s, .refused .leaseLost)
+          else if !grantOk f s l.host l.rev then (s, .refused .grantStale)
+          else if !noOpen s then (s, .refused .exclusivityHeld)
+          else
+            ({ s with
+                phase := upd s.phase r .possiblySent
+                invocation := upd s.invocation r (some inv)
+                pending := upd s.pending r true
+                auditOk := upd s.auditOk r
+                  (s.grant (s.resHost r) == some (s.resRev r) &&
+                    s.resInc r == s.incarnation (s.resHost r) && !s.quarantine &&
+                    l.id == s.resLease r && s.grant l.host == some l.rev) }, .admitted inv)
     | _ => (s, .refused .alreadyConsumed)
   | .reply r =>
     if s.pending r then
@@ -414,7 +471,8 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
       ({ s with pending := fun r => (s.phase r).consumed }, .ack)
     else (s, .ack)
   | .recordHandoff r =>
-    if s.packet r && !s.dead r && s.journal r == .empty && !s.fenced r then
+    if s.packet r && !s.dead r && s.journal r == .empty && !s.fenced r &&
+        !s.senderExcluded r then
       ({ s with
           journal := upd s.journal r .handoffStarted
           ready := upd s.ready r true
@@ -439,7 +497,17 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
   | .runtimeFence r =>
     if r < s.next then
       ({ s with fenced := upd s.fenced r true, ready := upd s.ready r false }, .ack)
-    else (s, .refused .notFound)
+    else (s, .refused .noInvocation)
+  | .senderExclude r =>
+    if r < s.next then
+      ({ s with
+          senderExcluded := upd s.senderExcluded r true
+          ready := upd s.ready r false }, .ack)
+    else (s, .refused .noInvocation)
+  | .destinationExclude r =>
+    if r < s.next then
+      ({ s with destinationExcluded := upd s.destinationExcluded r true }, .ack)
+    else (s, .refused .noInvocation)
   | .reconcile r inv a ev =>
     if ev = .operatorResolved then (s, .refused .invalidRequest)
     else if s.phase r ≠ .possiblySent then (s, .refused .reconciliationProofInvalid)
@@ -448,7 +516,7 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
     else reconcileWith f s r ev
   | .escalate r inv =>
     if s.phase r ≠ .possiblySent then (s, .refused .invalidRequest)
-    else if s.invocation r ≠ some inv then (s, .refused .reconciliationProofInvalid)
+    else if s.invocation r ≠ some inv then (s, .refused .notFound)
     else ({ s with phase := upd s.phase r .escalated }, .escalated)
   | .abandon r =>
     match s.phase r with
@@ -459,15 +527,12 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
   | .adminResolve r d =>
     if s.phase r ≠ .escalated then (s, .refused .invalidRequest)
     else match d with
-      | .applied ev =>
-        if ev && s.journal r == .handoffStarted then settle s r .operatorApplied
+      | .applied =>
+        if s.journal r = .handoffStarted then settle s r .operatorApplied
         else (s, .refused .reconciliationProofInvalid)
-      | .absent sender dest =>
-        if sender && dest then
-          ({ s with
-              phase := upd s.phase r (.settled .operatorAbsent)
-              fenced := upd s.fenced r true
-              ready := upd s.ready r false }, .settled .operatorAbsent)
+      | .absent =>
+        if s.senderExcluded r = true ∧ s.destinationExcluded r = true then
+          settle s r .operatorAbsent
         else (s, .refused .reconciliationProofInvalid)
 
 /-- The real transition: no fault. -/
@@ -488,28 +553,35 @@ def ResInv (s : State) (r : Nat) : Prop :=
   (s.journal r ≠ .handoffStarted → s.handoffs r = 0) ∧
   s.launches r ≤ s.handoffs r ∧
   (s.ready r = true →
-    s.journal r = .handoffStarted ∧ s.launches r = 0 ∧ s.fenced r = false) ∧
+    s.journal r = .handoffStarted ∧ s.launches r = 0 ∧ s.fenced r = false ∧
+      s.senderExcluded r = false) ∧
   ((s.phase r).consumed = true → s.auditOk r = true ∧ (s.invocation r).isSome = true) ∧
   (s.phase r = .settled .confirmedApplied ∨ s.phase r = .settled .definiteRefusal ∨
     s.phase r = .settled .operatorApplied → s.journal r = .handoffStarted) ∧
   (s.phase r = .settled .absentByBurn → s.journal r = .burnedUnused) ∧
-  (s.phase r = .settled .absentByFence ∨ s.phase r = .settled .operatorAbsent →
-    s.fenced r = true) ∧
-  ((s.phase r).isOpen = true → ∀ l, s.lease = some l → l.attempt = s.resAttempt r)
+  (s.phase r = .settled .absentByFence → s.fenced r = true ∧ s.launches r = 0) ∧
+  (s.phase r = .settled .operatorAbsent →
+    s.senderExcluded r = true ∧ s.destinationExcluded r = true) ∧
+  ((s.phase r).isOpen = true → ∀ l, s.lease = some l →
+    l.attempt = s.resAttempt r ∧ l.id = s.resLease r)
 
 def Safe (s : State) : Prop :=
   (∀ r, ResInv s r) ∧
-  (∀ r r', (s.phase r).isOpen = true → (s.phase r').isOpen = true →
-    s.resAttempt r = s.resAttempt r') ∧
+  (∀ r r', (s.phase r).isOpen = true → (s.phase r').isOpen = true → r = r') ∧
   (∀ h v, s.grant h = some v → v ≤ s.issued h)
 
 /-- `Safe` holds before any event. -/
 theorem initial : Safe init := by
   simp [Safe, ResInv, init, Phase.isOpen, Phase.consumed]
 
-/-- `ResInv` holds for every reservation after any step. Each guard in
-    `stepWith` reaches the proof as a split hypothesis, so dropping one
-    leaves its case open. -/
+set_option maxHeartbeats 4000000 in
+/-- `ResInv` holds for every reservation after any step. The proof splits on
+    every guard in `stepWith`, but not every guard is needed for `Safe`:
+    some refusals give the catalog's answer rather than protect an
+    invariant. The decision-level theorems below pin those guards down
+    (`claim_refused_while_lease_live`, `claim_refused_stale_grant`,
+    `renew_refused_under_quarantine`, `no_handoff_after_host_crash` and the
+    consume refusals). -/
 theorem preserves_res (s : State) (e : Event) (h : Safe s) (r : Nat) :
     ResInv (step s e).1 r := by
   obtain ⟨hi, _, _⟩ := h
@@ -519,13 +591,12 @@ theorem preserves_res (s : State) (e : Event) (h : Safe s) (r : Nat) :
     first
     | exact hr
     | (unfold ResInv at hr ⊢
-       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
          grind [Phase.isOpen, Phase.consumed, upd, noOpen_open])
 
-/-- Every unsettled admitted effect belongs to one attempt. -/
+/-- At most one admitted effect is unsettled at a time. -/
 theorem preserves_open (s : State) (e : Event) (h : Safe s) (r r' : Nat) :
-    ((step s e).1.phase r).isOpen = true → ((step s e).1.phase r').isOpen = true →
-    (step s e).1.resAttempt r = (step s e).1.resAttempt r' := by
+    ((step s e).1.phase r).isOpen = true → ((step s e).1.phase r').isOpen = true → r = r' := by
   obtain ⟨hi, ho, _⟩ := h
   have hr := hi r
   have hr' := hi r'
@@ -578,13 +649,17 @@ theorem refusal_unchanged (s : State) (e : Event) (c : Refusal) :
     (repeat' split) <;> simp
 
 /-- `effect.consume` admits only a reserved reservation whose checked grant
-    revision is the enabled one, whose creating incarnation is live, with no
-    quarantine and under its own attempt's lease. -/
+    revision is the enabled one and whose creating incarnation is live, with
+    no quarantine, under the reservation's own live lease (the one it was
+    reserved under, identified by its lease identifier), only while that
+    lease's revision is still enabled, and only when no other admitted effect
+    is unsettled. -/
 theorem consume_admits_only_under_live_authority (s : State) (r inv i : Nat) :
     (step s (.consume r inv)).2 = .admitted i →
     s.phase r = .reserved ∧ s.grant (s.resHost r) = some (s.resRev r) ∧
     s.resInc r = s.incarnation (s.resHost r) ∧ s.quarantine = false ∧
-    s.lease.map Lease.attempt = some (s.resAttempt r) := by
+    (∃ l, s.lease = some l ∧ l.id = s.resLease r ∧ l.attempt = s.resAttempt r ∧
+      s.grant l.host = some l.rev) ∧ noOpen s = true := by
   simp only [step, stepWith, grantOk]
   (repeat' split) <;> simp_all
 
@@ -638,6 +713,31 @@ theorem stale_revision_refused (s : State) (r inv : Nat)
     step s (.consume r inv) = (s, .refused .grantStale) := by
   simp [step, stepWith, grantOk, hp, hq, hi, hg]
 
+/-- A claim is refused while any lease is live. -/
+theorem claim_refused_while_lease_live (s : State) (l : Lease) (hl : s.lease = some l)
+    (a h v : Nat) : (step s (.claim a h v)).2 ≠ .claimed ∧ (step s (.claim a h v)).1 = s := by
+  simp only [step, stepWith]
+  repeat' split
+  all_goals simp_all
+
+/-- A claim under a revision that is not the host's enabled one is refused
+    `grant-stale`. -/
+theorem claim_refused_stale_grant (s : State) (a h v : Nat) (hq : s.quarantine = false)
+    (hg : s.grant h ≠ some v) : step s (.claim a h v) = (s, .refused .grantStale) := by
+  simp [step, stepWith, hq, hg]
+
+/-- `lease.renew` is refused `quarantine-active` while the restore fence is
+    closed. -/
+theorem renew_refused_under_quarantine (s : State) (l : Lease) (hl : s.lease = some l)
+    (hq : s.quarantine = true) : step s (.renew l.attempt) = (s, .refused .quarantineActive) := by
+  simp [step, stepWith, hl, hq]
+
+/-- A revocation drops the host's live lease, so nothing reserved under it
+    can be consumed. -/
+theorem revoke_drops_lease (s : State) (l : Lease) (hl : s.lease = some l) :
+    (step s (.grantRevoke l.host)).1.lease = none := by
+  simp [step, stepWith, hl]
+
 /-- `grant.issue` enables a revision strictly above any the host held. -/
 theorem grant_issue_strictly_higher (s : State) (h : Safe s) (x v : Nat)
     (hv : s.grant x = some v) :
@@ -652,12 +752,12 @@ theorem grant_issue_strictly_higher (s : State) (h : Safe s) (x v : Nat)
 def Holds (s : State) (a : Nat) : Prop :=
   s.lease.map Lease.attempt = some a ∨ ∃ r, (s.phase r).isOpen = true ∧ s.resAttempt r = a
 
-/-- A live lease belongs to the attempt of every unsettled admitted effect. -/
+/-- A live lease is the lease of every unsettled admitted effect. -/
 theorem lease_matches_open (s : State) (h : Safe s) (r : Nat) (hr : (s.phase r).isOpen = true) :
-    ∀ l, s.lease = some l → l.attempt = s.resAttempt r := by
+    ∀ l, s.lease = some l → l.attempt = s.resAttempt r ∧ l.id = s.resLease r := by
   have := h.1 r
   unfold ResInv at this
-  exact this.2.2.2.2.2.2.2.2.2.2.2.2.2 hr
+  exact this.2.2.2.2.2.2.2.2.2.2.2.2.2.2 hr
 
 /-- At most one attempt holds exclusivity. -/
 theorem one_holder (s : State) (h : Safe s) (a b : Nat) (ha : Holds s a) (hb : Holds s b) :
@@ -669,7 +769,7 @@ theorem one_holder (s : State) (h : Safe s) (a b : Nat) (ha : Holds s a) (hb : H
     cases hl : s.lease <;> simp_all
   · have := lease_matches_open s h r hr
     cases hl : s.lease <;> simp_all
-  · exact h.2.1 r r' hr hr'
+  · rw [h.2.1 r r' hr hr']
 
 /-- An unsettled admitted effect has an allocated reservation identifier. -/
 theorem open_allocated (s : State) (h : Safe s) (r : Nat) (hr : (s.phase r).isOpen = true) :
@@ -786,27 +886,30 @@ theorem settled_stable_trace (s : State) (hs : Safe s) (trace : List Event) (r :
   | nil => exact h
   | cons e rest ih => exact ih _ (preserves s e hs) (settled_stable s hs e r o h)
 
-/-- An absent settlement means either no handoff ever started or a fence
-    bars any later start. -/
+/-- What an absent settlement guarantees. On the host route, by burn
+    attestation or runtime fence, the invocation never made its runtime or
+    transport call; after a runtime fence none can start later. An operator's
+    absent settlement means a verified sender exclusion and a verified
+    destination exclusion both held, and the sender can no longer start. -/
 theorem absent_settlement_sound (s : State) (h : Safe s) (r : Nat) :
     (s.phase r = .settled .absentByBurn → s.handoffs r = 0 ∧ s.launches r = 0) ∧
-    (s.phase r = .settled .absentByFence ∨ s.phase r = .settled .operatorAbsent →
-      s.fenced r = true ∧ s.ready r = false) := by
+    (s.phase r = .settled .absentByFence →
+      s.launches r = 0 ∧ s.fenced r = true ∧ s.ready r = false) ∧
+    (s.phase r = .settled .operatorAbsent →
+      s.senderExcluded r = true ∧ s.destinationExcluded r = true ∧ s.ready r = false) := by
   have hr := h.1 r
   unfold ResInv at hr
-  constructor
-  · intro hp
-    have hb := hr.2.2.2.2.2.2.2.2.2.2.2.1 hp
-    have h0 := hr.2.2.2.2.2.2.1 (by simp [hb])
-    have := hr.2.2.2.2.2.2.2.1
-    omega
-  · intro hp
-    have hf := hr.2.2.2.2.2.2.2.2.2.2.2.2.1 hp
-    refine ⟨hf, ?_⟩
-    cases hready : s.ready r
-    · rfl
-    · have := hr.2.2.2.2.2.2.2.2.1 hready
-      simp_all
+  refine ⟨fun hp => ?_, fun hp => ?_, fun hp => ?_⟩ <;> grind
+
+/-- A host-route absent settlement never follows a runtime or transport
+    call. -/
+theorem host_absent_never_launched (s : State) (h : Safe s) (r : Nat)
+    (hp : s.phase r = .settled .absentByBurn ∨ s.phase r = .settled .absentByFence) :
+    s.launches r = 0 := by
+  have := absent_settlement_sound s h r
+  rcases hp with hp | hp
+  · exact (this.1 hp).2
+  · exact (this.2.1 hp).1
 
 /-! ## Single-use admission and one-use handoff -/
 
@@ -921,14 +1024,39 @@ theorem reachable_settled_stable (trace suffix : List Event) (r : Nat) (o : Outc
     (h : (run trace).phase r = .settled o) : (runFrom (run trace) suffix).phase r = .settled o :=
   settled_stable_trace _ (reachable_safe trace) suffix r o h
 
-/-- After any history, an absent settlement is backed by a journal that never
-    started a handoff or by a fence that bars any later start. -/
+/-- After any history, a host-route absent settlement follows no runtime or
+    transport call, and an operator's absent settlement rests on verified
+    sender and destination exclusions. -/
 theorem reachable_absent_sound (trace : List Event) (r : Nat) :
-    ((run trace).phase r = .settled .absentByBurn →
-      (run trace).handoffs r = 0 ∧ (run trace).launches r = 0) ∧
-    ((run trace).phase r = .settled .absentByFence ∨
-        (run trace).phase r = .settled .operatorAbsent →
-      (run trace).fenced r = true ∧ (run trace).ready r = false) :=
+    let s := run trace
+    (s.phase r = .settled .absentByBurn → s.handoffs r = 0 ∧ s.launches r = 0) ∧
+    (s.phase r = .settled .absentByFence →
+      s.launches r = 0 ∧ s.fenced r = true ∧ s.ready r = false) ∧
+    (s.phase r = .settled .operatorAbsent →
+      s.senderExcluded r = true ∧ s.destinationExcluded r = true ∧ s.ready r = false) :=
   absent_settlement_sound _ (reachable_safe trace) r
+
+/-! ## Host crashes -/
+
+/-- An ended invocation stays ended, and records no further handoff. -/
+theorem dead_keeps_handoffs (s : State) (e : Event) (r : Nat) (h : s.dead r = true) :
+    (step s e).1.dead r = true ∧ (step s e).1.handoffs r = s.handoffs r := by
+  cases e <;> simp only [step, stepWith, settle, reconcileWith, grantOk] <;>
+    (repeat' split) <;> grind [upd]
+
+/-- After `host.crash`, no later history records a handoff for a
+    reservation that host made. -/
+theorem no_handoff_after_host_crash (s : State) (h r : Nat) (hn : r < s.next)
+    (hh : s.resHost r = h) (suffix : List Event) :
+    (runFrom (step s (.hostCrash h)).1 suffix).handoffs r = s.handoffs r := by
+  have closed (events : List Event) (t : State) (hd : t.dead r = true) :
+      (runFrom t events).handoffs r = t.handoffs r := by
+    induction events generalizing t with
+    | nil => rfl
+    | cons e rest ih =>
+      have keep := dead_keeps_handoffs t e r hd
+      exact (ih _ keep.1).trans keep.2
+  have := closed suffix (step s (.hostCrash h)).1 (by simp [step, stepWith, hn, hh])
+  simpa [step, stepWith] using this
 
 end JigFormal.HubAdmission.Model

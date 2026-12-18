@@ -17,10 +17,16 @@ Today [Jig's models](../formal/README.md) include [Lean 4](../GLOSSARY.md#lean)
 proofs for delegated merge and drive leases. Their generated examples
 run against real [TypeScript](../GLOSSARY.md). The dashboard settlement proofs have no
 such replay yet. The [hub admission model](../formal/JigFormal/HubAdmission/Model.lean)
-proves, for every finite history of one work partition, single-use
-admission, one handoff per receipt, revocation and incarnation fencing,
-one exclusivity holder across competing attempts and settlement only
-from typed evidence. Its [typed examples](../formal/vectors/hub-admission.json)
+proves parts of the [verification matrix](hub-protocol/verification-matrix.md)'s theorems 1, 3 and 4 for every
+finite history of one work partition, over `OP-EFF-01`, `OP-EFF-02`,
+`OP-EFF-04`, `OP-EFF-07`, `OP-EFF-08`, `OP-EFF-09`, `OP-HOST-04`,
+`OP-HOST-05`, `OP-HOST-06` and `OP-ID-06`: single-use admission under the
+reservation's own lease, one handoff per receipt, revocation and
+incarnation fencing, one exclusivity holder across competing attempts and
+settlement only from typed evidence. A host-route absent settlement there
+means the invocation never made its runtime or transport call; a
+handed-off write reaches absence only with a verified destination
+exclusion. Its [typed examples](../formal/vectors/hub-admission.json)
 wait for a hub implementation to replay against; until then Bun checks
 each recorded step against the same rules. Source invalidation,
 `work.result` proposals, the burn attestation's hash chain, the

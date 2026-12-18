@@ -9,8 +9,9 @@ what the real transition decides, and the vector generator replays the
 same histories into `formal/vectors/hub-admission.json`.
 
 The negative controls run a history through a deliberately faulty
-transition (`Fault`) and show it reaching a state `Safe` forbids, while the
-real transition refuses the step that would get there.
+transition (`Fault`) and show the reached state breaks `ResInv` or the
+one-holder rule, while the real transition refuses the step that would get
+there.
 -/
 
 namespace JigFormal.HubAdmission.Scenarios
@@ -51,10 +52,26 @@ def duplicateReceipt : List Event :=
 
 /-- The six-step stale-grant race: a reservation checked under revision 1
     is consumed after revocation and a regrant at revision 2. The stale
-    consume is refused; a fresh request under revision 2 is admitted. -/
+    consume is refused; a fresh claim and request under revision 2 is
+    admitted. -/
 def staleGrantRace : List Event :=
   [claim 1 1 1, reserve 1 1 1, grantRevoke 1, grantIssue 1, consume 0 7,
-   release 1, claim 2 1 2, reserve 2 1 2, consume 1 8]
+   claim 2 1 2, reserve 2 1 2, consume 1 8]
+
+/-- A revocation drops the lease claimed under the old revision, so a
+    reservation under the regranted revision cannot ride on it. -/
+def revokedLeaseCannotReserve : List Event :=
+  [claim 1 1 1, grantRevoke 1, grantIssue 1, reserve 1 1 2, consume 0 7]
+
+/-- A reservation made under a released lease is not revived by a new claim
+    that reuses the attempt number: the new lease has a new identifier. -/
+def reclaimedAttemptNumber : List Event :=
+  [claim 1 1 1, reserve 1 1 1, release 1, claim 1 2 1, consume 0 7]
+
+/-- A higher revision is enabled while the lease and reservation checked
+    under the old one are still live; the consume is refused. -/
+def widenedGrantLiveLease : List Event :=
+  [claim 1 1 1, reserve 1 1 1, grantIssue 1, consume 0 7]
 
 /-- `host.hello` advances the incarnation; a consume and a renewal from the
     previous incarnation are refused. -/
@@ -66,10 +83,15 @@ def incarnationFence : List Event :=
 def quarantine : List Event :=
   [claim 1 1 1, reserve 1 1 1, restoreFence, consume 0 7, restoreOpen, consume 0 7]
 
-/-- A rival attempt cannot claim the held lease, and two invocations racing
-    to consume one reservation leave only the first admitted. -/
+/-- A rival attempt cannot claim the held lease, and of two invocations racing
+    to consume one reservation only the first is admitted. -/
 def competingAttempts : List Event :=
   [claim 1 1 1, claim 2 2 1, reserve 1 1 1, consume 0 7, consume 0 8]
+
+/-- One attempt reserves twice; the second consume is refused while the
+    first effect is unsettled. -/
+def twoEffectsOneAttempt : List Event :=
+  [claim 1 1 1, reserve 1 1 1, reserve 1 1 1, consume 0 7, consume 1 8]
 
 /-- The holder's lease expires while its handed-off send is unresolved. A
     rival claim is still refused. -/
@@ -83,14 +105,28 @@ def uncertainBareRead : List Event :=
   [claim 1 1 1, reserve 1 1 1, consume 0 7, reply 0, recordHandoff 0, launch 0,
    expire, reconcile 0 7 1 .bareAbsenceRead, claim 2 2 1]
 
+/-- A runtime fence placed after the launch ran cannot settle the effect as
+    absent. -/
+def runtimeFenceAfterLaunch : List Event :=
+  [claim 1 1 1, reserve 1 1 1, consume 0 7, reply 0, recordHandoff 0, launch 0,
+   runtimeFence 0, reconcile 0 7 1 .runtimeFence]
+
+/-- A runtime fence placed before the continuation ran bars the launch and
+    settles the effect as absent. -/
+def runtimeFenceBeforeLaunch : List Event :=
+  [claim 1 1 1, reserve 1 1 1, consume 0 7, reply 0, recordHandoff 0, runtimeFence 0,
+   launch 0, reconcile 0 7 1 .runtimeFence]
+
 /-- The host crashes after the handoff and escalates. The host route cannot
-    claim an operator resolution, releasing the lease keeps exclusivity, an
-    administrator without both exclusion proofs is refused, and with both
-    the effect settles and the rival may claim. -/
+    claim an operator resolution and releasing the lease keeps exclusivity.
+    An administrator is refused until both a sender exclusion and a
+    destination exclusion are verified; then the effect settles and the
+    rival may claim. -/
 def escalateOperatorResolution : List Event :=
   [claim 1 1 1, reserve 1 1 1, consume 0 7, reply 0, recordHandoff 0, launch 0,
    hostCrash 1, escalate 0 7, reconcile 0 7 1 .operatorResolved, release 1, claim 2 2 1,
-   adminResolve 0 (.absent true false), adminResolve 0 (.absent true true), claim 2 2 1]
+   adminResolve 0 .absent, senderExclude 0, adminResolve 0 .absent, destinationExclude 0,
+   adminResolve 0 .absent, claim 2 2 1]
 
 /-- Attempt 1 settles and releases; attempt 2 takes over. A late result
     bound to attempt 1's invocation cannot settle attempt 2's effect. -/
@@ -106,11 +142,17 @@ def all : List (String × List Event) :=
   , ("lost_reply_crash_recover", lostReplyCrashRecover)
   , ("duplicate_receipt", duplicateReceipt)
   , ("stale_grant_race", staleGrantRace)
+  , ("revoked_lease_cannot_reserve", revokedLeaseCannotReserve)
+  , ("reclaimed_attempt_number", reclaimedAttemptNumber)
+  , ("widened_grant_live_lease", widenedGrantLiveLease)
   , ("incarnation_fence", incarnationFence)
   , ("quarantine", quarantine)
   , ("competing_attempts", competingAttempts)
+  , ("two_effects_one_attempt", twoEffectsOneAttempt)
   , ("rival_after_lease_expiry", rivalAfterLeaseExpiry)
   , ("uncertain_bare_read", uncertainBareRead)
+  , ("runtime_fence_after_launch", runtimeFenceAfterLaunch)
+  , ("runtime_fence_before_launch", runtimeFenceBeforeLaunch)
   , ("escalate_operator_resolution", escalateOperatorResolution)
   , ("late_result_older_attempt", lateResultOlderAttempt) ]
 
@@ -131,6 +173,14 @@ example : lastDecision {} (staleGrantRace.take 5) = .refused .grantStale ∧
     (run (staleGrantRace.take 5)).phase 0 = .reserved ∧
     lastDecision {} staleGrantRace = .admitted 8 := by decide
 
+example : lastDecision {} (revokedLeaseCannotReserve.take 4) = .refused .leaseLost ∧
+    lastDecision {} revokedLeaseCannotReserve = .refused .invalidRequest := by decide
+
+example : lastDecision {} reclaimedAttemptNumber = .refused .leaseLost ∧
+    (run reclaimedAttemptNumber).phase 0 = .reserved := by decide
+
+example : lastDecision {} widenedGrantLiveLease = .refused .grantStale := by decide
+
 example : lastDecision {} (incarnationFence.take 4) = .refused .incarnationFenced ∧
     lastDecision {} incarnationFence = .refused .incarnationFenced := by decide
 
@@ -141,16 +191,28 @@ example : lastDecision {} (competingAttempts.take 2) = .refused .exclusivityHeld
     lastDecision {} competingAttempts = .refused .alreadyConsumed ∧
     (run competingAttempts).invocation 0 = some 7 := by decide
 
+example : lastDecision {} twoEffectsOneAttempt = .refused .exclusivityHeld ∧
+    (run twoEffectsOneAttempt).phase 1 = .reserved := by decide
+
 example : lastDecision {} rivalAfterLeaseExpiry = .refused .exclusivityHeld := by decide
 
 example : lastDecision {} (uncertainBareRead.take 8) = .refused .reconciliationProofInvalid ∧
     (run uncertainBareRead).phase 0 = .possiblySent ∧
     lastDecision {} uncertainBareRead = .refused .exclusivityHeld := by decide
 
+example : lastDecision {} runtimeFenceAfterLaunch = .refused .reconciliationProofInvalid ∧
+    (run runtimeFenceAfterLaunch).phase 0 = .possiblySent := by decide
+
+example : lastDecision {} (runtimeFenceBeforeLaunch.take 7) = .refused .noContinuation ∧
+    (run runtimeFenceBeforeLaunch).phase 0 = .settled .absentByFence ∧
+    (run runtimeFenceBeforeLaunch).launches 0 = 0 := by decide
+
 example : lastDecision {} (escalateOperatorResolution.take 9) = .refused .invalidRequest ∧
     lastDecision {} (escalateOperatorResolution.take 10) = .released true ∧
     lastDecision {} (escalateOperatorResolution.take 11) = .refused .exclusivityHeld ∧
     lastDecision {} (escalateOperatorResolution.take 12) =
+      .refused .reconciliationProofInvalid ∧
+    lastDecision {} (escalateOperatorResolution.take 14) =
       .refused .reconciliationProofInvalid ∧
     (run escalateOperatorResolution).phase 0 = .settled .operatorAbsent ∧
     lastDecision {} escalateOperatorResolution = .claimed := by decide
@@ -161,30 +223,41 @@ example : lastDecision {} (lateResultOlderAttempt.take 14) =
 
 /-! ## Negative controls -/
 
-/-- Checking only that some grant is enabled admits the stale consume, and
-    the admission fails its audit. -/
-example : lastDecision { anyGrant := true } (staleGrantRace.take 5) = .admitted 7 ∧
-    (runWith { anyGrant := true } (staleGrantRace.take 5)).auditOk 0 = false := by decide
+/-- Checking only that some grant is enabled admits the consume checked under
+    the superseded revision, and the admission breaks `ResInv`'s audit
+    clause. -/
+example : lastDecision { anyGrant := true } widenedGrantLiveLease = .admitted 7 ∧
+    ¬ ResInv (runWith { anyGrant := true } widenedGrantLiveLease) 0 := by
+  refine ⟨by decide, fun h => ?_⟩
+  have := (h.2.2.2.2.2.2.2.2.2.1 (by decide)).1
+  revert this
+  decide
 
 /-- Letting a rival claim once the lease is gone, while a send is
-    unresolved, gives the lease to attempt 2 while attempt 1's effect still
+    unresolved, gives attempt 2 the lease while attempt 1's effect still
     holds exclusivity: two holders. -/
 example :
     let s := runWith { rivalAfterExpiry := true } rivalAfterLeaseExpiry
-    s.lease.map Lease.attempt = some 2 ∧ s.phase 0 = .possiblySent ∧ s.resAttempt 0 = 1 := by
-  decide
+    Holds s 2 ∧ Holds s 1 := by
+  exact ⟨Or.inl (by decide), Or.inr ⟨0, by decide, by decide⟩⟩
 
 /-- Restoring the right to answer on recovery issues a second usable receipt
-    on the same lost-reply history. -/
-example : (runWith { regrantOnRecover := true } lostReplyCrashRecover).issues 0 = 2 ∧
-    (run lostReplyCrashRecover).issues 0 = 1 := by decide
+    on the same lost-reply history, breaking `ResInv`. -/
+example : ¬ ResInv (runWith { regrantOnRecover := true } lostReplyCrashRecover) 0 ∧
+    (run lostReplyCrashRecover).issues 0 = 1 := by
+  refine ⟨fun h => ?_, by decide⟩
+  have := h.2.1
+  revert this
+  decide
 
 /-- Settling from a bare absence read records an absent outcome for a
-    handed-off, launched and unfenced effect, and frees the rival claim. -/
-example :
-    let s := runWith { bareReadSettles := true } uncertainBareRead
-    s.phase 0 = .settled .absentByFence ∧ s.handoffs 0 = 1 ∧ s.launches 0 = 1 ∧
-      s.fenced 0 = false ∧ lastDecision { bareReadSettles := true } uncertainBareRead = .claimed := by
+    launched and unfenced effect, breaking `ResInv`, and frees the rival
+    claim. -/
+example : ¬ ResInv (runWith { bareReadSettles := true } uncertainBareRead) 0 ∧
+    lastDecision { bareReadSettles := true } uncertainBareRead = .claimed := by
+  refine ⟨fun h => ?_, by decide⟩
+  have := (h.2.2.2.2.2.2.2.2.2.2.2.2.1 (by decide)).1
+  revert this
   decide
 
 end JigFormal.HubAdmission.Scenarios

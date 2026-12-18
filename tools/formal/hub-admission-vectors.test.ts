@@ -23,18 +23,24 @@ const REQUIRED_SCENARIOS = [
   "lost_reply_crash_recover",
   "duplicate_receipt",
   "stale_grant_race",
+  "revoked_lease_cannot_reserve",
+  "reclaimed_attempt_number",
+  "widened_grant_live_lease",
   "incarnation_fence",
   "quarantine",
   "competing_attempts",
+  "two_effects_one_attempt",
   "rival_after_lease_expiry",
   "uncertain_bare_read",
+  "runtime_fence_after_launch",
+  "runtime_fence_before_launch",
   "escalate_operator_resolution",
   "late_result_older_attempt",
 ] as const;
 
 /** The safety rule each deliberate fault must be caught breaking. */
 const FAULT_RULES: Record<HubControl["fault"], SafetyRule> = {
-  anyGrant: "admission-audited",
+  anyGrant: "admission-authority",
   rivalAfterExpiry: "one-exclusivity-holder",
   regrantOnRecover: "one-receipt-one-handoff",
   bareReadSettles: "no-bare-read-settlement",
@@ -59,6 +65,31 @@ describe("hub-admission vectors", () => {
     const names = vectors.scenarios.map((s) => s.name);
     expect(new Set(names).size).toBe(names.length);
     expect(names).toEqual(expect.arrayContaining([...REQUIRED_SCENARIOS]));
+  });
+
+  test("reject a settled state paired with the wrong evidence", () => {
+    const tampered = structuredClone(raw) as {
+      scenarios: { steps: { decision: Record<string, unknown> }[] }[];
+    };
+    const settled = tampered.scenarios
+      .flatMap((s) => s.steps)
+      .find((s) => s.decision.kind === "settled");
+    if (settled === undefined) throw new Error("no settled step");
+    settled.decision.state = "confirmed-absent";
+    settled.decision.evidence = "applied-evidence";
+    expect(() => parseHubAdmissionVectors(tampered)).toThrow(/state/);
+  });
+
+  test("reject an administrator decision carrying its own proof", () => {
+    const tampered = structuredClone(raw) as {
+      scenarios: { steps: { event: Record<string, unknown> }[] }[];
+    };
+    const admin = tampered.scenarios
+      .flatMap((s) => s.steps)
+      .find((s) => s.event.op === "admin.effect.resolve");
+    if (admin === undefined) throw new Error("no admin step");
+    admin.event.senderExclusion = true;
+    expect(() => parseHubAdmissionVectors(tampered)).toThrow(/senderExclusion/);
   });
 
   test("reject an unknown field and a wrong catalog identifier", () => {
@@ -88,6 +119,35 @@ describe("hub-admission vectors", () => {
     });
   }
 
+  test("catch the any-grant fault by comparing revisions", () => {
+    const control = vectors.negativeControls.find(
+      (c) => c.fault === "anyGrant",
+    );
+    if (control === undefined) throw new Error("no anyGrant control");
+    const details = safetyViolations(control)
+      .filter((v) => v.rule === "admission-authority")
+      .map((v) => v.detail);
+    expect(details).toEqual(["reservation 0 revision"]);
+  });
+
+  test("catch a settlement whose exclusion step is removed", () => {
+    const tampered = structuredClone(scenario("escalate_operator_resolution"));
+    tampered.steps = tampered.steps.filter(
+      (s) => s.event.op !== "hub.verify-destination-exclusion",
+    );
+    const rules = safetyViolations(tampered).map((v) => v.rule);
+    expect(rules).toContain("absent-settlement-backed");
+  });
+
+  test("catch an admission recorded with the model's audit flag forged", () => {
+    const tampered = structuredClone(scenario("widened_grant_live_lease"));
+    const last = tampered.steps.at(-1);
+    if (last === undefined) throw new Error("no last step");
+    last.decision = { kind: "admitted", invocation: 7 };
+    const rules = safetyViolations(tampered).map((v) => v.rule);
+    expect(rules).toContain("admission-authority");
+  });
+
   test("cover every fault with a negative control", () => {
     const faults: string[] = vectors.negativeControls
       .map((c) => c.fault)
@@ -99,6 +159,48 @@ describe("hub-admission vectors", () => {
     const steps = decisions("stale_grant_race");
     expect(steps[4]).toBe("refused:grant-stale");
     expect(steps.at(-1)).toBe("admitted");
+  });
+
+  test("refuse a reservation under a lease the revocation dropped", () => {
+    expect(decisions("revoked_lease_cannot_reserve")).toEqual([
+      "claimed",
+      "ack",
+      "ack",
+      "refused:lease-lost",
+      "refused:invalid-request",
+    ]);
+  });
+
+  test("refuse a consume under a reclaimed attempt number", () => {
+    expect(decisions("reclaimed_attempt_number").at(-1)).toBe(
+      "refused:lease-lost",
+    );
+  });
+
+  test("refuse a consume after a higher revision is enabled", () => {
+    expect(decisions("widened_grant_live_lease").at(-1)).toBe(
+      "refused:grant-stale",
+    );
+  });
+
+  test("refuse a second effect while the first is unsettled", () => {
+    expect(decisions("two_effects_one_attempt").at(-1)).toBe(
+      "refused:exclusivity-held",
+    );
+  });
+
+  test("settle a runtime fence as absent only before the launch", () => {
+    expect(decisions("runtime_fence_after_launch").at(-1)).toBe(
+      "refused:reconciliation-proof-invalid",
+    );
+    const before = scenario("runtime_fence_before_launch").steps;
+    expect(decisions("runtime_fence_before_launch")).toContain(
+      "refused:no-continuation",
+    );
+    expect(before.at(-1)?.state.reservations[0]).toMatchObject({
+      state: "confirmed-absent",
+      launches: 0,
+    });
   });
 
   test("admit one of two racing consumes", () => {
@@ -132,6 +234,18 @@ describe("hub-admission vectors", () => {
     expect(release?.decision).toEqual({
       kind: "released",
       exclusivityStillHeld: true,
+    });
+    expect(
+      decisions("escalate_operator_resolution").filter((d) =>
+        d.startsWith("refused:reconciliation"),
+      ),
+    ).toHaveLength(2);
+    const final = steps.at(-1)?.state.reservations[0];
+    expect(final).toMatchObject({
+      state: "operator-resolved",
+      evidence: "sender-and-destination-exclusion",
+      senderExcluded: true,
+      destinationExcluded: true,
     });
     expect(decisions("escalate_operator_resolution").at(-1)).toBe("claimed");
   });
