@@ -14,7 +14,7 @@ Run it with `bun run packages` (`bun tools/packages/check.ts [--base <ref>]
 [--all]`). Without `--base` it diffs against the first of: `DRIVE_PR_BASE_BRANCH`,
 `repository.base_branch`, and the branch the clone's `<remote>/HEAD` points at,
 read as the remote-tracking ref `refs/remotes/<remote>/<branch>` for the
-`repository.remote` (`origin` when unset), and `origin/main` when none answers.
+`repository.remote` (`origin` when unset), and `refs/remotes/origin/main` when none answers.
 Pull request CI passes `--base HEAD^1`, the first parent of the merge it checks
 out (the base the area resolver diffs against), so neither the configuration
 nor a branch that moved since the run began can change the base. Locally and in

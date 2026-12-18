@@ -257,7 +257,7 @@ describe.skipIf(
       expect(named.text).toContain("packages: no package is affected");
       const againstMain = check(ws, "--base", "main");
       expectSpawnExit(againstMain, 0, "the default branch");
-      expect(againstMain.text).toContain("packages: selected @jig/app");
+      expect(againstMain.text).toMatch(/^packages: selected @jig\/app$/m);
       const missing = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "no-such" });
       expectSpawnExit(missing, 0, "a base that is not there");
       expect(missing.text).toContain("not compared with a base");
