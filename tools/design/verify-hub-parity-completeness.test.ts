@@ -14,7 +14,10 @@ import {
 afterEach(removeParityCopies);
 
 /** A tree whose `jig` lists only these commands and has no skill, agent or hook; it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
-function treeListing(commands: string[]): string {
+function treeListing(
+  commands: string[],
+  failing: { root?: boolean; command?: string } = {},
+): string {
   const root = tempParityDir("jig-hub-parity-tree-");
   mkdirSync(join(root, "design", "hub-protocol"), { recursive: true });
   cpSync(
@@ -27,10 +30,15 @@ function treeListing(commands: string[]): string {
     join(root, "plugin", "jig.ts"),
     `const [name, ...rest] = process.argv.slice(2);
 if (name === "--help") {
+  if (${JSON.stringify(failing.root === true)}) process.exit(1);
   console.log(${JSON.stringify(`Usage: jig COMMAND\n\n${listed}\n`)});
   process.exit(0);
 }
-if (rest[0] === "--help") { console.log("Help."); process.exit(0); }
+if (rest[0] === "--help") {
+  if (name === ${JSON.stringify(failing.command ?? null)}) process.exit(1);
+  console.log("Help.");
+  process.exit(0);
+}
 process.exit(2);
 `,
   );
@@ -88,5 +96,32 @@ describe("hub parity record completeness", () => {
     expect(verifyHubParity(tree, PARITY)).toEqual([
       "cli:invented is supported by the release but has no parity entry",
     ]);
+  });
+
+  test("a tree whose top-level help fails fails closed despite a complete captured release", () => {
+    const tree = treeListing(["gc", "budget", "upgrade"], { root: true });
+    expect(verifyHubParity(tree, PARITY)).toContain(
+      "the plugin's jig --help would not print",
+    );
+  });
+
+  test("a tree whose listed command's help fails fails closed despite a complete captured release", () => {
+    const tree = treeListing(["gc", "budget", "upgrade"], { command: "gc" });
+    expect(verifyHubParity(tree, PARITY)).toContain(
+      "the plugin's jig --help would not print",
+    );
+  });
+
+  test("a tree that dropped a command still requires the captured release's entry for it", () => {
+    const dir = copyParity();
+    editWorkflows(dir, (list) => list.filter((w) => w.id !== "cli:dispatch"));
+    const tree = treeListing(["gc", "budget", "upgrade"]);
+    expect(
+      verifyHubParity(tree, dir).some(
+        (problem) =>
+          problem.includes("cli:dispatch") &&
+          problem.includes("installed but has no parity entry"),
+      ),
+    ).toBe(true);
   });
 });
