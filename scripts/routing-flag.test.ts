@@ -12,6 +12,10 @@ import {
   deriveRoute,
   type RouteFacts,
 } from "../plugin/skills/do-item/scripts/determine_route.ts";
+import {
+  parseGates,
+  resolveGates,
+} from "../plugin/skills/do-item/scripts/lib/gates.ts";
 import { parseRouting } from "../plugin/skills/do-item/scripts/lib/routing.ts";
 import { parseWorkTypes } from "../plugin/skills/do-item/scripts/lib/work-types.ts";
 
@@ -66,9 +70,8 @@ describe("the routing-only flag", () => {
     expect(route([FLAG], "task", "xs").tier).toBe("complex");
   });
 
-  test("swapping a routing-only `security` for it keeps the complex tier", () => {
-    expect(route(["security"]).tier).toBe("complex");
-    expect(route([FLAG]).tier).toBe("complex");
+  test("it raises the tier and not the effort", () => {
+    expect(route([FLAG]).effort).toBe(route([]).effort);
   });
 
   test("the taxonomy declares it, with when to apply it and when not to", () => {
@@ -80,13 +83,17 @@ describe("the routing-only flag", () => {
   });
 
   test("it fires no review, gate or promotion block", () => {
-    const gates = (config.do_item as { gates?: unknown } | undefined)?.gates;
-    expect(JSON.stringify(gates ?? [])).not.toContain(FLAG);
-    const others = taxonomy.flags.filter((f) => f.id !== FLAG);
-    for (const other of others) expect(other.fires).not.toBe("complex-routing");
-    expect(taxonomy.flags.find((f) => f.id === FLAG)?.fires).not.toMatch(
+    const section = (config.do_item ?? {}) as Record<string, unknown>;
+    const gates = resolveGates(parseGates(section), [FLAG], null);
+    expect(gates.applied).toEqual([]);
+    expect(gates.byPath).toEqual([]);
+    const flag = taxonomy.flags.find((f) => f.id === FLAG);
+    expect(flag?.fires).toBe("complex-routing");
+    expect(flag?.fires).not.toMatch(
       /review|gate|promotion|guard|quarantine|autonomy/,
     );
+    const areas = readFileSync(join(root, ".config/change-areas.yaml"), "utf8");
+    expect(areas).not.toContain(FLAG);
   });
 
   test("validate-labels accepts it", () => {

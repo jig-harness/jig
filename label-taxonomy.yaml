@@ -172,10 +172,12 @@ flags:
   - id: route-complex
     scope: shipping-item
     fires: complex-routing
+    # A neutral blue: routing only, never read as a sensitivity.
+    color: 1d76db
     apply_when:
       - the item is hard enough that its pickup should run on the complex tier, whatever its type and size
     do_not_apply_when:
-      - as a stand-in for a sensitivity; use `security` only where the change touches trust, a credential or what a pull request may do without a person
+      - the item touches a sensitivity; apply that sensitivity's flag instead (`security` already routes complex), not this one beside it
     notes: >-
       routing only: `routing.complex_flags` lists it, so the pickup derives
       the complex tier and its strongest implementer model, and the route
