@@ -88,7 +88,8 @@ function latest(db: Database, prefix: string, off: ReadonlySet<string>) {
     });
 }
 
-const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
+const sorted = (values: Iterable<string>) =>
+  [...new Set(values)].sort((a, b) => a.localeCompare(b));
 const byOccurrence = (a: Observed, b: Observed) =>
   Number(a.occurred_ms) - Number(b.occurred_ms);
 const attemptOf = (row: Observed) => `${row.work_id}/${row.attempt_no}`;

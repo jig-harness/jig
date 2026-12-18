@@ -229,8 +229,8 @@ function expectAll(worked: WorkedDelivery, e: Expectation): number {
   for (const [order, list] of orders) {
     const actual = replay(worked, list, e.verified, e.verdicts);
     assert.deepEqual(
-      Object.keys(actual).sort(),
-      Object.keys(e.expected).sort(),
+      Object.keys(actual).sort((a, b) => a.localeCompare(b)),
+      Object.keys(e.expected).sort((a, b) => a.localeCompare(b)),
     );
     // Name the variation, order and each differing measure.
     const differ = (Object.keys(e.expected) as (keyof Projection)[])
