@@ -324,26 +324,35 @@ export function importClosure(
   // The imports are followed a wave at a time, so a tree that reads from git
   // fetches each wave's code in one batch and nothing it never reaches.
   while (wave.length) {
-    const code: string[] = [];
-    for (const file of wave) {
-      if (reached.has(file)) continue;
-      const link = linkOnPath(tree, file);
-      if (link !== undefined)
-        throw new Unresolvable(`${file} passes through the link ${link}`);
-      if (tree.kind(file) !== "file")
-        throw new Unresolvable(`${file} is not a file`);
-      reached.add(file);
-      if (CODE.test(file)) code.push(file);
-    }
+    const code = admit(tree, wave, reached);
     tree.prefetch?.(code);
-    wave = [];
-    for (const file of code)
-      for (const specifier of specifiers(file, tree.read(file)))
-        if (specifier.startsWith("."))
-          wave.push(resolveRelative(tree, file, specifier));
+    wave = code.flatMap((file) => relativeImports(tree, file));
   }
   // Code-unit order, not locale order: the list is compared across hosts.
   return [...reached].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** The code files of `wave` not reached before, each now reached; throws for a path that is not a plain file. */
+function admit(tree: Tree, wave: string[], reached: Set<string>): string[] {
+  const code: string[] = [];
+  for (const file of wave) {
+    if (reached.has(file)) continue;
+    const link = linkOnPath(tree, file);
+    if (link !== undefined)
+      throw new Unresolvable(`${file} passes through the link ${link}`);
+    if (tree.kind(file) !== "file")
+      throw new Unresolvable(`${file} is not a file`);
+    reached.add(file);
+    if (CODE.test(file)) code.push(file);
+  }
+  return code;
+}
+
+/** The files `file` imports by relative specifier. */
+function relativeImports(tree: Tree, file: string): string[] {
+  return specifiers(file, tree.read(file))
+    .filter((specifier) => specifier.startsWith("."))
+    .map((specifier) => resolveRelative(tree, file, specifier));
 }
 
 /**

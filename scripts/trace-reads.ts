@@ -285,16 +285,19 @@ class TraceReader {
     const special = this.handlers[line.name];
     if (special) special(line);
     else if (line.resumed) this.resumed(line);
-    else {
-      if (line.name === "execve") this.exec(line);
-      // Every call the trace keeps takes a path, so one the audit decoded
-      // no path from is a form it does not understand, never a pass.
-      const understood = this.atPaths(line) || this.cwdPaths(line);
-      if (!understood && !PATHLESS.has(line.name) && line.rest.includes('"'))
-        this.blind.add(
-          `a ${line.name} call whose path the audit could not decode`,
-        );
-    }
+    else this.named(line);
+  }
+
+  /** A call that names a path: its accesses, or a report that the audit cannot read it. */
+  private named(line: Line): void {
+    if (line.name === "execve") this.exec(line);
+    // Every call the trace keeps takes a path, so one the audit decoded
+    // no path from is a form it does not understand, never a pass.
+    if (this.atPaths(line) || this.cwdPaths(line)) return;
+    if (!PATHLESS.has(line.name) && line.rest.includes('"'))
+      this.blind.add(
+        `a ${line.name} call whose path the audit could not decode`,
+      );
   }
 
   /** System calls read for what they do to the process, not for a path. */
