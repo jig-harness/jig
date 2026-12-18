@@ -153,12 +153,13 @@ Markdown links/tables/glossary coverage, origin-reference exclusions, and the
 change notes ([changes/](changes/README.md)) the release step writes into the
 changelog after a merge.
 GitHub Actions runs the same command on Linux for every pull request and
-every push to `main`; there the long drive-pr suite runs in its own job,
-split into parallel [test shards](GLOSSARY.md). A pull request runs the
-drive-pr suite only when its changes need it, as Jig's
-[change-area catalog](.config/change-areas.yaml) resolves them: when the
-drive-pr skill or something it depends on changed. A push to `main` runs
-everything. macOS and Windows run once a day, against `main`, in the nightly
+every push to `main` and to `hub-1.0` (the hosted-Hub program's integration
+branch); there the long drive-pr suite runs in its own job, split into parallel
+[test shards](GLOSSARY.md). A pull request runs the drive-pr suite only when
+its changes need it, as Jig's [change-area catalog](.config/change-areas.yaml)
+resolves them: when the drive-pr skill or something it depends on changed. A
+push to `main` or `hub-1.0` runs everything; only `main` releases or deploys
+the site. macOS and Windows run once a day, against `main`, in the nightly
 workflow: the gate set, the drive-pr suite and the website's tests on both
 (Windows leaves out only the POSIX-only suites, which [scripts/gates.ts](scripts/gates.ts)
 lists with the reason).

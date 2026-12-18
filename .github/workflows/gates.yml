@@ -1,4 +1,5 @@
-# Every pull request and every push to main runs the gate set on Linux. The
+# Every pull request and every push to main or to hub-1.0, the hosted-Hub
+# program's integration branch, runs the gate set on Linux. The
 # gate set is the bulk of the minutes and is mostly one test stage, so the
 # gate-set job is a matrix of parts (JIG_GATES_PART in scripts/gates.ts): one
 # `checks` leg runs every stage but the tests, which reports in a couple of
@@ -20,10 +21,14 @@
 # browser suite and the website steps run when their area is affected (the
 # website's takes in what the site reads, through `site-sources`), when a test
 # of theirs depends on the change, and whenever the whole suite runs. A push to
-# main runs everything, and so does the nightly run; after the full run on main,
-# `selection-audit` compares any test or package task failure against what the
-# merged pull request's own narrowed selection ran and opens or updates a
-# tracking issue on a miss.
+# main or to hub-1.0 runs everything, and so does the nightly run; after the full
+# run on main, `selection-audit` compares any test or package task failure
+# against what the merged pull request's own narrowed selection ran and opens or
+# updates a tracking issue on a miss. Only main
+# releases, tags, deploys the site or moves a channel: a push to hub-1.0 starts
+# no release, website or channel workflow (release.yml and website.yml filter
+# pushes and the finished gates run to main; channels.yml has no push trigger),
+# and the scheduled and manually started runs are independent of pushes.
 #
 # The CI hold (modules/M13-pipeline-economy/README.md#7-hold): while a pull
 # request carries the `ci:hold` label (`ci.hold_label` in .config/jig.yaml),
@@ -73,17 +78,19 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
-    branches: [main]
+    branches: [main, hub-1.0]
 
 permissions:
   contents: read
 
 # A pull request's newer push cancels its older run, and so does a change of the
 # hold label. A mirror run covers nothing a real run checks, so it is keyed by
-# its own run and cancels nothing. A run on main is never cancelled, nor
-# replaced while it waits, so every commit on main gets its checks: the release
-# workflow (release.yml) tags a release commit only once its own `gates` check
-# passed.
+# its own run and cancels nothing. A push run, on main or hub-1.0, is keyed by
+# the pushed tip commit, so a later push never cancels or replaces it, and each
+# pushed tip gets its checks (a push that lands several commits at once is
+# checked at its tip): the release workflow (release.yml) tags a release commit
+# only once its own `gates` check passed, and the merges into hub-1.0 reach
+# main tested whole.
 concurrency:
   group: gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -481,8 +488,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The package check compares obligations against the merge base with
-          # main, which a shallow checkout does not have.
+          # The package check compares obligations against the base branch's
+          # history (a pull request's own base, main's for a push), which a
+          # shallow checkout does not have.
           fetch-depth: 0
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       - name: Cache Bun packages
@@ -505,20 +513,36 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-${{ hashFiles('packages/**') }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-
-      # A pull request's run compares with the first parent of the merge it
-      # checks out, as the area resolver does: neither a moving branch name nor
-      # the candidate's own `.config/jig.yaml` chooses what its change is
-      # compared with.
+      # A push checks everything (--all) and compares obligations with the tip
+      # the branch had before the push, so an obligation added by one push and
+      # removed by a later one is seen. Only a new branch has no such tip and
+      # takes main's as the base. A previous tip the checkout cannot load, or
+      # one that is not an ancestor of the pushed tip (a rewritten history,
+      # which `--base` would resolve to a common ancestor), fails the check
+      # rather than comparing with something else. A pull request's run compares
+      # with the first parent of the merge it checks out, as the area resolver
+      # does: neither a moving branch name nor the candidate's own
+      # `.config/jig.yaml` chooses what its change is compared with, and that
+      # parent is the tip of the branch the change targets (main's for a change
+      # to main, hub-1.0's for one to the program branch).
       - name: Run package boundary checks
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
         run: |
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT_NAME" = pull_request ]; then
             bun run packages --base HEAD^1
+          elif [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = 0000000000000000000000000000000000000000 ]; then
+            bun run packages --all
           else
-            bun run packages
+            git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
+              || git fetch --no-tags origin "$BEFORE_SHA" \
+              || { echo "::error::the previous tip $BEFORE_SHA cannot be loaded, so obligations cannot be compared with it"; exit 1; }
+            git merge-base --is-ancestor "$BEFORE_SHA" HEAD \
+              || { echo "::error::the previous tip $BEFORE_SHA is not an ancestor of the pushed tip (rewritten history), so obligations cannot be compared with it"; exit 1; }
+            bun run packages --all --base "$BEFORE_SHA"
           fi
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
