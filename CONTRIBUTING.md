@@ -524,7 +524,12 @@ deepest profile and for a change to what every test run loads
 dependent test lies in it, and whenever the whole suite runs. Manual runs use the same
 fallback for changes that affect every test. CI adds dependent tests
 and suites reached through `impliedBy` beyond the local plan. A push
-to main and the nightly run still run every suite. A new area, or a new
+to main and the nightly run still run every suite; after the full run,
+[`scripts/selection-audit/`](scripts/selection-audit/audit.ts) compares any
+observed test or package task failure against what the merged pull request's
+narrowed selection ran (and weekly replays recent merged pull requests against
+their full runs on `main`), reporting misses in the run summary and opening or
+updating a high-priority tracking issue. A new area, or a new
 directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
