@@ -159,37 +159,55 @@ function propertiesProblems(node: Json, at: string, walk: Walk): void {
     );
 }
 
+/** A node without `type`: a value must still say what it admits. */
+function untypedProblem(
+  node: Json,
+  at: string,
+  role: Role,
+): string | undefined {
+  if (role !== "value") return undefined;
+  if ("properties" in node)
+    return `${at}: fields without type "object" are not checked as a closed object`;
+  if (!TYPING.some((key) => key in node))
+    return `${at}: the schema declares no type, so it admits any value`;
+  return undefined;
+}
+
+function objectProblems(node: Json, at: string, walk: Walk): void {
+  if ("properties" in node) propertiesProblems(node, at, walk);
+  else if (typeof node.additionalProperties !== "object")
+    walk.problems.push(
+      `${at}: a map must declare the schema of its values, or it admits anything`,
+    );
+}
+
+function arrayProblems(node: Json, at: string): string[] {
+  const problems: string[] = [];
+  if (typeof node.maxItems !== "number")
+    problems.push(`${at}: an array must declare maxItems`);
+  if (!isPlainJson(node.items))
+    problems.push(`${at}: an array must declare the schema of its items`);
+  return problems;
+}
+
 function typeProblems(node: Json, at: string, role: Role, walk: Walk): void {
   const type = node.type;
   if (type === undefined) {
-    if (role === "value" && "properties" in node)
-      walk.problems.push(
-        `${at}: fields without type "object" are not checked as a closed object`,
-      );
-    else if (role === "value" && !TYPING.some((key) => key in node))
-      walk.problems.push(
-        `${at}: the schema declares no type, so it admits any value`,
-      );
+    const problem = untypedProblem(node, at, role);
+    if (problem !== undefined) walk.problems.push(problem);
     return;
   }
   if (typeof type !== "string" || !TYPES.has(type)) {
     walk.problems.push(`${at}: type ${JSON.stringify(type)} is not portable`);
     return;
   }
-  if ((type === "integer" || type === "number") && !("const" in node)) {
+  const numeric = type === "integer" || type === "number";
+  if (numeric && !("const" in node)) {
     const problem = boundsProblem(node, at, role === "refinement");
     if (problem !== undefined) walk.problems.push(problem);
   }
-  if (type === "object" && "properties" in node)
-    propertiesProblems(node, at, walk);
-  else if (type === "object" && typeof node.additionalProperties !== "object")
-    walk.problems.push(
-      `${at}: a map must declare the schema of its values, or it admits anything`,
-    );
-  if (type === "array" && typeof node.maxItems !== "number")
-    walk.problems.push(`${at}: an array must declare maxItems`);
-  if (type === "array" && !isPlainJson(node.items))
-    walk.problems.push(`${at}: an array must declare the schema of its items`);
+  if (type === "object") objectProblems(node, at, walk);
+  if (type === "array") walk.problems.push(...arrayProblems(node, at));
 }
 
 /** The role of a child under `key`, given its parent's node and role. */
