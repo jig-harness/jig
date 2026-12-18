@@ -125,6 +125,14 @@ describe("parsing a trace", () => {
         ROOT,
       ).blind,
     ).toHaveLength(1);
+    // The /dev links lead to the same descriptors.
+    for (const via of ["/dev/fd/5/", "/dev/stdin/", "/dev/stdout/"])
+      expect(
+        parseTrace(
+          `10 openat(AT_FDCWD</repo>, "${via}sibling", O_RDONLY) = 3`,
+          ROOT,
+        ).blind,
+      ).toHaveLength(1);
   });
 
   test("a non-ASCII name arrives as several escapes and decodes as UTF-8", () => {
@@ -211,20 +219,19 @@ describe("parsing a trace", () => {
     ]);
   });
 
-  test("strace's mark of a process it detached from makes the trace incomplete", () => {
+  test("a call strace lost as its thread exited is no unread line", () => {
     const parsed = parseTrace(
       [
-        `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY <unfinished ...>`,
+        `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`,
+        `11 ???( <unfinished ...>`,
         `10 ???( <detached ...>`,
         ``,
       ].join("\n"),
       ROOT,
     );
+    expect(parsed.blind).toEqual([]);
     expect(parsed.accesses).toHaveLength(1);
-    expect(parsed.blind).toEqual([
-      "strace detached from a process still running, so the trace ends before the check's reads do",
-    ]);
-    // The mark is its own finding, not an unread line.
+    // Anything else shaped like it is still reported.
     expect(parseTrace(`10 ???( <something else ...>`, ROOT).blind).toEqual([
       'the trace held 1 line(s) the audit could not read, the first: "10 ???( <something else ...>"',
     ]);

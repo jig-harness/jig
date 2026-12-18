@@ -103,16 +103,22 @@ export interface ParsedTrace {
 }
 
 const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
-/** A path through a process's working or root directory under /proc. */
+/**
+ * A path through a process's working or root directory or one of its
+ * descriptors: under /proc, or through the /dev links that lead there.
+ */
 const PROC_INDIRECT =
-  /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:(?:cwd|root)(?:\/|$)|fd\/\d+\/)/;
+  /^(?:\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:(?:cwd|root)(?:\/|$)|fd\/\d+\/)|\/dev\/(?:fd\/\d+|std(?:in|out|err))\/)/;
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
 /**
- * What strace writes when it detaches from a process still running: it only
- * does so when it is itself ended before its tracees, so the trace stops short
- * of whatever that process went on to read.
+ * What strace writes for a thread that exits while a call is in flight and
+ * strace never decoded it: `???( <unfinished ...>` or `???( <detached ...>`.
+ * Every access the thread made before was recorded, and one it was killed in
+ * names no path, so the line adds none. strace waits for every tracee; one
+ * ended early by the check's deadline leaves the check undecided in the
+ * runner (`run-generated-checks.ts`), so a cut trace never passes.
  */
-const DETACHED = /^\d+\s+\?\?\?\( <detached \.\.\.>\s*$/;
+const LOST_CALL = /^\d+\s+\?\?\?\( <(?:unfinished|detached) \.\.\.>\s*$/;
 /** A path named relative to a descriptor: `AT_FDCWD` bare or annotated, or an annotated descriptor. */
 const DIRFD_PATH =
   /(?<!\d)(?:AT_FDCWD(?:<((?:[^>\\]|\\.)*)>)?|-?\d+<((?:[^>\\]|\\.)*)>),\s*"((?:[^"\\]|\\.)*)"/g;
@@ -447,11 +453,7 @@ export function parseTrace(log: string, root: string): ParsedTrace {
   for (const text of log.split("\n")) {
     const line = lineOf(text);
     if (line) reader.read(line);
-    else if (DETACHED.test(text))
-      reader.blind.add(
-        "strace detached from a process still running, so the trace ends before the check's reads do",
-      );
-    else if (text.trim()) unread.push(text);
+    else if (text.trim() && !LOST_CALL.test(text)) unread.push(text);
   }
   reader.finish();
   if (unread.length)
