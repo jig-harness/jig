@@ -68,6 +68,7 @@ export const PATH_LAYER_SELECTORS: readonly string[] = [
 export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "gates.command",
   "gates.dispatch_fast",
+  "gates.single_file_test_cap",
   "gc.kinds",
   "gc.worktree_roots",
   "gc.scratch_prefixes",
