@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // Scope: the package-boundary check behind `bun run packages` and the heavy
 // stage of `bun run gates`. It reads the boundary map, the packages and the
-// change-area catalog at the base (the merge base with origin/main) and at
-// the working tree, selects the evidence the change owes (everything when
+// change-area catalog at the base (the merge base with the pull request's
+// base, `origin/main` by default) and at the working tree, selects the
+// evidence the change owes (everything when
 // the scope is uncertain), clears old evidence, runs the pinned Turborepo
 // for the selected packages, and reconciles required, selected and completed
 // evidence. Exit 0 when it passes, 1 on a violation, 2 when it could not
@@ -21,6 +22,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { resolveBaseRef } from "../../lib/base-ref.ts";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
@@ -66,7 +68,6 @@ import { plannedTasks, runTasks, turboCommand } from "./turbo.ts";
 import { recordPackageFailures } from "./audit-record.ts";
 
 const USAGE = "usage: bun tools/packages/check.ts [--base <ref>] [--all]";
-const DEFAULT_BASE = "origin/main";
 const NAME = "tools/packages/check.ts";
 
 function attempt<T>(
@@ -128,7 +129,7 @@ function readScope(
     reasons,
   );
   if (options.all) reasons.push("--all was given");
-  const ref = options.base ?? DEFAULT_BASE;
+  const ref = options.base ?? resolveBaseRef(root, env);
   let mb: string | undefined;
   try {
     mb = mergeBase(root, ref);

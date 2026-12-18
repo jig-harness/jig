@@ -94,9 +94,14 @@ jobs:
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The scope step reads whether the base's push run passed.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       areas: ${{ steps.resolve.outputs.areas }}
       matrix: ${{ steps.resolve.outputs.matrix }}
+      scope_base: ${{ steps.scope.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,6 +122,27 @@ jobs:
             bun scripts/change-areas.ts --base HEAD^1
           else
             bun scripts/change-areas.ts --all
+          fi
+      # A pull request into main scopes its generated-file checks against
+      # main's tip only once that commit's own push run passed, since that
+      # run ran every check (scripts/gates-scope-base.ts). Any other pull
+      # request, or a base whose push run has not passed, runs them all.
+      - name: Choose the base the generated-file checks scope against
+        id: scope
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(git rev-parse HEAD^1)
+          if passed=$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$base&event=push&status=success&per_page=1" --jq '.total_count'); then
+            if [ "$passed" -gt 0 ]; then
+              echo "base=$base" >> "$GITHUB_OUTPUT"
+              echo "generated-file checks scope against $base, whose push run passed"
+            else
+              echo "generated-file checks all run: $base has no passing push run yet"
+            fi
+          else
+            echo "generated-file checks all run: the base's push runs could not be read"
           fi
 
   gate-set:
@@ -222,12 +248,20 @@ jobs:
             echo "XDG_RUNTIME_DIR=/run/user/$uid"
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
+      # The checks leg audits what each generated-file check it runs reads
+      # (scripts/trace-reads.ts), and a tests leg runs that audit's live test;
+      # both need strace.
+      - name: Install strace for the generated-file read audit
+        run: command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
           # the test files (scripts/gates.ts). Together the legs run every
           # stage once.
           JIG_GATES_PART: ${{ matrix.part }}
+          # The live read-audit test fails here when strace is missing
+          # instead of being skipped.
+          JIG_REQUIRE_STRACE: "1"
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
           # The drive-pr-suite, dashboard-browser-suite and website steps run
@@ -249,6 +283,12 @@ jobs:
           # The checks leg fetches Claude Code above, so its plugin check
           # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"
+          # A pull request's generated-file checks run when the base's planner
+          # finds their inputs changed (scripts/gates-scope.ts), against the
+          # base the areas job chose; a push to main runs them all. Each one
+          # that runs is held to its input model.
+          JIG_GATES_BASE: ${{ needs.areas.outputs.scope_base }}
+          JIG_GATES_TRACE_INPUTS: ${{ matrix.part == 'checks' && '1' || '' }}
           # On push to main, record failing tests and package tasks for the selection audit,
           # attributed to this job leg's own name.
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
@@ -465,11 +505,21 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-${{ hashFiles('packages/**') }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-
+      # A pull request's run compares with the first parent of the merge it
+      # checks out, as the area resolver does: neither a moving branch name nor
+      # the candidate's own `.config/jig.yaml` chooses what its change is
+      # compared with.
       - name: Run package boundary checks
         env:
+          EVENT: ${{ github.event_name }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
-        run: bun run packages
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            bun run packages --base HEAD^1
+          else
+            bun run packages
+          fi
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
