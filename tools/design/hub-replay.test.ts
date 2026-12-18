@@ -36,27 +36,66 @@ function keyed(db: Database, operation: string) {
 function delivery(db: Database, operation: string) {
   const receive = db.prepare(`INSERT INTO event_record VALUES
     ('source','delivery',?,1,'target',0,?) ON CONFLICT DO NOTHING`);
-  const admit = (hint: string) =>
-    receive.run(operation, JSON.stringify({ providerDeliveryId: hint }))
-      .changes;
+  const admit = (entity: string, hint: string) =>
+    receive.run(entity, JSON.stringify({ providerDeliveryId: hint })).changes;
   const trim = db.prepare(`DELETE FROM event_record WHERE family='delivery'
-    AND occurred_ms + $week <= $now AND $pending = 0 AND $obligation = 0`);
-  expect(admit("first")).toBe(1);
-  expect(admit("different unsigned hint")).toBe(0);
+    AND entity = $entity AND occurred_ms + $week <= $now
+    AND $pending = 0 AND $obligation = 0`);
+  const first = `${operation}/first`;
+  const second = `${operation}/second`;
+  expect(admit(first, "first")).toBe(1);
+  expect(admit(second, "second")).toBe(1);
+  expect(admit(first, "different unsigned hint")).toBe(0);
   expect(
-    trim.run({ $week: week, $now: week - 1, $pending: 0, $obligation: 0 })
-      .changes,
+    trim.run({
+      $entity: first,
+      $week: week,
+      $now: week - 1,
+      $pending: 0,
+      $obligation: 0,
+    }).changes,
   ).toBe(0);
   expect(
-    trim.run({ $week: week, $now: week, $pending: 1, $obligation: 0 }).changes,
+    trim.run({
+      $entity: first,
+      $week: week,
+      $now: week,
+      $pending: 1,
+      $obligation: 0,
+    }).changes,
   ).toBe(0);
   expect(
-    trim.run({ $week: week, $now: week + 1, $pending: 0, $obligation: 1 })
-      .changes,
+    trim.run({
+      $entity: first,
+      $week: week,
+      $now: week + 1,
+      $pending: 0,
+      $obligation: 1,
+    }).changes,
   ).toBe(0);
   expect(
-    trim.run({ $week: week, $now: week + 1, $pending: 0, $obligation: 0 })
-      .changes,
+    trim.run({
+      $entity: first,
+      $week: week,
+      $now: week + 1,
+      $pending: 0,
+      $obligation: 0,
+    }).changes,
+  ).toBe(1);
+  // Clearing one delivery's obligations leaves the other admitted delivery.
+  expect(
+    db
+      .query("SELECT entity FROM event_record WHERE family='delivery'")
+      .values(),
+  ).toEqual([[second]]);
+  expect(
+    trim.run({
+      $entity: second,
+      $week: week,
+      $now: week + 1,
+      $pending: 0,
+      $obligation: 0,
+    }).changes,
   ).toBe(1);
 }
 
@@ -68,15 +107,36 @@ function handoff(local: Database, operation: string) {
   const send = local.prepare(
     "INSERT INTO journal VALUES (?, 'tip') ON CONFLICT DO NOTHING",
   );
-  expect(send.run(operation).changes).toBe(1);
   const forget = local.prepare(
-    "DELETE FROM journal WHERE $ack=1 AND $proofs=0 AND $rollback=0",
+    "DELETE FROM journal WHERE invocation = $invocation AND $ack=1 AND $proofs=0 AND $rollback=0",
   );
-  expect(forget.run({ $ack: 0, $proofs: 0, $rollback: 0 }).changes).toBe(0);
-  expect(forget.run({ $ack: 1, $proofs: 1, $rollback: 0 }).changes).toBe(0);
-  expect(forget.run({ $ack: 1, $proofs: 0, $rollback: 1 }).changes).toBe(0);
+  const second = `${operation}/second`;
+  expect(send.run(operation).changes).toBe(1);
+  expect(send.run(second).changes).toBe(1);
+  expect(
+    forget.run({ $invocation: operation, $ack: 0, $proofs: 0, $rollback: 0 })
+      .changes,
+  ).toBe(0);
+  expect(
+    forget.run({ $invocation: operation, $ack: 1, $proofs: 1, $rollback: 0 })
+      .changes,
+  ).toBe(0);
+  expect(
+    forget.run({ $invocation: operation, $ack: 1, $proofs: 0, $rollback: 1 })
+      .changes,
+  ).toBe(0);
   expect(send.run(operation).changes).toBe(0);
-  expect(forget.run({ $ack: 1, $proofs: 0, $rollback: 0 }).changes).toBe(1);
+  expect(
+    forget.run({ $invocation: operation, $ack: 1, $proofs: 0, $rollback: 0 })
+      .changes,
+  ).toBe(1);
+  expect(local.query("SELECT invocation FROM journal").values()).toEqual([
+    [second],
+  ]);
+  expect(
+    forget.run({ $invocation: second, $ack: 1, $proofs: 0, $rollback: 0 })
+      .changes,
+  ).toBe(1);
 }
 
 const probes = {
@@ -125,14 +185,30 @@ const probes = {
       const spend = db.prepare(
         "INSERT INTO event_record VALUES ('work','audit',?,1,'attempt',0,'spent') ON CONFLICT DO NOTHING",
       );
-      expect(spend.run(operation).changes).toBe(1);
       const trim = db.prepare(
-        "DELETE FROM event_record WHERE family='audit' AND $risk=0 AND $restore=0",
+        "DELETE FROM event_record WHERE family='audit' AND entity = $entity AND $risk=0 AND $restore=0",
       );
-      expect(trim.run({ $risk: 1, $restore: 0 }).changes).toBe(0);
-      expect(trim.run({ $risk: 0, $restore: 1 }).changes).toBe(0);
+      const second = `${operation}/second`;
+      expect(spend.run(operation).changes).toBe(1);
+      expect(spend.run(second).changes).toBe(1);
+      expect(
+        trim.run({ $entity: operation, $risk: 1, $restore: 0 }).changes,
+      ).toBe(0);
+      expect(
+        trim.run({ $entity: operation, $risk: 0, $restore: 1 }).changes,
+      ).toBe(0);
       expect(spend.run(operation).changes).toBe(0);
-      expect(trim.run({ $risk: 0, $restore: 0 }).changes).toBe(1);
+      expect(
+        trim.run({ $entity: operation, $risk: 0, $restore: 0 }).changes,
+      ).toBe(1);
+      expect(
+        db
+          .query("SELECT entity FROM event_record WHERE family='audit'")
+          .values(),
+      ).toEqual([[second]]);
+      expect(trim.run({ $entity: second, $risk: 0, $restore: 0 }).changes).toBe(
+        1,
+      );
     },
   ],
   "local-one-use-handoff": ["L", handoff],

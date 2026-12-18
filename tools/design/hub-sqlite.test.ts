@@ -6,7 +6,7 @@ import { migrateHub } from "../../design/hub-storage/sqlite-schema.ts";
 function seedV1(db: Database) {
   db.exec(
     readFileSync(
-      new URL("../../design/hub-storage/authority.sql", import.meta.url),
+      new URL("../../design/hub-storage/fixtures/hub-v1.sql", import.meta.url),
       "utf8",
     ),
   );
@@ -26,6 +26,24 @@ function checkCurrent(db: Database) {
   expect(db.query("SELECT * FROM source_item").all()).toEqual([]);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
 }
+
+test("preserved migration steps match the current schema inputs", () => {
+  using migrated = new Database(":memory:");
+  migrateHub(migrated);
+  using defined = new Database(":memory:");
+  for (const file of ["authority.sql", "inventory.sql"])
+    defined.exec(
+      readFileSync(
+        new URL(`../../design/hub-storage/${file}`, import.meta.url),
+        "utf8",
+      ),
+    );
+  const schema =
+    "SELECT type,name,sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name";
+  expect(migrated.query(schema).values()).toEqual(
+    defined.query(schema).values(),
+  );
+});
 
 test("empty creation and reopening a Hub image", () => {
   using db = new Database(":memory:");

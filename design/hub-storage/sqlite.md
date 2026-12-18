@@ -22,13 +22,17 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
-Keep these version inputs immutable. Future upgrades need a new step and
-a preserved baseline for each supported predecessor.
+Each version step is preserved under [migrations](migrations): a future
+upgrade adds a new step and never edits an earlier one, so every supported
+predecessor keeps its baseline. The current schema inputs
+([authority](authority.sql) and [inventory](inventory.sql)) match the
+freshly migrated schema.
 
-The [migration tests](../../tools/design/hub-sqlite.test.ts) inject an
-exception before commit and reopen a serialized image. They also remove
-the unique message index, admit a duplicate, detect it and reject the
-altered schema. Process crashes and independent writers need separate
+The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
+version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
+inject an exception before commit and reopen a serialized image. They also
+remove the unique message index, admit a duplicate, detect it and reject
+the altered schema. Process crashes and independent writers need separate
 tests when an adapter exists.
 
 ## From an operation to its SQL check
@@ -37,10 +41,12 @@ Use the exact ID and operation or suboperation in the
 [transaction map](operations.md). Its guard and atomic change identify
 the decision boundary. Its class selects the corresponding
 [replay test](../../tools/design/hub-replay.test.ts) below. Each test
-matches the registry to that row before running a shared SQL example.
-The examples isolate the [retention rules](README.md#replay-horizons).
-They use representative keys and synthetic clocks. They do not execute
-handlers or assign Hub storage to local, external or retired routes.
+matches the registry's ID, operation or suboperation and class to the
+row's first three columns before running the class's shared SQL example;
+the guard and atomic-change prose is not checked per row. The examples
+isolate the [retention rules](README.md#replay-horizons). They use
+representative keys and synthetic clocks. They do not execute handlers
+or assign Hub storage to local, external or retired routes.
 
 | Class | Lookup and decision under test | Earliest release |
 | --- | --- | --- |

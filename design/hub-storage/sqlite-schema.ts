@@ -4,9 +4,12 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 
 const applicationId = 0x4a485542; // JHUB
-const migrations = ["authority.sql", "inventory.sql"].map((file) =>
-  readFileSync(new URL(file, import.meta.url), "utf8"),
-);
+// Preserved versioned steps: an upgrade adds a new file and never edits an
+// earlier one, so each predecessor keeps the baseline it was released with.
+const migrations = [
+  "migrations/0001_authority.sql",
+  "migrations/0002_inventory.sql",
+].map((file) => readFileSync(new URL(file, import.meta.url), "utf8"));
 
 function schema(db: Database) {
   return JSON.stringify(
@@ -19,7 +22,7 @@ function schema(db: Database) {
 }
 
 // Compare the actual definitions, including partial indexes and triggers, before
-// trusting a version stamp. Derive each baseline once from the frozen SQL.
+// trusting a version stamp. Each baseline comes from the preserved steps.
 const expected = (() => {
   using db = new Database(":memory:");
   return migrations.map((sql) => {
@@ -52,6 +55,10 @@ export function migrateHub(db: Database, beforeCommit?: () => void) {
       assert(schema(db) === expected[version - 1], "Hub schema mismatch");
     }
     for (const sql of migrations.slice(version)) db.exec(sql);
+    assert(
+      schema(db) === expected[migrations.length - 1],
+      "Hub schema after migration mismatch",
+    );
     if (version !== migrations.length) {
       db.exec(`PRAGMA main.user_version = ${migrations.length}`);
       beforeCommit?.();
