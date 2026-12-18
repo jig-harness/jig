@@ -44,7 +44,7 @@
       "outputs": ["dist/**", ".evidence/build.record"]
     },
     "install-test": { "dependsOn": ["build"], "cache": false },
-    "replay": { "cache": false },
+    "replay": { "dependsOn": ["generate", "^generate"], "cache": false },
     "live-check": { "cache": false },
     "release-verify": { "dependsOn": ["install-test"], "cache": false },
     "sign": { "dependsOn": ["release-verify"], "cache": false },

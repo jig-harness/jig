@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { reviewProblems } from "./hub-parity/review.ts";
 import {
+  againstReference,
   loadReviewCases,
   parseReviewCase,
   runReviewCase,
@@ -53,6 +54,20 @@ function stepAt<K extends Step["do"]>(c: ReviewCase, kind: K, at: number) {
   const step = c.steps.find((s) => s.at === at);
   if (step?.do !== kind) throw new Error(`${c.id} has no ${kind} at ${at}s`);
   return step as Extract<Step, { do: K }>;
+}
+
+/** Adds an admitted resolve of a thread at a second, in step order. */
+function insertWrite(c: ReviewCase, at: number, target: string) {
+  const write: Write = { at, do: "write", kind: "resolve", target };
+  const next = c.steps.findIndex((s) => s.at > at);
+  c.steps.splice(next === -1 ? c.steps.length : next, 0, write);
+  c.expect.admittedWrites.push(at);
+}
+
+/** Adds a thread to the end of the case's one-page inventory. */
+function addThread(c: ReviewCase, thread: string) {
+  c.inventory.findings.push(thread);
+  c.inventory.pages = [c.inventory.findings.length];
 }
 
 const ids = readdirSync(CASES).map((file) => file.replace(/\.json$/, ""));
@@ -151,6 +166,8 @@ const CAUGHT_BY: Record<Fault, string> = {
   "reply-without-draft": "mixed-page",
   "merge-over-open-threads": "mixed-page",
   "merge-checks-last-page": "short-pages",
+  "merge-trusts-old-resolution": "reopened-same-revision",
+  "ignore-needs-human": "needs-human-thread",
   "accept-partial-result": "partial-review-result",
   "result-ignores-head": "superseded-review-result",
   "result-ignores-base": "superseded-review-result",
@@ -302,6 +319,87 @@ const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
     (c) => (stepAt(c, "write", 46).target = "thread th-9@1"),
   ],
   [
+    "resolved thread reopened at the same revision",
+    "reopened-same-revision",
+    // A new thread revision explains the refused merge on its own.
+    (c) => (stepAt(c, "change", 60).findings = ["thread th-1@2"]),
+  ],
+  [
+    "resolved thread reopened at the same revision",
+    "reopened-same-revision",
+    // Resolved again before the merge, the thread did not hold it.
+    (c) => insertWrite(c, 115, "thread th-1@1"),
+  ],
+  [
+    "resolved thread reopened at the same revision",
+    "reopened-same-revision",
+    // Another open thread explains the refused merge on its own.
+    (c) => addThread(c, "thread th-2@1"),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // A refused later answer shows nothing about an accepted one.
+    (c) => c.expect.refusals.push({ at: 160, code: "invalid-request" }),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // Another open thread explains the refused merges on its own.
+    (c) => addThread(c, "thread th-2@1"),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // The later answer is to another thread, resolved and so not holding.
+    (c) => {
+      addThread(c, "thread th-2@1");
+      insertWrite(c, 55, "thread th-2@1");
+      const later = c.expect.assignments.find((a) => a.order === "o-3");
+      if (later) later.offset = 1;
+    },
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    (c) => (stepAt(c, "propose", 90).disposition = "deferred"),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // A lost reply never reached the hub, so nothing was left for a person.
+    (c) => (stepAt(c, "propose", 90).reply = "lost"),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // Without an earlier resolution, the open thread alone holds the merge.
+    (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "write", 50)), 1),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // Moved evidence voids the earlier resolution, which explains the merge.
+    (c) =>
+      c.steps.splice(c.steps.indexOf(stepAt(c, "settle", 100)) + 1, 0, {
+        at: 105,
+        do: "change",
+        evidenceRevision: 83,
+        inventoryDigest: `sha256:${"3".repeat(64)}`,
+      }),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // Another resolved thread left for a person holds the merge too.
+    (c) => {
+      addThread(c, "thread th-2@1");
+      insertWrite(c, 55, "thread th-2@1");
+      const awaiting = c.expect.assignments.find((a) => a.order === "o-2");
+      if (awaiting) awaiting.count = 2;
+    },
+  ],
+  [
     "merge refused until every thread is resolved",
     "mixed-page",
     (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "result", 70)), 1),
@@ -358,6 +456,60 @@ describe("the judge", () => {
     const c = caseOf("reopened-thread");
     stepAt(c, "restart", 80).attempt = 1;
     expect(runReviewCase(c)).toContain("attempt 1 does not follow");
+  });
+
+  test("a retry that resends a lost needs-human answer leaves the thread for a person", () => {
+    const c = caseOf("needs-human-thread");
+    const lost = stepAt(c, "propose", 90);
+    lost.reply = "lost";
+    c.steps.splice(c.steps.indexOf(lost) + 1, 0, {
+      at: 95,
+      do: "propose",
+      order: "o-2",
+    });
+    expect(runReviewCase(c)).toEqual([]);
+    expect(
+      REVIEW_CONDITIONS["thread answered needs-human waits for a person"]?.(c),
+    ).toBe(true);
+  });
+
+  test("a refusal for an order never handed off is a defect of the case", () => {
+    const c = caseOf("worker-refused");
+    stepAt(c, "refuse", 30).order = "o-9";
+    expect(runReviewCase(c)).toContain("no launch was handed o-9");
+  });
+
+  test("a paged read with nothing to continue is a defect of the case", () => {
+    const c = caseOf("reopened-thread");
+    c.steps = [{ at: 0, do: "read", offset: 1 }];
+    expect(replayReview(c).defects).toContain(
+      "the read at 0s names no inventory and total to continue",
+    );
+  });
+
+  test("a read request the model builds is held to its schema", () => {
+    const c = caseOf("reopened-thread");
+    c.steps = [{ at: 0, do: "read", offset: 1, digest: "sha256:x", total: 2 }];
+    expect(replayReview(c).defects.join("\n")).toContain("world.read: ");
+  });
+
+  test("a walked inventory the case holds no reading of fails loudly", () => {
+    const c = caseOf("reopened-thread");
+    const run = replayReview(c);
+    expect(againstReference(c, run)).toEqual([]);
+    const unknown = `sha256:${"9".repeat(64)}`;
+    expect(againstReference(c, { ...run, walked: unknown })).toEqual([
+      `the walked inventory ${unknown} is none the case holds`,
+    ]);
+    expect(
+      againstReference(c, {
+        ...run,
+        walked: null,
+        findings: [],
+        assignments: [],
+        covered: false,
+      }),
+    ).toEqual([]);
   });
 
   test("a wrong expectation fails, whatever the model does", () => {
@@ -467,6 +619,32 @@ describe("review case format", () => {
     delete (stepAt(c, "change", 50) as Change).inventoryDigest;
     expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
       "change at 50s keeps the digest of another inventory",
+    ]);
+  });
+
+  test("a change cannot repeat the digest in force", () => {
+    const c = caseOf("revoked-scope");
+    (stepAt(c, "change", 50) as Change).inventoryDigest =
+      c.binding.inventoryDigest;
+    expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
+      "change at 50s repeats the digest in force",
+    ]);
+  });
+
+  test("a change cannot return to an earlier digest", () => {
+    const c = caseOf("changed-grant");
+    (stepAt(c, "change", 50) as Change).inventoryDigest =
+      c.binding.inventoryDigest;
+    expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
+      "change at 50s reuses an earlier digest",
+    ]);
+  });
+
+  test("a change only moves the evidence revision forward", () => {
+    const c = caseOf("reopened-same-revision");
+    stepAt(c, "change", 60).evidenceRevision = c.binding.evidenceRevision;
+    expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
+      "change at 60s does not move the evidence revision forward",
     ]);
   });
 

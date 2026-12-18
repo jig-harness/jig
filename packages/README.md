@@ -35,9 +35,15 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   `bun run replay` for the dispatcher). [Turborepo](../GLOSSARY.md#turborepo) only orders them and reuses
   results; no script needs it.
 - `protocol` has a `generate` step that writes `generated/messages.ts` from
-  `schema/messages.json`. Each consumer's `typecheck` and `build` run it first,
-  every time, so a stale file never stands in; it also removes any file in
-  `generated/` it no longer produces.
+  `schema/messages.json`. Under Turborepo, `dependsOn: ["generate", "^generate"]`
+  runs it once before any package's `typecheck`, `build` or `replay`; when a
+  package script runs on its own outside Turborepo, `tools/packages/task.ts`
+  still runs the generator first, and removes any file in `generated/` it no
+  longer produces.
+- `packages/bunfig.toml` configures package tests without the root suite's
+  legacy preloads; package replays run in parallel with `--no-isolate` through
+  the package gate alone (`bunfig.toml` leaves `packages/*/replay/**` out of
+  the root test run so CI executes each replay once).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
   no scripts and no dependencies. The install test copies it to a fresh

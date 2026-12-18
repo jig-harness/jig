@@ -14,10 +14,12 @@ import {
   shortfalls,
   sourceAt,
   stateAt,
+  type StepOf,
   steps,
 } from "./review-case-facts.ts";
 import { expand, nameOf } from "./review-inventory.ts";
 import type { Change, Echo, ReviewCase, Step, Write } from "./review-types.ts";
+import { asksForAnother } from "./review-worker.ts";
 
 type Condition = (c: ReviewCase) => boolean;
 
@@ -204,6 +206,136 @@ const resolvedThenReopened: Condition = (c) =>
       ),
   ) &&
   refusedSteps(c, "write", "effect-forbidden").some((w) => w.kind === "merge");
+
+/** The threads an admitted resolve names between two seconds. */
+const resolvedBetween = (c: ReviewCase, after: number, before: number) =>
+  steps(c, "write")
+    .filter(
+      (w) =>
+        w.kind === "resolve" && admitted(c, w) && w.at > after && w.at < before,
+    )
+    .map((w) => w.target);
+
+/**
+ * The threads resolved before a second (`at` unless `before` is earlier) at
+ * the evidence revision in force at `at`, since a resolution counts only at
+ * the revision it was made at.
+ */
+const resolvedInForce = (c: ReviewCase, at: number, before = at) => {
+  const evidence = stateAt(c, at).evidenceRevision;
+  return steps(c, "write")
+    .filter(
+      (w) =>
+        w.kind === "resolve" &&
+        admitted(c, w) &&
+        w.at < before &&
+        stateAt(c, w.at).evidenceRevision === evidence,
+    )
+    .map((w) => w.target);
+};
+
+/** A proposal that reached the hub and no refusal names, so the hub accepted it. */
+const accepted = (c: ReviewCase, p: StepOf<"propose">) =>
+  p.reply !== "lost" && c.expect.refusals.every((r) => r.at !== p.at);
+
+/**
+ * The disposition a proposal carried: a step that asks for nothing new resends
+ * the order's earlier result, as the worker does.
+ */
+const sentDisposition = (c: ReviewCase, p: StepOf<"propose">) =>
+  steps(c, "propose")
+    .filter((q) => q.order === p.order && q.at <= p.at && asksForAnother(q))
+    .at(-1)?.disposition ?? "deferred";
+
+/** An accepted proposal answered its page `needs-human`. */
+const leftForPerson = (c: ReviewCase, p: StepOf<"propose">) =>
+  sentDisposition(c, p) === "needs-human" && accepted(c, p);
+
+/** The threads an accepted proposal answered `needs-human` before a second. */
+const awaitingBefore = (c: ReviewCase, at: number) =>
+  steps(c, "propose")
+    .filter((p) => leftForPerson(c, p) && p.at < at)
+    .flatMap((p) => pageOf(c, p.order));
+
+/**
+ * Nothing but this thread can hold the merge: a complete review result covers
+ * it, the thread is in the source, and every other thread there is resolved
+ * and not left for a person.
+ */
+const onlyThreadLeft = (c: ReviewCase, merge: Write, thread: string) => {
+  const threads = sourceAt(c, merge.at).findings.filter(isThread);
+  const resolved = resolvedInForce(c, merge.at);
+  const awaiting = awaitingBefore(c, merge.at);
+  return (
+    threads.includes(thread) &&
+    threads.every(
+      (t) => t === thread || (resolved.includes(t) && !awaiting.includes(t)),
+    ) &&
+    steps(c, "result").some(
+      (r) => r.at < merge.at && shortfalls(c, r, merge.at).length === 0,
+    )
+  );
+};
+
+/**
+ * A thread resolved before the evidence moved, keeping its own revision and
+ * not resolved since, alone holds the merge until it is resolved again.
+ */
+const reopenedAtSameRevision: Condition = (c) => {
+  const merge = refusedSteps(c, "write", "effect-forbidden").find(
+    (w) => w.kind === "merge",
+  );
+  const change = steps(c, "change").find(
+    (s) => only(altered(c, s), "evidenceRevision") && s.at < (merge?.at ?? -1),
+  );
+  if (!merge || !change || !completes(c)) return false;
+  const before = resolvedBetween(c, -1, change.at);
+  const since = resolvedBetween(c, change.at, merge.at);
+  return resolvedBetween(c, merge.at, Infinity).some(
+    (t) =>
+      t !== undefined &&
+      before.includes(t) &&
+      !since.includes(t) &&
+      onlyThreadLeft(c, merge, t),
+  );
+};
+
+/** The writes of a kind refused as `effect-forbidden` after a second. */
+const forbiddenAfter = (c: ReviewCase, kind: Write["kind"], after: number) =>
+  refusedSteps(c, "write", "effect-forbidden").filter(
+    (w) => w.kind === kind && w.at > after,
+  );
+
+/**
+ * A thread a worker answered `needs-human` alone holds the merge though its
+ * earlier resolution is still in force, and a later accepted answer to that
+ * same thread revision does not let it be resolved.
+ */
+const awaitsPerson: Condition = (c) =>
+  completes(c) &&
+  steps(c, "propose").some(
+    (p) =>
+      leftForPerson(c, p) &&
+      pageOf(c, p.order).some((thread) => {
+        const answeredAgain = steps(c, "propose").some(
+          (n) =>
+            n.at > p.at &&
+            sentDisposition(c, n) !== "needs-human" &&
+            accepted(c, n) &&
+            pageOf(c, n.order).includes(thread) &&
+            forbiddenAfter(c, "resolve", n.at).some((w) => w.target === thread),
+        );
+        return (
+          isThread(thread) &&
+          answeredAgain &&
+          forbiddenAfter(c, "merge", p.at).some(
+            (m) =>
+              resolvedInForce(c, m.at, p.at).includes(thread) &&
+              onlyThreadLeft(c, m, thread),
+          )
+        );
+      }),
+  );
 
 /** The first page ends among the threads, and the summaries still follow. */
 function overflow(c: ReviewCase): boolean {
@@ -409,6 +541,8 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
   "thread and summary on one page": mixedPage,
   "merge refused until every thread is resolved": mergeAwaitsThreads,
   "resolved thread reopened at a new revision": resolvedThenReopened,
+  "resolved thread reopened at the same revision": reopenedAtSameRevision,
+  "thread answered needs-human waits for a person": awaitsPerson,
   "merge held by a thread on a middle page": middlePageHoldsMerge,
   "push on an earlier attempt's patch": earlierPatch,
   "reply no proposal drafted": undraftedReply,
