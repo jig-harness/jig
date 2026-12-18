@@ -110,10 +110,10 @@ test.skipIf(
     const next = "20261114T234949Z-470fe362";
     writeWorktreeOwner(admin, { ...owner, launches: [id, next], processes: [dead] });
     const legacyStart = await prove("unverified");
-    if (!legacyStart.reason.includes("is not recorded yet")) throw Error("a fresh legacy owner with an unwitnessed launch was not kept: " + JSON.stringify(legacyStart));
+    if (!legacyStart.reason.includes("was written before launch pending tracking")) throw Error("a fresh legacy owner was not kept for the start grace naming its legacy record: " + JSON.stringify(legacyStart));
     writeWorktreeOwner(admin, { ...owner, launches: [id, next], processes: [dead, { ...dead, pid: 2147483646 }] });
     const legacyMany = await prove("unverified");
-    if (!legacyMany.reason.includes("is not recorded yet")) throw Error("a fresh legacy owner was judged by identities that cannot show every launch witnessed: " + JSON.stringify(legacyMany));
+    if (!legacyMany.reason.includes("was written before launch pending tracking")) throw Error("a fresh legacy owner was not kept for the start grace naming its legacy record: " + JSON.stringify(legacyMany));
     writeAged({ ...owner, launches: [id, next], processes: [dead] }); await prove("dead");
     writeFileSync(join(admin, "jig-process-owner.json"), "malformed"); await prove("unverified");
     writeAged(owner); await prove("dead");

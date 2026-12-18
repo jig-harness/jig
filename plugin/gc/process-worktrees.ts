@@ -64,7 +64,9 @@ export async function processWorktreeIdle(
     if (currentMs() - written.value < UNWITNESSED_START_GRACE_MS)
       return failed(
         "owner-starting",
-        "the process worktree's owner names a launch whose process is not recorded yet, and was written within the last day",
+        owner.pending === undefined
+          ? "the process worktree's owner record was written before launch pending tracking, so a launch's process may not be recorded yet, and was written within the last day"
+          : "the process worktree's owner names a launch whose process is not recorded yet, and was written within the last day",
       );
   }
   return deadProcesses(owner?.processes ?? []);
