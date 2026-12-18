@@ -16,7 +16,7 @@ import { originalTree } from "./rearm-worktree.ts";
 import { workspaceOfTree } from "../stall-tree.ts";
 import type { Dispatched, SessionsReport, Workspace } from "../runtime/port.ts";
 import type { RepoTarget } from "../types.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 
 /** Only a recorded head permits the runtime to recover a superseded checkout. */
 export async function unproven(

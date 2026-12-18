@@ -25,8 +25,8 @@ session in it. Jig's practices need one only through
 [M12](../../modules/M12-parallel-agent-ergonomics/README.md)'s invariants
 (each workspace gets its own ports and locks, a lifecycle with a create and a
 remove step), and they name none. Jig's runnable tooling does touch one: the
-[workspace launcher](../../tools/launcher/README.md) opens workspaces through
-a provider per runtime, and the skills that supervise or read agent sessions
+workspace launcher opened workspaces through a provider per runtime (it left
+with the `hub-1.0` cutover and lives on `main`), and the skills that supervise or read agent sessions
 run inside whatever runtime started them.
 
 Without a stated target, the only runtime the tooling is built and tested
@@ -45,15 +45,15 @@ and a socket API, and emits lifecycle events (`worktree.created`,
 ## Decision
 
 Herdr is the primary workspace runtime Jig's runnable tooling targets. Every
-part of Jig that touches a workspace runtime (the launcher, M12's lifecycle
-mappings, the skills that supervise or read agent sessions) is built to work
+part of Jig that touches a workspace runtime (the Herdr workspace tool, M12's
+lifecycle mappings, the skills that supervise or read agent sessions) is built to work
 in Herdr, on macOS and Linux, and is tested there; a gap in Herdr support
 is fixed before the same gap in any other runtime.
 
 The practices stay runtime-neutral: a module names no runtime in its
 invariant and maps runtimes in its `mappings.md` as it maps CI providers.
 Other runtimes, Conductor among them, keep working through the same
-interfaces (a launcher provider, a lifecycle hook point), and none is
+interfaces (a lifecycle hook point, a session runtime interface), and none is
 presented as Jig's default.
 
 ## Alternatives considered
@@ -61,9 +61,10 @@ presented as Jig's default.
 - **Name no target at all**: rejected; neutrality without a tested target
   leaves the maintainers' own runtime as the only one that works.
 - **Conductor as the primary target**: rejected; it is a macOS desktop app,
-  so a launcher built for it runs on macOS only, and its provider reads the
-  app's private database, which is not a documented interface. It remains a
-  supported provider.
+  so tooling built for it runs on macOS only, and the launcher's Conductor
+  provider read the app's private database, which is not a documented
+  interface. The launcher supported it as a provider while the launcher
+  existed (it lives on `main`).
 - **Every runtime equally**: rejected for now; each provider and each hook
   point costs tests to keep working, and an order says which gap is closed
   first.
@@ -75,13 +76,14 @@ presented as Jig's default.
 - One runtime that runs on Linux and on remote hosts is supported first, so
   the tooling is not bound to one desktop operating system.
 - Documents written for teams adopting Jig name Herdr where they name a
-  runtime, and show Conductor as one supported provider, not as how Jig is
+  runtime, and show any other runtime as one option, not as how Jig is
   meant to be run.
 
 ### Costs
 
-- The Herdr provider for the launcher, and checks of the skills inside
-  Herdr, are now ahead of other workspace work
+- Herdr's workspace tool (once also the launcher's Herdr provider, now on
+  `main` only), and checks of the skills inside Herdr, are now ahead of other
+  workspace work
   ([#1309](https://github.com/jig-harness/jig/issues/1309) and
   [#1310](https://github.com/jig-harness/jig/issues/1310)).
 - Herdr's command line and event names become an interface Jig depends on,
@@ -91,9 +93,8 @@ presented as Jig's default.
 
 Not yet checked by a gate. `reflect` records Herdr as the session's wrapper
 when `HERDR_ENV` is set (`plugin/skills/reflect/__tests__/events.test.ts`).
-The Herdr workspace tool and the launcher's Herdr provider carry their own
-tests (`tools/herdr/__tests__/`, `tools/launcher/herdr-provider.test.ts`),
-and the tool's README lists the Herdr commands and output it relies on.
+The Herdr workspace tool carries its own tests (`tools/herdr/__tests__/`; the
+launcher's Herdr provider and its tests left with the `hub-1.0` cutover), and the tool's README lists the Herdr commands and output it relies on.
 
 ## Amendments
 
@@ -105,6 +106,6 @@ keyboard, is built and tested for Orca first, through a session runtime
 interface a Herdr implementation can join later
 ([ADR-0011](ADR-0011-the-dispatcher-targets-orca-first.md) gives the
 reasons). Every other part of Jig that touches a workspace runtime (the
-launcher, M12's lifecycle mappings, the tools that open, attach to, steer,
-resume and remove a worktree with its agent) keeps Herdr as its first
-target.
+Herdr workspace tool, M12's lifecycle mappings, the tools that open, attach
+to, steer, resume and remove a worktree with its agent) keeps Herdr as its
+first target.

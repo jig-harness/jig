@@ -41,7 +41,10 @@ export function stationContextOf(
   slug: string,
   input:
     | {
-        links?: import("./work-links.ts").WorkLinks | null | undefined;
+        links?:
+          | import("../../skills/followup/scripts/lib/work-links.ts").WorkLinks
+          | null
+          | undefined;
         tracker?: { adapter: string; repository?: string } | null | undefined;
       }
     | undefined,

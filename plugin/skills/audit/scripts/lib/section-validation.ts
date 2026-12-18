@@ -1,7 +1,10 @@
 import { parseFollowupSettings } from "../../../followup/scripts/lib/settings.ts";
 import { parseDeclaration } from "../../../../gc/config.ts";
-import { manualOpsLabel } from "../../../../dispatch/lib/owed-steps.ts";
-import { dispatchSection } from "../../../../dispatch/lib/section.ts";
+import { manualOpsLabel } from "../../../../shared/owed-steps.ts";
+import {
+  LOCAL_SECTION_KEYS,
+  localSection,
+} from "../../../do-item/scripts/lib/dispatch-section.ts";
 import { parkClasses, resolveAutonomy } from "../../../../shared/autonomy.ts";
 import { ExitError } from "../../../../shared/cli.ts";
 import { isMapping as isRecord } from "../../../../shared/config-layers.ts";
@@ -136,6 +139,46 @@ function checkReadyPoolTypes(
 }
 
 /**
+ * The `dispatch` section's findings: what the local helpers refuse, the
+ * settings only the dispatcher reads, and a label prefix that cannot mark
+ * pull requests owing steps.
+ */
+function dispatchFindings(
+  config: Config,
+  refuse: (skill: string, reason: string) => unknown,
+): Finding[] {
+  const findings: Finding[] = [];
+  const dispatch = localSection(config);
+  if (!dispatch.ok) {
+    refuse("dispatch", dispatch.failure.reason);
+    return findings;
+  }
+  const declared = isRecord(config.dispatch) ? config.dispatch : {};
+  const dispatcherOnly = Object.keys(declared).filter(
+    (key) => !LOCAL_SECTION_KEYS.includes(key),
+  );
+  // The dispatcher's own settings (waits, overlap, pool, redrive and the
+  // rest) are read by `jig dispatch`, which refuses a value it cannot parse;
+  // say so beside the score rather than let silence read as checked.
+  if (dispatcherOnly.length > 0)
+    findings.push({
+      id: "unchecked:dispatch-settings",
+      severity: "info",
+      message: `dispatch.${dispatcherOnly.join(", dispatch.")} ${dispatcherOnly.length === 1 ? "is" : "are"} read by the dispatcher, which checks the value when it ticks; the audit checks the shape the schema describes, not these values`,
+    });
+  if (dispatch.value.labels.enabled) {
+    const manualOps = manualOpsLabel(config, dispatch.value.labels.prefix);
+    if (!manualOps.ok)
+      findings.push({
+        id: "invalid:manual-ops-label",
+        severity: "error",
+        message: `dispatch cannot mark pull requests that owe steps: ${manualOps.failure.reason}; its other labels are unaffected`,
+      });
+  }
+  return findings;
+}
+
+/**
  * Run each skill's own validation of the file, so the audit refuses what they
  * refuse. Each validator gets the repository's file alone: the user layer and
  * the environment belong to whoever runs the audit, not to the repository.
@@ -241,17 +284,7 @@ export function skillValidation(
   if (!rules.ok) refuse("every skill (rule matcher)", rules.failure.reason);
   const gc = parseDeclaration(config.gc, root);
   if (!gc.ok) refuse("gc", gc.failure.reason);
-  const dispatch = dispatchSection(config);
-  if (!dispatch.ok) refuse("dispatch", dispatch.failure.reason);
-  else if (dispatch.value.labels.enabled) {
-    const manualOps = manualOpsLabel(config, dispatch.value.labels.prefix);
-    if (!manualOps.ok)
-      findings.push({
-        id: "invalid:manual-ops-label",
-        severity: "error",
-        message: `dispatch cannot mark pull requests that owe steps: ${manualOps.failure.reason}; its other labels are unaffected`,
-      });
-  }
+  findings.push(...dispatchFindings(config, refuse));
   attempt("docs", () => parseDocsSettings(config.docs, root));
   attempt("design-brief-builder (handback)", () => {
     const handback = at(config, "design_brief.handback");

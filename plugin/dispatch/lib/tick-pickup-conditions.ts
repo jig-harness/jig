@@ -17,7 +17,7 @@ import {
 import {
   pickupConditionWords,
   type PickupCondition,
-} from "./pickup-condition.ts";
+} from "../../shared/pickup-condition.ts";
 import {
   ended,
   secondsLeft,
@@ -29,7 +29,7 @@ import { heldPullLiveness, type HubPullLookup } from "./hub-pull-reads.ts";
 import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import type { ReadRecord } from "./launches.ts";
 import { readFailureOf } from "./read-failures.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { RepoReport } from "./types.ts";
 import { currentMs } from "../../shared/time.ts";
 import { OWNER_EFFECT_MS, type OwnerPermit } from "./owner-effects.ts";

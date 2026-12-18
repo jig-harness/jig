@@ -11,7 +11,7 @@ import {
   readPickupCondition,
   type PickupCondition,
 } from "./pickup-condition.ts";
-import { isMapping } from "../../shared/config-layers.ts";
+import { isMapping } from "./config-layers.ts";
 
 /** What a `waits` result waits for. */
 export type WaitReason = "rate-limit" | "pending" | "test-lock";

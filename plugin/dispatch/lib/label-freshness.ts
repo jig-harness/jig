@@ -26,7 +26,7 @@ import type { Outcome } from "../../shared/outcome.ts";
 import { failureFields } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
 import type { LabelChange } from "./labels.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { DrivenPr } from "./types.ts";
 
 /** One ledger's identity: `null` for a pull request that carries none. */

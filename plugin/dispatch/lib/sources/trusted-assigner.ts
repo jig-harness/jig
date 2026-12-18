@@ -16,7 +16,7 @@ import type {
 } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { readFailureOfError } from "../read-failures.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { Unplaced, WantedItem } from "../types.ts";
 import { keptAssignedBy, type KeptAssigner } from "./assigner-reads.ts";
 import { CUT_AT_BOUND, ended, heldTo, passedBefore } from "./bounded.ts";

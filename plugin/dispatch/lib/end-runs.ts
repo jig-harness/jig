@@ -16,7 +16,7 @@
  * collection then closes once idle. A report changes nothing a run left:
  * a tick without `--apply` asks nothing, and marks nothing.
  */
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { type ReadRecord, targetOf, writeRecord } from "./launches.ts";
 import { hasEnded, insertRow } from "./log.ts";
 import { inTransaction, stateDb } from "./state.ts";

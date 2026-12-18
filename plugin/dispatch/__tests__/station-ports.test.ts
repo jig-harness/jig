@@ -33,7 +33,7 @@ import { stoppedLedger } from "./fixtures.ts";
 import { type StationInputs, stationPorts } from "../lib/station-ports.ts";
 import { closeStateDb } from "../lib/state.ts";
 import type { DispatchSection } from "../lib/types.ts";
-import type { WorkLinks } from "../lib/work-links.ts";
+import type { WorkLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 
 it("offers re-arm after convergence only when the forge confirms a stale drive", async () => {
   const noBase = async () => {
