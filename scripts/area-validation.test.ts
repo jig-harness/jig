@@ -11,6 +11,7 @@ import {
   FILES_PER_SHARD,
   fullMatrix,
   jigValidation,
+  MAX_REACHED_TESTS_LENGTH,
   MAX_SHARDS,
   MAX_TEST_COMMAND_LENGTH,
   MAX_TEST_PATHS_LENGTH,
@@ -22,6 +23,7 @@ import {
   withoutSuites,
 } from "./area-validation.ts";
 import { POSIX_ONLY_SUITES } from "./gates.ts";
+import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 import {
   CATALOG,
   catalogProblems,
@@ -178,7 +180,7 @@ test("a local plan runs the reached tests no seed area's own tests hold, and dee
   const deep = { localChecks: ["all"], verificationChecks: ["all"] };
   // A list too long for one run is split into several, each a command
   // cmd.exe can hold, together naming every reached test.
-  const many = Array.from({ length: 2_000 }, (_, i) => `misc/t${i}.test.ts`);
+  const many = Array.from({ length: 600 }, (_, i) => `misc/t${i}.test.ts`);
   const split = plan(["lib/x.ts"], fixture, { tests: many, everyRun: [] });
   const runs = split.localChecks.filter((check) =>
     check.startsWith("bun run test ./misc/"),
@@ -192,6 +194,28 @@ test("a local plan runs the reached tests no seed area's own tests hold, and dee
   );
   expect(split.verificationChecks).toEqual(expect.arrayContaining(runs));
   expect(split.localChecks).not.toContain("all");
+  // A reach whose runs together outgrow the bound runs it all, so the
+  // printed plan stays within a repository command's output.
+  const most = Array.from({ length: 2_000 }, (_, i) => `misc/t${i}.test.ts`);
+  const fits = (n: number) =>
+    plan(["lib/x.ts"], fixture, { tests: most.slice(0, n), everyRun: [] });
+  let longest = 0;
+  while (
+    longest < most.length &&
+    !fits(longest + 1).localChecks.includes("all")
+  )
+    longest += 1;
+  expect(longest).toBeGreaterThan(runs.length);
+  const widest = fits(longest);
+  const listed = widest.localChecks
+    .filter((check) => check.startsWith("bun run test ./misc/"))
+    .reduce((sum, run) => sum + run.length, 0);
+  expect(listed).toBeLessThanOrEqual(MAX_REACHED_TESTS_LENGTH);
+  expect(listed).toBeGreaterThan(MAX_REACHED_TESTS_LENGTH - 64);
+  expect(Buffer.byteLength(JSON.stringify(widest))).toBeLessThan(
+    REPO_COMMAND_MAX_OUTPUT_BYTES,
+  );
+  expect(fits(most.length)).toMatchObject(deep);
   // A path that cannot be passed safely, or a changed file every run loads,
   // runs it all.
   expect(

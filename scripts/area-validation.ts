@@ -36,6 +36,7 @@ import {
   matchesGlob,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
 import { NO_REACH, TEST_FILE, type TestReach } from "./test-reach.ts";
+import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 
 /** One directory step of a path inside the repository: never `.` or `..`. */
 const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
@@ -78,6 +79,15 @@ export const MAX_TEST_COMMAND_PATHS_LENGTH = 24 * 1024;
  * margin below that.
  */
 export const MAX_TEST_COMMAND_LENGTH = 8000;
+
+/**
+ * The longest the reached test runs of a local plan may be together. The
+ * validation-plan command prints the plan, both check lists carrying the
+ * runs, and a repository command's output holds at most
+ * REPO_COMMAND_MAX_OUTPUT_BYTES; the bound leaves half of it for the rest of
+ * the plan. A longer reach runs the whole gate set instead.
+ */
+export const MAX_REACHED_TESTS_LENGTH = REPO_COMMAND_MAX_OUTPUT_BYTES / 4;
 
 const TEST_COMMAND = "bun run test";
 
@@ -202,7 +212,8 @@ export function untestedFiles(
  * The test runs a local plan owes for the reached tests no seed area's own
  * tests hold, as `bun run test ./path ...` commands each within
  * MAX_TEST_COMMAND_LENGTH; `[]` when none is owed, and
- * `undefined` when a path cannot be passed safely.
+ * `undefined` when a path cannot be passed safely or the runs together
+ * outgrow MAX_REACHED_TESTS_LENGTH.
  */
 function reachedTestRuns(
   plan: ValidationPlan,
@@ -231,7 +242,9 @@ function reachedTestRuns(
       length += 1 + path.length;
     }
   }
-  return batches.map((batch) => `${TEST_COMMAND} ${batch.join(" ")}`);
+  const runs = batches.map((batch) => `${TEST_COMMAND} ${batch.join(" ")}`);
+  const total = runs.reduce((sum, run) => sum + run.length, 0);
+  return total > MAX_REACHED_TESTS_LENGTH ? undefined : runs;
 }
 
 /**
@@ -258,7 +271,8 @@ export function withoutSuites(
  * reaches outside the seed areas' own tests (`reach.tests`, the walk CI's
  * legs use) join both check lists as test runs, split where one run would
  * grow too long, so a local plan runs what CI would select; a
- * path that cannot be passed safely deepens the plan instead. A plan that selects the deepest profile runs that profile's checks alone,
+ * path that cannot be passed safely, or a reach too long for the printed
+ * plan to hold, deepens the plan instead. A plan that selects the deepest profile runs that profile's checks alone,
  * since they hold every narrower check and every suite; the seed areas'
  * generators still come first. `reach` may be a function: it is called only
  * when the catalog alone leaves the plan short of the deepest profile, so a
