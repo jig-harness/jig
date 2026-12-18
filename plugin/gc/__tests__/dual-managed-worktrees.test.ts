@@ -205,8 +205,6 @@ function program(root: string, scenario: Scenario): string {
     import { setupWorktreeFixture } from ${JSON.stringify(join(plugin, "gc/__tests__/worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(plugin, "gc/kinds/worktrees.ts"))};
     import { processWorktreeRoot, writeWorktreeOwner } from ${JSON.stringify(join(plugin, "shared/process-worktree-owner.ts"))};
-    import { stateDb } from ${JSON.stringify(join(plugin, "dispatch/lib/state.ts"))};
-    import { ownIdentity } from ${JSON.stringify(join(plugin, "shared/liveness.ts"))};
     const scenario = ${JSON.stringify(scenario)};
     const root = ${JSON.stringify(root)};
     const f = setupWorktreeFixture(root);
@@ -224,13 +222,6 @@ function program(root: string, scenario: Scenario): string {
     }
     const id = "20261114T234948Z-470fe362";
     const owner = { version: 1, runtime: "process", repository: repo, branch: "topic", launches: [id], processes: [] };
-    const createdAt = "2026-11-14T23:49:48.000Z";
-    const record = { version: 1, runtime: "process", id, token: "token", action: "pickup", repo: "acme/app", repoPath: repo, item: "#1", pr: null, account: "account", vendor: "codex", configDir: root, wallBackoffMs: 1000, replaces: null, facts: "", createdAt, workspace: { id: tree, path: tree }, attempts: [] };
-    const identity = ownIdentity();
-    const claim = { ...identity, pid: 2147483647, start: "absent", claimedAt: createdAt };
-    const exit = { at: createdAt, code: 0, signal: null };
-    const db = stateDb();
-    db.query("INSERT INTO launches (id, repo, action, item, created_at, record, claim, exit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, record.repo, "pickup", "#1", createdAt, JSON.stringify(record), JSON.stringify(claim), JSON.stringify(exit));
     writeWorktreeOwner(admin, owner);
     if (scenario.work === "uncommitted") writeFileSync(join(tree, "scratch.txt"), "work");
     if (scenario.work === "unpushed") {

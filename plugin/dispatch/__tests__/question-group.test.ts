@@ -5,22 +5,19 @@
  * question, or one decision of several keeps them apart.
  */
 import { describe, expect, it } from "bun:test";
-import type {
-  LineDecision,
-  LineNeed,
-} from "../../dispatch/lib/dashboard-contract.ts";
-import { decisionOf } from "../../dispatch/lib/line-decision.ts";
+import type { LineDecision, LineNeed } from "../lib/dashboard-contract.ts";
+import { decisionOf } from "../lib/line-decision.ts";
 import {
   frameStationDecision,
   type StationFacts,
-} from "../decisions/station.ts";
-import { dispatcherDecisionDigest } from "../decisions/station-digest.ts";
+} from "../../shared/decisions/station.ts";
+import { dispatcherDecisionDigest } from "../../shared/decisions/station-digest.ts";
 import {
   questionGroupId,
   questionGroupKey,
   questionGroups,
   replaceOwnTarget,
-} from "../question-group.ts";
+} from "../../shared/question-group.ts";
 
 const BASE: Omit<LineNeed, "target" | "item" | "decisions" | "cause"> = {
   stage: "pickup",

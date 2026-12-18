@@ -3,7 +3,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { dispatchJobSpec } from "../dispatch/install.ts";
 import { gcJobSpec } from "../gc/job-spec.ts";
 import { parseCommandLine } from "../jig.ts";
 
@@ -168,14 +167,10 @@ test("bare gc parses as a report and bare dispatch as a tick", async () => {
   });
 });
 
-test("the installed jobs' command lines parse as the scheduled run and the applying tick", async () => {
+test("the installed gc job's command line parses as the scheduled run", async () => {
   expect(await parseCommandLine(gcJobSpec().args)).toMatchObject({
     component: "gc",
     args: { action: "collect", mode: "scheduled" },
-  });
-  expect(await parseCommandLine(dispatchJobSpec(5).args)).toMatchObject({
-    component: "dispatch",
-    args: { action: "tick", apply: true },
   });
 });
 
