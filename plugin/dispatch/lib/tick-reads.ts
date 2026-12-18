@@ -74,7 +74,7 @@ import {
   unlessEnded,
 } from "./sources/bounded.ts";
 import type { ServedViews } from "./sources/served-reads.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { type TickComments, tickComments } from "./tick-comments.ts";
 import type { SharedReport } from "./types.ts";
 

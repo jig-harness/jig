@@ -43,7 +43,10 @@ import type { PickupArms } from "./pickup-arms.ts";
  */
 import type { SharedRecords } from "../../shared/records/shared.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { defaultBranchConfig, repoTarget } from "./forge.ts";
+import {
+  defaultBranchConfig,
+  repoTarget,
+} from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import type { LabelConfig } from "./labels.ts";
 import {
   ended,

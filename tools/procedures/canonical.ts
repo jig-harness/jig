@@ -7,7 +7,7 @@
  * rather than a silent change.
  */
 import { createHash } from "node:crypto";
-import { byCodeUnit } from "../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
 import { isMapping } from "../../plugin/shared/config-layers.ts";
 import { Defect } from "../../plugin/shared/outcome.ts";
 

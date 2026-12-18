@@ -451,7 +451,7 @@ outlives the session that spawned it, so its console is not where you look:
   dispatch notifies once and includes it in the waiting list. See
   [terminal states](terminal-states.md) for the recovery guards.
 - **The pull request's state label** — where `dispatch.labels.enabled` is
-  on on the default branch (`dispatch/lib/label-config.ts`, as the
+  on on the default branch (`scripts/lib/default-branch-labels.ts`, as the
   dispatcher reads it), `drive.ts` labels the pull request through the
   shared projection (`shared/pr-labels/`, `lib/driver/state-labels.ts`)
   after each ledger write of its own that lands (`handoff` tells a write

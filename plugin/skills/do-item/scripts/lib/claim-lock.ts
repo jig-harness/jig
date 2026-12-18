@@ -6,7 +6,7 @@ import { withFileLock } from "../../../../shared/file-lock.ts";
 import {
   ambiguousClaimReason,
   unnotedClaimReason,
-} from "../../../../dispatch/lib/pickup-refusal.ts";
+} from "../../../../shared/pickup-refusal.ts";
 import {
   beginPickupClaim,
   notePickupClaim,

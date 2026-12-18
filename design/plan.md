@@ -780,6 +780,9 @@ two weeks of the published build reviewing with no regression and
 The [hosted hub proposal](hosted-hub.md) connects this item with the
 dispatcher (33) and dashboard (42). At a coordinated cutover it would
 replace independent dispatch and the dashboard and outage rules below.
+The program lands on the `hub-1.0` program branch while `main` stays
+frozen, and replaces the old code in place
+([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 The [design reviews](hosted-hub.md#what-to-review-before-planning-delivery)
 consider both database engines before implementation planning. Use
 SQLite at cutover. Production PostgreSQL is the first infrastructure

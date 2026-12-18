@@ -79,7 +79,7 @@ import {
   readFailureOf,
   readFailureOfError,
 } from "../read-failures.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { failedBy, outboundFailure } from "../../../shared/outbound/failure.ts";
 import {
   type FacetBound,

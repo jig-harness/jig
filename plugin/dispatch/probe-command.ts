@@ -74,9 +74,9 @@ import {
   liveHubProbe,
   probeHub,
 } from "./lib/hub-probe.ts";
-import { failureText } from "./lib/text.ts";
+import { failureText } from "../shared/failure-text.ts";
 import { requestTickHere, wakeTickHere } from "./lib/wake-tick.ts";
-import { trackerConfigOf } from "./lib/section.ts";
+import { trackerConfigOf } from "../skills/do-item/scripts/lib/dispatch-section.ts";
 import { openTracker } from "../skills/do-item/scripts/lib/tracker/index.ts";
 import type { PROBE_COMMAND_SERVICES } from "./lib/command-constants.ts";
 

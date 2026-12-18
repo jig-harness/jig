@@ -13,13 +13,13 @@
  * run again, its marker released (a startup that never began, a first death,
  * a routine question), has not ended and writes nothing.
  */
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { editLabels, pullRequestLabels } from "./forge.ts";
 import { readEnded, type ReadRecord } from "./launches.ts";
 import { outcomeOf } from "./followup-outcomes.ts";
 import { routineEnd } from "./routine-reruns.ts";
 import { waitEnd } from "./followup-waits.ts";
-import { defaultBranchLabels } from "./label-config.ts";
+import { defaultBranchLabels } from "../../skills/drive-pr/scripts/lib/default-branch-labels.ts";
 import { failed, ok } from "../../shared/outcome.ts";
 import type { StateName } from "../../shared/pr-labels/projection.ts";
 import type { TickOutcome } from "../../shared/records/followup-values.ts";

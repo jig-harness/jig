@@ -74,8 +74,8 @@ person. Exclude these paths when enabling delegation for Jig.
   `plugin/dispatch/**/*account*.ts`, `plugin/dispatch/lib/machine-local.ts`,
   `plugin/dispatch/**/merge-*.ts`, `plugin/dispatch/lib/tick-merge.ts`,
   `plugin/shared/**/*credential*.ts`, `plugin/shared/outbound/github-app-jwt.ts`,
-  `plugin/shared/*config*.ts`, `plugin/shared/agent-harness/**`, and
-  `tools/launcher/**` for merge authority, credentials and provider resolution
+  `plugin/shared/*config*.ts`, and `plugin/shared/agent-harness/**`
+  for merge authority, credentials and provider resolution
 - `plugin/hub/**` for the hub trust boundary
 
 A person merges this decision and any later pull request enabling or

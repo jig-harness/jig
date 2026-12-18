@@ -16,7 +16,7 @@ import { stateRoot } from "../receipts.ts";
 import type { Contention } from "./contention.ts";
 import { insertRow } from "./log.ts";
 import { inTransaction, stateDb } from "./state.ts";
-import { failureText, minutesBetween } from "./text.ts";
+import { failureText, minutesBetween } from "../../shared/failure-text.ts";
 import { parseMs } from "../../shared/time.ts";
 
 interface HoldRow {

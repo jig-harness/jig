@@ -223,8 +223,7 @@
             "reply-thread",
             "resolve-thread",
             "label-set",
-            "release-tag",
-            "rerun-checks"
+            "release-tag"
           ]
         },
         "repo": {
@@ -249,6 +248,53 @@
         }
       }
     },
+    "forgeRerunChecksTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "repo",
+        "headSha",
+        "runId",
+        "runAttempt",
+        "authorizedReruns",
+        "bodyDigest",
+        "bindingAuthorityGeneration"
+      ],
+      "properties": {
+        "action": {
+          "const": "rerun-checks"
+        },
+        "repo": {
+          "$ref": "common.schema.json#/$defs/repoSlug"
+        },
+        "prNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999999
+        },
+        "headSha": {
+          "$ref": "common.schema.json#/$defs/gitSha40"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,14}$",
+          "maxLength": 15
+        },
+        "runAttempt": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "authorizedReruns": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        },
+        "bodyDigest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "bindingAuthorityGeneration": {
+          "$ref": "common.schema.json#/$defs/posSeq"
+        }
+      }
+    },
     "forgeWriteTarget": {
       "oneOf": [
         {
@@ -256,6 +302,9 @@
         },
         {
           "$ref": "#/$defs/forgePrWriteTarget"
+        },
+        {
+          "$ref": "#/$defs/forgeRerunChecksTarget"
         }
       ]
     },
@@ -487,6 +536,9 @@
         },
         {
           "$ref": "#/$defs/forgePrWriteTarget"
+        },
+        {
+          "$ref": "#/$defs/forgeRerunChecksTarget"
         },
         {
           "$ref": "#/$defs/trackerWriteTarget"

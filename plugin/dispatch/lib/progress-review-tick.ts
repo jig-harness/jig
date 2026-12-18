@@ -24,7 +24,7 @@ import { readEpics } from "./progress-review-epics.ts";
 import { amendReceipt, takeReviewLock, type TickReceipt } from "../receipts.ts";
 import { lastReviewed } from "./progress-review-store.ts";
 import { stateDb } from "./state.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { PreparedPriorities } from "./tick-priorities.ts";
 
 /** The progress review's part of a repository's report. */

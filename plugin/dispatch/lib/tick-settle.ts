@@ -38,7 +38,7 @@ import {
   recordFailure,
 } from "./failures.ts";
 import { failureSettings, type MachineConfig } from "./machine-config.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { hostNoticeKeys } from "./failure-notices.ts";
 import { releaseOnEveryChannel } from "./notice-records.ts";
 import { stateDb } from "./state.ts";

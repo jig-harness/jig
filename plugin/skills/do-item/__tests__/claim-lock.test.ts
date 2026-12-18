@@ -10,8 +10,8 @@ import {
   type LaunchRecord,
 } from "../../../dispatch/lib/launches.ts";
 import { notedPickupClaim } from "../../../dispatch/lib/pickup-claim.ts";
-import { unnotedClaimReason } from "../../../dispatch/lib/pickup-refusal.ts";
-import { ambiguousClaimReason } from "../../../dispatch/lib/pickup-refusal.ts";
+import { unnotedClaimReason } from "../../../shared/pickup-refusal.ts";
+import { ambiguousClaimReason } from "../../../shared/pickup-refusal.ts";
 import { closeStateDb, stateDb } from "../../../dispatch/lib/state.ts";
 import { thisHost } from "../../../shared/liveness.ts";
 import { currentIso } from "../../../shared/time.ts";

@@ -35,7 +35,7 @@ import { matchesGlob } from "../../shared/glob.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { catalogMissing } from "./configuration-refusals.ts";
 import { holds, isDrive, type ReadRecord } from "./launches.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import {
   combinedFailure,
   readFailureOf,
