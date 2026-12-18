@@ -31,7 +31,11 @@ import {
 import { isRecord } from "../../lib/record.ts";
 import { artifactProblems, installAndRun } from "../packages/artifact-check.ts";
 import { buildPackage } from "../packages/build-package.ts";
-import { definitionSamples, timed } from "./verify-hub-contract.ts";
+import {
+  definitionSamples,
+  reportResult,
+  timed,
+} from "./verify-hub-contract.ts";
 
 const GENERATE_TIMEOUT_MS = 180_000;
 
@@ -742,21 +746,10 @@ async function main(): Promise<number> {
   const root = resolve(import.meta.dir, "..", "..");
   const start = performance.now();
   const report = await verifyHubBindings(root);
-  const total = Math.round(performance.now() - start);
-  const phases = Object.entries(report.timings)
-    .map(([p, ms]) => `${p} ${ms} ms`)
-    .join(", ");
-  if (report.failures.length > 0) {
-    console.error(`hub bindings: ${report.failures.length} failure(s)`);
-    for (const failure of report.failures) console.error(`  - ${failure}`);
-    console.error(`(${phases}; total ${total} ms)`);
-    return 1;
-  }
-  const c = report.counts;
-  console.log(
-    `hub bindings: OK — ${c.bindings} bindings, ${c.routes} routes; installed programs wrote and read ${c.requests} requests, ${c.replies} replies and ${c.deliveries} deliveries, and refused ${c.refusals} calls they must not make or admit (${phases}; total ${total} ms)`,
-  );
-  return 0;
+  return reportResult("hub bindings", report, start, (phases, total) => {
+    const c = report.counts;
+    return `hub bindings: OK — ${c.bindings} bindings, ${c.routes} routes; installed programs wrote and read ${c.requests} requests, ${c.replies} replies and ${c.deliveries} deliveries, and refused ${c.refusals} calls they must not make or admit (${phases}; total ${total} ms)`;
+  });
 }
 
 if (import.meta.main) process.exitCode = await main();
