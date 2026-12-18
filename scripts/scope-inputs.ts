@@ -328,7 +328,8 @@ export function importClosure(
       if (specifier.startsWith("."))
         pending.push(resolveRelative(tree, file, specifier));
   }
-  return [...reached].sort();
+  // Code-unit order, not locale order: the list is compared across hosts.
+  return [...reached].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**

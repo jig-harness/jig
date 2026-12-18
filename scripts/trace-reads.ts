@@ -97,7 +97,7 @@ const PROC_INDIRECT =
   /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:cwd|root)(?:\/|$)/;
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
 const DIRFD_PATH =
-  /(?:AT_FDCWD|-?\d+)<((?:[^>\\]|\\.)*)>,\s*"((?:[^"\\]|\\.)*)"/g;
+  /(?<!\d)(?:AT_FDCWD|-?\d+)<((?:[^>\\]|\\.)*)>,\s*"((?:[^"\\]|\\.)*)"/g;
 const FD_PATH = /^(\d+)<((?:[^>\\]|\\.)*)>/;
 const RESULT = /=\s*(-?\d+)/;
 
