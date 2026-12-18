@@ -91,9 +91,14 @@ jobs:
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The scope step reads whether the base's push run passed.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       areas: ${{ steps.resolve.outputs.areas }}
       matrix: ${{ steps.resolve.outputs.matrix }}
+      scope_base: ${{ steps.scope.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,6 +119,27 @@ jobs:
             bun scripts/change-areas.ts --base HEAD^1
           else
             bun scripts/change-areas.ts --all
+          fi
+      # A pull request into main scopes its generated-file checks against
+      # main's tip only once that commit's own push run passed, since that
+      # run ran every check (scripts/gates-scope-base.ts). Any other pull
+      # request, or a base whose push run has not passed, runs them all.
+      - name: Choose the base the generated-file checks scope against
+        id: scope
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(git rev-parse HEAD^1)
+          if passed=$(timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$base&event=push&status=success&per_page=1" --jq '.total_count'); then
+            if [ "$passed" -gt 0 ]; then
+              echo "base=$base" >> "$GITHUB_OUTPUT"
+              echo "generated-file checks scope against $base, whose push run passed"
+            else
+              echo "generated-file checks all run: $base has no passing push run yet"
+            fi
+          else
+            echo "generated-file checks all run: the base's push runs could not be read"
           fi
 
   gate-set:
@@ -219,6 +245,11 @@ jobs:
             echo "XDG_RUNTIME_DIR=/run/user/$uid"
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
+      # The checks leg audits what each generated-file check it runs reads
+      # (scripts/trace-reads.ts), which needs strace.
+      - name: Install strace for the generated-file read audit
+        if: matrix.part == 'checks'
+        run: command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
@@ -246,6 +277,12 @@ jobs:
           # The checks leg fetches Claude Code above, so its plugin check
           # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"
+          # A pull request's generated-file checks run when the base's planner
+          # finds their inputs changed (scripts/gates-scope.ts), against the
+          # base the areas job chose; a push to main runs them all. Each one
+          # that runs is held to its input model.
+          JIG_GATES_BASE: ${{ needs.areas.outputs.scope_base }}
+          JIG_GATES_TRACE_INPUTS: ${{ matrix.part == 'checks' && '1' || '' }}
         run: bun run gates
       # The website steps run after a failed gate set too, so one run reports
       # both. The build renders the live audit example with the audit skill's

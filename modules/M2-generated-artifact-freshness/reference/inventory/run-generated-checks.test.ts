@@ -13,8 +13,10 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import {
   entryProblems,
   generatedListProblems,
+  main,
   outcomeOf,
   parseInventory,
+  runChecks,
 } from "./run-generated-checks.ts";
 
 const runner = join(import.meta.dir, "run-generated-checks.ts"),
@@ -544,4 +546,36 @@ test("a parallel check's output and verdict print in declaration order, not comp
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a filter runs only the checks it keeps, and the declarations are still checked", async () => {
+  const stale = join(fixtures, "stale");
+  expect(await main(["generated-files.yaml"], { cwd: stale })).toBe(1);
+  expect(
+    await main(["generated-files.yaml"], { cwd: stale, filter: () => false }),
+  ).toBe(0);
+  const missing = join(fixtures, "missing-output");
+  expect(
+    await main(["generated-files.yaml"], { cwd: missing, filter: () => false }),
+  ).toBe(1);
+});
+
+test("a spawn wrapper replaces the command a check starts, and the result still names the check", async () => {
+  const stale = join(fixtures, "stale");
+  const entries = parseInventory({
+    generated: [
+      {
+        outputs: ["out/report.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "exit 1",
+      },
+    ],
+  });
+  const results = await runChecks(entries, stale, {
+    spawnCommand: () => "exit 0",
+  });
+  expect(results.map((r) => [r.check, r.outcome])).toEqual([
+    ["exit 1", "passed"],
+  ]);
 });

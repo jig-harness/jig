@@ -1,0 +1,658 @@
+// Scope: the read audit that holds a generated-file check to its input model
+// (scripts/scope-inputs.ts). The check runs under strace, which records every
+// path any process of the check names to the kernel: files opened or probed,
+// directories listed, programs started. Each path inside the repository must
+// be one of the check's inputs, or the audit reports it, so the model the
+// gate planner skips by is never narrower than what the check reads. Linux
+// only (strace); CI runs it on every check it runs.
+//
+// What counts, per path inside the repository (after resolving symlinks, so
+// a read through `node_modules/<workspace link>` counts as the package file
+// it reaches):
+//   * a file opened, probed or started, existing or not: an input;
+//   * a directory listed: every name in it must be an input (a glob such as
+//     `dir/*` or `dir/**`), since a file added there changes the listing;
+//   * a directory looked up: an input when some input file lies beneath it,
+//     which is what keeps it in place;
+//   * a path git ignores (node_modules, scratch under .context): not an input,
+//     since what installs or writes it is (the global inputs, or the check);
+//   * anything under `.git/`: the check reads repository state, which the
+//     file model cannot bound, so it is reported.
+// A trace the audit cannot read in full (io_uring, which moves file access
+// out of the system calls strace sees) is reported too.
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { type CheckInputs, isInput, type Tree } from "./scope-inputs.ts";
+
+/** A check the audit cannot trace, or a repository it cannot read. */
+export class TraceError extends Error {}
+
+/** Set to "1" to run every generated-file check under the read audit. */
+export const TRACE_ENV = "JIG_GATES_TRACE_INPUTS";
+
+const SYSCALLS = [
+  "%file",
+  "getdents",
+  "getdents64",
+  "fchdir",
+  "clone",
+  "clone3",
+  "fork",
+  "vfork",
+  "io_uring_setup",
+];
+
+/** A traced run of `check`: the command to spawn and where the trace lands. */
+export interface TracedCommand {
+  command: string;
+  trace: string;
+  cleanup(): void;
+}
+
+/** The command that runs `check` under strace; throws when it cannot be quoted. */
+export function tracedCommand(
+  check: string,
+  bun = process.execPath,
+): TracedCommand {
+  if (check.includes("'"))
+    throw new TraceError(
+      `cannot trace a check holding a single quote: ${check}`,
+    );
+  const dir = mkdtempSync(join(tmpdir(), "jig-trace-"));
+  const trace = join(dir, "trace");
+  const command = [
+    "strace -f -qq -y -s 65535 -e signal=none",
+    `-e trace=${SYSCALLS.join(",")}`,
+    `-o '${trace}'`,
+    `-- '${bun}' exec '${check}'`,
+  ].join(" ");
+  return {
+    command,
+    trace,
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+/** One path a traced process named. */
+export interface Access {
+  pid: number;
+  /** The arguments the process was started with, when the trace saw its start. */
+  argv: string[];
+  /** Absolute path, as the process named it resolved against its directory. */
+  path: string;
+  /** `list` for a directory read, `exec` for a program started, else `use`. */
+  how: "use" | "list" | "exec";
+}
+
+export interface ParsedTrace {
+  accesses: Access[];
+  /** Why the trace cannot vouch for every access, when it cannot. */
+  blind: string[];
+}
+
+const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
+/** A path through a process's working or root directory under /proc. */
+const PROC_INDIRECT =
+  /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:cwd|root)(?:\/|$)/;
+const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
+const DIRFD_PATH =
+  /(?:AT_FDCWD|-?\d+)<((?:[^>\\]|\\.)*)>,\s*"((?:[^"\\]|\\.)*)"/g;
+const FD_PATH = /^(\d+)<((?:[^>\\]|\\.)*)>/;
+const RESULT = /=\s*(-?\d+)/;
+
+function unquote(text: string): string {
+  return text.replace(
+    /\\(x[0-9a-fA-F]{2}|[0-7]{1,3}|.)/g,
+    (_, code: string) => {
+      if (code[0] === "x")
+        return String.fromCharCode(Number.parseInt(code.slice(1), 16));
+      if (/^[0-7]+$/.test(code))
+        return String.fromCharCode(Number.parseInt(code, 8));
+      return { n: "\n", t: "\t", r: "\r" }[code] ?? code;
+    },
+  );
+}
+
+/** Syscalls whose first quoted argument names a path relative to the process's directory. */
+const CWD_RELATIVE =
+  /^(?:open|creat|stat|lstat|access|readlink|execve|chdir|mkdir|rmdir|unlink|truncate|statfs|chmod|chown|lchown|utime|utimes|getxattr|lgetxattr|listxattr|llistxattr|setxattr|lsetxattr|removexattr|lremovexattr|mknod|uselib|swapon|swapoff|acct|chroot|pivot_root|umount2|mount|quotactl)$/;
+/** Syscalls naming two paths relative to the process's directory. */
+const CWD_PAIR = /^(?:rename|link|symlink)$/;
+
+const SUCCEEDED = /=\s*0\s*$/;
+const INDIRECT = (path: string) =>
+  `a process named ${path}, which reaches a file through another process's view`;
+
+/** One line of a strace log: its process, its system call and the rest. */
+interface Line {
+  pid: number;
+  name: string;
+  rest: string;
+  resumed: boolean;
+}
+
+function lineOf(text: string): Line | undefined {
+  const match = LINE.exec(text);
+  if (!match) return undefined;
+  return {
+    pid: Number(match[1]),
+    name: (match[2] ?? match[3]) as string,
+    rest: match[4] as string,
+    resumed: match[2] !== undefined,
+  };
+}
+
+const quotedIn = (text: string) =>
+  [...text.matchAll(QUOTED)].map((q) => unquote(q[1] as string));
+
+/**
+ * Reads a strace log line by line, keeping each process's working directory
+ * and arguments: a child starts with its parent's, `chdir` and `fchdir`
+ * move it, and a successful `execve` gives it its own arguments.
+ */
+class TraceReader {
+  readonly accesses: Access[] = [];
+  readonly blind = new Set<string>();
+  private readonly cwd = new Map<number, string>();
+  private readonly argvOf = new Map<number, string[]>();
+  private readonly pendingArgv = new Map<number, string[]>();
+  private first: number | undefined;
+  /** Processes whose start the trace has shown: the first, and each fork's child. */
+  private readonly started = new Set<number>();
+  /** Lines of a child that ran before its parent's fork returned, held until it does. */
+  private readonly early = new Map<number, Line[]>();
+  private readonly root: string;
+
+  constructor(root: string) {
+    this.root = root;
+  }
+
+  private dirOf(pid: number): string {
+    return (
+      this.cwd.get(pid) ??
+      (this.first === undefined
+        ? this.root
+        : (this.cwd.get(this.first) ?? this.root))
+    );
+  }
+
+  private argv(pid: number): string[] {
+    return this.argvOf.get(pid) ?? [];
+  }
+
+  private record(pid: number, path: string, how: Access["how"]): void {
+    if (PROC_INDIRECT.test(path)) this.blind.add(INDIRECT(path));
+    else this.accesses.push({ pid, argv: this.argv(pid), path, how });
+  }
+
+  read(line: Line): void {
+    if (this.first === undefined) {
+      this.first = line.pid;
+      this.started.add(line.pid);
+      this.cwd.set(line.pid, this.root);
+    }
+    if (!this.started.has(line.pid)) {
+      // A child can run before its parent's fork returns; its directory and
+      // arguments are its parent's, known only once the fork returns.
+      const held = this.early.get(line.pid) ?? [];
+      held.push(line);
+      this.early.set(line.pid, held);
+      return;
+    }
+    if (line.name === "io_uring_setup")
+      this.blind.add("a process set up io_uring");
+    const special = this.handlers[line.name];
+    if (special) special(line);
+    else if (line.resumed) this.resumed(line);
+    else {
+      if (line.name === "execve") this.exec(line);
+      if (!this.atPaths(line)) this.cwdPaths(line);
+    }
+  }
+
+  /** System calls read for what they do to the process, not for a path. */
+  private readonly handlers: Record<string, (line: Line) => void> = {
+    clone: (line) => this.forked(line),
+    clone3: (line) => this.forked(line),
+    fork: (line) => this.forked(line),
+    vfork: (line) => this.forked(line),
+    getdents: (line) => !line.resumed && this.listed(line),
+    getdents64: (line) => !line.resumed && this.listed(line),
+    fchdir: (line) => !line.resumed && this.fchdir(line),
+  };
+
+  private forked({ pid, rest }: Line): void {
+    if (rest.includes("<unfinished")) return;
+    const child = Number(RESULT.exec(rest.slice(rest.lastIndexOf("=")))?.[1]);
+    if (!(child > 0)) return;
+    this.cwd.set(child, this.dirOf(pid));
+    this.argvOf.set(child, this.argv(pid));
+    this.started.add(child);
+    const held = this.early.get(child);
+    this.early.delete(child);
+    for (const line of held ?? []) this.read(line);
+  }
+
+  /** Reports the processes whose start the trace never showed. */
+  finish(): void {
+    for (const pid of this.early.keys())
+      this.blind.add(
+        `process ${pid} ran, but the trace never showed which process started it`,
+      );
+  }
+
+  private resumed({ pid, name, rest }: Line): void {
+    const started = this.pendingArgv.get(pid);
+    if (name === "execve" && SUCCEEDED.test(rest) && started)
+      this.argvOf.set(pid, started);
+    this.pendingArgv.delete(pid);
+  }
+
+  private listed({ pid, rest }: Line): void {
+    const fd = FD_PATH.exec(rest);
+    if (fd) this.record(pid, unquote(fd[2] as string), "list");
+  }
+
+  private fchdir({ pid, rest }: Line): void {
+    const fd = FD_PATH.exec(rest);
+    if (fd && SUCCEEDED.test(rest)) this.cwd.set(pid, unquote(fd[2] as string));
+  }
+
+  private exec({ pid, rest }: Line): void {
+    const started = quotedIn(
+      rest.slice(rest.indexOf("["), rest.indexOf("]") + 1),
+    );
+    if (rest.includes("<unfinished")) this.pendingArgv.set(pid, started);
+    else if (SUCCEEDED.test(rest)) this.argvOf.set(pid, started);
+  }
+
+  /** Paths named relative to a descriptor (`openat` and the like); false when there are none. */
+  private atPaths({ pid, name, rest }: Line): boolean {
+    let found = false;
+    for (const at of rest.matchAll(DIRFD_PATH)) {
+      found = true;
+      const base = unquote(at[1] as string);
+      const path = unquote(at[2] as string);
+      if (path === "") continue;
+      // Relative to a descriptor that names no directory: the call fails,
+      // but the audit cannot tell where it looked, so it says so.
+      if (!isAbsolute(path) && !isAbsolute(base))
+        this.blind.add(`a process named ${path} relative to ${base}`);
+      else
+        this.record(
+          pid,
+          resolve(base, path),
+          name === "execveat" ? "exec" : "use",
+        );
+    }
+    return found;
+  }
+
+  /** Paths named relative to the process's working directory (`open`, `stat`, `chdir`…). */
+  private cwdPaths({ pid, name, rest }: Line): void {
+    const pair = CWD_PAIR.test(name);
+    if (!pair && !CWD_RELATIVE.test(name)) return;
+    const paths = quotedIn(rest)
+      .slice(0, pair ? 2 : 1)
+      .filter(Boolean);
+    for (const path of paths)
+      this.record(
+        pid,
+        resolve(this.dirOf(pid), path),
+        name === "execve" ? "exec" : "use",
+      );
+    if (name === "chdir" && SUCCEEDED.test(rest) && paths[0] !== undefined)
+      this.cwd.set(pid, resolve(this.dirOf(pid), paths[0]));
+  }
+}
+
+/**
+ * The accesses a strace log (`-f -y`) records, each resolved against the
+ * directory its process stood in: `root` for the first process, inherited by
+ * every child it starts.
+ */
+export function parseTrace(log: string, root: string): ParsedTrace {
+  const reader = new TraceReader(root);
+  const unread: string[] = [];
+  for (const text of log.split("\n")) {
+    const line = lineOf(text);
+    if (line) reader.read(line);
+    else if (text.trim()) unread.push(text);
+  }
+  reader.finish();
+  if (unread.length)
+    reader.blind.add(
+      `the trace held ${unread.length} line(s) the audit could not read, the first: ${JSON.stringify(unread[0]?.slice(0, 200))}`,
+    );
+  return { accesses: reader.accesses, blind: [...reader.blind] };
+}
+
+/** A path whose links could not be resolved for a reason other than its absence. */
+class Unresolved extends Error {}
+
+/**
+ * The real path of `path`, resolving the links of its longest existing
+ * prefix. Paths under /proc, /sys and /dev name the auditing process's own
+ * view, not the traced one's, so they stay as named. Throws `Unresolved`
+ * when a prefix exists but cannot be resolved (a link loop, no permission).
+ */
+function realPath(path: string): string {
+  if (/^\/(?:proc|sys|dev)(?:\/|$)/.test(path)) return path;
+  let head = path;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(head), ...tail.reverse());
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR")
+        throw new Unresolved(
+          `${path} could not be resolved (${code ?? String(error)})`,
+        );
+      const parent = posix.dirname(head);
+      if (parent === head) return path;
+      tail.push(posix.basename(head));
+      head = parent;
+    }
+  }
+}
+
+function insideRepo(roots: string[], path: string): string | undefined {
+  for (const root of roots) {
+    const rel = relative(root, path);
+    if (rel === "") return "";
+    if (!rel.startsWith("..") && !isAbsolute(rel))
+      return rel.split(sep).join("/");
+  }
+  return undefined;
+}
+
+/** What one audit found: a path outside the model, or why it cannot vouch. */
+export interface Violation {
+  path: string;
+  problem: string;
+}
+
+/** Answers whether a repository path not in the tree is one git ignores. */
+export type IgnoredBy = (paths: string[]) => Set<string>;
+
+/** Git's answer for `paths` in the repository at `root`. */
+export function gitIgnored(root: string): IgnoredBy {
+  return (paths) => {
+    if (!paths.length) return new Set();
+    const result = Bun.spawnSync(
+      // The repository's ignore files only, as the scope planner reads
+      // them: a user's global exclude file is no part of any checkout.
+      [
+        "git",
+        "-C",
+        root,
+        "-c",
+        "core.excludesFile=",
+        "check-ignore",
+        "--no-index",
+        "-z",
+        "--stdin",
+      ],
+      {
+        stdin: new TextEncoder().encode(paths.join("\0")),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    if (result.exitCode !== 0 && result.exitCode !== 1)
+      throw new TraceError(
+        `git check-ignore exited ${result.exitCode}: ${result.stderr.toString().trim()}`,
+      );
+    return new Set(result.stdout.toString().split("\0").filter(Boolean));
+  };
+}
+
+const PROBE = "__jig_scope_probe__";
+
+/**
+ * Files of a git directory that hold the local environment rather than the
+ * revision: configuration, attribute and exclude files, and the links a
+ * linked worktree keeps to its repository. The directories themselves are
+ * looked up on every git start.
+ */
+function gitEnvironment(path: string): boolean {
+  const name = path.split("/");
+  const last = name[name.length - 1] ?? "";
+  if (path === "" || path === "worktrees" || /^worktrees\/[^/]+$/.test(path))
+    return true;
+  const inner = /^worktrees\/[^/]+\//.test(path)
+    ? name.slice(2).join("/")
+    : path;
+  return (
+    [
+      "config",
+      "config.worktree",
+      "commondir",
+      "gitdir",
+      "info/attributes",
+      "info/exclude",
+    ].includes(inner) ||
+    (inner === "info" && last === "info")
+  );
+}
+
+/** Global options git takes before its subcommand, each with its value. */
+const GIT_VALUED = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+]);
+
+/**
+ * Whether `argv` starts git for work that reads no revision state: comparing
+ * two paths outside the index, or asking where the repository is. Its start
+ * still looks up HEAD, refs and objects to find the repository; it does not
+ * read them.
+ */
+export function stateFreeGit(argv: readonly string[]): boolean {
+  if (!argv.length || posix.basename(argv[0] as string) !== "git") return false;
+  let i = 1;
+  while (i < argv.length && (argv[i] as string).startsWith("-")) {
+    i += GIT_VALUED.has(argv[i] as string) ? 2 : 1;
+  }
+  const command = argv[i];
+  const options = argv.slice(i + 1);
+  if (command === "diff") return options.includes("--no-index");
+  if (command === "rev-parse")
+    return (
+      options.length > 0 &&
+      options.every((option) =>
+        [
+          "--show-toplevel",
+          "--show-cdup",
+          "--show-prefix",
+          "--git-dir",
+          "--absolute-git-dir",
+          "--git-common-dir",
+          "--is-inside-work-tree",
+        ].includes(option),
+      )
+    );
+  return false;
+}
+
+const STATE = "reads git's repository state, which the file model cannot bound";
+
+/** The real and named spellings of each root. */
+const spellings = (roots: readonly string[]) => [
+  ...new Set(roots.flatMap((dir) => [resolve(dir), realPath(resolve(dir))])),
+];
+
+/**
+ * The repository paths `trace` touches, each with how, and the git-directory
+ * paths read for revision state (by anything but git asked for a state-free
+ * command).
+ */
+function touched(
+  trace: ParsedTrace,
+  root: string,
+  gitDirs: readonly string[],
+): {
+  paths: { rel: string; how: Access["how"] }[];
+  state: Set<string>;
+  unresolved: Set<string>;
+} {
+  const roots = spellings([root]);
+  const gitRoots = spellings(gitDirs);
+  const seen = new Set<string>();
+  const paths: { rel: string; how: Access["how"] }[] = [];
+  const state = new Set<string>();
+  const place = (access: Access, candidate: string) => {
+    const inGit = insideRepo(gitRoots, candidate);
+    if (inGit !== undefined) {
+      if (!gitEnvironment(inGit) && !stateFreeGit(access.argv))
+        state.add(inGit || ".");
+      return;
+    }
+    const rel = insideRepo(roots, candidate);
+    const key = `${access.how}\0${rel}`;
+    if (rel === undefined || rel === ".git" || seen.has(key)) return;
+    seen.add(key);
+    paths.push({ rel, how: access.how });
+  };
+  const unresolved = new Set<string>();
+  for (const access of trace.accesses) {
+    let real = access.path;
+    try {
+      real = realPath(access.path);
+    } catch (error) {
+      if (!(error instanceof Unresolved)) throw error;
+      // Outside the repository and its git directories, a path is the
+      // environment's, which no change reaches.
+      if (
+        insideRepo(roots, access.path) !== undefined ||
+        insideRepo(gitRoots, access.path) !== undefined
+      )
+        unresolved.add(error.message);
+    }
+    for (const candidate of new Set([access.path, real]))
+      place(access, candidate);
+  }
+  return { paths, state, unresolved };
+}
+
+/** Directories holding at least one input file of `tree`. */
+function dirsHoldingInputs(tree: Tree, inputs: CheckInputs): Set<string> {
+  const dirs = new Set<string>();
+  for (const file of tree.files())
+    if (isInput(inputs, file))
+      for (let dir = posix.dirname(file); dir !== "."; dir = posix.dirname(dir))
+        dirs.add(dir);
+  return dirs;
+}
+
+/** What is wrong with listing the directory `rel`, or undefined. */
+function listingProblem(rel: string, inputs: CheckInputs): string | undefined {
+  const probe = rel === "" ? PROBE : `${rel}/${PROBE}`;
+  if (inputs.listed.has(rel) || isInput(inputs, probe)) return undefined;
+  return "lists a directory whose every entry is not an input";
+}
+
+/** What is wrong with looking up the directory `rel`, or undefined. */
+function lookupProblem(
+  rel: string,
+  inputs: CheckInputs,
+  holding: () => Set<string>,
+): string | undefined {
+  if (rel === "" || holding().has(rel) || isInput(inputs, rel))
+    return undefined;
+  return "looks up a directory holding no input";
+}
+
+/** What is wrong with one touched path, or undefined. */
+function pathProblem(
+  rel: string,
+  how: Access["how"],
+  inputs: CheckInputs,
+  tree: Tree,
+  holding: () => Set<string>,
+): string | undefined {
+  if (how === "list") return listingProblem(rel, inputs);
+  if (rel === "" || tree.kind(rel) === "dir")
+    return lookupProblem(rel, inputs, holding);
+  return isInput(inputs, rel) ? undefined : "reads a file that is not an input";
+}
+
+/**
+ * The paths of `trace` the check's inputs do not cover. `tree` is the
+ * working tree the check ran in; `ignored` says which of the other paths git
+ * ignores; `gitDirs` are the repository's git directories.
+ */
+export function auditTrace(
+  trace: ParsedTrace,
+  inputs: CheckInputs,
+  tree: Tree,
+  root: string,
+  ignored: IgnoredBy,
+  gitDirs: readonly string[] = [],
+): Violation[] {
+  const violations: Violation[] = trace.blind.map((problem) => ({
+    path: "",
+    problem,
+  }));
+  if (inputs.unbounded !== undefined) return violations;
+  const { paths, state, unresolved } = touched(trace, root, gitDirs);
+  for (const path of state)
+    violations.push({ path: `<git dir>/${path}`, problem: STATE });
+  for (const problem of unresolved) violations.push({ path: "", problem });
+  const unknown = paths
+    .map((p) => p.rel)
+    .filter((rel) => rel !== "" && tree.kind(rel) === undefined);
+  const ignoredPaths = ignored([...new Set(unknown)]);
+  let holding: Set<string> | undefined;
+  const lazyHolding = () => {
+    holding ??= dirsHoldingInputs(tree, inputs);
+    return holding;
+  };
+  for (const { rel, how } of paths) {
+    if (ignoredPaths.has(rel)) continue;
+    const problem = pathProblem(rel, how, inputs, tree, lazyHolding);
+    if (problem) violations.push({ path: rel || ".", problem });
+  }
+  return violations;
+}
+
+/** Reads and audits the trace a traced run left. */
+export function auditTraceFile(
+  file: string,
+  inputs: CheckInputs,
+  tree: Tree,
+  root: string,
+  ignored: IgnoredBy = gitIgnored(root),
+  gitDirs: readonly string[] = gitDirsOf(root),
+): Violation[] {
+  return auditTrace(
+    parseTrace(readFileSync(file, "utf8"), resolve(root)),
+    inputs,
+    tree,
+    root,
+    ignored,
+    gitDirs,
+  );
+}
+
+/** The repository's git directory and, for a linked worktree, the shared one. */
+export function gitDirsOf(root: string): string[] {
+  const result = Bun.spawnSync(
+    ["git", "-C", root, "rev-parse", "--absolute-git-dir", "--git-common-dir"],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  if (result.exitCode !== 0)
+    throw new TraceError(
+      `git rev-parse exited ${result.exitCode}: ${result.stderr.toString().trim()}`,
+    );
+  return result.stdout
+    .toString()
+    .split("\n")
+    .filter(Boolean)
+    .map((dir) => resolve(root, dir));
+}

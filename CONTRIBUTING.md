@@ -691,6 +691,25 @@ whatever the earlier ones found. To see them:
 bun modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts --list .config/change-areas.yaml
 ```
 
+On a pull request into main and in a manual run, the gates run only the
+checks whose inputs the change touches; `--full`, every push to main and the
+nightly run run them all. CI scopes against main's tip only once that
+commit's own push run passed, and a manual run against its merge base with
+origin/main. A check's inputs are its entry's `source` and `outputs`, the
+files its command names with every module they import and every file beside
+those, the directories it names, and the toolchain pins, manifests and
+lockfiles every check shares (`scripts/scope-inputs.ts`). The decision is
+the base revision's (`scripts/gates-scope.ts`, run from the base's own copy
+by `scripts/gates-scope-base.ts`), and it runs every check whenever it cannot
+follow the change: a symlink, a merge in progress, an edit to the catalog,
+the routing or a global input, a tracked file at an ignored path, or a
+change git's diff hides (an assume-unchanged or skip-worktree flag, ignored
+file modes, bytes its line-ending conversion normalizes away). CI's checks leg runs each check it runs under
+strace (`scripts/trace-reads.ts`) and fails one that reads a file outside its
+inputs: declare the file in the entry's `source`. A check whose reads files
+cannot bound (git's revision state, io_uring) is listed in `ALWAYS_RUN` with
+its reason and runs on every change.
+
 The example indexes open with a "generated" header naming their generator.
 The lockfiles and the vendored js-yaml builds cannot carry one, since each
 must stay byte for byte what its generator writes, so their entry is their
