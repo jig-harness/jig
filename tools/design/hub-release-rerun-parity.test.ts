@@ -80,6 +80,37 @@ describe("the counted release re-run case", () => {
 });
 
 describe("counted release re-runs in the model", () => {
+  test("a release first authorized on its second claim gets its re-run", () => {
+    const observe = (at: number, revision: number, authorized: number) => ({
+      type: "observe" as const,
+      at,
+      target: "sandbox/app",
+      item: "release-3",
+      revision,
+      attempt: 2,
+      task: "duty.release-tag" as const,
+      state: "ready" as const,
+      authorized,
+    });
+    const run = runModel({
+      enrollment,
+      events: [
+        observe(0, 1, 1),
+        {
+          type: "rerun",
+          at: 1,
+          target: "sandbox/app",
+          item: "release-3",
+          attempt: 2,
+          ownerGeneration: 1,
+        },
+      ],
+    });
+    expect(run.deliveries.map((d) => d.effect)).toContain(
+      "forge.rerun-checks:sandbox/app#release-3@2",
+    );
+  });
+
   test("a held release sends no re-run", () => {
     const run = runModel({
       enrollment,

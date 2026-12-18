@@ -76,18 +76,18 @@ visible, a hub outage, recovery of the hub's own pending decision
 after a crash, and [a release's counted re-run](cases/release-rerun.json).
 
 In the release re-run case, a `rerun` event is the owner host's request
-to re-run a release's failed checks under one counted authorization (the
-duty's `attempt`), an `owner` event moves the target's owner lease to a
-new generation, and the release's observation carries its counted
-authorizations and the repository's `changelog.release.rerun_failed_gates`.
-The hub sends one re-run per release, none when that setting is `0`, and
-refuses a repeat (`already-consumed`), a request naming an earlier
-attempt (`attempt-closed`), a re-run past the count
-(`budget-exhausted`) and one from a stale owner generation
-(`stale-generation`); an `expect` event's `refused` list asserts those
-refusals. In a baseline, a refused row records that the released station
-sent nothing for that request: its claim allows one re-run per release,
-and only the owner host writes.
+to re-run a release's failed checks under the duty's current `attempt`
+(an attempt numbers claims; the hub counts re-runs per release), an
+`owner` event moves the target's owner lease to a new generation, and
+the release's observation carries its counted authorizations and the
+repository's `changelog.release.rerun_failed_gates`. The hub sends one
+re-run per release, none when that setting is `0`, and refuses a repeat
+(`already-consumed`), a request naming an earlier attempt
+(`attempt-closed`), a re-run past the count (`budget-exhausted`) and one
+from a stale owner generation (`stale-generation`); an `expect` event's
+`refused` list asserts those refusals. In a baseline, a refused row
+records that the released station sent nothing for that request: its
+claim allows one re-run per release, and only the owner host writes.
 
 The workflow cases cover pickup with blockers, holds and
 batches; drive rounds; follow-up and release settling; owner duties; and

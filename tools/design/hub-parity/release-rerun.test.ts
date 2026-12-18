@@ -19,6 +19,7 @@ const view = (facts: Partial<RerunView> = {}): RerunView => ({
   release: release(),
   ownerGeneration: 1,
   consumed: false,
+  rerunsSent: 0,
   blocked: [],
   ...facts,
 });
@@ -41,7 +42,10 @@ describe("counted release re-runs", () => {
     expect(
       rerunRefusal(
         { attempt: 2, ownerGeneration: 1 },
-        view({ release: release({ attempt: 2, authorized: 2 }) }),
+        view({
+          release: release({ attempt: 2, authorized: 2 }),
+          rerunsSent: 1,
+        }),
       ),
     ).toBe("budget-exhausted");
   });
@@ -55,6 +59,7 @@ describe("counted release re-runs", () => {
         { attempt: 2, ownerGeneration: 1 },
         view({
           release: release({ attempt: 2, authorized: 2, rerunFailedGates: 3 }),
+          rerunsSent: 1,
         }),
       ),
     ).toBe("budget-exhausted");
@@ -101,6 +106,15 @@ describe("counted release re-runs", () => {
     expect(rerunRefusal(request, view({ blocked: ["hub-down"] }))).toBe(
       "not-admitted",
     );
+  });
+
+  test("the first authorized re-run is admitted on whatever attempt the claim granted", () => {
+    expect(
+      rerunRefusal(
+        { attempt: 2, ownerGeneration: 1 },
+        view({ release: release({ attempt: 2, authorized: 1 }) }),
+      ),
+    ).toBe(null);
   });
 
   test("a request naming an attempt the hub no longer holds is refused", () => {

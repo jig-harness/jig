@@ -49,7 +49,10 @@ export interface RerunRequest {
 export interface RerunView {
   release: ReleaseFacts | undefined;
   ownerGeneration: number;
+  /** Whether this attempt's re-run was already sent. */
   consumed: boolean;
+  /** Re-runs already sent for the release, across all its attempts: an attempt number counts claims, not authorizations. */
+  rerunsSent: number;
   /** Why the hub cannot admit any effect for this work now (grant, pause, hold, decision, outage). */
   blocked: readonly string[];
 }
@@ -85,12 +88,13 @@ export function rerunRefusal(
   )
     return "stale-generation";
   if (request.attempt !== (release.attempt ?? 1)) return "attempt-closed";
+  if (view.consumed) return "already-consumed";
   if (
     faults.ignoreRerunCount !== true &&
-    request.attempt > authorizedReruns(release)
+    view.rerunsSent >= authorizedReruns(release)
   )
     return "budget-exhausted";
-  return view.consumed ? "already-consumed" : null;
+  return null;
 }
 
 /** A re-run's identity: the release's work and the authorization it consumes. */

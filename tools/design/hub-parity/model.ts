@@ -7,6 +7,7 @@
  * (compare.ts) holds both against the released plugin's recorded baseline.
  */
 import {
+  RERUN_EFFECT,
   refusalKey,
   RELEASE_TASK,
   type RerunFaults,
@@ -354,6 +355,9 @@ class Hub {
         release,
         ownerGeneration: this.owners.get(event.target) ?? 1,
         consumed: this.sent.has(key),
+        rerunsSent: [...this.sent.keys()].filter((sent) =>
+          sent.startsWith(`${RERUN_EFFECT}:${work}@`),
+        ).length,
         blocked:
           release === undefined
             ? []
