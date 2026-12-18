@@ -114,7 +114,7 @@ jobs:
             echo "published=true" >> "$GITHUB_OUTPUT"
             echo "::notice::the first attempt pinned this run's test timings; keeping that snapshot for every retry"
           else
-            echo "::error::the first attempt's pin job ended $first, so this run's first suite legs ran the default split together; re-run all jobs or push a new commit to balance them"
+            echo "::error::the first attempt's pin job ended $first, so this run's first suite legs ran the default split together; a re-run reads the same first-attempt result, so push a new commit to get a balanced split"
             exit 1
           fi
       - name: Restore the latest timing snapshot
@@ -196,7 +196,7 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'tests' && github.run_attempt != 1 && needs.pin-timings.result != 'success' }}
         shell: bash
         run: |
-          echo "::error::this is a re-run and the pin job did not succeed, so it cannot confirm which timing split the first attempt used, so this test leg fails instead of running a split that may differ from the shards that already ran. Re-run all jobs or push a new commit"
+          echo "::error::this is a re-run and the pin job did not succeed, so it cannot confirm which timing split the first attempt used, so this test leg fails instead of running a split that may differ from the shards that already ran. Re-run all jobs when only the pin job's own read failed, or push a new commit"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -281,7 +281,7 @@ jobs:
         if: ${{ !cancelled() && github.run_attempt != 1 && needs.pin-timings.result != 'success' }}
         shell: bash
         run: |
-          echo "::error::this is a re-run and the pin job did not succeed, so it cannot confirm which timing split the first attempt used, so this test leg fails instead of running a split that may differ from the shards that already ran. Re-run all jobs or push a new commit"
+          echo "::error::this is a re-run and the pin job did not succeed, so it cannot confirm which timing split the first attempt used, so this test leg fails instead of running a split that may differ from the shards that already ran. Re-run all jobs when only the pin job's own read failed, or push a new commit"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -350,7 +350,7 @@ jobs:
         if: ${{ !cancelled() && github.run_attempt != 1 && needs.pin-timings.result != 'success' }}
         shell: bash
         run: |
-          echo "::error::this is a re-run and the pin job did not succeed, so it cannot confirm which timing split the first attempt used, so this test leg fails instead of running a split that may differ from the shards that already ran. Re-run all jobs or push a new commit"
+          echo "::error::this is a re-run and the pin job did not succeed, so it cannot confirm which timing split the first attempt used, so this test leg fails instead of running a split that may differ from the shards that already ran. Re-run all jobs when only the pin job's own read failed, or push a new commit"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
