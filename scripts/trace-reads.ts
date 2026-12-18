@@ -29,7 +29,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
-import { type CheckInputs, isInput, type Tree } from "./scope-inputs.ts";
+import {
+  type CheckInputs,
+  GLOBAL_INPUTS,
+  isInput,
+  type Tree,
+} from "./scope-inputs.ts";
 
 /** A check the audit cannot trace, or a repository it cannot read. */
 export class TraceError extends Error {}
@@ -100,7 +105,7 @@ export interface ParsedTrace {
 const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
 /** A path through a process's working or root directory under /proc. */
 const PROC_INDIRECT =
-  /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:cwd|root)(?:\/|$)/;
+  /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:(?:cwd|root)(?:\/|$)|fd\/\d+\/)/;
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
 /** A path named relative to a descriptor: `AT_FDCWD` bare or annotated, or an annotated descriptor. */
 const DIRFD_PATH =
@@ -531,8 +536,27 @@ export function gitIgnored(root: string): IgnoredBy {
   };
 }
 
-/** Names a directory's listing must cover: a glob that only fits one kind of name does not. */
-const PROBES = ["__jig_scope_probe__", "0", "a", "Z", ".dot", "é", "x y"];
+/**
+ * Whether `pattern` matches every name that can appear in the directory
+ * `rel`, which sample names cannot show: it must be one of the forms that
+ * take the whole directory (or a directory above it).
+ */
+function coversListing(pattern: string, rel: string): boolean {
+  if (pattern === "**" || pattern === "**/*") return true;
+  if (
+    rel !== "" &&
+    (pattern === `${rel}/*` ||
+      pattern === `${rel}/**` ||
+      pattern === `${rel}/**/*`)
+  )
+    return true;
+  const tree = /^(.+)\/\*\*(?:\/\*)?$/.exec(pattern)?.[1];
+  return (
+    tree !== undefined &&
+    !/[*?[{]/.test(tree) &&
+    (rel === tree || rel.startsWith(`${tree}/`))
+  );
+}
 
 /**
  * Files of a git directory that hold the local environment rather than the
@@ -679,11 +703,7 @@ function dirsHoldingInputs(tree: Tree, inputs: CheckInputs): Set<string> {
 /** What is wrong with listing the directory `rel`, or undefined. */
 function listingProblem(rel: string, inputs: CheckInputs): string | undefined {
   if (inputs.listed.has(rel)) return undefined;
-  if (
-    PROBES.every((name) =>
-      isInput(inputs, rel === "" ? name : `${rel}/${name}`),
-    )
-  )
+  if ([...inputs.globs, ...GLOBAL_INPUTS].some((p) => coversListing(p, rel)))
     return undefined;
   return "lists a directory whose every entry is not an input";
 }

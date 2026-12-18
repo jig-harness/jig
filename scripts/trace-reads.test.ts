@@ -119,6 +119,12 @@ describe("parsing a trace", () => {
       ROOT,
     );
     expect(parsed.blind).toHaveLength(3);
+    expect(
+      parseTrace(
+        `10 openat(AT_FDCWD</repo>, "/proc/self/fd/5/sibling", O_RDONLY) = 3`,
+        ROOT,
+      ).blind,
+    ).toHaveLength(1);
   });
 
   test("a non-ASCII name arrives as several escapes and decodes as UTF-8", () => {
@@ -255,6 +261,23 @@ describe.skipIf(
         "data/__a.txt",
       ]),
     ).toEqual(["data: lists a directory whose every entry is not an input"]);
+  });
+
+  test("declaring sample names does not cover a listing", () => {
+    expect(
+      audit(
+        [`1 getdents64(3</repo/data>, 0x1, 1) = 0`],
+        inputs(["data/a", "data/b", "data/0", "data/Z"]),
+        ["data/a"],
+      ),
+    ).toEqual(["data: lists a directory whose every entry is not an input"]);
+    expect(
+      audit(
+        [`1 getdents64(3</repo/data/deep>, 0x1, 1) = 0`],
+        inputs(["data/**"]),
+        ["data/deep/a"],
+      ),
+    ).toEqual([]);
   });
 
   test("a check whose inputs cannot be bounded is reported, not passed", () => {
