@@ -91,7 +91,7 @@
             "authorityGeneration": 7,
             "workId": "w7",
             "attempt": 3,
-            "leaseId": { "$pattern": "^[0-9a-f]{32}$" },
+            "leaseId": { "$pattern": "^[0-9a-f]{32}$", "$as": "lease" },
             "leaseExpiresAtMs": 1765900300000,
             "evidenceRevision": 81,
             "evaluationGeneration": 12,
@@ -123,7 +123,7 @@
           },
           "leases/w7": {
             "workId": "w7",
-            "leaseId": { "$pattern": "^[0-9a-f]{32}$" },
+            "leaseId": { "$pattern": "^[0-9a-f]{32}$", "$as": "lease" },
             "hostId": "11111111111111111111111111111111",
             "incarnation": "inc-1",
             "attempt": 3,
@@ -170,7 +170,7 @@
         "audience": "host"
       },
       "workflows": ["skill:drive-pr"],
-      "source": "design/hub-verification.md#which-rules-to-prove",
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
       "catches": ["grant"],
       "clockMs": 1765900000000,
       "given": {
@@ -537,7 +537,7 @@
         "audience": "host"
       },
       "workflows": ["skill:drive-pr"],
-      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
       "catches": [],
       "clockMs": 1765900000000,
       "given": {
@@ -602,7 +602,7 @@
         "audience": "host"
       },
       "workflows": ["skill:drive-pr"],
-      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-06--hosthello-v-1",
+      "source": "design/hub-protocol/catalog-host-and-worker.md#op-host-04--workclaim-v-1",
       "catches": [],
       "clockMs": 1765900000000,
       "given": {

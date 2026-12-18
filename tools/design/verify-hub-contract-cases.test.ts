@@ -220,6 +220,51 @@ describe("the judge", () => {
     ]);
   });
 
+  test("requires every value bound to one name to be the same", () => {
+    const ids = {
+      a: { $type: "string", $as: "lease" },
+      b: { $pattern: "^l", $as: "lease" },
+    };
+    expect(match(ids, { a: "l1", b: "l1" }, "r")).toEqual([]);
+    expect(match(ids, { a: "l1", b: "l2" }, "r")).toEqual([
+      'r.b: expected "l1" as lease, got "l2"',
+    ]);
+  });
+
+  test("sees no change in a record rewritten with its keys reordered", () => {
+    const before = { t: { a: { x: 1, y: 2 } } };
+    expect([...changes(before, { t: { a: { y: 2, x: 1 } } }).keys()]).toEqual(
+      [],
+    );
+  });
+
+  test("fails a grant whose stored lease is not the one the reply names", () => {
+    const c = caseNamed("claim-granted");
+    const honest = standIn();
+    const observation = honest.invoke({
+      route: "POST /v1/work/claim",
+      clockMs: c.clockMs,
+      state: structuredClone(c.given),
+      caller: c.caller,
+      body: structuredClone(c.request.body),
+    });
+    expect(judge(c.expect, c.given, observation)).toEqual([]);
+    const leases = observation.state.leases ?? {};
+    const swapped = {
+      ...observation,
+      state: {
+        ...observation.state,
+        leases: {
+          ...leases,
+          w7: { ...(leases.w7 as object), leaseId: "f".repeat(32) },
+        },
+      },
+    };
+    expect(judge(c.expect, c.given, swapped).join("\n")).toMatch(
+      /state leases\/w7\.leaseId: expected "[0-9a-f]{32}" as lease, got "f{32}"/u,
+    );
+  });
+
   test("reads GitHub heading anchors", () => {
     expect(anchors("## `OP-HOST-04` — `work.claim` (`v: 1`)\n")).toEqual(
       new Set(["op-host-04--workclaim-v-1"]),

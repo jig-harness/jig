@@ -71,7 +71,7 @@
           "id": { "$type": "string" },
           "replyTo": "wh-1",
           "payload": {
-            "requestId": { "$type": "string" },
+            "requestId": { "$type": "string", "$as": "request" },
             "requestRevision": 1,
             "state": "recorded",
             "recordedAtMs": 1765900500000,
@@ -86,7 +86,7 @@
             "evidenceRevision": 81,
             "evaluationGeneration": 13,
             "attempts": 2,
-            "hold": { "$type": "string" },
+            "hold": { "$type": "string", "$as": "request" },
             "target": {
               "targetKind": "pr-branch",
               "prNumber": 7,
@@ -103,7 +103,7 @@
             "state": "cancelled"
           },
           "requests/hold-w7-1": {
-            "requestId": { "$type": "string" },
+            "requestId": { "$type": "string", "$as": "request" },
             "workId": "w7",
             "requestRevision": 1,
             "recordedAtMs": 1765900500000,

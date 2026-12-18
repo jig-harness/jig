@@ -104,7 +104,9 @@
         "reply": {
           "kind": "effect.admitted",
           "v": 1,
-          "id": { "$type": "string" },
+          "id": {
+            "$type": "string"
+          },
           "replyTo": "ec-1",
           "payload": {
             "instanceId": "hub-test-1",
@@ -144,6 +146,105 @@
           }
         ],
         "forbidden": ["git.push"]
+      }
+    },
+    {
+      "id": "consume-merge-receipt-ends-at-deadline",
+      "title": "Admitting a merge signs a receipt that ends with the merge's one-minute evidence deadline, before the lease does",
+      "operation": {
+        "opId": "OP-EFF-02",
+        "kind": "effect.consume",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/ordering-and-recovery.md#expiry-quarantine-outage-and-stop-propagation",
+      "catches": ["field-type"],
+      "clockMs": 1765900000000,
+      "given": {
+        "reservations": {
+          "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "hostId": "11111111111111111111111111111111",
+            "effectKind": "pr.merge",
+            "effectDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "state": "reserved",
+            "expiresAtMs": 1765900060000
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "effect.consume",
+          "v": 1,
+          "id": "ec-6",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "grantRevision": 5,
+            "expectedEvidenceRevision": 81,
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0006",
+            "journalTipSeq": 41,
+            "journalTipDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "effect.admitted",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "ec-6",
+          "payload": {
+            "instanceId": "hub-test-1",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0006",
+            "effectKind": "pr.merge",
+            "effectDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "authorityGeneration": 7,
+            "grantRevision": 5,
+            "admittedAtMs": 1765900000000,
+            "receiptExpiresAtMs": 1765900060000,
+            "evidenceDeadlineAtMs": 1765900060000
+          }
+        },
+        "state": {
+          "reservations/2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "hostId": "11111111111111111111111111111111",
+            "effectKind": "pr.merge",
+            "effectDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "state": "possibly-sent",
+            "expiresAtMs": 1765900060000,
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0006",
+            "consumedAtMs": 1765900000000
+          }
+        },
+        "effects": [
+          {
+            "kind": "recovery-log.append",
+            "entry": "effect-consumed",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0002",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0006"
+          }
+        ],
+        "forbidden": ["pr.merge"]
       }
     },
     {
@@ -204,7 +305,9 @@
         "reply": {
           "kind": "effect.refused",
           "v": 1,
-          "id": { "$type": "string" },
+          "id": {
+            "$type": "string"
+          },
           "replyTo": "ec-2",
           "payload": {
             "workId": "w7",
@@ -280,7 +383,9 @@
         "reply": {
           "kind": "effect.refused",
           "v": 1,
-          "id": { "$type": "string" },
+          "id": {
+            "$type": "string"
+          },
           "replyTo": "ec-3",
           "payload": {
             "workId": "w7",
@@ -306,7 +411,7 @@
         "audience": "host"
       },
       "workflows": ["skill:drive-pr"],
-      "source": "design/hub-verification.md#how-to-replay-a-failure",
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-02--effectconsume-v-1",
       "catches": ["grant"],
       "clockMs": 1765900000000,
       "given": {
@@ -348,7 +453,9 @@
         "reply": {
           "kind": "effect.refused",
           "v": 1,
-          "id": { "$type": "string" },
+          "id": {
+            "$type": "string"
+          },
           "replyTo": "ec-4",
           "payload": {
             "workId": "w7",
@@ -413,7 +520,9 @@
         "reply": {
           "kind": "effect.refused",
           "v": 1,
-          "id": { "$type": "string" },
+          "id": {
+            "$type": "string"
+          },
           "replyTo": "ec-5",
           "payload": {
             "workId": "w7",

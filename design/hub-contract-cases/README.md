@@ -29,7 +29,7 @@ from, beneath the case's own records.
 | `source` | The document and heading the expectation was written from. |
 | `given`, `clockMs` | The hub's state before the request, as tables of records, and the controlled clock. |
 | `caller`, `request` | Who sends it (the authenticated identity) and the message, with a route only when the registry lists none. |
-| `expect.status`, `expect.reply` | The answer: every field, its value and its type. A value the hub chooses is matched by `{ "$type": … }` or `{ "$pattern": … }`. |
+| `expect.status`, `expect.reply` | The answer: every field, its value and its type. A value the hub chooses is matched by `{ "$type": … }` or `{ "$pattern": … }`; adding `"$as": "<name>"` requires every value matched under that name to be the same, so a reply and the record it describes carry one identifier. |
 | `expect.state` | Every record the request changes, as `table/key` and the record afterwards. Any other change fails. |
 | `expect.effects`, `expect.forbidden` | The effects in order (recovery-log appends, feed events), and the effect kinds that must never happen. |
 | `catches` | The deliberate faults this case must catch. |
@@ -53,7 +53,7 @@ an unexpected state change or an extra effect fails the case.
 
 ## Deliberate faults
 
-Each case suite must show it catches four deliberate changes to the
+Each case suite must show it catches these deliberate changes to the
 subject. Each change is one rule broken in one place:
 
 | Fault | The change | What must fail |
@@ -64,14 +64,15 @@ subject. Each change is one rule broken in one place:
 | `transaction` | Apply a decision's writes before its last check and keep them when that check refuses. | Every refusal on a stale evidence revision. |
 
 The verifier runs every case against the subject with each fault switched
-on, fails when a case that names the fault still passes, and fails when a
+on, fails when a case that names the fault still meets its expectation
+(a reply that only breaks its schema does not count), and fails when a
 fault is named by no case.
 
 ## The subject
 
 No hub handler exists yet, so a small
 [stand-in subject](../../tools/design/hub-contract/stand-in.ts) answers the
-routes the cases call, following the catalog's rules, and carries the four
+routes the cases call, following the catalog's rules, and carries the
 fault switches. It shows the cases catch each fault before anything is
 built. The test-only route skeleton replaces it as the subject; each real
 subject reports its state through the same tables, and the cases and the
@@ -86,6 +87,6 @@ bun test tools/design/verify-hub-contract-cases.test.ts
 
 The command checks each case's mapping (operation, version, audience,
 workflows and source heading), its request against the contract, its run
-against the stand-in and the four faults, and prints which cases each
+against the stand-in and the faults, and prints which cases each
 fault fails with the elapsed time. `--json` prints the same summary as
 JSON, including the time to the first failure.

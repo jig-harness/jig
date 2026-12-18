@@ -8,8 +8,11 @@
  * a value must have the expected type as well as the expected value, every
  * table entry the subject changed must be expected, and the effects must
  * match in order. Two matchers stand for a value the Hub chooses:
- * `{ "$type": "string" }` and `{ "$pattern": "^[0-9a-f]{32}$" }`.
+ * `{ "$type": "string" }` and `{ "$pattern": "^[0-9a-f]{32}$" }`; either may
+ * add `"$as": "<name>"`, so every value matched under that name must be the
+ * same one.
  */
+import { canonical } from "../../../design/hub-storage/replay-delivery.ts";
 import { isRecord } from "../../../lib/record.ts";
 
 /** The Hub's durable state as tables of records keyed by identity. */
@@ -53,26 +56,36 @@ function show(value: unknown): string {
   return value === undefined ? "nothing" : JSON.stringify(value);
 }
 
-/** A matcher's single `$` key, if the expected value is a matcher. */
-function matcher(expected: unknown): [string, unknown] | undefined {
+const MATCHER_KEYS = ["$type", "$pattern", "$as"];
+
+/** The matcher an expected value is, if every key it has starts with `$`. */
+function matcher(expected: unknown): Record<string, unknown> | undefined {
   if (!isRecord(expected)) return undefined;
   const keys = Object.keys(expected);
-  const key = keys[0];
-  if (keys.length !== 1 || key === undefined || !key.startsWith("$"))
-    return undefined;
-  return [key, expected[key]];
+  return keys.length > 0 && keys.every((key) => key.startsWith("$"))
+    ? expected
+    : undefined;
+}
+
+function matcherWellFormed(m: Record<string, unknown>): boolean {
+  const { $type: type, $pattern: pattern, $as: name } = m;
+  return (
+    Object.keys(m).every((key) => MATCHER_KEYS.includes(key)) &&
+    (type === undefined) !== (pattern === undefined) &&
+    (type === undefined ||
+      (typeof type === "string" && TYPES.includes(type))) &&
+    (pattern === undefined || typeof pattern === "string") &&
+    (name === undefined || typeof name === "string")
+  );
 }
 
 /** Whether an expected value is well formed: every matcher is known. */
 export function matcherIssues(expected: unknown, path: string): string[] {
   const found = matcher(expected);
-  if (found) {
-    const [key, arg] = found;
-    if (key === "$type" && typeof arg === "string" && TYPES.includes(arg))
-      return [];
-    if (key === "$pattern" && typeof arg === "string") return [];
-    return [`${path}: unknown matcher ${show(expected)}`];
-  }
+  if (found)
+    return matcherWellFormed(found)
+      ? []
+      : [`${path}: unknown matcher ${show(expected)}`];
   if (Array.isArray(expected))
     return expected.flatMap((item, i) => matcherIssues(item, `${path}[${i}]`));
   if (isRecord(expected))
@@ -82,23 +95,49 @@ export function matcherIssues(expected: unknown, path: string): string[] {
   return [];
 }
 
-function matchMatcher(
-  key: string,
-  arg: unknown,
+/**
+ * Values a case names with `$as`: the first value matched under a name binds
+ * it, and every later one under that name must equal it, so a reply and the
+ * state it describes must carry the same identifier.
+ */
+export type Bindings = Map<string, unknown>;
+
+function matchShape(
+  m: Record<string, unknown>,
   actual: unknown,
   path: string,
 ): string[] {
-  if (key === "$type")
-    return typeOf(actual) === arg
+  if (m.$type !== undefined)
+    return typeOf(actual) === m.$type
       ? []
-      : [`${path}: expected a ${String(arg)}, got ${show(actual)}`];
+      : [`${path}: expected a ${String(m.$type)}, got ${show(actual)}`];
+  const pattern = String(m.$pattern);
   if (typeof actual !== "string")
     return [
-      `${path}: expected a string matching ${String(arg)}, got ${show(actual)}`,
+      `${path}: expected a string matching ${pattern}, got ${show(actual)}`,
     ];
-  return new RegExp(String(arg), "u").test(actual)
+  return new RegExp(pattern, "u").test(actual)
     ? []
-    : [`${path}: ${show(actual)} does not match ${String(arg)}`];
+    : [`${path}: ${show(actual)} does not match ${pattern}`];
+}
+
+function matchMatcher(
+  m: Record<string, unknown>,
+  actual: unknown,
+  path: string,
+  bindings: Bindings,
+): string[] {
+  const issues = matchShape(m, actual, path);
+  const name = m.$as;
+  if (issues.length > 0 || typeof name !== "string") return issues;
+  if (!bindings.has(name)) {
+    bindings.set(name, actual);
+    return [];
+  }
+  const bound = bindings.get(name);
+  return same(bound, actual)
+    ? []
+    : [`${path}: expected ${show(bound)} as ${name}, got ${show(actual)}`];
 }
 
 /** Every difference between an expected value and the actual one. */
@@ -106,9 +145,10 @@ export function match(
   expected: unknown,
   actual: unknown,
   path: string,
+  bindings: Bindings = new Map(),
 ): string[] {
   const found = matcher(expected);
-  if (found) return matchMatcher(found[0], found[1], actual, path);
+  if (found) return matchMatcher(found, actual, path, bindings);
   if (Array.isArray(expected)) {
     if (!Array.isArray(actual))
       return [`${path}: expected an array, got ${show(actual)}`];
@@ -117,7 +157,7 @@ export function match(
         `${path}: expected ${expected.length} items, got ${actual.length}`,
       ];
     return expected.flatMap((item, i) =>
-      match(item, actual[i], `${path}[${i}]`),
+      match(item, actual[i], `${path}[${i}]`, bindings),
     );
   }
   if (isRecord(expected)) {
@@ -128,7 +168,7 @@ export function match(
       .map((k) => `${path}.${k}: unexpected field ${show(actual[k])}`);
     return [
       ...Object.entries(expected).flatMap(([k, v]) =>
-        match(v, actual[k], `${path}.${k}`),
+        match(v, actual[k], `${path}.${k}`, bindings),
       ),
       ...extra,
     ];
@@ -142,8 +182,9 @@ export function match(
     : [`${path}: expected ${show(expected)}, got ${show(actual)}`];
 }
 
+/** Equal as JSON values, whatever the order of their keys. */
 function same(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return canonical(a ?? null) === canonical(b ?? null);
 }
 
 /** The records a request changed, as `table/key` → the record afterwards. */
@@ -170,6 +211,7 @@ function stateIssues(
   expected: Record<string, unknown>,
   before: HubState,
   after: HubState,
+  bindings: Bindings,
 ): string[] {
   const changed = changes(before, after);
   const issues: string[] = [];
@@ -183,7 +225,7 @@ function stateIssues(
       );
       continue;
     }
-    issues.push(...match(record, changed.get(path), `state ${path}`));
+    issues.push(...match(record, changed.get(path), `state ${path}`, bindings));
   }
   return issues;
 }
@@ -191,13 +233,14 @@ function stateIssues(
 function effectIssues(
   expectation: Expectation,
   effects: readonly Effect[],
+  bindings: Bindings,
 ): string[] {
   const forbidden = new Set(expectation.forbidden);
   return [
     ...effects
       .filter((effect) => forbidden.has(effect.kind))
       .map((effect) => `effects: forbidden ${effect.kind} ${show(effect)}`),
-    ...match(expectation.effects, effects, "effects"),
+    ...match(expectation.effects, effects, "effects", bindings),
   ];
 }
 
@@ -210,12 +253,13 @@ export function judge(
   before: HubState,
   observation: Observation,
 ): string[] {
+  const bindings: Bindings = new Map();
   return [
     ...(observation.status === expectation.status
       ? []
       : [`status: expected ${expectation.status}, got ${observation.status}`]),
-    ...match(expectation.reply, observation.reply, "reply"),
-    ...stateIssues(expectation.state, before, observation.state),
-    ...effectIssues(expectation, observation.effects),
+    ...match(expectation.reply, observation.reply, "reply", bindings),
+    ...stateIssues(expectation.state, before, observation.state, bindings),
+    ...effectIssues(expectation, observation.effects, bindings),
   ];
 }

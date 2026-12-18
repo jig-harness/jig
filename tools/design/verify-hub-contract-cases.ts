@@ -78,19 +78,41 @@ function routeOf(c: ContractCase, protocol: Protocol): string {
   );
 }
 
-/** Every way a subject's handling of a case departs from it. */
-export function runCase(
+/** What a subject does with a case's request, from the case's given state. */
+function observe(
   c: ContractCase,
   subject: ContractSubject,
   protocol: Protocol,
-): string[] {
-  const observation = subject.invoke({
+): Observation {
+  return subject.invoke({
     route: routeOf(c, protocol),
     clockMs: c.clockMs,
     state: structuredClone(c.given),
     caller: c.caller,
     body: structuredClone(c.request.body),
   });
+}
+
+/**
+ * How a subject's answer departs from the case's expectation alone. A fault
+ * counts as caught only here, so a case never catches a fault merely because
+ * the reply also breaks its schema.
+ */
+export function judgeCase(
+  c: ContractCase,
+  subject: ContractSubject,
+  protocol: Protocol,
+): string[] {
+  return judge(c.expect, c.given, observe(c, subject, protocol));
+}
+
+/** Every way a subject's handling of a case departs from it or the contract. */
+export function runCase(
+  c: ContractCase,
+  subject: ContractSubject,
+  protocol: Protocol,
+): string[] {
+  const observation = observe(c, subject, protocol);
   return [
     ...judge(c.expect, c.given, observation),
     ...replyIssues(c, protocol, observation),
@@ -143,7 +165,7 @@ export function verifyHubContractCases(options: Options): Summary {
       return [
         fault,
         cases
-          .filter((c) => runCase(c, faulty, protocol).length > 0)
+          .filter((c) => judgeCase(c, faulty, protocol).length > 0)
           .map((c) => c.id),
       ];
     }),
