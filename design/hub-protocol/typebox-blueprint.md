@@ -4167,22 +4167,61 @@ export const EffectKind = Type.Union([
   Type.Literal("pr.merge"),
 ]);
 
-export const LaunchTarget = Type.Object(
-  {
-    workflow: Type.Union([
-      Type.Literal("pickup"),
-      Type.Literal("conflict.resolve"),
-      Type.Literal("review.respond"),
-      Type.Literal("ci.repair"),
-      Type.Literal("followup.execute"),
-      Type.Literal("owner.duty"),
-    ]),
-    model: Type.String({ minLength: 1, maxLength: 128 }),
-    workspaceDigest: Sha256Digest,
-    bindingAuthorityGeneration: PosSeq,
-  },
+const reviewAssignmentFields = {
+  inventoryDigest: Sha256Digest,
+  count: Type.Integer({ minimum: 1, maximum: 200 }),
+  total: Type.Integer({ minimum: 1, maximum: 10_000 }),
+  orderId: IdToken,
+  assignmentDigest: Sha256Digest,
+};
+
+// The first page names no predecessor; every later page names the settled launch before it.
+export const ReviewAssignment = Type.Union([
+  Type.Object(
+    { ...reviewAssignmentFields, offset: Type.Literal(0), predecessorReservationId: Type.Null() },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      ...reviewAssignmentFields,
+      offset: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+      predecessorReservationId: Hex128,
+    },
+    { additionalProperties: false },
+  ),
+]);
+
+export const ReviewPageResult = Type.Object(
+  { assignmentDigest: Sha256Digest, resultDigest: Sha256Digest },
   { additionalProperties: false },
 );
+
+const launchTargetFields = {
+  workflow: Type.Union([
+    Type.Literal("pickup"),
+    Type.Literal("conflict.resolve"),
+    Type.Literal("review.respond"),
+    Type.Literal("ci.repair"),
+    Type.Literal("followup.execute"),
+    Type.Literal("owner.duty"),
+  ]),
+  model: Type.String({ minLength: 1, maxLength: 128 }),
+  workspaceDigest: Sha256Digest,
+  bindingAuthorityGeneration: PosSeq,
+};
+
+// Only a review.respond launch may name a review page.
+export const LaunchTarget = Type.Union([
+  Type.Object(launchTargetFields, { additionalProperties: false }),
+  Type.Object(
+    {
+      ...launchTargetFields,
+      workflow: Type.Literal("review.respond"),
+      reviewAssignment: ReviewAssignment,
+    },
+    { additionalProperties: false },
+  ),
+]);
 
 export const GitPushTarget = Type.Object(
   {
@@ -4551,6 +4590,7 @@ export const AppliedProof = Type.Union([
       exitCode: Type.Integer({ minimum: 0, maximum: 255 }),
       zeroLiveProcesses: Type.Literal(true),
       exitedAtMs: EpochMs,
+      reviewPageResult: Type.Optional(ReviewPageResult),
     },
     { additionalProperties: false },
   ),
