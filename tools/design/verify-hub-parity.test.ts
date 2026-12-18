@@ -1,14 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   type Case,
   features,
@@ -18,189 +10,23 @@ import {
 } from "./hub-parity/cases.ts";
 import { compare } from "./hub-parity/compare.ts";
 import { type Faults, runModel } from "./hub-parity/model.ts";
-import { type Workflow, verifyHubParity } from "./hub-parity/inventory.ts";
-import type { Timing } from "./hub-parity/timing.ts";
+import { verifyHubParity } from "./hub-parity/inventory.ts";
+import {
+  copyParity,
+  editCase,
+  editWorkflows,
+  PARITY,
+  REPO_ROOT,
+  removeParityCopies,
+} from "./hub-parity/parity-copies.ts";
 
-const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-const PARITY = join(REPO_ROOT, "design", "hub-parity");
-const temps: string[] = [];
-
-afterEach(() => {
-  for (const dir of temps.splice(0))
-    rmSync(dir, { recursive: true, force: true });
-});
-
-function copyParity(): string {
-  const dir = mkdtempSync(join(tmpdir(), "jig-hub-parity-"));
-  temps.push(dir);
-  cpSync(PARITY, dir, { recursive: true });
-  return dir;
-}
-
-function editWorkflows(
-  dir: string,
-  edit: (list: Workflow[]) => Workflow[],
-): void {
-  const path = join(dir, "workflows.json");
-  const record = JSON.parse(readFileSync(path, "utf8")) as {
-    workflows: Workflow[];
-  };
-  record.workflows = edit(record.workflows);
-  writeFileSync(path, JSON.stringify(record));
-}
-
-function editCase(dir: string, id: string, edit: (c: Case) => void): void {
-  const path = join(dir, "cases", `${id}.json`);
-  const c = JSON.parse(readFileSync(path, "utf8")) as Case;
-  edit(c);
-  writeFileSync(path, JSON.stringify(c));
-}
+afterEach(removeParityCopies);
 
 function caseOf(id: string): Case {
   const loaded = loadCases(join(PARITY, "cases")).get(id);
   if (!loaded) throw new Error(`no case ${id}`);
   return loaded.case;
 }
-
-describe("hub parity record", () => {
-  test("every supported workflow maps to a passing case or a retirement", () => {
-    expect(verifyHubParity(REPO_ROOT)).toEqual([]);
-  });
-
-  test("removing a workflow's entry fails the completeness check", () => {
-    const dir = copyParity();
-    editWorkflows(dir, (list) => list.filter((w) => w.id !== "skill:followup"));
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "skill:followup is supported by the release but has no parity entry",
-    );
-  });
-
-  test("removing a dispatcher action's entry fails the completeness check", () => {
-    const dir = copyParity();
-    editWorkflows(dir, (list) =>
-      list.filter((w) => w.id !== "dispatcher:red-base"),
-    );
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      'dispatcher action "Red-base detection & check (`red-base-check`)" needs exactly one parity entry',
-    );
-  });
-
-  test("removing a mapped case fails the completeness check", () => {
-    const dir = copyParity();
-    rmSync(join(dir, "cases", "followup-settle.json"));
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "skill:followup: case followup-settle does not exist",
-    );
-  });
-
-  test("an entry without a case or a retirement fails", () => {
-    const dir = copyParity();
-    editWorkflows(dir, (list) =>
-      list.map((w) => (w.id === "skill:review" ? { ...w, cases: [] } : w)),
-    );
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "skill:review: map it to cases or to a retirement, exactly one of the two",
-    );
-  });
-
-  test("a retirement must name an existing design section", () => {
-    const dir = copyParity();
-    editWorkflows(dir, (list) =>
-      list.map((w) =>
-        w.id === "cli:dispatch"
-          ? {
-              ...w,
-              retirement: "design/hub-protocol/catalog.md#no-such-section",
-            }
-          : w,
-      ),
-    );
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "cli:dispatch: retirement design/hub-protocol/catalog.md#no-such-section names no design section",
-    );
-  });
-
-  test("removing the overlap case leaves a required condition uncovered", () => {
-    const dir = copyParity();
-    editWorkflows(dir, (list) =>
-      list.map((w) => ({
-        ...w,
-        ...(w.cases
-          ? { cases: w.cases.filter((c) => c !== "overlap-takeover") }
-          : {}),
-      })),
-    );
-    rmSync(join(dir, "cases", "overlap-takeover.json"));
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "no case exercises overlap-takeover",
-    );
-  });
-
-  test("removing a review case names the condition nothing shows any more", () => {
-    const dir = copyParity();
-    rmSync(join(dir, "review-cases", "overflow.json"));
-    expect(verifyHubParity(REPO_ROOT, dir)).toEqual([
-      "no passing review case shows: overflow past two hundred threads",
-    ]);
-  });
-
-  /** A tree whose `jig` lists only these commands and has no skill, agent or hook; it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
-  function treeListing(commands: string[]): string {
-    const root = mkdtempSync(join(tmpdir(), "jig-hub-parity-tree-"));
-    temps.push(root);
-    mkdirSync(join(root, "design", "hub-protocol"), { recursive: true });
-    cpSync(
-      join(REPO_ROOT, "design", "hub-protocol", "catalog.md"),
-      join(root, "design", "hub-protocol", "catalog.md"),
-    );
-    mkdirSync(join(root, "plugin"));
-    const listed = commands
-      .map((c) => `  ${c.padEnd(12)}A command.`)
-      .join("\n");
-    writeFileSync(
-      join(root, "plugin", "jig.ts"),
-      `const [name, ...rest] = process.argv.slice(2);
-if (name === "--help") {
-  console.log(${JSON.stringify(`Usage: jig COMMAND\n\n${listed}\n`)});
-  process.exit(0);
-}
-if (rest[0] === "--help") { console.log("Help."); process.exit(0); }
-process.exit(2);
-`,
-    );
-    return root;
-  }
-
-  test("a tree that dropped the dispatch, hub, send, ask and worker commands still passes against the captured release", () => {
-    const tree = treeListing(["gc", "budget", "upgrade"]);
-    expect(verifyHubParity(tree, PARITY)).toEqual([]);
-  });
-
-  test("a tree workflow with no parity entry still fails when the tree dropped others", () => {
-    const tree = treeListing(["gc", "invented"]);
-    expect(verifyHubParity(tree, PARITY)).toEqual([
-      "cli:invented is supported by the release but has no parity entry",
-    ]);
-  });
-
-  test("every scenario's wall time is collected on request", () => {
-    const timings: Timing[] = [];
-    verifyHubParity(REPO_ROOT, PARITY, timings);
-    const scenarios = timings.map((t) => t.scenario);
-    expect(scenarios).toContain("workflow/pickup");
-    expect(scenarios).toContain("review/overflow");
-  });
-
-  test("an overlap case must inherit a writer, a hold and an uncertain effect", () => {
-    const dir = copyParity();
-    editCase(dir, "overlap-takeover", (c) => {
-      if (c.prior) c.prior.holds = [];
-    });
-    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
-      "case overlap-takeover: an overlap case needs a prior writer, an active hold and an uncertain effect",
-    );
-  });
-});
 
 describe("hub parity mappings", () => {
   test("a mapped case must carry an event exercising the workflow", () => {
