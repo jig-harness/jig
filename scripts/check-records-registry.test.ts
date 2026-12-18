@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { readRegularFile, repoFiles } from "../lib/files.ts";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import type {
   NotARecord,
@@ -14,6 +15,7 @@ import {
   opensWithMarker,
   STATE_LIBRARY,
 } from "./check-records-registry.ts";
+import { mayContainSqlTable } from "./records-sql.ts";
 
 const root = join(import.meta.dir, "..");
 
@@ -564,5 +566,58 @@ describe("the gate", () => {
     const r = gate(root, scratch({ "README.md": "" }));
     expectSpawnExit(r, 2);
     expect(r.stdout.toString()).not.toContain("records-registry: OK");
+  });
+});
+
+describe("prefilter", () => {
+  test("still reports hex-, unicode-, line-continuation- and identity-escaped table declarations", () => {
+    const cases: Array<[string, string]> = [
+      [
+        "hex_rows",
+        String.raw`const sql = "\x43\x52\x45\x41\x54\x45 \x54\x41\x42\x4c\x45 hex_rows (id TEXT)";`,
+      ],
+      [
+        "partial_hex_rows",
+        String.raw`const sql = "\x43REATE \x54ABLE partial_hex_rows (id TEXT)";`,
+      ],
+      [
+        "unicode_rows",
+        String.raw`const sql = "\u0043REATE \u{54}ABLE unicode_rows (id TEXT)";`,
+      ],
+      [
+        "split_rows",
+        'const sql = "CRE\\\nATE TA\\\nBLE split_rows (id TEXT)";',
+      ],
+      [
+        "identity_rows",
+        String.raw`const sql = "CR\EATE TA\BLE identity_rows (id TEXT)";`,
+      ],
+    ];
+    for (const [table, source] of cases) {
+      expect(mayContainSqlTable(source)).toBe(true);
+      const named = namedIn("plugin/db.ts", source);
+      expect(named).toEqual([
+        { what: "table", text: table, file: "plugin/db.ts", line: 1 },
+      ]);
+      const dir = scratch({ "plugin/db.ts": source });
+      const result = gate(root, dir);
+      expectSpawnExit(result, 1);
+      expect(result.stderr.toString()).toContain(`the table "${table}"`);
+    }
+    expect(mayContainSqlTable('export const ok = "hello\\nworld";')).toBe(
+      false,
+    );
+  });
+
+  test("prefiltered findings equal unfiltered findings over the whole repository", () => {
+    const paths = repoFiles(root).filter(inScope);
+    const prefiltered = paths.flatMap((path) =>
+      namedIn(path, readRegularFile(join(root, path))),
+    );
+    const unfiltered = paths.flatMap((path) =>
+      namedIn(path, readRegularFile(join(root, path)), { prefilter: false }),
+    );
+    expect(prefiltered).toEqual(unfiltered);
+    expect(findings(root, prefiltered)).toEqual(findings(root, unfiltered));
   });
 });

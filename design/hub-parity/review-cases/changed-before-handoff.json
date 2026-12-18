@@ -1,0 +1,257 @@
+{
+  "id": "changed-before-handoff",
+  "title": "A changed head, base, policy, evidence or authority makes pages already read useless, and a new authority also ends the attempt",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1", "review-body body-1/f-1@1"],
+    "pages": [1, 1]
+  },
+  "steps": [
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "change",
+      "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+      "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "at": 20,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 30,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 40,
+      "do": "read"
+    },
+    {
+      "at": 50,
+      "do": "change",
+      "baseSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "inventoryDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    {
+      "at": 60,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 70,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 80,
+      "do": "read"
+    },
+    {
+      "at": 90,
+      "do": "change",
+      "policyRevision": 6,
+      "inventoryDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    {
+      "at": 100,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 110,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 120,
+      "do": "read"
+    },
+    {
+      "at": 130,
+      "do": "change",
+      "evidenceRevision": 83,
+      "inventoryDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    {
+      "at": 140,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 150,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 160,
+      "do": "read"
+    },
+    {
+      "at": 170,
+      "do": "change",
+      "authorityGeneration": 8,
+      "inventoryDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    {
+      "at": 180,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 190,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 200,
+      "do": "read"
+    },
+    {
+      "at": 203,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 205,
+      "do": "restart",
+      "attempt": 2
+    },
+    {
+      "at": 207,
+      "do": "read"
+    },
+    {
+      "at": 210,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 220,
+      "do": "propose",
+      "order": "o-1",
+      "disposition": "fixed"
+    },
+    {
+      "at": 230,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 240,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 250,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 1
+    },
+    {
+      "at": 260,
+      "do": "propose",
+      "order": "o-2"
+    },
+    {
+      "at": 270,
+      "do": "settle",
+      "order": "o-2"
+    },
+    {
+      "at": 280,
+      "do": "write",
+      "kind": "push"
+    }
+  ],
+  "expect": {
+    "findings": ["thread th-1@1", "review-body body-1/f-1@1"],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 2,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-2",
+        "attempt": 2,
+        "offset": 1,
+        "count": 1
+      }
+    ],
+    "refusals": [
+      {
+        "at": 20,
+        "code": "invalid-request"
+      },
+      {
+        "at": 30,
+        "code": "stale-revision"
+      },
+      {
+        "at": 60,
+        "code": "invalid-request"
+      },
+      {
+        "at": 70,
+        "code": "stale-revision"
+      },
+      {
+        "at": 100,
+        "code": "invalid-request"
+      },
+      {
+        "at": 110,
+        "code": "stale-revision"
+      },
+      {
+        "at": 140,
+        "code": "invalid-request"
+      },
+      {
+        "at": 150,
+        "code": "stale-revision"
+      },
+      {
+        "at": 180,
+        "code": "invalid-request"
+      },
+      {
+        "at": 190,
+        "code": "stale-generation"
+      },
+      {
+        "at": 203,
+        "code": "stale-generation"
+      }
+    ],
+    "covered": true,
+    "reviewSatisfied": false,
+    "admittedWrites": [280]
+  }
+}

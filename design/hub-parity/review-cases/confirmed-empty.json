@@ -1,0 +1,98 @@
+{
+  "id": "confirmed-empty",
+  "title": "A confirmed empty inventory needs no launch, and a complete review then admits the merge",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": [],
+    "pages": []
+  },
+  "steps": [
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 5,
+      "do": "write",
+      "kind": "push"
+    },
+    {
+      "at": 10,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 20,
+      "do": "result",
+      "coverage": "complete"
+    },
+    {
+      "at": 30,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 40,
+      "do": "change",
+      "authorityGeneration": 8,
+      "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "at": 50,
+      "do": "read"
+    },
+    {
+      "at": 60,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 70,
+      "do": "restart",
+      "attempt": 2
+    },
+    {
+      "at": 80,
+      "do": "read"
+    },
+    {
+      "at": 90,
+      "do": "write",
+      "kind": "merge"
+    }
+  ],
+  "expect": {
+    "findings": [],
+    "assignments": [],
+    "refusals": [
+      {
+        "at": 5,
+        "code": "proposal-mismatch"
+      },
+      {
+        "at": 10,
+        "code": "review-required"
+      },
+      {
+        "at": 60,
+        "code": "stale-generation"
+      }
+    ],
+    "covered": true,
+    "reviewSatisfied": true,
+    "admittedWrites": [30, 90]
+  }
+}

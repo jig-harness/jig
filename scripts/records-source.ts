@@ -19,6 +19,16 @@ class SourceParseError extends SyntaxError {
   readonly code = "RECORDS_SOURCE_PARSE";
 }
 
+/** Static property key equal to `"raw"` (string or plain template literal). */
+function isComputedRawKey(property: Expression): boolean {
+  if (property.type === "Literal") return property.value === "raw";
+  return (
+    property.type === "TemplateLiteral" &&
+    property.expressions.length === 0 &&
+    property.quasis[0]?.value.cooked === "raw"
+  );
+}
+
 /** Static property spelling, without evaluating a computed expression. */
 function rawTag(tag: Expression): boolean {
   if (
@@ -27,15 +37,9 @@ function rawTag(tag: Expression): boolean {
     tag.object.name !== "String"
   )
     return false;
-  if (!tag.computed)
-    return tag.property.type === "Identifier" && tag.property.name === "raw";
-  if (tag.property.type === "Literal" && typeof tag.property.value === "string")
-    return tag.property.value === "raw";
-  return (
-    tag.property.type === "TemplateLiteral" &&
-    tag.property.expressions.length === 0 &&
-    tag.property.quasis[0]?.value.cooked === "raw"
-  );
+  return tag.computed
+    ? isComputedRawKey(tag.property)
+    : tag.property.type === "Identifier" && tag.property.name === "raw";
 }
 
 const ESCAPES: Record<string, string> = {
@@ -48,6 +52,10 @@ const ESCAPES: Record<string, string> = {
   "0": "\0",
 };
 
+const SOURCE_ESCAPE =
+  /\\(?:u\{[\dA-Fa-f]+\}|u[\dA-Fa-f]{4}|x[\dA-Fa-f]{2}|\r\n|[\s\S])/y;
+const LINE_BREAK_OR_ESCAPE = /[\\\r\n\u2028\u2029]/;
+
 function escapeValue(raw: string): string {
   const code = raw.slice(1);
   if (/^[ux]/.test(code)) {
@@ -59,6 +67,18 @@ function escapeValue(raw: string): string {
   return ESCAPES[code] ?? code;
 }
 
+/** The escape sequence starting at `at` in `raw`, if any. */
+function escapeAt(raw: string, at: number): string | undefined {
+  if (raw.charCodeAt(at) !== 92) return undefined;
+  SOURCE_ESCAPE.lastIndex = at;
+  return SOURCE_ESCAPE.exec(raw)?.[0];
+}
+
+function appendText(sql: SqlSource, value: string, line: number): void {
+  sql.text += value;
+  for (let n = 0; n < value.length; n++) sql.lines.push(line);
+}
+
 /** Decode only parser-delimited literal contents, retaining each character's line. */
 function append(
   sql: SqlSource,
@@ -66,17 +86,17 @@ function append(
   line: number,
   verbatim: boolean,
 ): void {
+  if (!LINE_BREAK_OR_ESCAPE.test(raw)) {
+    appendText(sql, raw, line);
+    return;
+  }
   // Template CR and CRLF denote one LF; normalize before decoding escapes.
   raw = raw.replace(/\r\n?/g, "\n");
   for (let at = 0; at < raw.length; ) {
-    const sourceEscape =
-      /^\\(?:u\{[\dA-Fa-f]+\}|u[\dA-Fa-f]{4}|x[\dA-Fa-f]{2}|\r\n|[\s\S])/.exec(
-        raw.slice(at),
-      )?.[0];
+    const sourceEscape = escapeAt(raw, at);
     const part = sourceEscape ?? (raw[at] as string);
     const value = sourceEscape && !verbatim ? escapeValue(part) : part;
-    sql.text += value;
-    for (let n = 0; n < value.length; n++) sql.lines.push(line);
+    appendText(sql, value, line);
     line += part.split(/[\n\u2028\u2029]/).length - 1;
     at += part.length;
   }
@@ -167,8 +187,17 @@ function sourceLines(source: string): (offset: number) => number {
   };
 }
 
+export interface SourceLiteralOptions {
+  /** Skip decoding a literal whose raw source text fails this predicate. */
+  literalFilter?: (raw: string) => boolean;
+}
+
 /** Parse TypeScript syntax so regexes and division never change literal boundaries. */
-export function sourceLiterals(source: string): SqlSource[] {
+export function sourceLiterals(
+  source: string,
+  options: SourceLiteralOptions = {},
+): SqlSource[] {
+  const { literalFilter } = options;
   // Module syntax permits top-level await; CommonJS also admits return in
   // the source snippets checked by callers. Never walk an error-recovered tree.
   let parsed = parseSync("source.ts", source, {
@@ -187,34 +216,40 @@ export function sourceLiterals(source: string): SqlSource[] {
       parsed.errors.map((error) => error.message).join("; "),
     );
   const ast = parsed.program;
-  const lineAt = sourceLines(source);
+  let lineAtFn: ((offset: number) => number) | undefined;
+  const lineAt = (offset: number) => {
+    lineAtFn ??= sourceLines(source);
+    return lineAtFn(offset);
+  };
   // Conservatively withhold built-in semantics throughout a file that binds
   // String. This includes nested scopes and declarations after the tag.
   let bindsString = false;
-  const binding = (node: Node | null) => {
-    bindsString ||= bindsStringName(node);
-  };
-  const fn = (node: { id?: Node | null; params: Node[] }) => {
-    binding(node.id ?? null);
-    for (const param of node.params) binding(param);
-  };
-  new Visitor({
-    VariableDeclarator: (node) => binding(node.id),
-    FunctionDeclaration: fn,
-    FunctionExpression: fn,
-    ArrowFunctionExpression: fn,
-    TSDeclareFunction: fn,
-    TSEmptyBodyFunctionExpression: fn,
-    CatchClause: (node) => binding(node.param),
-    ClassDeclaration: (node) => binding(node.id),
-    ClassExpression: (node) => binding(node.id),
-    ImportSpecifier: (node) => binding(node.local),
-    ImportDefaultSpecifier: (node) => binding(node.local),
-    ImportNamespaceSpecifier: (node) => binding(node.local),
-    TSImportEqualsDeclaration: (node) => binding(node.id),
-    TSEnumDeclaration: (node) => binding(node.id),
-    TSModuleDeclaration: (node) => binding(node.id),
-  }).visit(ast);
+  if (source.includes("String") || source.includes("\\u")) {
+    const binding = (node: Node | null) => {
+      bindsString ||= bindsStringName(node);
+    };
+    const fn = (node: { id?: Node | null; params: Node[] }) => {
+      binding(node.id ?? null);
+      for (const param of node.params) binding(param);
+    };
+    new Visitor({
+      VariableDeclarator: (node) => binding(node.id),
+      FunctionDeclaration: fn,
+      FunctionExpression: fn,
+      ArrowFunctionExpression: fn,
+      TSDeclareFunction: fn,
+      TSEmptyBodyFunctionExpression: fn,
+      CatchClause: (node) => binding(node.param),
+      ClassDeclaration: (node) => binding(node.id),
+      ClassExpression: (node) => binding(node.id),
+      ImportSpecifier: (node) => binding(node.local),
+      ImportDefaultSpecifier: (node) => binding(node.local),
+      ImportNamespaceSpecifier: (node) => binding(node.local),
+      TSImportEqualsDeclaration: (node) => binding(node.id),
+      TSEnumDeclaration: (node) => binding(node.id),
+      TSModuleDeclaration: (node) => binding(node.id),
+    }).visit(ast);
+  }
   const rawTemplates = new Set<TemplateLiteral>();
   const unknownTemplates = new Set<TemplateLiteral>();
   const found: SqlSource[] = [];
@@ -224,6 +259,11 @@ export function sourceLiterals(source: string): SqlSource[] {
       else unknownTemplates.add(node.quasi);
     },
     TemplateLiteral(node) {
+      if (
+        literalFilter &&
+        !literalFilter(source.slice(node.start + 1, node.end - 1))
+      )
+        return;
       found.push(
         ...templateSources(
           source,
@@ -236,13 +276,10 @@ export function sourceLiterals(source: string): SqlSource[] {
     },
     Literal(node) {
       if (typeof node.value !== "string") return;
+      const raw = source.slice(node.start + 1, node.end - 1);
+      if (literalFilter && !literalFilter(raw)) return;
       const sql: SqlSource = { text: "", lines: [] };
-      append(
-        sql,
-        source.slice(node.start + 1, node.end - 1),
-        lineAt(node.start),
-        false,
-      );
+      append(sql, raw, lineAt(node.start), false);
       found.push(sql);
     },
   }).visit(ast);
