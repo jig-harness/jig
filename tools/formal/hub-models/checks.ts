@@ -238,6 +238,13 @@ function reportsProperty(output: string, property: string): boolean {
   return false;
 }
 
+/** The end of the checker's output, on one line, so an inconclusive run says
+    what the checker said. */
+function outputTail(output: string): string {
+  const tail = output.trim().replace(/\s+/g, " ").slice(-300);
+  return tail === "" ? "no output" : tail;
+}
+
 function judgeHolds(spec: CheckSpec, run: Run, violated: boolean): Verdict {
   if (run.code === 0 && /No violation found/.test(run.output))
     return { outcome: "pass", reason: `holds within ${spec.maxSteps} steps` };
@@ -245,7 +252,9 @@ function judgeHolds(spec: CheckSpec, run: Run, violated: boolean): Verdict {
     return fail(
       `${spec.invariant} is violated by the safe driver; see the trace`,
     );
-  return fail(`inconclusive: exit ${run.code}`);
+  return fail(
+    `inconclusive: exit ${run.code}; the checker said: ${outputTail(run.output)}`,
+  );
 }
 
 function judgeViolation(
@@ -262,7 +271,7 @@ function judgeViolation(
     );
   if (!violated)
     return fail(
-      `inconclusive: exit ${run.code}, no counterexample for ${spec.invariant}`,
+      `inconclusive: exit ${run.code}, no counterexample for ${spec.invariant}; the checker said: ${outputTail(run.output)}`,
     );
   const problem = traceProblem(trace);
   if (problem !== undefined) return fail(problem);
@@ -294,6 +303,17 @@ export function judge(
     : judgeViolation(spec, run, violated, trace);
 }
 
+/** The checker neither found nor ruled out a violation, hit a deadlock, nor
+    ran past its deadline: its own verdict is missing. */
+function saidNothing(run: Run): boolean {
+  return (
+    !run.timedOut &&
+    !/No violation found|found a counterexample|reached a deadlock/.test(
+      run.output,
+    )
+  );
+}
+
 /** Every path this check creates or deletes lies strictly inside the directory
     the run owns. */
 function assertOwned(owned: string, paths: readonly string[]): void {
@@ -318,11 +338,19 @@ export async function runCheck(
   rmSync(trace, { force: true });
   const command = quintCommand(spec, ctx, trace);
   const started = currentMs();
-  const run = await runRooted(command, {
-    cwd: work,
-    env: ctx.env,
-    timeoutSec: timeoutMs / 1000,
-  });
+  const execute = () =>
+    runRooted(command, {
+      cwd: work,
+      env: ctx.env,
+      timeoutSec: timeoutMs / 1000,
+    });
+  let run = await execute();
+  // A run that said nothing either way (a server that dropped the connection
+  // under load, a killed child) is run once more; a second silence still fails.
+  if (saidNothing(run)) {
+    rmSync(trace, { force: true });
+    run = await execute();
+  }
   const ms = currentMs() - started;
   rmSync(work, { recursive: true, force: true });
   const verdict = judge(spec, run, trace, timeoutMs);

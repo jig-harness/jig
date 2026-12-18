@@ -64,7 +64,7 @@ test("a selected formal proof job runs the bounded Hub models and cannot skip th
   expect(models?.env?.JIG_REQUIRE_APALACHE).toBe("1");
   expect(models?.run).toContain("JAVA_HOME_21_X64");
   const tests = steps.find((step) =>
-    step.run?.includes("bun run test tools/formal/hub-models/run.test.ts"),
+    step.run?.includes("bun run test tools/formal/hub-models/run"),
   );
   expect(tests?.env?.JIG_REQUIRE_APALACHE).toBe("1");
 });

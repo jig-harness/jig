@@ -26,7 +26,10 @@ export interface SharedServer {
 export async function javaMajor(
   env: Record<string, string | undefined>,
 ): Promise<{ major?: number; problem?: string }> {
-  const run = await runRooted(["java", "-version"], {
+  // Resolve against the PATH this run was given, not the one this process has.
+  const found = Bun.which("java", { PATH: env.PATH ?? "" });
+  if (found === null) return { problem: "java is not available on the PATH" };
+  const run = await runRooted([found, "-version"], {
     cwd: tmpdir(),
     env,
     timeoutSec: 30,
