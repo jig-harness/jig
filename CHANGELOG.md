@@ -501,6 +501,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.442.5] - 2026-12-18
+
+### Added
+
+- A repository can route a hard item to the complex tier without claiming a
+  sensitivity: name in `routing.complex_flags` a flag whose only meaning is
+  "route this as complex" and that stays out of any effort-raise rule, and
+  applying it raises the tier and fires no review, gate or promotion block.
+  The route record names the flag as the reason for the tier where it is the
+  first matching entry in the list. `CONFIGURATION.md` describes the pattern
+  under `routing.complex_flags`.
+
 ## [0.442.4] - 2026-12-18
 
 ### Added
@@ -15917,7 +15929,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.4...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.442.5...HEAD
+[0.442.5]: https://github.com/jig-harness/jig/compare/v0.442.4...v0.442.5
 [0.442.4]: https://github.com/jig-harness/jig/compare/v0.442.3...v0.442.4
 [0.442.3]: https://github.com/jig-harness/jig/compare/v0.442.2...v0.442.3
 [0.442.2]: https://github.com/jig-harness/jig/compare/v0.442.1...v0.442.2
