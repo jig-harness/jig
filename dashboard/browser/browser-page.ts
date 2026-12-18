@@ -7,15 +7,15 @@ import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { expectSpawnExited } from "../lib/test-helpers/expect-spawn-exit.ts";
-import type { ScenarioId } from "./fixtures.ts";
+import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import type { ScenarioId } from "../fixtures.ts";
 
 /** A fixture server that did not come up, or a wait that ran out. */
 class BrowserCheckError extends Error {
   override name = "BrowserCheckError";
 }
 
-const SERVE = join(import.meta.dir, "serve-fixture.ts");
+const SERVE = join(import.meta.dir, "..", "serve-fixture.ts");
 const DEADLINE_MS = 15_000;
 
 export function chromiumPath(): string | null {

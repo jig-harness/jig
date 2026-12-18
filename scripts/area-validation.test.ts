@@ -114,9 +114,10 @@ test("the separate suites are the own tests of the areas the catalog marks, and 
   (edited.areas.app?.validation as Record<string, unknown>).separateSuite =
     true;
   expect(separateSuites(edited)).toEqual(["app/**", "app/sub/**", "long/**"]);
-  // Jig's own: the drive-pr suite and the website's.
+  // Jig's own: the drive-pr, dashboard-browser and website suites.
   expect(separateSuites(validDocument(root))).toEqual([
     "plugin/skills/drive-pr/**",
+    "dashboard/browser/**",
     "website/**",
   ]);
 });
@@ -437,11 +438,11 @@ test("on Jig's catalog an unmatched file, or code no own tests cover, runs every
   });
   for (const change of [unmatched, planOf("plugin/jig.ts")])
     expect(change.areas).toEqual(
-      expect.arrayContaining(["drive-pr", "website"]),
+      expect.arrayContaining(["drive-pr", "dashboard-browser", "website"]),
     );
 });
 
-test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website or drive-pr", () => {
+test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website, drive-pr or dashboard-browser", () => {
   for (const [file, ownDir] of [
     [
       "plugin/skills/plan-epic/scripts/plan-epic.ts",
@@ -454,10 +455,41 @@ test("on Jig's catalog an isolated plugin sub-area stays in the area profile wit
     expect(plan.validation).toMatchObject({ profiles: ["area"] });
     expect(plan.areas).not.toContain("website");
     expect(plan.areas).not.toContain("drive-pr");
+    expect(plan.areas).not.toContain("dashboard-browser");
     const legs = testsOf(plan.matrix);
     expect(legs).not.toEqual(wholeSuite);
     expect(legs[0]?.paths?.split(" ")).toContain(ownDir);
   }
+});
+
+test("on Jig's catalog the dashboard browser suite runs for dashboard, contract, served page and whole-suite changes, not for a package change", () => {
+  for (const file of [
+    "dashboard/src/main.tsx",
+    "dashboard/browser/browser.test.ts",
+    "plugin/dispatch/lib/dashboard-contract.ts",
+    "plugin/dispatch/lib/dashboard-relay-contract.ts",
+    "plugin/dispatch/dashboard-page/index.html",
+    "plugin/dispatch/dashboard.ts",
+  ]) {
+    const plan = planOf(file);
+    expect(plan.areas).toContain("dashboard-browser");
+    for (const leg of testsOf(plan.matrix)) {
+      const paths = (leg.paths ?? "").split(" ").filter(Boolean);
+      expect(paths.some((p) => p.startsWith("./dashboard/browser/"))).toBe(
+        false,
+      );
+    }
+  }
+  // Dashboard unit tests stay in the gate set.
+  const srcPlan = planOf("dashboard/src/main.tsx");
+  expect(testsOf(srcPlan.matrix)[0]?.paths?.split(" ")).toContain(
+    "./dashboard/",
+  );
+  // A one-file package change does not select the browser suite.
+  const pkgPlan = planOf("packages/app/src/display.ts");
+  expect(pkgPlan.areas).not.toContain("dashboard-browser");
+  // Whole-suite changes select the browser suite.
+  expect(planOf("package.json").areas).toContain("dashboard-browser");
 });
 
 test("on Jig's catalog pruned site-sources do not trigger website for audit tests or sheet-kit, while website inputs still do", () => {
@@ -482,7 +514,9 @@ test("on Jig's catalog a test preload runs every shard and every separate suite"
     "plugin/skills/resolve-review-comments/__tests__/preload.ts",
   );
   expect(testsOf(matrix)).toEqual(wholeSuite);
-  expect(areas).toEqual(expect.arrayContaining(["drive-pr", "website"]));
+  expect(areas).toEqual(
+    expect.arrayContaining(["drive-pr", "dashboard-browser", "website"]),
+  );
 });
 
 test("Jig's catalog is refused when an own-tests command takes another shape", () => {

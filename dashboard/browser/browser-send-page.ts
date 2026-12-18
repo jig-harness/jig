@@ -8,13 +8,13 @@ import type { Browser, BrowserContext, Page, Request } from "playwright-core";
 import type {
   LineNeed,
   StateAnswer,
-} from "../plugin/dispatch/lib/dashboard-contract.ts";
-import { withoutAnswerRecord } from "../plugin/shared/decisions/answer-record.ts";
-import { isRecord } from "../plugin/shared/guards.ts";
-import { decodeMarker } from "../plugin/shared/records/envelope.ts";
+} from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import { withoutAnswerRecord } from "../../plugin/shared/decisions/answer-record.ts";
+import { isRecord } from "../../plugin/shared/guards.ts";
+import { decodeMarker } from "../../plugin/shared/records/envelope.ts";
 import { settled, shows, type Served } from "./browser-page.ts";
 import { LAPTOP } from "./browser-suite.ts";
-import type { ScenarioId } from "./fixtures.ts";
+import type { ScenarioId } from "../fixtures.ts";
 
 export const GITHUB_TOKEN = "github_pat_0123456789abcdefSENDTEST";
 /** Where the page keeps its tokens, and where a browser kept its one token before. */

@@ -181,23 +181,23 @@ groups:
     issue: "#818"
     reason: "The dashboard's browser suites find no Chromium in the Playwright cache, though the job requires a browser."
     tests:
-      dashboard/browser-interactions.test.ts:
+      dashboard/browser/browser-interactions.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-keys.test.ts:
+      dashboard/browser/browser-keys.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-links.test.ts:
+      dashboard/browser/browser-links.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-load.test.ts:
+      dashboard/browser/browser-load.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-needs.test.ts:
+      dashboard/browser/browser-needs.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-picks.test.ts:
+      dashboard/browser/browser-picks.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-retention.test.ts:
+      dashboard/browser/browser-retention.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-ticks.test.ts:
+      dashboard/browser/browser-ticks.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser.test.ts:
+      dashboard/browser/browser.test.ts:
         - "a browser is available where one is required"
   - platform: macos
     issue: "#816"
@@ -580,21 +580,21 @@ groups:
     issue: "#319"
     reason: "The dashboard's browser suites find no Chromium in the Playwright cache, though the job requires a browser."
     tests:
-      dashboard/browser-interactions.test.ts:
+      dashboard/browser/browser-interactions.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-keys.test.ts:
+      dashboard/browser/browser-keys.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-links.test.ts:
+      dashboard/browser/browser-links.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-load.test.ts:
+      dashboard/browser/browser-load.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-needs.test.ts:
+      dashboard/browser/browser-needs.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-picks.test.ts:
+      dashboard/browser/browser-picks.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-retention.test.ts:
+      dashboard/browser/browser-retention.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser-ticks.test.ts:
+      dashboard/browser/browser-ticks.test.ts:
         - "a browser is available where one is required"
-      dashboard/browser.test.ts:
+      dashboard/browser/browser.test.ts:
         - "a browser is available where one is required"

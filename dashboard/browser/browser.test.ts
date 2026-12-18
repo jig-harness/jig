@@ -38,7 +38,7 @@ import {
   TIMEOUT,
   TOKEN,
 } from "./browser-suite.ts";
-import { SCENARIOS, type ScenarioId } from "./fixtures.ts";
+import { SCENARIOS, type ScenarioId } from "../fixtures.ts";
 
 const { browserIt, requireBrowser, served } = await browserSuite();
 

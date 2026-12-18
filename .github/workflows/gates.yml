@@ -250,8 +250,8 @@ jobs:
           JIG_GATES_PART: ${{ matrix.part }}
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
-          # The drive-pr-suite job and the website steps below run the
-          # separate suites.
+          # The drive-pr-suite, dashboard-browser-suite and website steps run
+          # the separate suites.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"
           # The runner image has Google Chrome, so a sheet's browser checks
           # fail here when it is missing instead of being skipped with a
@@ -322,6 +322,53 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Run this shard of the drive-pr suite
         run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
+
+  dashboard-browser-suite:
+    name: dashboard browser suite (linux)
+    needs: areas
+    if: ${{ contains(needs.areas.outputs.areas, '"dashboard-browser"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
+    runs-on: ubuntu-latest
+    # All 22 browser files run across 4 parallel workers in a few minutes.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Install locked dependencies, scripts off
+        run: bun install --frozen-lockfile --ignore-scripts
+      # Same AppArmor user-namespace profile as gate-set: Chrome's sandbox
+      # needs unprivileged user namespaces on Ubuntu.
+      - name: Allow Chrome's user-namespace sandbox
+        run: |
+          set -euo pipefail
+          shipped=/etc/apparmor.d/chrome
+          if [ -e "$shipped" ]; then
+            if ! sudo grep -Eq '^[[:space:]]*userns,' "$shipped"; then
+              echo "::error::$shipped attaches Chrome but does not allow user namespaces"
+              exit 1
+            fi
+            sudo apparmor_parser -r "$shipped"
+            exit 0
+          fi
+          sudo tee /etc/apparmor.d/jig-chrome > /dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile jig-chrome /opt/google/chrome/chrome flags=(unconfined) {
+            userns,
+          }
+          EOF
+          sudo apparmor_parser -r /etc/apparmor.d/jig-chrome
+      - name: Run the dashboard browser suite
+        env:
+          JIG_REQUIRE_BROWSER: "1"
+          JIG_TEST_CHROMIUM: /opt/google/chrome/chrome
+        run: bun run test ./dashboard/browser/
 
   formal-proofs:
     name: formal proofs (linux)
@@ -396,7 +443,7 @@ jobs:
   # its deadline, which outlasts the longest real run and ends inside the job's
   # timeout.
   gates:
-    needs: [areas, gate-set, drive-pr-suite, formal-proofs]
+    needs: [areas, gate-set, drive-pr-suite, dashboard-browser-suite, formal-proofs]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 50 || 5 }}
@@ -482,6 +529,8 @@ jobs:
           GATE_SET: ${{ needs.gate-set.result }}
           DRIVE_PR: ${{ needs.drive-pr-suite.result }}
           DRIVE_PR_SELECTED: ${{ contains(needs.areas.outputs.areas, '"drive-pr"') }}
+          DASHBOARD_BROWSER: ${{ needs.dashboard-browser-suite.result }}
+          DASHBOARD_BROWSER_SELECTED: ${{ contains(needs.areas.outputs.areas, '"dashboard-browser"') }}
           FORMAL: ${{ needs.formal-proofs.result }}
           FORMAL_SELECTED: ${{ contains(needs.areas.outputs.areas, '"formal"') }}
         run: |
@@ -492,6 +541,11 @@ jobs:
             [ "$DRIVE_PR" = success ] || failed="$failed drive-pr-suite($DRIVE_PR)"
           else
             [ "$DRIVE_PR" = skipped ] || failed="$failed drive-pr-suite($DRIVE_PR)"
+          fi
+          if [ "$DASHBOARD_BROWSER_SELECTED" = true ]; then
+            [ "$DASHBOARD_BROWSER" = success ] || failed="$failed dashboard-browser-suite($DASHBOARD_BROWSER)"
+          else
+            [ "$DASHBOARD_BROWSER" = skipped ] || failed="$failed dashboard-browser-suite($DASHBOARD_BROWSER)"
           fi
           if [ "$FORMAL_SELECTED" = true ]; then
             [ "$FORMAL" = success ] || failed="$failed formal-proofs($FORMAL)"

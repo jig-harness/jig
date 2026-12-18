@@ -5,10 +5,10 @@
  */
 import { afterAll, expect, it } from "bun:test";
 import { type Browser, chromium, type Page } from "playwright-core";
-import { Defect } from "../plugin/shared/errors.ts";
+import { Defect } from "../../plugin/shared/errors.ts";
 import { chromiumPath, type Served, start, until } from "./browser-page.ts";
-import type { ScenarioId } from "./fixtures.ts";
-import { FIXTURE_TOKEN } from "./serve-fixture.ts";
+import type { ScenarioId } from "../fixtures.ts";
+import { FIXTURE_TOKEN } from "../serve-fixture.ts";
 
 export const TOKEN = FIXTURE_TOKEN;
 export const TIMEOUT = 60_000;

@@ -26,10 +26,11 @@ import {
   NIGHTLY_TRIGGERS,
   PR_SUITE,
   PR_TRIGGERS,
-  PR_WEBSITE_SUITE,
   nightlyEnvAllowed,
   runsEveryShard,
   type SuiteContract,
+  suiteRunner,
+  type WorkflowContract,
   WEBSITE_STEP,
 } from "./gates-workflow-contract.ts";
 
@@ -1265,7 +1266,7 @@ function runsSuite(job: SuiteJob, dir: string, contract: SuiteContract = {}) {
   return (job.steps ?? []).some(
     (step) =>
       onlyKeys(step, stepKeys) &&
-      nightlyEnvAllowed(step.env, "step", contract.nightly) &&
+      nightlyEnvAllowed(step.env, "step", contract.nightly, contract.stepEnv) &&
       step.if === contract.stepIf &&
       typeof step.run === "string" &&
       (step.run.trim() === `bun run test ./${dir}` ||
@@ -1281,8 +1282,6 @@ type SuiteWorkflow = { jobs?: Record<string, SuiteJob> } & Record<
 // Whether a workflow runs at all is set by its triggers, so they must equal
 // the workflow's intended ones exactly: a dropped schedule or a path filter
 // on a pull request trigger stops the suite running with every job intact.
-type WorkflowContract = SuiteContract & { on: unknown };
-
 function workflowRunsSuite(
   workflow: SuiteWorkflow,
   job: string,
@@ -1493,24 +1492,6 @@ test("a suite counts as run only in an allowlisted workflow", async () => {
   }
 });
 
-/**
- * The job that runs a separate suite and the contract it runs it under. On
- * pull requests the website's suite runs as steps of the gate job itself.
- */
-function suiteRunner(
-  workflow: string,
-  gateJob: string,
-  suite: string,
-  on: unknown,
-): [string, WorkflowContract] {
-  const website = suite === "website/**";
-  if (workflow !== "gates.yml")
-    return [website ? "website" : "drive-pr-suite", { on, nightly: true }];
-  return website
-    ? [gateJob, { ...PR_WEBSITE_SUITE, on }]
-    : ["drive-pr-suite", { ...PR_SUITE, on }];
-}
-
 /** Whether the gate job, or its step running the gate set, skips the separate suites. */
 function skipsSeparate(job: SuiteJob | undefined, env: string): boolean {
   return (
@@ -1582,11 +1563,16 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
   // per platform, and the drive-pr suite has a job per platform.
   const { POSIX_ONLY_SUITES } = await import("./gates.ts");
   const nightly = read("nightly.yml");
+  const nightlyMatrixJobs: Record<string, string> = {
+    "website/**": "website",
+    "dashboard/browser/**": "dashboard-browser-suite",
+  };
   for (const suite of SEPARATE_SUITES.filter(
     (s) => !POSIX_ONLY_SUITES.includes(s),
   )) {
-    if (suite === "website/**") {
-      expect(matrixPlatforms(nightly.jobs.website ?? {}).sort()).toEqual([
+    const matrixJob = nightlyMatrixJobs[suite];
+    if (matrixJob !== undefined) {
+      expect(matrixPlatforms(nightly.jobs[matrixJob] ?? {}).sort()).toEqual([
         "macos",
         "windows",
       ]);
@@ -1613,7 +1599,13 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
     ),
   ).toBe(false);
   // Protocol exit-contract check stays in gate-set; `gates` waits for all separate jobs.
-  const required = ["areas", "gate-set", "drive-pr-suite", "formal-proofs"];
+  const required = [
+    "areas",
+    "gate-set",
+    "drive-pr-suite",
+    "dashboard-browser-suite",
+    "formal-proofs",
+  ];
   expect(jobs.gates?.needs).toEqual(required);
 });
 
@@ -1636,6 +1628,7 @@ test("the workflow selects jobs by area names the change-area catalog defines", 
     }
   ).jobs;
   expect(jobs["drive-pr-suite"]?.if).toContain('"drive-pr"');
+  expect(jobs["dashboard-browser-suite"]?.if).toContain('"dashboard-browser"');
   expect(jobs["gate-set"]?.needs).toBe("areas");
 });
 
