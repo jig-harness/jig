@@ -250,9 +250,23 @@ function reportsProperty(output: string, property: string): boolean {
 
 /** The end of the checker's output, on one line, so an inconclusive run says
     what the checker said. */
-function outputTail(output: string): string {
+export function outputTail(output: string): string {
   const tail = output.trim().replace(/\s+/g, " ").slice(-300);
   return tail === "" ? "no output" : tail;
+}
+
+/** Whether a run ended in a counterexample for exactly this property: the
+    exit status Quint documents, the counterexample line, and a violation line
+    naming the property. */
+export function foundCounterexample(
+  run: { readonly code: number | null; readonly output: string },
+  property: string,
+): boolean {
+  return (
+    run.code === VIOLATION_EXIT &&
+    /found a counterexample/.test(run.output) &&
+    reportsProperty(run.output, property)
+  );
 }
 
 function judgeHolds(spec: CheckSpec, run: Run, violated: boolean): Verdict {
@@ -304,10 +318,7 @@ export function judge(
 ): Verdict {
   const unclear = inconclusive(run, timeoutMs);
   if (unclear !== undefined) return unclear;
-  const violated =
-    run.code === VIOLATION_EXIT &&
-    /found a counterexample/.test(run.output) &&
-    reportsProperty(run.output, spec.invariant);
+  const violated = foundCounterexample(run, spec.invariant);
   return spec.expect === "holds"
     ? judgeHolds(spec, run, violated)
     : judgeViolation(spec, run, violated, trace);

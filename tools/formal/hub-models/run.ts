@@ -22,7 +22,7 @@ import {
 import type { HubModelIndex } from "./index-types.ts";
 import { javaMajor, startSharedServer } from "./server.ts";
 import { INDEX_PATH } from "./static-check.ts";
-import { warmRustEvaluator } from "./warm.ts";
+import { type WarmOutcome, warmRustEvaluator } from "./warm.ts";
 
 export const DEFAULT_OUT = ".context/hub-models";
 const MIN_JAVA = 21;
@@ -77,7 +77,7 @@ export interface RunOptions {
   readonly warm?: (
     scratch: string,
     endpoint: string | undefined,
-  ) => Promise<void>;
+  ) => Promise<WarmOutcome>;
   readonly useSharedServer?: boolean;
 }
 
@@ -126,15 +126,15 @@ async function warmBeforeChecks(
   scratch: string,
   endpoint: string | undefined,
   specs: readonly CheckSpec[],
-): Promise<void> {
-  if (specs.length === 0) return;
+): Promise<WarmOutcome | undefined> {
+  if (specs.length === 0) return undefined;
   const warm =
     options.warm ??
     (options.run === undefined
       ? (warmScratch: string, at: string | undefined) =>
           warmRustEvaluator(index, env, warmScratch, at)
       : undefined);
-  if (warm !== undefined) await warm(scratch, endpoint);
+  return warm === undefined ? undefined : await warm(scratch, endpoint);
 }
 
 /** Run the planned checks of the selected rules under one shared server. */
@@ -166,7 +166,7 @@ export async function runModels(options: RunOptions): Promise<Outcome> {
   const jobs = server === undefined ? 1 : options.jobs;
   let firstFailureMs: number | null = null;
   try {
-    await warmBeforeChecks(
+    const warmed = await warmBeforeChecks(
       options,
       index,
       env,
@@ -174,6 +174,8 @@ export async function runModels(options: RunOptions): Promise<Outcome> {
       server?.endpoint,
       specs,
     );
+    if (warmed !== undefined && !warmed.ok)
+      return { couldNotRun: warmed.failure.reason };
     const checks = await pool(specs, jobs, async (spec) => {
       const result = await run(spec, ctx, index.timeoutMs);
       if (result.outcome === "fail" && firstFailureMs === null)

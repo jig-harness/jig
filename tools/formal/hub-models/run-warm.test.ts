@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { failed, ok } from "../../../plugin/shared/outcome.ts";
 import { sha256 } from "./catalog-ops.ts";
 import { planIndex } from "./checks.ts";
 import { loadIndex } from "./index-file.ts";
@@ -61,6 +62,8 @@ if [ -e '${running}' ]; then printf 'overlap\\n' >> '${calls}'; exit 1; fi
 : > '${running}'
 sleep 0.3
 rm -f '${running}'
+printf 'found a counterexample\n' >&2
+printf '  ❌ violated\n' >&2
 exit 1
 `,
   );
@@ -73,10 +76,11 @@ exit 1
   };
   const scratch = tempDir("jig-warm-scratch-");
   const probe = { tools, timeoutMs: 5000 };
-  await Promise.all([
+  const warmed = await Promise.all([
     warmRustEvaluator(probe, env, scratch, "127.0.0.1:9999"),
     warmRustEvaluator(probe, env, scratch, "127.0.0.1:9999"),
   ]);
+  expect(warmed.every((result) => result.ok)).toBe(true);
   const log = readFileSync(calls, "utf8").trim().split("\n");
   expect(log).not.toContain("overlap");
   expect(log).toHaveLength(2);
@@ -95,6 +99,7 @@ test("a stale warmup lock is replaced", async () => {
     "bunx",
     `#!/bin/sh
 echo called >> '${calls}'
+printf 'found a counterexample\n  ❌ violated\n' >&2
 exit 1
 `,
   );
@@ -108,8 +113,135 @@ exit 1
     QUINT_HOME: quintHome,
   };
   const scratch = tempDir("jig-warm-scratch-");
-  await warmRustEvaluator({ tools, timeoutMs: 5000 }, env, scratch, undefined);
+  const warmed = await warmRustEvaluator(
+    { tools, timeoutMs: 5000 },
+    env,
+    scratch,
+    undefined,
+  );
+  expect(warmed.ok).toBe(true);
   expect(readFileSync(calls, "utf8")).toContain("called");
+  expect(existsSync(lock)).toBe(false);
+});
+
+test("a held warmup lock that never clears fails the warmup", async () => {
+  const calls = join(tempDir("jig-warm-calls-"), "calls.log");
+  const bin = fakeBin(
+    "bunx",
+    `#!/bin/sh
+echo called >> '${calls}'
+exit 1
+`,
+  );
+  const quintHome = join(bin, "quint");
+  const lock = lockOf(quintHome);
+  writeFileSync(lock, "999999\n");
+  const start = Temporal.Now.instant().epochMilliseconds;
+  const held = new Date(start + 3_600_000);
+  utimesSync(lock, held, held);
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    QUINT_HOME: quintHome,
+  };
+  const scratch = tempDir("jig-warm-scratch-");
+  const jump = setTimeout(() => setSystemTime(new Date(start + 3_600_000)), 50);
+  try {
+    const warmed = await warmRustEvaluator(
+      { tools, timeoutMs: 5000 },
+      env,
+      scratch,
+      undefined,
+    );
+    expect(warmed.ok).toBe(false);
+    if (!warmed.ok) expect(warmed.failure.reason).toContain("lock");
+  } finally {
+    clearTimeout(jump);
+    setSystemTime();
+    rmSync(lock, { force: true });
+  }
+  expect(existsSync(calls)).toBe(false);
+});
+
+test("a warmup probe that finds no counterexample fails the warmup", async () => {
+  const bin = fakeBin(
+    "bunx",
+    `#!/bin/sh
+echo 'No violation found'
+exit 0
+`,
+  );
+  const quintHome = join(bin, "quint");
+  const lock = lockOf(quintHome);
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    QUINT_HOME: quintHome,
+  };
+  const scratch = tempDir("jig-warm-scratch-");
+  const warmed = await warmRustEvaluator(
+    { tools, timeoutMs: 5000 },
+    env,
+    scratch,
+    undefined,
+  );
+  expect(warmed.ok).toBe(false);
+  if (!warmed.ok) expect(warmed.failure.reason).toContain("counterexample");
+  expect(existsSync(lock)).toBe(false);
+});
+
+test("a warmup probe whose evaluator did not run fails the warmup", async () => {
+  const bin = fakeBin(
+    "bunx",
+    `#!/bin/sh
+printf 'found a counterexample\n' >&2
+printf 'Warning: could not determine violated invariants: download failed\n' >&2
+exit 1
+`,
+  );
+  const quintHome = join(bin, "quint");
+  const lock = lockOf(quintHome);
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    QUINT_HOME: quintHome,
+  };
+  const scratch = tempDir("jig-warm-scratch-");
+  const warmed = await warmRustEvaluator(
+    { tools, timeoutMs: 5000 },
+    env,
+    scratch,
+    undefined,
+  );
+  expect(warmed.ok).toBe(false);
+  if (!warmed.ok) expect(warmed.failure.reason).toContain("violated");
+  expect(existsSync(lock)).toBe(false);
+});
+
+test("a warmup probe that times out fails the warmup", async () => {
+  const bin = fakeBin(
+    "bunx",
+    `#!/bin/sh
+sleep 5
+exit 1
+`,
+  );
+  const quintHome = join(bin, "quint");
+  const lock = lockOf(quintHome);
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    QUINT_HOME: quintHome,
+  };
+  const scratch = tempDir("jig-warm-scratch-");
+  const warmed = await warmRustEvaluator(
+    { tools, timeoutMs: 500 },
+    env,
+    scratch,
+    undefined,
+  );
+  expect(warmed.ok).toBe(false);
+  if (!warmed.ok) expect(warmed.failure.reason).toContain("timed out");
   expect(existsSync(lock)).toBe(false);
 });
 
@@ -132,6 +264,7 @@ test("the runner warms the evaluator before it runs any check", async () => {
     useSharedServer: false,
     warm: async (_scratch, endpoint) => {
       calls.push(`warm:${endpoint === undefined ? "none" : endpoint}`);
+      return ok(undefined);
     },
     run: async (spec) => {
       calls.push(`check:${spec.rule}/${spec.id}`);
@@ -150,4 +283,42 @@ test("the runner warms the evaluator before it runs any check", async () => {
   expect(calls[0]).toBe("warm:none");
   expect(calls.filter((call) => call.startsWith("warm:"))).toHaveLength(1);
   expect(calls).toHaveLength(planIndex(index).length + 1);
+});
+
+test("the runner stops before any check when the warmup fails", async () => {
+  const root = fresh();
+  const index = loadIndex(root).index;
+  if (index === undefined) throw new Error("index");
+  const java = fakeBin(
+    "java",
+    "#!/bin/sh\necho 'openjdk version \"21.0.13\"' >&2\nexit 0\n",
+  );
+  const calls: string[] = [];
+  const outcome = await runModels({
+    root,
+    index,
+    env: { ...process.env, PATH: `${java}:${process.env.PATH ?? ""}` },
+    outDir: ".context/hub-models",
+    jobs: 4,
+    selection: { mode: "all", rules: [], reason: "test" },
+    useSharedServer: false,
+    warm: async () => {
+      calls.push("warm");
+      return failed("evaluator-warmup", "the evaluator warmup lock timed out");
+    },
+    run: async (spec) => {
+      calls.push(`check:${spec.rule}/${spec.id}`);
+      return {
+        ...spec,
+        outcome: "pass",
+        reason: "stub",
+        exitCode: 0,
+        ms: 0,
+        reproduce: "stub",
+      };
+    },
+  });
+  expect(outcome.record).toBeUndefined();
+  expect(outcome.couldNotRun).toContain("lock");
+  expect(calls).toEqual(["warm"]);
 });
