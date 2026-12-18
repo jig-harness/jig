@@ -135,9 +135,6 @@ export function parseListen(value: string): Outcome<Listen, "invalid"> {
 /** The longest socket path: the system's address field is about 108 bytes, with room to spare. */
 const SOCKET_PATH_MAX_BYTES = 100;
 
-/** The mode the socket must keep: its owner alone (root is not bound by a mode). */
-export const SOCKET_MODE = 0o600;
-
 /** Why a configured socket path cannot be used; `null` when it can. */
 export function socketPathProblem(path: string): string | null {
   if (path === "" || path.includes("\0"))

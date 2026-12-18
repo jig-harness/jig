@@ -1291,7 +1291,7 @@ provides an HTTPS (HTTP with transport encryption) address and authenticates
 the reader before the dashboard sees the request. Tailscale Serve is the first
 implementation; a reverse proxy with an identity provider is the browser
 path without Tailscale or Orca. The
-[phone-access guide](../plugin/phone-access.md) is the setup, with its
+phone-access guide (removed with the dashboard) was the setup, with its
 verification record. Setup must:
 
 1. Install the Stage 1 dashboard retry timer before installing the front,

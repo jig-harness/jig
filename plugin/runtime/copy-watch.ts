@@ -1,6 +1,5 @@
 /**
- * Fast local lookup for resident plugin-copy watchers (`jig hub serve` and
- * `jig dispatch dashboard`), reading the local plugin registry file directly
+ * Fast local lookup for resident plugin-copy watchers (`jig hub serve`), reading the local plugin registry file directly
  * so 60-second watch ticks do not spawn an agent CLI unless the local record
  * is absent or unusable.
  */

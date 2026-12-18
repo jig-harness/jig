@@ -389,9 +389,8 @@ existing plates and model. They remain relevant to its maintenance.
   person's data, taken by a script at twice the pixel density on a desk and
   on a phone, once per theme; the component shows the pair matching the
   reader's theme, and a narrow window the phone alone. The dispatch
-  dashboard's are `website/scripts/dashboard-shots.ts`
-  (`bun run dashboard-shots` in `website/`), over the dashboard's `loud`
-  fixture, run again after a change to the dashboard's page or that fixture.
+  dashboard's were drawn from the page's `loud` fixture and are kept as
+  they were; the page that drew them has left the repository.
   Unlike a plate, a shot says something, so each carries its alt text.
 
 ### Drawing a plate

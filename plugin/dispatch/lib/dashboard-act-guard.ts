@@ -53,7 +53,7 @@ function wordBytes(encoding: string, text: string): number[] {
 }
 
 /** A header value with its RFC 2047 encoded words decoded; plain text as it is. The space between two encoded words is not part of the text. */
-export function decodeWords(value: string): string {
+function decodeWords(value: string): string {
   const trimmed = value.trim();
   if (!trimmed.startsWith("=?")) return value;
   const bytes: number[] = [];
@@ -68,7 +68,7 @@ export function decodeWords(value: string): string {
 }
 
 /** Whether a `Tailscale-App-Capabilities` value grants the act capability. */
-export function grantsActs(header: string | null): boolean {
+function grantsActs(header: string | null): boolean {
   if (header === null) return false;
   const read = attempt(
     "malformed",

@@ -100,7 +100,6 @@ test("a non-nightly step may attribute audit records only to its own job leg nam
   ).toBe(true);
   for (const producer of [
     GATE_SET_PRODUCER,
-    "dashboard browser suite (linux)",
     "formal proofs (linux)",
     "packages (linux)",
   ] as const)
