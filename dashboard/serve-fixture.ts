@@ -78,9 +78,16 @@ async function main(): Promise<number> {
   // that has not yet installed it. The listener stays on for the process's
   // life: a once-listener is removed on the first signal, and Bun then lets the
   // same signal end the process while it cleans up, which reads as exit 143.
+  // A parent that ends the process from outside on Windows does not run the
+  // signal handlers, so it writes `stop` to its stdin instead, which lets the
+  // server close its listener and its temporary state and exit 0 there too.
   const stopped = new Promise<void>((settle) => {
     for (const signal of ["SIGINT", "SIGTERM"] as const)
       process.on(signal, () => settle());
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk: string) => {
+      if (chunk.includes("stop")) settle();
+    });
   });
   console.log(dashboard.url);
   await stopped;

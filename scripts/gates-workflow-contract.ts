@@ -45,6 +45,29 @@ const PR_WEBSITE_SUITE: SuiteContract = {
 
 export type WorkflowContract = SuiteContract & { on: unknown };
 
+/** A job's strategy, as the nightly matrix jobs name their platform rows. */
+export type MatrixJob = {
+  strategy?: { matrix?: { include?: unknown } };
+};
+
+/**
+ * The platforms a nightly matrix job names, in sorted order: one row each,
+ * with `os` and its matching `runner` and no other key, and none when a row
+ * is malformed.
+ */
+export function nightlyMatrixPlatforms(job: MatrixJob): string[] {
+  const include = job.strategy?.matrix?.include;
+  if (!Array.isArray(include)) return [];
+  const rows = include as Record<string, unknown>[];
+  const valid = rows.every(
+    (row) =>
+      Object.keys(row).length === 2 &&
+      typeof row.os === "string" &&
+      row.runner === `${row.os}-latest`,
+  );
+  return valid ? rows.map((row) => String(row.os)).sort() : [];
+}
+
 /**
  * The job that runs a separate suite and the contract it runs it under. On
  * pull requests the website's suite runs as steps of the gate job itself.

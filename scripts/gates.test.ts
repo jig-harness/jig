@@ -24,6 +24,7 @@ import {
   DRIVE_PR_AREA,
   GATE_SET_MATRIX,
   NIGHTLY_TRIGGERS,
+  nightlyMatrixPlatforms,
   PR_SUITE,
   PR_TRIGGERS,
   nightlyEnvAllowed,
@@ -1575,21 +1576,7 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
       const job = nightly.jobs[matrixJob] ?? {};
       // Every row names a platform and its matching runner, and the job runs
       // on both platforms and no other row.
-      const rows = job.strategy?.matrix?.include;
-      expect(Array.isArray(rows)).toBe(true);
-      const platformRows = (Array.isArray(rows) ? rows : []) as Record<
-        string,
-        unknown
-      >[];
-      expect(platformRows).toHaveLength(2);
-      expect(platformRows.map((row) => row.os).sort()).toEqual([
-        "macos",
-        "windows",
-      ]);
-      for (const row of platformRows) {
-        expect(Object.keys(row).sort()).toEqual(["os", "runner"]);
-        expect(row.runner).toBe(`${String(row.os)}-latest`);
-      }
+      expect(nightlyMatrixPlatforms(job)).toEqual(["macos", "windows"]);
       expect(matrixPlatforms(job).sort()).toEqual(["macos", "windows"]);
       continue;
     }

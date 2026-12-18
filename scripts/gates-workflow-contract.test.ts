@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { nightlyEnvAllowed } from "./gates-workflow-contract.ts";
+import {
+  nightlyEnvAllowed,
+  nightlyMatrixPlatforms,
+} from "./gates-workflow-contract.ts";
 
 const RESULTS = `\${{ runner.temp }}/nightly-results`;
 
@@ -42,4 +45,28 @@ test("a contract that is not the nightly's takes no nightly variable", () => {
     ],
   ] as const)
     expect(nightlyEnvAllowed(env, scope, false)).toBe(false);
+});
+
+test("a nightly matrix job names each platform with its matching runner and no other key", () => {
+  const job = (include: unknown) => ({ strategy: { matrix: { include } } });
+  expect(
+    nightlyMatrixPlatforms(
+      job([
+        { os: "windows", runner: "windows-latest" },
+        { os: "macos", runner: "macos-latest" },
+      ]),
+    ),
+  ).toEqual(["macos", "windows"]);
+  expect(
+    nightlyMatrixPlatforms(job([{ os: "macos", runner: "macos-latest" }])),
+  ).toEqual(["macos"]);
+  for (const include of [
+    undefined,
+    "macos",
+    [{ os: "macos" }],
+    [{ os: "macos", runner: "windows-latest" }],
+    [{ os: "macos", runner: "macos-latest", extra: true }],
+    [{ os: 1, runner: "1-latest" }],
+  ])
+    expect(nightlyMatrixPlatforms(job(include))).toEqual([]);
 });

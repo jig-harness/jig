@@ -56,6 +56,7 @@ export interface Served {
 export async function start(scenario: ScenarioId): Promise<Served> {
   const child = Bun.spawn(["bun", SERVE, "--scenario", scenario], {
     env: { ...process.env, TZ: "UTC" },
+    stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -96,7 +97,16 @@ export async function start(scenario: ScenarioId): Promise<Served> {
     stop: async () => {
       if (stopped) return;
       stopped = true;
-      child.kill("SIGTERM");
+      // Ending a process from outside on Windows bypasses its handlers, so
+      // the server is asked to stop over its stdin, which it answers on
+      // every platform by closing its listener and temporary state and
+      // exiting 0. A server that already exited fails its assertion below.
+      try {
+        await child.stdin.write("stop\n");
+        await child.stdin.end();
+      } catch {
+        // Its exit status is the assertion below.
+      }
       await expectSpawnExited(child, 0, `the ${scenario} fixture server`);
     },
   };

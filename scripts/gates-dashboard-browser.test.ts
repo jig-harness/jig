@@ -50,52 +50,71 @@ test("the dashboard browser job runs for dashboard-browser under the CI hold and
   expect(status?.env?.DASHBOARD_BROWSER_SELECTED).toBe(
     `\${{ contains(needs.areas.outputs.areas, '"dashboard-browser"') }}`,
   );
-  const script = status?.run ?? "";
-  expect(script).not.toBe("");
-  const run = (env: Record<string, string>) =>
-    Bun.spawnSync(["bash", "-e", "-c", script], {
-      env: {
-        PATH: process.env.PATH ?? "",
-        AREAS: "success",
-        GATE_SET: "success",
-        DRIVE_PR: "skipped",
-        DRIVE_PR_SELECTED: "false",
-        FORMAL: "skipped",
-        FORMAL_SELECTED: "false",
-        ...env,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-  // A selected suite that failed or skipped fails the check.
-  for (const outcome of ["failure", "skipped"]) {
-    const result = run({
-      DASHBOARD_BROWSER: outcome,
-      DASHBOARD_BROWSER_SELECTED: "true",
-    });
-    expectSpawnExitNot(result, 0, `dashboard-browser-suite(${outcome})`);
-    expect(`${result.stdout}${result.stderr}`).toContain(
-      `dashboard-browser-suite(${outcome})`,
-    );
-  }
-  // A selected suite that passed passes it.
-  expectSpawnExit(
-    run({ DASHBOARD_BROWSER: "success", DASHBOARD_BROWSER_SELECTED: "true" }),
-    0,
-    "the selected dashboard browser suite passed",
-  );
-  // An unselected suite must have been skipped.
-  expectSpawnExit(
-    run({ DASHBOARD_BROWSER: "skipped", DASHBOARD_BROWSER_SELECTED: "false" }),
-    0,
-    "the unselected dashboard browser suite skipped",
-  );
-  expectSpawnExitNot(
-    run({ DASHBOARD_BROWSER: "success", DASHBOARD_BROWSER_SELECTED: "false" }),
-    0,
-    "the unselected dashboard browser suite passed",
-  );
+  expect(status?.run ?? "").not.toBe("");
 });
+
+// The status step is a POSIX shell script, so its execution is POSIX-only; the
+// workflow assertions above still run on Windows.
+test.skipIf(process.platform === "win32")(
+  "the dashboard browser result fails a selected suite that failed or skipped, and an unselected one that did not skip",
+  async () => {
+    const jobs = await gatesJobs();
+    const status = (jobs.gates?.steps ?? []).find(
+      (step) => step.name === "Require every selected job",
+    );
+    const script = status?.run ?? "";
+    if (script === "") throw new Error("no status step script");
+    const run = (env: Record<string, string>) =>
+      Bun.spawnSync(["bash", "-e", "-c", script], {
+        env: {
+          PATH: process.env.PATH ?? "",
+          AREAS: "success",
+          GATE_SET: "success",
+          DRIVE_PR: "skipped",
+          DRIVE_PR_SELECTED: "false",
+          FORMAL: "skipped",
+          FORMAL_SELECTED: "false",
+          ...env,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    // A selected suite that failed or skipped fails the check.
+    for (const outcome of ["failure", "skipped"]) {
+      const result = run({
+        DASHBOARD_BROWSER: outcome,
+        DASHBOARD_BROWSER_SELECTED: "true",
+      });
+      expectSpawnExitNot(result, 0, `dashboard-browser-suite(${outcome})`);
+      expect(`${result.stdout}${result.stderr}`).toContain(
+        `dashboard-browser-suite(${outcome})`,
+      );
+    }
+    // A selected suite that passed passes it.
+    expectSpawnExit(
+      run({ DASHBOARD_BROWSER: "success", DASHBOARD_BROWSER_SELECTED: "true" }),
+      0,
+      "the selected dashboard browser suite passed",
+    );
+    // An unselected suite must have been skipped.
+    expectSpawnExit(
+      run({
+        DASHBOARD_BROWSER: "skipped",
+        DASHBOARD_BROWSER_SELECTED: "false",
+      }),
+      0,
+      "the unselected dashboard browser suite skipped",
+    );
+    expectSpawnExitNot(
+      run({
+        DASHBOARD_BROWSER: "success",
+        DASHBOARD_BROWSER_SELECTED: "false",
+      }),
+      0,
+      "the unselected dashboard browser suite passed",
+    );
+  },
+);
 
 test("nightlyEnvAllowed enforces required stepEnv keys and rejects unexpected variables", () => {
   const required = {
