@@ -1,18 +1,11 @@
 // Scope: failure records written by full test and package runs when
 // JIG_SELECTION_AUDIT_RESULTS is set, and read back by the selection audit.
 // Writing runs only when a test or package check actually failed, so passing
-// runs pay zero overhead and produce no artifacts.
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+// runs pay zero overhead and produce no artifacts. The test-record writer a
+// test run loads lives in test-records.ts.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
-import { swallow } from "../../plugin/shared/errors.ts";
-import { parseJunitReport } from "../../plugin/shared/junit-report.ts";
 import {
   AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
@@ -22,42 +15,34 @@ import {
 } from "../../tools/packages/audit-record.ts";
 import { keyId } from "../../tools/packages/select.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
-import { outcomes } from "../nightly/classify.ts";
 import {
   parseRunJobList,
   readResults as readNightlyResults,
 } from "../nightly/results.ts";
+import {
+  DOWNLOAD_ENV,
+  FAILED_JOBS_ENV,
+  normalizePath,
+  recordTestFailures,
+  type SelectionAuditRecord,
+  type TestFailure,
+  withoutSelectionAuditEnv,
+} from "./test-records.ts";
 
 export {
   AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
+  DOWNLOAD_ENV,
   extractPackageFailures,
+  FAILED_JOBS_ENV,
+  normalizePath,
   type PackageTaskFailure,
   recordPackageFailures,
+  recordTestFailures,
+  type SelectionAuditRecord,
+  type TestFailure,
+  withoutSelectionAuditEnv,
 };
-
-/** Explicit override listing failed producer (job) names, for local runs. */
-export const FAILED_JOBS_ENV = "JIG_SELECTION_AUDIT_FAILED_JOBS";
-
-/** The workflow's failure-record download outcome (`actions/download-artifact`). */
-export const DOWNLOAD_ENV = "JIG_SELECTION_AUDIT_DOWNLOAD";
-
-/** One failing test observed in a full run. */
-export interface TestFailure {
-  file: string;
-  name: string;
-  job?: string;
-}
-
-/** JSON payload written by a failing test or package invocation. */
-export interface SelectionAuditRecord {
-  kind: "test-failures" | "package-failures";
-  job?: string;
-  /** The workflow step that wrote the record (`GITHUB_ACTION`), when known. */
-  step?: string;
-  tests?: TestFailure[];
-  packages?: PackageTaskFailure[];
-}
 
 /** Collected failures across all full-run artifacts. */
 export interface AuditFailures {
@@ -73,77 +58,9 @@ export interface AuditFailures {
   producerSteps?: Record<string, number>;
 }
 
-type Env = Record<string, string | undefined>;
-
 /** Code-point ordering so sorted listings never depend on the host locale. */
 const compareText = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
-
-/** Strip the audit-results directory and failed-job names so nested test subprocesses never write into CI's folder or read CI's jobs. */
-export function withoutSelectionAuditEnv<T extends Env>(env: T): T {
-  const clean = { ...env };
-  delete clean[AUDIT_RESULTS_ENV];
-  delete clean[FAILED_JOBS_ENV];
-  delete clean[DOWNLOAD_ENV];
-  delete clean[AUDIT_PRODUCER_ENV];
-  return clean;
-}
-
-/** Normalize a repository-relative test path (forward slashes, no leading `./`). */
-export function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "");
-}
-
-function writeRecord(
-  dir: string,
-  prefix: string,
-  record: SelectionAuditRecord,
-): void {
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${prefix}-${crypto.randomUUID()}.json`);
-  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
-}
-
-/**
- * Extract failing tests from a JUnit XML report and write them for the
- * selection audit. No-op when `JIG_SELECTION_AUDIT_RESULTS` is unset or empty.
- * Best-effort: never changes the caller's exit status.
- */
-export function recordTestFailures(
-  junitPath: string,
-  env: Env = process.env,
-): void {
-  const dir = env[AUDIT_RESULTS_ENV]?.trim();
-  if (!dir) return;
-  try {
-    const report = parseJunitReport(readFileSync(junitPath, "utf8"));
-    const job =
-      env[AUDIT_PRODUCER_ENV] ||
-      env.JIG_NIGHTLY_JOB ||
-      env.GITHUB_JOB ||
-      undefined;
-    const seen = new Set<string>();
-    const tests: TestFailure[] = [];
-    for (const outcome of outcomes(report)) {
-      if (outcome.result !== "failed") continue;
-      const file = normalizePath(outcome.file);
-      const key = `${file}\0${outcome.name}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
-    }
-    if (!tests.length) return;
-    const step = env.GITHUB_ACTION || undefined;
-    writeRecord(dir, "test-failures", {
-      kind: "test-failures",
-      ...(job ? { job } : {}),
-      ...(step ? { step } : {}),
-      tests,
-    });
-  } catch (error) {
-    swallow(error, "selection-audit: could not record test failures");
-  }
-}
 
 const isTestFailure = (value: unknown): value is TestFailure =>
   isRecord(value) &&

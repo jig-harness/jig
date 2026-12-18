@@ -1,6 +1,6 @@
 /** Classification shared by the tick and a session reporting after its tick. */
-import { pickupConditionWords } from "./pickup-condition.ts";
-import { armWords, type WaitFor } from "./wait-for.ts";
+import { pickupConditionWords } from "../../shared/pickup-condition.ts";
+import { armWords, type WaitFor } from "../../shared/pickup-wait-for.ts";
 import type { FramedResult } from "./framed-result.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import type { ClosingReport } from "../../shared/closing-report.ts";

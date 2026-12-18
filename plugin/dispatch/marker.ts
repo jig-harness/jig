@@ -49,8 +49,8 @@ import {
   labelFailed,
   labelFollowupEnd,
 } from "./lib/followup-label.ts";
-import { repoTarget } from "./lib/forge.ts";
-import { failureText } from "./lib/text.ts";
+import { repoTarget } from "../skills/drive-pr/scripts/lib/default-branch.ts";
+import { failureText } from "../shared/failure-text.ts";
 import { currentIso } from "../shared/time.ts";
 
 export interface MarkerArguments {

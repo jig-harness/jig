@@ -33,7 +33,7 @@ import type {
 } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
 import { queueHold, rankQueue } from "../queue-rank.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { CUT_AT_BOUND, ended, within } from "./bounded.ts";
 import type { FacetBound } from "./tracker-facets.ts";
 import type { DispatchSection, Unplaced, WantedItem } from "../types.ts";

@@ -13,7 +13,7 @@
  */
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { editLabels } from "./forge.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 
 /** Add (`add`) or remove a command label on pull request `pr` of `slug`. */
 export async function writeCommandLabel(

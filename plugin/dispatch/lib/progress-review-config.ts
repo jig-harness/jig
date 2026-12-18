@@ -18,7 +18,7 @@
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
-import { duration } from "./duration.ts";
+import { duration } from "../../shared/duration.ts";
 import { type Checked, count, flag, invalid, only } from "./machine-values.ts";
 
 /** The host's review policy: the no-movement threshold and the epics-in-flight measure's numbers. */

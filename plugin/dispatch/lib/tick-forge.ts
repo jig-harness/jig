@@ -48,11 +48,11 @@ import { readDrives } from "./sources/ledgers.ts";
 import { forgetClosedParkThreads } from "./sources/park-threads.ts";
 import type { Pool } from "./pool.ts";
 import type { TickComments } from "./tick-comments.ts";
-import type { PrLinkText } from "./work-links.ts";
+import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
 import { heldRead, type TickBound } from "./sources/bounded.ts";
 import { PAGE } from "./forge-batch.ts";
 import type { CommentsOutcome, RepositoryOutcome } from "./tick-reads.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { clearsByWaiting } from "../../shared/outbound/failure.ts";
 import {
   keepForgeReading,

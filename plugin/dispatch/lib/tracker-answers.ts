@@ -30,7 +30,7 @@ import {
   readSentAnswer,
 } from "../../shared/decisions/answer-record.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 
 /** An item's comments as answers are read: those by anyone else, and those by the user the tracker's credential acts as. */
 export interface TrackerConversation {

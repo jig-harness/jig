@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { referencingKeys } from "../../../dispatch/lib/work-links.ts";
+import { referencingKeys } from "../scripts/lib/work-links.ts";
 import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
 import { issueKeysOf } from "../../do-item/scripts/lib/tracker/keys.ts";
 import * as facts from "../scripts/lib/facts.ts";

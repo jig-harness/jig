@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { EVENT_FAMILIES } from "./families.ts";
 import { strict as assert } from "node:assert";
 import { checkApprovalLifecycles } from "../../tools/design/hub-approval-evidence.ts";
 import dismissed from "../hub-protocol/fixtures/accepted/approval-dismissed.json";
@@ -212,7 +213,7 @@ function eventRecorder(db: Database) {
 // and batch replay checks. Here repo:r and pull1 encode the fixture target.
 function confirmedSource(db: Database) {
   const prior = db.prepare<{ revision: number; body: string }, []>(
-    `SELECT revision,body FROM event_record WHERE p='repo:r' AND family='approval'
+    `SELECT revision,body FROM event_record WHERE p='repo:r' AND family='${EVENT_FAMILIES.approval.name}'
      AND entity='pull1' ORDER BY revision DESC LIMIT 1`,
   );
   const recordEvents = eventRecorder(db);
@@ -232,7 +233,7 @@ function confirmedSource(db: Database) {
     }
     const disputed = recordEvents(pull);
     db.run(
-      `INSERT INTO event_record VALUES ('repo:r','approval','pull1',?,'pull1',?,?)`,
+      `INSERT INTO event_record VALUES ('repo:r','${EVENT_FAMILIES.approval.name}','pull1',?,'pull1',?,?)`,
       [sourceRevision, observedAtMs, JSON.stringify(pull)],
     );
     const deadline =

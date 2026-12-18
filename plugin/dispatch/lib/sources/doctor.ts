@@ -16,7 +16,7 @@ import { isRecord } from "../../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { run, tsArgv } from "../../../shared/proc.ts";
 import { callerForChild } from "../../../shared/outbound/ledger.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { DrivenPr, HolderReading } from "../types.ts";
 
 /** Each pull request's holder as the doctor reads it, or why the doctor could not be read. */

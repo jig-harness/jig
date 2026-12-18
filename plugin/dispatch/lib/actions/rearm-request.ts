@@ -4,7 +4,7 @@ import {
   ghCallTimeoutSeconds,
   KILL_ESCALATE_MS,
 } from "../../../skills/drive-pr/scripts/lib/proc.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { type LaunchRecord, inspectRow, writeRecord } from "../launches.ts";
 import { writeCommandLabel } from "../requests.ts";
 import { pendingRearm } from "../rearm-state.ts";

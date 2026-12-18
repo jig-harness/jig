@@ -21,17 +21,19 @@
  */
 import {
   createLabel,
-  defaultBranchConfig,
   editLabel,
   type RepositoryLabel,
-  repoTarget,
   repositoryLabels,
 } from "./lib/forge.ts";
+import {
+  defaultBranchConfig,
+  repoTarget,
+} from "../skills/drive-pr/scripts/lib/default-branch.ts";
 import { labelSet, type LabelSpec } from "./lib/labels.ts";
-import { manualOpsLabel } from "./lib/owed-steps.ts";
+import { manualOpsLabel } from "../shared/owed-steps.ts";
 import { markerSet } from "./lib/pr-markers.ts";
 import { readSection } from "./lib/section.ts";
-import { failureText } from "./lib/text.ts";
+import { failureText } from "../shared/failure-text.ts";
 
 /** One shell word, in single quotes. */
 const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;

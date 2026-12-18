@@ -83,7 +83,7 @@ import {
   type StewardRecurrence,
   stewardRecurrences,
 } from "./steward-recurring.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 
 /** One repository as the tick read it, for its route. */
