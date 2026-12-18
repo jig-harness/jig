@@ -189,16 +189,17 @@ route's messages between the installed programs: each request from its
 writer to its reader, each reply (the error envelope and alternate replies
 included) back, and each delivery from the hub to its client, with valid
 samples from the [fixtures](../design/hub-protocol/fixtures/), the traces or
-the definition's schema. Requests are sent on every endpoint of a route, and the check fails when a
-request route, reply or delivery was not exercised. It asks each installed
-client to write every route it does not hold, at an unsupported version and
-without a required capability, and each reader to read a request at an
-unsupported version, without a capability, through a binding that does not
-serve its endpoint and from a direction it does not read, and expects each
-refusal. It fails when a client's
-artifact holds the path or request kind of a route only other bindings hold,
-when another artifact does not hold that string (so the scan could not see
-it), or when an artifact imports anything but the allowed built-in modules.
+the definition's schema. Requests are sent on every endpoint of a route, and
+the check fails when a request route, reply or delivery was not exercised.
+It asks each installed client to write every route whose name none of its
+bindings holds, to write its own routes at an unsupported version, without a
+required capability and in a direction it does not send, and each reader to
+read a request at an unsupported version, without a capability, through a
+binding that does not serve its endpoint and from a direction it does not
+read, and expects each refusal. It fails when a client's artifact holds the
+path or request kind of a route only other bindings hold, when another
+artifact does not hold that string (so the scan could not see it), or when
+an artifact imports anything but the allowed built-in modules.
 
 ## The boundary map
 
