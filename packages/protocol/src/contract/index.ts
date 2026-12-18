@@ -11,11 +11,7 @@ import { worker } from "./definitions/worker.ts";
 import type { ContractDocument } from "./portable.ts";
 
 export type { ContractDocument } from "./portable.ts";
-export type {
-  OperationEntry,
-  Registry,
-  SharedFrame,
-} from "./registry/entry.ts";
+export type { Registry } from "./registry/entry.ts";
 export { registry } from "./registry/index.ts";
 
 /** The Draft 2020-12 dialect every generated schema declares. */

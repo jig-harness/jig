@@ -14,7 +14,7 @@ import { typesModule } from "./types.ts";
 import { type CompiledDocument, validatorModules } from "./validators.ts";
 
 /** The declarations cannot be generated; the message lists every reason. */
-export class ContractError extends Error {
+class ContractError extends Error {
   override name = "ContractError";
 }
 
@@ -43,7 +43,7 @@ function validatorsIndex(documents: readonly CompiledDocument[]): string {
   for (const doc of documents)
     for (const name of Object.keys(doc.definitions)) {
       const local = `check${pascal(name)}`;
-      const path = `./validators/${doc.file.replace(".schema.json", "")}/${name}.ts`;
+      const path = `./validators/${doc.file.replace(".schema.json", "")}/${name}.js`;
       imports.push(`import { Check as ${local} } from "${path}";`);
       entries.push(`  ${name}: ${local},`);
       guards.push(

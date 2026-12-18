@@ -1,7 +1,7 @@
 // Scope: operations of the hosted hub contract's registry, part 1 of 3.
 import type { OperationEntry } from "./entry.ts";
 
-export const operations: readonly OperationEntry[] = [
+export const operationsPart1: readonly OperationEntry[] = [
   {
     opId: "OP-ID-01",
     kind: "epoch.fetch",

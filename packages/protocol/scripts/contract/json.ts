@@ -14,28 +14,34 @@ const STRUCTURAL_MARKERS = new Set([
   "~unsafe",
 ]);
 
-function plainProblem(value: unknown, at: string): string | undefined {
-  if (value === null || typeof value === "string" || typeof value === "boolean")
-    return undefined;
+function scalarProblem(value: unknown, at: string): string | undefined {
   if (typeof value === "number")
     return Number.isFinite(value) ? undefined : `${at}: ${value} is not JSON`;
-  if (Array.isArray(value)) {
-    for (const [i, item] of value.entries()) {
-      const problem = plainProblem(item, `${at}/${i}`);
-      if (problem !== undefined) return problem;
-    }
+  if (value === null || typeof value === "string" || typeof value === "boolean")
     return undefined;
-  }
-  if (typeof value !== "object")
-    return `${at}: a ${typeof value} has no JSON Schema form`;
+  return `${at}: a ${typeof value} has no JSON Schema form`;
+}
+
+/** Why an object's own keys cannot be written as JSON Schema, if they cannot. */
+function markerProblem(value: object, at: string): string | undefined {
   if (Object.getOwnPropertySymbols(value).length > 0)
     return `${at}: symbol-keyed properties have no JSON Schema form`;
   // TypeBox keeps its markers in hidden properties. These describe structure
   // the JSON form already holds; any other (a codec, a refinement) carries
   // behaviour the JSON form would silently drop.
-  for (const key of Object.getOwnPropertyNames(value))
-    if (key.startsWith("~") && !STRUCTURAL_MARKERS.has(key))
-      return `${at}: ${JSON.stringify(key)} is a TypeBox-only marker the JSON Schema cannot carry, outside the portable subset`;
+  const marker = Object.getOwnPropertyNames(value).find(
+    (key) => key.startsWith("~") && !STRUCTURAL_MARKERS.has(key),
+  );
+  return marker === undefined
+    ? undefined
+    : `${at}: ${JSON.stringify(marker)} is a TypeBox-only marker the JSON Schema cannot carry, outside the portable subset`;
+}
+
+function plainProblem(value: unknown, at: string): string | undefined {
+  if (typeof value !== "object" || value === null)
+    return scalarProblem(value, at);
+  const own = Array.isArray(value) ? undefined : markerProblem(value, at);
+  if (own !== undefined) return own;
   for (const [key, item] of Object.entries(value)) {
     const problem = plainProblem(item, `${at}/${key}`);
     if (problem !== undefined) return problem;

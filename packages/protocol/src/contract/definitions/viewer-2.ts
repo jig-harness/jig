@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
 
-export const definitions = {
+export const viewerPart2 = {
   workListSortSpec: Type.Object(
     {
       field: Type.Enum(

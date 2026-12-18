@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
 
-export const definitions = {
+export const workerPart1 = {
   snapshotDelivery: Type.Object(
     {
       mode: Type.Enum(["file-ref", "inline-summary"], { type: "string" }),

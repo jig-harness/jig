@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
 
-export const definitions = {
+export const effectsPart2 = {
   adminEffectResolveCommand: Type.Object(
     {
       kind: Type.Literal("admin.effect.resolve"),

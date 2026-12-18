@@ -1,7 +1,7 @@
 // Scope: operations of the hosted hub contract's registry, part 3 of 3.
 import type { OperationEntry } from "./entry.ts";
 
-export const operations: readonly OperationEntry[] = [
+export const operationsPart3: readonly OperationEntry[] = [
   {
     opId: "OP-EXT-18",
     kind: "host.config.manage",

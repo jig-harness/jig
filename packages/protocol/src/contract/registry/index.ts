@@ -1,15 +1,15 @@
 // Scope: the hosted hub contract's operation registry, the declaration of
 // design/hub-protocol/schemas/registry.json.
 import type { Registry } from "./entry.ts";
-import { operations as part1 } from "./operations-1.ts";
-import { operations as part2 } from "./operations-2.ts";
-import { operations as part3 } from "./operations-3.ts";
+import { operationsPart1 } from "./operations-1.ts";
+import { operationsPart2 } from "./operations-2.ts";
+import { operationsPart3 } from "./operations-3.ts";
 
 export const registry: Registry = {
   comment:
     "Single-source-of-truth operation registry mapping every OP-* operation ID, route, audience, direction, version, scope, idempotencyClass, alternate replies, sub-operations, feed events, and shared frames to canonical JSON Schema definitions.",
   version: 1,
-  operations: [...part1, ...part2, ...part3],
+  operations: [...operationsPart1, ...operationsPart2, ...operationsPart3],
   sharedFrames: [
     {
       name: "error",

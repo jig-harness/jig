@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
 
-export const definitions = {
+export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
     {
       forgeId: Type.Ref("common.schema.json#/$defs/subjectId"),

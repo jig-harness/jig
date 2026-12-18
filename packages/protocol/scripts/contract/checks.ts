@@ -200,31 +200,46 @@ function walkSchema(node: Json, at: string, walk: Walk): void {
     walkSchema(child, path, inner);
 }
 
-function nameProblems(documents: readonly ContractDocument[]): string[] {
+function fileProblems(documents: readonly ContractDocument[]): string[] {
   const problems: string[] = [];
   const files = new Set<string>();
-  const owners = new Map<string, string>();
   for (const doc of documents) {
     if (!FILE.test(doc.file))
       problems.push(`${doc.file}: file name is not <word>.schema.json`);
     if (files.has(doc.file)) problems.push(`${doc.file}: listed twice`);
     files.add(doc.file);
-    for (const name of Object.keys(doc.definitions)) {
-      const at = `${doc.file}#/$defs/${name}`;
-      if (!NAME.test(name))
-        problems.push(`${at}: definition name is not lower camel case`);
-      if (SHADOWED.has(pascal(name)))
-        problems.push(
-          `${at}: generated name ${pascal(name)} shadows a built-in`,
-        );
-      const other = owners.get(folded(name));
-      if (other !== undefined)
-        problems.push(
-          `${at}: definition name collides with ${other} (generated name ${pascal(name)})`,
-        );
-      owners.set(folded(name), at);
-    }
   }
+  return problems;
+}
+
+/** One definition's name against the rules and the names already seen. */
+function definitionNameProblems(
+  name: string,
+  at: string,
+  owners: Map<string, string>,
+): string[] {
+  const problems: string[] = [];
+  if (!NAME.test(name))
+    problems.push(`${at}: definition name is not lower camel case`);
+  if (SHADOWED.has(pascal(name)))
+    problems.push(`${at}: generated name ${pascal(name)} shadows a built-in`);
+  const other = owners.get(folded(name));
+  if (other !== undefined)
+    problems.push(
+      `${at}: definition name collides with ${other} (generated name ${pascal(name)})`,
+    );
+  owners.set(folded(name), at);
+  return problems;
+}
+
+function nameProblems(documents: readonly ContractDocument[]): string[] {
+  const problems = fileProblems(documents);
+  const owners = new Map<string, string>();
+  for (const doc of documents)
+    for (const name of Object.keys(doc.definitions))
+      problems.push(
+        ...definitionNameProblems(name, `${doc.file}#/$defs/${name}`, owners),
+      );
   return problems;
 }
 

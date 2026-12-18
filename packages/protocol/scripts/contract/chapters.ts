@@ -56,7 +56,7 @@ const listOf = (node: Json, items: string): string =>
   `list of ${items}${bounds(node, "minItems", "maxItems", " items")}${node.uniqueItems === true ? ", unique" : ""}`;
 
 /** A one-line description of a schema node. */
-export function describe(node: Json, here: string): string {
+function describe(node: Json, here: string): string {
   if (typeof node.$ref === "string") return link(node.$ref, here);
   if ("const" in node) return code(JSON.stringify(node.const));
   if (Array.isArray(node.enum))

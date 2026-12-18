@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
 
-export const definitions = {
+export const hostPart2 = {
   hostHeldStateReply: Type.Object(
     {
       kind: Type.Literal("host.held-state"),

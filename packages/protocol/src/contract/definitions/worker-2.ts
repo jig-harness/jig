@@ -2,7 +2,7 @@
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/worker.schema.json.
 import { Type } from "typebox";
 
-export const definitions = {
+export const workerPart2 = {
   workerSnapshotFile: Type.Object(
     {
       snapshotId: Type.Ref("common.schema.json#/$defs/hex128"),

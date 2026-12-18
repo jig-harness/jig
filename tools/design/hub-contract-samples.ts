@@ -62,26 +62,33 @@ export function harvest(
   if (name !== undefined) {
     const target = defs.get(name);
     if (target === undefined) return;
-    const list = into.get(name) ?? [];
-    list.push(value);
-    into.set(name, list);
+    into.set(name, [...(into.get(name) ?? []), value]);
     harvest(value, target, defs, into, depth + 1);
     return;
   }
-  for (const branch of (schema.oneOf as Json[] | undefined) ?? [])
-    harvest(value, branch, defs, into, depth + 1);
+  for (const [item, child] of childPairs(value, schema))
+    harvest(item, child, defs, into, depth + 1);
+}
+
+/** Each value inside `value` beside the subschema that governs it. */
+function childPairs(value: unknown, schema: Json): [unknown, Json][] {
+  const pairs: [unknown, Json][] = ((schema.oneOf as Json[]) ?? []).map(
+    (branch) => [value, branch],
+  );
   if (Array.isArray(value) && isRecord(schema.items))
-    for (const item of value)
-      harvest(item, schema.items, defs, into, depth + 1);
-  if (!isRecord(value)) return;
-  if (isRecord(schema.properties)) {
-    for (const [key, item] of Object.entries(value)) {
-      const child = schema.properties[key];
-      if (isRecord(child)) harvest(item, child, defs, into, depth + 1);
-    }
-  } else if (isRecord(schema.additionalProperties))
-    for (const item of Object.values(value))
-      harvest(item, schema.additionalProperties, defs, into, depth + 1);
+    for (const item of value) pairs.push([item, schema.items]);
+  if (!isRecord(value)) return pairs;
+  const properties = isRecord(schema.properties)
+    ? schema.properties
+    : undefined;
+  const rest = isRecord(schema.additionalProperties)
+    ? schema.additionalProperties
+    : undefined;
+  for (const [key, item] of Object.entries(value)) {
+    const child = properties === undefined ? rest : properties[key];
+    if (isRecord(child)) pairs.push([item, child]);
+  }
+  return pairs;
 }
 
 /** A mutated sample and why its verdict is known in advance. */
@@ -135,39 +142,50 @@ function setField(
   });
 }
 
+type Mutation = [string, unknown];
+
+function numberMutations(node: Json, value: number, where: string): Mutation[] {
+  if (node.type === "number")
+    return [[`${where}: number sent as a string`, String(value)]];
+  const out: Mutation[] = [
+    [`${where}: integer sent as a string`, String(value)],
+    [`${where}: fraction in an integer`, value + 0.5],
+    [`${where}: 2^53 (integer overflow)`, 2 ** 53],
+  ];
+  if (
+    typeof node.maximum === "number" &&
+    node.maximum < Number.MAX_SAFE_INTEGER
+  )
+    out.push([`${where}: maximum + 1`, node.maximum + 1]);
+  return out;
+}
+
+function stringMutations(node: Json, value: string, where: string): Mutation[] {
+  const out: Mutation[] = [[`${where}: number in a string field`, 42]];
+  if (typeof node.maxLength === "number")
+    out.push([
+      `${where}: longer than maxLength`,
+      value.padEnd(node.maxLength + 1, value.at(-1) ?? "a"),
+    ]);
+  return out;
+}
+
 function scalarMutations(
   node: Json,
   value: unknown,
   where: string,
-): [string, unknown][] {
-  const out: [string, unknown][] = [];
-  if (
-    Array.isArray(node.enum) ||
-    ("const" in node && typeof node.const === "string")
-  )
+): Mutation[] {
+  const out: Mutation[] = [];
+  const listed = Array.isArray(node.enum) || typeof node.const === "string";
+  if (listed)
     out.push([`${where}: value outside the enum`, "__not-a-member__"]);
-  if (node.type === "integer" && typeof value === "number") {
-    out.push([`${where}: integer sent as a string`, String(value)]);
-    out.push([`${where}: fraction in an integer`, value + 0.5]);
-    out.push([`${where}: 2^53 (integer overflow)`, 2 ** 53]);
-    if (
-      typeof node.maximum === "number" &&
-      node.maximum < Number.MAX_SAFE_INTEGER
-    )
-      out.push([`${where}: maximum + 1`, node.maximum + 1]);
-  }
-  if (node.type === "number" && typeof value === "number")
-    out.push([`${where}: number sent as a string`, String(value)]);
+  const numeric = node.type === "integer" || node.type === "number";
+  if (numeric && typeof value === "number")
+    out.push(...numberMutations(node, value, where));
   if (node.type === "boolean" && typeof value === "boolean")
     out.push([`${where}: boolean sent as a string`, String(value)]);
-  if (node.type === "string" && typeof value === "string") {
-    out.push([`${where}: number in a string field`, 42]);
-    if (typeof node.maxLength === "number")
-      out.push([
-        `${where}: longer than maxLength`,
-        value.padEnd(node.maxLength + 1, value.at(-1) ?? "a"),
-      ]);
-  }
+  if (node.type === "string" && typeof value === "string")
+    out.push(...stringMutations(node, value, where));
   return out;
 }
 
@@ -401,32 +419,33 @@ export function synthesize(node: Json, sources: Sources, depth = 0): unknown[] {
     return (node.oneOf as Json[])
       .flatMap((b) => synthesize(b, sources, depth + 1))
       .slice(0, 6);
-  switch (node.type) {
-    case "string": {
-      const text = stringSample(node);
-      return text === undefined ? [] : [text];
-    }
-    case "integer":
-    case "number":
-      return [typeof node.minimum === "number" ? node.minimum : 0];
-    case "boolean":
-      return [true];
-    case "null":
-      return [null];
-    case "array": {
-      const item = synthesize(node.items as Json, sources, depth + 1)[0];
-      const count = Math.max(
-        typeof node.minItems === "number" ? node.minItems : 0,
-        1,
-      );
-      return item === undefined
-        ? [[]]
-        : [Array.from({ length: count }, () => item), []];
-    }
-    case "object":
-      if (isRecord(node.properties)) return objectSamples(node, sources, depth);
-      return [{}];
-    default:
-      return [];
+  return typedSamples(node, sources, depth);
+}
+
+const SCALARS: Record<string, (node: Json) => unknown[]> = {
+  string: (node) => {
+    const text = stringSample(node);
+    return text === undefined ? [] : [text];
+  },
+  integer: (node) => [typeof node.minimum === "number" ? node.minimum : 0],
+  number: (node) => [typeof node.minimum === "number" ? node.minimum : 0],
+  boolean: () => [true],
+  null: () => [null],
+};
+
+function typedSamples(node: Json, sources: Sources, depth: number): unknown[] {
+  const scalar = SCALARS[String(node.type)];
+  if (scalar !== undefined) return scalar(node);
+  if (node.type === "array") {
+    const item = synthesize(node.items as Json, sources, depth + 1)[0];
+    const count = Math.max(
+      typeof node.minItems === "number" ? node.minItems : 0,
+      1,
+    );
+    return item === undefined
+      ? [[]]
+      : [Array.from({ length: count }, () => item), []];
   }
+  if (node.type !== "object") return [];
+  return isRecord(node.properties) ? objectSamples(node, sources, depth) : [{}];
 }

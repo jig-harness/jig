@@ -176,11 +176,11 @@ export interface Judges {
   defs: Definitions & Map<string, Json>;
 }
 
-export async function judges(
+/** The frozen definitions by name, and Ajv's check of each (the old validators). */
+function oldValidators(
   root: string,
-  documents: readonly ContractDocument[],
   failures: string[],
-): Promise<Judges> {
+): Pick<Judges, "old" | "defs"> {
   const ajv = new Ajv2020({ strict: true, allErrors: true });
   const { schemaIdByFile, schemaDocsByFile } = registerSchemas(
     join(root, FROZEN),
@@ -198,23 +198,40 @@ export async function judges(
       if (validate !== undefined)
         old.set(name, (value) => validate(value) === true);
     }
+  return { old, defs };
+}
+
+/** Every declared name needs both validators, and every generated one a declaration. */
+function coverageProblems(
+  documents: readonly ContractDocument[],
+  j: Judges,
+): string[] {
+  const problems: string[] = [];
+  for (const doc of documents)
+    for (const name of Object.keys(doc.definitions)) {
+      const at = `${doc.file}#/$defs/${name}`;
+      if (!j.fresh.has(name)) problems.push(`${at}: no generated validator`);
+      if (!j.old.has(name))
+        problems.push(`${at}: no frozen schema to compare with`);
+    }
+  for (const name of j.fresh.keys())
+    if (!documents.some((d) => Object.hasOwn(d.definitions, name)))
+      problems.push(`generated validator ${name} has no declaration`);
+  return problems;
+}
+
+export async function judges(
+  root: string,
+  documents: readonly ContractDocument[],
+  failures: string[],
+): Promise<Judges> {
+  const { old, defs } = oldValidators(root, failures);
   // Loaded at run time: the generated modules exist only after phase 1.
   const index = join(root, PACKAGE, "generated/contract/validators.ts");
   const module = (await import(index)) as { validators: Record<string, Check> };
-  const fresh = new Map(Object.entries(module.validators));
-  for (const doc of documents)
-    for (const name of Object.keys(doc.definitions)) {
-      if (!fresh.has(name))
-        failures.push(`${doc.file}#/$defs/${name}: no generated validator`);
-      if (!old.has(name))
-        failures.push(
-          `${doc.file}#/$defs/${name}: no frozen schema to compare with`,
-        );
-    }
-  for (const name of fresh.keys())
-    if (!documents.some((d) => Object.hasOwn(d.definitions, name)))
-      failures.push(`generated validator ${name} has no declaration`);
-  return { old, fresh, defs };
+  const j = { old, defs, fresh: new Map(Object.entries(module.validators)) };
+  failures.push(...coverageProblems(documents, j));
+  return j;
 }
 
 interface FixtureEntry {
@@ -222,6 +239,26 @@ interface FixtureEntry {
   schemaRef: string;
   expect: "accept" | "reject";
   expectedKeywords?: string[];
+}
+
+const nameOf = (schemaRef: string): string =>
+  /#\/\$defs\/([A-Za-z0-9]+)$/.exec(schemaRef)?.[1] ?? "";
+
+const verdict = (accepts: boolean): string => (accepts ? "accepts" : "refuses");
+
+/** What is wrong with the two verdicts on one fixture. */
+function fixtureProblems(
+  entry: FixtureEntry,
+  o: boolean,
+  n: boolean,
+): string[] {
+  const problems: string[] = [];
+  if (o !== n) problems.push(`old ${verdict(o)}, new ${verdict(n)}`);
+  if (entry.expect === "accept" && !n)
+    problems.push("expected acceptance, the generated validator refuses");
+  if (entry.expectedKeywords !== undefined && n)
+    problems.push("expected a schema refusal, the generated validator accepts");
+  return problems.map((problem) => `fixture ${entry.path}: ${problem}`);
 }
 
 /** Phase 3: every fixture, judged by both; the accepted ones also seed samples. */
@@ -235,7 +272,7 @@ export function fixtures(
     readFileSync(join(root, FIXTURES, "manifest.json"), "utf8"),
   ) as { fixtures: FixtureEntry[] };
   for (const entry of manifest.fixtures) {
-    const name = /#\/\$defs\/([A-Za-z0-9]+)$/.exec(entry.schemaRef)?.[1] ?? "";
+    const name = nameOf(entry.schemaRef);
     const [old, fresh] = [j.old.get(name), j.fresh.get(name)];
     if (old === undefined || fresh === undefined) {
       failures.push(
@@ -246,19 +283,7 @@ export function fixtures(
     const value: unknown = JSON.parse(
       readFileSync(join(root, FIXTURES, entry.path), "utf8"),
     );
-    const [o, n] = [old(value), fresh(value)];
-    if (o !== n)
-      failures.push(
-        `fixture ${entry.path}: old ${o ? "accepts" : "refuses"}, new ${n ? "accepts" : "refuses"}`,
-      );
-    if (entry.expect === "accept" && !n)
-      failures.push(
-        `fixture ${entry.path}: expected acceptance, the generated validator refuses`,
-      );
-    if (entry.expectedKeywords !== undefined && n)
-      failures.push(
-        `fixture ${entry.path}: expected a schema refusal, the generated validator accepts`,
-      );
+    failures.push(...fixtureProblems(entry, old(value), fresh(value)));
     if (entry.expect === "accept")
       harvest(value, { $ref: entry.schemaRef }, j.defs, harvested);
   }
@@ -278,9 +303,8 @@ export function traces(
   for (const match of text.matchAll(TRACE_JSON_BLOCK_RE)) {
     const schemaRef = match[1];
     if (schemaRef === undefined) continue;
-    const name = /#\/\$defs\/([A-Za-z0-9]+)$/.exec(schemaRef)?.[1] ?? "";
     const value: unknown = JSON.parse(match[2] ?? "null");
-    if (j.old.get(name)?.(value) === true)
+    if (j.old.get(nameOf(schemaRef))?.(value) === true)
       harvest(value, { $ref: schemaRef }, j.defs, harvested);
   }
 }
@@ -292,16 +316,82 @@ function validSamples(
   j: Judges,
 ): unknown[] {
   const old = j.old.get(name);
+  if (old === undefined) return [];
   const seen = new Set<string>();
   const out: unknown[] = [];
   for (const candidate of candidates) {
     const key = JSON.stringify(candidate);
-    if (seen.has(key) || old === undefined || !old(candidate)) continue;
+    if (seen.has(key) || !old(candidate)) continue;
     seen.add(key);
     out.push(candidate);
     if (out.length === SAMPLES_PER_DEFINITION) break;
   }
   return out;
+}
+
+/** Valid samples for `name`: from the inventory, else built from its schema. */
+function samplesFor(
+  name: string,
+  schema: Json,
+  j: Judges,
+  harvested: Map<string, unknown[]>,
+  report: ContractReport,
+): unknown[] {
+  const found = validSamples(name, harvested.get(name) ?? [], j);
+  if (found.length > 0) return found;
+  const sources = {
+    defs: j.defs,
+    known: (ref: string) => validSamples(ref, harvested.get(ref) ?? [], j)[0],
+  };
+  const built = validSamples(name, synthesize(schema, sources), j);
+  if (built.length > 0) report.counts.synthesized++;
+  return built;
+}
+
+interface Pair {
+  name: string;
+  old: Check;
+  fresh: Check;
+}
+
+/** Judges one valid sample and what derives from it; returns the hostile ones both refused. */
+function judgeSample(
+  pair: Pair,
+  schema: Json,
+  sample: unknown,
+  defs: Definitions,
+  report: ContractReport,
+): number {
+  const { failures, counts } = report;
+  const { name, old, fresh } = pair;
+  counts.valid++;
+  if (!fresh(sample))
+    failures.push(
+      `${name}: the generated validator refuses a sample the frozen schema accepts: ${JSON.stringify(sample).slice(0, 200)}`,
+    );
+  const { hostile, opaque } = derived(schema, sample, defs);
+  let refused = 0;
+  for (const h of hostile) {
+    counts.hostile++;
+    const [o, n] = [old(h.value), fresh(h.value)];
+    if (!o && !n) refused++;
+    else
+      failures.push(
+        `${name} ${h.label}: old ${verdict(o)}, new ${verdict(n)}; both must refuse`,
+      );
+  }
+  for (const p of opaque) {
+    counts.opaque++;
+    const before = JSON.stringify(p.value);
+    const [o, n] = [old(p.value), fresh(p.value)];
+    if (!(o && n))
+      failures.push(
+        `${name} ${p.label}: old ${verdict(o)}, new ${verdict(n)}; both must accept`,
+      );
+    if (JSON.stringify(p.value) !== before)
+      failures.push(`${name} ${p.label}: validation changed the value`);
+  }
+  return refused;
 }
 
 /** Phase 4: valid, hostile and opaque samples for every definition. */
@@ -310,58 +400,24 @@ export function samples(
   harvested: Map<string, unknown[]>,
   report: ContractReport,
 ): void {
-  const { failures, counts } = report;
   for (const [name, fresh] of j.fresh) {
     const old = j.old.get(name);
     const schema = j.defs.get(name);
     if (old === undefined || schema === undefined) continue;
-    let valid = validSamples(name, harvested.get(name) ?? [], j);
+    const valid = samplesFor(name, schema, j, harvested, report);
     if (valid.length === 0) {
-      const sources = {
-        defs: j.defs,
-        known: (ref: string) =>
-          validSamples(ref, harvested.get(ref) ?? [], j)[0],
-      };
-      valid = validSamples(name, synthesize(schema, sources), j);
-      if (valid.length > 0) counts.synthesized++;
-    }
-    if (valid.length === 0) {
-      failures.push(
+      report.failures.push(
         `${name}: neither the inventory nor its schema gives a valid sample for its validator; add a fixture`,
       );
       continue;
     }
-    let refused = 0;
-    for (const sample of valid) {
-      counts.valid++;
-      if (!fresh(sample))
-        failures.push(
-          `${name}: the generated validator refuses a sample the frozen schema accepts: ${JSON.stringify(sample).slice(0, 200)}`,
-        );
-      const { hostile, opaque } = derived(schema, sample, j.defs);
-      for (const h of hostile) {
-        counts.hostile++;
-        const [o, n] = [old(h.value), fresh(h.value)];
-        if (!o && !n) refused++;
-        else
-          failures.push(
-            `${name} ${h.label}: old ${o ? "accepts" : "refuses"}, new ${n ? "accepts" : "refuses"}; both must refuse`,
-          );
-      }
-      for (const p of opaque) {
-        counts.opaque++;
-        const before = JSON.stringify(p.value);
-        const [o, n] = [old(p.value), fresh(p.value)];
-        if (!(o && n))
-          failures.push(
-            `${name} ${p.label}: old ${o ? "accepts" : "refuses"}, new ${n ? "accepts" : "refuses"}; both must accept`,
-          );
-        if (JSON.stringify(p.value) !== before)
-          failures.push(`${name} ${p.label}: validation changed the value`);
-      }
-    }
+    const pair = { name, old, fresh };
+    const refused = valid.reduce<number>(
+      (n, sample) => n + judgeSample(pair, schema, sample, j.defs, report),
+      0,
+    );
     if (refused === 0)
-      failures.push(
+      report.failures.push(
         `${name}: no invalid sample could be derived for its validator`,
       );
   }

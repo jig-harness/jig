@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
 
-export const definitions = {
+export const effectsPart1 = {
   effectKind: Type.Enum(
     ["launch", "git.push", "forge.write", "tracker.write", "pr.merge"],
     { type: "string" },
