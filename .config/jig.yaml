@@ -197,8 +197,15 @@ do_item:
       "area:work-batch": work-batch
       "area:modules": modules
 pull_requests:
-  # One pull request per change against main; a person merges.
+  # One pull request per change, with main as the default base. A person merges.
   stacking: none
+  # The hosted-hub program's items branch from and open against its
+  # integration branch; every other item lands on main. The dispatcher reads
+  # this file from the default branch, so the rule lives here, not on
+  # `hub-1.0`. Pickup refuses while the remote lacks the branch.
+  base_rules:
+    - when: { labels: ["program:hub-1.0"] }
+      base: hub-1.0
 drive:
   # Rounds a drive may spend before it stops unconverged. Late rounds on
   # Jig's pull requests mostly rework wording and prose; the structural-churn

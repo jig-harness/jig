@@ -119,6 +119,19 @@ categories:
           raised upstream by a team that uses Jig: an ask from its repository,
           or a finding from a live check it ran
 
+  - id: program
+    prefix: "program:"
+    max: 1
+    notes: >-
+      the delivery program an item belongs to, when the program runs on its
+      own integration branch; `pull_requests.base_rules` in
+      `.config/jig.yaml` routes the item's pull request to that branch
+    labels:
+      - id: hub-1.0
+        notes: >-
+          an item of the hosted-hub program: its pull requests branch from
+          and target the `hub-1.0` integration branch
+
   # The issue asking for a recurring reflection class's structural fix:
   # `pattern:<class>`, the slug being the class's name. `/jig:reflect` and
   # `/jig:review-reflections` find a class's issue by this label
