@@ -265,9 +265,9 @@ export function runsOf(script: Script): Runs | null {
   return args.trim() === "" ? gateSet(script) : UNTOLD;
 }
 
-/** The actions a job sets itself up with, none of which runs a test. */
+/** The actions a job sets itself up with or hands files on with, none of which runs a test. */
 export const QUIET_ACTION =
-  /^(?:actions\/(?:checkout|cache)|jdx\/mise-action)@/;
+  /^(?:actions\/(?:checkout|cache|(?:up|down)load-artifact)|jdx\/mise-action)@/;
 
 /** What could bring a repository's files to a job that checks none out. */
 const FETCHES = /\b(?:git|gh repo|tar|unzip|docker|(?:ba)?sh)\b/;

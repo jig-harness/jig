@@ -392,6 +392,19 @@ describe("workflow_scope", () => {
       { "services/orders/main.ts": EDIT, "release/version.json": "{ }\n" },
     );
     expect(setUp.suites.map(({ state }) => state)).toEqual(["runs", "runs"]);
+    // Handing files on between jobs runs no test either.
+    const artifacts = await under(
+      (text) =>
+        text.replace(
+          "      - name: Run gate set",
+          "      - uses: actions/download-artifact@v8\n        with:\n          name: pin\n      - name: Run gate set",
+        ),
+      { "services/orders/main.ts": EDIT, "release/version.json": "{ }\n" },
+    );
+    expect(artifacts.suites.map(({ state }) => state)).toEqual([
+      "runs",
+      "runs",
+    ]);
   });
 
   it("counts a step's explicit tests against the tests the gate set selects", async () => {
