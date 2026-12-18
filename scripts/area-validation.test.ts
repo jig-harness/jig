@@ -123,13 +123,27 @@ test("own tests take one shape CI can route, and a separate suite names its test
       },
     })[0],
   ).toContain("applies only to a separateSuite");
-  // Own tests inside another area's separate suite would run in no leg.
+  // Own tests overlapping another area's separate suite, inside it or around
+  // it, would run in no leg.
   const nested = structuredClone(fixture);
   (nested.areas.app?.validation as Record<string, unknown>).ownTests =
     "bun run test ./app/ ./long/unit/";
   expect(ownTestsProblems(nested)).toEqual([
-    "app: validation.ownTests directory ./long/unit/ lies inside long's separate suite ./long/, which every gate-set leg skips",
+    "app: validation.ownTests directory ./long/unit/ overlaps long's separate suite ./long/, which every gate-set leg skips",
   ]);
+  const enclosing = structuredClone(fixture);
+  (enclosing.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/";
+  (enclosing.areas.long?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/sub/";
+  expect(ownTestsProblems(enclosing)).toEqual([
+    "app: validation.ownTests directory ./app/ overlaps long's separate suite ./app/sub/, which every gate-set leg skips",
+  ]);
+  // A sibling directory sharing only a name prefix does not overlap.
+  const sibling = structuredClone(fixture);
+  (sibling.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/ ./longer/";
+  expect(ownTestsProblems(sibling)).toEqual([]);
 });
 
 test("the separate suites are the own tests of the areas the catalog marks, and follow an edit to it", () => {

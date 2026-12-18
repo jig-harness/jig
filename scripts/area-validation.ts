@@ -115,9 +115,11 @@ export function ownTestsProblems(catalog: SharedCatalog): string[] {
 }
 
 /**
- * An area's own tests may not sit inside another area's separate suite: every
- * gate-set leg skips the suite's directory, and the suite's job runs only when
- * its own area is owed, so those tests would run nowhere.
+ * An area's own-test directory may not overlap another area's separate suite
+ * in either direction: every gate-set leg skips the suite's directory, and the
+ * suite's job runs only when its own area is owed, so tests in the overlap (a
+ * directory inside the suite, or the suite inside a directory) would run
+ * nowhere.
  */
 function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
   const entries = Object.entries(catalog.areas);
@@ -129,9 +131,9 @@ function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
     if (area.validation?.separateSuite === true) continue;
     for (const dir of ownTestDirs(area))
       for (const suite of suites)
-        if (suite.id !== id && dir.startsWith(suite.dir))
+        if (suite.id !== id && dirsOverlap(dir, suite.dir))
           problems.push(
-            `${id}: validation.ownTests directory ./${dir} lies inside ${suite.id}'s separate suite ./${suite.dir}, which every gate-set leg skips`,
+            `${id}: validation.ownTests directory ./${dir} overlaps ${suite.id}'s separate suite ./${suite.dir}, which every gate-set leg skips`,
           );
   }
   return problems;
