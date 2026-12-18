@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { scratchRoot } from "./fixture.test-helper.ts";
 import { loadIndex, refreshIndex, writeIndex } from "./index-file.ts";
 import { runModels } from "./run.ts";
@@ -23,13 +24,13 @@ export function fresh(): string {
 /** Re-record the model digests after a deliberate edit, as a reviewer would. */
 export function rerecord(root: string): void {
   const index = loadIndex(root).index;
-  if (index === undefined) throw new Error("index");
+  if (index === undefined) throw new Defect("index");
   writeIndex(root, refreshIndex(root, index, new Map()).index);
 }
 
 export async function run(root: string, rules: string[]) {
   const index = loadIndex(root).index;
-  if (index === undefined) throw new Error("index");
+  if (index === undefined) throw new Defect("index");
   return await runModels({
     root,
     index,
@@ -48,7 +49,7 @@ const java = await javaMajor(process.env);
 export const haveJava = (java.major ?? 0) >= 21;
 if (!haveJava && process.env.JIG_REQUIRE_APALACHE === "1")
   test("Java 21 is available for the model checks", () => {
-    throw new Error(
+    throw new Defect(
       `the model checks need Java 21 and found none (${java.problem ?? java.major}); JIG_REQUIRE_APALACHE=1 makes a missing tool fail instead of skipping`,
     );
   });
@@ -59,7 +60,7 @@ if (!haveJava && process.env.JIG_REQUIRE_APALACHE === "1")
 export async function expectRulesPass(from: number, to: number): Promise<void> {
   const root = fresh();
   const index = loadIndex(root).index;
-  if (index === undefined) throw new Error("index");
+  if (index === undefined) throw new Defect("index");
   const ids = index.rules.slice(from, to).map((r) => r.id);
   expect(ids.length).toBeGreaterThan(0);
   const outcome = await run(root, ids);

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../../lib/findings.ts";
+import { swallow } from "../../../plugin/shared/errors.ts";
 import {
   type CatalogOperation,
   inventoryProblems,
@@ -68,18 +69,38 @@ function requiredRuleRow(
   const trimmed = line.trim();
   if (!trimmed.startsWith("|")) return "skip";
   const cells = trimmed.split("|").map((cell) => cell.trim());
-  if (/^:?-+:?$/.test(cells[1] ?? "") || cells[1] === "Boundary") return "skip";
-  const boundary = /^\[([^\]]+)\]\([^)\s]+\)/.exec(cells[1] ?? "")?.[1];
-  const fault = cells[3];
-  return boundary === undefined || fault === undefined || fault === ""
+  const first = cells[1] ?? "";
+  if (/^:?-+:?$/.test(first) || first === "Boundary") return "skip";
+  const boundary = LINKED_BOUNDARY.exec(first)?.[1];
+  const fault = cells[3] ?? "";
+  return boundary === undefined || fault === ""
     ? undefined
     : { boundary, fault };
 }
+
+/** A boundary cell: the name, linked to its target. */
+const LINKED_BOUNDARY = /^\[([^\]]+)\]\([^)\s]+\)/;
 
 export function requiredRules(
   root: string,
 ): { boundary: string; fault: string }[] {
   return requiredRulesWithProblems(root).rules;
+}
+
+/** One matrix row for an operation: its id, kind and risk class, or nothing
+    when the row is not in that form for the operation's catalog kind (checked
+    when the kinds are given). */
+function matrixRow(
+  line: string,
+  kinds: ReadonlyMap<string, string> | undefined,
+): { id: string; risk: string } | undefined {
+  const match = /^\| `(OP-[A-Z]+-\d{2})` `([^`]+)` \| ([^|]*?) \|/.exec(line);
+  const [, id, kind, risk] = match ?? [];
+  if (id === undefined || kind === undefined || risk === undefined)
+    return undefined;
+  return kinds === undefined || kinds.get(id) === kind
+    ? { id, risk }
+    : undefined;
 }
 
 /** The risk class of each operation in the verification matrix, the operations
@@ -98,24 +119,14 @@ export function matrixRiskRows(
   const risks = new Map<string, string>();
   const duplicates: string[] = [];
   const malformed: string[] = [];
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (!/^\|\s*`?OP-/.test(trimmed)) continue;
-    const match = /^\| `(OP-[A-Z]+-\d{2})` `([^`]+)` \| ([^|]*?) \|/.exec(
-      trimmed,
-    );
-    const [, id, kind, risk] = match ?? [];
-    if (
-      id === undefined ||
-      kind === undefined ||
-      risk === undefined ||
-      (kinds !== undefined && kinds.get(id) !== kind)
-    ) {
-      malformed.push(trimmed.slice(0, 80));
-      continue;
+  for (const line of text.split("\n").map((l) => l.trim())) {
+    if (!/^\|\s*`?OP-/.test(line)) continue;
+    const row = matrixRow(line, kinds);
+    if (row === undefined) malformed.push(line.slice(0, 80));
+    else {
+      if (risks.has(row.id)) duplicates.push(row.id);
+      risks.set(row.id, row.risk);
     }
-    if (risks.has(id)) duplicates.push(id);
-    risks.set(id, risk);
   }
   return { risks, duplicates, malformed };
 }
@@ -315,7 +326,8 @@ function checkProof(root: string, rule: Rule, report: Report): void {
 const isFile = (path: string): boolean => {
   try {
     return statSync(path).isFile();
-  } catch {
+  } catch (error) {
+    swallow(error, `the path ${path} cannot be read as a file`);
     return false;
   }
 };
@@ -532,15 +544,16 @@ function checkTransitionOperations(
           });
 }
 
-function checkOperations(
+/** Report the matrix rows that cannot be read or repeat an operation, and
+    return its risk classes. */
+function reportMatrixRows(
   root: string,
-  index: HubModelIndex,
+  catalog: ReadonlyMap<string, { kind: string }>,
   report: Report,
-): void {
-  const catalog = new Map(readCatalogOperations(root).map((op) => [op.id, op]));
+): Map<string, string> {
   const { risks, duplicates, malformed } = matrixRiskRows(
     root,
-    new Map([...catalog.values()].map((op) => [op.id, op.kind])),
+    new Map([...catalog].map(([id, op]) => [id, op.kind])),
   );
   for (const row of malformed)
     report({
@@ -552,6 +565,16 @@ function checkOperations(
       problem: `the verification matrix lists ${id} more than once`,
       remedy: "Keep one row per operation.",
     });
+  return risks;
+}
+
+function checkOperations(
+  root: string,
+  index: HubModelIndex,
+  report: Report,
+): void {
+  const catalog = new Map(readCatalogOperations(root).map((op) => [op.id, op]));
+  const risks = reportMatrixRows(root, catalog, report);
   for (const problem of inventoryProblems(root))
     report({
       problem,

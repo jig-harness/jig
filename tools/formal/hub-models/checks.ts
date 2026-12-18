@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { currentMs } from "../../../plugin/shared/time.ts";
 import { runRooted } from "../../packages/child.ts";
 import { sha256 } from "./catalog-ops.ts";
@@ -333,15 +334,15 @@ function assertOwned(
   paths: readonly string[],
 ): void {
   if (!realpathSync(owned).startsWith(realpathSync(root) + sep))
-    throw new Error(`${owned} resolves outside the repository`);
+    throw new Defect(`${owned} resolves outside the repository`);
   const inside = resolve(owned) + sep;
   for (const path of paths) {
     if (!resolve(path).startsWith(inside))
-      throw new Error(`${path} lies outside the run's output directory`);
+      throw new Defect(`${path} lies outside the run's output directory`);
     let dir = dirname(resolve(path));
     while (dir + sep !== inside) {
       if (existsSync(dir) && lstatSync(dir).isSymbolicLink())
-        throw new Error(
+        throw new Defect(
           `${dir} is a symbolic link inside the output directory`,
         );
       dir = dirname(dir);

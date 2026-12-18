@@ -280,31 +280,35 @@ function checkFileCollisions(rules: unknown): string[] {
   if (!Array.isArray(rules)) return [];
   const problems: string[] = [];
   const seen = new Map<string, string>();
-  const note = (stem: string, owner: string) => {
+  for (const [stem, owner] of checkNames(rules)) {
     const earlier = seen.get(stem);
     if (earlier !== undefined)
       problems.push(
         `${owner} and ${earlier} would share the output name ${stem}`,
       );
     else seen.set(stem, owner);
-  };
-  for (const rule of rules) {
-    if (!isRecord(rule) || typeof rule.id !== "string") continue;
-    note(`${rule.id}-witness-completion`, `the witness of rule ${rule.id}`);
-    if (Array.isArray(rule.safety))
-      for (const property of rule.safety)
-        if (typeof property === "string")
-          note(
-            `${rule.id}-safe-${property}`,
-            `safety ${property} of ${rule.id}`,
-          );
-    if (Array.isArray(rule.faults))
-      for (const fault of rule.faults)
-        if (isRecord(fault) && typeof fault.id === "string")
-          note(
-            `${rule.id}-fault-${fault.id}`,
-            `fault ${fault.id} of ${rule.id}`,
-          );
   }
   return problems;
 }
+
+/** The output name and a description of every check the rules plan. */
+function* checkNames(rules: unknown[]): Generator<[string, string]> {
+  for (const rule of rules) {
+    if (!isRecord(rule) || typeof rule.id !== "string") continue;
+    yield [`${rule.id}-witness-completion`, `the witness of rule ${rule.id}`];
+    for (const property of strings(rule.safety))
+      yield [`${rule.id}-safe-${property}`, `safety ${property} of ${rule.id}`];
+    const faults = Array.isArray(rule.faults) ? rule.faults : [];
+    for (const fault of faults)
+      if (isRecord(fault) && typeof fault.id === "string")
+        yield [
+          `${rule.id}-fault-${fault.id}`,
+          `fault ${fault.id} of ${rule.id}`,
+        ];
+  }
+}
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];

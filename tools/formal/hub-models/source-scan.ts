@@ -22,6 +22,52 @@ export const LEAN_SYNTAX: CommentSyntax = {
   nested: true,
 };
 
+const blank = (piece: string) => piece.replace(/[^\n]/g, " ");
+
+/** Where the block comment opened at `at` ends. */
+function blockEnd(text: string, at: number, syntax: CommentSyntax): number {
+  const { blockOpen, blockClose, nested } = syntax;
+  let depth = 1;
+  let end = at + blockOpen.length;
+  while (end < text.length && depth > 0) {
+    if (nested && text.startsWith(blockOpen, end)) {
+      depth += 1;
+      end += blockOpen.length;
+    } else if (text.startsWith(blockClose, end)) {
+      depth -= 1;
+      end += blockClose.length;
+    } else end += 1;
+  }
+  return end;
+}
+
+/** Where the string opened at `at` ends: past its closing quote, or at the
+    line's end when it is not closed. */
+function stringEnd(text: string, at: number): number {
+  let end = at + 1;
+  while (end < text.length && text[end] !== '"' && text[end] !== "\n")
+    end += text[end] === "\\" ? 2 : 1;
+  return Math.min(end + (text[end] === '"' ? 1 : 0), text.length);
+}
+
+/** Where the line comment at `at` ends: before the line's newline. */
+function lineEnd(text: string, at: number): number {
+  const newline = text.indexOf("\n", at);
+  return newline === -1 ? text.length : newline;
+}
+
+/** The end of the comment or string that starts at `at`, if one does. */
+function skippedEnd(
+  text: string,
+  at: number,
+  syntax: CommentSyntax,
+): number | undefined {
+  if (text.startsWith(syntax.blockOpen, at)) return blockEnd(text, at, syntax);
+  if (text.startsWith(syntax.line, at)) return lineEnd(text, at);
+  if (text[at] === '"') return stringEnd(text, at);
+  return undefined;
+}
+
 /** The source with every comment and string literal blanked (newlines kept),
     found in one pass so a comment marker inside a string and a quote inside a
     comment are each read for what they are. */
@@ -30,39 +76,11 @@ export function blankCommentsAndStrings(
   syntax: CommentSyntax,
 ): string {
   const out: string[] = [];
-  const blank = (piece: string) => piece.replace(/[^\n]/g, " ");
   let at = 0;
   while (at < text.length) {
-    if (text.startsWith(syntax.blockOpen, at)) {
-      let depth = 1;
-      let end = at + syntax.blockOpen.length;
-      while (end < text.length && depth > 0) {
-        if (syntax.nested && text.startsWith(syntax.blockOpen, end)) {
-          depth += 1;
-          end += syntax.blockOpen.length;
-        } else if (text.startsWith(syntax.blockClose, end)) {
-          depth -= 1;
-          end += syntax.blockClose.length;
-        } else end += 1;
-      }
-      out.push(blank(text.slice(at, end)));
-      at = end;
-    } else if (text.startsWith(syntax.line, at)) {
-      const newline = text.indexOf("\n", at);
-      const end = newline === -1 ? text.length : newline;
-      out.push(blank(text.slice(at, end)));
-      at = end;
-    } else if (text[at] === '"') {
-      let end = at + 1;
-      while (end < text.length && text[end] !== '"' && text[end] !== "\n")
-        end += text[end] === "\\" ? 2 : 1;
-      end = Math.min(end + (text[end] === '"' ? 1 : 0), text.length);
-      out.push(blank(text.slice(at, end)));
-      at = end;
-    } else {
-      out.push(text[at] ?? "");
-      at += 1;
-    }
+    const end = skippedEnd(text, at, syntax);
+    out.push(end === undefined ? (text[at] ?? "") : blank(text.slice(at, end)));
+    at = end ?? at + 1;
   }
   return out.join("");
 }
