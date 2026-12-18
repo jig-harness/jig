@@ -288,15 +288,42 @@
       "ownerGeneration": 2
     },
     {
+      "type": "authorize",
+      "at": 30,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "runId": 106,
+      "runAttempt": 2
+    },
+    {
+      "type": "rerun",
+      "at": 30,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "runId": 106,
+      "runAttempt": 2,
+      "ownerGeneration": 2
+    },
+    {
+      "type": "rerun",
+      "at": 30,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "runId": 106,
+      "runAttempt": 3,
+      "ownerGeneration": 2
+    },
+    {
       "type": "expect",
-      "at": 29,
+      "at": 30,
       "effects": [
         "duty.release-tag:sandbox/app#release-3@1",
         "forge.rerun-checks:sandbox/app#release-3/run-101@1",
         "forge.rerun-checks:sandbox/app#release-3/run-102@2",
         "forge.rerun-checks:sandbox/app#release-3/run-103@3",
         "duty.release-tag:sandbox/app#release-4@1",
-        "forge.rerun-checks:sandbox/app#release-3/run-106@1"
+        "forge.rerun-checks:sandbox/app#release-3/run-106@1",
+        "forge.rerun-checks:sandbox/app#release-3/run-106@2"
       ],
       "refused": [
         "forge.rerun-checks:sandbox/app#release-3/run-101@1!exclusivity-held",
@@ -311,7 +338,8 @@
         "forge.rerun-checks:sandbox/app#release-3/run-105@2!budget-exhausted",
         "forge.rerun-checks:sandbox/app#release-3/run-103@3!stale-attempt",
         "forge.rerun-checks:sandbox/app#release-4/run-101@1!exclusivity-held",
-        "forge.rerun-checks:sandbox/app#release-4/run-106@1!not-authorized"
+        "forge.rerun-checks:sandbox/app#release-4/run-106@1!not-authorized",
+        "forge.rerun-checks:sandbox/app#release-3/run-106@3!budget-exhausted"
       ]
     },
     {
@@ -382,6 +410,10 @@
         "outcome": "applied"
       },
       {
+        "id": "forge.rerun-checks:sandbox/app#release-3/run-106@2",
+        "outcome": "applied"
+      },
+      {
         "id": "forge.rerun-checks:sandbox/app#release-3/run-101@1!stale-generation",
         "outcome": "refused"
       },
@@ -428,6 +460,10 @@
       {
         "id": "forge.rerun-checks:sandbox/app#release-4/run-106@1!not-authorized",
         "outcome": "refused"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3/run-106@3!budget-exhausted",
+        "outcome": "refused"
       }
     ],
     "effects": [
@@ -458,6 +494,11 @@
       },
       {
         "id": "forge.rerun-checks:sandbox/app#release-3/run-106@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#release-3"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3/run-106@2",
         "receiver": "sandbox://app",
         "work": "sandbox/app#release-3"
       }

@@ -1,12 +1,12 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
   "version": 1,
-  "aggregateDigest": "a681147c6d566476154074e59265ad98e8c2458b3c0323b7fb9a8ff5eb15e317",
+  "aggregateDigest": "10fe839ce3514c9166201043a2a79652b3c6496e2eac599bf41cb1021a20b2ad",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
       "role": "parity cases",
-      "sha256": "0d6d2608c82c045d43ae001304a9b6e9b0862d487a581ee2b48f9aa74a734d3d"
+      "sha256": "3c9e7569d104e60d358cdc461753f4c9cee15dae31838014160ffa181e156636"
     },
     {
       "path": "design/hub-parity/review-cases",
@@ -31,7 +31,7 @@
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
       "role": "catalog",
-      "sha256": "3dc1bc337bd609acf1b7ef8898b4bcc6e2341364ccd7a4778133091733956b87"
+      "sha256": "fc77e3a0962f5b17e66c0ab8c2651d241aa319776a876e1c0ed58da1c7b08d10"
     },
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
@@ -81,7 +81,7 @@
     {
       "path": "design/hub-protocol/verification-matrix.md",
       "role": "verification matrix",
-      "sha256": "a8fe720ea09b2c1b6d3ae8786be873a4004f9c5cf69d14f2c1d1ec13d22a81a5"
+      "sha256": "da885db7d76f61974cb73cddda5a78ebdb821228f1644f7bd3c8972b6f0f030f"
     },
     {
       "path": "design/hub-storage/README.md",
