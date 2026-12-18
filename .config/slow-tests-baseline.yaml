@@ -6,8 +6,12 @@
 # the owning issue as "#<number>", and a reason. This baseline can only
 # shrink: `bun run gates` checks its format, verifies every listed file
 # exists, and refuses any change that adds an entry compared to the merge
-# base (scripts/check-slow-tests-baseline.ts). Remove an entry once its file
-# is split or runs under the cap.
+# base (scripts/check-slow-tests-baseline.ts). Moving a listed file is not an
+# addition: change the entry's path to the new one in the same change, which
+# git's rename detection against the merge base recognises. A commit trailer
+# `Ratchet-Loosen: slow-tests-baseline: <reason>` accepts an added entry, only
+# when a person asked for it. Remove an entry once its file is split or runs
+# under the cap.
 version: 1
 files:
   - path: dashboard/browser/browser-cards.test.ts

@@ -1,8 +1,12 @@
 // Scope: the slow-tests baseline (`.config/slow-tests-baseline.yaml`).
 // Validates its format, checks that every listed file exists in the working
 // tree, and enforces that the baseline can only shrink compared to the merge
-// base (adding any new file entry fails). Exit 1 on a finding, 2 when the
-// baseline or required base commit cannot be read.
+// base (adding any new file entry fails). An entry whose file git detects as
+// renamed since the merge base counts as the same entry at its new path, and a
+// `Ratchet-Loosen: slow-tests-baseline: <reason>` trailer on a commit in the
+// range accepts an added entry, as the M1 reference ratchet does for its
+// counters. Exit 1 on a finding, 2 when the baseline or required base commit
+// cannot be read.
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
@@ -282,10 +286,44 @@ function fileProblem(root: string, path: string, env: Env): string | null {
   return trackedProblem(root, path, env);
 }
 
+/** Paths renamed since the merge base, from the old path to the new one. */
+type Renames = ReadonlyMap<string, string>;
+
+/**
+ * Renames git detects between `sha` and the working tree. Only renames within
+ * what git can pair are found (exact moves, and edits git still sees as the
+ * same file); a moved file rewritten past recognition is an add and a delete.
+ */
+function renamesSince(
+  root: string,
+  sha: string,
+  env: Env,
+): { renames: Renames } | { error: string } {
+  const diffed = gitOutput(
+    root,
+    ["diff", "--name-status", "-z", "-M", "--diff-filter=R", sha, "--"],
+    env,
+  );
+  if (!diffed.ok)
+    return {
+      error: `could not list renames since ${sha}: ${diffed.stderr || `git exited ${diffed.code}`}`,
+    };
+  // `-z` output is `R<score>\0<old>\0<new>\0` per rename.
+  const fields = diffed.stdout.split("\0");
+  const renames = new Map<string, string>();
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const from = fields[i + 1];
+    const to = fields[i + 2];
+    if (from && to) renames.set(from, to);
+  }
+  return { renames };
+}
+
 /** Findings for entries that do not name a tracked test file inside `root`. */
 function missingFileFindings(
   root: string,
   entries: readonly SlowTestEntry[],
+  renames: Renames,
   env: Env,
 ): { findings: Finding[]; errors: string[] } {
   const findings: Finding[] = [];
@@ -293,7 +331,11 @@ function missingFileFindings(
   for (const entry of entries) {
     const problem = fileProblem(root, entry.path, env);
     if (problem === null) continue;
-    const remedy = `remove ${entry.path} from ${SLOW_TESTS_BASELINE_FILE}`;
+    const movedTo = renames.get(entry.path);
+    const remedy =
+      movedTo !== undefined && TEST_FILE.test(movedTo)
+        ? `${entry.path} was renamed to ${movedTo}: change its path in ${SLOW_TESTS_BASELINE_FILE} to ${movedTo} in the same change`
+        : `remove ${entry.path} from ${SLOW_TESTS_BASELINE_FILE}`;
     if (problem.startsWith("could not check whether ")) errors.push(problem);
     else
       findings.push({
@@ -306,15 +348,33 @@ function missingFileFindings(
   return { findings, errors };
 }
 
-/** Findings for entries added compared to the merge base's baseline. */
+/**
+ * Findings for entries added compared to the merge base's baseline. An entry
+ * at the new path of a renamed baselined file is the same entry, once: the
+ * old path must be gone from the baseline, or the rename covers nobody.
+ */
 function addedEntryFindings(
   current: readonly SlowTestEntry[],
   base: readonly SlowTestEntry[],
+  renames: Renames,
 ): Finding[] {
   const allowed = new Set(base.map((entry) => entry.path));
+  const kept = new Set(current.map((entry) => entry.path));
+  const claimed = new Set<string>();
+  const sources = new Map([...renames].map(([from, to]) => [to, from]));
   const findings: Finding[] = [];
   for (const entry of current) {
     if (allowed.has(entry.path)) continue;
+    const from = sources.get(entry.path);
+    if (
+      from !== undefined &&
+      allowed.has(from) &&
+      !kept.has(from) &&
+      !claimed.has(from)
+    ) {
+      claimed.add(from);
+      continue;
+    }
     findings.push({
       rule: RULE,
       file: SLOW_TESTS_BASELINE_FILE,
@@ -325,26 +385,51 @@ function addedEntryFindings(
   return findings;
 }
 
+/** The names `Ratchet-Loosen: <name>: <reason>` trailers in the range `base..HEAD` accept. */
+function loosenNames(
+  root: string,
+  sha: string,
+  env: Env,
+): { names: Set<string> } | { error: string } {
+  const logged = gitOutput(
+    root,
+    [
+      "log",
+      "--format=%(trailers:key=Ratchet-Loosen,valueonly,separator=%x0A)",
+      `${sha}..HEAD`,
+    ],
+    env,
+  );
+  if (!logged.ok)
+    return {
+      error: `could not read the commit trailers since ${sha}: ${logged.stderr || `git exited ${logged.code}`}`,
+    };
+  const names = new Set<string>();
+  // A value with no reason on its line accepts nothing, as in the ratchet.
+  for (const line of logged.stdout.split("\n")) {
+    const match = /^([^\s:]+)[ \t]*:[ \t]*\S/.exec(line.trim());
+    if (match?.[1]) names.add(match[1]);
+  }
+  return { names };
+}
+
 type BaseComparison = { findings: Finding[]; note: string } | { error: string };
 
-function compareWithMergeBase(
-  root: string,
-  entries: readonly SlowTestEntry[],
-  explicit: string | null,
-  env: Env,
-): BaseComparison {
+/** What the merge base's baseline gives to compare with: its entries, or why there are none. */
+type BaseState =
+  | { sha: string; entries: readonly SlowTestEntry[] }
+  | { note: string }
+  | { error: string };
+
+function loadBase(root: string, explicit: string | null, env: Env): BaseState {
   const base = resolveBaseCommit(root, explicit, env);
   if ("error" in base) return base;
   if ("skipped" in base)
-    return {
-      findings: [],
-      note: ` (shrink-only check skipped locally: ${base.skipped})`,
-    };
+    return { note: ` (shrink-only check skipped locally: ${base.skipped})` };
   const atBase = readAtBase(root, base.sha, env);
   if ("error" in atBase) return atBase;
   if (atBase.text === null)
     return {
-      findings: [],
       note: " (baseline introduced on this branch; shrink-only starts after merge)",
     };
   const parsedBase = readSlowTestsBaseline(atBase.text);
@@ -352,9 +437,37 @@ function compareWithMergeBase(
     return {
       error: `base ${SLOW_TESTS_BASELINE_FILE} at ${base.sha} is malformed: ${parsedBase.problems[0]?.problem}`,
     };
+  return { sha: base.sha, entries: parsedBase.entries };
+}
+
+const LOOSEN_TRAILER = `Ratchet-Loosen: ${RULE}: <reason>`;
+
+function compareWithMergeBase(
+  root: string,
+  entries: readonly SlowTestEntry[],
+  base: BaseState,
+  renames: Renames,
+  env: Env,
+): BaseComparison {
+  if ("error" in base) return base;
+  if ("note" in base) return { findings: [], note: base.note };
+  const added = addedEntryFindings(entries, base.entries, renames).map(
+    (finding) => ({
+      ...finding,
+      remedy: `${finding.remedy}; only if a person asked for the addition, add the commit trailer "${LOOSEN_TRAILER}"`,
+    }),
+  );
+  if (added.length === 0) return { findings: [], note: "" };
+  const loosened = loosenNames(root, base.sha, env);
+  if ("error" in loosened) return loosened;
+  if (!loosened.names.has(RULE)) return { findings: added, note: "" };
+  for (const finding of added)
+    console.log(
+      `${RULE}: LOOSENED with a Ratchet-Loosen trailer: ${finding.problem}`,
+    );
   return {
-    findings: addedEntryFindings(entries, parsedBase.entries),
-    note: "",
+    findings: [],
+    note: ` except ${added.length} entr${added.length === 1 ? "y" : "ies"} accepted by a Ratchet-Loosen trailer`,
   };
 }
 
@@ -401,10 +514,20 @@ export function checkSlowTestsBaseline(
     problem: `${where}: ${problem}`,
     remedy: `follow the format ${SLOW_TESTS_BASELINE_FILE}'s header describes`,
   }));
-  const checkedFiles = missingFileFindings(root, entries, env);
-  findings.push(...checkedFiles.findings);
   const explicit = options.base ?? (env[BASE_ENV]?.trim() || null);
-  const compared = compareWithMergeBase(root, entries, explicit, env);
+  const base = loadBase(root, explicit, env);
+  const found =
+    "sha" in base
+      ? renamesSince(root, base.sha, env)
+      : { renames: new Map<string, string>() };
+  const renames =
+    "renames" in found ? found.renames : new Map<string, string>();
+  const checkedFiles = missingFileFindings(root, entries, renames, env);
+  findings.push(...checkedFiles.findings);
+  const compared =
+    "error" in found
+      ? found
+      : compareWithMergeBase(root, entries, base, renames, env);
   const status = reportBaseline(compared, findings, checkedFiles.errors, env);
   if (status !== 0 || "error" in compared) return status;
   console.log(

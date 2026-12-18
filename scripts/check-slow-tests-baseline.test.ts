@@ -56,9 +56,10 @@ function initRepo(baselineYaml?: string): string {
   const root = mkdtempSync(join(tmpdir(), "jig-slow-baseline-"));
   roots.push(root);
   git(root, ["init", "-b", "main"]);
-  write(root, "tests/a.test.ts", "export {};\n");
-  write(root, "tests/b.test.ts", "export {};\n");
-  write(root, "tests/c.test.ts", "export {};\n");
+  // Distinct contents keep git's rename detection unambiguous.
+  write(root, "tests/a.test.ts", "export const a = 1;\n");
+  write(root, "tests/b.test.ts", "export const b = 2;\n");
+  write(root, "tests/c.test.ts", "export const c = 3;\n");
   if (baselineYaml !== undefined)
     write(root, SLOW_TESTS_BASELINE_FILE, baselineYaml);
   git(root, ["add", "."]);
@@ -341,5 +342,149 @@ files:
       GITHUB_EVENT_PATH: event,
     });
     expectSpawnExit(unmatched, 1, "without the merge, the event base remains");
+  });
+});
+
+const ENTRY_A = `  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`;
+
+function baseline(...entries: string[]): string {
+  return `version: 1\nfiles:\n${entries.join("")}`;
+}
+
+/** An entry for `path` in the baseline file's format. */
+function entry(path: string): string {
+  return `  - path: ${path}
+    issue: "#100"
+    reason: "Initial slow file."
+`;
+}
+
+/** Move a tracked file, creating its new directory first. */
+function move(root: string, from: string, to: string): void {
+  mkdirSync(dirname(join(root, to)), { recursive: true });
+  git(root, ["mv", from, to]);
+}
+
+function commitAll(root: string, message: string): void {
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-m", message]);
+}
+
+describe("check-slow-tests-baseline renames", () => {
+  test("a renamed baselined file with its baseline path updated passes without a trailer", () => {
+    const root = initRepo(baseline(ENTRY_A));
+    move(root, "tests/a.test.ts", "tests/moved/a.test.ts");
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      baseline(entry("tests/moved/a.test.ts")),
+    );
+    commitAll(root, "move the slow test");
+    const result = runCheck(root);
+    expectSpawnExit(result, 0, "rename with the baseline updated");
+    expect(result.stdout.toString()).toContain("no entries were added");
+  });
+
+  test("a renamed baselined file whose baseline path was not updated fails with a hint naming the new path", () => {
+    const root = initRepo(baseline(ENTRY_A));
+    move(root, "tests/a.test.ts", "tests/moved/a.test.ts");
+    commitAll(root, "move the slow test");
+    const result = runCheck(root);
+    expectSpawnExit(result, 1, "rename without the baseline update");
+    const stderr = result.stderr.toString();
+    expect(stderr).toContain("tests/a.test.ts does not exist");
+    expect(stderr).toContain("tests/moved/a.test.ts");
+    expect(stderr).toContain("renamed");
+    expect(stderr).not.toContain("may only shrink");
+  });
+
+  test("a path that no baselined file was renamed to still fails as an addition", () => {
+    const root = initRepo(baseline(ENTRY_A));
+    move(root, "tests/b.test.ts", "tests/moved/b.test.ts");
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      baseline(ENTRY_A, entry("tests/moved/b.test.ts")),
+    );
+    commitAll(root, "move a file that was not baselined");
+    const result = runCheck(root);
+    expectSpawnExit(result, 1, "renaming an unbaselined file");
+    expect(result.stderr.toString()).toContain(
+      "tests/moved/b.test.ts was added to the slow-tests baseline",
+    );
+  });
+
+  test("one rename does not cover a second entry for the file's old path", () => {
+    const root = initRepo(baseline(ENTRY_A));
+    move(root, "tests/a.test.ts", "tests/moved/a.test.ts");
+    write(root, "tests/a.test.ts", "export const again = 4;\n");
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      baseline(ENTRY_A, entry("tests/moved/a.test.ts")),
+    );
+    commitAll(root, "move the slow test and add another at its old path");
+    const result = runCheck(root);
+    expectSpawnExit(result, 1, "two entries for one baselined file");
+    expect(result.stderr.toString()).toContain("tests/moved/a.test.ts");
+  });
+});
+
+describe("check-slow-tests-baseline loosening", () => {
+  function addedEntryRepo(message: string): string {
+    const root = initRepo(baseline(ENTRY_A));
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      baseline(ENTRY_A, entry("tests/b.test.ts")),
+    );
+    commitAll(root, message);
+    return root;
+  }
+
+  test("an added entry passes with a Ratchet-Loosen trailer for the baseline", () => {
+    const root = addedEntryRepo(
+      "baseline b\n\nRatchet-Loosen: slow-tests-baseline: a person asked for it",
+    );
+    const result = runCheck(root);
+    expectSpawnExit(result, 0, "trailer waives the addition");
+    expect(result.stdout.toString()).toContain(
+      "LOOSENED with a Ratchet-Loosen trailer",
+    );
+  });
+
+  test("an added entry without the trailer still fails and names the trailer", () => {
+    const root = addedEntryRepo("baseline b");
+    const result = runCheck(root);
+    expectSpawnExit(result, 1, "no trailer");
+    expect(result.stderr.toString()).toContain(
+      "Ratchet-Loosen: slow-tests-baseline: <reason>",
+    );
+  });
+
+  test("a trailer for another rule or without a reason does not waive the addition", () => {
+    const other = addedEntryRepo(
+      "baseline b\n\nRatchet-Loosen: noDebugger: unrelated",
+    );
+    expectSpawnExit(runCheck(other), 1, "another rule's trailer");
+    const bare = addedEntryRepo(
+      "baseline b\n\nRatchet-Loosen: slow-tests-baseline:",
+    );
+    expectSpawnExit(runCheck(bare), 1, "trailer without a reason");
+  });
+
+  test("a trailer waives only additions, not a missing file", () => {
+    const root = addedEntryRepo(
+      "baseline b\n\nRatchet-Loosen: slow-tests-baseline: asked for",
+    );
+    rmSync(join(root, "tests/a.test.ts"));
+    const result = runCheck(root);
+    expectSpawnExit(result, 1, "missing file stays a finding");
+    expect(result.stderr.toString()).toContain(
+      "tests/a.test.ts does not exist",
+    );
   });
 });
