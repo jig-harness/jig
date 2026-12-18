@@ -72,6 +72,19 @@ function localOverrideSetsWorkers(): boolean {
   }
 }
 
+/** The finding for a local override the audit cannot apply, if this machine has one. */
+function overrideFindings(): Finding[] {
+  if (!localOverrideSetsWorkers()) return [];
+  return [
+    {
+      id: "fact:worker-profile-override-unchecked",
+      severity: "info",
+      message:
+        "this machine's dispatch.local.yaml sets worker roles: the audit checks brief profiles in the base file only, and a profile the override selects is checked when a worker command runs",
+    },
+  ];
+}
+
 /**
  * The facts about this machine's layers: a user file that cannot be read,
  * that sets a field only a repository may, or that holds a host setting a
@@ -123,13 +136,7 @@ export function machineLayers(config: Config, schema: Schema): Finding[] {
       severity: "warning",
       message: `a worker brief profile in this machine's base file cannot be read, so the worker commands refuse the role unless a local override replaces it: ${profileProblem}`,
     });
-  if (localOverrideSetsWorkers())
-    findings.push({
-      id: "fact:worker-profile-override-unchecked",
-      severity: "info",
-      message:
-        "this machine's dispatch.local.yaml sets worker roles: the audit checks brief profiles in the base file only, and a profile the override selects is checked when a worker command runs",
-    });
+  findings.push(...overrideFindings());
   const repository = new Set(leafFields(config));
   const filled = user ? leafFields(user).filter((f) => !repository.has(f)) : [];
   if (filled.length > 0)
