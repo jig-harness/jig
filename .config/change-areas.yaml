@@ -926,12 +926,15 @@ areas:
       - outputs:
           - "formal/vectors/delegated-merge.json"
           - "formal/vectors/drive-pr-lease.json"
+          - "formal/vectors/hub-admission.json"
         source: ["formal/**", "tools/formal/check-formal.ts"]
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
           Compiled from the Lean 4 models under formal/ by Lake and replayed
-          against the TypeScript implementation by tools/formal/. Skips
+          against the TypeScript implementation by tools/formal/ (the
+          hub-admission suite, whose hub has no implementation yet, is
+          checked against its safety facts instead). Skips
           with a warning locally when lake is absent; CI enforces freshness
           with JIG_REQUIRE_LEAN=1 in the formal-proofs job.
 

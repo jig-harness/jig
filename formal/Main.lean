@@ -1,12 +1,16 @@
 /-
   Executable Conformance Vector Generator
-  Evaluates the machine-checked Lean 4 models (the delegated-merge and
-  Drive-PR lease models) and emits deterministic JSON vectors to be
-  replayed directly against Jig's TypeScript implementation in Bun.
+  Evaluates the machine-checked Lean 4 models and emits deterministic JSON
+  vectors, one suite per argument: the delegated-merge and Drive-PR lease
+  suites replay against Jig's TypeScript implementation in Bun, and the
+  hub-admission suite records typed examples of the hosted hub's admission
+  and settlement model, which Bun checks independently until the hub has an
+  implementation.
 -/
 import JigFormal.DelegatedMerge.Policy
 import JigFormal.DelegatedMerge.Journal
 import JigFormal.DrivePr.Vectors
+import JigFormal.HubAdmission.Vectors
 
 open JigFormal.DelegatedMerge.Policy
 open JigFormal.DelegatedMerge.Journal
@@ -347,6 +351,8 @@ def main (args : List String) : IO Unit := do
     IO.println out
   | ["drive-pr-lease"] =>
     IO.println JigFormal.DrivePr.Vectors.emitJson
+  | ["hub-admission"] =>
+    IO.println JigFormal.HubAdmission.Vectors.emitJson
   | _ =>
     IO.eprintln s!"unknown vector suite: {String.intercalate " " args}"
     IO.Process.exit 2

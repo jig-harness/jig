@@ -16,7 +16,16 @@ same rule. The evidence travels with the change.
 Today [Jig's models](../formal/README.md) include [Lean 4](../GLOSSARY.md#lean)
 proofs for delegated merge and drive leases. Their generated examples
 run against real [TypeScript](../GLOSSARY.md). The dashboard settlement proofs have no
-such replay yet. The [Linux job](../.github/workflows/gates.yml) checks
+such replay yet. The [hub admission model](../formal/JigFormal/HubAdmission/Model.lean)
+proves, for every finite history of one work partition, single-use
+admission, one handoff per receipt, revocation and incarnation fencing,
+one exclusivity holder across competing attempts and settlement only
+from typed evidence. Its [typed examples](../formal/vectors/hub-admission.json)
+wait for a hub implementation to replay against; until then Bun checks
+each recorded step against the same rules. Source invalidation,
+`work.result` proposals, the burn attestation's hash chain, the
+coordinator fence token and client recovery epochs remain outside it.
+The [Linux job](../.github/workflows/gates.yml) checks
 proofs and fresh examples when the formal area is selected. The
 [Quint](../GLOSSARY.md#quint) check for delegated merge can already
 [replay a crash](../tools/formal/delegated-merge-traces.test.ts) across
