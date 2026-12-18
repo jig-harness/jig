@@ -933,6 +933,9 @@ areas:
       - "plugin/shared/guarded-git-spawn.ts"
       - "plugin/shared/guards.ts"
       - "plugin/shared/outcome.ts"
+      - "plugin/shared/errors.ts"
+      - "plugin/shared/log.ts"
+      - "plugin/shared/dropped.ts"
     workspace: []
     impliedBy: [dispatch, drive-pr, toolchain]
     deployTier: none

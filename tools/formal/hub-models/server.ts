@@ -12,10 +12,9 @@ import { currentMs } from "../../../plugin/shared/time.ts";
 import { runRooted } from "../../packages/child.ts";
 import { startChild } from "./child.ts";
 import type { HubModelIndex } from "./index-types.ts";
+import { listenerInspectionSupported, ownsListener } from "./listener.ts";
 
 const SERVER_START_MS = 60_000;
-/** How long a server that lost its port has to exit before its port is trusted. */
-const SETTLE_MS = 750;
 
 export interface SharedServer {
   readonly endpoint: string;
@@ -131,6 +130,9 @@ export async function startSharedServer(
 ): Promise<SharedServer | undefined> {
   if (!existsSync(apalacheBinary(index))) await fetchApalache(index, env);
   if (!existsSync(apalacheBinary(index))) return undefined;
+  // Without a way to tell whose process holds a listener, a server is never
+  // shared: each check then falls back to its own.
+  if (!listenerInspectionSupported()) return undefined;
   const port = await freePort();
   // A listener that is already there is not ours: its verdicts would be
   // another process's, so fall back to a server for each check.
@@ -147,14 +149,11 @@ export async function startSharedServer(
   });
   const deadline = currentMs() + SERVER_START_MS;
   while (currentMs() < deadline && !ended) {
-    if (await accepts(port)) {
-      // The port is ours only while the server this call started still runs:
-      // a server that lost the port to another listener exits at once.
-      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-      if (!ended && (await accepts(port)))
-        return { endpoint: `127.0.0.1:${port}`, stop: child.stop };
-      break;
-    }
+    // The port is shared only while the listening socket belongs to the tree
+    // this call started: another listener on the port is not ours, even when
+    // this tree is still starting its own.
+    if ((await accepts(port)) && ownsListener(child.pid, port))
+      return { endpoint: `127.0.0.1:${port}`, stop: child.stop };
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   child.stop();

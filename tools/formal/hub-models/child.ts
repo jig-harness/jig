@@ -8,7 +8,7 @@ export function startChild(
     env: Record<string, string | undefined>;
     timeoutSec: number;
   },
-): { stop: () => void; exited: Promise<unknown> } {
+): { pid: number; stop: () => void; exited: Promise<unknown> } {
   const tree = spawnRooted(argv, {
     cwd: options.cwd,
     env: options.env,
@@ -23,6 +23,7 @@ export function startChild(
   void drain(tree.child.stdout).catch(() => undefined);
   void drain(tree.child.stderr).catch(() => undefined);
   return {
+    pid: tree.child.pid,
     stop: () => {
       tree.end("SIGKILL");
       void tree.ended.finally(() => tree.release());

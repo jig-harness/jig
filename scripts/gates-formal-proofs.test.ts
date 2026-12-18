@@ -114,6 +114,9 @@ test("a change to a helper the Hub model checker runs on selects the formal area
     "lib/cli.ts",
     "plugin/shared/guards.ts",
     "plugin/shared/outcome.ts",
+    "plugin/shared/errors.ts",
+    "plugin/shared/log.ts",
+    "plugin/shared/dropped.ts",
     "plugin/shared/time.ts",
     "design/hub-protocol/verification-matrix.md",
   ])

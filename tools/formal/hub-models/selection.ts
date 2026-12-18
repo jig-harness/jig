@@ -27,6 +27,9 @@ export const ALL_PATHS = [
   "plugin/shared/guarded-git-spawn.ts",
   "plugin/shared/guards.ts",
   "plugin/shared/outcome.ts",
+  "plugin/shared/errors.ts",
+  "plugin/shared/log.ts",
+  "plugin/shared/dropped.ts",
   "design/hub-verification.md",
   "design/hub-protocol/verification-matrix.md",
 ];
