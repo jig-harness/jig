@@ -7,7 +7,8 @@
 // gives no such edge unless it is a fixture (under a `fixtures/` directory),
 // so a change to prose alone reaches no test, except the documents the hub
 // storage verifiers parse (design/hub-storage), which lead to the tests that
-// import those verifiers. CI's test legs run the test files the walk reaches (scripts/area-validation.ts).
+// import those verifiers. Any file of the hub design trees leads to the
+// contract input set that digests them. CI's test legs run the test files the walk reaches (scripts/area-validation.ts).
 //
 // Every doubt falls toward running more: a code file that cannot be read or
 // scanned may import anything, so it counts as reached by every change. The
@@ -96,7 +97,15 @@ const TEST_SUPPORT = /(?:^|\/)(?:__tests__|test-helpers)\//;
  * Verifier sources that read the parsed documents and data files themselves;
  * the names they spell lead to them, and their importers lead to the tests.
  */
-const VERIFIER_INPUTS = /^design\/hub-storage\/[^/]+\.ts$/;
+const VERIFIER_INPUTS =
+  /^(?:design\/hub-storage\/[^/]+|tools\/design\/hub-freeze-inputs)\.ts$/;
+
+/**
+ * The contract input set digests every file of the hub design trees, so a
+ * change to any of them, prose included, changes what the freeze gate checks.
+ */
+const FROZEN_INPUTS = /^design\/hub-(?:protocol|storage|parity)\//;
+const INPUT_SET = "design/hub-protocol/contract-inputs.json";
 
 /**
  * Documents a verifier parses as its input, so a change to one is a change to
@@ -364,6 +373,8 @@ function walkBack(
   for (const file of reached) {
     for (const importer of edges.importers.get(file) ?? [])
       reached.add(importer);
+    if (FROZEN_INPUTS.test(file) && known.has(INPUT_SET))
+      reached.add(INPUT_SET);
     // A test is run, never started by another, so a name leads on from code only.
     if (tests.has(file) || isProse(file)) continue;
     for (const namer of namersOf(file, edges, counts)) reached.add(namer);

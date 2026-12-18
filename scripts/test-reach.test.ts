@@ -208,6 +208,27 @@ test("a document a verifier reads leads to the test that imports the verifier", 
     expect(reach(files, input).tests).toEqual(["tools/design/verify.test.ts"]);
 });
 
+test("any hub design file leads through the contract input set to the freeze test", () => {
+  const files = {
+    "design/hub-protocol/catalog.md": "# Catalog\n",
+    "design/hub-parity/cases/pickup.json": "{}\n",
+    "design/hub-protocol/contract-inputs.json": "{}\n",
+    "tools/design/hub-freeze-inputs.ts":
+      'export const INPUT_SET = "design/hub-protocol/contract-inputs.json";\n',
+    "tools/design/verify-hub-freeze.test.ts":
+      'import "./hub-freeze-inputs.ts";\n',
+    "docs/page.md": "# Page\n",
+  };
+  for (const input of [
+    "design/hub-protocol/catalog.md",
+    "design/hub-parity/cases/pickup.json",
+  ])
+    expect(reach(files, input).tests).toEqual([
+      "tools/design/verify-hub-freeze.test.ts",
+    ]);
+  expect(reach(files, "docs/page.md").tests).toEqual([]);
+});
+
 test("a source outside the verifier directory naming a document does not lead to the tests importing it", () => {
   const files = {
     "design/hub-storage/operations.md": "# Operations\n",
