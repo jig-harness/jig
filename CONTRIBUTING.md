@@ -330,8 +330,11 @@ for the whole set. The stages below are listed cheapest first.
    (`scripts/check-context-budget.ts`: M0's instruction-chain and
    skill-description budgets, which CI also runs before installing
    dependencies);
-2. format, lint (Biome, with Jig's GritQL rules in `tools/quality/grit/`),
-   types (`bun check`);
+2. format, lint (Biome, with the GritQL rules its `plugins` list in
+   `biome.json` registers: Jig's own in `tools/quality/grit/`, the contract and
+   error rules in `modules/M15-contracts-errors/reference/lint-rules/` and the
+   hosted hub's convention rules in `tools/quality/hub-grit/`), types
+   (`bun check`);
 3. the repository checks (`CHECKS` in `scripts/gates.ts`): the supply-chain
    policy lockstep (`scripts/check-supply-chain-lockstep.ts`: `bunfig.toml`,
    `package.json`, `website/bunfig.toml`, `website/package.json` and
@@ -573,6 +576,54 @@ Required CI jobs still run the full checks and suites.
 
 Turn the setting off to return dispatched passes to the full local gates.
 
+### Integration branches start light
+
+A long programme can run on an integration branch cut from main (the hosted
+hub's is `hub-1.0`), with its configuration on that branch. Its first-wave
+rules are lighter than main's and each later tightening has to show it costs
+little:
+
+- `gates` is the only required check; the AI review stays advisory and is not
+  in the branch's ruleset. `gates.yml` lists the branch under `push`, so each
+  pushed tip that lands on it runs the checks (a push of several commits at
+  once is checked at its tip). Pull requests into the branch are reviewed by
+  the same reviewer as any other, and the instructions, reviewer
+  configuration, workflows and audit scoring that
+  [`.config/ai-review.yaml`](.config/ai-review.yaml) protects get their
+  independent review on the merge into main, whose ruleset keeps the AI-review
+  check.
+- `drive.max_total_rounds` is 12, the pull request's round ceiling across
+  every launch, re-arm and takeover (the default is 8). Each drive keeps
+  main's budget of 12 rounds (`drive.max_rounds`), its structural-churn brake
+  (`drive.churn_rounds`, default 4) and its divergence and stall stops; there
+  is no lighter per-drive round cap.
+- The decline ladder in `.config/review-triage.yaml` fixes every finding the
+  triage rubric accepts in rounds 1 and 2. From round 3 it keeps only `high`
+  and `blocker` findings, regressions the pull request's own fixes caused,
+  and security and data-integrity findings; every other finding is declined,
+  `deferred` to a follow-up issue when the work is owed
+  ([ADR-0025](docs/adr/ADR-0025-deferred-findings-stay-outside-epic-scope.md))
+  and `wont-fix` otherwise.
+- `gates.single_file_test_cap: warn` makes a test file over the 90 s
+  single-file cap a warning (`scripts/test-durations.ts`); main leaves the
+  field unset, which fails the run. The slow-tests baseline's own rules
+  (`scripts/check-slow-tests-baseline.ts`) are unchanged.
+- The branch's ruleset should require `gates` and resolved review threads, and
+  block deletion and force-push. It is a repository setting a person applies,
+  from the JSON the setup issue records; until it is applied and checked, these
+  are the setup's requirements, not enforced settings.
+
+Merging a branch does not restore main's values, so the merge-back pull request
+has to: it removes `drive.max_total_rounds` and
+`gates.single_file_test_cap` from `.config/jig.yaml`, keeps main's
+`drive.max_rounds: 12` there, restores main's bands in
+`.config/review-triage.yaml` with their test
+(`scripts/review-triage-config.test.ts`), and it drops the branch
+from the `push` list of `gates.yml` and from `PR_TRIGGERS` in
+`scripts/gates-workflow-contract.ts` (the contract tests follow that
+constant). Retiring the branch also removes the `pull_requests.base_rules`
+route that sends the programme's items to it.
+
 ### Known failures on the nightly run
 
 The nightly run holds its tests against a *known-failure baseline*
@@ -708,6 +759,35 @@ whatever the earlier ones found. To see them:
 ```sh
 bun modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts --list .config/change-areas.yaml
 ```
+
+`bun run gates` runs every declared check except where it can show the change
+leaves a check's inputs alone. That narrowing applies only to a pull request
+into main whose base commit's own push run passed, and to a manual run
+against its merge base with origin/main; `--full`, every push to main and the
+nightly run run all of them, and so does any run whose base cannot be
+resolved. A check's inputs are its entry's `source` and `outputs`, the files
+its command names with every module they import and every file beside
+those, the directories it names, and the toolchain pins, manifests and
+lockfiles every check shares (`scripts/scope-inputs.ts`). The scope
+planner is the base revision's (`scripts/gates-scope.ts`, run from the
+base's own copy by `scripts/gates-scope-base.ts`), so a change cannot edit
+how its own diff is read. The guarantee is that narrow: the gate runner of
+the checkout under test still asks for the plan and applies it, so scoping
+is not a second trust boundary beside the required check. A manual run
+trusts that origin/main's own push runs checked its merge base in full; it
+does not look for a record of that run. The planner runs every check
+whenever it cannot follow the change: a symlink, a merge in progress, an
+edit to the catalog, the routing or a global input, a tracked file at an
+ignored path, or a change git's diff hides (an assume-unchanged or
+skip-worktree flag, ignored file modes, bytes a line-ending conversion or
+other filter normalizes away, which it finds by comparing each unchanged
+tracked file's raw bytes with the base's blob). `ALWAYS_RUN` checks, whose
+inputs files cannot bound (git's revision state, io_uring), run on every
+change with their reason. In CI, the checks leg runs each other check it
+runs under strace (`scripts/trace-reads.ts`), and fails one that reads a file
+outside its inputs or whose inputs the model cannot bound: declare the file
+in the entry's `source`, or list the check in `ALWAYS_RUN` with its reason.
+Checks listed in `ALWAYS_RUN` are not audited.
 
 The example indexes open with a "generated" header naming their generator.
 The lockfiles and the vendored js-yaml builds cannot carry one, since each

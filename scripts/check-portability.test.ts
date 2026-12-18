@@ -1,12 +1,21 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
   checkPortability,
+  PLANNED_ROOTS,
+  PORTABLE_ROOTS,
   type PortabilityScope,
   portabilityFindings,
+  portableRoots,
 } from "./check-portability.ts";
 
 const root = join(import.meta.dir, "..");
@@ -350,6 +359,70 @@ describe("when it cannot check", () => {
         CORE,
       ),
     ).toBe(2);
+  });
+});
+
+describe("imports of component files", () => {
+  test("an extensionless import resolves to a .tsx file or a .tsx index", () => {
+    const dir = scratch({
+      "plugin/hub/core/a.ts": `import "./screen";\nimport "./panel";\n`,
+      "plugin/hub/core/screen.tsx": "export const s = 1;\n",
+      "plugin/hub/core/panel/index.tsx": "export const p = 1;\n",
+    });
+    expect(found(dir)).toEqual([]);
+    expect(checkPortability(dir, CORE)).toBe(0);
+  });
+});
+
+describe("the core of the packages", () => {
+  const PLANNED = "packages/hub/src/core/";
+
+  test("the hub package's core is a planned root, not yet a required one", () => {
+    expect(PLANNED_ROOTS).toEqual([PLANNED]);
+    expect(PORTABLE_ROOTS).not.toContain(PLANNED);
+  });
+
+  test("a planned root is read once its directory exists and ignored before", () => {
+    const without = scratch({
+      "plugin/hub/core/unit.ts": "export const a = 1;\n",
+    });
+    expect(portableRoots(without)).toEqual([...PORTABLE_ROOTS]);
+    const withCore = scratch({
+      "plugin/hub/core/unit.ts": "export const a = 1;\n",
+      [`${PLANNED}unit.ts`]: "export const b = 2;\n",
+    });
+    expect(portableRoots(withCore)).toEqual([...PORTABLE_ROOTS, PLANNED]);
+  });
+
+  test("a planned root that is present but invalid is unchecked, not skipped", () => {
+    const dir = scratch({
+      "plugin/hub/core/unit.ts": "export const a = 1;\n",
+    });
+    mkdirSync(join(dir, "packages/hub/src"), { recursive: true });
+    symlinkSync(join(dir, "gone"), join(dir, PLANNED.slice(0, -1)));
+    expect(portableRoots(dir)).toEqual([...PORTABLE_ROOTS, PLANNED]);
+    expect(checkPortability(dir)).toBe(2);
+  });
+
+  test("a framework import in the packages' core is reported with the design sentence", () => {
+    const dir = scratch({
+      "plugin/hub/core/unit.ts": "export const a = 1;\n",
+      "plugin/hub/storage/unit.ts": "export const s = 1;\n",
+      [`${PLANNED}routes.ts`]: `import { Elysia } from "elysia";\nexport const app = new Elysia();\n`,
+    });
+    const read = portabilityFindings(dir, {
+      roots: portableRoots(dir),
+      shared: [],
+      allowed: [],
+    });
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.findings.map((f) => `${f.file}:${f.line} ${f.rule}`)).toEqual([
+      `${PLANNED}routes.ts:1 portability:package-import`,
+    ]);
+    expect(read.findings[0]?.remedy).toContain(
+      "Keep framework imports outside the core.",
+    );
+    expect(read.findings[0]?.remedy).toContain("design/hub-interfaces.md");
   });
 });
 

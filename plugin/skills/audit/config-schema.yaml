@@ -236,6 +236,7 @@ null_refused:
   - routing.subagents
   - reflection.classes
   - reflection.classes_from
+  - gates.single_file_test_cap
 
 # Sections a skill refuses outright, with what to do instead.
 refused:
@@ -633,6 +634,14 @@ fields:
     read_by: [jig-gates]
     repository_only: true
     since: 0.277.2
+
+  gates.single_file_test_cap:
+    type: enum
+    values: [fail, warn]
+    default: fail
+    read_by: [jig-gates]
+    repository_only: true
+    since: next
 
   review.bots:
     type: list

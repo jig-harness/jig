@@ -47,7 +47,7 @@
 // reached through imports, the chain of imports from the root that brought
 // it in. Exit 1 on a finding, 2 when it cannot check: a root missing, a file
 // unreadable or not parsing, or a relative import that resolves to no file.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { join, posix } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -67,6 +67,42 @@ export const PORTABLE_ROOTS: readonly string[] = [
   "plugin/hub/core/",
   "plugin/hub/storage/",
 ];
+
+/**
+ * Roots of the hosted hub's packages that are read once their directory
+ * exists (design/hub-interfaces.md, HTTP and reconnects: "Keep framework
+ * imports outside the core."). The core of the hub's workspace packages is
+ * `packages/hub/src/core/`, the counterpart of `plugin/hub/core/`; `packages/hub/src/main.ts`
+ * and the other packages' sources are adapters, the protocol is a contract
+ * package that imports its schema library, and none of them is core. A
+ * missing planned root is not an error, because the package's core does not
+ * exist yet; a missing `PORTABLE_ROOTS` entry still is.
+ */
+export const PLANNED_ROOTS: readonly string[] = ["packages/hub/src/core/"];
+
+/**
+ * Whether anything is at `path`, a link to nothing and an entry that cannot
+ * be looked up included: only genuine absence (no such entry, or a parent
+ * that is not a directory) counts as absent, so a planned root that is
+ * present but invalid reaches `missingScope` and is reported as unchecked.
+ */
+function entryPresent(path: string): boolean {
+  try {
+    lstatSync(path.replace(/\/+$/, ""));
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return !(code === "ENOENT" || code === "ENOTDIR");
+  }
+}
+
+/** `PORTABLE_ROOTS` and every `PLANNED_ROOTS` entry present under `root`. */
+export function portableRoots(root: string): string[] {
+  return [
+    ...PORTABLE_ROOTS,
+    ...PLANNED_ROOTS.filter((dir) => entryPresent(join(root, dir))),
+  ];
+}
 
 /** Shared modules declared portable, checked whether the core imports them yet or not. */
 export const PORTABLE_SHARED: readonly string[] = [
@@ -590,7 +626,13 @@ function resolveImport(
   specifier: string,
 ): string | null {
   const base = posix.normalize(posix.join(posix.dirname(from), specifier));
-  for (const candidate of [base, `${base}.ts`, `${base}/index.ts`]) {
+  for (const candidate of [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}/index.ts`,
+    `${base}/index.tsx`,
+  ]) {
     if (candidate.startsWith("../")) return null;
     const path = join(root, candidate);
     if (existsSync(path) && statSync(path).isFile()) return candidate;
@@ -625,7 +667,7 @@ const REMEDY: Record<string, string> = {
   "runtime-module":
     "reach the platform through a port of the hub's core (plugin/hub/core/ports.ts), whose adapter holds the runtime module",
   "package-import":
-    "use a relative, portable module, or add the package to ALLOWED_PACKAGES in scripts/check-portability.ts once it runs on every platform",
+    'use a relative, portable module, or add the package to ALLOWED_PACKAGES in scripts/check-portability.ts once it runs on every platform (design/hub-interfaces.md: "Keep framework imports outside the core.")',
   "runtime-global":
     "take what the global gave through a port of the hub's core (plugin/hub/core/ports.ts) or an injected function",
   "unfollowed-import":
@@ -771,8 +813,9 @@ export function checkPortability(
   root = ".",
   scope: Partial<PortabilityScope> = {},
 ): number {
+  const roots = scope.roots ?? portableRoots(root);
   const read = portabilityFindings(root, {
-    roots: scope.roots ?? PORTABLE_ROOTS,
+    roots,
     shared: scope.shared ?? PORTABLE_SHARED,
     allowed: scope.allowed ?? ALLOWED_PACKAGES,
     vendored: scope.vendored ?? ALLOWED_VENDORED,
@@ -783,7 +826,7 @@ export function checkPortability(
     return 1;
   }
   console.log(
-    `${RULE}: OK — ${read.files.length} files from ${(scope.roots ?? PORTABLE_ROOTS).join(" and ")} and the shared modules declared portable; no runtime module, package or runtime global`,
+    `${RULE}: OK — ${read.files.length} files from ${roots.join(" and ")} and the shared modules declared portable; no runtime module, package or runtime global`,
   );
   return 0;
 }

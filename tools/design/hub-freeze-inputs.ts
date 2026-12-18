@@ -382,31 +382,93 @@ export interface DerivedBase {
   readonly aggregateDigest: string;
 }
 
-function mergeBaseSnapshot(root: string): string | undefined {
-  const head = Bun.spawnSync(
-    [
-      "git",
-      "-C",
-      root,
+const gitOut = (root: string, args: string[]): string | undefined => {
+  const run = Bun.spawnSync(["git", "-C", root, ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return run.exitCode === 0 ? run.stdout.toString().trim() : undefined;
+};
+
+/** The remote branches that carry a program of work: `hub-` and a version, as in `hub-1.0`. */
+const PROGRAM_BRANCH = /^hub-\d+(?:\.\d+)*$/;
+
+/** The commit and its distance from HEAD when `ref` is a base this change can be judged against. */
+function candidate(
+  root: string,
+  ref: string,
+): { sha: string; distance: number } | undefined {
+  const sha = gitOut(root, ["merge-base", "HEAD", ref]);
+  const count =
+    sha === undefined
+      ? undefined
+      : gitOut(root, ["rev-list", "--count", `${sha}..HEAD`]);
+  return sha === undefined || count === undefined
+    ? undefined
+    : { sha, distance: Number(count) };
+}
+
+/** The program branches other than the one this checkout is on or is the remote copy of. */
+function programRefs(root: string): string[] {
+  const own = gitOut(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  return (
+    gitOut(root, [
+      "for-each-ref",
+      "--format=%(refname:short)",
+      "refs/remotes/origin/hub-*",
+    ]) ?? ""
+  )
+    .split("\n")
+    .filter((ref) => PROGRAM_BRANCH.test(ref.replace(/^origin\//, "")))
+    .filter((ref) => ref.replace(/^origin\//, "") !== own);
+}
+
+/**
+ * The commit this change is judged against. A pull request's run names its
+ * target (`GITHUB_BASE_REF`), and that branch alone is the base. Elsewhere
+ * the target is inferred: work for the hosted hub program targets a program
+ * branch (`origin/hub-<version>`) and everything else the default branch, so
+ * each is a candidate and the nearest wins, the merge base with the fewest
+ * commits between it and HEAD. A tie goes to the default branch, so a
+ * branch no program branch is closer to is judged against the default
+ * branch as before. A branch that merely has a `hub-` name is no program
+ * branch unless a version follows it, and the checkout's own branch never is.
+ */
+function mergeBaseSnapshot(
+  root: string,
+  env: Record<string, string | undefined>,
+): string | undefined {
+  const target = env.GITHUB_BASE_REF;
+  const named =
+    target === undefined || target === ""
+      ? undefined
+      : candidate(root, `origin/${target}`);
+  if (named !== undefined) return named.sha;
+  const defaultRef =
+    gitOut(root, [
       "symbolic-ref",
       "--quiet",
       "--short",
       "refs/remotes/origin/HEAD",
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const baseRef =
-    head.exitCode === 0 ? head.stdout.toString().trim() : "origin/main";
-  const base = Bun.spawnSync(
-    ["git", "-C", root, "merge-base", "HEAD", baseRef],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  return base.exitCode === 0 ? base.stdout.toString().trim() : undefined;
+    ]) ?? "origin/main";
+  let best: { sha: string; distance: number } | undefined;
+  for (const ref of [defaultRef, ...programRefs(root)]) {
+    const found = candidate(root, ref);
+    if (
+      found !== undefined &&
+      (best === undefined || found.distance < best.distance)
+    )
+      best = found;
+  }
+  return best?.sha;
 }
 
 /** The committed derived snapshot, even when its decisions changed shape. */
-export function baseInputSet(root: string): DerivedBase | null | string {
-  const snapshot = mergeBaseSnapshot(root);
+export function baseInputSet(
+  root: string,
+  env: Record<string, string | undefined> = process.env,
+): DerivedBase | null | string {
+  const snapshot = mergeBaseSnapshot(root, env);
   if (snapshot === undefined)
     return "cannot establish the trusted base snapshot; fetch the default branch and its history";
   const entry = Bun.spawnSync(

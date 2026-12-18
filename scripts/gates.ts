@@ -41,6 +41,12 @@ import { checkAuditFit } from "./check-audit-fit.ts";
 import { checkChangeAreas, validDocument } from "./change-areas.ts";
 import { separateSuites, TEST_PATH } from "./area-validation.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
+import {
+  GENERATED_STAGE,
+  generatedScope,
+  runPlan,
+  TRACE_ENV,
+} from "./gates-scope-base.ts";
 import { checkWorkflowSafety } from "./check-workflow-safety.ts";
 import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
 import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
@@ -498,7 +504,7 @@ function dispatchRun(
   let selection: DispatchSelection;
   try {
     if (!useDispatchFastGates(repository, env)) return null;
-    selection = dispatchSelection(repository);
+    selection = dispatchSelection(repository, env);
   } catch (error: unknown) {
     const failed: Stage = {
       name: "dispatch test selection",
@@ -634,6 +640,33 @@ export function omittedDispatchChecks(stages: Stage[]): string {
   return `CI checks omitted: ${omitted.join(", ") || "none"}`;
 }
 
+/**
+ * Narrows the run's generated-file stage to the checks the base's planner
+ * finds the change owes (scripts/gates-scope.ts), and under `TRACE_ENV`
+ * audits what each reads. `--full`, and a CI run without a base, run them all.
+ * The planner's code is the base's, but this runner, which chooses the base
+ * and applies the answer, is the checkout's own: scoping narrows what a run
+ * does and is not a boundary the change cannot reach.
+ */
+export function scopeGenerated(
+  run: GateRun,
+  full: boolean,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  const at = run.stages.findIndex((stage) => stage.name === GENERATED_STAGE);
+  if (at < 0) return;
+  const trace = env[TRACE_ENV] === "1";
+  run.stages[at] = {
+    name: GENERATED_STAGE,
+    asyncHeavy: true,
+    check: async (r, ctx) => {
+      const { skip, note } = generatedScope(await runPlan(r, env, full));
+      console.log(note);
+      return checkGeneratedFiles(r, { withSlot: ctx?.withSlot, skip, trace });
+    },
+  };
+}
+
 async function gates(fast: boolean): Promise<number> {
   let part: Part | undefined;
   try {
@@ -648,6 +681,7 @@ async function gates(fast: boolean): Promise<number> {
   const full = process.argv.includes("--full");
   if (fast && full) return couldNotCheck("gates", "choose --fast or --full");
   const run = gateRun(fast, part, root, process.env, full);
+  scopeGenerated(run, full);
   for (const note of run.notes) console.log(note);
   const outcomes = await runStages(run.stages, root);
   const status = verdict(outcomes);

@@ -198,6 +198,7 @@ field only to override the derivation:
 |-------|------|-------------|---------|--------------|
 | `gates.command` | shell command | **Required by `resolve-review-comments`**, which refuses without it. `drive-pr` then has no local checks unless `drive.validation_plan_command` is set | resolve-review-comments, drive-pr, fix-ci, resolve-conflicts, descar | The repository's complete local checks, run before every push; a session the dispatcher starts may run fewer, as `gates.dispatch_fast` says. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. |
 | `gates.dispatch_fast` | boolean | Full local gates | jig-gates | Jig’s repository gate command runs fast checks and targeted tests in the sessions the dispatcher starts when this repository-only setting is true. CI retains the full gate set. Other repositories can opt in by implementing this setting in their own gate command, using the dispatch launch identifier in `JIG_LAUNCH` or, in a drive a dispatched session armed, in `JIG_DISPATCHED_FROM`. |
+| `gates.single_file_test_cap` | `fail` or `warn` | `fail` | jig-gates | What a test file over Jig's 90 s single-file cap does to a run that checks test durations (`bun run test` on Linux CI outside the nightly run, or where the check is switched on explicitly): `fail` fails the run unless the file is in the slow-tests baseline; `warn` reports an unbaselined file as a warning and the run passes. A baselined file still prints its baseline note, and a failing test still fails the run. Meant for an integration branch that lands its first pull requests before the slow files are split; the default branch keeps `fail`. Repository-only; `null` is refused. |
 
 ## `review`
 
@@ -4065,6 +4066,7 @@ dispatch:
 gates:
   command: make check                    # required by resolve-review-comments
   dispatch_fast: false
+  single_file_test_cap: fail             # `warn` on an integration branch
 review:
   bots:
     - example-review[bot]

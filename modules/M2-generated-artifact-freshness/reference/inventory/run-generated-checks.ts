@@ -34,7 +34,10 @@
 // reported. Exit 0 passed; exit 1 found the outputs stale, a finding whose
 // fix is the entry's command, unless the shell reported it found no such
 // command; a command the shell cannot parse could not start; any other exit,
-// a killed or timed-out check included, could not decide.
+// a killed or timed-out check included, could not decide. A caller that
+// imports the runner may pass a filter, which runs only the checks it keeps
+// (every declaration is still checked), and a wrapper for the command each
+// check spawns; the command line takes neither.
 //
 // Exit codes: 0 every check passed and the inventory is sound; 1 a check
 // found stale outputs or the inventory has a finding; 2 the inventory cannot
@@ -385,18 +388,23 @@ async function runCheck(
       stderrTruncated: !echo && result.stderrTruncated,
     };
   } catch (error) {
-    return {
-      result: {
-        exitCode: -1,
-        outcome: "cannot-start",
-        reason: error instanceof Error ? error.message : String(error),
-      },
-      stdout: "",
-      stderr: "",
-      stdoutTruncated: false,
-      stderrTruncated: false,
-    };
+    return cannotStart(error);
   }
+}
+
+/** The result of a check that never started, for the reason `error` gives. */
+function cannotStart(error: unknown): ExecutedCheck {
+  return {
+    result: {
+      exitCode: -1,
+      outcome: "cannot-start",
+      reason: error instanceof Error ? error.message : String(error),
+    },
+    stdout: "",
+    stderr: "",
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  };
 }
 
 function flushBufferedOutput(executed: ExecutedCheck): void {
@@ -438,6 +446,16 @@ export interface RunChecksOptions {
   withSlot?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
   /** Maximum concurrent parallel checks when `withSlot` is not provided. */
   maxConcurrency?: number | undefined;
+  /**
+   * When set, run only the checks with at least one entry it keeps; the
+   * declarations are still checked for every entry.
+   */
+  filter?: ((entry: GeneratedEntry) => boolean) | undefined;
+  /**
+   * When set, the command spawned for a check (a wrapper that observes it,
+   * say); results and findings still name the check as declared.
+   */
+  spawnCommand?: ((check: string) => string) | undefined;
 }
 
 export async function runChecks(
@@ -448,19 +466,35 @@ export async function runChecks(
   const byCheck = new Map<string, GeneratedEntry[]>();
   for (const entry of entries)
     byCheck.set(entry.check, [...(byCheck.get(entry.check) ?? []), entry]);
-  const items: CheckItem[] = [...byCheck.entries()].map(
-    ([check, groupEntries], index) => ({ check, entries: groupEntries, index }),
-  );
+  const filter = options.filter;
+  const items: CheckItem[] = [...byCheck.entries()]
+    .filter(([, group]) => filter === undefined || group.some(filter))
+    .map(([check, groupEntries], index) => ({
+      check,
+      entries: groupEntries,
+      index,
+    }));
   const total = items.length;
   const limit = options.maxConcurrency ?? 4;
   const concurrency = Math.max(
     1,
     Math.min(limit, availableParallelism(), total || 1),
   );
-  const run = (command: string, echo: boolean): Promise<ExecutedCheck> =>
+  // The wrapper is applied inside the per-check boundary: one that throws
+  // for a check is that check's `cannot-start`, and the others still run.
+  const attempt = (check: string, echo: boolean): Promise<ExecutedCheck> => {
+    let command: string;
+    try {
+      command = options.spawnCommand ? options.spawnCommand(check) : check;
+    } catch (error) {
+      return Promise.resolve(cannotStart(error));
+    }
+    return runCheck(command, cwd, echo);
+  };
+  const run = (check: string, echo: boolean): Promise<ExecutedCheck> =>
     options.withSlot
-      ? options.withSlot(() => runCheck(command, cwd, echo))
-      : runCheck(command, cwd, echo);
+      ? options.withSlot(() => attempt(check, echo))
+      : attempt(check, echo);
   const results: CheckResult[] = [];
   const heading = (item: CheckItem) =>
     console.log(`[${item.index + 1}/${total}] ${item.check}`);
@@ -512,6 +546,11 @@ export async function runChecks(
   }
   await flush();
   return results;
+}
+
+/** How many distinct checks `entries` declare. */
+function byCheckCount(entries: GeneratedEntry[]): number {
+  return new Set(entries.map((entry) => entry.check)).size;
 }
 
 function listEntry(entry: GeneratedEntry): string {
@@ -590,7 +629,13 @@ function summarizeRun(
 /** The runner; `cwd` is the root the commands run from and paths resolve against. */
 export async function main(
   args: string[],
-  { cwd = process.cwd(), withSlot, maxConcurrency }: MainOptions = {},
+  {
+    cwd = process.cwd(),
+    withSlot,
+    maxConcurrency,
+    filter,
+    spawnCommand,
+  }: MainOptions = {},
 ): Promise<number> {
   const charge = <T>(fn: () => T): Promise<T> =>
     withSlot ? withSlot(async () => fn()) : Promise.resolve().then(fn);
@@ -614,13 +659,28 @@ export async function main(
   const results = await runChecks(entries, cwd, {
     withSlot,
     maxConcurrency,
+    filter,
+    spawnCommand,
   });
   const declaredOutputs = await charge(() => {
     findings.push(...staleFindings(results));
     reportFindings(findings);
-    return entries.reduce((n, entry) => n + entry.outputs.length, 0);
+    // What the run's freshness checks cover, not what the inventory declares:
+    // a caller's filter leaves some checks out.
+    return results
+      .flatMap((r) => r.entries)
+      .reduce((n, entry) => n + entry.outputs.length, 0);
   });
-  return summarizeRun(results, findings, entries.length, declaredOutputs);
+  if (filter !== undefined && results.length < byCheckCount(entries))
+    console.log(
+      `${RULE}: ${results.length} of ${byCheckCount(entries)} check(s) run; the caller's filter left out the others, whose outputs this run did not check`,
+    );
+  return summarizeRun(
+    results,
+    findings,
+    results.reduce((n, r) => n + r.entries.length, 0),
+    declaredOutputs,
+  );
 }
 
 if (import.meta.main) cli(() => main(process.argv.slice(2)));
