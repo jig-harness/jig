@@ -26,13 +26,12 @@ export const FALLBACK_BASE_REF = trackingRef("origin", "main");
 type Env = Record<string, string | undefined>;
 
 /**
- * A configured string, or `undefined` when the field is absent. A field that is
- * present must be a nonempty string: an explicit `null` overrides a lower
- * layer's value, so reading it as absent would switch the comparison baseline
- * without anyone asking.
+ * A configured string, or `undefined` when the field is unset. `null` counts as
+ * unset, as drive-pr reads it, so the gates and the driver derive the same base
+ * for the same configuration. Any other value must be a nonempty string.
  */
 function setting(value: unknown, source: string): string | undefined {
-  if (value === undefined) return undefined;
+  if (value === undefined || value === null) return undefined;
   if (typeof value !== "string" || value.trim() === "")
     throw new JigError("config-invalid", `${source} must be a nonempty string`);
   return value.trim();

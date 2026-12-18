@@ -170,9 +170,13 @@ test("a local branch spelled like the tracking ref cannot answer for it", () => 
   expect(oid("origin/trunk")).not.toBe(tracked);
 });
 
-test("an explicit null repository.base_branch is refused, not read as unset", () => {
-  const root = repository("repository:\n  base_branch: null\n", "hub-1.0");
-  expect(() => resolveBaseRef(root, environment())).toThrow(
+test("a null repository.base_branch is unset, as drive-pr reads it; a blank one is refused", () => {
+  const unset = repository("repository:\n  base_branch: null\n", "hub-1.0");
+  expect(resolveBaseRef(unset, environment())).toBe(
+    "refs/remotes/origin/hub-1.0",
+  );
+  const blank = repository("repository:\n  base_branch: ''\n", "hub-1.0");
+  expect(() => resolveBaseRef(blank, environment())).toThrow(
     "repository.base_branch must be a nonempty string",
   );
 });
