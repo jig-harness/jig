@@ -445,6 +445,20 @@ export function resolveCommit(root: string, ref: string): string | undefined {
   return proc.stdout.toString().trim() || undefined;
 }
 
+/** A file's text at `rev`, or `undefined` when the revision or file cannot be read. */
+export function fileAtRevision(
+  root: string,
+  rev: string,
+  path: string,
+): string | undefined {
+  const proc = Bun.spawnSync(["git", "-C", root, "show", `${rev}:${path}`], {
+    env: gitEnv(),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return proc.exitCode === 0 ? proc.stdout.toString() : undefined;
+}
+
 /** Commit subject line for `rev`. */
 export function commitSubject(root: string, rev: string): string {
   return git(root, ["log", "-1", "--format=%s", rev]).trim();

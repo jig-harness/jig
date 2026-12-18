@@ -20,6 +20,7 @@ import {
   commitSubject,
   compareSelection,
   compareText,
+  fileAtRevision,
   REPO_ROOT,
   resolveCommit,
   selectionForCommit,
@@ -130,7 +131,36 @@ export interface NightlyCheckpoint {
   reason?: string;
 }
 
-type AuditStepState = "verified" | "unverified" | "error";
+/**
+ * How a completed nightly run's audit ended: `predates` is a run from before
+ * the audit existed, so no audit could ever have covered its range.
+ */
+type AuditStepState = "verified" | "unverified" | "predates" | "error";
+
+/** The workflow file that carries the nightly audit step. */
+const NIGHTLY_WORKFLOW_PATH = ".github/workflows/nightly.yml";
+
+/**
+ * Whether the nightly workflow at `sha` has no audit step, so the run began
+ * before the audit existed. A revision that cannot be read is never taken for
+ * one: the walk then keeps looking, and no unaudited range is left out.
+ */
+export type PredatesAudit = (sha: string) => boolean;
+
+const gitPredatesAudit: PredatesAudit = (sha) => {
+  const workflow = fileAtRevision(REPO_ROOT, sha, NIGHTLY_WORKFLOW_PATH);
+  return workflow !== undefined && !workflow.includes(NIGHTLY_AUDIT_STEP);
+};
+
+const hasAuditStep = (job: unknown): boolean =>
+  isRecord(job) &&
+  Array.isArray(job.steps) &&
+  job.steps.some(
+    (step) =>
+      isRecord(step) &&
+      typeof step.name === "string" &&
+      step.name.startsWith(NIGHTLY_AUDIT_STEP),
+  );
 
 const stepSucceeded = (job: unknown, prefix: string): boolean => {
   if (!isRecord(job) || !Array.isArray(job.steps)) return false;
@@ -143,26 +173,38 @@ const stepSucceeded = (job: unknown, prefix: string): boolean => {
   );
 };
 
-/** Whether a completed nightly run's audit step succeeded (complete evidence). */
+/** How a completed nightly run's audit ended (verified means complete evidence). */
 function runAuditVerified(
-  repo: string,
-  runId: number,
-  api: GhTransport,
+  reader: CheckpointReader,
+  run: CompletedNightlyRun,
   deadlineMs: number,
 ): AuditStepState {
-  const res = api(
-    [`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`],
+  const res = reader.api(
+    [`repos/${reader.repo}/actions/runs/${run.id}/jobs?per_page=100`],
     deadlineMs,
   );
   if (!res.ok) return "error";
   const listed = parseRunJobList(res.stdout);
   if (!listed.ok) return "error";
-  return listed.jobs.some((job) => stepSucceeded(job, NIGHTLY_AUDIT_STEP))
-    ? "verified"
-    : "unverified";
+  if (listed.jobs.some((job) => stepSucceeded(job, NIGHTLY_AUDIT_STEP)))
+    return "verified";
+  // A run with no audit step listed is either one that never reached its
+  // report job (cancelled) or one from before the audit existed; only the
+  // workflow at its head tells them apart.
+  if (!listed.jobs.some(hasAuditStep) && reader.predatesAudit(run.head_sha))
+    return "predates";
+  return "unverified";
 }
 
 type CompletedNightlyRun = { id: number; head_sha: string };
+
+/** What reading previous nightly runs needs. */
+interface CheckpointReader {
+  repo: string;
+  api: GhTransport;
+  predatesAudit: PredatesAudit;
+  left: () => number;
+}
 
 function isCompletedNightlyRun(run: unknown): run is CompletedNightlyRun {
   return (
@@ -223,14 +265,19 @@ function currentNightlyRunId(
     : undefined;
 }
 
-/** The checkpoint among one page of runs, or undefined to read the next page. */
+/**
+ * The checkpoint among one page of runs, or undefined to read the next page.
+ * A run from before the audit existed ends the walk with no checkpoint: the
+ * audit has no history before it, and the window falls back to its time
+ * bound. Without that anchor the first nights after rollout would read every
+ * older run and never finish.
+ */
 function checkpointInNightlyRuns(
-  repo: string,
+  reader: CheckpointReader,
   runs: readonly unknown[],
   currentId: number | undefined,
-  api: GhTransport,
-  left: () => number,
 ): NightlyCheckpoint | undefined {
+  const { left } = reader;
   for (const run of runs) {
     if (!isCompletedNightlyRun(run))
       return { complete: false, reason: "a nightly run entry was malformed" };
@@ -240,13 +287,14 @@ function checkpointInNightlyRuns(
         complete: false,
         reason: `the audit outcome of nightly run ${run.id} could not be read within the deadline`,
       };
-    const state = runAuditVerified(repo, run.id, api, left());
+    const state = runAuditVerified(reader, run, left());
     if (state === "error")
       return {
         complete: false,
         reason: `the audit outcome of nightly run ${run.id} could not be read`,
       };
     if (state === "verified") return { head: run.head_sha, complete: true };
+    if (state === "predates") return { complete: true };
   }
   return undefined;
 }
@@ -257,15 +305,19 @@ function checkpointInNightlyRuns(
  * audit, a run newer than the current run (an older run rerun after a newer
  * nightly completed), or a partial listing never becomes the checkpoint: the
  * walk skips back to the last verified run so no unaudited range is excluded.
+ * The walk ends without a checkpoint at the first run from before the audit
+ * existed (see `PredatesAudit`).
  */
 export function previousNightlyHead(
   repo: string,
   currentRunId: string | undefined,
   api: GhTransport,
   deadlineMs = 30_000,
+  predatesAudit: PredatesAudit = gitPredatesAudit,
 ): NightlyCheckpoint {
   const due = performance.now() + deadlineMs;
   const left = () => Math.max(0, Math.floor(due - performance.now()));
+  const reader: CheckpointReader = { repo, api, predatesAudit, left };
   const currentId = currentNightlyRunId(currentRunId);
   for (let page = 1; page <= NIGHTLY_RUN_PAGES; page++) {
     if (left() < 1)
@@ -276,13 +328,7 @@ export function previousNightlyHead(
       };
     const listed = previousNightlyRuns(repo, api, left(), page);
     if (typeof listed === "string") return { complete: false, reason: listed };
-    const found = checkpointInNightlyRuns(
-      repo,
-      listed.runs,
-      currentId,
-      api,
-      left,
-    );
+    const found = checkpointInNightlyRuns(reader, listed.runs, currentId);
     if (found !== undefined) return found;
     const read = page * NIGHTLY_RUN_PAGE_SIZE;
     const lastPage =
