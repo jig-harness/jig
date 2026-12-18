@@ -123,6 +123,24 @@ describe("the generator refuses", () => {
       "both name the route host.status with different messages",
     );
   });
+
+  test("two body-less routes of one binding sharing an endpoint", () => {
+    const reg = {
+      ...registry,
+      operations: [
+        ...registry.operations,
+        {
+          ...registry.operations.find((op) => op.opId === "OP-ID-12")!,
+          opId: "OP-TEST-01",
+          kind: "health.probe",
+        },
+      ],
+    };
+    const { problems } = bindingPlan(DOCUMENTS, reg, BINDINGS);
+    expect(problems.join("\n")).toContain(
+      "both serve body-less calls at GET /health on feed",
+    );
+  });
 });
 
 test("each binding module imports only the validators its routes name", () => {
@@ -344,7 +362,11 @@ describe("a body-less call", () => {
     );
     expect(
       readRequest(browser, { ...written.wire, path: "/elsewhere" }, health),
-    ).toMatchObject({ ok: false, code: "not-found" });
+    ).toMatchObject({
+      ok: false,
+      code: "not-found",
+      reason: "browser serves no body-less call at GET /elsewhere on feed",
+    });
   });
 });
 
@@ -385,6 +407,9 @@ describe("a responder", () => {
     );
     expect(
       writeRequest(toy, "toy.call", good, PEER, { direction: "hub-to-client" }),
+    ).toMatchObject({ ok: false, code: "not-found" });
+    expect(
+      readRequest(toy, { ...wire(good), direction: "hub-to-client" }, PEER),
     ).toMatchObject({ ok: false, code: "not-found" });
   });
 

@@ -14,6 +14,7 @@ test("the browser's foreign strings are the host listener's paths and kinds", ()
   const foreign = foreignStrings(bindings, ["browser"]);
   expect(foreign).toContain('"/v1/work/claim"');
   expect(foreign).toContain('"work.claim"');
+  expect(foreign).toContain('"duty.offered"');
   expect(foreign).not.toContain('"/feed/hello"');
   expect(foreign).not.toContain('"viewer.hello"');
 });

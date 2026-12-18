@@ -595,7 +595,7 @@ export function foreignStrings(
     .flatMap((r) => r.endpoints.map((e) => e.path))
     .filter((path) => path !== "" && !ownPaths.has(path));
   const kinds = routes
-    .flatMap((r) => (r.request ? [r.request.kind] : []))
+    .flatMap((r) => [r.name, ...messagesOf(r).map((m) => m.kind)])
     .filter((kind) => !ownKinds.has(kind));
   return [
     ...new Set([...paths, ...kinds].map((v) => JSON.stringify(v))),

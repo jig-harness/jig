@@ -193,6 +193,7 @@ const sameEndpoint = (a: Endpoint, b: Endpoint): boolean =>
   a.method === b.method &&
   a.path === b.path &&
   a.listener === b.listener &&
+  a.direction === b.direction &&
   a.mcpTool === b.mcpTool;
 
 /** Whether the route is served at the wire's endpoint, in a direction the reader accepts. */
@@ -220,7 +221,7 @@ function readBodiless(
   if (route === undefined)
     return refuse(
       "not-found",
-      `${binding.name} serves no body-less call at ${wire.method} ${wire.path} on ${wire.listener}`,
+      `${binding.name} serves no body-less call at ${[wire.method, wire.path].filter(Boolean).join(" ")} on ${wire.listener}`,
     );
   const refusal = admitted(binding, route, undefined, peer);
   return refusal ?? { ok: true, name: route.name, message: undefined };

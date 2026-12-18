@@ -236,6 +236,22 @@ function merged(
     )
       known.endpoints.push(endpoint);
   }
+  const bodiless = new Map<string, PlannedRoute>();
+  for (const route of byName.values()) {
+    if (!route.bodiless) continue;
+    for (const endpoint of route.endpoints) {
+      const key = JSON.stringify(endpoint);
+      const known = bodiless.get(key);
+      if (known === undefined) {
+        bodiless.set(key, route);
+        continue;
+      }
+      if (known.name !== route.name)
+        problems.push(
+          `binding ${decl.name}: ${known.opIds.join(", ")} and ${route.opIds.join(", ")} both serve body-less calls at ${endpoint.method} ${endpoint.path} on ${endpoint.listener}`,
+        );
+    }
+  }
   return [...byName.values()].sort((a, b) =>
     a.name.localeCompare(b.name, "en"),
   );
