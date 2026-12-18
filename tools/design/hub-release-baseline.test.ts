@@ -182,7 +182,7 @@ function release(repo: string, tag: string, commands: string[]): void {
     JSON.stringify(commands),
   );
   git(repo, ["add", "-A"]);
-  git(repo, ["commit", "-q", "-m", tag]);
+  git(repo, ["commit", "-q", "--allow-empty", "-m", tag]);
   git(repo, ["tag", tag]);
 }
 
@@ -303,16 +303,27 @@ describe("capturing a release", () => {
     ]);
   });
 
-  test("a tag older than the last captured release, or no release tag, is refused", () => {
+  test("a tag that is not the next release, or no release tag, is refused", () => {
     const { repo, parity } = fixtureRepo();
     release(repo, "v1.0.1", ["alpha"]);
+    release(repo, "v1.0.2", ["alpha"]);
     captureTags(repo, parity, ["v1.0.1"]);
     expect(() => captureTags(repo, parity, ["v1.0.0"])).toThrow(
-      "v1.0.0 is older than v1.0.1, the last captured release",
+      "v1.0.0 is not the release after v1.0.1",
     );
     expect(() => captureTags(repo, parity, ["HEAD"])).toThrow(
       "HEAD is not a release tag HEAD contains",
     );
+    release(repo, "v1.0.3", ["alpha"]);
+    expect(() => captureTags(repo, parity, ["v1.0.3"])).toThrow(
+      "capture v1.0.2 first",
+    );
+    expect(captureTags(repo, parity, ["v1.0.1"]).map((r) => r.tag)).toEqual([
+      "v1.0.1",
+    ]);
+    expect(
+      captureTags(repo, parity, uncapturedTags(repo, parity)).map((r) => r.tag),
+    ).toEqual(["v1.0.2", "v1.0.3"]);
   });
 
   test("an unreadable index stops the capture instead of being replaced", () => {

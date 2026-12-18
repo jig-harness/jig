@@ -216,16 +216,18 @@ export function interveningTags(repo: string, captured: string[]): string[] {
   return tags.slice(at + 1);
 }
 
-/** A tag may be captured when HEAD contains it and it is not older than the last captured release. */
+/** A tag may be captured when HEAD contains it and it is already captured, the first, or the release right after the last captured one. */
 function refusedTag(repo: string, parity: string, tag: string): string | null {
   const tags = releaseTags(repo);
   const captured = capturedIndex(parity)?.releases ?? [];
   const last = captured.at(-1);
   if (!tags.includes(tag)) return `${tag} is not a release tag HEAD contains`;
   if (captured.includes(tag)) return null;
-  if (last !== undefined && tags.indexOf(tag) < tags.indexOf(last))
-    return `${tag} is older than ${last}, the last captured release`;
-  return null;
+  if (last === undefined) return null;
+  const next = tags[tags.indexOf(last) + 1];
+  return tag === next
+    ? null
+    : `${tag} is not the release after ${last}, the last captured one; capture ${next ?? "no later release"} first, or every one with --intervening`;
 }
 
 /** Field-level differences between two captures of the same release. */

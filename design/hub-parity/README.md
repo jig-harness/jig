@@ -143,8 +143,10 @@ replay cases above and the plugin's own tests. Output is stored with the
 run's own paths and every timestamp replaced by placeholders, beside the
 SHA-256 digest of each output. The first release captured is the pinned
 one; each release published after it is captured in turn, until the
-cutover names the last full release. A release tag older than the last
-captured one, or a revision that is not a release tag, is refused.
+cutover names the last full release. Once a release is pinned, a
+capture takes only the release right after the last captured one, so no
+release in between is skipped; a revision that is not a release tag is
+refused.
 
 The comparison fails parity acceptance when a captured release installs
 a workflow with no inventory entry, an entry point the entry does not
