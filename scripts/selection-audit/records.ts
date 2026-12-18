@@ -220,11 +220,16 @@ function mergeAuditRecord(
   pkgsByKey: Map<string, PackageTaskFailure>,
   producers: Producers,
 ): void {
-  const hasTests = (parsed.tests?.length ?? 0) > 0;
-  const hasPackages = (parsed.packages?.length ?? 0) > 0;
-  if (!hasTests && !hasPackages) return;
-  if (hasPackages) addProducer(producers, parsed.job, parsed.step);
-  mergeTests(parsed, testsByKey, producers);
+  // A record's kind decides which list it carries: a test record's stray
+  // `packages` (or the reverse) would credit the envelope job as a producer
+  // beside the job each test names.
+  if (parsed.kind === "test-failures") {
+    if ((parsed.tests?.length ?? 0) > 0)
+      mergeTests(parsed, testsByKey, producers);
+    return;
+  }
+  if ((parsed.packages?.length ?? 0) === 0) return;
+  addProducer(producers, parsed.job, parsed.step);
   mergePackages(parsed, pkgsByKey);
 }
 

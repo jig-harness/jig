@@ -611,6 +611,24 @@ describe("GitHub tracking transport & helpers", () => {
     expect(producerEvidenceGaps(both, failed)).toEqual([]);
   });
 
+  test("a test record's stray package list does not credit its envelope job", () => {
+    const dir = tempDir("jig-kind-");
+    writeFileSync(
+      join(dir, "test-failures-1.json"),
+      JSON.stringify({
+        kind: "test-failures",
+        job: "job-a",
+        tests: [{ file: "src/a.test.ts", name: "a", job: "job-b" }],
+        packages: [
+          { package: "@jig/a", task: "test", rule: "r", problem: "p" },
+        ],
+      }),
+    );
+    const read = readAuditFailures({ auditDir: dir });
+    expect(read.producers).toEqual(["job-b"]);
+    expect(read.packages).toEqual([]);
+  });
+
   test("a completed job with no conclusion makes the job listing malformed", () => {
     const missing = parseRunJobList(
       JSON.stringify({

@@ -42,6 +42,7 @@ afterAll(() => {
 
 type Step = Record<string, unknown>;
 type Job = {
+  name?: string;
   if?: string;
   needs?: string | string[];
   permissions?: Record<string, string>;
@@ -135,16 +136,22 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
 
   // Every full-run suite job records failures on push to main, attributed
   // to its own readable job name (the matrix leg that ran), and uploads only
-  // on failure.
-  const producers: Record<string, string> = {
-    "gate-set": `gates (linux, \${{ matrix.part }}\${{ matrix.shard && format(' {0}', matrix.shard) || '' }})`,
-    "drive-pr-suite": `drive-pr suite (linux, \${{ matrix.shard }}/4)`,
-    "dashboard-browser-suite": "dashboard browser suite (linux)",
-    "formal-proofs": "formal proofs (linux)",
-    packages: "packages (linux)",
-  };
-  for (const [id, producer] of Object.entries(producers))
-    expectRecordSteps(wf, id, producer);
+  // on failure. The expected producer is the job's own `name` field, so a
+  // rename that leaves the producer string behind fails here.
+  for (const id of [
+    "gate-set",
+    "drive-pr-suite",
+    "dashboard-browser-suite",
+    "formal-proofs",
+    "packages",
+  ]) {
+    const name = wf.jobs[id]?.name;
+    expect({ id, named: typeof name === "string" && name !== "" }).toEqual({
+      id,
+      named: true,
+    });
+    expectRecordSteps(wf, id, name ?? "");
+  }
 });
 
 test("nightly.yml wires package failure capture and nightly/weekly selection audit in the report job", () => {
