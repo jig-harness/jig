@@ -147,30 +147,42 @@ test("changed-only enforces per-file limits even when another file shrinks", () 
 test("changed-only reads multi-byte UTF-8 base files accurately from git", () => {
   const r = repo(
     {
-      "utf8.ts": `// —→ café 日本語\nexport const s = "🚀";\n`,
+      "utf8.ts": `// —→ café 日本語 TODO\nexport const s = "🚀";\n`,
       "second.ts": `// —→ second file\nexport const t = "✨";\n`,
     },
     wiring,
   );
   // Both files change, so one `git cat-file --batch` returns two multi-byte
   // blobs; git lists second.ts first, so utf8.ts is read at the byte offset
-  // the first blob's size leaves.
-  r.write("utf8.ts", `// —→ café 日本語 changed\nexport const s = "🚀";\n`);
+  // the first blob's size leaves. The base blob carries a TODO, so a reader
+  // that returns empty or truncated text for utf8.ts loses that count and
+  // reports growth here.
+  r.write(
+    "utf8.ts",
+    `// —→ café 日本語 TODO changed\nexport const s = "🚀";\n`,
+  );
   r.write("second.ts", `// —→ second file changed\nexport const t = "✨";\n`);
   expect(runChanged(r.dir).code).toBe(0);
 
-  r.write("utf8.ts", `// —→ café 日本語 TODO\nexport const s = "🚀";\n`);
+  // Growing past the decoded base count is reported against that base.
+  r.write(
+    "utf8.ts",
+    `// —→ café 日本語 TODO changed TODO\nexport const s = "🚀";\n`,
+  );
   const failed = runChanged(r.dir);
   expect(failed.code).toBe(1);
-  expect(failed.out).toContain("todo todo: 0 → 1");
-  expect(failed.out).toContain("utf8.ts (0 → 1)");
+  expect(failed.out).toContain("todo todo: 1 → 2");
+  expect(failed.out).toContain("utf8.ts (1 → 2)");
 });
 
 test.skipIf(skipsOnWindows("file-system", "makes symbolic links"))(
   "changed-only reads a base file through a symlink in the base tree",
   () => {
     const r = repo(
-      { "real.ts": "// TODO: kept\nexport const real = 1;\n" },
+      {
+        "real.ts": "// TODO: kept\nexport const real = 1;\n",
+        "next.ts": "// TODO: kept\n// TODO: added\nexport const next = 2;\n",
+      },
       wiring,
     );
     const git = (...args: string[]) => {
@@ -186,7 +198,18 @@ test.skipIf(skipsOnWindows("file-system", "makes symbolic links"))(
     git("checkout", "-q", "-B", "work");
     rmSync(join(r.dir, "link.ts"));
     symlinkSync("./real.ts", join(r.dir, "link.ts"));
+    // The link still reaches the same target, so the count does not grow.
     expect(runChanged(r.dir).code).toBe(0);
+
+    // Pointing the link at a target with a higher count is reported against
+    // the base target: reading the current target as the base would see 2 → 2
+    // and pass.
+    rmSync(join(r.dir, "link.ts"));
+    symlinkSync("next.ts", join(r.dir, "link.ts"));
+    const grown = runChanged(r.dir);
+    expect(grown.code).toBe(1);
+    expect(grown.out).toContain("todo todo: 1 → 2");
+    expect(grown.out).toContain("link.ts (1 → 2)");
   },
 );
 

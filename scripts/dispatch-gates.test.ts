@@ -226,14 +226,17 @@ describe.skipIf(
     runGit(ws, ["checkout", "-q", "-B", branchName]);
   }
 
-  function runStageCaptured(stage: {
-    command: string[];
-    env?: Record<string, string | undefined>;
-  }) {
+  function runStageCaptured(
+    stage: {
+      command: string[];
+      env?: Record<string, string | undefined>;
+    },
+    stageEnv?: Record<string, string | undefined>,
+  ) {
     const t0 = performance.now();
     const spawn = Bun.spawnSync([process.execPath, ...stage.command], {
       cwd: ws,
-      env: stage.env ?? process.env,
+      env: stageEnv ?? stage.env ?? process.env,
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -330,6 +333,33 @@ describe.skipIf(
     expect(res.elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
   });
 
+  test("dispatched package gate catches an uncommitted illegal cross-boundary import", async () => {
+    resetToMain("uncommitted-illegal-import");
+    const displayPath = join(ws, "packages/app/src/display.ts");
+    const original = readFileSync(displayPath, "utf8");
+    writeFileSync(
+      displayPath,
+      `import "../../../plugin/shared/errors.ts";\n${original}`,
+    );
+
+    const selection = dispatchSelection(ws);
+    expect(selection.packages).toBe(true);
+    expect(selection.changed).toContain("packages/app/src/display.ts");
+
+    const run = gateRun(false, undefined, ws, LAUNCH);
+    expect(run.dispatch).toBe(true);
+    const pkgStage = run.stages.find((s) => s.name === "bun run packages");
+    expect(pkgStage).toBeDefined();
+    if (!pkgStage || !("command" in pkgStage))
+      throw new Error("expected packages command stage");
+
+    const res = runStageCaptured(pkgStage, cleanLockEnv());
+    expectSpawnExit(res.spawn, 1, "uncommitted illegal cross-boundary import");
+    expect(res.text).toContain("packages: selected @jig/app");
+    expect(res.text).toContain("plugin/shared/errors.ts");
+    expect(res.elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
+  });
+
   test("dispatched run fails locally on a source-size breach in under 5 s (#3545, #3366)", async () => {
     resetToMain("source-size-breach");
     const displayPath = join(ws, "packages/app/src/display.ts");
@@ -351,6 +381,31 @@ describe.skipIf(
 
     const res = runStageCaptured(ratchetStage);
     expectSpawnExit(res.spawn, 1, "source-size breach");
+    expect(res.text).toContain("source-size excess-lines");
+    expect(res.text).toContain("packages/app/src/display.ts");
+    expect(res.elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
+  });
+
+  test("changed-file ratchet catches uncommitted source-size growth", async () => {
+    resetToMain("uncommitted-source-size-breach");
+    const displayPath = join(ws, "packages/app/src/display.ts");
+    const original = readFileSync(displayPath, "utf8");
+    const padding = Array.from({ length: 1005 }, (_, i) => `// line ${i}`).join(
+      "\n",
+    );
+    writeFileSync(displayPath, `${original}\n${padding}\n`);
+
+    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
+    expect(run.dispatch).toBe(true);
+    const ratchetStage = run.stages.find(
+      (s) => s.name === "bun run quality --changed-only",
+    );
+    expect(ratchetStage).toBeDefined();
+    if (!ratchetStage || !("command" in ratchetStage))
+      throw new Error("expected changed-only ratchet command stage");
+
+    const res = runStageCaptured(ratchetStage, cleanLockEnv());
+    expectSpawnExit(res.spawn, 1, "uncommitted source-size breach");
     expect(res.text).toContain("source-size excess-lines");
     expect(res.text).toContain("packages/app/src/display.ts");
     expect(res.elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
@@ -378,6 +433,30 @@ describe.skipIf(
 
     const res = runStageCaptured(auditStage);
     expectSpawnExit(res.spawn, 1, "audit finding");
+    expect(res.text).toContain("complexDisplay");
+  });
+
+  test("audit stage catches an uncommitted audit finding", async () => {
+    resetToMain("uncommitted-audit-finding");
+    const displayPath = join(ws, "packages/app/src/display.ts");
+    const branches = Array.from(
+      { length: 30 },
+      (_, i) => `if (value === ${i}) return "${i}";`,
+    ).join("\n");
+    writeFileSync(
+      displayPath,
+      `${readFileSync(displayPath, "utf8")}\nexport function complexDisplay(value: number): string {\n${branches}\nreturn "";\n}\n`,
+    );
+
+    const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
+    expect(run.dispatch).toBe(true);
+    const auditStage = run.stages.find((s) => s.name === "bun run audit");
+    expect(auditStage).toBeDefined();
+    if (!auditStage || !("command" in auditStage))
+      throw new Error("expected audit command stage");
+
+    const res = runStageCaptured(auditStage, cleanLockEnv());
+    expectSpawnExit(res.spawn, 1, "uncommitted audit finding");
     expect(res.text).toContain("complexDisplay");
   });
 });

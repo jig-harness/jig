@@ -540,7 +540,10 @@ files), holding a share of the shared `heavy` lock sized to those workers
 `JIG_DISPATCHED_FROM` and `DRIVE_PR_*` variables. When full suites hold the
 lock, the targeted run waits for a share, naming the holder; a wait that
 outlasts `LOCK_TIMEOUT` (an hour by default) exits 3, and the gates report
-the stage as not passed (exit 2) rather than a failure of the change.
+the stage as not passed (exit 2) rather than a failure of the change. The
+gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
+(30 minutes by default), so with default settings that shorter deadline stops
+the wait first and reports the stage as could not check (exit 2).
 Required CI jobs still run the full checks and suites.
 
 Turn the setting off to return dispatched passes to the full local gates.
