@@ -382,26 +382,52 @@ export interface DerivedBase {
   readonly aggregateDigest: string;
 }
 
+const gitOut = (root: string, args: string[]): string | undefined => {
+  const run = Bun.spawnSync(["git", "-C", root, ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return run.exitCode === 0 ? run.stdout.toString().trim() : undefined;
+};
+
+/**
+ * The commit this change branched from. Work for the hosted hub program
+ * targets its program branch (`origin/hub-*`) while everything else targets
+ * the default branch, so each is a candidate and the nearest one wins: the
+ * merge base with the fewest commits between it and HEAD. A tie goes to the
+ * default branch, so a branch no program branch is closer to is judged
+ * against the default branch as before.
+ */
 function mergeBaseSnapshot(root: string): string | undefined {
-  const head = Bun.spawnSync(
-    [
-      "git",
-      "-C",
-      root,
+  const defaultRef =
+    gitOut(root, [
       "symbolic-ref",
       "--quiet",
       "--short",
       "refs/remotes/origin/HEAD",
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const baseRef =
-    head.exitCode === 0 ? head.stdout.toString().trim() : "origin/main";
-  const base = Bun.spawnSync(
-    ["git", "-C", root, "merge-base", "HEAD", baseRef],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  return base.exitCode === 0 ? base.stdout.toString().trim() : undefined;
+    ]) ?? "origin/main";
+  const programs = (
+    gitOut(root, [
+      "for-each-ref",
+      "--format=%(refname:short)",
+      "refs/remotes/origin/hub-*",
+    ]) ?? ""
+  )
+    .split("\n")
+    .filter((ref) => ref !== "");
+  let best: { sha: string; distance: number } | undefined;
+  for (const ref of [defaultRef, ...programs]) {
+    const sha = gitOut(root, ["merge-base", "HEAD", ref]);
+    const count =
+      sha === undefined
+        ? undefined
+        : gitOut(root, ["rev-list", "--count", `${sha}..HEAD`]);
+    if (sha === undefined || count === undefined) continue;
+    const distance = Number(count);
+    if (best === undefined || distance < best.distance)
+      best = { sha, distance };
+  }
+  return best?.sha;
 }
 
 /** The committed derived snapshot, even when its decisions changed shape. */

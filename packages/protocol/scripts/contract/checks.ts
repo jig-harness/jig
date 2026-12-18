@@ -133,6 +133,106 @@ function boundsProblem(
   return undefined;
 }
 
+/** Keywords whose value is a count: a nonnegative integer. */
+const COUNTS = [
+  "minItems",
+  "maxItems",
+  "minLength",
+  "maxLength",
+  "maxProperties",
+] as const;
+
+const isCount = (value: unknown): boolean =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
+/** What a regular expression is refused for, or undefined when it compiles. */
+function regexError(source: string): string | undefined {
+  try {
+    new RegExp(source, "u");
+    return undefined;
+  } catch (error) {
+    return String(error);
+  }
+}
+
+const isPattern = (value: unknown): boolean =>
+  typeof value === "string" && regexError(value) === undefined;
+
+/** Each keyword whose value has a required shape, the test for it and its name. */
+const SHAPES: {
+  keys: readonly string[];
+  ok: (value: unknown) => boolean;
+  wants: string;
+}[] = [
+  { keys: COUNTS, ok: isCount, wants: "a nonnegative integer" },
+  {
+    keys: ["minimum", "maximum"],
+    ok: (v) => typeof v === "number",
+    wants: "a number",
+  },
+  { keys: ["pattern"], ok: isPattern, wants: "a regular expression" },
+  {
+    keys: ["uniqueItems"],
+    ok: (v) => typeof v === "boolean",
+    wants: "true or false",
+  },
+  {
+    keys: ["required"],
+    ok: (v) => Array.isArray(v) && v.every((k) => typeof k === "string"),
+    wants: "a list of field names",
+  },
+  {
+    keys: ["enum"],
+    ok: (v) => Array.isArray(v) && v.length > 0,
+    wants: "a nonempty list",
+  },
+  {
+    keys: ["additionalProperties"],
+    ok: (v) => typeof v === "boolean" || isPlainJson(v),
+    wants: "false or a schema",
+  },
+  { keys: ["oneOf"], ok: Array.isArray, wants: "a list of schemas" },
+  {
+    keys: ["properties", "dependentSchemas", "dependentRequired"],
+    ok: isPlainJson,
+    wants: "an object",
+  },
+];
+
+/** Whether each keyword of `node` carries a value of the shape the keyword requires. */
+function shapeProblems(node: Json, at: string): string[] {
+  return SHAPES.flatMap(({ keys, ok, wants }) =>
+    keys
+      .filter((key) => key in node && !ok(node[key]))
+      .map((key) => `${at}/${key}: must be ${wants}`),
+  );
+}
+
+/** The integer-valued numbers in a literal that a reader may not hold exactly. */
+function unsafeLiteral(value: unknown): number | undefined {
+  if (typeof value === "number")
+    return Math.abs(value) > Number.MAX_SAFE_INTEGER ? value : undefined;
+  if (Array.isArray(value))
+    return value.map(unsafeLiteral).find((v) => v !== undefined);
+  if (isPlainJson(value))
+    return Object.values(value)
+      .map(unsafeLiteral)
+      .find((v) => v !== undefined);
+  return undefined;
+}
+
+function literalProblems(node: Json, at: string): string[] {
+  const problems: string[] = [];
+  for (const key of ["const", "enum"]) {
+    const bad = key in node ? unsafeLiteral(node[key]) : undefined;
+    if (bad !== undefined)
+      problems.push(
+        `${at}/${key}: ${String(bad)} is past 2^53 and would lose precision when parsed (integer overflow)`,
+      );
+  }
+  return problems;
+}
+
 function propertiesProblems(node: Json, at: string, walk: Walk): void {
   const properties = node.properties as Record<string, Json>;
   const seen = new Map<string, string>();
@@ -212,6 +312,7 @@ function typeProblems(node: Json, at: string, role: Role, walk: Walk): void {
 
 /** The role of a child under `key`, given its parent's node and role. */
 function childRole(parent: Json, role: Role, key: string): Role {
+  if (key === "propertyNames") return "fragment";
   const constraint = key === "oneOf" || key === "dependentSchemas";
   if (constraint && parent.type === "object") return "fragment";
   if (role === "fragment" && key === "properties") return "refinement";
@@ -219,22 +320,56 @@ function childRole(parent: Json, role: Role, key: string): Role {
 }
 
 /** Every subschema under `node`, with the JSON path and role each has. */
-function children(node: Json, at: string, role: Role): [Json, string, Role][] {
+function children(
+  node: Json,
+  at: string,
+  role: Role,
+  problems: string[],
+): [Json, string, Role][] {
   const out: [Json, string, Role][] = [];
   const push = (value: unknown, path: string, key: string) => {
-    if (isPlainJson(value)) out.push([value, path, childRole(node, role, key)]);
+    if (isPlainJson(value)) {
+      // A branch that says its own type is a value schema, not a fragment.
+      const inherited = childRole(node, role, key);
+      const own = inherited === "fragment" && value.type !== undefined;
+      out.push([value, path, own ? "value" : inherited]);
+    } else if (
+      value !== undefined &&
+      !(key === "additionalProperties" && typeof value === "boolean")
+    )
+      problems.push(`${path}: must be a schema`);
   };
-  for (const key of ["items", "additionalProperties"])
+  for (const key of ["items", "additionalProperties", "propertyNames"])
     push(node[key], `${at}/${key}`, key);
   for (const key of ["properties", "dependentSchemas"])
-    for (const [name, value] of Object.entries((node[key] as Json) ?? {}))
+    for (const [name, value] of Object.entries(
+      isPlainJson(node[key]) ? node[key] : {},
+    ))
       push(value, `${at}/${key}/${name}`, key);
-  for (const [i, value] of ((node.oneOf as unknown[]) ?? []).entries())
+  const branches = Array.isArray(node.oneOf) ? node.oneOf : [];
+  for (const [i, value] of branches.entries())
     push(value, `${at}/oneOf/${i}`, "oneOf");
   return out;
 }
 
+/** A fragment may only narrow fields its object declares; otherwise its bounds were waived for nothing. */
+function undeclaredRefinements(
+  parent: Json,
+  fragment: Json,
+  at: string,
+): string[] {
+  const declared = isPlainJson(parent.properties) ? parent.properties : {};
+  const refined = isPlainJson(fragment.properties) ? fragment.properties : {};
+  return Object.keys(refined)
+    .filter((key) => !Object.hasOwn(declared, key))
+    .map(
+      (key) =>
+        `${at}/properties/${key}: refines a field the object does not declare`,
+    );
+}
+
 function walkSchema(node: Json, at: string, role: Role, walk: Walk): void {
+  walk.problems.push(...shapeProblems(node, at), ...literalProblems(node, at));
   for (const key of Object.keys(node))
     if (!KEYWORDS.has(key))
       walk.problems.push(
@@ -245,8 +380,16 @@ function walkSchema(node: Json, at: string, role: Role, walk: Walk): void {
     if (problem !== undefined) walk.problems.push(problem);
   }
   typeProblems(node, at, role, walk);
-  for (const [child, path, childRoleValue] of children(node, at, role))
+  for (const [child, path, childRoleValue] of children(
+    node,
+    at,
+    role,
+    walk.problems,
+  )) {
+    if (childRoleValue === "fragment" && !path.endsWith("/propertyNames"))
+      walk.problems.push(...undeclaredRefinements(node, child, path));
     walkSchema(child, path, childRoleValue, walk);
+  }
 }
 
 function fileProblems(documents: readonly ContractDocument[]): string[] {
@@ -310,11 +453,44 @@ function kindProblems(value: unknown, at: string): string[] {
   );
 }
 
+/** A message kind needs its schema reference, and agrees with the kind the definition fixes. */
+function messageProblems(
+  entry: Json,
+  at: string,
+  kindOf: (ref: string) => unknown,
+): string[] {
+  const problems: string[] = [];
+  for (const role of ["request", "reply"]) {
+    const kind = entry[`${role}Kind`];
+    const ref = entry[`${role}SchemaRef`];
+    if (kind !== undefined && ref === undefined)
+      problems.push(`${at}: ${role}Kind has no ${role}SchemaRef`);
+    const wire = typeof ref === "string" ? kindOf(ref) : undefined;
+    if (kind !== undefined && wire !== undefined && wire !== kind)
+      problems.push(
+        `${at}: ${role}Kind ${JSON.stringify(kind)} differs from the kind ${JSON.stringify(wire)} that ${String(ref)} fixes`,
+      );
+  }
+  const subs = Array.isArray(entry.subOperations) ? entry.subOperations : [];
+  subs.forEach((sub, i) => {
+    if (isPlainJson(sub))
+      problems.push(
+        ...messageProblems(sub, `${at}/subOperations/${i}`, kindOf),
+      );
+  });
+  return problems;
+}
+
 function registryProblems(
   registry: Registry,
   names: ReadonlyMap<string, ReadonlySet<string>>,
+  kindOf: (ref: string) => unknown,
 ): string[] {
   const problems: string[] = [];
+  if (!Number.isSafeInteger(registry.version) || registry.version < 1)
+    problems.push(
+      `registry.json#/version: ${String(registry.version)} is not a positive integer`,
+    );
   const operation = Compile(OperationEntrySchema);
   const frame = Compile(SharedFrameSchema);
   const walk: Walk = { file: "registry.json", names, problems };
@@ -336,6 +512,7 @@ function registryProblems(
       problems.push(`${at}: operation ${entry.opId} is registered twice`);
     ids.add(entry.opId);
     problems.push(...kindProblems(entry, at));
+    problems.push(...messageProblems(entry, at, kindOf));
     refs(entry, at);
   });
   const frames = new Set<string>();
@@ -367,5 +544,15 @@ export function contractProblems(
       if (form !== undefined)
         walkSchema(form, at, "value", { file: doc.file, names, problems });
     }
-  return [...problems, ...registryProblems(registry, names)];
+  // The kind a definition fixes for its own `kind` field, if it fixes one.
+  const kindOf = (ref: string): unknown => {
+    const match = REF.exec(ref);
+    const doc = documents.find((d) => d.file === match?.[1]);
+    const definition = doc?.definitions[match?.[2] ?? ""] as Json | undefined;
+    const kind = (definition?.properties as Json | undefined)?.kind as
+      | Json
+      | undefined;
+    return kind?.const;
+  };
+  return [...problems, ...registryProblems(registry, names, kindOf)];
 }

@@ -110,6 +110,9 @@ const REASON = {
   wrongType: ["type"],
   listed: ["enum", "const"],
   maximum: ["maximum"],
+  minimum: ["minimum"],
+  uniqueItems: ["uniqueItems"],
+  minItems: ["minItems"],
   maxLength: ["maxLength"],
   maxItems: ["maxItems"],
   keyPattern: ["propertyNames", "pattern"],
@@ -181,7 +184,7 @@ function numberMutations(node: Json, value: number, where: string): Mutation[] {
     ];
   const out: Mutation[] = [
     [`${where}: integer sent as a string`, String(value), REASON.wrongType],
-    [`${where}: fraction in an integer`, value + 0.5, REASON.wrongType],
+    [`${where}: fraction in an integer`, 0.5, REASON.wrongType],
     [`${where}: 2^53 (integer overflow)`, 2 ** 53, REASON.maximum],
   ];
   if (
@@ -189,7 +192,20 @@ function numberMutations(node: Json, value: number, where: string): Mutation[] {
     node.maximum < Number.MAX_SAFE_INTEGER
   )
     out.push([`${where}: maximum + 1`, node.maximum + 1, REASON.maximum]);
+  if (
+    typeof node.minimum === "number" &&
+    node.minimum > -Number.MAX_SAFE_INTEGER
+  )
+    out.push([`${where}: minimum - 1`, node.minimum - 1, REASON.minimum]);
   return out;
+}
+
+/** `value` extended by repeating its last code point until it has `length` code points (maxLength counts those, not code units). */
+function padCodePoints(value: string, length: number): string {
+  const points = Array.from(value);
+  const last = points.at(-1) ?? "a";
+  while (points.length < length) points.push(last);
+  return points.join("");
 }
 
 function stringMutations(node: Json, value: string, where: string): Mutation[] {
@@ -199,7 +215,7 @@ function stringMutations(node: Json, value: string, where: string): Mutation[] {
   if (typeof node.maxLength === "number")
     out.push([
       `${where}: longer than maxLength`,
-      value.padEnd(node.maxLength + 1, value.at(-1) ?? "a"),
+      padCodePoints(value, node.maxLength + 1),
       REASON.maxLength,
     ]);
   return out;
@@ -246,6 +262,18 @@ function arrayMutations(
       Array.from({ length: node.maxItems + 1 }, () => value[0]),
       REASON.maxItems,
     ]);
+  if (node.uniqueItems === true && value.length > 0)
+    out.push([
+      `${where}: a duplicate item`,
+      [...value, clone(value[0])],
+      REASON.uniqueItems,
+    ]);
+  if (typeof node.minItems === "number" && node.minItems > 0)
+    out.push([
+      `${where}: fewer than minItems`,
+      value.slice(0, node.minItems - 1),
+      REASON.minItems,
+    ]);
   return out;
 }
 
@@ -290,6 +318,15 @@ function mapMutations(
       reasons: REASON.keyPattern,
     });
   }
+  const [valueKey] = Object.keys(value);
+  if (valueKey !== undefined)
+    mutateChild(
+      resolved(node.additionalProperties as Json, c.defs),
+      node.additionalProperties as Json,
+      [...path, valueKey],
+      sampleValue,
+      c,
+    );
   if (typeof node.maxProperties === "number")
     c.hostile.push({
       label: `${where}: more than maxProperties keys`,
@@ -345,19 +382,29 @@ function fieldMutations(
         value: setField(c.root, path, key, null),
       });
     if (!(key in value)) continue;
-    const target = resolved(child, c.defs);
-    for (const [label, mutated, reasons] of scalarMutations(
-      target,
-      value[key],
-      `${where}/${key}`,
-    ))
-      c.hostile.push({
-        label,
-        value: setField(c.root, path, key, mutated),
-        reasons,
-      });
-    if (child.$ref === undefined) mutate(target, value[key], [...path, key], c);
+    mutateChild(resolved(child, c.defs), child, [...path, key], value[key], c);
   }
+}
+
+/** Mutations of `item`, held at `path`: a field, a map value or a list item. */
+function mutateChild(
+  target: Json,
+  declared: Json,
+  path: string[],
+  item: unknown,
+  c: Collect,
+): void {
+  for (const [label, mutated, reasons] of scalarMutations(
+    target,
+    item,
+    `/${path.join("/")}`,
+  ))
+    c.hostile.push({
+      label,
+      value: replaced(c.root, path, () => mutated),
+      reasons,
+    });
+  if (declared.$ref === undefined) mutate(target, item, path, c);
 }
 
 /** Collects mutations of the value at `path`, descending through inline objects. */
@@ -381,6 +428,15 @@ function mutate(node: Json, value: unknown, path: string[], c: Collect): void {
         value: replaced(c.root, path, () => mutated),
         reasons,
       });
+    const [first] = value;
+    if (first !== undefined && isRecord(node.items))
+      mutateChild(
+        resolved(node.items, c.defs),
+        node.items,
+        [...path, "0"],
+        first,
+        c,
+      );
   }
 }
 

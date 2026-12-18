@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DOCUMENTS } from "../../packages/protocol/src/contract/index.ts";
+import { derived, type Json } from "./hub-contract-samples.ts";
 import {
+  canonical,
   type ContractReport,
   fixtures,
   judges,
@@ -116,5 +118,115 @@ describe("the old and new comparison catches a wrong validator", () => {
     expect(text).toContain(
       "durationMs : integer sent as a string: refused for required, not for type",
     );
+  }, 60_000);
+});
+
+describe("the comparison reads schemas as schemas and data as data", () => {
+  test("instance data under const is never read as a schema", () => {
+    const frozen = canonical({ const: { type: "string", const: "value" } });
+    const fresh = canonical({ const: { const: "value" } });
+    expect(JSON.stringify(frozen)).not.toBe(JSON.stringify(fresh));
+  });
+
+  test("a const fixes its own type only at a schema node", () => {
+    expect(canonical({ type: "string", const: "a" })).toEqual({ const: "a" });
+    expect(
+      canonical({
+        type: "object",
+        properties: { type: { const: "a", type: "string" } },
+      }),
+    ).toEqual({ properties: { type: { const: "a" } }, type: "object" });
+  });
+});
+
+describe("the samples reach what a validator could ignore", () => {
+  const schema: Json = {
+    type: "object",
+    additionalProperties: false,
+    required: ["m", "l", "s", "n"],
+    properties: {
+      m: {
+        type: "object",
+        propertyNames: { pattern: "^[a-z]+$" },
+        additionalProperties: { type: "integer", minimum: 0, maximum: 9 },
+        maxProperties: 3,
+      },
+      l: {
+        type: "array",
+        uniqueItems: true,
+        minItems: 1,
+        maxItems: 2,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["x"],
+          properties: { x: { type: "integer", minimum: 0, maximum: 9 } },
+        },
+      },
+      s: { type: "string", maxLength: 2 },
+      n: { type: "integer", minimum: 0, maximum: 2 ** 53 - 1 },
+    },
+  };
+  const sample = { m: { a: 1 }, l: [{ x: 1 }], s: "😀😀", n: 2 ** 52 };
+  const hostile = derived(schema, sample, new Map()).hostile;
+  const labelled = (text: string) => hostile.find((h) => h.label === text);
+
+  test("a map's values, a list's items and uniqueness", () => {
+    expect(labelled("/m/a: minimum - 1")).toBeDefined();
+    expect(labelled("/m/a: maximum + 1")).toBeDefined();
+    expect(labelled("/l/0/x: minimum - 1")).toBeDefined();
+    expect(labelled("/l: a duplicate item")).toBeDefined();
+  });
+
+  test("a length counted in characters and a fraction that survives rounding", () => {
+    const long = labelled("/s: longer than maxLength")?.value as {
+      s: string;
+    };
+    expect(Array.from(long.s)).toHaveLength(3);
+    const fraction = labelled("/n: fraction in an integer")?.value as {
+      n: number;
+    };
+    expect(fraction.n).toBe(0.5);
+  });
+});
+
+describe("the comparison catches a validator that edits its input", () => {
+  test("a field, not only a map key", async () => {
+    const j = await judges(ROOT, DOCUMENTS, []);
+    const leave = j.fresh.get("hostLeaveRequest");
+    if (leave === undefined) throw new Error("no hostLeaveRequest validator");
+    const harvested = new Map<string, unknown[]>();
+    const report = emptyReport();
+    fixtures(ROOT, j, harvested, report.failures);
+    j.fresh.set("hostLeaveRequest", (value) => {
+      const verdict = leave(value);
+      if (typeof value === "object" && value !== null)
+        (value as Record<string, unknown>).extra = 1;
+      return verdict;
+    });
+    samples(j, harvested, report);
+    expect(report.failures.join("\n")).toContain("hostLeaveRequest");
+    expect(report.failures.join("\n")).toContain("validation changed");
+  }, 60_000);
+
+  test("a rejected fixture refused for another keyword", async () => {
+    const report = emptyReport();
+    const j = await judges(ROOT, DOCUMENTS, report.failures);
+    const manifest = JSON.parse(
+      readFileSync(
+        join(ROOT, "design/hub-protocol/fixtures/manifest.json"),
+        "utf8",
+      ),
+    ) as {
+      fixtures: { schemaRef: string; expectedKeywords?: string[] }[];
+    };
+    const entry = manifest.fixtures.find(
+      (f) => f.expectedKeywords !== undefined,
+    );
+    if (entry === undefined) throw new Error("no rejected fixture");
+    const name = entry.schemaRef.split("/").at(-1) as string;
+    j.why.set(name, () => new Set(["unrelated"]));
+    fixtures(ROOT, j, new Map(), report.failures);
+    expect(report.failures.join("\n")).toContain("refused for unrelated");
   }, 60_000);
 });

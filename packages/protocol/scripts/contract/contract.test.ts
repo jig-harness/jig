@@ -165,6 +165,89 @@ describe("the generator refuses", () => {
     );
   });
 
+  test("a key constraint outside the portable subset", () => {
+    expect(
+      problemsWith("probe", {
+        type: "object",
+        additionalProperties: { type: "string", maxLength: 1 },
+        propertyNames: { pattern: "^a$", format: "uuid" },
+      }),
+    ).toContain('probe/propertyNames: keyword "format" is not portable');
+  });
+
+  test("a literal past 2^53", () => {
+    expect(problemsWith("probe", { const: 2 ** 60 })).toContain("is past 2^53");
+    expect(problemsWith("probe", { enum: [1, 2 ** 60] })).toContain(
+      "probe/enum: 1152921504606847000 is past 2^53",
+    );
+  });
+
+  test("a keyword value out of shape", () => {
+    expect(
+      problemsWith("probe", {
+        type: "object",
+        additionalProperties: null,
+      }),
+    ).toContain("probe/additionalProperties: must be false or a schema");
+    expect(
+      problemsWith("probe", {
+        type: "array",
+        maxItems: -1,
+        items: { type: "string", maxLength: 1 },
+      }),
+    ).toContain("probe/maxItems: must be a nonnegative integer");
+    expect(
+      problemsWith("probe", {
+        type: "object",
+        properties: { a: 5 },
+        additionalProperties: false,
+      }),
+    ).toContain("probe/properties/a: must be a schema");
+  });
+
+  test("a refinement of a field the object does not declare", () => {
+    expect(
+      problemsWith("probe", {
+        type: "object",
+        additionalProperties: false,
+        properties: { a: { type: "string", maxLength: 1 } },
+        oneOf: [{ properties: { typo: { type: "integer" } } }],
+      }),
+    ).toContain("probe/oneOf/0/properties/typo: refines a field");
+  });
+
+  test("a registry whose version or message kinds are wrong", () => {
+    const first = registry.operations[0];
+    if (first === undefined) throw new Error("the registry is empty");
+    const { requestSchemaRef: _ref, ...bare } = first;
+    const noRef = {
+      ...registry,
+      version: 0.5,
+      operations: [
+        { ...bare, requestKind: "a.b" },
+        ...registry.operations.slice(1),
+      ],
+    };
+    const text = contractProblems(DOCUMENTS, noRef).join("\n");
+    expect(text).toContain(
+      "registry.json#/version: 0.5 is not a positive integer",
+    );
+    expect(text).toContain("requestKind has no requestSchemaRef");
+    const ref = registry.operations.find(
+      (op) => op.requestKind !== undefined && op.requestSchemaRef !== undefined,
+    );
+    if (ref === undefined) throw new Error("no operation names a request kind");
+    const renamed = {
+      ...registry,
+      operations: registry.operations.map((op) =>
+        op === ref ? { ...op, requestKind: "other.kind" } : op,
+      ),
+    };
+    expect(contractProblems(DOCUMENTS, renamed).join("\n")).toMatch(
+      /requestKind "other.kind" differs from the kind/,
+    );
+  });
+
   test("an operation registered twice", () => {
     const first = registry.operations[0];
     if (first === undefined) throw new Error("the registry is empty");
