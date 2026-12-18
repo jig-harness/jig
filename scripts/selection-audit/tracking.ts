@@ -21,6 +21,7 @@ import {
   type TrackerIssue,
 } from "../../modules/M10-environments-deploy/reference/external-preconditions/reconcile.ts";
 import { githubTracking } from "../nightly/tracking-issue.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
 
 /** The marker line identifying the selection audit's one tracking issue. */
 export const SELECTION_AUDIT_MARKER =
@@ -375,7 +376,8 @@ function readFieldState(call: Call, issuePath: string): FieldState {
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
-  } catch {
+  } catch (error) {
+    swallow(error, "selection-audit: malformed JSON from GitHub API");
     return undefined;
   }
 }
