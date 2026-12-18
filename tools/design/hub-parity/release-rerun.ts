@@ -30,8 +30,9 @@
  * The hub also refuses a second reservation of the same run and attempt,
  * by the same release or another release of the repository
  * (`exclusivity-held`) and one from a stale owner generation
- * (`stale-generation`). A run with no counted authorization gets no
- * reservation (`not-authorized`). The release station's one re-run per
+ * (`stale-generation`). A run with no counted authorization of its own
+ * release gets no reservation (`not-authorized`): an authorization is
+ * counted for one release and admits no other release's re-run. The release station's one re-run per
  * release holds because the release decision offers `gates` only once.
  */
 
@@ -134,11 +135,20 @@ export function rerunRefusal(
 
 /**
  * A run's identity across its repository (`target`), whichever release
- * reserves it: the hub keeps the run's pin, its attempt and its exclusivity
- * under it, as `(repo, runId, runAttempt)`.
+ * reserves it: the run's attempt and its exclusivity are kept under it, as
+ * `(repo, runId, runAttempt)`.
  */
 export function runOf(target: string, runId: number): string {
   return `${target}/run-${runId}`;
+}
+
+/**
+ * One release's authorization of one of its runs, the key the run's pin is
+ * kept under: an authorization is counted for one release (its `gates`
+ * answer or steward record) and admits no other release's re-run.
+ */
+export function authorizationOf(work: string, runId: number): string {
+  return `${work}/run-${runId}`;
 }
 
 /** A re-run's identity: the release's work it is attributed to, the run and the attempt it re-runs. */

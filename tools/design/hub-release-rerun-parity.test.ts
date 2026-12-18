@@ -191,6 +191,7 @@ describe("counted release re-runs in the model", () => {
         observe({ item: "release-4" }),
         authorize(101, 1),
         rerun(101, 1),
+        { ...authorize(101, 1), item: "release-4" },
         { ...rerun(101, 1), item: "release-4" },
       ],
     });
@@ -199,6 +200,26 @@ describe("counted release re-runs in the model", () => {
     ).toBe(1);
     expect(run.outcome.receipts).toContainEqual({
       id: "forge.rerun-checks:sandbox/app#release-4/run-101@1!exclusivity-held",
+      outcome: "refused",
+    });
+  });
+
+  test("an authorization admits only its own release's re-run", () => {
+    const run = runModel({
+      enrollment,
+      events: [
+        observe(),
+        observe({ item: "release-4" }),
+        authorize(101, 1),
+        { ...rerun(101, 1), item: "release-4" },
+        rerun(101, 1),
+      ],
+    });
+    expect(run.deliveries.map((d) => d.effect)).toContain(
+      "forge.rerun-checks:sandbox/app#release-3/run-101@1",
+    );
+    expect(run.outcome.receipts).toContainEqual({
+      id: "forge.rerun-checks:sandbox/app#release-4/run-101@1!not-authorized",
       outcome: "refused",
     });
   });

@@ -90,10 +90,11 @@ with the pin at the observed attempt `N`, the reservation at `N` is sent
 and one at `N + 1` is refused, so each authorization admits exactly one
 more re-run whether the run failed on its first attempt, after a cancelled
 check's retry or after the release workflow's spent automatic retries. The
-case refuses a run with no authorization (`not-authorized`), a second
+case refuses a run with no authorization of its own release
+(`not-authorized`; an authorization is counted for one release), a second
 reservation of the same run and attempt, by the same release or
-another release of the repository (`exclusivity-held`; a run's pin,
-attempt and exclusivity are kept per repository and run), a re-run
+another release of the repository (`exclusivity-held`; a run's attempt
+and exclusivity are kept per repository and run, its pin per release), a re-run
 past its authorization, a second authorization counted at the same attempt
 included (`budget-exhausted`), and one from a stale owner generation
 (`stale-generation`). The owner host, reading the run before it reserves,

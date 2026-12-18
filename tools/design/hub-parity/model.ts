@@ -7,6 +7,7 @@
  * (compare.ts) holds both against the released plugin's recorded baseline.
  */
 import {
+  authorizationOf,
   pinnedReruns,
   refusalKey,
   RELEASE_TASK,
@@ -205,7 +206,7 @@ class Hub {
   readonly inherited = new Set<string>();
   /** Each target's owner lease generation; a target starts at the first. */
   readonly owners = new Map<string, number>();
-  /** Each failed run's `authorizedReruns`, pinned by its latest counted authorization (release-rerun.ts). */
+  /** Each release's failed run's `authorizedReruns`, pinned by that release's latest counted authorization (release-rerun.ts). */
   readonly pins = new Map<string, number>();
   /** Each failed run's latest attempt the source showed (an authorization or a `run` observation), which the owner host reads before reserving (release-rerun.ts). */
   readonly attempts = new Map<string, number>();
@@ -368,8 +369,8 @@ class Hub {
   /** Pin a failed run's `authorizedReruns` to the attempt observed when an authorization is counted. */
   authorize(event: Extract<Event, { type: "authorize" }>): void {
     if (!this.enrolled(event.target)) return;
-    const run = runOf(event.target, event.runId);
-    this.pins.set(run, pinnedReruns(event.runAttempt));
+    const grant = authorizationOf(`${event.target}#${event.item}`, event.runId);
+    this.pins.set(grant, pinnedReruns(event.runAttempt));
     this.observeRun(event);
   }
 
@@ -396,7 +397,7 @@ class Hub {
       event,
       {
         release,
-        authorizedReruns: this.pins.get(run),
+        authorizedReruns: this.pins.get(authorizationOf(work, event.runId)),
         currentAttempt: this.attempts.get(run) ?? 1,
         ownerGeneration: this.owners.get(event.target) ?? 1,
         held: holder !== undefined && this.sent.has(holder),
