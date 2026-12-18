@@ -50,14 +50,36 @@ import {
   withoutNightlyEnv,
 } from "./nightly/invocation.ts";
 import {
-  recordTestFailures,
-  withoutSelectionAuditEnv,
-} from "./selection-audit/records.ts";
-import {
-  checkTestDurations,
   shouldCheckDurations,
   withoutDurationEnv,
-} from "./test-durations.ts";
+  withoutSelectionAuditEnv,
+} from "../lib/test-launch-env.ts";
+
+/**
+ * Write a failed run's failing tests for the selection audit. A child process
+ * does it so this launcher, which every test run loads, stays out of the
+ * record writers. Best-effort: the run's own status stands either way.
+ */
+function recordFailures(report: string): void {
+  const entry = resolve(import.meta.dir, "selection-audit/record-failures.ts");
+  Bun.spawnSync([process.execPath, entry, report], {
+    env: process.env,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+}
+
+/**
+ * The status of the file-duration check on `report`. A child process runs it so
+ * this launcher, which every test run loads, stays out of the check's modules.
+ */
+function checkDurations(report: string): number {
+  const entry = resolve(import.meta.dir, "test-durations.ts");
+  const ran = Bun.spawnSync([process.execPath, entry, report], {
+    env: process.env,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  return ran.exitCode ?? 1;
+}
 
 /** A caller's argument this run cannot accept. */
 class InputError extends Error {}
@@ -394,13 +416,11 @@ function suiteStatus(status: number, report: string, nightly: boolean): number {
     nightly,
   );
   if (status) {
-    if (durations && existsSync(report))
-      checkTestDurations({ reportPath: report });
+    if (durations && existsSync(report)) checkDurations(report);
     return status;
   }
   return (
-    checkTestsExecuted([report]) ||
-    (durations ? checkTestDurations({ reportPath: report }) : 0)
+    checkTestsExecuted([report]) || (durations ? checkDurations(report) : 0)
   );
 }
 
@@ -431,7 +451,7 @@ if (import.meta.main)
         lockEnv(process.env, process.platform, extra),
       );
       const status = nightly ? settle(ran, { report, tail }) : ran;
-      if (!nightly && status !== 0) recordTestFailures(report, process.env);
+      if (!nightly && status !== 0) recordFailures(report);
       return suiteStatus(status, report, nightly);
     } finally {
       rmSync(work, { recursive: true, force: true });

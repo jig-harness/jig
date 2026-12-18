@@ -7,13 +7,13 @@ import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import type { Evidence } from "./evidence.ts";
+import {
+  AUDIT_PRODUCER_ENV,
+  AUDIT_RESULTS_ENV,
+} from "../../lib/test-launch-env.ts";
 import { type EvidenceKey, keyId } from "./select.ts";
 
-/** Directory where full runs record failures for the selection audit. */
-export const AUDIT_RESULTS_ENV = "JIG_SELECTION_AUDIT_RESULTS";
-
-/** The producer (Actions job name, matrix leg included) a record is attributed to. */
-export const AUDIT_PRODUCER_ENV = "JIG_SELECTION_AUDIT_PRODUCER";
+export { AUDIT_PRODUCER_ENV, AUDIT_RESULTS_ENV };
 
 /** One failing package evidence task observed in a full run. */
 export interface PackageTaskFailure {
