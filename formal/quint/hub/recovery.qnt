@@ -80,21 +80,17 @@ module hubRecovery {
   // the faulty form accepts it into the log without any database commit.
   def landsCurrent: bool =
     s.delayed == s.coordinator and not(s.paused) and s.logLen < 3
+  // The current coordinator's append behaves the same in the safe and the
+  // faulty form (pause and cap included); only a fenced token differs.
   action landDelayedAppend(checkFence: bool): bool = all {
     s.delayed != 0,
-    checkFence or s.logLen < 3,
-    s' = if (checkFence and landsCurrent)
+    s.delayed == s.coordinator or checkFence or s.logLen < 3,
+    s' = if (landsCurrent)
       { ...s, delayed: 0, logLen: s.logLen + 1, dbLen: s.dbLen + 1 }
-    else if (checkFence)
+    else if (s.delayed == s.coordinator or checkFence)
       { ...s, delayed: 0 }
     else
-      {
-        ...s,
-        delayed: 0,
-        logLen: s.logLen + 1,
-        dbLen: if (s.delayed == s.coordinator) s.dbLen + 1 else s.dbLen,
-        staleAppend: s.staleAppend or s.delayed != s.coordinator,
-      },
+      { ...s, delayed: 0, logLen: s.logLen + 1, staleAppend: true },
   }
 
   action newAttempt = all {

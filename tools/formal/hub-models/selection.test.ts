@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../../../plugin/shared/guarded-git-spawn.ts";
 import { loadIndex } from "./index-file.ts";
 import { editFile, scratchRoot } from "./fixture.test-helper.ts";
-import { affectedRules } from "./selection.ts";
+import { ALL_PATHS, affectedRules } from "./selection.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -153,5 +159,33 @@ describe("selecting the rules a change affects", () => {
     const result = selected(root);
     expect(result.mode).toBe("affected");
     expect(result.rules?.size).toBe(0);
+  });
+});
+
+describe("the files every rule depends on", () => {
+  const repo = resolve(import.meta.dir, "../../..");
+
+  /** Every repository file the checker's entry point reaches by relative import. */
+  function reached(): string[] {
+    const seen = new Set<string>();
+    const queue = [join(repo, "tools/formal/check-hub-models.ts")];
+    for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+      if (seen.has(file) || !existsSync(file)) continue;
+      seen.add(file);
+      const text = readFileSync(file, "utf8");
+      for (const m of text.matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g))
+        queue.push(resolve(dirname(file), m[1] ?? ""));
+    }
+    return [...seen].map((file) => relative(repo, file));
+  }
+
+  test("every file the checker imports, directly or not, selects all rules", () => {
+    const files = reached();
+    expect(files).toContain("lib/record.ts");
+    expect(files).toContain("plugin/shared/guards.ts");
+    const uncovered = files.filter(
+      (file) => !ALL_PATHS.some((p) => file === p || file.startsWith(p)),
+    );
+    expect(uncovered).toEqual([]);
   });
 });

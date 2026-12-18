@@ -9,6 +9,7 @@ import {
 } from "./catalog-ops.ts";
 import type { HubModelIndex, OperationEntry, Rule } from "./index-types.ts";
 import { readQuintSource } from "./quint-source.ts";
+import { LEAN_SYNTAX, blankCommentsAndStrings } from "./source-scan.ts";
 
 export const INDEX_PATH = "formal/hub/index.json";
 const RULE = "hub-models";
@@ -64,10 +65,11 @@ export function requiredRulesWithProblems(root: string): {
 function requiredRuleRow(
   line: string,
 ): { boundary: string; fault: string } | "skip" | undefined {
-  if (!line.startsWith("|")) return "skip";
-  const cells = line.split("|").map((cell) => cell.trim());
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|")) return "skip";
+  const cells = trimmed.split("|").map((cell) => cell.trim());
   if (/^:?-+:?$/.test(cells[1] ?? "") || cells[1] === "Boundary") return "skip";
-  const boundary = /^\[([^\]]+)\]/.exec(cells[1] ?? "")?.[1];
+  const boundary = /^\[([^\]]+)\]\([^)\s]+\)/.exec(cells[1] ?? "")?.[1];
   const fault = cells[3];
   return boundary === undefined || fault === undefined || fault === ""
     ? undefined
@@ -80,24 +82,42 @@ export function requiredRules(
   return requiredRulesWithProblems(root).rules;
 }
 
-/** The risk class of each operation in the verification matrix, and the
-    operations the matrix lists more than once. */
-export function matrixRiskRows(root: string): {
+/** The risk class of each operation in the verification matrix, the operations
+    the matrix lists more than once, and the rows that name an operation but
+    cannot be read: a row not in the form of a table row for that operation
+    and its catalog kind (checked when the catalog's kinds are given). */
+export function matrixRiskRows(
+  root: string,
+  kinds?: ReadonlyMap<string, string>,
+): {
   risks: Map<string, string>;
   duplicates: string[];
+  malformed: string[];
 } {
   const text = readFileSync(join(root, MATRIX_DOC), "utf8");
   const risks = new Map<string, string>();
   const duplicates: string[] = [];
-  for (const match of text.matchAll(
-    /^\| `(OP-[A-Z]+-\d{2})` `[^`]+` \| ([^|]*?) \|/gm,
-  )) {
-    const [, id, risk] = match;
-    if (id === undefined || risk === undefined) continue;
+  const malformed: string[] = [];
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!/^\|\s*`?OP-/.test(trimmed)) continue;
+    const match = /^\| `(OP-[A-Z]+-\d{2})` `([^`]+)` \| ([^|]*?) \|/.exec(
+      trimmed,
+    );
+    const [, id, kind, risk] = match ?? [];
+    if (
+      id === undefined ||
+      kind === undefined ||
+      risk === undefined ||
+      (kinds !== undefined && kinds.get(id) !== kind)
+    ) {
+      malformed.push(trimmed.slice(0, 80));
+      continue;
+    }
     if (risks.has(id)) duplicates.push(id);
     risks.set(id, risk);
   }
-  return { risks, duplicates };
+  return { risks, duplicates, malformed };
 }
 
 /** The risk class of each operation in the verification matrix. */
@@ -262,24 +282,12 @@ function checkProperties(
   }
 }
 
-/** Lean source with its comments removed, so a theorem named in a comment is
-    not a declaration. */
-function stripLeanComments(text: string): string {
-  let out = text;
-  let previous = "";
-  while (previous !== out) {
-    previous = out;
-    out = out.replace(/\/-(?:(?!\/-|-\/)[\s\S])*-\//g, " ");
-  }
-  return out.replace(/--[^\n]*/g, "");
-}
-
 const THEOREM_NAME = /^[A-Za-z_][A-Za-z0-9_.']*$/;
 
 function checkProof(root: string, rule: Rule, report: Report): void {
   if (rule.proof.status !== "proved") return;
   const theorems = rule.proof.theorems ?? [];
-  const lean = stripLeanComments(leanSources(root));
+  const lean = blankCommentsAndStrings(leanSources(root), LEAN_SYNTAX);
   for (const theorem of theorems) {
     if (!THEOREM_NAME.test(theorem))
       report({
@@ -312,6 +320,9 @@ const isFile = (path: string): boolean => {
   }
 };
 
+/** Runnable evidence is source, never a document that describes a replay. */
+const RUNNABLE = /\.[cm]?[jt]s$/;
+
 function checkReplay(root: string, rule: Rule, report: Report): void {
   if (rule.replay.status !== "ready") return;
   const tests = rule.replay.tests ?? [];
@@ -321,10 +332,11 @@ function checkReplay(root: string, rule: Rule, report: Report): void {
       remedy: "Name the tests that replay the traces.",
     });
   for (const path of [rule.replay.adapter, ...tests])
-    if (path === undefined || !isFile(join(root, path)))
+    if (path === undefined || !RUNNABLE.test(path) || !isFile(join(root, path)))
       report({
-        problem: `rule ${rule.id}: replay reference ${path ?? "(adapter)"} is not a file`,
-        remedy: "Name the adapter and tests that replay the traces.",
+        problem: `rule ${rule.id}: replay reference ${path ?? "(adapter)"} is not a runnable TypeScript file`,
+        remedy:
+          "Name the adapter and the tests (.ts files in the repository) that replay the traces.",
       });
 }
 
@@ -526,7 +538,15 @@ function checkOperations(
   report: Report,
 ): void {
   const catalog = new Map(readCatalogOperations(root).map((op) => [op.id, op]));
-  const { risks, duplicates } = matrixRiskRows(root);
+  const { risks, duplicates, malformed } = matrixRiskRows(
+    root,
+    new Map([...catalog.values()].map((op) => [op.id, op.kind])),
+  );
+  for (const row of malformed)
+    report({
+      problem: `the verification matrix has an operation row that is not in the form of its operation id, catalog kind and risk class: ${row}`,
+      remedy: "Write the row as | `OP-X-NN` `kind` | class | ... | ... |.",
+    });
   for (const id of duplicates)
     report({
       problem: `the verification matrix lists ${id} more than once`,

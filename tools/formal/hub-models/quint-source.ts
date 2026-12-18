@@ -5,6 +5,8 @@
  * the judge of whether the model is well formed.
  */
 
+import { blankCommentsAndStrings, QUINT_SYNTAX } from "./source-scan.ts";
+
 export interface QuintSource {
   /** Names after `module`, in file order. */
   readonly modules: readonly string[];
@@ -21,26 +23,6 @@ export interface QuintSource {
 const DEFINITION =
   /(?:^|[\s;{}])(module|action|val|var|def|pure val|pure def)\s+([A-Za-z_][A-Za-z0-9_]*)/g;
 
-/** The source with `//` line comments and block comments blanked. */
-export function stripComments(text: string): string {
-  const withoutBlocks = text.replace(/\/\*[\s\S]*?\*\//g, (m) =>
-    m.replace(/[^\n]/g, " "),
-  );
-  return withoutBlocks
-    .split("\n")
-    .map((line) => {
-      const at = line.indexOf("//");
-      return at === -1 ? line : line.slice(0, at);
-    })
-    .join("\n");
-}
-
-/** The source with string literals blanked, so a keyword inside one is not a
-    declaration. */
-function withoutStrings(text: string): string {
-  return text.replace(/"(?:[^"\\\n]|\\.)*"/g, (m) => m.replace(/[^\n]/g, " "));
-}
-
 /** The declarations of `text`. With `module`, only those inside the module of
     that name (up to the next `module` declaration), so a property or action
     another module declares never stands in for this one's. */
@@ -52,7 +34,7 @@ export function readQuintSource(text: string, module?: string): QuintSource {
     var: [],
   };
   let current: string | undefined;
-  for (const match of withoutStrings(stripComments(text)).matchAll(
+  for (const match of blankCommentsAndStrings(text, QUINT_SYNTAX).matchAll(
     DEFINITION,
   )) {
     const kind = match[1]?.replace(/^pure /, "");

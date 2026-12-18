@@ -5,8 +5,8 @@ afterEach(cleanup);
 
 const withJava = haveJava ? describe : describe.skip;
 
-withJava("the bounded checks, run for real: rules 7 to 9", () => {
+withJava("the bounded checks, run for real: rule 7 onward", () => {
   test("every rule gives its expected answer and the run is recorded", async () => {
-    await expectRulesPass(6, 9);
+    await expectRulesPass(6, Number.POSITIVE_INFINITY);
   }, 180_000);
 });

@@ -8,6 +8,7 @@ module hubDependencyRecovery {
     hold: bool,
     epoch: int,          // recovery epoch, advanced by restart or restore
     lease: int,          // identifier of the current probe lease, 0 = none
+    leaseEpoch: int,     // recovery epoch that issued the current lease
     live: bool,          // the current probe lease has not expired
     successes: Set[Success],
     staleClear: bool,
@@ -17,7 +18,7 @@ module hubDependencyRecovery {
   var s: State
 
   action init = s' = {
-    hold: false, epoch: 1, lease: 0, live: false, successes: Set(),
+    hold: false, epoch: 1, lease: 0, leaseEpoch: 0, live: false, successes: Set(),
     staleClear: false, cleared: false,
   }
 
@@ -29,7 +30,7 @@ module hubDependencyRecovery {
   // A replacement lease supersedes the previous one.
   action grantLease = all {
     s.hold, s.lease < 3,
-    s' = { ...s, lease: s.lease + 1, live: true },
+    s' = { ...s, lease: s.lease + 1, leaseEpoch: s.epoch, live: true },
   }
 
   action expireLease = all {
@@ -45,15 +46,16 @@ module hubDependencyRecovery {
     s' = { ...s, epoch: s.epoch + 1 },
   }
 
-  // The probe observes the dependency healthy under the live lease and epoch
-  // it was issued in; the lease and epoch are captured in the success.
+  // The probe observes the dependency healthy under the live lease. The
+  // success carries the lease and the epoch that issued the lease, so a lease
+  // inherited across a restart reports its old epoch, not the current one.
   action probeSucceeds = all {
     s.lease != 0, s.live,
-    s' = { ...s, successes: s.successes.union(Set({ lease: s.lease, epoch: s.epoch })) },
+    s' = { ...s, successes: s.successes.union(Set({ lease: s.lease, epoch: s.leaseEpoch })) },
   }
 
   // Delivering a success clears the hold. The safe form requires the current
-  // lease, still live, in the current epoch. Each faulty form skips exactly one
+  // lease, still live, issued in the current epoch. Each faulty form skips exactly one
   // of the three checks, so one branch cannot stand in for the others.
   action deliver(checkLease: bool, checkLive: bool, checkEpoch: bool): bool = {
     nondet r = s.successes.oneOf()

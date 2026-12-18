@@ -70,9 +70,18 @@ async function freePort(): Promise<number> {
   });
 }
 
+/** The longest one connection probe may take. */
+const PROBE_MS = 500;
+
 async function accepts(port: number): Promise<boolean> {
   return await new Promise((resolve) => {
     const socket = createConnection({ port, host: "127.0.0.1" });
+    // A connect that neither succeeds nor fails must not outlast the caller's
+    // own deadline: it ends the probe as "not accepting".
+    socket.setTimeout(PROBE_MS, () => {
+      socket.destroy();
+      resolve(false);
+    });
     socket.once("connect", () => {
       socket.destroy();
       resolve(true);

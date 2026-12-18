@@ -13,7 +13,7 @@ export interface Selection {
 
 /** Paths whose change can alter any check: the index, the checker and what it
     imports to run and bound Apalache, and the documents the static check reads. */
-const ALL_PATHS = [
+export const ALL_PATHS = [
   INDEX_PATH,
   "tools/formal/hub-models/",
   "tools/formal/check-hub-models.ts",
@@ -21,9 +21,12 @@ const ALL_PATHS = [
   "lib/tree-root.ts",
   "lib/bounded-shell.ts",
   "lib/findings.ts",
+  "lib/cli.ts",
   "lib/record.ts",
   "plugin/shared/time.ts",
   "plugin/shared/guarded-git-spawn.ts",
+  "plugin/shared/guards.ts",
+  "plugin/shared/outcome.ts",
   "design/hub-verification.md",
   "design/hub-protocol/verification-matrix.md",
 ];

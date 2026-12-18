@@ -268,5 +268,43 @@ export function indexShapeProblems(value: unknown): string[] {
   );
   each(value.rules, "rules", problems, checkRule);
   each(value.operations, "operations", problems, checkOperation);
+  problems.push(...checkFileCollisions(value.rules));
+  return problems;
+}
+
+/** Each check's output file is named from its rule and its own identifier, so
+    two checks whose names join to the same text (a repeated fault identifier,
+    or rule `a` with fault `b-fault-c` against rule `a-fault-b` with fault
+    `c`) would write and delete each other's trace and work directory. */
+function checkFileCollisions(rules: unknown): string[] {
+  if (!Array.isArray(rules)) return [];
+  const problems: string[] = [];
+  const seen = new Map<string, string>();
+  const note = (stem: string, owner: string) => {
+    const earlier = seen.get(stem);
+    if (earlier !== undefined)
+      problems.push(
+        `${owner} and ${earlier} would share the output name ${stem}`,
+      );
+    else seen.set(stem, owner);
+  };
+  for (const rule of rules) {
+    if (!isRecord(rule) || typeof rule.id !== "string") continue;
+    note(`${rule.id}-witness-completion`, `the witness of rule ${rule.id}`);
+    if (Array.isArray(rule.safety))
+      for (const property of rule.safety)
+        if (typeof property === "string")
+          note(
+            `${rule.id}-safe-${property}`,
+            `safety ${property} of ${rule.id}`,
+          );
+    if (Array.isArray(rule.faults))
+      for (const fault of rule.faults)
+        if (isRecord(fault) && typeof fault.id === "string")
+          note(
+            `${rule.id}-fault-${fault.id}`,
+            `fault ${fault.id} of ${rule.id}`,
+          );
+  }
   return problems;
 }

@@ -53,7 +53,7 @@ export function readCatalogOperations(root: string): CatalogOperation[] {
 }
 
 const REGISTRY = `${PROTOCOL_DIR}/schemas/registry.json`;
-const ANY_OP_HEADING = /^#{2,4}\s+`?OP-[A-Z]+-\d+/gm;
+const ANY_OP_HEADING = /^[ \t]*#{2,4}\s+`?OP-[A-Z]+-\d+/gm;
 
 function headingProblems(root: string): string[] {
   const problems: string[] = [];
@@ -76,21 +76,33 @@ function headingProblems(root: string): string[] {
   return problems;
 }
 
-/** The registry's operations by id with their kind, or why it cannot be read. */
-function registryKinds(root: string): Map<string, string> | string {
+/** The registry's operations by id with their kind, or why it cannot be read.
+    An entry that is not an object with a string `opId` and `kind`, and an
+    operation listed twice, are problems rather than silent omissions. */
+function registryKinds(
+  root: string,
+): { kinds: Map<string, string>; problems: string[] } | string {
   let registry: unknown;
   try {
     registry = JSON.parse(readFileSync(join(root, REGISTRY), "utf8"));
   } catch {
     return `${REGISTRY} cannot be read as the operation inventory`;
   }
-  const listed = (registry as { operations?: unknown }).operations;
+  const listed = (registry as { operations?: unknown } | null)?.operations;
   if (!Array.isArray(listed)) return `${REGISTRY} lists no operations array`;
   const kinds = new Map<string, string>();
-  for (const entry of listed as { opId?: unknown; kind?: unknown }[])
-    if (typeof entry.opId === "string" && typeof entry.kind === "string")
-      kinds.set(entry.opId, entry.kind);
-  return kinds;
+  const problems: string[] = [];
+  listed.forEach((entry: unknown, at) => {
+    const { opId, kind } = (entry ?? {}) as { opId?: unknown; kind?: unknown };
+    if (typeof opId !== "string" || typeof kind !== "string")
+      problems.push(
+        `${REGISTRY} operation entry ${at} has no string opId and kind`,
+      );
+    else if (kinds.has(opId))
+      problems.push(`${REGISTRY} lists ${opId} more than once`);
+    else kinds.set(opId, kind);
+  });
+  return { kinds, problems };
 }
 
 /** Where the catalog's headings and the machine-checked registry (the
@@ -100,11 +112,12 @@ export function inventoryProblems(root: string): string[] {
   const problems = headingProblems(root);
   const registered = registryKinds(root);
   if (typeof registered === "string") return [...problems, registered];
+  problems.push(...registered.problems);
   const catalog = new Map(
     readCatalogOperations(root).map((op) => [op.id, op.kind]),
   );
   for (const [id, kind] of catalog) {
-    const other = registered.get(id);
+    const other = registered.kinds.get(id);
     if (other === undefined)
       problems.push(`${id} is in the catalog but not in ${REGISTRY}`);
     else if (other !== kind)
@@ -112,7 +125,7 @@ export function inventoryProblems(root: string): string[] {
         `${id} is "${kind}" in the catalog but "${other}" in ${REGISTRY}`,
       );
   }
-  for (const id of registered.keys())
+  for (const id of registered.kinds.keys())
     if (!catalog.has(id))
       problems.push(`${id} is in ${REGISTRY} but not in the catalog`);
   return problems;

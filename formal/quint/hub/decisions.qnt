@@ -9,14 +9,14 @@ module hubDecisions {
     open: bool,
     answers: Set[Answer],   // answers received, each for the occurrence it saw
     terminals: List[Terminal], // every terminal write, repeats included
-    refusals: int,          // late answers against a closed occurrence that were refused
+    refused: Set[int],      // occurrences whose raced late answer was refused
     misapplied: bool,
   }
 
   var s: State
 
   action init = s' = {
-    occurrence: 1, open: true, answers: Set(), terminals: List(), refusals: 0, misapplied: false,
+    occurrence: 1, open: true, answers: Set(), terminals: List(), refused: Set(), misapplied: false,
   }
 
   // A person answers the occurrence they were shown.
@@ -51,15 +51,18 @@ module hubDecisions {
 
   // An answer that raced expiry. The safe form finds the occurrence closed,
   // refuses it and writes no terminal outcome; the faulty form writes a second
-  // terminal outcome. The refusal count makes the safe outcome observable.
+  // terminal outcome. The refused set makes the safe outcome observable per
+  // occurrence. Only an occurrence that expired can see a raced answer: one
+  // that was answered is closed by that answer, not by the race.
   action lateAnswer(recordWhenClosed: bool): bool = all {
     not(s.open),
     s.answers.exists(a => a.occurrence == s.occurrence),
-    s.refusals < 1,
+    s.terminals.indices().exists(i => s.terminals[i] == { occurrence: s.occurrence, kind: "expired" }),
+    not(s.refused.contains(s.occurrence)),
     s' = if (recordWhenClosed)
       { ...s, terminals: s.terminals.append({ occurrence: s.occurrence, kind: "answered" }) }
     else
-      { ...s, refusals: s.refusals + 1 },
+      { ...s, refused: s.refused.union(Set(s.occurrence)) },
   }
 
   action ask = all {
@@ -77,11 +80,11 @@ module hubDecisions {
   val answerAppliesToOwnOccurrence = not(s.misapplied)
   val safe = oneTerminalPerOccurrence and answerAppliesToOwnOccurrence
 
-  // Useful completion: the first occurrence expired, an answer that raced the
+  // Useful completion: the first occurrence expired, an answer that raced that
   // expiry was refused, the question was asked again and its own answer applied
   // to the second occurrence.
   val completed =
-    s.refusals == 1 and
+    s.refused.contains(1) and
     s.terminals.indices().exists(i => s.terminals[i] == { occurrence: 1, kind: "expired" }) and
     s.terminals.indices().exists(i => s.terminals[i] == { occurrence: 2, kind: "answered" })
   val notCompleted = not(completed)

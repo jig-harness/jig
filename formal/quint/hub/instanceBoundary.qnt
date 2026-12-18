@@ -92,9 +92,12 @@ module hubInstanceBoundary {
     s.delivered.forall(d => d.reader == d.origin and d.authorized) and
     s.effects.forall(e => e.actor == e.target and e.authorized)
 
-  // Useful completion: instance a read its own answer, then its grant was
-  // revoked, and instance b still read its own answer afterwards.
+  // Useful completion: instance a applied an effect to itself and read its own
+  // answer, then its grant was revoked, and instance b still read its own
+  // answer afterwards. The effect keeps the effect invariant from holding
+  // vacuously on the safe path.
   val completed =
+    s.effects.contains({ actor: "a", target: "a", authorized: true }) and
     s.delivered.contains({ reader: "a", origin: "a", authorized: true }) and
     s.survivorRead and
     not(s.grantA) and s.grantB

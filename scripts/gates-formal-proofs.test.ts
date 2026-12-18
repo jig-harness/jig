@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
@@ -64,9 +64,21 @@ test("a selected formal proof job runs the bounded Hub models and cannot skip th
   expect(models?.env?.JIG_REQUIRE_APALACHE).toBe("1");
   expect(models?.run).toContain("JAVA_HOME_21_X64");
   const tests = steps.find((step) =>
-    step.run?.includes("bun run test tools/formal/hub-models/run"),
+    step.run?.includes("bun run test --parallel=2 tools/formal/hub-models/run"),
   );
   expect(tests?.env?.JIG_REQUIRE_APALACHE).toBe("1");
+  // The filter is a path prefix, so it must be that command's own line and
+  // must select every real-run suite in the directory: a narrower filter
+  // would skip suites while the job stays green.
+  const filter = "tools/formal/hub-models/run";
+  const commands = (tests?.run ?? "").split("\n").map((line) => line.trim());
+  expect(commands).toContain(`bun run test --parallel=2 ${filter}`);
+  const suites = readdirSync(join(root, "tools/formal/hub-models")).filter(
+    (name) => /^run.*\.test\.ts$/.test(name),
+  );
+  expect(suites.length).toBeGreaterThan(1);
+  for (const suite of suites)
+    expect(`tools/formal/hub-models/${suite}`.startsWith(filter)).toBe(true);
 });
 
 test("the model run record is uploaded from its hidden directory", async () => {
@@ -88,4 +100,22 @@ test("the formal area covers every document the Hub model checker reads", async 
   // the static check that compares the index against them.
   expect(paths).toContain("design/hub-verification.md");
   expect(paths).toContain("design/hub-protocol/**");
+});
+
+test("a change to a helper the Hub model checker runs on selects the formal area", async () => {
+  const { resolveAreas, readCatalog } = await import("./change-areas.ts");
+  const doc = readCatalog(join(root, ".config/change-areas.yaml")) as {
+    areas: Parameters<typeof resolveAreas>[1];
+  };
+  for (const path of [
+    "tools/packages/child.ts",
+    "lib/tree-root.ts",
+    "lib/bounded-shell.ts",
+    "lib/cli.ts",
+    "plugin/shared/guards.ts",
+    "plugin/shared/outcome.ts",
+    "plugin/shared/time.ts",
+    "design/hub-protocol/verification-matrix.md",
+  ])
+    expect(resolveAreas([path], doc.areas).areas, path).toContain("formal");
 });

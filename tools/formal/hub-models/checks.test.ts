@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,6 +14,7 @@ import {
   judge,
   planIndex,
   reproduceCommand,
+  runCheck,
   shellQuote,
   traceProblem,
 } from "./checks.ts";
@@ -210,6 +218,50 @@ describe("the verdict of one run", () => {
         ),
       ),
     ).toContain("state 1");
+  });
+});
+
+describe("a trace whose states only inherit the declared variable", () => {
+  test("an inherited property name is not a value", () => {
+    const marker = { "#meta": { format: "ITF" } };
+    expect(
+      traceProblem(
+        trace(
+          JSON.stringify({
+            ...marker,
+            vars: ["constructor"],
+            states: [{}, {}],
+          }),
+        ),
+      ),
+    ).toContain("lacks a value for a declared variable");
+  });
+});
+
+describe("the directory a check writes under", () => {
+  test("a symbolic link on the way to the trace or work directory is refused", async () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-owned-"));
+    const outside = mkdtempSync(join(tmpdir(), "jig-outside-"));
+    dirs.push(root, outside);
+    mkdirSync(join(root, "out"), { recursive: true });
+    symlinkSync(outside, join(root, "out", "traces"));
+    const loaded = loadIndex(REPO).index;
+    if (loaded === undefined) throw new Error("index");
+    await expect(
+      runCheck(base, { root, outDir: "out", index: loaded, env: {} }, 1000),
+    ).rejects.toThrow("symbolic link");
+    // Nothing was created through the link.
+    expect(existsSync(join(outside, "work"))).toBe(false);
+    const linkedOut = mkdtempSync(join(tmpdir(), "jig-owned-"));
+    dirs.push(linkedOut);
+    symlinkSync(outside, join(linkedOut, "out"));
+    await expect(
+      runCheck(
+        base,
+        { root: linkedOut, outDir: "out", index: loaded, env: {} },
+        1000,
+      ),
+    ).rejects.toThrow("resolves outside the repository");
   });
 });
 

@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
 import { currentMs } from "../../../plugin/shared/time.ts";
@@ -191,7 +199,8 @@ export function traceProblem(path: string): string | undefined {
     return "the counterexample trace holds fewer than two states";
   const bare = states.findIndex(
     (state) =>
-      !isRecord(state) || vars.some((name) => !(String(name) in state)),
+      !isRecord(state) ||
+      vars.some((name) => !Object.hasOwn(state, String(name))),
   );
   if (bare !== -1)
     return `state ${bare} of the counterexample trace lacks a value for a declared variable`;
@@ -315,12 +324,29 @@ function saidNothing(run: Run): boolean {
 }
 
 /** Every path this check creates or deletes lies strictly inside the directory
-    the run owns. */
-function assertOwned(owned: string, paths: readonly string[]): void {
-  const root = resolve(owned) + sep;
-  for (const path of paths)
-    if (!resolve(path).startsWith(root))
+    the run owns, that directory resolves (symlinks followed) to a place inside
+    the repository root, and no directory between them is a symbolic link. The
+    owned directory exists when this is called. */
+function assertOwned(
+  root: string,
+  owned: string,
+  paths: readonly string[],
+): void {
+  if (!realpathSync(owned).startsWith(realpathSync(root) + sep))
+    throw new Error(`${owned} resolves outside the repository`);
+  const inside = resolve(owned) + sep;
+  for (const path of paths) {
+    if (!resolve(path).startsWith(inside))
       throw new Error(`${path} lies outside the run's output directory`);
+    let dir = dirname(resolve(path));
+    while (dir + sep !== inside) {
+      if (existsSync(dir) && lstatSync(dir).isSymbolicLink())
+        throw new Error(
+          `${dir} is a symbolic link inside the output directory`,
+        );
+      dir = dirname(dir);
+    }
+  }
 }
 
 /** Run one check. The trace lands under `outDir/traces`. */
@@ -332,7 +358,8 @@ export async function runCheck(
   const traceRel = `${ctx.outDir}/traces/${spec.rule}-${spec.id}.itf.json`;
   const trace = join(ctx.root, traceRel);
   const work = join(ctx.root, ctx.outDir, "work", `${spec.rule}-${spec.id}`);
-  assertOwned(join(ctx.root, ctx.outDir), [trace, work]);
+  mkdirSync(join(ctx.root, ctx.outDir), { recursive: true });
+  assertOwned(ctx.root, join(ctx.root, ctx.outDir), [trace, work]);
   mkdirSync(dirname(trace), { recursive: true });
   mkdirSync(work, { recursive: true });
   rmSync(trace, { force: true });

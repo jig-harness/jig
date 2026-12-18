@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadIndex, refreshIndex } from "./index-file.ts";
+import { readQuintSource } from "./quint-source.ts";
 import { staticFindings } from "./static-check.ts";
 import {
   editFile,
@@ -234,7 +235,7 @@ describe("a broken index fails", () => {
       "proof no_such_theorem is not declared under formal/",
     );
     expect(found).toContain(
-      "replay reference tools/formal/missing.ts is not a file",
+      "replay reference tools/formal/missing.ts is not a runnable TypeScript file",
     );
     expect(found).toContain("a ready replay lists no test");
   });
@@ -252,7 +253,7 @@ describe("a broken index fails", () => {
       };
     });
     expect(problems(root).join("\n")).toContain(
-      "replay reference tools/formal/adapter is not a file",
+      "replay reference tools/formal/adapter is not a runnable TypeScript file",
     );
   });
 
@@ -287,6 +288,51 @@ describe("a broken index fails", () => {
     expect(found.join("\n")).toContain("in_block is not declared");
     expect(found.join("\n")).toContain("real.* is not a theorem name");
     expect(found.join("\n")).not.toContain("real_one");
+  });
+
+  test("a theorem named only inside a Lean string is not declared", () => {
+    const root = fresh();
+    mkdirSync(join(root, "formal/Fake"), { recursive: true });
+    writeFileSync(
+      join(root, "formal/Fake/T.lean"),
+      'def note : String := "a line with theorem in_string : True := x"\ndef other : String := "-- not a comment"\ntheorem real_one : True := trivial\n',
+    );
+    editIndex(root, (i) => {
+      ruleOf(i, "instance-boundary").proof = {
+        status: "proved",
+        obligation: "x",
+        theorems: ["in_string", "real_one"],
+      };
+    });
+    const found = problems(root).join("\n");
+    expect(found).toContain("in_string is not declared");
+    expect(found).not.toContain("real_one is not declared");
+  });
+
+  test("a replay named by a document is not runnable evidence", () => {
+    const root = fresh();
+    editIndex(root, (i) => {
+      ruleOf(i, "instance-boundary").replay = {
+        status: "ready",
+        obligation: "x",
+        adapter: "formal/README.md",
+        tests: ["formal/README.md"],
+      };
+    });
+    expect(problems(root).join("\n")).toContain(
+      "replay reference formal/README.md is not a runnable TypeScript file",
+    );
+  });
+
+  test("two checks that would write the same output name are refused", () => {
+    const root = fresh();
+    editIndex(root, (i) => {
+      const rule = ruleOf(i, "instance-boundary");
+      const fault = rule.faults[0];
+      if (fault === undefined) throw new Error("fault");
+      rule.faults.push({ ...fault, fault: `${fault.fault} again` });
+    });
+    expect(problems(root).join("\n")).toContain("would share the output name");
   });
 
   test("a placeholder issue number", () => {
@@ -371,6 +417,52 @@ describe("a broken index fails", () => {
     expect(found).toContain("lists OP-ID-01 more than once");
   });
 
+  test("an indented or mislabelled matrix row is reported, not skipped", () => {
+    const indented = fresh();
+    editFile(indented, "design/hub-protocol/verification-matrix.md", (text) =>
+      text.replace(
+        "| `OP-HOST-02` `host.ack` | B |",
+        "  | `OP-HOST-02` `host.ack` | B |\n | `OP-ID-01` `epoch.fetch` | A |",
+      ),
+    );
+    expect(problems(indented).join("\n")).toContain(
+      "lists OP-ID-01 more than once",
+    );
+    const wrongKind = fresh();
+    editFile(wrongKind, "design/hub-protocol/verification-matrix.md", (text) =>
+      text.replace(
+        "| `OP-HOST-02` `host.ack` | B |",
+        "| `OP-HOST-02` `unrelated.kind` | B |",
+      ),
+    );
+    expect(problems(wrongKind).join("\n")).toContain(
+      "operation row that is not in the form of its operation id, catalog kind and risk class",
+    );
+  });
+
+  test("an indented catalog heading is surfaced, and a malformed registry entry is reported", () => {
+    const root = fresh();
+    editFile(
+      root,
+      "design/hub-protocol/catalog-host-and-worker.md",
+      (text) => `${text}\n  ### \`OP-HOST-98\` - \`host.indented\` (v: 1)\n`,
+    );
+    expect(problems(root).join("\n")).toContain("outside the inventory");
+    const other = fresh();
+    editFile(other, "design/hub-protocol/schemas/registry.json", (text) => {
+      const registry = JSON.parse(text);
+      registry.operations.push(
+        null,
+        { opId: 3 },
+        { ...registry.operations[0] },
+      );
+      return JSON.stringify(registry);
+    });
+    const found = problems(other).join("\n");
+    expect(found).toContain("has no string opId and kind");
+    expect(found).toContain("more than once");
+  });
+
   test("a catalog heading the reader misses, and a kind that differs from the registry", () => {
     const root = fresh();
     editFile(
@@ -413,6 +505,27 @@ describe("a broken index fails", () => {
       ),
     );
     expect(problems(linkless).join("\n")).toContain(
+      "a row of the required-rules table has no linked boundary",
+    );
+    const noTarget = fresh();
+    editFile(noTarget, "design/hub-verification.md", (text) =>
+      text.replace(
+        "| [Scheduling](hosted-hub.md#what-makes-work-eligible) |",
+        "| [Scheduling] |",
+      ),
+    );
+    expect(problems(noTarget).join("\n")).toContain(
+      "a row of the required-rules table has no linked boundary",
+    );
+    // An indented row is still a row: it is read, not skipped.
+    const indented = fresh();
+    editFile(indented, "design/hub-verification.md", (text) =>
+      text.replace(
+        "| [Scheduling](hosted-hub.md#what-makes-work-eligible) |",
+        "  | [Scheduling] |",
+      ),
+    );
+    expect(problems(indented).join("\n")).toContain(
       "a row of the required-rules table has no linked boundary",
     );
   });
@@ -493,5 +606,15 @@ describe("refreshing digests", () => {
     const refreshed = refreshIndex(root, loaded, new Map());
     expect(refreshed.refusals).toEqual([]);
     expect(staticFindings(root, refreshed.index)).toEqual([]);
+  });
+});
+
+describe("reading a Quint source", () => {
+  test("a string holding a comment marker and a keyword declares nothing", () => {
+    const source = readQuintSource(
+      'module m {\n  val note = "contains action phantom and https://example.test"\n  action real = x\' = 1 // action fake\n  /* action blocked */\n}\n',
+    );
+    expect(source.actions).toEqual(["real"]);
+    expect(source.vals).toEqual(["note"]);
   });
 });

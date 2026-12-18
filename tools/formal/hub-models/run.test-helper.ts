@@ -54,7 +54,8 @@ if (!haveJava && process.env.JIG_REQUIRE_APALACHE === "1")
   });
 
 /** The rules at positions `from` up to `to` of the index run for real: each
-    gives its expected answer, and the run is recorded. */
+    gives its expected answer, and the run is recorded. The last slice is
+    open-ended (`to` is infinite), so a rule added to the index is run too. */
 export async function expectRulesPass(from: number, to: number): Promise<void> {
   const root = fresh();
   const index = loadIndex(root).index;

@@ -39,6 +39,10 @@ withJava("the bounded checks, run for real: bounds and deadlocks", () => {
     const failed = (outcome.record?.checks ?? []).filter(
       (c) => c.outcome === "fail",
     );
-    expect(failed.length).toBeGreaterThan(0);
+    // The deadlock itself fails the check, not some other end of the run.
+    expect(
+      failed.some((c) => /deadlock/.test(c.reason)),
+      JSON.stringify(failed.map((c) => c.reason)),
+    ).toBe(true);
   }, 120_000);
 });

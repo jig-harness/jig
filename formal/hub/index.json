@@ -17,7 +17,7 @@
       "model": {
         "path": "formal/quint/hub/instanceBoundary.qnt",
         "module": "hubInstanceBoundary",
-        "sha256": "5a12a2fcc61ab13c0c2f3f521da89f66463ff7a58c43f8fba207c51a4265e0c9"
+        "sha256": "b32629c7856a4e7c222560fd987056150bca9d2e721560f53f0f974383241cbd"
       },
       "bounds": {
         "maxSteps": 8,
@@ -601,7 +601,7 @@
       "model": {
         "path": "formal/quint/hub/recovery.qnt",
         "module": "hubRecovery",
-        "sha256": "f1e21ddc9822db88647426f9d0bc8b3a1cb0fa51f9560df8938f8bbdbf1e6a15"
+        "sha256": "7bd7a389f30fec602ad2b50416c7c618119a94348dd1ead0ddc5a53e9aa4b6c8"
       },
       "bounds": {
         "maxSteps": 14,
@@ -763,7 +763,7 @@
       "model": {
         "path": "formal/quint/hub/dependencyRecovery.qnt",
         "module": "hubDependencyRecovery",
-        "sha256": "ec3695f975c0b6134420a98f3b03100f9ba1ccd348c85c85cdc1c05cbeaefcad"
+        "sha256": "fa478df460a50292b24580fc0d380160d968d265184756de142e6e0f31604e92"
       },
       "bounds": {
         "maxSteps": 10,
@@ -895,7 +895,7 @@
       "model": {
         "path": "formal/quint/hub/decisions.qnt",
         "module": "hubDecisions",
-        "sha256": "9df03acf11c1e416233934a63472d750c1295ce2aeb98f079d50c1f4a9bc0ae8"
+        "sha256": "6215299c28612a6d750248924bf3a78ed800f23f9cae215b3eacdd29175da7ab"
       },
       "bounds": {
         "maxSteps": 10,
