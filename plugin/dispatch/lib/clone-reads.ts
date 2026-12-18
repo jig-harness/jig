@@ -24,7 +24,8 @@ import type { CloneRead } from "../../shared/clone-remote.ts";
 import { type ForgeRefs, forgeRefs } from "../../shared/clone-refs.ts";
 import { log } from "../../shared/log.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { branchHead, defaultBranchFile } from "./forge.ts";
+import { branchHead } from "./forge.ts";
+import { defaultBranchFile } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import { secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget } from "./types.ts";
 

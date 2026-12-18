@@ -591,6 +591,7 @@ areas:
           - "plugin/skills/changelog/scripts/markdown-blocks.ts"
           - "plugin/skills/changelog/scripts/formats.ts"
           - "plugin/skills/changelog/scripts/config.ts"
+          - "plugin/.claude-plugin/plugin.json"
         command: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --write"
         check: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --check"
         parallel: true
@@ -616,6 +617,7 @@ areas:
         source:
           - "plugin/skills/docs/scripts/index/generate-index.ts"
           - "plugin/skills/docs/__tests__/fixtures/index/docs/**/*.md"
+          - ".config/jig.yaml"
         command: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts\""
         check: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts --check\""
         parallel: true
@@ -796,7 +798,7 @@ areas:
   # same dependents from the package manifests, and a consumer never implies
   # another consumer.
   package-protocol:
-    title: "Stand-in shared protocol (internal, no release line)"
+    title: "Shared protocol: the hosted hub contract and stand-in messages (internal, no release line)"
     category: library
     paths: ["packages/protocol/**"]
     workspace: ["packages/protocol"]
@@ -804,7 +806,24 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      # tools/design holds the contract check, which holds the declarations
+      # to the frozen schemas and compares the generated validators.
+      ownTests: "bun run test ./tools/packages/ ./packages/protocol/ ./tools/design/"
+
+  # The frozen hub contract (schemas, fixtures, traces, registry) is documentation
+  # by path, but the portable declarations under packages/protocol must still
+  # reproduce it: an edit here selects the contract check, so a contract change
+  # made on this side alone fails the same comparison as one made in the package.
+  hub-protocol-frozen:
+    title: "Frozen hosted hub protocol documents (compared with the portable declarations)"
+    category: library
+    paths: ["design/hub-protocol/**"]
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/design/ ./packages/protocol/"
 
   package-harness:
     title: "Stand-in local harness package"
@@ -906,8 +925,10 @@ areas:
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
-          Compiled from the Lean 4 models under formal/ by Lake and replayed
-          against the TypeScript implementation by tools/formal/. Skips
+          Compiled from the Lean 4 models under formal/ by Lake. Only the
+          drive lease vectors are replayed against the TypeScript
+          implementation (by tools/formal/); the delegated-merge vectors are
+          checked for freshness alone. Skips
           with a warning locally when lake is absent; CI enforces freshness
           with JIG_REQUIRE_LEAN=1 in the formal-proofs job.
 
@@ -1003,7 +1024,7 @@ areas:
           - "biome.json"
           - "package.json"
           - "bun.lock"
-          - "plugin/send/lib/verb-values.ts"
+          - "plugin/shared/send-verb-values.ts"
           - "plugin/shared/address.ts"
           - "plugin/shared/autonomy-values.ts"
           - "lib/findings.ts"
@@ -1031,8 +1052,8 @@ areas:
           - "plugin/dispatch/lib/log-ended.ts"
           - "plugin/dispatch/lib/labels.ts"
           - "plugin/dispatch/lib/contention.ts"
-          - "plugin/dispatch/lib/steward-record-shapes.ts"
-          - "plugin/dispatch/lib/steward-record-values.ts"
+          - "plugin/shared/records/steward-record-shapes.ts"
+          - "plugin/shared/records/steward-record-values.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
           - "plugin/ask/lib/drive.ts"
@@ -1172,7 +1193,7 @@ areas:
       profile: deep
     generated:
       - outputs: ["bun.lock"]
-        source: ["package.json"]
+        source: ["package.json", "packages/*"]
         command: "bun install"
         check: "bun install --frozen-lockfile --dry-run --silent"
         parallel: true
@@ -1285,7 +1306,7 @@ areas:
       separateSuite: true
     generated:
       - outputs: ["website/bun.lock"]
-        source: ["website/package.json"]
+        source: ["website/package.json", "packages/*"]
         command: "bun install --cwd website"
         check: "bun install --cwd website --frozen-lockfile --dry-run --silent"
         parallel: true

@@ -34,7 +34,7 @@ import {
   duration,
   LOCAL_LOOP_DEFAULT_MS,
   localInterval,
-} from "./lib/duration.ts";
+} from "../shared/duration.ts";
 
 /** A positive whole number: a pull request's, or a comment's id. */
 const countValue = (metavar: "PR" | "ID"): ValueParser<"sync", number> => ({

@@ -9,7 +9,7 @@ import { inTransaction, stateDb } from "./state.ts";
 import type { FramedResult } from "./framed-result.ts";
 import { refreshEndedAfterResult } from "./closing-report-store.ts";
 import { currentIso } from "../../shared/time.ts";
-import { RATE_LIMIT_WAIT, type WaitFor } from "./wait-for.ts";
+import { RATE_LIMIT_WAIT, type WaitFor } from "../../shared/pickup-wait-for.ts";
 
 /** A record's recorded answer; `null` when none. */
 export function readResult(

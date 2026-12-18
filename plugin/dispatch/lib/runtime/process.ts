@@ -32,7 +32,7 @@ import { parseGitWorktreeList } from "../../../shared/orca-workspace/git.ts";
 import { run } from "../../../shared/proc.ts";
 import { localProbe } from "./local-probe.ts";
 import { readLaunches, type ReadRecord } from "../launches.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { verifyPullRequestWorkspace } from "./orca-pr-workspace.ts";
 import { orcaEndRun } from "./orca-end-run.ts";
 import { orcaCommandOrInstalled } from "../../../shared/orca.ts";

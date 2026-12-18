@@ -19,7 +19,7 @@
 import type { ActionBook } from "../failures.ts";
 import { createLabel, type LabelEditFailure } from "../forge.ts";
 import type { LabelSpec } from "../labels.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import {
   OWNER_EFFECT_MS,
   OWNER_WAIT,

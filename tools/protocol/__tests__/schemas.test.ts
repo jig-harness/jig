@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkedRecords } from "../../../plugin/dispatch/lib/steward.ts";
+import { checkedRecords } from "../../../plugin/shared/records/steward-record-check.ts";
 import {
   childWatermark,
   encodeEpicAcceptClaim,

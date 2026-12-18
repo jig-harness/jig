@@ -6,7 +6,7 @@ import {
   type TrackerRateLimited,
 } from "../../../shared/outbound/budget.ts";
 import { isoFromMs } from "../../../shared/time.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { Unplaced } from "../types.ts";
 import { noCredentialFailure, scopeFailureRow } from "./scope-failures.ts";
 import type { ServedView } from "./served-reads.ts";

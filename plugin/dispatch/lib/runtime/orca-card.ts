@@ -63,7 +63,7 @@ import {
   type Suppression,
 } from "../notice-records.ts";
 import { carries, holdsNotice, workspaceLabel } from "../notices.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { currentMs } from "../../../shared/time.ts";
 import type { NoticeCause, RepoReport, RepoTarget } from "../types.ts";
 import { OWNER_WAIT } from "../owner-effects.ts";

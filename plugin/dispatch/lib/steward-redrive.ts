@@ -1,7 +1,7 @@
 /** Guards and durable limits for the steward's extra CI flake re-drive. */
 import { isMapping } from "../../shared/config-layers.ts";
 import type { StewardSettings } from "./steward-config.ts";
-import type { StewardKindName } from "./steward-record-values.ts";
+import type { StewardKindName } from "../../shared/records/steward-record-values.ts";
 import { stateRoot } from "../receipts.ts";
 import { parseMs } from "../../shared/time.ts";
 import { stateDb } from "./state.ts";

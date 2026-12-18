@@ -87,7 +87,7 @@ export const PR_TRIGGERS = {
   pull_request: {
     types: ["opened", "synchronize", "reopened", "labeled", "unlabeled"],
   },
-  push: { branches: ["main"] },
+  push: { branches: ["main", "hub-1.0"] },
 };
 export const NIGHTLY_TRIGGERS = {
   schedule: [{ cron: "17 3 * * *" }],

@@ -13,9 +13,9 @@ through. This tool does those steps through Orca's command-line tool, in
 Orca on this machine or on a paired Orca server, and opening the same work
 twice ends in the same place as opening it once.
 
-It is machine tooling, like the [launcher](../launcher/README.md), which uses
-it as its `orca` provider: it runs from a checkout of this repository, not
-from the plugin. The rules it opens a branch's worktree by, and runs the
+It is machine tooling: it runs from a checkout of this repository, not from
+the plugin. (The workspace launcher that once used it as its `orca` provider
+left with the `hub-1.0` cutover and lives on `main`.) The rules it opens a branch's worktree by, and runs the
 create hook once by, live in the plugin
 ([plugin/shared/orca-workspace/](../../plugin/shared/orca-workspace/open.ts)),
 so plugin code that opens an Orca workspace follows the same ones. Herdr remains the [workspace runtime](../../GLOSSARY.md)
@@ -160,7 +160,7 @@ Each command holds itself to a time limit: every git and Orca call and hook
 run is cut to the time left, so a run ends at its limit, saying so, however
 many steps it took. `open` allows for the create hook (15 minutes, since a
 dependency install is slow), a wait on another open's start of the agent,
-and the calls around them; the launcher's budget is that limit plus the
+and the calls around them; a caller's budget is that limit plus the
 connection around it.
 
 Exit codes: 0 done; 1 a step failed, and the message says what to do; 2
@@ -265,7 +265,7 @@ repositories is two starts, and so are two agents on one key.
   none.
 
 The record is per machine: two machines opening the same key on one server
-each start an agent. One launcher machine per server keeps it to one.
+each start an agent. One machine opening for each server keeps it to one.
 
 ## Orca on a host
 
@@ -298,8 +298,7 @@ Linux host reached as `build-box` at a private address `100.64.1.20`:
    `origin/HEAD`:
    `orca-ide repo set-base-ref --repo name:my-service --ref origin/develop`.
 
-Then `--environment build-box --ssh build-box` opens worktrees there, and
-the launcher's `orca` settings (`environment`, `ssh`) do the same.
+Then `--environment build-box --ssh build-box` opens worktrees there.
 
 ## What it relies on in Orca
 

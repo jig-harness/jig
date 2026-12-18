@@ -4,6 +4,7 @@
  * the pull request's head, and only once per run.
  */
 import { describe, expect, test } from "bun:test";
+import { checkedRecords } from "../../shared/records/steward-record-check.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +24,6 @@ import type {
   PullRequestChecks,
 } from "../lib/steward-evidence-forge.ts";
 import {
-  checkedRecords,
   keepStewardRun,
   stewardRecords,
   submitStewardRecords,

@@ -54,7 +54,7 @@ const OP_ID_RE = /\bOP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2}\b/g;
 const DETAIL_HEADING_RE =
   /^### `(OP-(?:ID|SRC|VIEW|HOST|WORK|EFF|EXT)-\d{2})`/gm;
 const SCAR_LABEL_RE = /\bD(?:[1-9]|1[0-2])\b/;
-const TRACE_JSON_BLOCK_RE =
+export const TRACE_JSON_BLOCK_RE =
   /(?:<!--\s*schema:\s*([^\s]+)\s*-->\r?\n)?```json\r?\n([\s\S]*?)```/g;
 const SUB_CATALOGS = [
   "catalog-identity-and-sources.md",

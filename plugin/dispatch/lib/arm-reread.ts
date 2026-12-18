@@ -23,7 +23,7 @@
 import { ok, type Failure, type Outcome } from "../../shared/outcome.ts";
 import { parseMs } from "../../shared/time.ts";
 import { waitStreak } from "./followup-waits.ts";
-import { runWord, type WorkflowRun } from "./wait-for.ts";
+import { runWord, type WorkflowRun } from "../../shared/pickup-wait-for.ts";
 import type { ReadRecord } from "./launches.ts";
 import {
   finishedRuns,
