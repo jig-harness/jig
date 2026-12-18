@@ -2,6 +2,7 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -161,6 +162,36 @@ exit 1
     rmSync(lock, { force: true });
   }
   expect(existsSync(calls)).toBe(false);
+});
+
+test("a stale warmup lock that cannot be removed fails the warmup", async () => {
+  const calls = join(tempDir("jig-warm-calls-"), "calls.log");
+  const bin = fakeBin(
+    "bunx",
+    `#!/bin/sh
+echo called >> '${calls}'
+printf 'found a counterexample\n  ❌ violated\n' >&2
+exit 1
+`,
+  );
+  const quintHome = join(bin, "quint");
+  const lock = lockOf(quintHome);
+  // A directory at the lock path cannot be claimed and is not a file that
+  // rmSync removes, so the stale removal fails instead of releasing the lock.
+  mkdirSync(lock);
+  utimesSync(lock, 1, 1);
+  dirs.push(lock);
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    QUINT_HOME: quintHome,
+  };
+  const scratch = tempDir("jig-warm-scratch-");
+  await expect(
+    warmRustEvaluator({ tools, timeoutMs: 5000 }, env, scratch, undefined),
+  ).rejects.toThrow();
+  expect(existsSync(calls)).toBe(false);
+  expect(existsSync(lock)).toBe(true);
 });
 
 test("a warmup probe that finds no counterexample fails the warmup", async () => {

@@ -63,7 +63,9 @@ function claim(lock: string): boolean {
 
 /** Hold the warmup lock while the probe runs, waiting for another holder;
     returns the release, or undefined when the wait ran out. A lock older
-    than any probe may run is stale. */
+    than any probe may run is stale. Only a lock that disappeared between
+    the claim and the stat is retried; any other filesystem error fails the
+    warmup, and the deadline is checked on every iteration. */
 async function takeLock(
   lock: string,
   waitMs: number,
@@ -71,16 +73,17 @@ async function takeLock(
   const deadline = currentMs() + waitMs;
   for (;;) {
     if (claim(lock)) return () => rmSync(lock, { force: true });
+    if (currentMs() >= deadline) return undefined;
     try {
       if (currentMs() - statSync(lock).mtimeMs > waitMs) {
         rmSync(lock, { force: true });
         continue;
       }
-    } catch {
+    } catch (error) {
       // Another holder released it between the claim and the stat.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       continue;
     }
-    if (currentMs() >= deadline) return undefined;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
 }
