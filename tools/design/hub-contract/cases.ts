@@ -389,6 +389,63 @@ function sourceIssues(c: ContractCase, root: string): string[] {
     : [`${c.id}: source ${file} has no heading #${anchor}`];
 }
 
+/** How a case's operation differs from its registry entry. */
+function identityIssues(c: ContractCase, entry: RegistryEntry): string[] {
+  return (["kind", "version", "audience"] as const)
+    .filter((key) => entry[key] !== c.operation[key])
+    .map(
+      (key) =>
+        `${c.id}: ${c.operation.opId} ${key} is ${String(entry[key])} in the registry, ${String(c.operation[key])} in the case`,
+    );
+}
+
+/** How a case's workflows depart from the inventory and operation mapping. */
+function workflowIssues(c: ContractCase, protocol: Protocol): string[] {
+  const opId = c.operation.opId;
+  const relying = protocol.operationWorkflows.get(opId);
+  if (relying === undefined)
+    return [`${c.id}: ${opId} has no workflows in the operation mapping`];
+  return [
+    ...c.workflows
+      .filter((workflow) => !protocol.workflows.has(workflow))
+      .map(
+        (workflow) => `${c.id}: workflow ${workflow} is not in the inventory`,
+      ),
+    ...c.workflows
+      .filter(
+        (workflow) =>
+          protocol.workflows.has(workflow) && !relying.has(workflow),
+      )
+      .map(
+        (workflow) => `${c.id}: workflow ${workflow} does not rely on ${opId}`,
+      ),
+    ...[...relying]
+      .filter((workflow) => !c.workflows.includes(workflow))
+      .map(
+        (workflow) =>
+          `${c.id}: missing workflow ${workflow} that relies on ${opId}`,
+      ),
+  ];
+}
+
+/** How a case's request departs from its operation's request schema. */
+function requestIssues(
+  c: ContractCase,
+  protocol: Protocol,
+  entry: RegistryEntry,
+): string[] {
+  const ref = entry.requestSchemaRef;
+  if (!ref) return [];
+  const errors = protocol.validate(ref, c.request.body);
+  if (errors === undefined) return [`${c.id}: no schema ${ref}`];
+  const hostile = expectedCode(c) === "invalid-request";
+  if (errors.length > 0 && !hostile)
+    return [`${c.id}: request breaks ${ref}: ${errors.join("; ")}`];
+  if (errors.length === 0 && hostile)
+    return [`${c.id}: request meant to be invalid passes ${ref}`];
+  return [];
+}
+
 /** How a case's mapping to the protocol and workflows fails, if it does. */
 export function mappingIssues(
   c: ContractCase,
@@ -397,42 +454,12 @@ export function mappingIssues(
 ): string[] {
   const entry = protocol.registry.get(c.operation.opId);
   if (!entry) return [`${c.id}: ${c.operation.opId} is not in the registry`];
-  const issues: string[] = [];
-  for (const key of ["kind", "version", "audience"] as const)
-    if (entry[key] !== c.operation[key])
-      issues.push(
-        `${c.id}: ${c.operation.opId} ${key} is ${String(entry[key])} in the registry, ${String(c.operation[key])} in the case`,
-      );
-  const relying = protocol.operationWorkflows.get(c.operation.opId);
-  if (relying === undefined)
-    issues.push(
-      `${c.id}: ${c.operation.opId} has no workflows in the operation mapping`,
-    );
-  for (const workflow of c.workflows) {
-    if (!protocol.workflows.has(workflow))
-      issues.push(`${c.id}: workflow ${workflow} is not in the inventory`);
-    else if (relying !== undefined && !relying.has(workflow))
-      issues.push(
-        `${c.id}: workflow ${workflow} does not rely on ${c.operation.opId}`,
-      );
-  }
-  for (const workflow of relying ?? [])
-    if (!c.workflows.includes(workflow))
-      issues.push(
-        `${c.id}: missing workflow ${workflow} that relies on ${c.operation.opId}`,
-      );
-  issues.push(...sourceIssues(c, root));
-  if (entry.requestSchemaRef) {
-    const ref = entry.requestSchemaRef;
-    const errors = protocol.validate(ref, c.request.body);
-    const hostile = expectedCode(c) === "invalid-request";
-    if (errors === undefined) issues.push(`${c.id}: no schema ${ref}`);
-    else if (errors.length > 0 && !hostile)
-      issues.push(`${c.id}: request breaks ${ref}: ${errors.join("; ")}`);
-    else if (errors.length === 0 && hostile)
-      issues.push(`${c.id}: request meant to be invalid passes ${ref}`);
-  }
-  return issues;
+  return [
+    ...identityIssues(c, entry),
+    ...workflowIssues(c, protocol),
+    ...sourceIssues(c, root),
+    ...requestIssues(c, protocol, entry),
+  ];
 }
 
 /** The coded failure a case expects, if it expects one. */
