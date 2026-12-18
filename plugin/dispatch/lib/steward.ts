@@ -4,7 +4,6 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { isMapping } from "../../shared/config-layers.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { matches } from "../../shared/shapes.ts";
 import type { PoolIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { stateRoot } from "../receipts.ts";
 import { stateDb } from "./state.ts";
@@ -16,16 +15,8 @@ import type { StewardReleaseEvidence } from "./steward-release-evidence.ts";
 import type { UnreportedRun } from "./steward-causes.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
 import { inTransaction } from "../../shared/records/db.ts";
-import {
-  STEWARD_LIST_SHAPE,
-  STEWARD_REASONED_SHAPE,
-  STEWARD_RECORD_SHAPE,
-  type StewardRecord,
-} from "./steward-record-shapes.ts";
-import {
-  STEWARD_COMMON_FIELDS,
-  STEWARD_RECORD_KINDS,
-} from "./steward-record-values.ts";
+import { checkedRecords } from "../../shared/records/steward-record-check.ts";
+import type { StewardRecord } from "../../shared/records/steward-record-shapes.ts";
 
 export type { StewardRecord };
 
@@ -300,43 +291,6 @@ export function backlogHash(members: readonly BacklogMember[]): string {
       ),
     )
     .digest("hex");
-}
-
-/** The fields a record of `kind` may carry, or none for a kind the steward has not. */
-function fieldsOf(kind: string): readonly string[] | undefined {
-  if (!Object.hasOwn(STEWARD_RECORD_KINDS, kind)) return undefined;
-  const own = STEWARD_RECORD_KINDS[kind as keyof typeof STEWARD_RECORD_KINDS];
-  return [...Object.keys(STEWARD_COMMON_FIELDS), ...Object.keys(own.fields)];
-}
-
-/**
- * The records of a submission, or why it is refused: the first record that
- * does not read refuses the whole submission. Each record is checked for its
- * reason, then for its kind and the names of its fields, then against its
- * kind's shape (`steward-record-shapes.ts`).
- */
-export function checkedRecords(
-  value: unknown,
-): Outcome<StewardRecord[], "invalid"> {
-  if (!matches(STEWARD_LIST_SHAPE, value))
-    return failed(
-      "invalid",
-      "the steward submits at most 100 records as a JSON array",
-    );
-  for (const r of value) {
-    if (!matches(STEWARD_REASONED_SHAPE, r))
-      return failed("invalid", "each steward record needs a reason");
-    const kind = (r as { kind?: unknown }).kind;
-    const keys = typeof kind === "string" ? fieldsOf(kind) : undefined;
-    if (!keys || Object.keys(r).some((k) => !keys.includes(k)))
-      return failed(
-        "invalid",
-        "the steward record kind or fields are not allowed",
-      );
-    if (!matches(STEWARD_RECORD_SHAPE, r))
-      return failed("invalid", "a steward record has invalid values");
-  }
-  return ok(value as StewardRecord[]);
 }
 
 /** A drive reserved for a person or parked by the registry never becomes a steward retry. */

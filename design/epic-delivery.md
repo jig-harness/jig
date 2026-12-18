@@ -830,7 +830,7 @@ tests, documentation, and the audit where applicable.
    lease expiry, supersession by a newer `epic-accept-request`, and request
    consumption recorded in the claim before launch), add
    `jig send pickup@<owner>/<name> <EPIC> accept` (updating
-   `plugin/send/lib/verb-values.ts`, regenerating
+   `plugin/shared/send-verb-values.ts`, regenerating
    [addresses.md](../plugin/protocol/addresses.md), and updating
    `plugin/skills/operator/SKILL.md`), wire `epic-acceptance-needed` /
    `epic-acceptance-ready` / `epic-acceptance-followups` /

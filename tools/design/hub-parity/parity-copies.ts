@@ -25,6 +25,13 @@ export function removeParityCopies(): void {
     rmSync(dir, { recursive: true, force: true });
 }
 
+/** A fresh empty directory that `removeParityCopies` deletes. */
+export function tempParityDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  copies.push(dir);
+  return dir;
+}
+
 /** A fresh copy of the parity record in a temporary directory. */
 export function copyParity(): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-parity-"));
