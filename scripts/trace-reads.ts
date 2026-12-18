@@ -107,6 +107,12 @@ const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
 const PROC_INDIRECT =
   /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:(?:cwd|root)(?:\/|$)|fd\/\d+\/)/;
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
+/**
+ * What strace writes when it detaches from a process still running at the end
+ * of the trace: the call it was in already printed its arguments on its
+ * `<unfinished ...>` line, so the marker adds no access.
+ */
+const DETACHED = /^\d+\s+\?\?\?\( <detached \.\.\.>\s*$/;
 /** A path named relative to a descriptor: `AT_FDCWD` bare or annotated, or an annotated descriptor. */
 const DIRFD_PATH =
   /(?<!\d)(?:AT_FDCWD(?:<((?:[^>\\]|\\.)*)>)?|-?\d+<((?:[^>\\]|\\.)*)>),\s*"((?:[^"\\]|\\.)*)"/g;
@@ -441,7 +447,7 @@ export function parseTrace(log: string, root: string): ParsedTrace {
   for (const text of log.split("\n")) {
     const line = lineOf(text);
     if (line) reader.read(line);
-    else if (text.trim()) unread.push(text);
+    else if (text.trim() && !DETACHED.test(text)) unread.push(text);
   }
   reader.finish();
   if (unread.length)

@@ -210,6 +210,23 @@ describe("parsing a trace", () => {
       'the trace held 1 line(s) the audit could not read, the first: "strace: an unexpected message"',
     ]);
   });
+
+  test("strace's mark of a process it detached from is no unread line", () => {
+    const parsed = parseTrace(
+      [
+        `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY <unfinished ...>`,
+        `10 ???( <detached ...>`,
+        ``,
+      ].join("\n"),
+      ROOT,
+    );
+    expect(parsed.blind).toEqual([]);
+    expect(parsed.accesses).toHaveLength(1);
+    // Anything else shaped like it is still reported.
+    expect(parseTrace(`10 ???( <something else ...>`, ROOT).blind).toHaveLength(
+      1,
+    );
+  });
 });
 
 describe.skipIf(
