@@ -12,7 +12,7 @@
  */
 import { describe, expect } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { PICK_DIGESTS } from "./fixture-picks.ts";
+import { PICK_DIGESTS } from "../fixture-picks.ts";
 import { open, settled, shortControls, shows, until } from "./browser-page.ts";
 import { browserSuite, LAPTOP, PHONE, TIMEOUT } from "./browser-suite.ts";
 
