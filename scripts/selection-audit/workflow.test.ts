@@ -68,6 +68,7 @@ function expectDownloadOutcomeWired(step: Step | undefined): void {
 function expectRecordSteps(
   wf: { jobs: Record<string, Job> },
   id: string,
+  producer: string,
 ): void {
   const jobSteps = (wf.jobs[id]?.steps ?? []).filter(isRecord);
   const recordSteps = jobSteps.filter(
@@ -84,11 +85,12 @@ function expectRecordSteps(
     };
     if (env[AUDIT_PRODUCER_ENV] !== undefined)
       auditEnv[AUDIT_PRODUCER_ENV] = env[AUDIT_PRODUCER_ENV];
+    // The allowlist accepts any job's producer name; each job must carry its own.
     expect({
       id,
-      hasProducer: env[AUDIT_PRODUCER_ENV] !== undefined,
+      producer: env[AUDIT_PRODUCER_ENV],
       allowed: nightlyEnvAllowed(auditEnv, "step", false),
-    }).toEqual({ id, hasProducer: true, allowed: true });
+    }).toEqual({ id, producer, allowed: true });
   }
   const upload = jobSteps.find(
     (s) =>
@@ -134,14 +136,15 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
   // Every full-run suite job records failures on push to main, attributed
   // to its own readable job name (the matrix leg that ran), and uploads only
   // on failure.
-  for (const id of [
-    "gate-set",
-    "drive-pr-suite",
-    "dashboard-browser-suite",
-    "formal-proofs",
-    "packages",
-  ])
-    expectRecordSteps(wf, id);
+  const producers: Record<string, string> = {
+    "gate-set": `gates (linux, \${{ matrix.part }}\${{ matrix.shard && format(' {0}', matrix.shard) || '' }})`,
+    "drive-pr-suite": `drive-pr suite (linux, \${{ matrix.shard }}/4)`,
+    "dashboard-browser-suite": "dashboard browser suite (linux)",
+    "formal-proofs": "formal proofs (linux)",
+    packages: "packages (linux)",
+  };
+  for (const [id, producer] of Object.entries(producers))
+    expectRecordSteps(wf, id, producer);
 });
 
 test("nightly.yml wires package failure capture and nightly/weekly selection audit in the report job", () => {
