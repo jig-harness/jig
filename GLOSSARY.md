@@ -902,6 +902,18 @@ make, use the entry's term instead.
   branches afterwards, often by automation. In the *boundary map* the term
   means something else: a group of workspace packages that release together
   under one tag prefix (`hub-v`).
+- **Program branch** — a long-lived branch that one program of work lands on
+  instead of the *integration branch*, so the program's changes reach
+  installations only when the branch is merged back. A program may also
+  freeze the integration branch meanwhile, as Jig's hosted hub program does
+  by choice
+  ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+- **Replace in place** — building a replacement by moving or rewriting the
+  old code directly and deleting what it supersedes in the same change,
+  instead of building the new code beside the old and deleting the old in
+  one change at the end. Code with no place in the target architecture is
+  deleted even sooner, once kept code no longer imports it. Behaviour is compared with a captured *release
+  baseline*, not with old code kept in the tree.
 - **Pull-request policy** — a repository's declared rules for how pull
   requests are shaped: whether they may stack, which base an item's pull
   request targets (the *integration branch*, or a *release line* its labels
@@ -958,6 +970,18 @@ make, use the entry's term instead.
   A fact with no field or column is recorded as a deferral or an
   unsupported measure rather than assumed.
   See [the hosted hub's fact matrix](design/hub-storage/fact-matrix.md).
+- <a id="contract-input-set"></a>**Contract input set** — the versioned
+  list of reconciled documents, schemas, examples, storage files and
+  regression cases that shared validators and clients are generated from,
+  each with its digest, recorded beside the decisions taken on them:
+  deferrals with the measure each withholds, unsupported measures,
+  required workflows and settled conflicts. See
+  [the hosted hub's input set](design/hub-protocol/contract-inputs.json).
+- <a id="contract-freeze-gate"></a>**Contract freeze gate** — the check that
+  blocks generating shared contracts until the *contract input set* is
+  current and every required fact reaches its reader, every stored record
+  kind is registered, no conflict is open and the regression cases hold.
+  See [`verify-hub-freeze.ts`](tools/design/verify-hub-freeze.ts).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in
