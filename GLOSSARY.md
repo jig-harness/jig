@@ -903,10 +903,10 @@ make, use the entry's term instead.
   means something else: a group of workspace packages that release together
   under one tag prefix (`hub-v`).
 - **Program branch** — a long-lived branch that one program of work lands on
-  instead of the *integration branch*. The integration branch stays frozen,
-  so no new release comes from it until the program ends, and installations
-  keep running its last release meanwhile. The program can therefore change
-  behaviour those installations rely on
+  instead of the *integration branch*, so the program's changes reach
+  installations only when the branch is merged back. A program may also
+  freeze the integration branch meanwhile, as Jig's hosted hub program does
+  by choice
   ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 - **Replace in place** — building a replacement by moving or rewriting the
   old code directly and deleting what it supersedes in the same change,

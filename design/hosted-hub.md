@@ -515,8 +515,8 @@ reports, targeted work instead of discovery ticks and a pause in
 automation during outages. No final change removes the old
 implementations: each replacement has already deleted what it superseded,
 keeping the [verified coverage](hub-verification.md#which-tests-can-go)
-and path protections in their new homes. Once proven, remove the
-comparison adapter. Preserve the final full release, `main`'s frozen
+and path protections in their new homes. Once the final comparison
+before activation has finished, remove the comparison adapter. Preserve the final full release, `main`'s frozen
 release, for the drained switch and recovery. Install the actual
 replacement packages outside the checkout. Before activation repeat the comparison against
 the captured baseline. Record the tested digests and deploy those bytes.

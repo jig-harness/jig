@@ -41,8 +41,11 @@ proven. That plan assumed every change lands on `main`, the
 
 The forces:
 
-- **A merge to `main` reaches every installation.** A merge that changes
-  the plugin is released, and hosts update to it on their own. Program changes
+- **A merge to `main` is released.** A merge that changes the plugin
+  becomes a gated release, which installations that follow `latest` take on
+  their own, installations on `stable` take after promotion and pinned
+  installations never take unasked
+  ([ADR-0002](ADR-0002-the-plugin-is-its-directory.md)). Program changes
   merged bit by bit would release half-built behaviour, and the program's
   churn would disturb the hosts that do the work of building it.
 - **`main` gains nothing until the program is done.** The new packages are
@@ -102,7 +105,37 @@ The forces:
   runs in CI. AI review is advisory. The per-file test time cap warns instead
   of failing. A drive stops after 4 rounds and a person finishes the rest.
   Merges otherwise follow `main`'s rules: CI green on the exact head and every
-  review thread resolved.
+  review thread resolved. A person merges program pull requests: the
+  dispatcher's delegated merge
+  ([ADR-0030](ADR-0030-delegate-merges-at-the-certified-head.md)) applies
+  only to the forge's default branch and requires green AI review, and
+  widening it to `hub-1.0` needs a separately approved policy and branch
+  protection.
+- **The light rules are prerequisites, not declarations.** Each needs its
+  own change before it holds, and the first program pull request waits for
+  them:
+  - *Routing.* The branch exists on the remote and `main`'s
+    `.config/jig.yaml` carries the `base_rules` entry before `AGENTS.md`,
+    `CONTRIBUTING.md` and the plan send anyone to `hub-1.0`, so automated
+    pickups do not target `main` while maintainers target the branch.
+  - *Retargeting.* A retargeted pull request needs a fresh real `gates` run
+    whose comparison base is `hub-1.0`. The gates workflow does not start on
+    an edited base, and its label mirror reuses a run by pull request number
+    and head commit, so an unchanged head would keep a green result computed
+    against `main`.
+  - *Full suite in CI.* The branch's gates workflow runs the whole test
+    suite for every program pull request, not the selection resolved against
+    the previous commit.
+  - *Test time cap.* The warning-only mode is a change to the test runner
+    for this branch, because an unbaselined slow file otherwise still fails
+    the required check.
+  - *Advisory review.* Program drives arm with the reviewer no longer
+    required: the branch's configuration drops the review evidence the drive
+    and the pre-merge procedure wait for, so a drive does not wait on a
+    reviewer the branch does not require.
+  - *Round budget.* Program drives are armed with the per-invocation
+    round override (`--max-rounds 4`) or the branch's configuration, since
+    the existing drive-wide setting is longer.
 - **Rules tighten only by a ratchet.** Each rule added to `hub-1.0` later
   must show that it costs little, so the branch's strictness grows with the
   code's maturity.
@@ -125,7 +158,7 @@ change moves or rewrites it and deletes what it supersedes, with its tests.**
   (after the pull request that moves its browser tests merges). Each
   deletion carries its tests and verified coverage
   ([which tests can go](../../design/hub-verification.md#which-tests-can-go)).
-  These areas are most of the CI test minutes, and nothing runs `hub-1.0`
+  These areas account for a substantial share of CI test minutes, and nothing runs `hub-1.0`
   but its own gates, tests and CI, so they cost time and protect nothing.
 - **Replacements read `main` for reference.** A wave that rebuilds a
   deleted part builds it against the protocols and reads `main`, which keeps
@@ -133,7 +166,16 @@ change moves or rewrites it and deletes what it supersedes, with its tests.**
 - **Parity is measured against the captured release.** The reference is
   `main`'s frozen release, installed outside the checkout as a release
   baseline, not old code kept in the tree. That release is the last full
-  release: preserve it for the drained switch and for recovery.
+  release: preserve it for the drained switch and for recovery. Two
+  prerequisites come before the checkout's own verification of the old
+  behaviour is dropped or parity is claimed: an inventory read from the
+  captured release (its entry points, help, parser refusals and
+  registrations) instead of from the checkout, and a behavioural replay
+  adapter that runs the scenarios against the pinned installed release
+  instead of hand-written outcomes. Capture the final full release before the
+  branch is cut, or generate its record from a separate checkout holding the
+  final tag and bring the record onto `hub-1.0`, because the capture accepts
+  only release tags merged into the checkout it runs from.
 - **No final deletion change.** Deletion happens area by area as the
   branch goes, so there is no single cutover change that removes the old
   implementations, comparison adapter and duplicate tests together.
@@ -222,7 +264,12 @@ private hub, and the hosted hub.
   selection's comparison base, the workflow triggers and the branch rules)
   has to learn about `hub-1.0`.
 - The program has to settle how `hub-1.0` returns to `main` and how its
-  first release is published, before activation.
+  first release is published. The plan is approved before the integration
+  merge, not only before activation, because a push to `main` starts the
+  release workflow: with version-requesting change notes queued on the
+  branch, the merge itself could publish from the old installation's path.
+  The plan drains the old installation and fences its credentials first
+  ([ADR-0004](ADR-0004-change-notes-released-after-the-merge.md)).
 - A program branch that lives long collects conflicts with anything that
   must still land on `main`; freezing `main` keeps that to the routing
   configuration.

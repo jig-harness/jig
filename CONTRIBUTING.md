@@ -17,7 +17,8 @@ the repository, and a contributor can skip them.
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
   with pull requests against `main`. Hosted hub program work targets the
-  `hub-1.0` program branch instead, and `main` stays frozen meanwhile. There, code with no place in the target architecture is
+  `hub-1.0` program branch instead, and `main` stays frozen meanwhile.
+  There, code with no place in the target architecture is
   deleted once kept code no longer imports it, and the delivery tooling keeps
   working at every step
   ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
@@ -128,8 +129,9 @@ for collection setup and the checks before removal.
 
 Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECYCLE.md):
 
-1. Before opening, read your whole diff against `main` as a reviewer
-   would and run `bun run gates`.
+1. Before opening, read your whole diff against the pull request's base
+   (`main`, or `hub-1.0` for program work) as a reviewer would and run
+   `bun run gates`.
 2. Open the pull request as a draft. Jig's AI reviewer reviews drafts
    (`drive.reviews_drafts: true`), so the reviewers that skip drafts spend
    their pass on a head it has already cleaned.
@@ -166,7 +168,12 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    local branch, workspace and scratch-note cleanup is left to periodic
    maintenance. What it finds to fix is filed as one item, which a follow-up
    pull request takes up. A contributor's pull request owes nothing here;
-   the maintainer who merges it runs this step.
+   the maintainer who merges it runs this step. A program pull request
+   merged into `hub-1.0` settles only the arms that do not need `main`: the
+   tracker item and deferred findings, the out-of-tree steps and live
+   verification. The release tag and the website arm wait for the merge of
+   the program to `main`, since the release and website workflows run from
+   there.
 
 **A host that drives Jig opts in.** Jig's pull requests edit its own skills
 under `.claude/skills/**`, and a pass started without a terminal is denied every
