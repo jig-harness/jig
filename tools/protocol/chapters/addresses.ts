@@ -1,17 +1,17 @@
 /**
  * The chapter on addresses and the verbs of `jig send`, generated from the
  * stations table (`STATIONS` in `shared/address.ts`) and the verb table
- * (`SEND_VERBS` in `send/lib/verb-values.ts`): the stations an address
+ * (`SEND_VERBS` in `shared/send-verb-values.ts`): the stations an address
  * names, with what each one's key is, and the verbs a person or a tool sends
  * to them.
  */
 import { STATIONS } from "../../../plugin/shared/address.ts";
-import { SEND_VERBS } from "../../../plugin/send/lib/verb-values.ts";
+import { SEND_VERBS } from "../../../plugin/shared/send-verb-values.ts";
 import type { Chapter, DataValue, FieldSpec } from "../chapter.ts";
 import { flag, table } from "../markdown.ts";
 
 const STATIONS_FILE = "plugin/shared/address.ts";
-const VERBS_FILE = "plugin/send/lib/verb-values.ts";
+const VERBS_FILE = "plugin/shared/send-verb-values.ts";
 
 /** What a station's key is, in a reader's words. */
 const KEY_TEXT = {

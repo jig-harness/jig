@@ -47,7 +47,7 @@ integration tests cover those better.
   the real TypeScript modules in a Bun test under `tools/formal/`. Commit the
   formatted vectors as generated artifacts (declared in
   [`.config/change-areas.yaml`](../.config/change-areas.yaml)) so contributors
-  without `elan` still run the full conformance suite in under a second.
+  without `elan` still run each replayed suite in under a second.
 - **Place TypeScript tests under `tools/formal/`.** `tsconfig.json` already
   type-checks `tools/**/*.ts`, and `tools/formal/check-formal.ts` must keep its
   functions small and clean for Fallow's complexity audit.

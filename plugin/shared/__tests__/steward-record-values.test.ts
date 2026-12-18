@@ -1,24 +1,24 @@
 /**
- * The steward records' tables (`lib/steward-record-values.ts`) hold what
- * their shapes (`lib/steward-record-shapes.ts`) check: each kind the table
+ * The steward records' tables (`records/steward-record-values.ts`) hold what
+ * their shapes (`records/steward-record-shapes.ts`) check: each kind the table
  * lists has a shape, each shape's fields are the kind's fields and the ones
  * every kind carries, all required and no other, and the causes and the
  * summary's bound are the closing report's.
  */
 import { describe, expect, test } from "bun:test";
-import { CONCLUDED_MAX, STEWARD_CAUSES } from "../../shared/closing-report.ts";
-import { matches, type JsonSchema } from "../../shared/shapes.ts";
+import { CONCLUDED_MAX, STEWARD_CAUSES } from "../closing-report.ts";
+import { matches, type JsonSchema } from "../shapes.ts";
 import {
   STEWARD_RECORD_SHAPES,
   STEWARD_SUBMISSION_SHAPE,
-} from "../lib/steward-record-shapes.ts";
+} from "../records/steward-record-shapes.ts";
 import {
   STEWARD_CAUSE_VALUES,
   STEWARD_COMMON_FIELDS,
   STEWARD_RECORD_KINDS,
   STEWARD_RECORD_LIMITS,
   type StewardKindName,
-} from "../lib/steward-record-values.ts";
+} from "../records/steward-record-values.ts";
 
 type Schema = Exclude<JsonSchema, boolean>;
 

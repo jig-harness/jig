@@ -1,10 +1,13 @@
 # Formal Verification Models
 
 Machine-checked [Lean 4](https://lean-lang.org/) specifications for Jig's
-highest-stakes state machines and safety boundaries. The delegated-merge and
-drive-pr lease models carry executable conformance vectors replayed against the
-TypeScript implementation; the park-settlement models are design-level
-proofs of
+highest-stakes state machines and safety boundaries. The drive-pr lease model
+carries executable conformance vectors replayed against the TypeScript
+implementation; the delegated-merge models (Lean and Quint) are models only,
+because the harness that replayed the dispatcher's merge code against them is
+deleted on the `hub-1.0` branch, where that code leaves the tree (`main` holds
+the code and the harness as released); the
+park-settlement models are design-level proofs of
 [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line)
 with no runtime replay of their own. Working rules for sessions editing this
 tree live in [AGENTS.md](AGENTS.md).
@@ -56,8 +59,8 @@ Formalizing these models surfaced concrete constraints that prose alone hid:
 
 ## Running locally
 
-Contributors without Lean 4 still run the full conformance suite against the
-committed vectors in under a second:
+Contributors without Lean 4 still run the drive lease conformance suite
+against its committed vectors in under a second:
 
 ```sh
 bun test ./tools/formal/
@@ -87,31 +90,24 @@ execution up to eight transitions, which covers all incident paths.
 Completed paths can repeat their terminal state. The Lean journal model
 above covers the longer-lived journal and acknowledgment rules.
 
-| Checker trace | Bun replay |
+| Checker trace | What it shows |
 |---|---|
-| A request reaches the forge before the intent is recorded. The process exits and another repository sends. | The transport records durable intent before reaching the simulated forge. A new process recovers the intent, writes the host pause, and refuses the other repository's arm. |
-| A reply is lost. Writing the pause file fails, the unfinished record is dropped, and another repository sends. | The pause path is unavailable. Jig keeps the unfinished record across processes and refuses the other repository's arm. |
-| A hold label arrives after the final read. The model still sends. | The transport refuses a hold visible in the final read. A hold arriving immediately after that read still allows a request with the certified commit as its expected head. This exercises the race described in [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md). |
+| A request reaches the forge before the intent is recorded. The process exits and another repository sends. | The transport must record durable intent before reaching the forge, so a new process can recover the intent, write the host pause and refuse the other repository's arm. |
+| A reply is lost. Writing the pause file fails, the unfinished record is dropped, and another repository sends. | An unavailable pause path must keep the unfinished record across processes and refuse the other repository's arm. |
+| A hold label arrives after the final read. The model still sends. | A hold visible in the final read is refused. A hold arriving immediately after that read still allows a request with the certified commit as its expected head, the race described in [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md). |
 
 The first two traces come from deliberately broken variants. The
 third is a counterexample to a stronger hold guarantee on the baseline
-model. Replay uses a simulated GitHub transport, real SQLite journal and
-real filesystem operations in subprocesses. For the restart trace the
-first process exits inside the simulated fetch, before it can record an
-outcome.
+model. No TypeScript replays them on this branch.
 
-With Java 21 available as `java`, run the bounded check and replay the fresh
-[Informal Trace Format](https://apalache-mc.org/docs/adr/015adr-trace.html)
-outputs in one command. The script pins Quint and Apalache and keeps their
-output in a temporary directory.
+With Java 21 available as `java`, run the bounded check, which also requires
+each deliberately broken variant to produce a counterexample trace whose event
+order and decisive states are the ones in the table above. The script
+pins Quint and Apalache and keeps their output in a temporary directory.
 
 ```sh
 bash tools/formal/check-quint.sh
 ```
-
-The [Bun tests](../tools/formal/delegated-merge-traces.test.ts) also replay
-the same scenarios during `bun test ./tools/formal/` without Java or Quint.
-
 ## Checking the hosted Hub's protocol rules in Quint
 
 A hosted [hub](../design/hosted-hub.md) must keep a few ordering rules
