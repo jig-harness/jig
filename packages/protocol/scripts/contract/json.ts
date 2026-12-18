@@ -68,7 +68,11 @@ export function jsonForm(
     problems.push(problem);
     return undefined;
   }
-  return JSON.parse(JSON.stringify(schema)) as Json;
+  const copy: unknown = JSON.parse(JSON.stringify(schema));
+  if (typeof copy === "object" && copy !== null && !Array.isArray(copy))
+    return copy as Json;
+  problems.push(`${at}: a schema must be an object`);
+  return undefined;
 }
 
 /** JSON text with two-space indentation and a final newline. */

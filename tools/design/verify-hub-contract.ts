@@ -260,6 +260,13 @@ function regenerate(
   outputInventory(root, outputs, failures);
 }
 
+/** A JSON document that must be an object. */
+function parseObject(text: string): Json {
+  const value: unknown = JSON.parse(text);
+  if (!isRecord(value)) throw new ContractError("expected a JSON object");
+  return value;
+}
+
 /** The names under `$defs` that differ between the two sides, and whether the rest of the document does. */
 function documentProblems(file: string, frozen: Json, fresh: Json): string[] {
   const problems: string[] = [];
@@ -305,8 +312,8 @@ function unchangedOutput(
     failures.push(
       ...documentProblems(
         file,
-        canonical(JSON.parse(readFileSync(frozenPath, "utf8"))) as Json,
-        canonical(JSON.parse(generated)) as Json,
+        canonical(parseObject(readFileSync(frozenPath, "utf8"))) as Json,
+        canonical(parseObject(generated)) as Json,
       ),
     );
   }
@@ -481,10 +488,11 @@ export function fixtures(
   harvested: Map<string, unknown[]>,
   failures: string[],
 ): number {
-  const manifest = JSON.parse(
+  const manifest = parseObject(
     readFileSync(join(root, FIXTURES, "manifest.json"), "utf8"),
-  ) as { fixtures: FixtureEntry[] };
-  for (const entry of manifest.fixtures) {
+  );
+  const entries = (manifest.fixtures ?? []) as FixtureEntry[];
+  for (const entry of entries) {
     const resolved = resolveRef(j, entry.schemaRef);
     if ("problem" in resolved) {
       failures.push(`fixture ${entry.path}: ${resolved.problem}`);
@@ -512,7 +520,7 @@ export function fixtures(
     if (entry.expect === "accept")
       harvest(value, { $ref: entry.schemaRef }, j.defs, harvested);
   }
-  return manifest.fixtures.length;
+  return entries.length;
 }
 
 /** One trace block's JSON, or why it is not JSON. */
@@ -762,7 +770,8 @@ export async function verifyHubContract(
   return report;
 }
 
-if (import.meta.main) {
+/** Runs the check and prints its report; the exit code, which is 1 on any failure. */
+async function main(): Promise<number> {
   const root = resolve(import.meta.dir, "..", "..");
   const start = performance.now();
   const report = await verifyHubContract(root);
@@ -774,10 +783,13 @@ if (import.meta.main) {
     console.error(`hub contract: ${report.failures.length} failure(s)`);
     for (const failure of report.failures) console.error(`  - ${failure}`);
     console.error(`(${phases}; total ${total} ms)`);
-    process.exit(1);
+    return 1;
   }
   const c = report.counts;
   console.log(
     `hub contract: OK — ${c.definitions} definitions, ${c.fixtures} fixtures, ${c.valid} valid, ${c.hostile} hostile and ${c.opaque} opaque samples agree; ${c.synthesized} definitions sampled from their schema (${phases}; total ${total} ms)`,
   );
+  return 0;
 }
+
+if (import.meta.main) process.exitCode = await main();
