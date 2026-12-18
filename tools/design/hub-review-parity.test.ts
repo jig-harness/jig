@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { reviewProblems } from "./hub-parity/review.ts";
 import {
+  againstReference,
   loadReviewCases,
   parseReviewCase,
   runReviewCase,
@@ -151,6 +152,8 @@ const CAUGHT_BY: Record<Fault, string> = {
   "reply-without-draft": "mixed-page",
   "merge-over-open-threads": "mixed-page",
   "merge-checks-last-page": "short-pages",
+  "merge-trusts-old-resolution": "reopened-same-revision",
+  "resolve-needs-human": "needs-human-thread",
   "accept-partial-result": "partial-review-result",
   "result-ignores-head": "superseded-review-result",
   "result-ignores-base": "superseded-review-result",
@@ -302,6 +305,17 @@ const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
     (c) => (stepAt(c, "write", 46).target = "thread th-9@1"),
   ],
   [
+    "resolved thread reopened at the same revision",
+    "reopened-same-revision",
+    // A new thread revision explains the refused merge on its own.
+    (c) => (stepAt(c, "change", 60).findings = ["thread th-1@2"]),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    (c) => (stepAt(c, "propose", 20).disposition = "deferred"),
+  ],
+  [
     "merge refused until every thread is resolved",
     "mixed-page",
     (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "result", 70)), 1),
@@ -358,6 +372,45 @@ describe("the judge", () => {
     const c = caseOf("reopened-thread");
     stepAt(c, "restart", 80).attempt = 1;
     expect(runReviewCase(c)).toContain("attempt 1 does not follow");
+  });
+
+  test("a refusal for an order never handed off is a defect of the case", () => {
+    const c = caseOf("worker-refused");
+    stepAt(c, "refuse", 30).order = "o-9";
+    expect(runReviewCase(c)).toContain("no launch was handed o-9");
+  });
+
+  test("a paged read with nothing to continue is a defect of the case", () => {
+    const c = caseOf("reopened-thread");
+    c.steps = [{ at: 0, do: "read", offset: 1 }];
+    expect(replayReview(c).defects).toContain(
+      "the read at 0s continues no walk and names no inventory",
+    );
+  });
+
+  test("a read request the model builds is held to its schema", () => {
+    const c = caseOf("reopened-thread");
+    c.steps = [{ at: 0, do: "read", offset: 1, digest: "sha256:x", total: 2 }];
+    expect(replayReview(c).defects.join("\n")).toContain("world.read: ");
+  });
+
+  test("a walked inventory the case holds no reading of fails loudly", () => {
+    const c = caseOf("reopened-thread");
+    const run = replayReview(c);
+    expect(againstReference(c, run)).toEqual([]);
+    const unknown = `sha256:${"9".repeat(64)}`;
+    expect(againstReference(c, { ...run, walked: unknown })).toEqual([
+      `the walked inventory ${unknown} is none the case holds`,
+    ]);
+    expect(
+      againstReference(c, {
+        ...run,
+        walked: null,
+        findings: [],
+        assignments: [],
+        covered: false,
+      }),
+    ).toEqual([]);
   });
 
   test("a wrong expectation fails, whatever the model does", () => {
@@ -467,6 +520,15 @@ describe("review case format", () => {
     delete (stepAt(c, "change", 50) as Change).inventoryDigest;
     expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
       "change at 50s keeps the digest of another inventory",
+    ]);
+  });
+
+  test("a change cannot repeat the digest in force", () => {
+    const c = caseOf("revoked-scope");
+    (stepAt(c, "change", 50) as Change).inventoryDigest =
+      c.binding.inventoryDigest;
+    expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
+      "change at 50s repeats the digest in force",
     ]);
   });
 

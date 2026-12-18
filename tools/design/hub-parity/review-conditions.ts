@@ -205,6 +205,56 @@ const resolvedThenReopened: Condition = (c) =>
   ) &&
   refusedSteps(c, "write", "effect-forbidden").some((w) => w.kind === "merge");
 
+/**
+ * A thread resolved before the evidence moved, keeping its own revision, holds
+ * the merge until it is resolved again.
+ */
+const reopenedAtSameRevision: Condition = (c) =>
+  completes(c) &&
+  steps(c, "change").some((s) => {
+    const writes = steps(c, "write");
+    const merge = refusedSteps(c, "write", "effect-forbidden").find(
+      (w) => w.kind === "merge" && w.at > s.at,
+    );
+    const resolved = (target: string | undefined, after: number) =>
+      writes.some(
+        (w) =>
+          w.kind === "resolve" &&
+          w.target === target &&
+          admitted(c, w) &&
+          w.at > after,
+      );
+    return (
+      only(altered(c, s), "evidenceRevision") &&
+      merge !== undefined &&
+      writes.some(
+        (w) =>
+          w.kind === "resolve" &&
+          admitted(c, w) &&
+          w.at < s.at &&
+          resolved(w.target, merge.at),
+      )
+    );
+  });
+
+/** A thread a worker answered `needs-human` is neither resolved nor merged over. */
+const awaitsPerson: Condition = (c) =>
+  completes(c) &&
+  steps(c, "propose").some((p) => {
+    const refused = (kind: Write["kind"]) =>
+      refusedSteps(c, "write", "effect-forbidden").filter(
+        (w) => w.kind === kind && w.at > p.at,
+      );
+    return (
+      p.disposition === "needs-human" &&
+      c.expect.refusals.every((r) => r.at !== p.at) &&
+      refused("resolve").some((w) =>
+        pageOf(c, p.order).includes(w.target ?? ""),
+      ) &&
+      refused("merge").length > 0
+    );
+  });
+
 /** The first page ends among the threads, and the summaries still follow. */
 function overflow(c: ReviewCase): boolean {
   const all = source(c);
@@ -409,6 +459,8 @@ export const REVIEW_CONDITIONS: Record<string, Condition> = {
   "thread and summary on one page": mixedPage,
   "merge refused until every thread is resolved": mergeAwaitsThreads,
   "resolved thread reopened at a new revision": resolvedThenReopened,
+  "resolved thread reopened at the same revision": reopenedAtSameRevision,
+  "thread answered needs-human waits for a person": awaitsPerson,
   "merge held by a thread on a middle page": middlePageHoldsMerge,
   "push on an earlier attempt's patch": earlierPatch,
   "reply no proposal drafted": undraftedReply,

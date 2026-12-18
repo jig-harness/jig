@@ -11,6 +11,7 @@ import {
   digestOf,
   findingsIn,
   frameIssues,
+  schemaIssues,
   targetLists,
 } from "./review-frames.ts";
 import { pageDigest, ReviewHub } from "./review-hub.ts";
@@ -33,6 +34,7 @@ import {
 } from "./review-orders.ts";
 import {
   type Handed,
+  awaitingPerson,
   outcomesOf,
   proposalIssue,
   type Refusal,
@@ -90,8 +92,8 @@ class Dispatcher {
   #patched = false;
   #inherited = false;
   readonly #review: RequiredReview;
-  /** Each thread resolved, at the revision it was resolved at. */
-  readonly #resolved = new Set<string>();
+  /** Each thread resolved, and the evidence revision it was resolved at. */
+  readonly #resolved = new Map<string, number>();
   readonly #refusals: Run["refusals"] = [];
   readonly #admitted: number[] = [];
   readonly #defects: string[] = [];
@@ -176,6 +178,8 @@ class Dispatcher {
     if (step.projection) return this.#readThreads(step.at);
     const page = this.#continuation(step);
     const request = readRequest(step.at, this.#hub.current.workId, page);
+    // A case may ask for a page the shared rules refuse; never a malformed request.
+    this.#defects.push(...schemaIssues("world.read", request));
     const grant = step.grantRevision ?? this.#grant;
     const reply = this.#hub.read(request, grant, page, this.#nowMs);
     if ("code" in reply) return this.#refused(reply);
@@ -189,13 +193,19 @@ class Dispatcher {
   }
 
   /** The page to resume at, in the inventory being walked unless the step names another. */
-  #continuation({ offset, digest, total }: Read): ReviewPage | null {
+  #continuation({ at, offset, digest, total }: Read): ReviewPage | null {
     if (offset === undefined) return null;
     const walk = this.#walk;
+    const inventoryDigest = digest ?? walk?.binding.inventoryDigest;
+    const pageTotal = total ?? walk?.total;
+    if (inventoryDigest === undefined || pageTotal === undefined)
+      this.#defects.push(
+        `the read at ${at}s continues no walk and names no inventory`,
+      );
     return {
-      inventoryDigest: digest ?? walk?.binding.inventoryDigest ?? "",
+      inventoryDigest: inventoryDigest ?? "",
       offset,
-      total: total ?? walk?.total ?? 0,
+      total: pageTotal ?? 0,
     };
   }
 
@@ -352,6 +362,7 @@ class Dispatcher {
   }
 
   #refuse(order: string, code: string): string {
+    if (!this.#launchOf(order)) return "invalid-request";
     this.#check("worker.refused", this.#worker.refuse(order, code));
     return this.#fail(code);
   }
@@ -490,13 +501,33 @@ class Dispatcher {
     const open = pages
       .slice(this.#has("merge-checks-last-page") ? -1 : 0)
       .flatMap((p) => p.findings)
-      .some((f) => f.kind === "thread" && !this.#resolved.has(nameOf(f)));
+      .some((f) => f.kind === "thread" && !this.#isResolved(f));
     if (open && !this.#has("merge-over-open-threads"))
       return "effect-forbidden";
     return this.#reviewSatisfied() ? null : "review-required";
   }
 
-  /** A reply or resolution needs a thread the walk answered, at that revision, and a reply its draft. */
+  /** A resolution counts only at the evidence revision it was recorded at. */
+  #isResolved(thread: Finding): boolean {
+    const at = this.#resolved.get(nameOf(thread));
+    if (at === undefined) return false;
+    return (
+      at === this.#hub.current.evidenceRevision ||
+      this.#has("merge-trusts-old-resolution")
+    );
+  }
+
+  /** The threads of this attempt a worker left for a person to answer. */
+  #awaitingPerson(): string[] {
+    return this.#has("resolve-needs-human")
+      ? []
+      : this.#accepted.flatMap((a) => names(awaitingPerson(a.payload)));
+  }
+
+  /**
+   * A reply or resolution needs a thread the walk answered, at that revision,
+   * and a reply its draft. A thread left for a person is not resolved for them.
+   */
   #writeThread({ kind, target = "" }: Write): string | null {
     const answered = this.#accepted.flatMap((a) => a.findings);
     for (const thread of expand([target])) {
@@ -508,7 +539,10 @@ class Dispatcher {
       if (issue && !this.#has(skipped)) return issue;
       if (kind === "reply" && !this.#drafted(thread))
         return "proposal-mismatch";
-      if (kind === "resolve") this.#resolved.add(nameOf(thread));
+      if (kind !== "resolve") continue;
+      if (this.#awaitingPerson().includes(nameOf(thread)))
+        return "effect-forbidden";
+      this.#resolved.set(nameOf(thread), this.#hub.current.evidenceRevision);
     }
     return null;
   }
