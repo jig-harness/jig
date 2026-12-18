@@ -180,8 +180,9 @@ Answering every finding never satisfies a required review. Only a complete
 review result for the required purpose and the current head, base, policy
 and reviewer profile does. A merge needs both, and every thread of the
 inventory resolved at its current revision. A resolution counts only at the
-evidence revision it was recorded at, so a thread reopened without a new
-comment holds the merge again until it is resolved again. A push needs an accepted
+evidence revision it was recorded at: the inventory lists the threads still
+open, and any move of the evidence may reopen one, so a thread reopened
+without a new comment holds the merge until it is resolved again. A push needs an accepted
 proposal of the same attempt that carries a patch. A resolution needs a
 thread the worker answered, and a reply also needs the worker's draft. None
 of them goes ahead on an incomplete round or after a fact it rests on has
@@ -218,9 +219,10 @@ contract may still change these:
 - After a new grant, a fresh read lets the same attempt go on. No case tests
   that.
 - A thread answered `fixed` or `deferred` may be resolved. One answered
-  `needs-human` waits for a person: resolving it is `effect-forbidden`, so it
-  holds the merge as an unresolved thread. A person's answer gives the
-  thread a new revision, and a later walk answers that one.
+  `needs-human` waits for a person: resolving it and merging over it are
+  `effect-forbidden`, whatever was resolved before it or answered after it
+  at the same revision. A person's answer gives the thread a new revision,
+  and a later walk answers that one.
 - The protocol has no message for a review result, so the model keeps it as
   a plain record. A complete current result keeps counting when a partial
   one follows it, and no case tests that. Whether a complete review that

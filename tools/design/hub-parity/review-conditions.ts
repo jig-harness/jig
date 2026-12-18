@@ -230,21 +230,33 @@ const reopenedAtSameRevision: Condition = (c) => {
   return resolvedBetween(c, merge.at, Infinity).some((t) => before.includes(t));
 };
 
-/** A thread a worker answered `needs-human` is neither resolved nor merged over. */
+/** The writes of a kind refused as `effect-forbidden` after a second. */
+const forbiddenAfter = (c: ReviewCase, kind: Write["kind"], after: number) =>
+  refusedSteps(c, "write", "effect-forbidden").filter(
+    (w) => w.kind === kind && w.at > after,
+  );
+
+/**
+ * A thread a worker answered `needs-human` holds the merge though it was
+ * resolved before, and is not resolved after a later answer at its revision.
+ */
 const awaitsPerson: Condition = (c) =>
   completes(c) &&
   steps(c, "propose").some((p) => {
-    const refused = (kind: Write["kind"]) =>
-      refusedSteps(c, "write", "effect-forbidden").filter(
-        (w) => w.kind === kind && w.at > p.at,
-      );
+    const page = pageOf(c, p.order);
+    const onPage = (w: Write) => page.includes(w.target ?? "");
+    const answeredAgain = steps(c, "propose").some(
+      (n) =>
+        n.at > p.at &&
+        n.disposition !== "needs-human" &&
+        forbiddenAfter(c, "resolve", n.at).some(onPage),
+    );
     return (
       p.disposition === "needs-human" &&
       c.expect.refusals.every((r) => r.at !== p.at) &&
-      refused("resolve").some((w) =>
-        pageOf(c, p.order).includes(w.target ?? ""),
-      ) &&
-      refused("merge").length > 0
+      resolvedBetween(c, -1, p.at).some((t) => page.includes(t ?? "")) &&
+      answeredAgain &&
+      forbiddenAfter(c, "merge", p.at).length > 0
     );
   });
 

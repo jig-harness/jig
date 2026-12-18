@@ -94,6 +94,11 @@ class Dispatcher {
   readonly #review: RequiredReview;
   /** Each thread resolved, and the evidence revision it was resolved at. */
   readonly #resolved = new Map<string, number>();
+  /**
+   * Each thread revision a worker answered `needs-human`, in any attempt. Only
+   * a person's answer, which gives the thread a new revision, lets it go.
+   */
+  readonly #awaiting = new Set<string>();
   readonly #refusals: Run["refusals"] = [];
   readonly #admitted: number[] = [];
   readonly #defects: string[] = [];
@@ -200,7 +205,7 @@ class Dispatcher {
     const pageTotal = total ?? walk?.total;
     if (inventoryDigest === undefined || pageTotal === undefined)
       this.#defects.push(
-        `the read at ${at}s continues no walk and names no inventory`,
+        `the read at ${at}s names no inventory and total to continue`,
       );
     return {
       inventoryDigest: inventoryDigest ?? "",
@@ -416,6 +421,8 @@ class Dispatcher {
       return this.#retry(seen, digest);
     const refused = proposalIssue(proposal, launch, this.#fault);
     if (refused) return this.#fail(this.#refused(refused));
+    for (const thread of awaitingPerson(frame.payload))
+      this.#awaiting.add(nameOf(thread));
     this.#accepted.push({
       order: frame.replyTo,
       digest,
@@ -501,7 +508,11 @@ class Dispatcher {
     const open = pages
       .slice(this.#has("merge-checks-last-page") ? -1 : 0)
       .flatMap((p) => p.findings)
-      .some((f) => f.kind === "thread" && !this.#isResolved(f));
+      .some(
+        (f) =>
+          f.kind === "thread" &&
+          (!this.#isResolved(f) || this.#awaitsPerson(f)),
+      );
     if (open && !this.#has("merge-over-open-threads"))
       return "effect-forbidden";
     return this.#reviewSatisfied() ? null : "review-required";
@@ -517,11 +528,11 @@ class Dispatcher {
     );
   }
 
-  /** The threads of this attempt a worker left for a person to answer. */
-  #awaitingPerson(): string[] {
-    return this.#has("resolve-needs-human")
-      ? []
-      : this.#accepted.flatMap((a) => names(awaitingPerson(a.payload)));
+  /** A worker left this thread revision for a person to answer. */
+  #awaitsPerson(thread: Finding): boolean {
+    return (
+      this.#awaiting.has(nameOf(thread)) && !this.#has("ignore-needs-human")
+    );
   }
 
   /**
@@ -540,8 +551,7 @@ class Dispatcher {
       if (kind === "reply" && !this.#drafted(thread))
         return "proposal-mismatch";
       if (kind !== "resolve") continue;
-      if (this.#awaitingPerson().includes(nameOf(thread)))
-        return "effect-forbidden";
+      if (this.#awaitsPerson(thread)) return "effect-forbidden";
       this.#resolved.set(nameOf(thread), this.#hub.current.evidenceRevision);
     }
     return null;

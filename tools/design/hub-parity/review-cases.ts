@@ -223,15 +223,21 @@ function changeIssues(step: Change): string[] {
   return found;
 }
 
-/** A change that names a digest names a new one: the digest in force keys another inventory. */
-function digestIssues(c: ReviewCase): string[] {
-  let digest = c.binding.inventoryDigest;
+/**
+ * A change that names a digest names a new one, since the digest in force keys
+ * another inventory, and the evidence revision only moves forward.
+ */
+function sequenceIssues(c: ReviewCase): string[] {
+  let { inventoryDigest: digest, evidenceRevision: evidence } = c.binding;
   const found: string[] = [];
   for (const step of c.steps) {
-    if (step.do !== "change" || step.inventoryDigest === undefined) continue;
+    if (step.do !== "change") continue;
     if (step.inventoryDigest === digest)
       found.push(`change at ${step.at}s repeats the digest in force`);
-    digest = step.inventoryDigest;
+    if ((step.evidenceRevision ?? Infinity) <= evidence)
+      found.push(`change at ${step.at}s moves the evidence revision back`);
+    digest = step.inventoryDigest ?? digest;
+    evidence = step.evidenceRevision ?? evidence;
   }
   return found;
 }
@@ -305,7 +311,7 @@ export function parseReviewCase(text: string): LoadedReview {
       ? []
       : [`repository ${c.binding.repo} is not a sandbox repository`]),
     ...stepIssues(c.steps),
-    ...digestIssues(c),
+    ...sequenceIssues(c),
     ...inventoryIssues(c.inventory.findings, c.inventory.pages),
     ...c.steps.flatMap((s) =>
       s.do === "change" && s.findings

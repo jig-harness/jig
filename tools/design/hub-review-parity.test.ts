@@ -153,7 +153,7 @@ const CAUGHT_BY: Record<Fault, string> = {
   "merge-over-open-threads": "mixed-page",
   "merge-checks-last-page": "short-pages",
   "merge-trusts-old-resolution": "reopened-same-revision",
-  "resolve-needs-human": "needs-human-thread",
+  "ignore-needs-human": "needs-human-thread",
   "accept-partial-result": "partial-review-result",
   "result-ignores-head": "superseded-review-result",
   "result-ignores-base": "superseded-review-result",
@@ -313,7 +313,13 @@ const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
   [
     "thread answered needs-human waits for a person",
     "needs-human-thread",
-    (c) => (stepAt(c, "propose", 20).disposition = "deferred"),
+    (c) => (stepAt(c, "propose", 90).disposition = "deferred"),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // Without an earlier resolution, the open thread alone holds the merge.
+    (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "write", 50)), 1),
   ],
   [
     "merge refused until every thread is resolved",
@@ -384,7 +390,7 @@ describe("the judge", () => {
     const c = caseOf("reopened-thread");
     c.steps = [{ at: 0, do: "read", offset: 1 }];
     expect(replayReview(c).defects).toContain(
-      "the read at 0s continues no walk and names no inventory",
+      "the read at 0s names no inventory and total to continue",
     );
   });
 
@@ -529,6 +535,14 @@ describe("review case format", () => {
       c.binding.inventoryDigest;
     expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
       "change at 50s repeats the digest in force",
+    ]);
+  });
+
+  test("a change cannot move the evidence revision back", () => {
+    const c = caseOf("reopened-same-revision");
+    stepAt(c, "change", 60).evidenceRevision = c.binding.evidenceRevision;
+    expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
+      "change at 60s moves the evidence revision back",
     ]);
   });
 
