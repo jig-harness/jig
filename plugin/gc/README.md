@@ -395,15 +395,17 @@ digest of the clone's absolute path. Git's primary checkout is never removed.
 From before creation or reattachment until the launch record names the
 checkout, the opener holds shared `worktrees` admission. Before its create
 hook runs it writes `jig-process-owner.json` in the worktree's Git directory:
-the repository, branch, launch ids and recorded process identities. A caller
+the repository, branch, launch ids, the launches whose process is not yet
+recorded, and recorded process identities. A caller
 publishes its launch's checkout before the opener releases admission.
 
 The collector includes the runs root even when the host uses another runtime.
 A process owner is collectible only when every process identity its owner
 record lists is dead; gc reads no dispatcher state. An owner record written within
-the last day is a start that may not have recorded its process yet (a
-reattachment keeps earlier launches' identities beside the new launch) and
-keeps the checkout. Missing or malformed records keep the checkout. Orca lists every Git worktree of a repository whose
+the last day that still lists a launch as pending is a start that has not
+recorded its process yet (a reattachment keeps earlier launches' identities
+beside the new launch) and keeps the checkout; a launch leaves the pending
+list when its process identity is recorded, so a finished run does not. Missing or malformed records keep the checkout. Orca lists every Git worktree of a repository whose
 external worktrees it shows, so a process-owned checkout is often listed by
 Orca too. It is then collectible only when both runtimes' evidence says it is
 finished: the process owner's (above) and Orca's registry, which must show no

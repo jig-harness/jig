@@ -127,6 +127,7 @@ function prepareCheckout(
   const written = writeWorktreeOwner(admin, {
     ...owner,
     launches: [...new Set([...owner.launches, options.launch])],
+    pending: [...new Set([...(owner.pending ?? []), options.launch])],
   });
   if (!written.ok)
     throw new OrcaError(written.failure.reason, {

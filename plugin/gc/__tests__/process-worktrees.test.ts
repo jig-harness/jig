@@ -97,14 +97,16 @@ test.skipIf(
       if (!proof.reason.includes(".context/" + name)) throw Error(JSON.stringify(proof));
       rmSync(kept, { recursive: true });
     }
-    writeWorktreeOwner(admin, owner);
+    writeWorktreeOwner(admin, { ...owner, pending: [id] });
     const starting = await prove("unverified");
-    if (!starting.reason.includes("may not be recorded yet")) throw Error("a start with no recorded process was not kept: " + JSON.stringify(starting));
+    if (!starting.reason.includes("is not recorded yet")) throw Error("a start with no recorded process was not kept: " + JSON.stringify(starting));
     writeAged({ ...owner, processes: [identity] }); await prove("unverified"); await refusedOverlap("a recorded process is alive");
-    writeWorktreeOwner(admin, { ...owner, processes: [dead] });
+    writeWorktreeOwner(admin, { ...owner, pending: [id], processes: [dead] });
     const reattached = await prove("unverified");
-    if (!reattached.reason.includes("may not be recorded yet")) throw Error("a fresh owner with dead identities was not kept: " + JSON.stringify(reattached));
-    writeAged({ ...owner, processes: [dead] }); await prove("dead");
+    if (!reattached.reason.includes("is not recorded yet")) throw Error("a fresh owner with dead identities was not kept: " + JSON.stringify(reattached));
+    writeWorktreeOwner(admin, { ...owner, pending: [], processes: [dead] });
+    await prove("dead");
+    writeAged({ ...owner, pending: [id], processes: [dead] }); await prove("dead");
     writeFileSync(join(admin, "jig-process-owner.json"), "malformed"); await prove("unverified");
     writeAged(owner); await prove("dead");
     writeFileSync(flag, "");

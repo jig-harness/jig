@@ -57,6 +57,7 @@ export async function rememberProcessOwner(
         return writeWorktreeOwner(admin, {
           ...owner,
           launches: [...new Set([...owner.launches, record.id])],
+          pending: (owner.pending ?? []).filter((id) => id !== record.id),
           processes: present ? owner.processes : [...owner.processes, identity],
         });
       },
