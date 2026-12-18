@@ -1440,6 +1440,26 @@ areas:
           Root repository icons for multi-repo workspaces (Orca, Conductor and
           other ADEs) and Jig's own dispatch dashboard auto-detection, kept
           identical to the adaptive brand mark and touch icon under website/.
+      - outputs: ["design/hub-protocol/contract-inputs.json"]
+        source:
+          - "design/hub-protocol/**"
+          - "design/hub-storage/**"
+          - "design/hub-parity/**"
+          - "tools/design/hub-freeze-inputs.ts"
+          - "tools/design/hub-page-cases.ts"
+          - "tools/design/hub-page-admission.ts"
+        command: "bun tools/design/verify-hub-freeze.ts --write"
+        check: "bun tools/design/verify-hub-freeze.ts --check"
+        parallel: true
+        notes: >-
+          The hosted hub's contract input set. People edit its decisions
+          (deferrals, unsupported measures, required workflows, conflicts,
+          page handoff); the command derives each input's digest, the page
+          regressions, the aggregate digest and the version, bumping the
+          version only when the aggregate changes. The check compares only
+          those derived fields; the freeze gate itself runs without flags.
+          JSON cannot carry a generated header, so its "$comment" field names
+          its generator; it is laid out as Biome formats JSON.
       - outputs:
           - "design/prototypes/relay-website/builder/generated/catalog.js"
           - "design/prototypes/relay-website/builder/index.html"

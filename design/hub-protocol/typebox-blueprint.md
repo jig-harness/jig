@@ -4257,7 +4257,6 @@ export const ForgePrWriteTarget = Type.Object(
       Type.Literal("resolve-thread"),
       Type.Literal("label-set"),
       Type.Literal("release-tag"),
-      Type.Literal("rerun-checks"),
     ]),
     repo: RepoSlug,
     prNumber: Type.Integer({ minimum: 1, maximum: 99_999_999 }),
@@ -4269,7 +4268,29 @@ export const ForgePrWriteTarget = Type.Object(
   { additionalProperties: false },
 );
 
-export const ForgeWriteTarget = Type.Union([ForgePrOpenTarget, ForgePrWriteTarget]);
+// A re-run names the commit and the forge's run, not a pull request: a
+// releasing commit has none. The Hub refuses it once runAttempt exceeds
+// authorizedReruns.
+export const ForgeRerunChecksTarget = Type.Object(
+  {
+    action: Type.Literal("rerun-checks"),
+    repo: RepoSlug,
+    prNumber: Type.Optional(Type.Integer({ minimum: 1, maximum: 99_999_999 })),
+    headSha: GitSha40,
+    runId: Type.String({ pattern: "^[1-9][0-9]{0,14}$", maxLength: 15 }),
+    runAttempt: PosSeq,
+    authorizedReruns: PosSeq,
+    bodyDigest: Sha256Digest,
+    bindingAuthorityGeneration: PosSeq,
+  },
+  { additionalProperties: false },
+);
+
+export const ForgeWriteTarget = Type.Union([
+  ForgePrOpenTarget,
+  ForgePrWriteTarget,
+  ForgeRerunChecksTarget,
+]);
 
 export const TrackerWriteTarget = Type.Union([
   Type.Object(
@@ -4353,6 +4374,7 @@ export const EffectTarget = Type.Union([
   GitPushTarget,
   ForgePrOpenTarget,
   ForgePrWriteTarget,
+  ForgeRerunChecksTarget,
   TrackerWriteTarget,
   PrMergeTarget,
 ]);

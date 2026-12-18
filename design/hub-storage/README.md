@@ -72,11 +72,43 @@ names in the protocol such as `hub_joins` describe logical records.
 
 | Responsibility | Representation |
 | --- | --- |
-| Enrollment and access | Directory join, enrollment, revocation and audit events in `event_record` keyed by join ID or host and enrollment generation. Bind key fingerprints, challenge, attempts and expiry. Use `credential`, `host_profile`, `incarnation_history` and local access revisions for current decisions. |
+| Enrollment and access | Directory `join`, `enrollment`, `revocation` and `audit` events in `event_record` keyed by join ID or host and enrollment generation. Bind key fingerprints, challenge, attempts and expiry. Use `credential`, `host_profile`, `incarnation_history` and local access revisions for current decisions. |
 | Source coverage | Source events keyed by target, producer and fact family. Preserve revision, coverage, validators, freshness and provenance including thread roots, held comments, checks, reviews and merged file evidence. Rebuild projections from verified observations. |
 | Delivery and refresh | Record intake ID, body digest and pending refresh or sealed body in source events before acknowledgement. Keep budget counters by source and window. Append scheduled job events by job ID with due time, lease and progress. Rebuild the due queue from the latest revisions on restart and recheck under the partition lock before running. |
 | Reports and feeds | Persist per-boot report and acknowledgement checkpoints in host events. Keep raw observations and stream deltas separately. A gap requires resynchronization. |
 | Work | Store owner generations in `owner_lease`, attempts and effects under work IDs and current controls in `control_request`. |
+
+### Event record families
+
+Each `event_record` family has one closed, versioned body. A reader
+decodes only a family registered here; an unregistered family is never
+written. The [contract freeze gate](../../GLOSSARY.md#contract-freeze-gate)
+fails when these documents or the storage checks name a family this
+table leaves out.
+
+| Family | Entity | Binding | Body | Written by | Read by |
+| --- | --- | --- | --- | --- | --- |
+| `approval` | Pull, in its repository partition | The pull | The forge's approval evidence for one source revision: `decision`, `requirementsDigest` and `events` | `OP-SRC-06`, refreshed by `OP-SRC-03` | `OP-SRC-03`, `OP-SRC-06` and the approval columns of `source_item` and merge readiness |
+| `breaker` | Registered outbound key, in the work partition | Immutable registration | `recoveryEpoch`, `probeGeneration`, `backoffStep` and one `state` [hold state](#outbound-holds) | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | Health holds in `health.check` (`OP-ID-12`) and the dashboard's Health view |
+| `delivery` | Authenticated payload identity, in the source's partition | The source target | The `bodyDigest` and authenticated `authenticatedIdentity` for deduplication, the `pendingRefresh` or `sealedBody`, and the unsigned `providerDeliveryId` retained only as a diagnostic hint | `OP-SRC-01`, `OP-SRC-02` | `OP-SRC-01`, `OP-SRC-02`, authenticated redelivery deduplication and the refresh queue |
+| `offered-scope` | Acceptance work, in the work partition | The work's evidence revision | The `scope` event identity and `revision`, `criteriaDigest` and `requiredPulls` the offer carried | The hub, when it offers `OP-HOST-15` | `OP-HOST-07` and the scope an acceptance verdict covers |
+| `published-verdict` | Acceptance work, in the work partition | The work's evidence revision | The `disposition` and its `settledAtMs` | The hub, when it settles the `OP-HOST-15` result reported through `OP-HOST-07` | `OP-HOST-07`, `OP-HOST-15` and acceptance in delivery measurement |
+| `join` | Join attempt, in the directory partition | The join's hashed poll token | The `pollTokenHash`, `challenge`, `keyFingerprint`, `attempts`, `expiresAtMs` and `status` | `OP-ID-02`, `OP-ID-03` | `OP-ID-04`, `OP-ID-05` |
+| `enrollment` | Host, in the directory partition | The host's enrollment generation | The `hostId`, `credentialHash`, `keyFingerprint`, `boot`, `scope` and `grantRevision` | `OP-ID-05`, `OP-ID-06`, `OP-ID-07` | `OP-ID-08`, `OP-ID-09` |
+| `revocation` | Join ID or host, in the directory partition | The enrollment generation or token identity | The `reason`, `revokedAtMs`, `priorStatus` and `propagation` obligations | `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
+| `audit` | Directory subject or operation, in the directory partition | The operation's identity | The `actor`, `action`, `target`, `decision`, `recordedAtMs` and `revision` | `OP-ID-03`, `OP-ID-08`, `OP-ID-09`, `OP-ID-13` | `OP-ID-09`, `OP-ID-13` |
+
+### Delivery family lifecycle
+
+The delivery family keeps two separate lifetimes. Its deduplication receipt
+is redacted: the authenticated payload identity, body digest and recorded
+outcome never carry the sealed source body, and the receipt is retained for
+at least seven days and while a pending refresh or obligation remains. The
+sealed original body is sensitive evidence: it is deletable once its pending
+refresh completes and no delivery obligation remains, and its purge marker
+propagates outside the restore set to every sealed copy. Restore replays
+those purge markers, including for a pending refresh, before admitting a
+delivery.
 
 ### Outbound holds
 
@@ -193,7 +225,11 @@ proposal and patch digest. Record possible start or send at consume.
 Hold launch through proven exit and zero live processes, retain attempt
 through publication and reject terminal closure with unresolved effects.
 An escalated lock survives all lease expiry until verified resolution.
-There are no offline managed starts.
+There are no offline managed starts. The `effect.consume` deciding write
+records `effect.consumed_ms` once; the schema refuses its replacement, so
+settlement and recovery preserve the original time. `attempt.granted_ms` is
+recorded at the granting write and `replay.received_ms` at first acceptance
+of the replay key; all three timestamps are nonnegative.
 
 For the [effect state machine](../hub-protocol/ordering-and-recovery.md),
 only `reserved` and `abandoned` have no invocation. Expiry closes an

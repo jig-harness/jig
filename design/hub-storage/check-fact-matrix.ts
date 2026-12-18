@@ -6,9 +6,8 @@
 import type { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { isRecord } from "../../lib/record.ts";
-import registry from "../hub-protocol/schemas/registry.json";
 
 const COLUMNS = [
   "Fact",
@@ -22,93 +21,141 @@ const COLUMNS = [
 ];
 const DECISIONS = ["Stored", "Local", "Deferred", "Unsupported"] as const;
 type Decision = (typeof DECISIONS)[number];
-const schemas = join(import.meta.dir, "..", "hub-protocol", "schemas");
-const loaded = new Map<string, Record<string, unknown>>();
 
-function schemaFile(file: string): Record<string, unknown> {
-  const cached = loaded.get(file);
-  if (cached) return cached;
-  const doc: unknown = JSON.parse(readFileSync(join(schemas, file), "utf8"));
-  assert(isRecord(doc), `${file}: not a schema`);
-  loaded.set(file, doc);
-  return doc;
+/** The registry and schema directory for the tree being checked. */
+export interface FactMatrixContext {
+  readonly registry: { operations: readonly { opId: string }[] };
+  readonly schemasDir: string;
 }
 
-type Node = { node: unknown; file: string };
-
-function definition(file: string, name: string): Node {
-  const defs = schemaFile(file).$defs;
-  return { node: isRecord(defs) ? defs[name] : undefined, file };
-}
-
-/** Follow `$ref` and collect the alternatives a value may take. */
-function variants({ node, file }: Node): Node[] {
-  if (!isRecord(node)) return [];
-  if (typeof node.$ref === "string") {
-    const [target = "", pointer = ""] = node.$ref.split("#");
-    return variants(definition(target || file, pointer.replace("/$defs/", "")));
-  }
-  const nested = ["oneOf", "anyOf", "allOf"].flatMap((key) => {
-    const list = node[key];
-    return Array.isArray(list)
-      ? list.flatMap((item) => variants({ node: item, file }))
-      : [];
-  });
-  return [{ node, file }, ...nested];
-}
-
-/** Resolve `definition.property.list[].property` inside one schema file. */
-function resolves(file: string, path: string): boolean {
-  const [root = "", ...steps] = path.split(".");
-  let current = [definition(file, root)].filter((n) => n.node !== undefined);
-  for (const step of steps) {
-    const list = step.endsWith("[]");
-    const key = list ? step.slice(0, -2) : step;
-    current = current.flatMap(variants).flatMap(({ node, file: from }) => {
-      const props = isRecord(node) ? node.properties : undefined;
-      const value = isRecord(props) ? props[key] : undefined;
-      return value === undefined ? [] : [{ node: value, file: from }];
-    });
-    if (list)
-      current = current
-        .flatMap(variants)
-        .flatMap(({ node, file: from }) =>
-          isRecord(node) && node.items !== undefined
-            ? [{ node: node.items, file: from }]
-            : [],
-        );
-    if (current.length === 0) return false;
-  }
-  return current.length > 0;
-}
-
-/** Every `file#definition` a schema reference reaches through `$ref`. */
-function reachable(ref: string, into = new Set<string>()): Set<string> {
-  const [file = "", pointer = ""] = ref.split("#");
-  const name = pointer.replace("/$defs/", "");
-  const key = `${file}#${name}`;
-  if (into.has(key)) return into;
-  into.add(key);
-  const walk = (node: unknown): void => {
-    if (Array.isArray(node)) node.forEach(walk);
-    else if (isRecord(node))
-      for (const [k, v] of Object.entries(node))
-        if (k === "$ref" && typeof v === "string") {
-          const [target = "", frag = ""] = v.split("#");
-          reachable(`${target || file}#${frag}`, into);
-        } else walk(v);
+/** The selected root's registry and schemas, never this checkout's. */
+export function factMatrixContext(
+  root = resolve(import.meta.dir, "..", ".."),
+): FactMatrixContext {
+  const schemasDir = join(root, "design", "hub-protocol", "schemas");
+  const raw: unknown = JSON.parse(
+    readFileSync(join(schemasDir, "registry.json"), "utf8"),
+  );
+  assert(
+    isRecord(raw) && Array.isArray(raw.operations),
+    "registry.json is not an operation registry",
+  );
+  return {
+    registry: {
+      operations: raw.operations.filter(isRecord) as { opId: string }[],
+    },
+    schemasDir,
   };
-  walk(definition(file, name).node);
-  return into;
 }
 
-/** The definitions each cited operation's request or reply can carry. */
-function carried(ops: string[]): Set<string> {
-  const all = new Set<string>();
-  for (const op of registry.operations.filter((o) => ops.includes(o.opId)))
-    for (const ref of [op.requestSchemaRef, op.replySchemaRef])
-      if (ref) reachable(ref, all);
-  return all;
+/** Schema definitions loaded from one selected root, per invocation. */
+class SchemaSource {
+  readonly #loaded = new Map<string, Record<string, unknown>>();
+  readonly #dir: string;
+
+  constructor(dir: string) {
+    this.#dir = dir;
+  }
+
+  schemaFile(file: string): Record<string, unknown> {
+    const cached = this.#loaded.get(file);
+    if (cached) return cached;
+    const doc: unknown = JSON.parse(
+      readFileSync(join(this.#dir, file), "utf8"),
+    );
+    assert(isRecord(doc), `${file}: not a schema`);
+    this.#loaded.set(file, doc);
+    return doc;
+  }
+
+  definition(file: string, name: string): Node {
+    const defs = this.schemaFile(file).$defs;
+    return { node: isRecord(defs) ? defs[name] : undefined, file };
+  }
+
+  /** Follow `$ref` and collect the alternatives a value may take. */
+  variants({ node, file }: Node): Node[] {
+    if (!isRecord(node)) return [];
+    if (typeof node.$ref === "string") {
+      const [target = "", pointer = ""] = node.$ref.split("#");
+      return this.variants(
+        this.definition(target || file, pointer.replace("/$defs/", "")),
+      );
+    }
+    const nested = ["oneOf", "anyOf", "allOf"].flatMap((key) => {
+      const list = node[key];
+      return Array.isArray(list)
+        ? list.flatMap((item) => this.variants({ node: item, file }))
+        : [];
+    });
+    return [{ node, file }, ...nested];
+  }
+
+  /** Resolve `definition.property.list[].property` inside one schema file. */
+  resolves(file: string, path: string): boolean {
+    const [root = "", ...steps] = path.split(".");
+    let current = [this.definition(file, root)].filter(
+      (n) => n.node !== undefined,
+    );
+    for (const step of steps) {
+      const list = step.endsWith("[]");
+      const key = list ? step.slice(0, -2) : step;
+      current = current
+        .flatMap((v) => this.variants(v))
+        .flatMap(({ node, file: from }) => {
+          const props = isRecord(node) ? node.properties : undefined;
+          const value = isRecord(props) ? props[key] : undefined;
+          return value === undefined ? [] : [{ node: value, file: from }];
+        });
+      if (list)
+        current = current
+          .flatMap((v) => this.variants(v))
+          .flatMap(({ node, file: from }) =>
+            isRecord(node) && node.items !== undefined
+              ? [{ node: node.items, file: from }]
+              : [],
+          );
+      if (current.length === 0) return false;
+    }
+    return current.length > 0;
+  }
+
+  /** Every `file#definition` a schema reference reaches through `$ref`. */
+  reachable(ref: string, into = new Set<string>()): Set<string> {
+    const [file = "", pointer = ""] = ref.split("#");
+    const name = pointer.replace("/$defs/", "");
+    const key = `${file}#${name}`;
+    if (into.has(key)) return into;
+    into.add(key);
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node)) node.forEach(walk);
+      else if (isRecord(node))
+        for (const [k, v] of Object.entries(node))
+          if (k === "$ref" && typeof v === "string") {
+            const [target = "", frag = ""] = v.split("#");
+            this.reachable(`${target || file}#${frag}`, into);
+          } else walk(v);
+    };
+    walk(this.definition(file, name).node);
+    return into;
+  }
+
+  /** The definitions each cited operation's request or reply can carry. */
+  carried(ops: string[], registry: FactMatrixContext["registry"]): Set<string> {
+    const all = new Set<string>();
+    for (const op of registry.operations.filter((o) => ops.includes(o.opId)))
+      for (const ref of [
+        (op as { requestSchemaRef?: string }).requestSchemaRef,
+        (op as { replySchemaRef?: string }).replySchemaRef,
+      ])
+        if (ref) this.reachable(ref, all);
+    return all;
+  }
+}
+
+interface Node {
+  node: unknown;
+  file: string;
 }
 
 const cells = (line: string) =>
@@ -177,6 +224,8 @@ function checkLocation(
   fact: string,
   location: string,
   ops: string[],
+  source: SchemaSource,
+  context: FactMatrixContext,
 ): number {
   let storage = 0;
   for (const token of ticked(location)) {
@@ -198,11 +247,12 @@ function checkLocation(
       // carries; a row naming the hub may also cite hub-read replies.
       const [root = ""] = (wire[2] ?? "").split(".");
       assert(
-        ops.length === 0 || carried(ops).has(`${wire[1]}#${root}`),
+        ops.length === 0 ||
+          source.carried(ops, context.registry).has(`${wire[1]}#${root}`),
         `${fact}: ${token} is not carried by ${ops.join(", ")}`,
       );
       assert(
-        resolves(wire[1] ?? "", wire[2] ?? ""),
+        source.resolves(wire[1] ?? "", wire[2] ?? ""),
         `${fact}: no wire field ${token}`,
       );
     }
@@ -218,8 +268,9 @@ function checkLocation(
 function checkProducer(
   fact: string,
   producer: string,
+  context: FactMatrixContext,
 ): { ops: string[]; hub: boolean } {
-  const operations = new Set(registry.operations.map((op) => op.opId));
+  const operations = new Set(context.registry.operations.map((op) => op.opId));
   const ops = producer.match(/OP-[A-Z]+-\d+/g) ?? [];
   for (const op of ops)
     assert(operations.has(op), `${fact}: unknown producer ${op}`);
@@ -247,7 +298,13 @@ function checkDecision(
     assert(storage > 0, `${fact}: Local needs a storage column`);
 }
 
-function checkRow(db: Database, codes: Legends, row: string[]): Decision {
+function checkRow(
+  db: Database,
+  codes: Legends,
+  row: string[],
+  source: SchemaSource,
+  context: FactMatrixContext,
+): Decision {
   const [
     fact = "",
     producer = "",
@@ -266,7 +323,7 @@ function checkRow(db: Database, codes: Legends, row: string[]): Decision {
   const word = /^\**([A-Za-z]+)/.exec(decision)?.[1];
   const kind = DECISIONS.find((d) => d === word);
   assert(kind, `${fact}: decision must start with ${DECISIONS.join(", ")}`);
-  const { ops } = checkProducer(fact, producer);
+  const { ops } = checkProducer(fact, producer, context);
   const cited = ticked(access);
   // Each cited code is known, with at least one from each legend.
   assert(
@@ -277,14 +334,21 @@ function checkRow(db: Database, codes: Legends, row: string[]): Decision {
       cited.some((code) => codes.retention.has(code)),
     `${fact}: unknown access or retention ${access}`,
   );
-  checkDecision(fact, kind, location, checkLocation(db, fact, location, ops));
+  checkDecision(
+    fact,
+    kind,
+    location,
+    checkLocation(db, fact, location, ops, source, context),
+  );
   return kind;
 }
 
 export function checkFactMatrix(
   db: Database,
   text = readFileSync(join(import.meta.dir, "fact-matrix.md"), "utf8"),
+  context: FactMatrixContext = factMatrixContext(),
 ): Record<string, number> {
+  const source = new SchemaSource(context.schemasDir);
   const { codes, rows } = tables(text);
   const counts: Record<string, number> = Object.fromEntries(
     DECISIONS.map((d) => [d, 0]),
@@ -295,7 +359,7 @@ export function checkFactMatrix(
     const key = JSON.stringify([table, fact]);
     assert(!seen.has(key), `${fact}: listed twice in one table`);
     seen.add(key);
-    const kind = checkRow(db, codes, row);
+    const kind = checkRow(db, codes, row, source, context);
     counts[kind] = (counts[kind] ?? 0) + 1;
   }
   assert(counts.Stored && counts.Deferred, "fact matrix has no rows");

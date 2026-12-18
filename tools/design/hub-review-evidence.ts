@@ -122,6 +122,41 @@ function checkContinuation(payload: Fields, out: SemanticViolation[]): void {
     });
   }
 }
+function checkReserveAssignment(
+  payload: Fields,
+  out: SemanticViolation[],
+): void {
+  const target = payload.target;
+  if (!isRecord(target) || !isRecord(target.reviewAssignment)) return;
+  const { offset, count, total } = target.reviewAssignment;
+  if (
+    typeof offset === "number" &&
+    typeof count === "number" &&
+    typeof total === "number" &&
+    (offset < 0 || count < 1 || offset + count > total)
+  ) {
+    out.push({
+      rule: "review-assignment-range",
+      message: "A review page must lie within its inventory total",
+    });
+  }
+}
+
+function checkPageResultExit(payload: Fields, out: SemanticViolation[]): void {
+  const proof = payload.appliedProof;
+  if (
+    isRecord(proof) &&
+    proof.kind === "launch-exited" &&
+    proof.reviewPageResult !== undefined &&
+    proof.exitCode !== 0
+  ) {
+    out.push({
+      rule: "review-page-result-exit",
+      message: "A page result is recorded only on a zero exit",
+    });
+  }
+}
+
 function checkOrder(payload: Fields, out: SemanticViolation[]): void {
   const { reviewPage } = payload;
   if (
@@ -161,6 +196,12 @@ export function checkReviewPage(data: unknown, out: SemanticViolation[]): void {
       break;
     case "review.proposed":
       checkOutcomes(payload, out);
+      break;
+    case "effect.reserve":
+      checkReserveAssignment(payload, out);
+      break;
+    case "effect.reconcile":
+      checkPageResultExit(payload, out);
       break;
   }
 }
