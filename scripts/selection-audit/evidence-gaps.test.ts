@@ -118,6 +118,12 @@ describe("a test file that fails to load", () => {
     expect(recorded(undefined).recordedGaps).toEqual([]);
   });
 
+  test("a summary that counts fewer failures than the report lists is a gap too", () => {
+    expect(recorded({ fail: 0, error: 0 }).recordedGaps).toEqual([
+      "leg: bun counted 0 failure(s) but the report lists 1",
+    ]);
+  });
+
   test("a load error with no failing case still leaves a record", () => {
     const dir = tempDir("jig-load-only-");
     const report = join(dir, "junit.xml");
@@ -460,16 +466,43 @@ describe("an open tracking issue that lacks native fields", () => {
     expect(out?.calls.some((c) => c.includes("field=Priority"))).toBe(false);
   });
 
-  test("an unreadable or partial field list sets nothing and says so", async () => {
+  test("an unreadable or partial field list sets no priority and says so", async () => {
+    const unreadableNode = {
+      __typename: "IssueFieldSingleSelectValue",
+      field: null,
+    };
     for (const read of [
       repaired({ type: null, values: values([], true) }),
+      repaired({ type: null, values: values([unreadableNode]) }),
       repaired({ type: null, values: {} }),
       repaired({ type: null, values: {} }, false),
     ]) {
       const out = await read;
       expect(out?.warnings).toHaveLength(1);
+      expect(out?.warnings?.[0]).toContain("Priority field failed");
+      expect(out?.calls.some((c) => c.includes("field=Priority"))).toBe(false);
+      // The type read was sound, so the missing type is still set.
+      expect(out?.calls.some((c) => c.includes("PATCH"))).toBe(true);
+    }
+  });
+
+  test("a response with no explicit type value proves nothing and sets nothing", async () => {
+    for (const type of [undefined, "Bug", 3]) {
+      const out = await repaired({ type, values: values([]) });
+      expect(out?.warnings).toHaveLength(1);
+      expect(out?.warnings?.[0]).toContain("native fields failed");
+      expect(out?.calls.some((c) => c.includes("PATCH"))).toBe(false);
       expect(out?.calls.some((c) => c.includes("field=Priority"))).toBe(false);
     }
+  });
+
+  test("a value of another field type is not mistaken for an unreadable Priority", async () => {
+    const out = await repaired({
+      type: { name: "Task" },
+      values: values([{ __typename: "IssueFieldTextValue" }]),
+    });
+    expect(out?.warnings).toEqual([]);
+    expect(out?.calls.some((c) => c.includes("field=Priority"))).toBe(true);
   });
 
   test("reconcile carries a repair's warnings beside the comment", async () => {
@@ -633,7 +666,7 @@ describe("a nightly result the classifier could not explain", () => {
     const failures = readAuditFailures({ nightlyDir: dir });
     expect(failures.tests.map((t) => t.name)).toEqual(["fails"]);
     expect(failures.recordedGaps).toEqual([
-      "nightly (linux): bun reported 1 error(s) outside any test",
+      "nightly (linux): `bun reported 1 error(s) outside any test`",
     ]);
   });
 });
@@ -719,6 +752,19 @@ describe("a replay that is fed through any fetcher", () => {
     expect(replayed(runs({ workflow_runs: [ok] }))).toContain(
       "malformed or incomplete",
     );
+    for (const bad of [
+      { ...ok, id: 4.5 },
+      { ...ok, id: -4 },
+      { ...ok, run_attempt: 0 },
+      { ...ok, status: "teleported" },
+      { ...ok, conclusion: null },
+    ])
+      expect(
+        replayed(runs({ total_count: 1, workflow_runs: [bad] })),
+      ).toContain("malformed or incomplete");
+    expect(
+      replayed(runs({ total_count: 2, workflow_runs: [ok, { ...ok }] })),
+    ).toContain("malformed or incomplete");
     const artifacts =
       (list: unknown[], total: number): GhTransport =>
       (args) =>
@@ -742,6 +788,17 @@ describe("a replay that is fed through any fetcher", () => {
       "malformed or incomplete",
     );
     expect(replayed(artifacts([], 3))).toContain("malformed or incomplete");
+    expect(
+      replayed(
+        artifacts(
+          [
+            { id: 1, name: "a" },
+            { id: 1, name: "a" },
+          ],
+          2,
+        ),
+      ),
+    ).toContain("malformed or incomplete");
   });
 });
 
@@ -810,13 +867,18 @@ describe("scripts/test.ts with a test file that fails to load", () => {
       "b-load.test.ts": unloadable,
     });
     expect(failures.tests.map((t) => t.name)).toEqual(["ordinary failure"]);
-    expect(failures.recordedGaps.length).toBeGreaterThan(0);
+    expect(failures.recordedGaps).toEqual([
+      "leg: bun counted 2 failure(s) but the report lists 1",
+      "leg: bun reported 1 error(s) outside any test, such as a test file that failed to load",
+    ]);
   });
 
   test("a load error alone still leaves a record that names no test", () => {
     const failures = run({ "b-load.test.ts": unloadable });
     expect(failures.tests).toEqual([]);
     expect(failures.producers).toEqual(["leg"]);
-    expect(failures.recordedGaps.length).toBeGreaterThan(0);
+    expect(failures.recordedGaps.join("\n")).toContain(
+      "error(s) outside any test",
+    );
   });
 });

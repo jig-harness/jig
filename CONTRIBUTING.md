@@ -544,8 +544,9 @@ reads as clean: a failed job that never started or wrote no record, a test
 file that failed to load, an abnormal test exit, and a package failure whose
 task could not be named each leave the daily audit unverified and its step
 unsuccessful. A failed lookup of a replayed run is separate: the weekly
-section and the headline say the replay proved nothing, while the daily
-comparison keeps its own verdict and the step its exit status. A new area,
+section says the replay proved nothing (the headline too, when the daily
+comparison has no finding of its own), while the daily comparison keeps its
+own verdict and the step its exit status. A new area,
 or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 

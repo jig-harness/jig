@@ -261,7 +261,7 @@ function apiError(what: string, stderr: string): string {
  * equal to what came back): a malformed or missing entry could hide the very
  * run or artifact the verdict depends on.
  */
-function listing<T>(
+function listing<T extends { id: number }>(
   what: string,
   res: ReturnType<GhTransport>,
   key: string,
@@ -272,7 +272,11 @@ function listing<T>(
   const items = isRecord(value) ? value[key] : undefined;
   if (!isRecord(value) || !Array.isArray(items))
     return { ok: false, error: `${what} returned an unreadable response` };
-  if (value.total_count !== items.length || !items.every(isEntry))
+  if (
+    value.total_count !== items.length ||
+    !items.every(isEntry) ||
+    !hasDistinctIds(items)
+  )
     return {
       ok: false,
       error: `${what} returned a malformed or incomplete listing`,
@@ -280,16 +284,39 @@ function listing<T>(
   return { ok: true, value: items };
 }
 
+const isPositiveInteger = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+
+/** True when no id repeats: a repeated entry fills the count a missing one leaves open. */
+function hasDistinctIds<T extends { id: number }>(
+  items: readonly T[],
+): boolean {
+  return new Set(items.map((item) => item.id)).size === items.length;
+}
+
+/** The run statuses the GitHub API reports. */
+const RUN_STATUSES = new Set([
+  "queued",
+  "in_progress",
+  "completed",
+  "waiting",
+  "requested",
+  "pending",
+]);
+
 const isRunSummary = (r: unknown): r is WorkflowRunSummary =>
   isRecord(r) &&
-  typeof r.id === "number" &&
+  isPositiveInteger(r.id) &&
   typeof r.status === "string" &&
-  (r.conclusion === null || typeof r.conclusion === "string") &&
-  (r.run_attempt === undefined || typeof r.run_attempt === "number");
+  RUN_STATUSES.has(r.status) &&
+  (r.status === "completed"
+    ? typeof r.conclusion === "string"
+    : r.conclusion === null || typeof r.conclusion === "string") &&
+  (r.run_attempt === undefined || isPositiveInteger(r.run_attempt));
 
 const isArtifactSummary = (a: unknown): a is ArtifactSummary =>
   isRecord(a) &&
-  typeof a.id === "number" &&
+  isPositiveInteger(a.id) &&
   typeof a.name === "string" &&
   (a.expired === undefined || typeof a.expired === "boolean");
 

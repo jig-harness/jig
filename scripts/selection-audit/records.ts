@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
+import { inlineCode } from "../../lib/inline-code.ts";
 import {
   AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
@@ -228,7 +229,7 @@ function readNightlyFailures(
     // names: the named ones never account for the whole run.
     if (result.detail) {
       addProducer(producers, result.job);
-      recordedGaps.add(`${result.job}: ${result.detail}`);
+      recordedGaps.add(`${result.job}: ${inlineCode(result.detail)}`);
     }
     for (const failure of result.newFailures) {
       const file = normalizePath(failure.file);

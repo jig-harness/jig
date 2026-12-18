@@ -5,9 +5,9 @@
 /** `text` on one line, fenced by more backticks than any run in it, padded when it starts or ends with one. */
 export function inlineCode(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  const longest = Math.max(
+  const longest = (flat.match(/`+/g) ?? []).reduce(
+    (most, run) => Math.max(most, run.length),
     0,
-    ...(flat.match(/`+/g) ?? []).map((run) => run.length),
   );
   const fence = "`".repeat(longest + 1);
   const pad = flat.startsWith("`") || flat.endsWith("`") ? " " : "";

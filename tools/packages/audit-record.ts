@@ -24,10 +24,10 @@ export interface PackageTaskFailure {
   problem: string;
 }
 
-/** Rules from reconcile.ts that identify a specific `<pkg>#<task>` failure. */
 /** An evidence file that could not be read: no task is named, and the run's evidence is incomplete. */
 const UNREADABLE_RULE = "evidence-unreadable";
 
+/** Rules from reconcile.ts that identify a specific `<pkg>#<task>` failure. */
 const TASK_FAILURE_RULES = new Set([
   "evidence-missing",
   "evidence-stale",
@@ -45,7 +45,7 @@ const LEADING_TASK_KEY =
 
 /** The package a handler-not-reached finding names, after the obligation and before the handler. */
 const HANDLER_NOT_REACHED_PACKAGE =
-  /^the replay suite of obligation .+ in (\S+) does not import \S+$/;
+  /^the replay suite of obligation .+ in (\S+) does not import .+$/;
 
 type AddFailure = (entry: PackageTaskFailure) => void;
 

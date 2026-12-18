@@ -328,17 +328,28 @@ const READ_PRIORITY = `query SelectionAuditFields($id: ID!, $first: Int!) {
 }`;
 
 /** How many field values one read asks for; a longer list is not read as lacking a field. */
-const FIELD_VALUES_READ = 25;
+const FIELD_VALUES_READ = 100;
 
 /** What an open tracking issue already has set natively, or why that could not be read. */
 type FieldState =
-  | { typed: boolean; nodeId: string; priority: "set" | "unset" }
+  | {
+      typed: boolean;
+      nodeId: string;
+      /** `unknown` carries why the Priority field could not be read. */
+      priority: "set" | "unset" | { problem: string };
+    }
   | { problem: string };
 
 function readFieldState(call: Call, issuePath: string): FieldState {
   const got = call([issuePath]);
   const issue = got.ok ? parseJson(got.stdout) : undefined;
-  if (!isRecord(issue) || typeof issue.node_id !== "string")
+  // An omitted or malformed `type` is not proof the issue has none: only an
+  // explicit null is read as untyped.
+  if (
+    !isRecord(issue) ||
+    typeof issue.node_id !== "string" ||
+    !(issue.type === null || isRecord(issue.type))
+  )
     return {
       problem: `reading the issue's native fields failed: ${got.ok ? "unreadable response" : got.stderr.trim() || "no detail"}`,
     };
@@ -352,14 +363,12 @@ function readFieldState(call: Call, issuePath: string): FieldState {
     `first=${FIELD_VALUES_READ}`,
   ]);
   const priority = read.ok ? priorityState(read.stdout) : undefined;
-  if (!priority)
-    return {
-      problem: `reading the issue's ${PRIORITY_FIELD} field failed: ${read.ok ? "unreadable response" : read.stderr.trim() || "no detail"}`,
-    };
   return {
     typed: isRecord(issue.type),
     nodeId: issue.node_id,
-    priority,
+    priority: priority ?? {
+      problem: `reading the issue's ${PRIORITY_FIELD} field failed: ${read.ok ? "unreadable, partial or too long a response" : read.stderr.trim() || "no detail"}`,
+    },
   };
 }
 
@@ -378,11 +387,21 @@ function priorityState(stdout: string): "set" | "unset" | undefined {
   for (const key of ["data", "node", "issueFieldValues"])
     values = isRecord(values) ? values[key] : undefined;
   if (!isRecord(values) || !Array.isArray(values.nodes)) return undefined;
-  const named = values.nodes.some((node) => {
-    const field = isRecord(node) ? node.field : undefined;
-    return isRecord(field) && field.name === PRIORITY_FIELD;
-  });
-  if (named) return "set";
+  const fields = values.nodes.map((node) =>
+    isRecord(node) ? node.field : undefined,
+  );
+  if (fields.some((f) => isRecord(f) && f.name === PRIORITY_FIELD))
+    return "set";
+  // A value whose field did not come back readable might be the Priority.
+  if (
+    values.nodes.some(
+      (node) =>
+        isRecord(node) &&
+        node.__typename === "IssueFieldSingleSelectValue" &&
+        !isRecord(node.field),
+    )
+  )
+    return undefined;
   const more = isRecord(values.pageInfo) && values.pageInfo.hasNextPage;
   return more === false ? "unset" : undefined;
 }
@@ -441,7 +460,9 @@ export function githubSelectionTracking(
         ...(state.typed ? [] : setType(call, endpoint, issue.id, content.type)),
         ...(state.priority === "unset"
           ? setPriority(call, state.nodeId, content.priority)
-          : []),
+          : typeof state.priority === "object"
+            ? [state.priority.problem]
+            : []),
       ];
     },
     async setFields(issue, content, signal) {

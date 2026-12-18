@@ -124,11 +124,16 @@ function testRunGaps(
     gaps.push(
       `bun reported ${summary.error} error(s) outside any test, such as a test file that failed to load`,
     );
-  if (summary.fail > failedCases)
+  if (summary.fail !== failedCases)
     gaps.push(
       `bun counted ${summary.fail} failure(s) but the report lists ${failedCases}`,
     );
   return gaps;
+}
+
+/** Parser text as one literal code span: the report posts it, and input text must not render as Markdown. */
+function literal(text: string): string {
+  return `\`${text.replace(/\s+/g, " ").replaceAll("`", "'").trim()}\``;
 }
 
 /** The status bun exits with when tests fail; any other exit is never explained by the report's tests. */
@@ -152,7 +157,7 @@ function readReport(
       tests: [],
       failedCases: 0,
       gaps: [
-        `the test report could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        `the test report could not be read: ${literal(error instanceof Error ? error.message : String(error))}`,
       ],
     };
   }
