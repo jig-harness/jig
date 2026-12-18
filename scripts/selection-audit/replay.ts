@@ -18,6 +18,7 @@ import {
 import {
   type AuditFailures,
   failedProducersFromRun,
+  MAIN_PRODUCER_STEP,
   type PackageTaskFailure,
   readAuditFailures,
   type TestFailure,
@@ -198,6 +199,7 @@ interface WorkflowRunSummary {
   status: string;
   conclusion: string | null;
   html_url?: string;
+  run_attempt?: number;
 }
 
 interface ArtifactSummary {
@@ -234,7 +236,8 @@ function latestCompletedRun(
       isRecord(r) &&
       typeof r.id === "number" &&
       typeof r.status === "string" &&
-      (r.conclusion === null || typeof r.conclusion === "string"),
+      (r.conclusion === null || typeof r.conclusion === "string") &&
+      (r.run_attempt === undefined || typeof r.run_attempt === "number"),
   );
   return runs
     .filter((r) => r.status === "completed")
@@ -289,7 +292,7 @@ function downloadRunFailures(
   repository: string,
   artifacts: readonly ArtifactSummary[],
   token: string,
-): DownloadedFailures | undefined {
+): DownloadedFailures {
   const work = mkdtempSync(join(tmpdir(), "jig-selection-replay-"));
   try {
     let extracted = 0;
@@ -314,7 +317,11 @@ function downloadRunFailures(
       }
       extracted++;
     }
-    if (extracted === 0) return undefined;
+    if (extracted === 0)
+      return {
+        failures: { tests: [], packages: [], unreadable: [], producers: [] },
+        gaps,
+      };
     const failures = readAuditFailures({ auditDir: work });
     for (const name of failures.unreadable)
       gaps.push(`failure record ${name} could not be read`);
@@ -345,13 +352,14 @@ export function githubFullRunFetcher(
     if (!artifacts.length)
       return { status: "failed", ...urlPart, noArtifacts: true };
     const downloaded = downloadRunFailures(repository, artifacts, token);
-    if (!downloaded) return { status: "failed", ...urlPart, noArtifacts: true };
     const gaps = [...downloaded.gaps];
     const failed = failedProducersFromRun(
       repository,
       String(completed.id),
-      undefined,
+      String(completed.run_attempt ?? 1),
       api,
+      API_DEADLINE_MS,
+      MAIN_PRODUCER_STEP,
     );
     if (!failed.complete)
       gaps.push(

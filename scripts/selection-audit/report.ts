@@ -120,12 +120,21 @@ function formatReplaySection(replay: WeeklyReplayResult): string[] {
   return out;
 }
 
-function formatMissSections(comparison: AuditComparison): string[] {
+function formatMissSections(
+  comparison: AuditComparison,
+  withheld: boolean,
+): string[] {
   const out: string[] = [];
+  const testHeading = withheld
+    ? "### Failures outside the incomplete window's known selection"
+    : "### Missed test failures";
+  const packageHeading = withheld
+    ? "### Package task failures outside the incomplete window's known selection"
+    : "### Missed package task failures";
   if (comparison.missedTests.length) {
     out.push(
       "",
-      "### Missed test failures",
+      testHeading,
       "",
       ...capLines(comparison.missedTests.map(formatTestLine)),
     );
@@ -133,7 +142,7 @@ function formatMissSections(comparison: AuditComparison): string[] {
   if (comparison.missedPackages.length) {
     out.push(
       "",
-      "### Missed package task failures",
+      packageHeading,
       "",
       ...capLines(comparison.missedPackages.map(formatPackageLine)),
     );
@@ -151,6 +160,10 @@ export interface AuditReportInput {
   unreadable: readonly string[];
   /** Evidence gaps (failed producers with no records, failed download, incomplete window, ...). */
   incomplete?: readonly string[];
+  /** No commit was merged since the previous nightly checkpoint. */
+  emptyWindow?: boolean;
+  /** The nightly commit window is incomplete, so its comparison cannot prove a miss. */
+  windowIncomplete?: boolean;
   weeklyReplay?: WeeklyReplayResult;
 }
 
@@ -160,10 +173,57 @@ export interface AuditReport {
   text: string;
 }
 
+function reportHeadline(
+  hasMiss: boolean,
+  unverified: boolean,
+  emptyWindow: boolean | undefined,
+): string {
+  if (hasMiss) return "**SELECTION MISS DETECTED**";
+  if (unverified) return "**UNVERIFIED** (the full-run evidence is incomplete)";
+  return emptyWindow ? "no intervening commits" : "no selection miss";
+}
+
+function observedLines(
+  input: AuditReportInput,
+  totalObserved: number,
+): string[] {
+  if (input.emptyWindow)
+    return [
+      "No commits were merged since the previous nightly checkpoint, so there is no narrowed selection to compare.",
+    ];
+  const c = input.comparison;
+  return [
+    `Observed ${totalObserved} full-run failure(s): ${c.coveredTests.length} test(s) and ${c.coveredPackages.length} package task(s) inside selection; ${c.missedTests.length} test(s) and ${c.missedPackages.length} package task(s) outside selection.`,
+  ];
+}
+
+function incompleteLines(
+  incomplete: readonly string[],
+  withheldMiss: boolean,
+): string[] {
+  const out: string[] = [];
+  if (incomplete.length)
+    out.push(
+      "",
+      "The full-run evidence is incomplete, so the audit cannot tell whether narrowed selection missed a failure:",
+      "",
+      ...capLines(incomplete.map((gap) => `- ${cell(gap)}`)),
+    );
+  if (withheldMiss)
+    out.push(
+      "",
+      "The window-level selection miss is withheld because the commit window is incomplete.",
+    );
+  return out;
+}
+
 /** Build the Markdown report for `$GITHUB_STEP_SUMMARY` and the tracking issue. */
 export function buildAuditReport(input: AuditReportInput): AuditReport {
+  const withheldMiss =
+    input.windowIncomplete === true && input.comparison.hasMiss;
   const hasMiss =
-    input.comparison.hasMiss || input.weeklyReplay?.hasMiss === true;
+    (input.comparison.hasMiss && !withheldMiss) ||
+    input.weeklyReplay?.hasMiss === true;
   const runLabel = input.mode === "main" ? "main run" : "nightly run";
   const runRef = input.runUrl ? `[${runLabel}](${input.runUrl})` : runLabel;
   const totalObserved =
@@ -172,15 +232,8 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
     input.comparison.coveredPackages.length +
     input.comparison.missedPackages.length;
   const incomplete = input.incomplete ?? [];
-  const unverified =
-    incomplete.length > 0 ||
-    input.unreadable.length > 0 ||
-    (input.weeklyReplay?.unverified.length ?? 0) > 0;
-  const headline = hasMiss
-    ? "**SELECTION MISS DETECTED**"
-    : unverified
-      ? "**UNVERIFIED** (the full-run evidence is incomplete)"
-      : "no selection miss";
+  const unverified = incomplete.length > 0 || input.unreadable.length > 0;
+  const headline = reportHeadline(hasMiss, unverified, input.emptyWindow);
 
   const out: string[] = [
     `## Selection audit (${input.mode}): ${headline}`,
@@ -189,16 +242,9 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
     `Checked ${runRef} at ${code(input.sha.slice(0, 12))} in ${Math.round(input.elapsedMs)} ms.`,
     ...formatCommitTable(input.commits),
     "",
-    `Observed ${totalObserved} full-run failure(s): ${input.comparison.coveredTests.length} test(s) and ${input.comparison.coveredPackages.length} package task(s) inside selection; ${input.comparison.missedTests.length} test(s) and ${input.comparison.missedPackages.length} package task(s) outside selection.`,
-    ...(incomplete.length
-      ? [
-          "",
-          "The full-run evidence is incomplete, so the audit cannot tell whether narrowed selection missed a failure:",
-          "",
-          ...capLines(incomplete.map((gap) => `- ${cell(gap)}`)),
-        ]
-      : []),
-    ...formatMissSections(input.comparison),
+    ...observedLines(input, totalObserved),
+    ...incompleteLines(incomplete, withheldMiss),
+    ...formatMissSections(input.comparison, withheldMiss),
     ...(input.weeklyReplay ? formatReplaySection(input.weeklyReplay) : []),
     ...(input.unreadable.length
       ? [

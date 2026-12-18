@@ -198,7 +198,7 @@ function mergeAuditRecord(
   const hasTests = (parsed.tests?.length ?? 0) > 0;
   const hasPackages = (parsed.packages?.length ?? 0) > 0;
   if (!hasTests && !hasPackages) return;
-  addProducer(producers, parsed.job);
+  if (hasPackages) addProducer(producers, parsed.job);
   mergeTests(parsed, testsByKey, producers);
   mergePackages(parsed, pkgsByKey);
 }
@@ -296,10 +296,27 @@ export interface FailedProducers {
 
 const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 
+/** The step a gates.yml producer job runs to upload its failure records. */
+export const MAIN_PRODUCER_STEP = "Upload selection-audit failure records";
+
+/** The step a nightly.yml producer job runs to keep its test results. */
+export const NIGHTLY_PRODUCER_STEP =
+  "Keep this job's test results for the report";
+
+function isProducerJob(
+  job: Record<string, unknown>,
+  producerStep: string,
+): boolean {
+  if (!Array.isArray(job.steps)) return true;
+  return job.steps.some((step) => isRecord(step) && step.name === producerStep);
+}
+
 /**
- * Read the failed jobs of a workflow run from its job listing. Every failed
- * matrix leg is its own producer named by its job name, so a lost artifact
- * from one leg cannot be counted as verified by another leg's records.
+ * Read the failed producer jobs of a workflow run from its job listing. Every
+ * failed matrix leg is its own producer named by its job name, so a lost
+ * artifact from one leg cannot be counted as verified by another leg's records.
+ * Only jobs that run the workflow's failure-record step are producers; an
+ * aggregate required job or reporting job fails without ever writing records.
  */
 export function failedProducersFromRun(
   repo: string,
@@ -307,6 +324,7 @@ export function failedProducersFromRun(
   attempt: string | undefined,
   api: GhTransport,
   deadlineMs = 30_000,
+  producerStep?: string,
 ): FailedProducers {
   const path = attempt
     ? `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
@@ -325,7 +343,8 @@ export function failedProducersFromRun(
     if (
       job.status === "completed" &&
       typeof job.conclusion === "string" &&
-      !PASSING_CONCLUSIONS.has(job.conclusion)
+      !PASSING_CONCLUSIONS.has(job.conclusion) &&
+      (producerStep === undefined || isProducerJob(job, producerStep))
     )
       names.add(job.name as string);
   }

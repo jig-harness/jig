@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { isRecord } from "../../lib/record.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
+import { nightlyEnvAllowed } from "../gates-workflow-contract.ts";
 import {
   spawnSync,
   withoutLeakyGitEnv,
@@ -78,12 +79,16 @@ function expectRecordSteps(
   });
   for (const step of recordSteps) {
     const env = auditStepEnv(step);
+    const auditEnv: Record<string, unknown> = {
+      [AUDIT_RESULTS_ENV]: env[AUDIT_RESULTS_ENV],
+    };
+    if (env[AUDIT_PRODUCER_ENV] !== undefined)
+      auditEnv[AUDIT_PRODUCER_ENV] = env[AUDIT_PRODUCER_ENV];
     expect({
       id,
-      hasProducer:
-        typeof env[AUDIT_PRODUCER_ENV] === "string" &&
-        env[AUDIT_PRODUCER_ENV].length > 0,
-    }).toEqual({ id, hasProducer: true });
+      hasProducer: env[AUDIT_PRODUCER_ENV] !== undefined,
+      allowed: nightlyEnvAllowed(auditEnv, "step", false),
+    }).toEqual({ id, hasProducer: true, allowed: true });
   }
   const upload = jobSteps.find(
     (s) =>
@@ -129,7 +134,13 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
   // Every full-run suite job records failures on push to main, attributed
   // to its own readable job name (the matrix leg that ran), and uploads only
   // on failure.
-  for (const id of ["gate-set", "drive-pr-suite", "formal-proofs"])
+  for (const id of [
+    "gate-set",
+    "drive-pr-suite",
+    "dashboard-browser-suite",
+    "formal-proofs",
+    "packages",
+  ])
     expectRecordSteps(wf, id);
 });
 

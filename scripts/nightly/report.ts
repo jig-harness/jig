@@ -22,7 +22,7 @@ import type { NightlyResult, StaleEntry } from "./classify.ts";
 import { parseRunJobList, readResults } from "./results.ts";
 import { githubTracking, reconcileTrackingIssue } from "./tracking-issue.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
-import { cell, code, cutBody, LIST_LIMIT } from "../report-format.ts";
+import { capLines, cell, code, cutBody, LIST_LIMIT } from "../report-format.ts";
 
 export { code, LIST_LIMIT, readResults };
 
@@ -76,10 +76,7 @@ const line = (test: Listed) =>
   `- ${code(test.file)}: ${code(test.name)}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
 
 function capped(tests: Listed[]): string[] {
-  const shown = tests.slice(0, LIST_LIMIT).map(line);
-  if (tests.length > LIST_LIMIT)
-    shown.push(`- and ${tests.length - LIST_LIMIT} more`);
-  return shown;
+  return capLines(tests.map(line));
 }
 
 function minutes(job: Job): string {

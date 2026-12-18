@@ -12,14 +12,18 @@ import { commitsInWindow, windowCommits } from "./compare.ts";
 import {
   extractPackageFailures,
   failedProducersFromRun,
+  MAIN_PRODUCER_STEP,
   readAuditFailures,
   recordPackageFailures,
 } from "./records.ts";
+import { parseRunJobList } from "../nightly/results.ts";
 import { replayCommits, selectReplayCommits } from "./replay.ts";
 import { buildAuditReport } from "./report.ts";
 import {
   githubSelectionTracking,
   reconcileSelectionMissIssue,
+  type SelectionIssueContent,
+  type SelectionTrackingPort,
 } from "./tracking.ts";
 import {
   cleanupTemporary,
@@ -278,7 +282,7 @@ describe("GitHub tracking transport & helpers", () => {
       "formal-proofs produced no failure records",
     );
 
-    // A package record from the other failed job counts as its evidence too,
+    // A test record from the other failed job counts as its evidence too,
     // so both failed producers are covered and the audit is verified.
     writeFileSync(
       join(inside, "test-failures-2.json"),
@@ -459,32 +463,222 @@ describe("GitHub tracking transport & helpers", () => {
     const api: GhTransport = () => ({
       ok: true,
       stdout: JSON.stringify({
-        total_count: 4,
+        total_count: 6,
         jobs: [
           {
             name: "gates (linux, checks)",
             status: "completed",
             conclusion: "success",
+            steps: [{ name: MAIN_PRODUCER_STEP, conclusion: "skipped" }],
           },
           {
             name: "gates (linux, tests 1)",
             status: "completed",
             conclusion: "failure",
+            steps: [{ name: MAIN_PRODUCER_STEP, conclusion: "success" }],
           },
           {
             name: "gates (linux, tests 2)",
             status: "completed",
             conclusion: "failure",
+            steps: [{ name: MAIN_PRODUCER_STEP, conclusion: "success" }],
           },
-          { name: "selection audit", status: "in_progress", conclusion: null },
+          {
+            name: "gates",
+            status: "completed",
+            conclusion: "failure",
+            steps: [
+              { name: "Require every selected job", conclusion: "failure" },
+            ],
+          },
+          {
+            name: "selection audit",
+            status: "completed",
+            conclusion: "failure",
+            steps: [
+              { name: "Audit narrowed selection", conclusion: "failure" },
+            ],
+          },
+          { name: "areas", status: "in_progress", conclusion: null, steps: [] },
         ],
       }),
       stderr: "",
     });
-    expect(failedProducersFromRun("example/repo", "9", "1", api)).toEqual({
+    expect(
+      failedProducersFromRun(
+        "example/repo",
+        "9",
+        "1",
+        api,
+        30_000,
+        MAIN_PRODUCER_STEP,
+      ),
+    ).toEqual({
       names: ["gates (linux, tests 1)", "gates (linux, tests 2)"],
       complete: true,
     });
+  });
+
+  test("a completed job with no conclusion makes the job listing malformed", () => {
+    const missing = parseRunJobList(
+      JSON.stringify({
+        total_count: 1,
+        jobs: [
+          {
+            name: "gates (linux, tests 1)",
+            status: "completed",
+            conclusion: null,
+          },
+        ],
+      }),
+    );
+    expect(missing.ok).toBe(false);
+    const running = parseRunJobList(
+      JSON.stringify({
+        total_count: 1,
+        jobs: [
+          {
+            name: "gates (linux, tests 1)",
+            status: "in_progress",
+            conclusion: null,
+          },
+        ],
+      }),
+    );
+    expect(running.ok).toBe(true);
+  });
+
+  test("a record credits only the job named by its failures, not its envelope", async () => {
+    const repo = createFixtureRepo();
+    writeFiles(repo, { "src/alpha/a.ts": "export const alpha = 2;\n" });
+    gitRun(repo, ["add", "-A"]);
+    gitRun(repo, ["commit", "-qm", "feat(alpha): change alpha (#101)"]);
+    const dir = tempDir("jig-envelope-");
+    // The envelope names gate-set while the only failure is labelled formal-proofs.
+    writeFileSync(
+      join(dir, "test-failures-1.json"),
+      JSON.stringify({
+        kind: "test-failures",
+        job: "gate-set",
+        tests: [
+          { file: "src/alpha/a.test.ts", name: "alpha", job: "formal-proofs" },
+        ],
+      }),
+    );
+    const result = await runSelectionAudit({
+      root: repo,
+      mode: "main",
+      resultsDir: dir,
+      noIssue: true,
+      env: { [FAILED_JOBS_ENV]: "gate-set formal-proofs" },
+    });
+    expect(result.reportText).toContain("gate-set produced no failure records");
+    expect(result.unverified).toBe(true);
+    expect(result.status).toBe(1);
+  });
+
+  test("zero intervening commits is its own clean outcome with no tracking issue", async () => {
+    const repo = createFixtureRepo();
+    writeFiles(repo, { "src/alpha/a.ts": "export const alpha = 2;\n" });
+    gitRun(repo, ["add", "-A"]);
+    gitRun(repo, ["commit", "-qm", "feat(alpha): change alpha (#101)"]);
+    const head = gitRun(repo, ["rev-parse", "HEAD"]);
+    const dir = tempDir("jig-empty-window-");
+    // A failure outside the head's selection must not become a miss when the
+    // checkpoint is HEAD itself.
+    writeFileSync(
+      join(dir, "test-failures-1.json"),
+      JSON.stringify({
+        kind: "test-failures",
+        job: "gate-set",
+        tests: [{ file: "src/beta/b.test.ts", name: "beta" }],
+      }),
+    );
+    const created: SelectionIssueContent[] = [];
+    const port: SelectionTrackingPort = {
+      async listOpen() {
+        return [];
+      },
+      async create(content) {
+        created.push(content);
+        return { id: "1", title: content.title, body: content.body };
+      },
+      async comment() {},
+    };
+    const result = await runSelectionAudit({
+      root: repo,
+      mode: "nightly",
+      resultsDir: dir,
+      windowBase: head,
+      trackingPort: port,
+    });
+    expect(result.hasMiss).toBe(false);
+    expect(result.unverified).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.trackingAction).toBeUndefined();
+    expect(created).toEqual([]);
+    expect(result.reportText).toContain("no intervening commits");
+  });
+
+  test("an incomplete window withholds its window-level miss and opens no issue", async () => {
+    const repo = createFixtureRepo();
+    writeFiles(repo, { "src/alpha/a.ts": "export const alpha = 2;\n" });
+    gitRun(repo, ["add", "-A"]);
+    gitRun(repo, ["commit", "-qm", "feat(alpha): change alpha (#101)"]);
+    const dir = tempDir("jig-incomplete-window-");
+    writeFileSync(
+      join(dir, "test-failures-1.json"),
+      JSON.stringify({
+        kind: "test-failures",
+        job: "gate-set",
+        tests: [{ file: "src/beta/b.test.ts", name: "beta" }],
+      }),
+    );
+    const created: SelectionIssueContent[] = [];
+    const port: SelectionTrackingPort = {
+      async listOpen() {
+        return [];
+      },
+      async create(content) {
+        created.push(content);
+        return { id: "1", title: content.title, body: content.body };
+      },
+      async comment() {},
+    };
+    const result = await runSelectionAudit({
+      root: repo,
+      mode: "nightly",
+      resultsDir: dir,
+      windowBase: "no-such-checkpoint",
+      trackingPort: port,
+    });
+    expect(result.hasMiss).toBe(false);
+    expect(result.unverified).toBe(true);
+    expect(result.status).toBe(1);
+    expect(result.trackingAction).toBeUndefined();
+    expect(created).toEqual([]);
+    expect(result.reportText).toContain(
+      "window-level selection miss is withheld",
+    );
+  });
+
+  test("an unverifiable weekly replay does not fail the shared audit step", async () => {
+    const repo = createFixtureRepo();
+    writeFiles(repo, { "src/alpha/a.ts": "export const alpha = 2;\n" });
+    gitRun(repo, ["add", "-A"]);
+    gitRun(repo, ["commit", "-qm", "feat(alpha): change alpha (#101)"]);
+    const result = await runSelectionAudit({
+      root: repo,
+      mode: "nightly",
+      weeklyReplay: true,
+      replayCount: 1,
+      fullRunFetcher: () => ({ status: "failed", noArtifacts: true }),
+      noIssue: true,
+    });
+    expect(result.hasMiss).toBe(false);
+    expect(result.unverified).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.reportText).toContain("Weekly replay could not be verified");
   });
 
   test("weekly replay reports commits whose full-run evidence is missing or expired", () => {
@@ -519,7 +713,99 @@ describe("GitHub tracking transport & helpers", () => {
     });
     expect(report.text).toContain("Weekly replay could not be verified");
     expect(report.text).toContain("expired after 7 days");
-    // An unverifiable replay keeps the whole audit from claiming clean.
-    expect(report.unverified).toBe(true);
+    // An unverifiable replay is reported in its section without making the
+    // shared audit step fail on an otherwise complete daily comparison.
+    expect(report.unverified).toBe(false);
+  });
+
+  test("previousNightlyHead skips runs newer than the current run and pages the listing", () => {
+    const auditStep = (conclusion: string) => ({
+      jobs: [
+        {
+          name: "report",
+          status: "completed",
+          conclusion,
+          steps: [
+            {
+              name: "Audit narrowed selection and replay recent PRs weekly",
+              conclusion,
+            },
+          ],
+        },
+      ],
+      total_count: 1,
+    });
+    const newerApi: GhTransport = (args) => {
+      const url = args[0] ?? "";
+      if (url.includes("nightly.yml/runs"))
+        return {
+          ok: true,
+          stdout: JSON.stringify({
+            total_count: 3,
+            workflow_runs: [
+              { id: 12, status: "completed", head_sha: "newer-verified" },
+              { id: 9, status: "completed", head_sha: "current" },
+              { id: 7, status: "completed", head_sha: "older-verified" },
+            ],
+          }),
+          stderr: "",
+        };
+      return {
+        ok: true,
+        stdout: JSON.stringify(auditStep("success")),
+        stderr: "",
+      };
+    };
+    // Rerunning the older run 9 must not adopt the newer run 12's head.
+    expect(previousNightlyHead("example/repo", "9", newerApi)).toEqual({
+      head: "older-verified",
+      complete: true,
+    });
+
+    const pages: number[] = [];
+    const pagedApi: GhTransport = (args) => {
+      const url = args[0] ?? "";
+      if (url.includes("nightly.yml/runs")) {
+        const page = Number(/[?&]page=([0-9]+)/.exec(url)?.[1] ?? "1");
+        pages.push(page);
+        return {
+          ok: true,
+          stdout: JSON.stringify(
+            page === 1
+              ? {
+                  total_count: 150,
+                  workflow_runs: Array.from({ length: 100 }, (_, i) => ({
+                    id: 1000 - i,
+                    status: "completed",
+                    head_sha: `old-${i}`,
+                  })),
+                }
+              : {
+                  total_count: 150,
+                  workflow_runs: [
+                    { id: 6, status: "completed", head_sha: "paged-verified" },
+                  ],
+                },
+          ),
+          stderr: "",
+        };
+      }
+      if (url.includes("/runs/6/"))
+        return {
+          ok: true,
+          stdout: JSON.stringify(auditStep("success")),
+          stderr: "",
+        };
+      return {
+        ok: true,
+        stdout: JSON.stringify(auditStep("failure")),
+        stderr: "",
+      };
+    };
+    expect(previousNightlyHead("example/repo", "999", pagedApi)).toEqual({
+      head: "paged-verified",
+      complete: true,
+    });
+    expect(pages).toEqual([1, 2]);
   });
 });

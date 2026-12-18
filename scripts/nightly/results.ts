@@ -65,7 +65,8 @@ export function parseRunJobList(stdout: string): RunJobList {
         isRecord(job) &&
         typeof job.name === "string" &&
         typeof job.status === "string" &&
-        (job.conclusion === null || typeof job.conclusion === "string"),
+        (job.conclusion === null || typeof job.conclusion === "string") &&
+        (job.status !== "completed" || typeof job.conclusion === "string"),
     )
   )
     return {

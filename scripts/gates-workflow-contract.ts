@@ -134,7 +134,7 @@ const AUDIT_STEP_ENV: Record<string, RegExp> = {
   JIG_SELECTION_AUDIT_RESULTS:
     /^\$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,
   JIG_SELECTION_AUDIT_PRODUCER:
-    /^(?:drive-pr suite \(linux, \$\{\{ matrix\.shard \}\}\/4\)|gates \(linux, \$\{\{ matrix\.part \}\}\$\{\{ matrix\.shard && format\(', \{0\}', matrix\.shard\) \|\| '' \}\}\))$/,
+    /^(?:drive-pr suite \(linux, \$\{\{ matrix\.shard \}\}\/4\)|gates \(linux, \$\{\{ matrix\.part \}\}\$\{\{ matrix\.shard && format\(' \{0\}', matrix\.shard\) \|\| '' \}\}\)|dashboard browser suite \(linux\)|formal proofs \(linux\)|packages \(linux\))$/,
 };
 export function nightlyEnvAllowed(
   env: unknown,

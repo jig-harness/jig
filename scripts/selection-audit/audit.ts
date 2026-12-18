@@ -15,6 +15,7 @@ import {
 } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import {
+  type AuditComparison,
   type CommitSelection,
   commitSubject,
   compareSelection,
@@ -30,6 +31,8 @@ import {
   FAILED_JOBS_ENV,
   type FailedProducers,
   failedProducersFromRun,
+  MAIN_PRODUCER_STEP,
+  NIGHTLY_PRODUCER_STEP,
   readAuditFailures,
 } from "./records.ts";
 import {
@@ -39,7 +42,7 @@ import {
   selectReplayCommits,
   type WeeklyReplayResult,
 } from "./replay.ts";
-import { buildAuditReport } from "./report.ts";
+import { type AuditReport, buildAuditReport } from "./report.ts";
 import { parseRunJobList } from "../nightly/results.ts";
 import { cell, code } from "../report-format.ts";
 import {
@@ -169,15 +172,25 @@ function isCompletedNightlyRun(run: unknown): run is CompletedNightlyRun {
   );
 }
 
-/** The previous nightly runs, or why they could not be read. */
+/** Runs read per page, and the most pages the checkpoint lookup reads. */
+const NIGHTLY_RUN_PAGE_SIZE = 100;
+const NIGHTLY_RUN_PAGES = 5;
+
+interface PreviousNightlyRuns {
+  runs: unknown[];
+  total?: number;
+}
+
+/** The previous nightly runs on one page, or why they could not be read. */
 function previousNightlyRuns(
   repo: string,
   api: GhTransport,
   deadlineMs: number,
-): unknown[] | string {
+  page: number,
+): PreviousNightlyRuns | string {
   const res = api(
     [
-      `repos/${repo}/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=50`,
+      `repos/${repo}/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=${NIGHTLY_RUN_PAGE_SIZE}&page=${page}`,
     ],
     deadlineMs,
   );
@@ -190,16 +203,59 @@ function previousNightlyRuns(
     swallow(error, "selection-audit: malformed JSON from GitHub API");
     return "the previous nightly runs were not JSON";
   }
-  return isRecord(value) && Array.isArray(value.workflow_runs)
-    ? value.workflow_runs
-    : "the previous nightly runs were malformed";
+  if (!isRecord(value) || !Array.isArray(value.workflow_runs))
+    return "the previous nightly runs were malformed";
+  return {
+    runs: value.workflow_runs,
+    ...(typeof value.total_count === "number"
+      ? { total: value.total_count }
+      : {}),
+  };
+}
+
+/** The numeric current run id, when it names one. */
+function currentNightlyRunId(
+  currentRunId: string | undefined,
+): number | undefined {
+  return currentRunId !== undefined && /^[0-9]+$/.test(currentRunId)
+    ? Number(currentRunId)
+    : undefined;
+}
+
+/** The checkpoint among one page of runs, or undefined to read the next page. */
+function checkpointInNightlyRuns(
+  repo: string,
+  runs: readonly unknown[],
+  currentId: number | undefined,
+  api: GhTransport,
+  left: () => number,
+): NightlyCheckpoint | undefined {
+  for (const run of runs) {
+    if (!isCompletedNightlyRun(run))
+      return { complete: false, reason: "a nightly run entry was malformed" };
+    if (currentId !== undefined && run.id >= currentId) continue;
+    if (left() < 1)
+      return {
+        complete: false,
+        reason: `the audit outcome of nightly run ${run.id} could not be read within the deadline`,
+      };
+    const state = runAuditVerified(repo, run.id, api, left());
+    if (state === "error")
+      return {
+        complete: false,
+        reason: `the audit outcome of nightly run ${run.id} could not be read`,
+      };
+    if (state === "verified") return { head: run.head_sha, complete: true };
+  }
+  return undefined;
 }
 
 /**
  * The previous nightly run's head on main that recorded a completed audit
  * with complete evidence. A cancelled run (no report job), an unverified
- * audit, or a partial listing never becomes the checkpoint: the walk skips
- * back to the last verified run so no unaudited range is excluded.
+ * audit, a run newer than the current run (an older run rerun after a newer
+ * nightly completed), or a partial listing never becomes the checkpoint: the
+ * walk skips back to the last verified run so no unaudited range is excluded.
  */
 export function previousNightlyHead(
   repo: string,
@@ -207,19 +263,36 @@ export function previousNightlyHead(
   api: GhTransport,
   deadlineMs = 30_000,
 ): NightlyCheckpoint {
-  const runs = previousNightlyRuns(repo, api, deadlineMs);
-  if (typeof runs === "string") return { complete: false, reason: runs };
-  for (const run of runs) {
-    if (!isCompletedNightlyRun(run))
-      return { complete: false, reason: "a nightly run entry was malformed" };
-    if (currentRunId && String(run.id) === currentRunId) continue;
-    const state = runAuditVerified(repo, run.id, api, deadlineMs);
-    if (state === "error")
+  const due = performance.now() + deadlineMs;
+  const left = () => Math.max(0, Math.floor(due - performance.now()));
+  const currentId = currentNightlyRunId(currentRunId);
+  for (let page = 1; page <= NIGHTLY_RUN_PAGES; page++) {
+    if (left() < 1)
       return {
         complete: false,
-        reason: `the audit outcome of nightly run ${run.id} could not be read`,
+        reason:
+          "the previous nightly runs could not be checked within the deadline",
       };
-    if (state === "verified") return { head: run.head_sha, complete: true };
+    const listed = previousNightlyRuns(repo, api, left(), page);
+    if (typeof listed === "string") return { complete: false, reason: listed };
+    const found = checkpointInNightlyRuns(
+      repo,
+      listed.runs,
+      currentId,
+      api,
+      left,
+    );
+    if (found !== undefined) return found;
+    const read = page * NIGHTLY_RUN_PAGE_SIZE;
+    const lastPage =
+      listed.runs.length < NIGHTLY_RUN_PAGE_SIZE ||
+      (listed.total !== undefined && read >= listed.total);
+    if (lastPage) return { complete: true };
+    if (page === NIGHTLY_RUN_PAGES)
+      return {
+        complete: false,
+        reason: `the previous nightly runs beyond ${read} were not read`,
+      };
   }
   return { complete: true };
 }
@@ -259,6 +332,8 @@ interface CollectedSelections {
   commits: CommitSelection[];
   skipped?: string;
   gaps: string[];
+  /** Set when no commit was merged since the previous nightly checkpoint. */
+  emptyWindow?: string;
 }
 
 function collectCommitSelections(
@@ -299,6 +374,14 @@ function collectCommitSelections(
     ...timeWindow,
     ...(windowBase.base ? { sinceCommit: windowBase.base } : {}),
   });
+  const gaps = [...windowBase.gaps, ...window.gaps];
+  if (window.commits.length === 0 && windowBase.base !== undefined)
+    return {
+      commits: [],
+      gaps,
+      emptyWindow:
+        "no commits were merged since the previous nightly checkpoint",
+    };
   return {
     commits: window.commits.map((c) => ({
       sha: c.sha,
@@ -308,13 +391,14 @@ function collectCommitSelections(
         useWorktree: c.sha === headSha && headRef === "HEAD",
       }),
     })),
-    gaps: [...windowBase.gaps, ...window.gaps],
+    gaps,
   };
 }
 
 function resolveFailedProducers(
   options: AuditRunOptions,
   env: Record<string, string | undefined>,
+  mode: AuditRunOptions["mode"],
 ): FailedProducers {
   if (options.failedJobs)
     return { names: normalizeFailedJobs(options.failedJobs), complete: true };
@@ -327,6 +411,8 @@ function resolveFailedProducers(
       run,
       env.GITHUB_RUN_ATTEMPT,
       ghProcess({ GH_TOKEN: token }),
+      30_000,
+      mode === "nightly" ? NIGHTLY_PRODUCER_STEP : MAIN_PRODUCER_STEP,
     );
   return { names: parseFailedJobsEnv(env[FAILED_JOBS_ENV]), complete: true };
 }
@@ -467,6 +553,46 @@ function readFailuresForAudit(options: AuditRunOptions): AuditFailures {
   });
 }
 
+const EMPTY_COMPARISON: AuditComparison = {
+  missedTests: [],
+  missedPackages: [],
+  coveredTests: [],
+  coveredPackages: [],
+  hasMiss: false,
+};
+
+/** The cumulative audit report for one run's collected evidence. */
+function reportAudit(
+  options: AuditRunOptions,
+  env: Record<string, string | undefined>,
+  input: {
+    headSha: string;
+    elapsedMs: number;
+    commits: readonly CommitSelection[];
+    comparison: AuditComparison;
+    failures: AuditFailures;
+    gaps: readonly string[];
+    emptyWindow?: string;
+    windowIncomplete: boolean;
+    weeklyReplay?: WeeklyReplayResult;
+  },
+): AuditReport {
+  const runUrl = buildRunUrl(env);
+  return buildAuditReport({
+    mode: options.mode,
+    ...(runUrl ? { runUrl } : {}),
+    sha: input.headSha,
+    elapsedMs: input.elapsedMs,
+    commits: input.commits,
+    comparison: input.comparison,
+    unreadable: input.failures.unreadable,
+    ...(input.gaps.length ? { incomplete: input.gaps } : {}),
+    ...(input.emptyWindow ? { emptyWindow: true } : {}),
+    ...(input.windowIncomplete ? { windowIncomplete: true } : {}),
+    ...(input.weeklyReplay ? { weeklyReplay: input.weeklyReplay } : {}),
+  });
+}
+
 /** Run the selection audit in-process (injectable for tests). */
 export async function runSelectionAudit(
   options: AuditRunOptions,
@@ -480,26 +606,25 @@ export async function runSelectionAudit(
     throw new SelectionAuditError(`cannot resolve head commit ${headRef}`);
 
   const failures = readFailuresForAudit(options);
-  const failed = resolveFailedProducers(options, env);
-  const {
-    commits,
-    skipped,
-    gaps: selectionGaps,
-  } = collectCommitSelections(
+  const failed = resolveFailedProducers(options, env, options.mode);
+  const collected = collectCommitSelections(
     root,
     headRef,
     headSha,
     options,
     resolveWindowBase(options, env),
   );
+  const { commits, skipped, gaps: selectionGaps, emptyWindow } = collected;
   const gaps = [...evidenceGaps(failures, failed, env), ...selectionGaps];
   if (skipped)
     return skippedOutput(skipped, headSha, start, failures, failed, gaps);
 
-  const comparison = compareSelection(
-    commits.map((c) => c.selection),
-    failures,
-  );
+  const comparison = emptyWindow
+    ? EMPTY_COMPARISON
+    : compareSelection(
+        commits.map((c) => c.selection),
+        failures,
+      );
   const weeklyReplay = maybeRunWeeklyReplay(
     root,
     headSha,
@@ -508,16 +633,15 @@ export async function runSelectionAudit(
     env,
   );
   const elapsedMs = performance.now() - start;
-  const runUrl = buildRunUrl(env);
-  const report = buildAuditReport({
-    mode: options.mode,
-    ...(runUrl ? { runUrl } : {}),
-    sha: headSha,
+  const report = reportAudit(options, env, {
+    headSha,
     elapsedMs,
     commits,
     comparison,
-    unreadable: failures.unreadable,
-    ...(gaps.length ? { incomplete: gaps } : {}),
+    failures,
+    gaps,
+    ...(emptyWindow ? { emptyWindow } : {}),
+    windowIncomplete: options.mode === "nightly" && selectionGaps.length > 0,
     ...(weeklyReplay ? { weeklyReplay } : {}),
   });
   const tracked = report.hasMiss
