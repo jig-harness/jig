@@ -19,13 +19,15 @@ counts and a `good.ts` that must report none
 
 | Rule | Reads | Convention |
 | --- | --- | --- |
-| `hub-field-case` | property names in `Type.Object({ … })` | lower camel case, acronyms as words (`workId`, `runUrl`) |
-| `hub-message-kind` | the string literal passed to `RequestEnvelope` or `ReplyEnvelope` | lowercase words separated by dots (`pr.changed`) |
-| `hub-error-code` | a string literal that is a `code` property's value | lowercase words joined by hyphens (`rate-limited`) |
+| `hub-field-case` | property names in `Type.Object({ … })`, and any property whose value is a TypeBox builder call | lower camel case, acronyms as words (`workId`, `runUrl`) |
+| `hub-message-kind` | the string literal passed to `RequestEnvelope` or `ReplyEnvelope` | lowercase words separated by dots (`pr.changed`); a segment after the first may join words with a hyphen (`repo.default-branch-moved`), as the frozen kinds do |
+| `hub-error-code` | a string literal (or `Type.Literal`) that is a `code` property's value, and a `Type.Literal` inside a declaration named `…ErrorCode` | lowercase words joined by hyphens (`rate-limited`) |
 | `hub-cli-flag` | a string literal that opens with `--` and a letter | lowercase words joined by hyphens (`--expected-revision`) |
 
-They read `packages/*/src/`, outside tests. A rule reads what is written in
-the file: a name held in a variable, a computed property name, a map key or an
+They read `packages/*/src/`, outside tests. A flag that belongs to another
+tool (a program the package launches) is not a Jig flag: suppress it with a
+`biome-ignore` that says whose it is, which the ratchet counts. A rule reads
+what is written in the file: a name held in a variable, a computed property name, a map key or an
 object that mirrors an external API is not followed. The names of the objects
 built from a schema need types, so the type checker keeps them.
 
@@ -39,7 +41,7 @@ without touching the rest: delete the directory and the two entries.
 | Rule | Reads | Convention |
 | --- | --- | --- |
 | `hub-route-import-type` | imports in `packages/app/src` and `packages/harness/src` of a module under a `types/` directory (the route declarations emitted from the actual routes) | `import type` only |
-| `hub-viewer-no-server` | imports in `packages/app/src` of `elysia`, its plugins, the server-side packages or a sibling package's source | none; the viewer pulls in no server code |
+| `hub-viewer-no-server` | imports in `packages/app/src` of `elysia`, its plugins (`@elysia/*` except the client `@elysia/eden`, and `@elysiajs/*`), the server-side packages or a sibling package's `src/` | none; the viewer pulls in no server code |
 
 Only a file's own imports are read. What an imported file imports in turn stays
 with the bundle inspection the design requires.

@@ -6,3 +6,4 @@ export const D = { flag: "--dry-run" };
 // Separators and dashes that are not flags.
 export const E = ["---", "--", "-x", "a--b"];
 export const F = "--";
+export const G = ["--format='%H'"];

@@ -1,10 +1,12 @@
 // Flags a message kind that is not lowercase words separated by dots
 // (`pr.changed`) when it is a string literal passed as the first argument of
-// an envelope builder (RequestEnvelope, ReplyEnvelope). A kind held in a
+// an envelope builder (RequestEnvelope, ReplyEnvelope). A segment after the
+// first may join words with a hyphen (`repo.default-branch-moved`), as the
+// frozen kinds do; the first segment names a family and stays one word. A kind held in a
 // variable is not followed.
 or { `RequestEnvelope($kind, $...)`, `ReplyEnvelope($kind, $...)` } as $call where {
   $kind <: string(),
-  $kind <: not r"^[\"'`][a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*[\"'`]$",
+  $kind <: not r"^[\"'`][a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*[\"'`]$",
   register_diagnostic(
     span = $kind,
     message = "jig/hub-message-kind: spell a message kind as lowercase words separated by dots (pr.changed). design/hub-interfaces.md, Field names and operation names: “Spell message kinds as lowercase words separated by dots (`pr.changed`).”",

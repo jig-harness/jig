@@ -19,3 +19,8 @@ export const external = { work_id: 1, "run-url": "x" };
 export const label = Type.Literal("work_id");
 const key = "dynamic_name";
 export const Computed = Type.Object({ [key]: Type.String() });
+// Schema keywords are not field names.
+export const Keyword = Type.Object({ id: Type.String() }, { $id: "Keyword" });
+export const Format = Type.String({ "x-format": "uri" });
+const okStamp = { sentAtMs: Type.Integer() };
+export const Stamped = Type.Object({ ...okStamp });

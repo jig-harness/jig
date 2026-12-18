@@ -7,7 +7,7 @@
 // An `export … from` of the module and a dynamic `import()` are not followed.
 JsImport() as $import where {
   $import <: contains JsModuleSource() as $source,
-  $source <: r"[\"'](?:.*/)?types/[A-Za-z][A-Za-z0-9-]*(?:\.d)?(?:\.[cm]?ts)?[\"']",
+  $source <: r"[\"'](?:.*/)?types/[A-Za-z][A-Za-z0-9-]*(?:/index)?(?:\.d)?(?:\.[cm]?[tj]s)?[\"']",
   $import <: not r"import\s+type\b[\s\S]*",
   register_diagnostic(
     span = $import,

@@ -1,8 +1,12 @@
 // Flags an error code that is not lowercase words joined by hyphens
 // (`rate-limited`): the string literal that is the value of a property named
-// `code`. A code held in a variable is not followed, and a property of
-// another name is not read.
-JsPropertyObjectMember(name = `code`, value = $value) as $member where {
+// `code`, a `Type.Literal` that is such a value, and a `Type.Literal` inside
+// a declaration named like `ErrorCode`. A code held in a variable is not
+// followed, and a property of another name is not read.
+or {
+  JsPropertyObjectMember(name = r"[\"']?code[\"']?", value = or { `Type.Literal($value)`, $value }),
+  and { `Type.Literal($value)`, within JsVariableDeclarator(id = r".*ErrorCode") }
+} as $member where {
   $value <: string(),
   $value <: not r"^[\"'`][a-z][a-z0-9]*(?:-[a-z0-9]+)*[\"'`]$",
   register_diagnostic(

@@ -1,15 +1,21 @@
-// Flags a property name in a TypeBox object schema (`Type.Object({ … })`)
-// that is not lower camel case with acronyms written as words (`workId`,
-// `runUrl`, `headSha`, `ciStatus`): a leading lowercase letter, then words
-// that each start with one capital and carry lowercase letters or digits, so
-// `work_id`, `head-sha`, `runURL` and `Status` all fail. Only the names the
-// schema declares are read: map keys (`Type.Record`), literal values and
-// objects that mirror an external API stay outside, and a computed or
-// shorthand name is not followed. The names of the objects built from a
-// schema need types to be known, so they stay with the type checker.
-JsPropertyObjectMember(name = $name) as $member where {
-  $member <: within `Type.Object($_, $...)`,
+// Flags a property name in a TypeBox object schema that is not lower camel
+// case with acronyms written as words (`workId`, `runUrl`, `headSha`,
+// `ciStatus`): a leading lowercase letter, then words that each start with one
+// capital and carry lowercase letters or digits, so `work_id`, `head-sha`,
+// `runURL` and `Status` all fail. A name is read when it sits inside
+// `Type.Object({ … })` or its value is a TypeBox builder call (`Type.String()`),
+// so a shared field set declared beside the schema is read too. Schema
+// keywords (`$id`, `x-format`) are not field names. Map keys (`Type.Record`),
+// literal values and objects that mirror an external API stay outside, and a
+// computed or shorthand name is not followed. The names of the objects built
+// from a schema need types to be known, so they stay with the type checker.
+JsPropertyObjectMember(name = $name, value = $value) as $member where {
+  or {
+    $member <: within `Type.Object($_, $...)`,
+    $value <: `Type.$_($...)`
+  },
   $name <: not r"^[\"']?[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)*[\"']?$",
+  $name <: not r"[\"']?(?:\$|x-).*",
   $name <: not JsComputedMemberName(),
   register_diagnostic(
     span = $member,
