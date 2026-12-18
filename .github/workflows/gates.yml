@@ -1,4 +1,5 @@
-# Every pull request and every push to main runs the gate set on Linux. The
+# Every pull request and every push to main or to hub-1.0, the hosted-Hub
+# program's integration branch, runs the gate set on Linux. The
 # gate set is the bulk of the minutes and is mostly one test stage, so the
 # gate-set job is a matrix of parts (JIG_GATES_PART in scripts/gates.ts): one
 # `checks` leg runs every stage but the tests, which reports in a couple of
@@ -20,7 +21,10 @@
 # browser suite and the website steps run when their area is affected (the
 # website's takes in what the site reads, through `site-sources`), when a test
 # of theirs depends on the change, and whenever the whole suite runs. A push to
-# main runs everything, and so does the nightly run.
+# main or to hub-1.0 runs everything, and so does the nightly run. Only main
+# releases, tags, deploys the site or moves a channel: those workflows
+# (release.yml, channels.yml, website.yml) name main alone, so a gates run on
+# hub-1.0 starts none of them.
 #
 # The CI hold (modules/M13-pipeline-economy/README.md#7-hold): while a pull
 # request carries the `ci:hold` label (`ci.hold_label` in .config/jig.yaml),
@@ -77,10 +81,11 @@ permissions:
 
 # A pull request's newer push cancels its older run, and so does a change of the
 # hold label. A mirror run covers nothing a real run checks, so it is keyed by
-# its own run and cancels nothing. A run on main is never cancelled, nor
-# replaced while it waits, so every commit on main gets its checks: the release
-# workflow (release.yml) tags a release commit only once its own `gates` check
-# passed.
+# its own run and cancels nothing. A push run, on main or hub-1.0, is keyed by
+# its commit, so it is never cancelled, nor replaced while it waits, and every
+# commit on either branch gets its checks: the release workflow (release.yml)
+# tags a release commit only once its own `gates` check passed, and the merges
+# into hub-1.0 reach main tested whole.
 concurrency:
   group: gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

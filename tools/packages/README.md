@@ -12,9 +12,9 @@ Today it checks the stand-in packages in [packages/](../../packages/README.md).
 
 Run it with `bun run packages` (`bun tools/packages/check.ts [--base <ref>]
 [--all]`). Locally and in the nightly workflow it runs as a heavy stage of
-`bun run gates`; in pull-request and `main` CI (`.github/workflows/gates.yml`)
+`bun run gates`; in pull-request, `main` and `hub-1.0` CI (`.github/workflows/gates.yml`)
 it runs in its own `packages` job with a cached `node_modules/.cache/turbo`
-directory, selected by the `packages` change area and on every push to `main`.
+directory, selected by the `packages` change area and on every push to `main` or `hub-1.0`.
 It exits 0 when it passes, 1 on a violation and 2 when it could not check (the
 pinned [Turborepo](../../GLOSSARY.md#turborepo) missing, an unreadable
 configuration), as the gates do.
