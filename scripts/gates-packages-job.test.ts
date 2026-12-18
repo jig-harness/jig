@@ -7,7 +7,15 @@
 // - local `bun run gates` and nightly runs still run `bun run packages` when
 //   JIG_GATES_SKIP_PACKAGES is unset.
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { repoFiles } from "../lib/files.ts";
@@ -127,18 +135,14 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
   ])
     expect(key).toContain(part);
 
-  const packagesRun = steps
-    .map((step) => String(step.run ?? ""))
-    .find((run) => run.includes("bun run packages"));
-  expect(packagesRun).toBeDefined();
-  // A pull request compares with its own base branch, a push with the tip the
-  // branch had before the push (failing when that tip cannot be loaded or is
-  // not an ancestor), and a new branch with main's.
-  expect(packagesRun).toContain('bun run packages --base "origin/$BASE_REF"');
-  expect(packagesRun).toContain('bun run packages --all --base "$BEFORE_SHA"');
-  expect(packagesRun).toContain("git merge-base --is-ancestor");
-  expect(packagesRun).toContain("git fetch --no-tags origin");
-  expect(packagesRun).toMatch(/bun run packages --all\n/);
+  const packagesStep = steps.find((step) =>
+    String(step.run ?? "").includes("bun run packages"),
+  );
+  expect(packagesStep).toBeDefined();
+  const stepEnv = isRecord(packagesStep?.env) ? packagesStep.env : {};
+  expect(String(stepEnv.EVENT_NAME)).toContain("github.event_name");
+  expect(String(stepEnv.BASE_REF)).toContain("github.base_ref");
+  expect(String(stepEnv.BEFORE_SHA)).toContain("github.event.before");
 
   const gatesJob = wf.jobs.gates;
   expect(gatesJob?.needs).toContain("packages");
@@ -150,6 +154,150 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
   expect(requireEnv.PACKAGES_SELECTED).toBe(
     "$" + "{{ contains(needs.areas.outputs.areas, '\"packages\"') }}",
   );
+});
+
+// The step's script runs for real against a scratch repository, with `bun`
+// replaced by a recorder, so each arm is checked by what it does: the
+// arguments `bun run packages` receives, and whether a previous tip that cannot
+// be compared with fails the step before anything runs.
+function packagesStepRun(): string {
+  const wf = load(
+    readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
+  ) as { jobs: Record<string, Job> };
+  const step = stepsOf(wf.jobs.packages).find(
+    (candidate) => candidate.name === "Run package boundary checks",
+  );
+  expect(typeof step?.run).toBe("string");
+  return String(step?.run);
+}
+
+type Tips = { first: string; head: string; rewritten: string };
+
+function runPackagesStep(
+  env: Record<string, string>,
+  beforeSha?: (tips: Tips) => string,
+): {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  bunCalls: string[];
+} {
+  const dir = mkdtempSync(join(tmpdir(), "jig-packages-step-"));
+  try {
+    const repo = join(dir, "repo");
+    const bin = join(dir, "bin");
+    const log = join(dir, "bun.log");
+    mkdirSync(repo);
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "bun"),
+      `#!/usr/bin/env bash\necho "$*" >> "${log}"\n`,
+      { mode: 0o755 },
+    );
+    const scratch = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+    };
+    const git = (...args: string[]): string => {
+      const result = Bun.spawnSync(["git", ...args], {
+        cwd: repo,
+        env: scratch,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(result, 0, `git ${args.join(" ")}`);
+      return result.stdout.toString().trim();
+    };
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "first");
+    const first = git("rev-parse", "HEAD");
+    git("commit", "-q", "--allow-empty", "-m", "second");
+    const head = git("rev-parse", "HEAD");
+    git("checkout", "-q", "-b", "rewritten", first);
+    git("commit", "-q", "--allow-empty", "-m", "rewritten");
+    const rewritten = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main");
+    const result = Bun.spawnSync(["bash", "-c", packagesStepRun()], {
+      cwd: repo,
+      env: {
+        ...scratch,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        ...env,
+        ...(beforeSha
+          ? { BEFORE_SHA: beforeSha({ first, head, rewritten }) }
+          : {}),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const calls = existsSync(log)
+      ? readFileSync(log, "utf8").trim().split("\n")
+      : [];
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+      bunCalls: calls,
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const NO_TIP = "0000000000000000000000000000000000000000";
+
+test("the packages step compares a pull request with its own base branch", () => {
+  const run = runPackagesStep({
+    EVENT_NAME: "pull_request",
+    BASE_REF: "hub-1.0",
+    BEFORE_SHA: "",
+  });
+  expectSpawnExit(run, 0);
+  expect(run.bunCalls).toEqual(["run packages --base origin/hub-1.0"]);
+});
+
+test("the packages step takes main's base only for a new branch", () => {
+  for (const before of ["", NO_TIP]) {
+    const run = runPackagesStep({
+      EVENT_NAME: "push",
+      BASE_REF: "",
+      BEFORE_SHA: before,
+    });
+    expectSpawnExit(run, 0);
+    expect(run.bunCalls).toEqual(["run packages --all"]);
+  }
+});
+
+test("the packages step compares a push with the tip the branch had before it", () => {
+  const run = runPackagesStep(
+    { EVENT_NAME: "push", BASE_REF: "" },
+    (tips) => tips.first,
+  );
+  expectSpawnExit(run, 0);
+  expect(run.bunCalls).toHaveLength(1);
+  expect(run.bunCalls[0]).toMatch(/^run packages --all --base [0-9a-f]{40}$/);
+});
+
+test("the packages step fails when the previous tip cannot be compared with", () => {
+  const unloadable = runPackagesStep({
+    EVENT_NAME: "push",
+    BASE_REF: "",
+    BEFORE_SHA: "1234567890abcdef1234567890abcdef12345678",
+  });
+  expectSpawnExit(unloadable, 1);
+  expect(unloadable.stdout).toContain("cannot be loaded");
+  expect(unloadable.bunCalls).toEqual([]);
+
+  const rewritten = runPackagesStep(
+    { EVENT_NAME: "push", BASE_REF: "" },
+    (tips) => tips.rewritten,
+  );
+  expectSpawnExit(rewritten, 1);
+  expect(rewritten.stdout).toContain("not an ancestor");
+  expect(rewritten.bunCalls).toEqual([]);
 });
 
 test("JIG_GATES_SKIP_PACKAGES omits only the packages stage when set to 1", () => {
