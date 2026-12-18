@@ -5,12 +5,12 @@
       "**/*.ts",
       "**/*.tsx",
       "**/*.json",
-      "!**/fixtures/**",
-      "!**/templates/**",
-      "!seeds/**",
-      "!docs/**",
-      "!.context/**",
-      "!dist/**",
+      "!**/fixtures",
+      "!**/templates",
+      "!seeds",
+      "!docs",
+      "!.context",
+      "!dist",
       "!renovate.json5"
     ]
   },
@@ -82,6 +82,63 @@
     {
       "path": "./tools/quality/grit/no-bare-exit-code-assertion.grit",
       "includes": ["**/*.test.ts", "**/__tests__/**/*.ts"]
+    },
+    {
+      "path": "./tools/quality/hub-grit/hub-field-case.grit",
+      "includes": [
+        "packages/*/src/**/*.ts",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/replay/**"
+      ]
+    },
+    {
+      "path": "./tools/quality/hub-grit/hub-message-kind.grit",
+      "includes": [
+        "packages/*/src/**/*.ts",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/replay/**"
+      ]
+    },
+    {
+      "path": "./tools/quality/hub-grit/hub-error-code.grit",
+      "includes": [
+        "packages/*/src/**/*.ts",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/replay/**"
+      ]
+    },
+    {
+      "path": "./tools/quality/hub-grit/hub-cli-flag.grit",
+      "includes": [
+        "packages/*/src/**/*.ts",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/replay/**"
+      ]
+    },
+    {
+      "path": "./tools/quality/hub-grit/framework/hub-route-import-type.grit",
+      "includes": [
+        "packages/app/src/**/*.ts",
+        "packages/app/src/**/*.tsx",
+        "packages/harness/src/**/*.ts",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/replay/**"
+      ]
+    },
+    {
+      "path": "./tools/quality/hub-grit/framework/hub-viewer-no-server.grit",
+      "includes": [
+        "packages/app/src/**/*.ts",
+        "packages/app/src/**/*.tsx",
+        "!**/__tests__/**",
+        "!**/*.test.ts",
+        "!**/replay/**"
+      ]
     }
   ],
   "overrides": [

@@ -1,0 +1,13 @@
+// Flags an error code that is not lowercase words joined by hyphens
+// (`rate-limited`): the string literal that is the value of a property named
+// `code`. A code held in a variable is not followed, and a property of
+// another name is not read.
+JsPropertyObjectMember(name = `code`, value = $value) as $member where {
+  $value <: string(),
+  $value <: not r"^[\"'`][a-z][a-z0-9]*(?:-[a-z0-9]+)*[\"'`]$",
+  register_diagnostic(
+    span = $member,
+    message = "jig/hub-error-code: write an error code as lowercase words joined by hyphens (rate-limited). design/hub-interfaces.md, Field names and operation names: “Use lowercase words joined by hyphens for error codes (`rate-limited`) and CLI flags (`--expected-revision`).”",
+    severity = "error"
+  )
+}

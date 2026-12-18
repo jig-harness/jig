@@ -1,0 +1,17 @@
+// Part of the provisional framework rules (README.md, "Framework rules"): it
+// goes with the framework choice. Flags a client's import of the route
+// declarations that is not `import type`. The declarations Eden Treaty reads
+// are the ones emitted from the actual routes into a `types/` directory
+// (`./types/viewer`); `import { type x }` is flagged too, since it leaves the
+// module imported when a bundler keeps imports with no value in them.
+// An `export … from` of the module and a dynamic `import()` are not followed.
+JsImport() as $import where {
+  $import <: contains JsModuleSource() as $source,
+  $source <: r"[\"'](?:.*/)?types/[A-Za-z][A-Za-z0-9-]*(?:\.d)?(?:\.[cm]?ts)?[\"']",
+  $import <: not r"import\s+type\b[\s\S]*",
+  register_diagnostic(
+    span = $import,
+    message = "jig/hub-route-import-type: import the route declarations with `import type` only. design/hub-interfaces.md, HTTP and reconnects: “Emit only those route declarations for the client and import them with `import type` for Eden Treaty.”",
+    severity = "error"
+  )
+}

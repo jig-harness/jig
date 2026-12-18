@@ -331,8 +331,9 @@ for the whole set. The stages below are listed cheapest first.
    (`scripts/check-context-budget.ts`: M0's instruction-chain and
    skill-description budgets, which CI also runs before installing
    dependencies);
-2. format, lint (Biome, with Jig's GritQL rules in `tools/quality/grit/`),
-   types (`bun check`);
+2. format, lint (Biome, with Jig's GritQL rules in `tools/quality/grit/` and
+   the hosted hub's convention rules in `tools/quality/hub-grit/`), types
+   (`bun check`);
 3. the repository checks (`CHECKS` in `scripts/gates.ts`): the supply-chain
    policy lockstep (`scripts/check-supply-chain-lockstep.ts`: `bunfig.toml`,
    `package.json`, `website/bunfig.toml`, `website/package.json` and

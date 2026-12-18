@@ -1,0 +1,25 @@
+// Part of the provisional framework rules (README.md, "Framework rules"): it
+// goes with the framework choice. Flags an import of server code from a
+// viewer's source: the server framework (`elysia`, its plugins; the client
+// `@elysia/eden` is not server code), the packages that run on the server
+// side (`@jig/hub`, `@jig/dispatcher`, `@jig/integration`, `@jig/harness`)
+// and a relative path that climbs to a sibling package of the same names.
+// An import, an `export … from` and a dynamic `import()` of a literal are
+// read; only a file's own imports are read: what the imported files import in turn
+// stays with the bundle inspection the design requires.
+or {
+  JsModuleSource() as $source,
+  `import($source)`
+} as $import where {
+  $source <: or {
+    r"[\"']elysia(?:/.*)?[\"']",
+    r"[\"']@elysiajs/.*[\"']",
+    r"[\"']@jig/(?:hub|dispatcher|integration|harness)(?:/.*)?[\"']",
+    r"[\"'](?:\.\./)+(?:hub|dispatcher|integration|harness)(?:/.*)?[\"']"
+  },
+  register_diagnostic(
+    span = $import,
+    message = "jig/hub-viewer-no-server: a viewer build pulls in no server code. design/hub-interfaces.md, HTTP and reconnects: “A viewer build must neither expose host methods in its types nor pull in the server at runtime.”",
+    severity = "error"
+  )
+}
