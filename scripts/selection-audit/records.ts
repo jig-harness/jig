@@ -21,7 +21,7 @@ import {
 } from "../../tools/packages/audit-record.ts";
 import { keyId } from "../../tools/packages/select.ts";
 import { outcomes } from "../nightly/classify.ts";
-import { readResults as readNightlyResults } from "../nightly/report.ts";
+import { readResults as readNightlyResults } from "../nightly/results.ts";
 
 export {
   AUDIT_RESULTS_ENV,
@@ -29,6 +29,9 @@ export {
   type PackageTaskFailure,
   recordPackageFailures,
 };
+
+/** Upstream jobs whose failure left no failure records for the audit. */
+export const FAILED_JOBS_ENV = "JIG_SELECTION_AUDIT_FAILED_JOBS";
 
 /** One failing test observed in a full run. */
 export interface TestFailure {
@@ -54,10 +57,11 @@ export interface AuditFailures {
 
 type Env = Record<string, string | undefined>;
 
-/** Strip the audit-results directory so nested test subprocesses never write into CI's folder. */
+/** Strip the audit-results directory and failed-job names so nested test subprocesses never write into CI's folder or read CI's jobs. */
 export function withoutSelectionAuditEnv<T extends Env>(env: T): T {
   const clean = { ...env };
   delete clean[AUDIT_RESULTS_ENV];
+  delete clean[FAILED_JOBS_ENV];
   return clean;
 }
 

@@ -564,7 +564,11 @@ jobs:
           pattern: selection-audit-results-*
           merge-multiple: true
           path: ${{ runner.temp }}/selection-audit-results
+      # A failed upstream job whose failure records did not arrive (the
+      # download above is best-effort) must not read as a clean run: the
+      # audit fails as unverified instead.
       - name: Audit narrowed selection
         env:
           GH_TOKEN: ${{ github.token }}
+          JIG_SELECTION_AUDIT_FAILED_JOBS: ${{ needs.areas.result == 'failure' && 'areas' || '' }} ${{ needs.gate-set.result == 'failure' && 'gate-set' || '' }} ${{ needs.drive-pr-suite.result == 'failure' && 'drive-pr-suite' || '' }} ${{ needs.formal-proofs.result == 'failure' && 'formal-proofs' || '' }}
         run: bun scripts/selection-audit/audit.ts --mode main --results "$RUNNER_TEMP/selection-audit-results"

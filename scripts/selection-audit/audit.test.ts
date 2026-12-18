@@ -14,8 +14,14 @@ import {
   spawnSync,
   withoutLeakyGitEnv,
 } from "../../plugin/shared/guarded-git-spawn.ts";
-import { isWeeklyReplayDay, runSelectionAudit } from "./audit.ts";
 import {
+  FAILED_JOBS_ENV,
+  isWeeklyReplayDay,
+  previousNightlyHead,
+  runSelectionAudit,
+} from "./audit.ts";
+import {
+  commitsInWindow,
   compareSelection,
   type ComputedSelection,
   isPackageTaskCovered,
@@ -723,5 +729,171 @@ describe("GitHub tracking transport & helpers", () => {
     expect(readFileSync(summaryPath, "utf8")).toContain(
       "SELECTION MISS DETECTED",
     );
+  });
+
+  test("buildAuditReport emits package problems as code spans, not mentions", () => {
+    const report = buildAuditReport({
+      mode: "main",
+      sha: "abcdef1234567890",
+      elapsedMs: 10,
+      commits: [],
+      comparison: {
+        hasMiss: true,
+        missedTests: [],
+        missedPackages: [
+          {
+            package: "@jig/hub",
+            task: "build",
+            rule: "evidence-missing",
+            problem: "@jig/hub built <script>failed</script>",
+          },
+        ],
+        coveredTests: [],
+        coveredPackages: [],
+      },
+      unreadable: [],
+    });
+    expect(report.text).toContain(
+      "`@jig/hub#build` [evidence-missing]: `@jig/hub built <script>failed</script>`",
+    );
+  });
+
+  test("a failed upstream job with zero failure records is unverified, not clean", async () => {
+    const repo = createFixtureRepo();
+    writeFiles(repo, { "src/alpha/a.ts": "export const alpha = 2;\n" });
+    gitRun(repo, ["add", "-A"]);
+    gitRun(repo, ["commit", "-qm", "feat(alpha): change alpha (#101)"]);
+    const empty = tempDir("jig-empty-");
+    const result = await runSelectionAudit({
+      root: repo,
+      mode: "main",
+      resultsDir: empty,
+      noIssue: true,
+      failedJobs: ["gate-set"],
+    });
+    expect(result.hasMiss).toBe(false);
+    expect(result.unverified).toBe(true);
+    expect(result.status).toBe(1);
+    expect(result.reportText).toContain("**UNVERIFIED**");
+    expect(result.reportText).toContain("gate-set produced no failure records");
+
+    // The same failed job with a recorded failure inside selection is verified.
+    const inside = tempDir("jig-verified-");
+    writeFileSync(
+      join(inside, "test-failures-1.json"),
+      JSON.stringify({
+        kind: "test-failures",
+        job: "gate-set",
+        tests: [{ file: "src/alpha/a.test.ts", name: "alpha" }],
+      }),
+    );
+    const verified = await runSelectionAudit({
+      root: repo,
+      mode: "main",
+      resultsDir: inside,
+      noIssue: true,
+      env: { [FAILED_JOBS_ENV]: "gate-set formal-proofs" },
+    });
+    expect(verified.hasMiss).toBe(false);
+    expect(verified.unverified).toBeUndefined();
+    expect(verified.status).toBe(0);
+    expect(verified.reportText).not.toContain("UNVERIFIED");
+  });
+
+  test("commitsInWindow pages through every window commit and honours sinceCommit", () => {
+    const repo = createFixtureRepo();
+    const shas: string[] = [];
+    for (let i = 1; i <= 5; i++) {
+      writeFiles(repo, { [`src/alpha/a${i}.ts`]: `export const a = ${i};\n` });
+      gitRun(repo, ["add", "-A"]);
+      gitRun(repo, ["commit", "-qm", `feat(alpha): commit ${i}`]);
+      shas.push(gitRun(repo, ["rev-parse", "HEAD"]));
+    }
+    const [, , third, fourth, fifth] = shas;
+    if (!third || !fourth || !fifth) throw new Error("fixture commits missing");
+    // A page size of 2 must not drop the other commits inside the window.
+    const paged = commitsInWindow(repo, "HEAD", {
+      pageSize: 2,
+      nowMs: Date.now() + 60_000,
+    });
+    expect(paged.map((c) => c.sha)).toEqual([...shas].reverse());
+
+    // sinceCommit takes only the commits after it, even when the time window
+    // is empty (far-future nowMs).
+    const since = commitsInWindow(repo, "HEAD", {
+      sinceCommit: third,
+      nowMs: Date.now() + 30 * 86_400_000,
+    });
+    expect(since.map((c) => c.sha)).toEqual([fifth, fourth]);
+
+    // A sinceCommit identical to head yields no commits.
+    expect(
+      commitsInWindow(repo, "HEAD", {
+        sinceCommit: fifth,
+        nowMs: Date.now(),
+      }),
+    ).toEqual([]);
+  });
+
+  test("previousNightlyHead returns the last completed nightly run head", () => {
+    const calls: string[][] = [];
+    const api: GhTransport = (args) => {
+      calls.push(args);
+      return {
+        ok: true,
+        stdout: JSON.stringify({
+          workflow_runs: [
+            { id: 9, status: "completed", head_sha: "current" },
+            { id: 8, status: "completed", head_sha: "older" },
+            { id: 7, status: "completed", head_sha: "even-older" },
+          ],
+        }),
+        stderr: "",
+      };
+    };
+    expect(previousNightlyHead("example/repo", "9", api)).toBe("older");
+    expect(calls[0]?.[0]).toContain("nightly.yml/runs");
+    expect(previousNightlyHead("example/repo", undefined, api)).toBe("current");
+    expect(
+      previousNightlyHead("example/repo", "9", () => ({
+        ok: false,
+        stdout: "",
+        stderr: "unavailable",
+      })),
+    ).toBeUndefined();
+  });
+
+  test("weekly replay reports commits whose full-run evidence is missing or expired", () => {
+    const repo = createFixtureRepo();
+    writeFiles(repo, { "src/alpha/a.ts": "export const alpha = 2;\n" });
+    gitRun(repo, ["add", "-A"]);
+    gitRun(repo, ["commit", "-qm", "feat(alpha): change alpha (#101)"]);
+    const candidates = selectReplayCommits(repo, "HEAD", { limit: 1 });
+    expect(candidates).toHaveLength(1);
+    const replay = replayCommits(repo, candidates, (sha) =>
+      sha === candidates[0]?.sha
+        ? { status: "failed", noArtifacts: true }
+        : { status: "missing" },
+    );
+    expect(replay.hasMiss).toBe(false);
+    expect(replay.unverified).toHaveLength(1);
+    expect(replay.unverified[0]?.reason).toContain("expired after 7 days");
+    const report = buildAuditReport({
+      mode: "nightly",
+      sha: "abcdef1234567890",
+      elapsedMs: 10,
+      commits: [],
+      comparison: {
+        hasMiss: false,
+        missedTests: [],
+        missedPackages: [],
+        coveredTests: [],
+        coveredPackages: [],
+      },
+      unreadable: [],
+      weeklyReplay: replay,
+    });
+    expect(report.text).toContain("Weekly replay could not be verified");
+    expect(report.text).toContain("expired after 7 days");
   });
 });

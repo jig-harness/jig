@@ -157,8 +157,8 @@ function collectMatrixPaths(plan: ReturnType<typeof planChange>): {
     }
   }
   return {
-    testDirs: [...testDirs].sort(),
-    testFiles: [...testFiles].sort(),
+    testDirs: [...testDirs].sort((a, b) => a.localeCompare(b)),
+    testFiles: [...testFiles].sort((a, b) => a.localeCompare(b)),
   };
 }
 
@@ -176,8 +176,8 @@ function collectSeparateSuites(
     }
   }
   return {
-    separateSuiteDirs: [...all].sort(),
-    selectedSeparateSuiteDirs: [...selected].sort(),
+    separateSuiteDirs: [...all].sort((a, b) => a.localeCompare(b)),
+    selectedSeparateSuiteDirs: [...selected].sort((a, b) => a.localeCompare(b)),
   };
 }
 
@@ -196,7 +196,7 @@ export function buildSelection(input: {
   const { separateSuiteDirs, selectedSeparateSuiteDirs } =
     collectSeparateSuites(doc, new Set(plan.areas));
   return {
-    changedFiles: [...changedFiles].sort(),
+    changedFiles: [...changedFiles].sort((a, b) => a.localeCompare(b)),
     areas: plan.areas,
     wholeTestSuite: runsWholeSuite(plan.matrix),
     testDirs,
@@ -204,8 +204,10 @@ export function buildSelection(input: {
     separateSuiteDirs,
     selectedSeparateSuiteDirs,
     allPackages: packageSelection.all,
-    packages: [...packageSelection.packages].sort(),
-    packageTasks: packageSelection.required.map(keyId).sort(),
+    packages: [...packageSelection.packages].sort((a, b) => a.localeCompare(b)),
+    packageTasks: packageSelection.required
+      .map(keyId)
+      .sort((a, b) => a.localeCompare(b)),
   };
 }
 
@@ -446,46 +448,135 @@ export function commitSubject(root: string, rev: string): string {
   return git(root, ["log", "-1", "--format=%s", rev]).trim();
 }
 
+function isAncestor(
+  root: string,
+  ancestor: string,
+  descendant: string,
+): boolean {
+  const proc = Bun.spawnSync(
+    ["git", "-C", root, "merge-base", "--is-ancestor", ancestor, descendant],
+    { env: gitEnv(), stdout: "pipe", stderr: "pipe" },
+  );
+  return proc.exitCode === 0;
+}
+
+interface WindowCommit {
+  sha: string;
+  parent: string;
+  timestamp: number;
+  subject: string;
+}
+
+interface WindowPage {
+  commits: WindowCommit[];
+  reachedBase: boolean;
+  /** The first parent of the page's last commit and its timestamp. */
+  next?: { parent: string; timestamp: number };
+  full: boolean;
+}
+
+function readWindowPage(
+  root: string,
+  cursor: string,
+  pageSize: number,
+  sinceCommit: string | undefined,
+): WindowPage {
+  const raw = git(root, [
+    "log",
+    "--first-parent",
+    `--max-count=${pageSize}`,
+    "--format=%H%x1f%P%x1f%ct%x1f%s",
+    cursor,
+  ]);
+  const lines = raw.split(/\r?\n/).filter(Boolean);
+  const commits: WindowCommit[] = [];
+  let reachedBase = false;
+  let next: WindowPage["next"];
+  for (const line of lines) {
+    const [sha, parents, ct, ...rest] = line.split("\x1f");
+    const parent = (parents ?? "").trim().split(/\s+/)[0] ?? "";
+    if (sha && sha === sinceCommit) {
+      reachedBase = true;
+      break;
+    }
+    next = { parent, timestamp: Number(ct) };
+    if (sha && parent)
+      commits.push({
+        sha,
+        parent,
+        timestamp: Number(ct),
+        subject: rest.join("\x1f"),
+      });
+  }
+  return {
+    commits,
+    reachedBase,
+    full: lines.length >= pageSize,
+    ...(next ? { next } : {}),
+  };
+}
+
+function mergeWindowPage(
+  page: WindowPage,
+  seen: Set<string>,
+  all: WindowCommit[],
+): void {
+  for (const commit of page.commits) {
+    if (seen.has(commit.sha)) continue;
+    seen.add(commit.sha);
+    all.push(commit);
+  }
+}
+
+function nextWindowCursor(
+  page: WindowPage,
+  sinceCommit: string | undefined,
+  cutoffSec: number,
+): string | undefined {
+  if (page.reachedBase || !page.next?.parent) return undefined;
+  if (sinceCommit) return page.next.parent;
+  // `git log` lists commits newest first: once this page reaches past the
+  // cutoff, no older page can fall inside the time window.
+  if (!page.full || page.next.timestamp < cutoffSec) return undefined;
+  return page.next.parent;
+}
+
 /**
- * Commits merged onto `head` within the last `sinceHours` hours (first-parent
- * walk, capped at `maxCommits`), each paired with its first parent. Falls back
- * to `[head]` if no commit falls inside the time window.
+ * Commits merged onto `head` in the window — since `sinceCommit` (exclusive)
+ * when it is an ancestor of `head`, otherwise within the last `sinceHours`
+ * hours — each paired with its first parent. The first-parent walk pages
+ * `pageSize` commits at a time so no commit in the window is dropped, and
+ * falls back to `[head]` if no commit falls inside the time window.
  */
 export function commitsInWindow(
   root: string,
   head: string,
-  options: { sinceHours?: number; maxCommits?: number; nowMs?: number } = {},
+  options: {
+    sinceHours?: number;
+    sinceCommit?: string;
+    pageSize?: number;
+    nowMs?: number;
+  } = {},
 ): Array<{ sha: string; parent: string; subject: string }> {
   const sinceHours = options.sinceHours ?? 24;
-  const maxCommits = options.maxCommits ?? 20;
+  const pageSize = options.pageSize ?? 20;
   const nowSec = Math.floor((options.nowMs ?? currentMs()) / 1000);
   const cutoffSec = nowSec - Math.max(1, sinceHours) * 3600;
-  const raw = git(root, [
-    "log",
-    "--first-parent",
-    `--max-count=${maxCommits}`,
-    "--format=%H%x1f%P%x1f%ct%x1f%s",
-    head,
-  ]);
-  const all: Array<{
-    sha: string;
-    parent: string;
-    timestamp: number;
-    subject: string;
-  }> = [];
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line) continue;
-    const [sha, parents, ct, ...rest] = line.split("\x1f");
-    const parent = (parents ?? "").trim().split(/\s+/)[0];
-    if (!sha || !parent) continue;
-    all.push({
-      sha,
-      parent,
-      timestamp: Number(ct),
-      subject: rest.join("\x1f"),
-    });
+  const sinceCommit =
+    options.sinceCommit && isAncestor(root, options.sinceCommit, head)
+      ? options.sinceCommit
+      : undefined;
+  const all: WindowCommit[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined = head;
+  while (cursor) {
+    const page = readWindowPage(root, cursor, pageSize, sinceCommit);
+    mergeWindowPage(page, seen, all);
+    cursor = nextWindowCursor(page, sinceCommit, cutoffSec);
   }
-  const inWindow = all.filter((c) => c.timestamp >= cutoffSec);
+  const inWindow = sinceCommit
+    ? all
+    : all.filter((c) => c.timestamp >= cutoffSec);
   const chosen = inWindow.length ? inWindow : all.slice(0, 1);
   return chosen.map(({ sha, parent, subject }) => ({ sha, parent, subject }));
 }

@@ -48,11 +48,19 @@ export interface ReplayEntry {
   comparison?: AuditComparison;
 }
 
+/** A replayed commit whose full run could not be compared. */
+export interface UnverifiedReplayEntry {
+  candidate: ReplayCandidate;
+  reason: string;
+}
+
 /** Aggregated result across all replayed commits. */
 export interface WeeklyReplayResult {
   entries: ReplayEntry[];
   missedTests: Array<TestFailure & { commit: string }>;
   missedPackages: Array<PackageTaskFailure & { commit: string }>;
+  /** Commits whose full run had no evidence to compare (missing run or no failure records). */
+  unverified: UnverifiedReplayEntry[];
   hasMiss: boolean;
 }
 
@@ -89,6 +97,48 @@ export function selectReplayCommits(
   return selected;
 }
 
+function unverifiedReason(fullRun: FullRunOutcome): string | undefined {
+  if (fullRun.status === "missing")
+    return "no completed gates.yml push run on main was found";
+  if (fullRun.status === "failed" && !fullRun.failures)
+    return "the full run failed with no failure records (artifacts missing or expired after 7 days)";
+  return undefined;
+}
+
+interface CandidateOutcome {
+  comparison?: AuditComparison;
+  missedTests: Array<TestFailure & { commit: string }>;
+  missedPackages: Array<PackageTaskFailure & { commit: string }>;
+  unverified?: UnverifiedReplayEntry;
+}
+
+function compareCandidate(
+  candidate: ReplayCandidate,
+  selection: ComputedSelection,
+  fullRun: FullRunOutcome,
+): CandidateOutcome {
+  if (fullRun.status === "failed" && fullRun.failures) {
+    const comparison = compareSelection([selection], fullRun.failures);
+    return {
+      comparison,
+      missedTests: comparison.missedTests.map((t) => ({
+        ...t,
+        commit: candidate.sha,
+      })),
+      missedPackages: comparison.missedPackages.map((p) => ({
+        ...p,
+        commit: candidate.sha,
+      })),
+    };
+  }
+  const reason = unverifiedReason(fullRun);
+  return {
+    missedTests: [],
+    missedPackages: [],
+    ...(reason ? { unverified: { candidate, reason } } : {}),
+  };
+}
+
 /**
  * Replay the current selection code for each `candidate` and compare with its
  * full-run outcome on the same commit.
@@ -102,25 +152,22 @@ export function replayCommits(
   const entries: ReplayEntry[] = [];
   const missedTests: Array<TestFailure & { commit: string }> = [];
   const missedPackages: Array<PackageTaskFailure & { commit: string }> = [];
+  const unverified: UnverifiedReplayEntry[] = [];
 
   for (const candidate of candidates) {
     const selection =
       cachedSelections?.get(candidate.sha) ??
       selectionForCommit(root, candidate.sha, candidate.parent);
     const fullRun = fetchFullRun(candidate.sha);
-    let comparison: AuditComparison | undefined;
-    if (fullRun.status === "failed" && fullRun.failures) {
-      comparison = compareSelection([selection], fullRun.failures);
-      for (const t of comparison.missedTests)
-        missedTests.push({ ...t, commit: candidate.sha });
-      for (const p of comparison.missedPackages)
-        missedPackages.push({ ...p, commit: candidate.sha });
-    }
+    const outcome = compareCandidate(candidate, selection, fullRun);
+    missedTests.push(...outcome.missedTests);
+    missedPackages.push(...outcome.missedPackages);
+    if (outcome.unverified) unverified.push(outcome.unverified);
     entries.push({
       candidate,
       selection,
       fullRun,
-      ...(comparison ? { comparison } : {}),
+      ...(outcome.comparison ? { comparison: outcome.comparison } : {}),
     });
   }
 
@@ -128,6 +175,7 @@ export function replayCommits(
     entries,
     missedTests,
     missedPackages,
+    unverified,
     hasMiss: missedTests.length > 0 || missedPackages.length > 0,
   };
 }

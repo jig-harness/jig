@@ -3,11 +3,16 @@
 // Reports only — never weakens or skips a gate.
 //
 // Usage:
-//   bun scripts/selection-audit/audit.ts --mode main [--results <dir>] [--base <ref>] [--head <ref>] [--no-issue]
-//   bun scripts/selection-audit/audit.ts --mode nightly [--nightly-results <dir>] [--results <dir>] [--since-hours <n>] [--weekly-replay | --no-weekly-replay] [--replay-count <n>] [--no-issue]
+//   bun scripts/selection-audit/audit.ts --mode main [--results <dir>] [--base <ref>] [--head <ref>] [--failed-job <name>] [--no-issue]
+//   bun scripts/selection-audit/audit.ts --mode nightly [--nightly-results <dir>] [--results <dir>] [--since-hours <n>] [--window-base <ref>] [--weekly-replay | --no-weekly-replay] [--replay-count <n>] [--no-issue]
 import { appendFileSync } from "node:fs";
 import { cli, strictOptions } from "../../lib/cli.ts";
-import { ghProcess } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
+import { isRecord } from "../../lib/record.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
+import {
+  type GhTransport,
+  ghProcess,
+} from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { currentMs } from "../../plugin/shared/time.ts";
 import {
   type CommitSelection,
@@ -18,7 +23,11 @@ import {
   resolveCommit,
   selectionForCommit,
 } from "./compare.ts";
-import { readAuditFailures } from "./records.ts";
+import {
+  type AuditFailures,
+  FAILED_JOBS_ENV,
+  readAuditFailures,
+} from "./records.ts";
 import {
   type FullRunFetcher,
   githubFullRunFetcher,
@@ -35,7 +44,10 @@ import {
 } from "./tracking.ts";
 
 const USAGE =
-  "usage: bun scripts/selection-audit/audit.ts --mode <main|nightly> [--results <dir>] [--nightly-results <dir>] [--base <ref>] [--head <ref>] [--since-hours <n>] [--weekly-replay] [--no-weekly-replay] [--replay-count <n>] [--no-issue]";
+  "usage: bun scripts/selection-audit/audit.ts --mode <main|nightly> [--results <dir>] [--nightly-results <dir>] [--base <ref>] [--head <ref>] [--since-hours <n>] [--window-base <ref>] [--failed-job <name>] [--weekly-replay] [--no-weekly-replay] [--replay-count <n>] [--no-issue]";
+
+/** Upstream jobs whose failure left no failure records for the audit. */
+export { FAILED_JOBS_ENV };
 
 export class SelectionAuditError extends Error {}
 
@@ -51,6 +63,12 @@ export interface AuditRunOptions {
   replayCount?: number;
   noIssue?: boolean;
   nowMs?: number;
+  /** Upstream jobs that failed for this run (names, deduplicated). */
+  failedJobs?: readonly string[];
+  /** Commit before the nightly window starts (exclusive), from the previous nightly run. */
+  windowBase?: string;
+  /** Reads the previous nightly run's head commit, when available. */
+  previousNightlyHeadFetcher?: () => string | undefined;
   env?: Record<string, string | undefined>;
   trackingPort?: SelectionTrackingPort;
   fullRunFetcher?: FullRunFetcher;
@@ -58,6 +76,8 @@ export interface AuditRunOptions {
 
 export interface AuditRunOutput {
   hasMiss: boolean;
+  /** Failed jobs produced no failure records, so the audit could not tell. */
+  unverified?: boolean;
   skipped?: string;
   elapsedMs: number;
   reportText: string;
@@ -78,11 +98,76 @@ export function isWeeklyReplayDay(nowMs: number = currentMs()): boolean {
 const escapeData = (text: string) =>
   text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
+function normalizeFailedJobs(raw: readonly string[]): string[] {
+  return [...new Set(raw.map((name) => name.trim()).filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b),
+  );
+}
+
+function parseFailedJobsEnv(raw: string | undefined): string[] {
+  return raw ? normalizeFailedJobs(raw.split(/\s+/)) : [];
+}
+
+/** The previous completed nightly run's head on main, or `undefined`. */
+export function previousNightlyHead(
+  repo: string,
+  currentRunId: string | undefined,
+  api: GhTransport,
+  deadlineMs = 30_000,
+): string | undefined {
+  const res = api(
+    [
+      `repos/${repo}/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=50`,
+    ],
+    deadlineMs,
+  );
+  if (!res.ok) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(res.stdout);
+  } catch (error) {
+    swallow(error, "selection-audit: malformed JSON from GitHub API");
+    return undefined;
+  }
+  if (!isRecord(value) || !Array.isArray(value.workflow_runs)) return undefined;
+  for (const run of value.workflow_runs) {
+    if (
+      !isRecord(run) ||
+      typeof run.id !== "number" ||
+      typeof run.head_sha !== "string" ||
+      run.status !== "completed"
+    )
+      continue;
+    if (currentRunId && String(run.id) === currentRunId) continue;
+    return run.head_sha;
+  }
+  return undefined;
+}
+
+function resolveWindowBase(
+  options: AuditRunOptions,
+  env: Record<string, string | undefined>,
+): string | undefined {
+  if (options.mode !== "nightly") return undefined;
+  if (options.windowBase) return options.windowBase;
+  if (options.previousNightlyHeadFetcher)
+    return options.previousNightlyHeadFetcher();
+  const repo = env.GITHUB_REPOSITORY;
+  const token = env.GH_TOKEN;
+  if (!repo || !token) return undefined;
+  return previousNightlyHead(
+    repo,
+    env.GITHUB_RUN_ID,
+    ghProcess({ GH_TOKEN: token }),
+  );
+}
+
 function collectCommitSelections(
   root: string,
   headRef: string,
   headSha: string,
   options: AuditRunOptions,
+  windowBase: string | undefined,
 ): { commits: CommitSelection[]; skipped?: string } {
   if (options.mode === "main") {
     const baseRef = options.base ?? `${headRef}^1`;
@@ -102,10 +187,18 @@ function collectCommitSelections(
       ],
     };
   }
-  const windowCommits = commitsInWindow(root, headSha, {
+  const timeWindow = {
     sinceHours: options.sinceHours ?? 24,
     ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
-  });
+  };
+  let windowCommits = windowBase
+    ? commitsInWindow(root, headSha, {
+        ...timeWindow,
+        sinceCommit: windowBase,
+      })
+    : [];
+  if (!windowCommits.length)
+    windowCommits = commitsInWindow(root, headSha, timeWindow);
   return {
     commits: windowCommits.map((c) => ({
       sha: c.sha,
@@ -182,6 +275,29 @@ function buildRunUrl(
   return `${env.GITHUB_SERVER_URL ?? "https://github.com"}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
 }
 
+function skippedOutput(
+  skipped: string,
+  headSha: string,
+  start: number,
+): AuditRunOutput {
+  return {
+    hasMiss: false,
+    skipped,
+    elapsedMs: performance.now() - start,
+    reportText: `## Selection audit (main): skipped\n\nCommit \`${headSha.slice(0, 12)}\` skipped (${skipped}).\n`,
+    status: 0,
+  };
+}
+
+function readFailuresForAudit(options: AuditRunOptions): AuditFailures {
+  return readAuditFailures({
+    ...(options.resultsDir ? { auditDir: options.resultsDir } : {}),
+    ...(options.nightlyResultsDir
+      ? { nightlyDir: options.nightlyResultsDir }
+      : {}),
+  });
+}
+
 /** Run the selection audit in-process (injectable for tests). */
 export async function runSelectionAudit(
   options: AuditRunOptions,
@@ -194,28 +310,19 @@ export async function runSelectionAudit(
   if (!headSha)
     throw new SelectionAuditError(`cannot resolve head commit ${headRef}`);
 
+  const failedJobs = normalizeFailedJobs(
+    options.failedJobs ?? parseFailedJobsEnv(env[FAILED_JOBS_ENV]),
+  );
   const { commits, skipped } = collectCommitSelections(
     root,
     headRef,
     headSha,
     options,
+    resolveWindowBase(options, env),
   );
-  if (skipped) {
-    return {
-      hasMiss: false,
-      skipped,
-      elapsedMs: performance.now() - start,
-      reportText: `## Selection audit (main): skipped\n\nCommit \`${headSha.slice(0, 12)}\` skipped (${skipped}).\n`,
-      status: 0,
-    };
-  }
+  if (skipped) return skippedOutput(skipped, headSha, start);
 
-  const failures = readAuditFailures({
-    ...(options.resultsDir ? { auditDir: options.resultsDir } : {}),
-    ...(options.nightlyResultsDir
-      ? { nightlyDir: options.nightlyResultsDir }
-      : {}),
-  });
+  const failures = readFailuresForAudit(options);
   const comparison = compareSelection(
     commits.map((c) => c.selection),
     failures,
@@ -237,19 +344,21 @@ export async function runSelectionAudit(
     commits,
     comparison,
     unreadable: failures.unreadable,
+    ...(failedJobs.length ? { failedJobs } : {}),
     ...(weeklyReplay ? { weeklyReplay } : {}),
   });
   const tracked = report.hasMiss
     ? await maybeReconcileIssue(report.text, options, env)
     : undefined;
-
+  const unreadable = failures.unreadable.length > 0;
   return {
     hasMiss: report.hasMiss,
+    ...(report.unverified ? { unverified: true } : {}),
     elapsedMs,
     reportText: report.text,
     ...(tracked ? { trackingAction: tracked.action } : {}),
     ...(tracked?.issue ? { trackingIssueId: tracked.issue.id } : {}),
-    status: failures.unreadable.length > 0 ? 1 : 0,
+    status: unreadable || report.unverified ? 1 : 0,
   };
 }
 
@@ -264,6 +373,19 @@ function parsePositiveInt(
   return n;
 }
 
+function parseWeeklyReplayFlag(
+  enabled: boolean | undefined,
+  disabled: boolean | undefined,
+): boolean | undefined {
+  if (enabled && disabled)
+    throw new SelectionAuditError(
+      "choose at most one of --weekly-replay and --no-weekly-replay",
+    );
+  if (enabled) return true;
+  if (disabled) return false;
+  return undefined;
+}
+
 function parseCliArgs(args: string[]): AuditRunOptions {
   const { values } = strictOptions(
     {
@@ -275,6 +397,8 @@ function parseCliArgs(args: string[]): AuditRunOptions {
         base: { type: "string" },
         head: { type: "string" },
         "since-hours": { type: "string" },
+        "window-base": { type: "string" },
+        "failed-job": { type: "string", multiple: true },
         "weekly-replay": { type: "boolean" },
         "no-weekly-replay": { type: "boolean" },
         "replay-count": { type: "string" },
@@ -285,15 +409,10 @@ function parseCliArgs(args: string[]): AuditRunOptions {
   );
   if (values.mode !== "main" && values.mode !== "nightly")
     throw new SelectionAuditError("--mode must be 'main' or 'nightly'");
-  if (values["weekly-replay"] && values["no-weekly-replay"])
-    throw new SelectionAuditError(
-      "choose at most one of --weekly-replay and --no-weekly-replay",
-    );
-  const weeklyReplay = values["weekly-replay"]
-    ? true
-    : values["no-weekly-replay"]
-      ? false
-      : undefined;
+  const weeklyReplay = parseWeeklyReplayFlag(
+    values["weekly-replay"],
+    values["no-weekly-replay"],
+  );
   const sinceHours = parsePositiveInt(values["since-hours"], "--since-hours");
   const replayCount = parsePositiveInt(
     values["replay-count"],
@@ -308,6 +427,10 @@ function parseCliArgs(args: string[]): AuditRunOptions {
     ...(values.base ? { base: values.base } : {}),
     ...(values.head ? { head: values.head } : {}),
     ...(sinceHours !== undefined ? { sinceHours } : {}),
+    ...(values["window-base"] ? { windowBase: values["window-base"] } : {}),
+    ...(values["failed-job"]
+      ? { failedJobs: normalizeFailedJobs(values["failed-job"]) }
+      : {}),
     ...(weeklyReplay !== undefined ? { weeklyReplay } : {}),
     ...(replayCount !== undefined ? { replayCount } : {}),
     ...(values["no-issue"] ? { noIssue: true } : {}),

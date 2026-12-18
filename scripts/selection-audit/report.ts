@@ -2,7 +2,7 @@
 // tracking issue body/comments. Uses safe backtick fencing and line/body caps
 // so arbitrary test names cannot break Markdown or exceed GitHub's size limit.
 import { keyId } from "../../tools/packages/select.ts";
-import { code } from "../nightly/report.ts";
+import { capLines, cell, code, cutBody, LIST_LIMIT } from "../report-format.ts";
 import type {
   AuditComparison,
   CommitSelection,
@@ -11,22 +11,7 @@ import type {
 import type { PackageTaskFailure, TestFailure } from "./records.ts";
 import type { ReplayEntry, WeeklyReplayResult } from "./replay.ts";
 
-/** Maximum items shown per section before summarizing the remainder. */
-export const LIST_LIMIT = 40;
-
-/** GitHub refuses an issue body or comment over 65,536 characters. */
-const BODY_LIMIT = 60_000;
-
-const cell = (text: string) =>
-  text.replaceAll("|", "\\|").replaceAll(/\r?\n/g, " ");
-
-function capped(lines: string[]): string[] {
-  if (lines.length <= LIST_LIMIT) return lines;
-  return [
-    ...lines.slice(0, LIST_LIMIT),
-    `- and ${lines.length - LIST_LIMIT} more`,
-  ];
-}
+export { LIST_LIMIT };
 
 function describeAreas(areas: readonly string[]): string {
   if (!areas.length) return "none";
@@ -62,7 +47,7 @@ function formatPackageLine(
   p: PackageTaskFailure & { commit?: string },
 ): string {
   const rev = p.commit ? ` at ${code(p.commit.slice(0, 12))}` : "";
-  return `- ${code(keyId(p))} [${p.rule}]: ${p.problem.replaceAll(/\s+/g, " ").trim()}${rev}`;
+  return `- ${code(keyId(p))} [${p.rule}]: ${code(p.problem)}${rev}`;
 }
 
 function formatCommitTable(commits: readonly CommitSelection[]): string[] {
@@ -109,7 +94,7 @@ function formatReplaySection(replay: WeeklyReplayResult): string[] {
       "",
       "#### Weekly replay missed test failures",
       "",
-      ...capped(replay.missedTests.map(formatTestLine)),
+      ...capLines(replay.missedTests.map(formatTestLine)),
     );
   }
   if (replay.missedPackages.length) {
@@ -117,7 +102,19 @@ function formatReplaySection(replay: WeeklyReplayResult): string[] {
       "",
       "#### Weekly replay missed package task failures",
       "",
-      ...capped(replay.missedPackages.map(formatPackageLine)),
+      ...capLines(replay.missedPackages.map(formatPackageLine)),
+    );
+  }
+  if (replay.unverified.length) {
+    out.push(
+      "",
+      "#### Weekly replay could not be verified",
+      "",
+      ...capLines(
+        replay.unverified.map(
+          (u) => `- ${code(u.candidate.sha.slice(0, 12))}: ${cell(u.reason)}`,
+        ),
+      ),
     );
   }
   return out;
@@ -130,7 +127,7 @@ function formatMissSections(comparison: AuditComparison): string[] {
       "",
       "### Missed test failures",
       "",
-      ...capped(comparison.missedTests.map(formatTestLine)),
+      ...capLines(comparison.missedTests.map(formatTestLine)),
     );
   }
   if (comparison.missedPackages.length) {
@@ -138,7 +135,7 @@ function formatMissSections(comparison: AuditComparison): string[] {
       "",
       "### Missed package task failures",
       "",
-      ...capped(comparison.missedPackages.map(formatPackageLine)),
+      ...capLines(comparison.missedPackages.map(formatPackageLine)),
     );
   }
   return out;
@@ -152,11 +149,14 @@ export interface AuditReportInput {
   commits: readonly CommitSelection[];
   comparison: AuditComparison;
   unreadable: readonly string[];
+  /** Upstream jobs that failed; zero records from them leaves the audit unverified. */
+  failedJobs?: readonly string[];
   weeklyReplay?: WeeklyReplayResult;
 }
 
 export interface AuditReport {
   hasMiss: boolean;
+  unverified: boolean;
   text: string;
 }
 
@@ -171,15 +171,28 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
     input.comparison.missedTests.length +
     input.comparison.coveredPackages.length +
     input.comparison.missedPackages.length;
+  const failedJobs = input.failedJobs ?? [];
+  const unverified = failedJobs.length > 0 && totalObserved === 0;
+  const headline = hasMiss
+    ? "**SELECTION MISS DETECTED**"
+    : unverified
+      ? `**UNVERIFIED** (no failure records from failed job(s) ${failedJobs.join(", ")})`
+      : "no selection miss";
 
   const out: string[] = [
-    `## Selection audit (${input.mode}): ${hasMiss ? "**SELECTION MISS DETECTED**" : "no selection miss"}`,
+    `## Selection audit (${input.mode}): ${headline}`,
     "",
     ...(hasMiss ? ["**Priority:** High", ""] : []),
     `Checked ${runRef} at ${code(input.sha.slice(0, 12))} in ${Math.round(input.elapsedMs)} ms.`,
     ...formatCommitTable(input.commits),
     "",
     `Observed ${totalObserved} full-run failure(s): ${input.comparison.coveredTests.length} test(s) and ${input.comparison.coveredPackages.length} package task(s) inside selection; ${input.comparison.missedTests.length} test(s) and ${input.comparison.missedPackages.length} package task(s) outside selection.`,
+    ...(unverified
+      ? [
+          "",
+          `Failed job(s) ${failedJobs.join(", ")} produced no failure records, so the audit cannot tell whether narrowed selection missed a failure.`,
+        ]
+      : []),
     ...formatMissSections(input.comparison),
     ...(input.weeklyReplay ? formatReplaySection(input.weeklyReplay) : []),
     ...(input.unreadable.length
@@ -190,11 +203,12 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
       : []),
   ];
 
-  const text = out.join("\n");
-  if (text.length <= BODY_LIMIT) return { hasMiss, text };
-  const cut = text.lastIndexOf("\n", BODY_LIMIT);
   return {
     hasMiss,
-    text: `${text.slice(0, cut > 0 ? cut : BODY_LIMIT)}\n\n(cut short; see the workflow run log for the rest)`,
+    unverified,
+    text: cutBody(
+      out.join("\n"),
+      "(cut short; see the workflow run log for the rest)",
+    ),
   };
 }

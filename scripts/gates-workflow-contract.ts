@@ -50,18 +50,19 @@ export const NIGHTLY_TRIGGERS = {
 // not count, and a contract that is not the nightly's (`nightly` unset) takes
 // none of them, since a pull request's suite must not be able to excuse its
 // own failures.
-// Main-only failure recording for the selection audit (scripts/selection-audit/):
-// writes failed test names on push to main and never alters a suite's exit status.
-const AUDIT_STEP_ENV: Record<string, RegExp> = {
-  JIG_SELECTION_AUDIT_RESULTS:
-    /^\$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,
-};
 const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
   job: { JIG_NIGHTLY_JOB: /^[^\n]+$/ },
   step: {
     JIG_NIGHTLY_BASELINE: /^\.config\/nightly-baseline\.yaml$/,
     JIG_NIGHTLY_RESULTS: /^\$\{\{ runner\.temp \}\}\/nightly-results$/,
   },
+};
+// Main-only failure recording for the selection audit (scripts/selection-audit/):
+// writes failed test names on push to main and never alters a suite's exit status.
+// Only a non-nightly step may set it; a nightly step's push expression never fires.
+const AUDIT_STEP_ENV: Record<string, RegExp> = {
+  JIG_SELECTION_AUDIT_RESULTS:
+    /^\$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,
 };
 export function nightlyEnvAllowed(
   env: unknown,
@@ -72,13 +73,13 @@ export function nightlyEnvAllowed(
   if (typeof env !== "object" || env === null || Array.isArray(env))
     return false;
   const allowed: Record<string, RegExp> =
-    scope === "step"
+    scope === "job"
       ? nightly
-        ? { ...NIGHTLY_ENV.step, ...AUDIT_STEP_ENV }
-        : AUDIT_STEP_ENV
-      : nightly
         ? NIGHTLY_ENV.job
-        : {};
+        : {}
+      : nightly
+        ? NIGHTLY_ENV.step
+        : AUDIT_STEP_ENV;
   return Object.entries(env).every(([name, value]) => {
     const shape = allowed[name];
     return (

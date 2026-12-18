@@ -315,7 +315,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JIG_NIGHTLY_DOWNLOAD: ${{ steps.download.outcome }}
         run: bun scripts/nightly/report.ts --results "$RUNNER_TEMP/nightly-results"
+      # Runs even when the report step failed (incomplete or unreadable
+      # results, failed download), which is exactly when the audit is needed.
       - name: Audit narrowed selection and replay recent PRs weekly
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+          JIG_SELECTION_AUDIT_FAILED_JOBS: ${{ needs.platform-gates.result == 'failure' && 'platform-gates' || '' }} ${{ needs.drive-pr-suite.result == 'failure' && 'drive-pr-suite' || '' }} ${{ needs.drive-pr-suite-windows.result == 'failure' && 'drive-pr-suite-windows' || '' }} ${{ needs.website.result == 'failure' && 'website' || '' }}
         run: bun scripts/selection-audit/audit.ts --mode nightly --nightly-results "$RUNNER_TEMP/nightly-results"

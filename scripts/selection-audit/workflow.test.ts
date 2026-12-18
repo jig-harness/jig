@@ -1,7 +1,7 @@
 // Scope: workflow wiring contracts for the selection audit in gates.yml and
 // nightly.yml, plus subprocess verification that scripts/test.ts records
-// failing tests (and nothing on pass or nightly baseline runs) when
-// JIG_SELECTION_AUDIT_RESULTS is set.
+// failing tests (and nothing on pass) when JIG_SELECTION_AUDIT_RESULTS is
+// set.
 import { afterAll, expect, test } from "bun:test";
 import {
   mkdtempSync,
@@ -21,6 +21,7 @@ import {
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import {
   AUDIT_RESULTS_ENV,
+  FAILED_JOBS_ENV,
   readAuditFailures,
   withoutSelectionAuditEnv,
 } from "./records.ts";
@@ -71,6 +72,18 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
         s.run.includes("scripts/selection-audit/audit.ts --mode main"),
     ),
   ).toBe(true);
+  // The audit step learns which upstream jobs failed, so lost failure
+  // records read as unverified instead of a clean run.
+  const auditStep = steps.find(
+    (s) =>
+      typeof s.run === "string" &&
+      s.run.includes("scripts/selection-audit/audit.ts --mode main"),
+  );
+  const auditEnv = isRecord(auditStep?.env) ? auditStep.env : {};
+  for (const job of ["areas", "gate-set", "drive-pr-suite", "formal-proofs"])
+    expect(String(auditEnv.JIG_SELECTION_AUDIT_FAILED_JOBS)).toContain(
+      `needs.${job}.result == 'failure'`,
+    );
   // Runs with Bun built-ins only — no `bun install` overhead on push to main.
   expect(
     steps.some(
@@ -113,13 +126,24 @@ test("nightly.yml wires package failure capture and nightly/weekly selection aud
   expect(
     isRecord(checkout?.with) ? Number(checkout.with["fetch-depth"]) : 0,
   ).toBeGreaterThanOrEqual(20);
-  expect(
-    reportSteps.some(
-      (s) =>
-        typeof s.run === "string" &&
-        s.run.includes("scripts/selection-audit/audit.ts --mode nightly"),
-    ),
-  ).toBe(true);
+  const auditStep = reportSteps.find(
+    (s) =>
+      typeof s.run === "string" &&
+      s.run.includes("scripts/selection-audit/audit.ts --mode nightly"),
+  );
+  expect(auditStep).toBeDefined();
+  // The audit runs even when the report step failed on incomplete results.
+  expect(auditStep?.if).toBe(`\${{ !cancelled() }}`);
+  const auditEnv = isRecord(auditStep?.env) ? auditStep.env : {};
+  for (const job of [
+    "platform-gates",
+    "drive-pr-suite",
+    "drive-pr-suite-windows",
+    "website",
+  ])
+    expect(String(auditEnv.JIG_SELECTION_AUDIT_FAILED_JOBS)).toContain(
+      `needs.${job}.result == 'failure'`,
+    );
 });
 
 test("scripts/test.ts records failing tests when JIG_SELECTION_AUDIT_RESULTS is set and writes nothing on pass", () => {
@@ -184,6 +208,7 @@ test("scripts/test.ts records failing tests when JIG_SELECTION_AUDIT_RESULTS is 
   expect(() => readdirSync(passOut)).toThrow();
   const envInput: Record<string, string | undefined> = {
     [AUDIT_RESULTS_ENV]: "/tmp/x",
+    [FAILED_JOBS_ENV]: "gate-set",
     KEEP: "1",
   };
   expect(withoutSelectionAuditEnv(envInput)).toEqual({ KEEP: "1" });
