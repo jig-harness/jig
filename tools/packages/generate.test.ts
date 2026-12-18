@@ -61,7 +61,7 @@ test("the generator removes a file it no longer produces and keeps another run's
   expect(readFileSync(join(generated, "messages.ts"), "utf8")).toContain(
     "PROTOCOL_VERSION",
   );
-});
+}, 30_000);
 
 test("an invalid schema is rejected before the generated file changes", () => {
   const schemaFile = join(dir(), "schema", "messages.json");
@@ -103,4 +103,4 @@ test("an invalid schema is rejected before the generated file changes", () => {
     expect(readFileSync(outFile, "utf8")).toBe(before);
   }
   writeFileSync(schemaFile, JSON.stringify(valid));
-});
+}, 60_000);

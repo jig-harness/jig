@@ -125,35 +125,49 @@ function schemaProblem(value: unknown): string | undefined {
 }
 
 const root = join(import.meta.dir, "..");
-const repoRoot = join(root, "..", "..");
+
+/**
+ * The formatter's executable, resolved from the installed dependency the way
+ * the package's own imports are, so it does not depend on where the package
+ * sits relative to the repository root.
+ */
+function biomeBin(): string {
+  const manifest = Bun.resolveSync("@biomejs/biome/package.json", root);
+  return join(dirname(manifest), "bin", "biome");
+}
 
 /**
  * The text as the repository's formatter writes it, so the format gate holds
  * the generated TypeScript and JSON to the same rules as the rest of the tree
  * without an exclusion. Other files are left as generated.
  */
-function formatted(name: string, text: string): string {
+async function formatted(name: string, text: string): Promise<string> {
   if (!/\.(ts|json)$/.test(name)) return text;
-  const run = Bun.spawnSync(
+  const run = Bun.spawn(
     [
       process.execPath,
-      join(repoRoot, "node_modules", "@biomejs", "biome", "bin", "biome"),
+      biomeBin(),
       "format",
       `--stdin-file-path=packages/protocol/generated/${name}`,
     ],
     {
-      cwd: repoRoot,
+      cwd: root,
       stdin: Buffer.from(text),
       stdout: "pipe",
       stderr: "pipe",
       timeout: 30_000,
     },
   );
-  if (run.exitCode !== 0)
+  const [out, err, code] = await Promise.all([
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+    run.exited,
+  ]);
+  if (code !== 0)
     throw new SchemaError(
-      `the formatter failed on generated/${name}: ${run.stderr.toString().trim()}`,
+      `the formatter failed on generated/${name}: ${err.trim()}`,
     );
-  return run.stdout.toString();
+  return out;
 }
 
 /** The generated text, written the way the formatter writes it (short lists on one line). */
@@ -191,8 +205,13 @@ const outputs: Record<string, string> = {
 };
 // The package check lets a task read only the generated files listed here.
 outputs["outputs.json"] = `${JSON.stringify(Object.keys(outputs))}\n`;
-for (const [name, text] of Object.entries(outputs))
-  outputs[name] = formatted(name, text);
+// One formatter process per file, run side by side: each start costs far more
+// than the formatting.
+await Promise.all(
+  Object.entries(outputs).map(async ([name, text]) => {
+    outputs[name] = await formatted(name, text);
+  }),
+);
 mkdirSync(dir, { recursive: true });
 for (const [name, text] of Object.entries(outputs)) {
   const out = join(dir, name);
