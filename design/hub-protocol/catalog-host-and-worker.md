@@ -118,13 +118,13 @@ hub-signed replies ([README.md § Layer 1](README.md#layer-1-transport-and-authe
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
 - **Preconditions:** Persisted locally by dispatcher until hub acknowledges. Carries `idempotencyKey`, `workId`, `attempt`, `leaseId`, strict coupled `(resultKind, outcome)` (`resultKind: "proposal"` allows **only** `outcome: "proposed"`; `resultKind: "terminal"` allows **only** `outcome: "completed" | "refused" | "failed" | "aborted"`), `evidenceRevision`, `completedAtMs`, optional `patchDigest`, optional `artifactDigests[]`, optional `executionMeta` (omitted when no model ran, e.g., non-LLM owner duties or spawn failures; when present carries `procedure`, `model`, optional `effort`, `exitCode`, `durationMs`, optional `appliedContextBundles[]` `{ bundleId, repoId, commitSha, digest }`, optional `approvedConnectorIds[]`), optional `usage` (omitted when no model ran; when present carries `inputTokens`, `outputTokens`, optional `cachedInputTokens`, optional `estimatedCostMicroUsd`, and structured per-model `tokenBreakdown[]` where each entry carries `{ provider, model, stage?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, startedAtMs, endedAtMs, sourceEventId? }` with non-negative integer counts, `endedAtMs >= startedAtMs`, and strict tri-state semantics where `0` means confirmed zero and omitting optional cache/reasoning keys means unreported), optional `actorAttribution` (`sourceSystem`, `externalActorId`, `principalId`), and optional strictly advisory `learningSignals[]` (max 20 entries of `{ signalId, category: "scaffolding" | "config" | "procedure" | "gate" | "rule", targetRef, summaryDigest, artifactId? }`).
 - **State transition / Durable decision point:** Under work-partition writer lock: validate schema coupling (`proposal` ↔ `proposed`, `terminal` ↔ `completed | refused | failed | aborted`), verify `endedAtMs >= startedAtMs` on every `tokenBreakdown[]` entry, verify authenticated `(hostId, activeIncarnation)` owns `(workId, attempt, leaseId)` (rejecting foreign host or mismatched lease with `403 outside-scope` / `409 lease-lost`), check idempotent replay by `(workId, attempt, idempotencyKey)`, append to recovery log, commit result, usage and advisory learning signals, and return `work.result.recorded` (`workId`, `attempt`, `resultKind`, `attemptClosed`, `recordedAtMs`):
-  - `resultKind: "proposal"` (`outcome: "proposed"`) requires an open attempt owned by the caller's live lease; records durable proposal `(attempt, patchDigest)` required before `OP-EFF-02` consumes any patch publication, while keeping the attempt open (`attemptClosed: false`); may run in parallel with `OP-EFF-01` (`effect.reserve`).
+  - `resultKind: "proposal"` (`outcome: "proposed"`) requires an open attempt owned by the caller's live lease; records durable proposal `(attempt, patchDigest)` required before `OP-EFF-02` consumes any patch publication, while keeping the attempt open (`attemptClosed: false`); for a paged review, requires the Hub's recorded page results to cover the whole inventory without a gap (otherwise `403 effect-forbidden`); may run in parallel with `OP-EFF-01` (`effect.reserve`).
   - `resultKind: "terminal"` (`outcome: "completed" | "refused" | "failed" | "aborted"`) closes the caller's open attempt (`attemptClosed: true`, while retaining any unresolved effect's exclusivity lock until `OP-EFF-04`); once terminal commits, any racing `OP-EFF-02` fails with `409 attempt-closed`.
   - **Historical-result path for superseded attempts:** If the caller's authenticated `(hostId, attempt, leaseId)` matches a previously owned attempt that was already superseded or closed by a later attempt/stop, the hub records the delayed evidence, usage and advisory learning signals as historical telemetry (`attemptClosed: true`) without altering current work state, reopening closed work, or settling any newer attempt.
 - **Allowed effects:** Advances Work/Health views, captures raw analytics evidence (per-model token/cache metrics, applied scaffolding pins, actor attribution and advisory learning signals) before local pruning, and lets host clear local outbox record on signed ack. Recording `learningSignals[]` grants zero execution authority and triggers no automatic policy or scaffolding mutation.
 - **Transport / Route & Proof:** `POST /v1/work/result` on `host` · Dedicated urgent non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`work.result.recorded`)
 - **Limits, Timeouts & Retries:** Body max 256 KiB; 5s deadline; persisted locally and retried with same `idempotencyKey` and fresh `RFC 9421` nonce until signed ack
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `attempt-closed`, `not-found`, `payload-too-large`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `effect-forbidden`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `attempt-closed`, `not-found`, `payload-too-large`, `recovery-paused`, `hub-busy`, `internal-defect`
 
 **Optional run evidence.** Both result kinds can include `runEvidence`.
 Bind `runId`, stage and optional parent to the authenticated host,
@@ -219,7 +219,8 @@ whole walk to 10,000 occurrences, 256 pages and 64 MiB of staged evidence.
 Crossing a bound leaves the round incomplete. Serve only valid boundaries
 of the same frozen inventory. A retry at a known offset returns the same
 slice after renewed authorization. Reject invalid offsets or digest
-mismatches as `invalid-request`, expired inventories as `not-found` and
+mismatches as `invalid-request`, [expired
+inventories](ordering-and-recovery.md#review-page-admission) as `not-found` and
 revoked scope or grant changes as `outside-scope` or `grant-stale`.
 Discard accumulated pages and restart from zero only under current
 authority after any binding change.
@@ -551,7 +552,8 @@ frame; diagnostics go exclusively to `stderr`).
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 **Review completion.** A complete thread-only set fitting one reply can
-use the existing unpaged form. Use the paged form for any summary finding
+use the existing unpaged form. Only a current `OP-HOST-08` review inventory
+shows the set is complete, and the Hub refuses an unpaged launch without one. Use the paged form for any summary finding
 or overflow. Never downgrade an unsupported page to threads only. For each
 `OP-HOST-08` page send `threads: []`, `threadsInSnapshot: true`, the exact
 `reviewPage` and a verified `file-ref` snapshot with matching `pr`, both
@@ -559,6 +561,8 @@ target lists and the same page. Refresh may only reproduce that assignment.
 Before each handoff, persist the exact offset and count from the authorized
 snapshot with work, attempt, authority generation, evidence revision, PR,
 unique order ID, file digest, inventory digest and launch reservation.
+Name the same page in the launch target's `reviewAssignment`, which the
+Hub checks against its own inventory and the attempt's settled launches.
 Keep one attempt throughout the round. Follow the [guarded next-page
 transition](ordering-and-recovery.md#work-attempt-state-machine) for each
 new subprocess. A continuation grants no launch authority.

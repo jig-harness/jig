@@ -449,6 +449,49 @@
       "expectedInstancePath": "/payload/absenceEvidence/observedProcesses"
     },
     {
+      "path": "rejected/effect-reserve-review-page-unchained.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "A review page after the first must name the settled launch before it",
+      "expectedKeywords": [
+        "type",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target/reviewAssignment/predecessorReservationId"
+    },
+    {
+      "path": "rejected/effect-reserve-review-page-first-with-predecessor.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "The first review page names no predecessor launch",
+      "expectedKeywords": [
+        "type",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/target/reviewAssignment/predecessorReservationId"
+    },
+    {
+      "path": "rejected/effect-reserve-review-page-wrong-workflow.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "Only a review.respond launch carries a review page assignment",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/target/workflow"
+    },
+    {
+      "path": "rejected/effect-reconcile-review-page-missing-result.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "A review page result names the page assignment and the result digest both",
+      "expectedKeywords": [
+        "required",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/appliedProof/reviewPageResult"
+    },
+    {
       "path": "rejected/reserve-push-missing-target-fields.json",
       "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
       "expect": "reject",
@@ -672,6 +715,18 @@
       "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
       "expect": "accept",
       "description": "effect.reconcile confirmed-applied with launch-exited settlement releasing launch exclusivity"
+    },
+    {
+      "path": "accepted/effect-reserve-review-page.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "accept",
+      "description": "effect.reserve for the next review page launch, bound to its page assignment and the settled launch before it"
+    },
+    {
+      "path": "accepted/effect-reconcile-review-page-exited.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "accept",
+      "description": "effect.reconcile launch-exited recording the verified result of the launch's review page"
     },
     {
       "path": "accepted/effect-reserve-pr-open.json",

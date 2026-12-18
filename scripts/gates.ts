@@ -18,9 +18,10 @@ import { join } from "node:path";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
 import { manualScope } from "./manual-gates.ts";
 import {
-  type DispatchTests,
+  type DispatchSelection,
+  dispatchSelection,
   dispatchTestEnv,
-  dispatchTestPaths,
+  dispatchWorkers,
   useDispatchFastGates,
 } from "./dispatch-gates.ts";
 import { cli } from "../lib/cli.ts";
@@ -297,6 +298,8 @@ export function testStage(
 }
 
 const auditStage = command("run", "audit");
+const changedRatchetStage = command("run", "quality", "--changed-only");
+const packagesStage = command("run", "packages");
 
 /**
  * The protocol's derived file, which its ignored entry imports: prepared
@@ -430,32 +433,41 @@ export function summary(
   ].join("\n");
 }
 
+export interface DispatchPlanOptions {
+  packages?: boolean;
+  platform?: NodeJS.Platform;
+}
+
 /**
- * A dispatched pass's stages: the fast ones, the change-scoped audit, then the tests the change
- * reaches. Those go through the suite's own runner, which refuses a run that
- * executed nothing, one file at a time and outside the machine-wide lock,
- * whose admission is sized for full suites.
+ * A dispatched pass's stages: the fast ones, the protocol's generate step,
+ * the change-scoped audit, the changed-file ratchet, the package gate when
+ * packages or the package toolchain changed, and the reach-selected tests.
+ * The tests run through the suite's own runner with bounded parallelism and a
+ * share of the host's test lock sized to their workers.
  */
 export function dispatchPlan(
   tests: string[],
   env: Record<string, string | undefined> = process.env,
+  options: DispatchPlanOptions = {},
 ): Stage[] {
+  const workers = dispatchWorkers(tests.length, options.platform);
   const run = command(
     "scripts/test.ts",
-    "--parallel=1",
+    `--parallel=${workers}`,
     "--timeout",
     "60000",
     ...tests.map((path) => `./${path}`),
   );
   const targeted: Stage = {
     ...run,
-    name: `RESOURCE_LOCK_BYPASS=1 ${run.name}`,
-    env: dispatchTestEnv(env),
+    env: dispatchTestEnv(env, workers),
   };
   return [
     ...plan(true, targeted),
     protocolGenerate,
     auditStage,
+    changedRatchetStage,
+    ...(options.packages ? [packagesStage] : []),
     ...(tests.length ? [targeted] : []),
   ];
 }
@@ -476,10 +488,10 @@ function dispatchRun(
   repository: string,
   env: Record<string, string | undefined>,
 ): GateRun | null {
-  let selection: DispatchTests;
+  let selection: DispatchSelection;
   try {
     if (!useDispatchFastGates(repository, env)) return null;
-    selection = dispatchTestPaths(repository);
+    selection = dispatchSelection(repository);
   } catch (error: unknown) {
     const failed: Stage = {
       name: "dispatch test selection",
@@ -493,9 +505,9 @@ function dispatchRun(
       dispatch: true,
     };
   }
-  const { tests, leftToCi } = selection;
+  const { tests, leftToCi, packages } = selection;
   return {
-    stages: dispatchPlan(tests, env),
+    stages: dispatchPlan(tests, env, { packages }),
     notes: [
       ...(tests.length ? [] : ["dispatch gates: no matching local test files"]),
       ...(leftToCi

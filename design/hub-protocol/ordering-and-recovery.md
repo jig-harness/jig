@@ -86,6 +86,15 @@ newline-delimited UTF-8 tuples:
      transport framing).
    - `workspaceDigest`: `sha256:<hex>` over `RFC 8785` canonicalization of
      `{ repo, baseSha, headSha, dirtyTrackedFileHashes: sorted }`.
+7. **Review page digests:**
+   - `assignmentDigest`: `sha256:<hex>` over `RFC 8785` canonicalization of
+     `{ workId, attempt, inventoryDigest, offset, count, total, orderId, targets }`,
+     where `targets` lists the page's occurrences in inventory order: each
+     thread as `{ threadId, threadRevision }` and each summary finding as
+     `{ sourceKind, sourceId, sourceRevision, findingId }`. The Hub computes
+     it from its own frozen inventory, never from the dispatcher's copy.
+   - `resultDigest`: `sha256:<hex>` over `RFC 8785` canonicalization of the
+     `review.proposed` payload the dispatcher verified for that page.
 
 ## Protocol idempotency classes
 
@@ -99,7 +108,7 @@ Every operation in [schemas/registry.json](schemas/registry.json) and
 | `state-idempotent` | Convergent state update guarded by monotonic sequence, generation or tombstone; safe to retry with a fresh Layer 1 nonce | `host.hello`, `host.leave`, `host.ack`, `host.status`, `lease.renew`, `lease.release`, `worker.cancel`, `webhook.github`, `webhook.linear`, `viewer.token.revoke` |
 | `keyed-replay` | Mutation keyed by `idempotencyKey` or the retained logical identity below (same key + same canonical payload digest replays stored outcome; same key + different digest fails `409 key-reused`) | `work.claim`, `work.decline`, `work.result`, `effect.reserve`, `effect.abandon`, `effect.reconcile`, `effect.escalate`, `policy.sync`, `work.retry`, `work.hold`, `work.release`, `work.stop` |
 | `at-most-once-no-retry` | Single-use admission, secret-once issuance, or direct external write; **never** retried on lost reply — caller must inspect state (`effect.status`, `host.held-state`, `viewer.token.list`) and revoke, reconcile or escalate | `join.start`, `join.redeem`, `viewer.token.issue`, `viewer.token.refresh`, `effect.consume`, `merge.delegate`, `browser.personal.write`, `slot.pool.start` |
-| `local-one-use-handoff` | Local subprocess invocation bound to a consumed launch admission receipt; never re-spawned without a fresh reservation/consume after settling the prior launch | `pickup.execute`, `conflict.resolve`, `review.respond`, `ci.repair`, `followup.execute`, `owner.duty` |
+| `local-one-use-handoff` | Local subprocess invocation bound to a consumed launch admission receipt; never re-spawned without a fresh reservation/consume after settling the prior launch. Within one attempt only a paged review launches again, once per page ([review page admission](#review-page-admission)); any other workflow re-spawns in a new attempt | `pickup.execute`, `conflict.resolve`, `review.respond`, `ci.repair`, `followup.execute`, `owner.duty` |
 
 ### Storage identity and replay horizon
 
@@ -351,14 +360,75 @@ stateDiagram-v2
 
 **Successive review launches (`OP-WORK-04`).** Only a paged review may
 take the `LaunchSettled` → `LaunchReserved` loop. Keep the same live lease
-and attempt. The dispatcher must have a successful `launch-exited` settlement
-for the preceding worker, a verified proposal covering exactly that assigned
-page and another contiguous page in the same authorized inventory. Persist
-the validated result and its page binding before advancing. Recheck the
-binding and all normal admission conditions. Each page requires a fresh
-reservation key, reservation, invocation, journal entry and one-use launch
-receipt under `OP-EFF-01` and `OP-EFF-02`. A replay can recover an existing
+and attempt. Every launch of a paged review names its page in
+`target.reviewAssignment`, so the `effectDigest` and the one-use launch
+receipt bind that page. Before advancing, the dispatcher verifies the
+preceding worker's proposal against exactly its assigned page and persists
+the result with its page binding. Each page requires a fresh reservation
+key, reservation, invocation, journal entry and one-use launch receipt
+under `OP-EFF-01` and `OP-EFF-02`. A replay can recover an existing
 decision only. It cannot authorize another handoff.
+
+<a id="review-page-admission"></a>**Review page admission.** The Hub
+decides each page launch from its own records: the frozen inventory it
+served through `OP-HOST-08` and the launch effects it recorded for the
+attempt. It keeps both durably in the work partition until the attempt
+closes. Retention is storage, not use: an inventory expires once its binding
+stops being current (any field the `inventoryDigest` binds changes, or the
+grant or scope behind it is revoked). From then on `OP-HOST-08` refuses it,
+as `outside-scope` or `grant-stale` when the grant or scope was revoked and as
+`not-found` otherwise, and no page of it is admitted. The Hub still keeps the
+expired inventory to settle launches already consumed and for audit. An
+attempt whose inventory expired admits no further page; close it, and a
+later attempt reads a fresh inventory. A `reviewContinuation` or a locally held
+page proposal never authorizes a launch. A review attempt is paged once its
+first consumed launch carries a `reviewAssignment`. A page is identified by
+`(attempt, inventoryDigest, offset, count)`; the dispatcher's `orderId` is
+not part of that identity. Under the work-partition writer lock,
+`effect.reserve` and again `effect.consume` refuse a `launch` unless every
+condition holds:
+
+1. A launch without `reviewAssignment` is admitted only when the attempt has
+   no consumed launch. A `review.respond` launch without one also needs a
+   current inventory the Hub served for the work, holding no summary finding
+   and served as a single page. It is refused as `stale-revision` when the
+   inventory the Hub served for the work has expired, and as
+   `effect-forbidden` when the Hub served none.
+   Every later launch in the attempt names a review page.
+2. `inventoryDigest` names an inventory the Hub retains for this work,
+   whose binding is still current. `total` equals its size, and `offset`
+   with `count` is a page boundary the Hub served from it.
+3. The Hub recomputes `assignmentDigest` over its own ordered occurrences in
+   that page, and the result matches.
+4. At offset zero, `predecessorReservationId` is `null` and the attempt has
+   no consumed launch. Past zero, it names the attempt's most recently
+   consumed launch. That launch assigned the page of the same inventory
+   ending exactly at `offset`, and it settled through `launch-exited` with
+   exit code zero and a recorded `reviewPageResult`.
+5. No other consumed launch in the attempt holds the same page. A
+   reservation that expired or was abandoned unconsumed does not count, and
+   of two reservations for one page only the first consume is admitted.
+
+A changed or expired inventory binding is refused as `stale-revision`, any
+other failed condition as `effect-forbidden`. A `launch-exited` settlement
+whose `reviewPageResult` does not match its launch's `assignmentDigest`, or
+that carries one for a launch with no page, is refused whole as
+`reconciliation-proof-invalid`, and so is a `reviewPageResult` on a
+non-zero exit: the Hub records a page result only with exit code zero. A
+refused settlement records nothing, and the launch stays `running`. The
+host may send `launch-exited` again under a new key, with a matching result
+or without one. A settlement without a result, a
+non-zero exit, `definite-refusal` or `confirmed-absent` leaves the page
+unfinished, so no later page can be admitted in the attempt.
+`work.result (proposal)` for a paged review is refused as `effect-forbidden`
+unless recorded page results cover offsets zero through `total` without a
+gap.
+
+A recorded page result is the dispatcher's attestation, in the same class as
+the exit code it reports: the Hub guarantees the order, uniqueness and
+binding of pages, not the content of each page's outcomes. It retains each
+`resultDigest` as an audit commitment to the `review.proposed` payload the
+dispatcher verified.
 
 Hold page proposals locally until the full round is verified. Only then
 can the dispatcher submit a combined proposal or publish, or report a

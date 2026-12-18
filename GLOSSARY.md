@@ -951,6 +951,13 @@ make, use the entry's term instead.
   the same policy revision and a comparable *workload mix*. Measure time,
   risk, quality and business value separately.
   See [Delivery Units](design/hub-delivery-units.md).
+- <a id="fact-matrix"></a>**Fact matrix** — a table of every fact an
+  assessment depends on, naming for each its producer, stable identity,
+  correction revision, occurrence and observation times, access and
+  retention rules, how a gap is shown and where it is stored or carried.
+  A fact with no field or column is recorded as a deferral or an
+  unsupported measure rather than assumed.
+  See [the hosted hub's fact matrix](design/hub-storage/fact-matrix.md).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in
@@ -2274,6 +2281,20 @@ make, use the entry's term instead.
   unanswered; the drive enumerates these and
   answers each with a top-level comment
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
+- <a id="review-inventory"></a>**Review inventory** — the complete set of a
+  review's actionable findings, threads and summary findings together, that
+  the hub freezes at one source revision and serves to review work in pages.
+  It is bound to the work, head, base, policy and evidence revision. See
+  [complete review inventory](design/hub-protocol/catalog-host-and-worker.md#op-host-08--worldread-v-1)
+  and [review cases](design/hub-parity/README.md#review-cases).
+- <a id="inventory-digest"></a>**Inventory digest** — the SHA-256 digest the
+  hub computes over a *review inventory* and its binding; it changes only
+  when the inventory or its binding does, and it grants no access. See
+  [canonical encodings and digest definitions](design/hub-protocol/ordering-and-recovery.md#canonical-encodings-and-digest-definitions).
+- <a id="reviewer-profile"></a>**Reviewer profile** — the extraction profile
+  in force for a review, whose revision keys the required review result: a
+  review result from a superseded profile does not satisfy the review. See
+  [review cases](design/hub-parity/README.md#review-cases).
 - **Precision bar** — the pre-committed threshold of measured precision an
   automated reviewer (or *lens*) must clear before it may be promoted from
   comment-only to blocking. Recorded up front so "advisory forever" is visible.
@@ -3466,6 +3487,13 @@ make, use the entry's term instead.
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
   grant to run it and report a result.
+- <a id="review-page"></a>**Review page** — one contiguous slice of the
+  frozen review inventory a *hub* serves, handled by one worker launch in
+  [managed mode](design/hosted-hub.md). Its **page assignment** names the
+  slice the launch works on; its **page result** is the host's record that
+  the launch finished that slice. **Review page admission** is the hub's
+  check that each launch takes the next page after one that finished.
+  See [the admission rules](design/hub-protocol/ordering-and-recovery.md#review-page-admission).
 - <a id="workload-identity"></a>**Workload identity** — a verifiable name
   for software acting on a network. Several running copies of a service
   can share a name. The [identity study](design/hub-workload-identity-research.md)

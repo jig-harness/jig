@@ -1,49 +1,41 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
-import { parseSync } from "oxc-parser";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
+import { CATALOG_PATH } from "../tools/packages/boundaries.ts";
+import { ROOT_TOOLCHAIN, TOOL_DIR } from "../tools/packages/select.ts";
+import {
+  fileReader,
+  runnableTests,
+  TEST_FILE,
+  testReach,
+} from "./test-reach.ts";
 
-const { basename, dirname, extname, normalize } = posix;
-const testSuffix = /\.(test|spec)\.[cm]?[jt]sx?$/;
+const { basename, dirname, extname } = posix;
 /** What a session of the line carries and a test must not read as its own. */
 const lineVariable = /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|DRIVE_PR_)/;
-const moduleExtensions = [".ts", ".tsx", ".mts", ".js", ".mjs"];
-const moduleSuffixes = [
-  ...moduleExtensions,
-  ...moduleExtensions.map((extension) => `/index${extension}`),
-];
-
-/** A string, or a template without an interpolation: one fixed specifier. */
-function literalSpecifier(source: string): string | undefined {
-  const { program } = parseSync("specifier.ts", `(${source});`);
-  const statement = program.body[0];
-  if (statement?.type !== "ExpressionStatement") return undefined;
-  const expression =
-    statement.expression.type === "ParenthesizedExpression"
-      ? statement.expression.expression
-      : statement.expression;
-  if (expression.type === "Literal")
-    return typeof expression.value === "string" ? expression.value : undefined;
-  if (
-    expression.type === "TemplateLiteral" &&
-    expression.expressions.length === 0
-  )
-    return expression.quasis[0]?.value.cooked ?? undefined;
-  return undefined;
-}
+const PACKAGE_TOOLCHAIN = new Set([CATALOG_PATH, ...ROOT_TOOLCHAIN]);
 
 /**
- * How many test files a targeted run takes. A file run alone takes seconds, so
- * this keeps a run outside the lock to minutes when a change reaches a widely
- * used module.
+ * How many test files a targeted run takes. Capping the selection keeps local
+ * verification bounded when a change reaches a widely used module, leaving the
+ * rest to CI.
  */
 export const DISPATCH_TEST_LIMIT = 40;
+
+/** Upper bound on parallel test workers in a dispatched targeted run. */
+export const DISPATCH_MAX_WORKERS = 4;
 
 /** The tests a targeted run takes, and how many it leaves to CI. */
 export interface DispatchTests {
   tests: string[];
   leftToCi: number;
+}
+
+/** Everything a dispatched run selects from the working tree's changes. */
+export interface DispatchSelection extends DispatchTests {
+  changed: string[];
+  packages: boolean;
 }
 
 export function dispatchFastEnabled(
@@ -67,15 +59,38 @@ export function useDispatchFastGates(
   return dispatchFastEnabled(valueAt(values, "gates.dispatch_fast"), env);
 }
 
-/** The targeted tests' environment: outside the lock, as nobody's session. */
+/** Whether any changed path touches workspace packages or the package toolchain. */
+export function affectsPackages(changed: readonly string[]): boolean {
+  return changed.some(
+    (path) =>
+      path.startsWith("packages/") ||
+      path.startsWith(TOOL_DIR) ||
+      PACKAGE_TOOLCHAIN.has(path),
+  );
+}
+
+/** Bounded worker count for targeted tests: at most 4 (1 on Windows), never more than the files. */
+export function dispatchWorkers(
+  testCount: number,
+  platform: NodeJS.Platform = process.platform,
+): number {
+  const cap = platform === "win32" ? 1 : DISPATCH_MAX_WORKERS;
+  return Math.max(1, Math.min(cap, testCount));
+}
+
+/**
+ * The targeted tests' environment: as nobody's session, taking a share of the
+ * host's test lock sized to the run's workers.
+ */
 export function dispatchTestEnv(
   env: Record<string, string | undefined>,
+  workers = 1,
 ): Record<string, string | undefined> {
   return {
     ...Object.fromEntries(
       Object.entries(env).filter(([name]) => !lineVariable.test(name)),
     ),
-    RESOURCE_LOCK_BYPASS: "1",
+    LOCK_RUN_COST: String(workers),
   };
 }
 
@@ -96,25 +111,27 @@ function isRelatedTest(test: string, source: string): boolean {
   const scope = basename(testDir) === "__tests__" ? dirname(testDir) : testDir;
   if (scope !== sourceDir && !sourceDir.startsWith(`${scope}/`)) return false;
   const stem = basename(source, extname(source));
-  const testStem = basename(test).replace(testSuffix, "");
+  const testStem = basename(test).replace(TEST_FILE, "");
   return testStem === stem || testStem.startsWith(`${stem}-`);
 }
 
 export function selectDispatchTests(
-  changed: string[],
-  files: string[],
-  importsFor: (test: string) => string[],
+  changed: readonly string[],
+  files: readonly string[],
+  reached: readonly string[],
   limit = DISPATCH_TEST_LIMIT,
+  everyRun = false,
 ): DispatchTests {
   const touched = new Set(changed);
-  const sources = changed.filter((path) => !testSuffix.test(path));
+  const sources = changed.filter((path) => !TEST_FILE.test(path));
   const candidates = [...new Set(files)]
     .filter(
       (path) =>
-        testSuffix.test(path) &&
+        TEST_FILE.test(path) &&
         !/(^|\/)(fixtures?|\.context|dist|seeds)\//.test(path),
     )
     .sort(byPath);
+  const candidateSet = new Set(candidates);
   const changedTests = candidates.filter((path) => touched.has(path));
   const nearby = candidates.filter(
     (path) =>
@@ -122,12 +139,14 @@ export function selectDispatchTests(
       sources.some((source) => isRelatedTest(path, source)),
   );
   const named = new Set([...changedTests, ...nearby]);
-  const importers = candidates.filter(
-    (path) =>
-      !named.has(path) &&
-      importsFor(path).some((source) => touched.has(source)),
-  );
-  const ordered = [...changedTests, ...nearby, ...importers];
+  const transitive = [...new Set(reached)]
+    .filter((path) => candidateSet.has(path) && !named.has(path))
+    .sort(byPath);
+  const selectedSet = new Set([...named, ...transitive]);
+  const rest = everyRun
+    ? candidates.filter((path) => !selectedSet.has(path))
+    : [];
+  const ordered = [...changedTests, ...nearby, ...transitive, ...rest];
   return {
     tests: ordered.slice(0, limit).sort(byPath),
     leftToCi: Math.max(0, ordered.length - limit),
@@ -140,38 +159,7 @@ function byPath(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-/** The files a relative import may name: as written, or as it resolves. */
-function importedFiles(test: string, specifier: string): string[] {
-  const path = normalize(`${dirname(test)}/${specifier}`);
-  return [
-    path,
-    path.replace(/\.[cm]?js$/, ".ts"),
-    ...moduleSuffixes.map((suffix) => `${path}${suffix}`),
-  ];
-}
-
-function testImports(root: string, test: string): string[] {
-  const code = readFileSync(join(root, test), "utf8");
-  const { errors, module } = parseSync(test, code);
-  // A file the parser cannot read would otherwise look like one importing
-  // nothing, and drop out of the run unnoticed.
-  if (errors.length)
-    throw new DispatchTestPathsError(
-      `${test}: cannot read its imports: ${errors[0]?.message}`,
-    );
-  const { staticImports, dynamicImports } = module;
-  return [
-    ...staticImports.map(({ moduleRequest }) => moduleRequest.value),
-    ...dynamicImports.flatMap(({ moduleRequest: { start, end } }) => {
-      const path = literalSpecifier(code.slice(start, end));
-      return path === undefined ? [] : [path];
-    }),
-  ]
-    .filter((path) => path.startsWith("./") || path.startsWith("../"))
-    .flatMap((path) => importedFiles(test, path));
-}
-
-export function dispatchTestPaths(root: string): DispatchTests {
+export function dispatchSelection(root: string): DispatchSelection {
   const untracked = gitPaths(root, [
     "ls-files",
     "--others",
@@ -179,45 +167,66 @@ export function dispatchTestPaths(root: string): DispatchTests {
     "-z",
   ]);
   const changed = [
-    ...gitPaths(root, [
-      "diff",
-      "--name-only",
-      "--no-renames",
-      "-z",
-      "origin/main...HEAD",
-      "--",
+    ...new Set([
+      ...gitPaths(root, [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        "origin/main...HEAD",
+        "--",
+      ]),
+      ...gitPaths(root, [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        "HEAD",
+        "--",
+      ]),
+      ...untracked,
     ]),
-    ...gitPaths(root, [
-      "diff",
-      "--name-only",
-      "--no-renames",
-      "-z",
-      "HEAD",
-      "--",
-    ]),
-    ...untracked,
   ];
-  const files = [...gitPaths(root, ["ls-files", "-z"]), ...untracked];
+  const files = [
+    ...new Set([...gitPaths(root, ["ls-files", "-z"]), ...untracked]),
+  ];
+  const present = files.filter((path) => existsSync(join(root, path)));
+  const read = fileReader(root);
+  const reach = testReach(changed, present, read);
+  const eligible = runnableTests(present, read);
   // The website's tests need its own dependencies, which CI's website job
   // installs and a dispatched worktree usually lacks.
   const websiteInstalled = existsSync(join(root, "website/node_modules"));
-  const present = files.filter((path) => existsSync(join(root, path)));
-  const importsFor = (test: string) => testImports(root, test);
+  const localEligible = websiteInstalled
+    ? eligible
+    : eligible.filter((path) => !path.startsWith("website/"));
+  const everyRun = reach.everyRun.length > 0;
   const selection = selectDispatchTests(
     changed,
-    present.filter((path) => websiteInstalled || !path.startsWith("website/")),
-    importsFor,
+    localEligible,
+    reach.tests,
+    DISPATCH_TEST_LIMIT,
+    everyRun,
   );
-  if (websiteInstalled) return selection;
+  const packages = affectsPackages(changed);
+  if (websiteInstalled) return { ...selection, changed, packages };
   // The tests left out for want of dependencies are CI's, and counted so.
   const excluded = selectDispatchTests(
     changed,
-    present.filter((path) => path.startsWith("website/")),
-    importsFor,
+    eligible.filter((path) => path.startsWith("website/")),
+    reach.tests,
     Number.POSITIVE_INFINITY,
+    everyRun,
   );
   return {
     tests: selection.tests,
     leftToCi: selection.leftToCi + excluded.tests.length,
+    changed,
+    packages,
   };
+}
+
+export function dispatchTestPaths(root: string): DispatchTests {
+  const { tests, leftToCi } = dispatchSelection(root);
+  return { tests, leftToCi };
 }

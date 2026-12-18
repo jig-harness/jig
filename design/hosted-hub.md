@@ -651,7 +651,8 @@ and [change quality](hub-quality-assessment.md#before-generating-validators).
    times, revision, access and retention rules, and how to represent gaps.
    Distinguish facts the hub can derive or store locally from those that
    must cross a boundary. Record each decision with the affected storage
-   or protocol design, including deliberate deferrals.
+   or protocol design, including deliberate deferrals. The
+   [fact matrix](hub-storage/fact-matrix.md) holds these decisions.
 2. Where a required fact cannot reach the hub, revise the contract before
    generation. Update its catalog, registry, schemas, examples and
    verification matrix together. Check the [recovery rules](hub-protocol/ordering-and-recovery.md)
@@ -697,13 +698,20 @@ The [work result](hub-protocol/catalog-host-and-worker.md#op-host-07--workresult
 can carry check receipts and charge claims. Neither optional report
 guarantees complete history.
 
-The [SQLite replay](hub-storage/evidence.md#replay-example) covers the
-scope change, the first merge at minute 60 and the failed check and
-retry on B. With confirmed billing and attribution, it can establish
-the $3 subtotal. Without the second merge and acceptance records it
-cannot establish the 90-minute duration. Require implementation tests
-for real source coverage, authentication, revocation and interrupted
-replay before trusting such results.
+The [SQLite replay](hub-storage/evidence.md#replay-example) folds the
+whole worked delivery into fresh storage, in arrival order, reversed,
+shuffled and twice. With verified attribution it establishes the two
+scope revisions, the review history that cannot cover B, review
+coverage bound to each pull's own head, one charge per duplicate report,
+two attempts at B for $3, two merges with the checks observed by each
+merge and the 90-minute duration. It withholds the total and the cost per delivered unit while
+the bill for A is missing and the failed attempt's report is partial.
+Variations drop the first transition, the second merge, the acceptance
+and each check observation, and each withholds only the measures that
+need it. The [fact matrix](hub-storage/fact-matrix.md) lists the facts with
+no field or column today, to settle before generating the shared
+contracts. Require implementation tests for adapter trust, real source
+coverage, revocation and interrupted replay before trusting such results.
 
 ## Build order
 

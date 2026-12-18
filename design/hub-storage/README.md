@@ -12,14 +12,16 @@ They leave the shipped plugin, local harness and external records intact.
 
 - [Every operation](operations.md) lists its reads, invariant, write set and replay class.
 - [Authority](authority.sql) and [inventory](inventory.sql) define the new local tables and indexes.
+- [The fact matrix](fact-matrix.md) names the producer, identity, clocks, access, retention, gap and location of each fact an assessment needs.
 - [The recovery log](anchor.sql) lives on independent durable storage outside every hub backup.
 - [First installation](cutover.md) provisions an independent hub and covers exclusion of earlier writers.
 - [Admission proof](proof/README.md) checks whether recovery could grant another launch in a model of one reservation.
 - [Snapshot comparison](benchmark/README.md) measures the cost of retaining authorized pages across source changes.
 
 Run `bun tools/design/verify-hub-storage.ts` from the repository root to
-check the mapping against the operation registry, load empty SQLite stores
-and test constraints and lookup paths. Use `--trial` for the
+check the mapping against the operation registry, load empty SQLite stores,
+test constraints and lookup paths, check the fact matrix and replay the
+[worked delivery](evidence.md#replay-example). Use `--trial` for the
 [recovery experiment](trial/README.md) or `--benchmark` for the
 [snapshot comparison](benchmark/README.md). Both options need Docker
 and a local PostgreSQL image. The default checks need neither. The [verification matrix](../hub-protocol/verification-matrix.md)
