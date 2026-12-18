@@ -136,6 +136,40 @@ test("each reply must belong to this attempt and order", () => {
   ).toBe(false);
 });
 
+test("a walk covers at most 256 pages", () => {
+  const walk = (pages: number) => {
+    const all = Array.from({ length: pages }, (_, i) => ({
+      threadId: String(1000 + i),
+      threadRevision: 1,
+    }));
+    const reviewPage = { ...final.reviewPage, total: pages };
+    return coversReview(
+      {
+        ...inventory,
+        reviewPage,
+        threads: all,
+        summaryFindings: [],
+        assignments: all.map((t, offset) => ({
+          orderId: t.threadId,
+          offset,
+          count: 1,
+        })),
+      },
+      all.map((t, offset) => ({
+        replyTo: t.threadId,
+        payload: {
+          ...final,
+          reviewPage: { ...reviewPage, offset },
+          threadOutcomes: [{ ...t, disposition: "deferred" }],
+          summaryOutcomes: undefined,
+        },
+      })),
+    );
+  };
+  expect(walk(256)).toBe(true);
+  expect(walk(257)).toBe(false);
+});
+
 test("the walk limit also applies to a single valid slice", () => {
   const checkTotal = (total: number) =>
     checkSharedRuntimeSemantics({
