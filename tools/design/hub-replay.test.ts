@@ -84,10 +84,10 @@ const probes = {
     "R",
     (db: Database, operation: string) => {
       db.prepare(
-        "INSERT INTO access_revision VALUES ('work',?,1,NULL,'digest','scope',10,1)",
-      ).run(operation);
+        "INSERT INTO access_revision VALUES ('work',?,1,NULL,'digest','scope',10,1),('directory',?,2,NULL,'other','scope',30,1)",
+      ).run(operation, operation);
       const read = db.prepare(
-        "SELECT grant_rev FROM access_revision WHERE subject=$subject AND enabled=1 AND expires_ms>$now AND $evidenceExpiry>$now",
+        "SELECT grant_rev FROM access_revision WHERE p='work' AND subject=$subject AND enabled=1 AND expires_ms>$now AND $evidenceExpiry>$now",
       );
       expect(
         read.values({ $subject: operation, $now: 1, $evidenceExpiry: 5 }),
