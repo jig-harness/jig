@@ -75,7 +75,7 @@ describe("counted release re-runs", () => {
       );
     expect(
       rerunRefusal(request({ runAttempt: 2 }), pinnedAt(3), {
-        ignoreSourceRecheck: true,
+        ignoreRunAttempt: true,
       }),
     ).toBe(null);
   });

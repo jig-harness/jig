@@ -91,8 +91,8 @@ case refuses a run with no authorization (`not-authorized`), a second
 reservation of the same run and attempt (`exclusivity-held`), a re-run
 past its authorization, a second authorization counted at the same attempt
 included (`budget-exhausted`), and one from a stale owner generation
-(`stale-generation`). The owner host's fresh source recheck sends nothing
-for a reservation naming an attempt its run has moved past
+(`stale-generation`). The owner host, reading the run before it reserves,
+refuses a re-run naming an attempt its run has moved past
 (`stale-attempt`), such as an earlier attempt under a pin of `3`. The case
 sends one more re-run after a second authorization on the same run, and
 an `expect` event's `refused` list asserts those refusals.

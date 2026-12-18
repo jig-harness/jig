@@ -18,10 +18,14 @@
  *
  * The hub's rule alone admits any unreserved attempt up to the pin, and the
  * attempts before `N` ran in the release workflow, outside the hub's records.
- * `forge.write`'s fresh source recheck binds the reservation to the run: the
- * owner host re-reads the run before sending and sends nothing for a
- * reservation naming an attempt the run has moved past (`stale-attempt`), so
- * an authorization at `N` sends only the re-run at `N`.
+ * The forge's re-run takes only the run, with no attempt precondition, so the
+ * owner host reads the run before calling `effect.reserve` and refuses there
+ * a re-run naming an attempt the run has moved past (`stale-attempt`): an
+ * authorization at `N` reserves only the re-run at `N`. The attempt is the
+ * hub's counting key, not a destination fence: should the run move between
+ * that read and the send, the one admitted re-run re-runs the run's latest
+ * failed jobs, or the forge refuses a run still in progress, and the pin and
+ * the run's exclusivity still bound the hub to one re-run per authorization.
  *
  * The hub also refuses a second reservation of the same run and attempt
  * (`exclusivity-held`) and one from a stale owner generation
@@ -66,7 +70,7 @@ export interface RerunView {
   release: ReleaseFacts | undefined;
   /** The run's `authorizedReruns`, pinned by its latest counted authorization; absent when none was counted. */
   authorizedReruns: number | undefined;
-  /** The run's attempt the source shows now: the latest authorization's, or one past the latest sent re-run. */
+  /** The run's attempt the owner host reads before reserving: the latest the source showed. */
   currentAttempt: number;
   ownerGeneration: number;
   /** Whether a reservation for this run and attempt is already held or sent. */
@@ -79,7 +83,7 @@ export interface RerunFaults {
   ignoreOwnerGeneration?: boolean;
   ignoreRerunBudget?: boolean;
   ignoreRunExclusivity?: boolean;
-  ignoreSourceRecheck?: boolean;
+  ignoreRunAttempt?: boolean;
 }
 
 /**
@@ -92,7 +96,7 @@ export function pinnedReruns(observedAttempt: number): number {
   return observedAttempt;
 }
 
-/** Why the hub refuses `request`, or the owner host's fresh source recheck sends nothing for it; `null` when the re-run is sent. */
+/** Why the owner host refuses `request` before reserving or the hub refuses its reservation; `null` when the re-run is sent. */
 export function rerunRefusal(
   request: RerunRequest,
   view: RerunView,
@@ -106,6 +110,11 @@ export function rerunRefusal(
   )
     return "not-offered";
   if (authorizedReruns === undefined) return "not-authorized";
+  if (
+    faults.ignoreRunAttempt !== true &&
+    request.runAttempt < view.currentAttempt
+  )
+    return "stale-attempt";
   if (view.blocked.length > 0) return "not-admitted";
   if (
     faults.ignoreOwnerGeneration !== true &&
@@ -119,11 +128,6 @@ export function rerunRefusal(
     return "budget-exhausted";
   if (faults.ignoreRunExclusivity !== true && view.held)
     return "exclusivity-held";
-  if (
-    faults.ignoreSourceRecheck !== true &&
-    request.runAttempt < view.currentAttempt
-  )
-    return "stale-attempt";
   return null;
 }
 

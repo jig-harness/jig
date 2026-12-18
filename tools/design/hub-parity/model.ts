@@ -198,7 +198,7 @@ class Hub {
   readonly owners = new Map<string, number>();
   /** Each failed run's `authorizedReruns`, pinned by its latest counted authorization (release-rerun.ts). */
   readonly pins = new Map<string, number>();
-  /** Each failed run's attempt as the source shows it now (release-rerun.ts). */
+  /** Each failed run's latest attempt the source showed, which the owner host reads before reserving (release-rerun.ts). */
   readonly attempts = new Map<string, number>();
   /** Refused re-run requests, in order, each named once by its re-run and reason. */
   readonly refused = new Set<string>();
@@ -392,10 +392,8 @@ class Hub {
       },
       this.faults,
     );
-    if (reason === null) {
-      this.deliver(key, event.target);
-      this.attempts.set(run, event.runAttempt + 1);
-    } else this.refused.add(refusalKey(key, reason));
+    if (reason === null) this.deliver(key, event.target);
+    else this.refused.add(refusalKey(key, reason));
   }
 
   ask(item: Item): void {
