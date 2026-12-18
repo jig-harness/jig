@@ -182,11 +182,11 @@ and reviewer profile does. A merge needs both, and every thread of the
 inventory resolved at its current revision. A resolution counts only at the
 evidence revision it was recorded at: the inventory lists the threads still
 open, and any move of the evidence may reopen one, so a thread reopened
-without a new comment holds the merge until it is resolved again. A push needs an accepted
-proposal of the same attempt that carries a patch. A resolution needs a
-thread the worker answered, and a reply also needs the worker's draft. None
-of them goes ahead on an incomplete round or after a fact it rests on has
-changed.
+without a new comment holds the merge until it is resolved again. A push
+needs an accepted proposal of the same attempt that carries a patch. A
+resolution needs a thread the worker answered, and a reply also needs the
+worker's draft. None of them goes ahead on an incomplete round or after a
+fact it rests on has changed.
 
 A worker may draft thread replies with its proposal. A draft on a page that
 holds only summaries breaks the shared message rules (`invalid-request`).
