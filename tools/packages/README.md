@@ -64,12 +64,11 @@ selects the app alone.
 
 When the scope cannot be known, it selects everything and says why: no merge
 base, an unreadable base, a base from before `packages/`, the change-area
-catalog changed, a root toolchain file (`package.json`, `bun.lock`,
-`bunfig.toml`, `mise.toml`, `tsconfig.json`, `.gitignore`) or a shared helper
-the checks import (`lib/cli.ts`, `lib/files.ts`, `lib/record.ts`,
-`plugin/shared/yaml.ts`, `plugin/shared/vendor/js-yaml.mjs`) changed, this
-tool changed, or a path under `packages/` that no package owns (the boundary
-map, the Turborepo configuration and the shared configuration included).
+catalog changed, a file the checks themselves depend on changed (the root
+toolchain files and shared helpers listed in `ROOT_TOOLCHAIN` in `select.ts`,
+which is the authoritative list; it includes the base resolver,
+`lib/base-ref.ts`), this tool changed, or a path under `packages/` that no
+package owns (the boundary map and the shared configuration included).
 
 ## Reconciliation
 
