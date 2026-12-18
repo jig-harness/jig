@@ -400,8 +400,9 @@ publishes its launch's checkout before the opener releases admission.
 
 The collector includes the runs root even when the host uses another runtime.
 A process owner is collectible only when every process identity its owner
-record lists is dead; gc reads no dispatcher state. Missing or malformed
-records keep the checkout. Orca lists every Git worktree of a repository whose
+record lists is dead; gc reads no dispatcher state. An owner that names a
+launch but lists no process identity yet is a start still in progress and
+keeps the checkout for a day. Missing or malformed records keep the checkout. Orca lists every Git worktree of a repository whose
 external worktrees it shows, so a process-owned checkout is often listed by
 Orca too. It is then collectible only when both runtimes' evidence says it is
 finished: the process owner's (above) and Orca's registry, which must show no

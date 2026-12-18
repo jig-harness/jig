@@ -1,6 +1,12 @@
 /** Durable ownership of a checkout opened under shared collection admission. */
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { jigHome, isMapping } from "./config-layers.ts";
 import { decodeIdentity, type ProcessIdentity } from "./liveness.ts";
@@ -106,6 +112,15 @@ export function readWorktreeOwner(
       ? ok(null)
       : failed("owner-unreadable", `cannot read ${path}`, error);
   }
+}
+
+/** When the owner record was last written, in epoch milliseconds. */
+export function worktreeOwnerWrittenMs(admin: string): Outcome<number> {
+  return attempt(
+    "owner-unreadable",
+    "cannot stat the owner record",
+    () => statSync(join(admin, PROCESS_WORKTREE_OWNER)).mtimeMs,
+  );
 }
 
 /** Caller holds both shared admission and the checkout's owner publication lock. */

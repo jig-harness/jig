@@ -48,6 +48,10 @@ import { type EndRun, endRuns } from "./end-runs.ts";
 import { timeLeftMs } from "./actions/launch.ts";
 import { aboutTargets } from "./line.ts";
 import { hasEnded } from "./log.ts";
+import {
+  removeExpiredPickupReads,
+  trimSupersededDigests,
+} from "./state-retention.ts";
 import { eraseStewardOutput } from "./steward.ts";
 import { pruneTranscriptCopies } from "./transcript-copy.ts";
 import { sweepProviderTranscripts } from "./provider-transcripts.ts";
@@ -249,6 +253,8 @@ export async function settleOutcomes(
   );
   const waits = waitsOutOf(context);
   eraseStewardOutput(context.nowMs, days ?? 30, context.apply?.root);
+  trimSupersededDigests(context.nowMs, context.apply?.root);
+  removeExpiredPickupReads(context.nowMs, context.apply?.root);
   pruneTranscriptCopies(context.nowMs, days ?? 30, context.apply?.root);
   if (context.apply !== null)
     await sweepProviderTranscripts(

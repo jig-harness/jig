@@ -2,8 +2,10 @@
 import { resolve } from "node:path";
 import { isAlive, type ProcessIdentity } from "../shared/liveness.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
+import { currentMs } from "../shared/time.ts";
 import {
   readWorktreeOwner,
+  worktreeOwnerWrittenMs,
   type ProcessWorktreeOwner,
 } from "../shared/process-worktree-owner.ts";
 import type { WorktreeIdentity } from "./kinds/worktree-proof.ts";
@@ -22,6 +24,13 @@ async function deadProcesses(
   }
   return ok(undefined);
 }
+
+/**
+ * How long an owner that names a launch but no process identity is treated as
+ * a start still in progress: the launch publishes the owner with its launch id
+ * and witnesses its process afterwards, outside admission.
+ */
+const UNWITNESSED_START_GRACE_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The owner record's process identities must all be dead. A checkout with no
@@ -46,6 +55,19 @@ export async function processWorktreeIdle(
       "owner-mismatch",
       "the process worktree's owner names another repository or branch",
     );
+  if (
+    owner !== null &&
+    owner.launches.length > 0 &&
+    owner.processes.length === 0
+  ) {
+    const written = worktreeOwnerWrittenMs(identity.admin);
+    if (!written.ok) return written;
+    if (currentMs() - written.value < UNWITNESSED_START_GRACE_MS)
+      return failed(
+        "owner-starting",
+        "the process worktree's owner names a launch whose process is not yet recorded",
+      );
+  }
   return deadProcesses(owner?.processes ?? []);
 }
 

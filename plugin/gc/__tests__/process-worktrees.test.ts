@@ -24,7 +24,7 @@ test.skipIf(
     writeFileSync(config, "");
     const plugin = resolve(import.meta.dir, "../..");
     const program = `
-    import { mkdirSync, writeFileSync, chmodSync, rmSync, existsSync } from "node:fs";
+    import { mkdirSync, writeFileSync, chmodSync, rmSync, existsSync, utimesSync } from "node:fs";
     import { join } from "node:path";
     import { setupWorktreeFixture } from ${JSON.stringify(join(plugin, "gc/__tests__/worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(plugin, "gc/kinds/worktrees.ts"))};
@@ -51,7 +51,8 @@ test.skipIf(
     const identity = ownIdentity();
     const dead = { ...identity, pid: 2147483647, start: "absent" };
     const owner = { version: 1, runtime: "process", repository: repo, branch: "topic", launches: [id], processes: [] };
-    writeWorktreeOwner(admin, owner);
+    const writeAged = (value) => { writeWorktreeOwner(admin, value); const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000); utimesSync(join(admin, "jig-process-owner.json"), old, old); };
+    writeAged(owner);
     const tip = command(["git", "rev-parse", "HEAD"]);
     const orca = join(f.bin, "orca");
     const orcaList = { ok: true, result: { truncated: false, hostScope: { hostIds: ["local"], omittedHostIds: [] }, worktrees: [{ id: "external", path: tree }] } };
@@ -70,7 +71,7 @@ test.skipIf(
     if (!processOnlyInventory.ok || processOnlyInventory.value[0].details.runtime !== "process") throw Error("process root without owner was not classified");
     const processOnlyProof = await processOnly.prove(processOnlyInventory.value[0]);
     if (processOnlyProof.state !== "unverified" || !processOnlyProof.reason.includes("owner record is missing")) throw Error("missing process owner did not fail proof");
-    writeWorktreeOwner(admin, owner);
+    writeAged(owner);
     const overlapInventory = await overlap.inventory();
     if (!overlapInventory.ok || overlapInventory.value[0].details.runtime !== "process") throw Error("Orca overwrote process ownership");
     const overlapTree = overlapInventory.value[0];
@@ -96,14 +97,17 @@ test.skipIf(
       if (!proof.reason.includes(".context/" + name)) throw Error(JSON.stringify(proof));
       rmSync(kept, { recursive: true });
     }
+    writeWorktreeOwner(admin, owner);
+    const starting = await prove("unverified");
+    if (!starting.reason.includes("not yet recorded")) throw Error("a start with no recorded process was not kept: " + JSON.stringify(starting));
     writeWorktreeOwner(admin, { ...owner, processes: [identity] }); await prove("unverified"); await refusedOverlap("a recorded process is alive");
     writeWorktreeOwner(admin, { ...owner, processes: [dead] }); await prove("dead");
     writeFileSync(join(admin, "jig-process-owner.json"), "malformed"); await prove("unverified");
-    writeWorktreeOwner(admin, owner); await prove("dead");
+    writeAged(owner); await prove("dead");
     writeFileSync(flag, "");
     const refused = await kind.exclusive(async () => { await prove("dead"); return kind.collect(resource); });
     if (refused.outcome !== "failed" || !existsSync(tree)) throw Error("owner change during hook was not refused: " + JSON.stringify(refused));
-    rmSync(flag); writeWorktreeOwner(admin, owner);
+    rmSync(flag); writeAged(owner);
     await prove("dead");
     const collected = await kind.exclusive(async () => { await prove("dead"); return kind.collect(resource); });
     if (collected.outcome !== "collected" || existsSync(tree)) throw Error(JSON.stringify(collected));

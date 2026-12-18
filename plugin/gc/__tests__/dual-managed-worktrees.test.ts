@@ -205,6 +205,7 @@ function program(root: string, scenario: Scenario): string {
     import { setupWorktreeFixture } from ${JSON.stringify(join(plugin, "gc/__tests__/worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(plugin, "gc/kinds/worktrees.ts"))};
     import { processWorktreeRoot, writeWorktreeOwner } from ${JSON.stringify(join(plugin, "shared/process-worktree-owner.ts"))};
+    import { ownIdentity } from ${JSON.stringify(join(plugin, "shared/liveness.ts"))};
     const scenario = ${JSON.stringify(scenario)};
     const root = ${JSON.stringify(root)};
     const f = setupWorktreeFixture(root);
@@ -221,7 +222,8 @@ function program(root: string, scenario: Scenario): string {
       writeFileSync(join(f.bin, name), "#!/bin/sh\\n" + body + "\\n"); chmodSync(join(f.bin, name), 0o755);
     }
     const id = "20261114T234948Z-470fe362";
-    const owner = { version: 1, runtime: "process", repository: repo, branch: "topic", launches: [id], processes: [] };
+    const dead = { ...ownIdentity(), pid: 2147483647, start: "absent" };
+    const owner = { version: 1, runtime: "process", repository: repo, branch: "topic", launches: [id], processes: [dead] };
     writeWorktreeOwner(admin, owner);
     if (scenario.work === "uncommitted") writeFileSync(join(tree, "scratch.txt"), "work");
     if (scenario.work === "unpushed") {

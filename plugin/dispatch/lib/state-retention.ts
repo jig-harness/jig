@@ -1,8 +1,7 @@
 /**
- * The retention of the dispatcher's state database, beside what each tick
- * prunes itself (ended launch records, steward output past `receipts_days`).
- * `jig gc` no longer calls it, so nothing enforces it until the dispatcher's
- * host work rebuilds that.
+ * The retention of the dispatcher's state database that each tick enforces,
+ * beside what it prunes itself (ended launch records, steward output past
+ * `receipts_days`).
  *
  * - **Steward digests.** A pass's digest is its whole input, often over a
  *   megabyte. Once a newer pass of the same repository has replaced it and
@@ -29,7 +28,7 @@ import { DURABLE_PICKUP_READ_KEY_PREFIXES } from "./pickup-reads.ts";
 import { inTransaction, stateDb } from "./state.ts";
 import { isStewardDigest, type StewardDigest } from "./steward.ts";
 
-/** Days a pickup read may go unread and unwritten before `jig gc` removes it. */
+/** Days a pickup read may go unread and unwritten before the tick removes it. */
 export const PICKUP_READ_REUSE_DAYS = 7;
 const DAY_MS = 86_400_000;
 /** A run with no launch row younger than this is still being started. */
