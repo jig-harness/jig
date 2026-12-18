@@ -56,8 +56,8 @@ export interface Observe extends Tagged {
   answer?: string;
   /** For a release-tag duty: the counted authorizations to re-run its failed checks. */
   authorized?: number;
-  /** For a release-tag duty: the repository's re-run budget (`changelog.release.rerun_failed_gates`). */
-  rerunBudget?: number;
+  /** For a release-tag duty: the repository's `changelog.release.rerun_failed_gates`; `0` admits no re-run. */
+  rerunFailedGates?: number;
 }
 
 /** A workflow exercised outside the hub, asserting its documented outcome. */
@@ -189,8 +189,8 @@ class Hub {
   readonly inherited = new Set<string>();
   /** Each target's owner lease generation; a target starts at the first. */
   readonly owners = new Map<string, number>();
-  /** Refused re-run requests, in order, each named by its re-run and reason. */
-  readonly refused: string[] = [];
+  /** Refused re-run requests, in order, each named once by its re-run and reason. */
+  readonly refused = new Set<string>();
   grants: Record<string, Set<string>>;
   fleet: "running" | "stopped" = "running";
   up = true;
@@ -286,7 +286,7 @@ class Hub {
       .map((other) => `blocked-by:${other}`);
     if (item.hold || this.carriedHolds.has(item.work)) reasons.push("hold");
     if (pending(item)) reasons.push("decision");
-    if (pastCount(item, this.faults)) reasons.push("past-count");
+    if (pastCount(item, this.faults)) reasons.push("budget-exhausted");
     return reasons;
   }
 
@@ -367,7 +367,7 @@ class Hub {
       this.faults,
     );
     if (reason === null) this.deliver(key, event.target);
-    else this.refused.push(refusalKey(key, reason));
+    else this.refused.add(refusalKey(key, reason));
   }
 
   ask(item: Item): void {
@@ -470,7 +470,7 @@ class Hub {
         })),
       receipts: [
         ...[...this.sent].map(([id, outcome]) => ({ id, outcome })),
-        ...this.refused.map((id) => ({ id, outcome: "refused" })),
+        ...[...this.refused].map((id) => ({ id, outcome: "refused" })),
       ],
       effects: this.deliveries.map((d) => ({
         id: d.effect,

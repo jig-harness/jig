@@ -1,6 +1,6 @@
 {
   "id": "release-rerun",
-  "title": "A release's failed checks re-run once per counted authorization under the owner lease; a repeat, a re-run past the count and a stale owner generation are refused",
+  "title": "A release's failed checks re-run once on its counted authorization under the owner lease; a repeat, a re-run past the count and a stale owner generation are refused",
   "kind": "replay",
   "clock": "2026-12-01T09:00:00Z",
   "enrollment": {
@@ -26,7 +26,7 @@
       "task": "duty.release-tag",
       "state": "ready",
       "authorized": 1,
-      "rerunBudget": 1,
+      "rerunFailedGates": 1,
       "via": ["dispatcher:release-tag"]
     },
     {
@@ -87,7 +87,7 @@
       "task": "duty.release-tag",
       "state": "ready",
       "authorized": 2,
-      "rerunBudget": 1
+      "rerunFailedGates": 1
     },
     {
       "type": "rerun",
@@ -107,7 +107,7 @@
       "refused": [
         "forge.rerun-checks:sandbox/app#release-3@1!already-consumed",
         "forge.rerun-checks:sandbox/app#release-3@1!stale-generation",
-        "forge.rerun-checks:sandbox/app#release-3@2!past-count"
+        "forge.rerun-checks:sandbox/app#release-3@2!budget-exhausted"
       ]
     },
     {
@@ -116,7 +116,7 @@
       "workflow": "dispatcher:release-tag",
       "duty": "duty",
       "outcome": "ok",
-      "result": "re-run the release's failed checks once per counted authorization"
+      "result": "re-run the release's failed checks once on its counted authorization"
     },
     {
       "type": "exercise",
@@ -144,9 +144,9 @@
     ],
     "blockers": [
       {
-        "id": "sandbox/app#release-3/past-count",
+        "id": "sandbox/app#release-3/budget-exhausted",
         "work": "sandbox/app#release-3",
-        "reason": "past-count"
+        "reason": "budget-exhausted"
       }
     ],
     "decisions": [],
@@ -168,7 +168,7 @@
         "outcome": "refused"
       },
       {
-        "id": "forge.rerun-checks:sandbox/app#release-3@2!past-count",
+        "id": "forge.rerun-checks:sandbox/app#release-3@2!budget-exhausted",
         "outcome": "refused"
       }
     ],

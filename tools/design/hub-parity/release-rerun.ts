@@ -1,11 +1,12 @@
 /**
  * The release-tag duty's counted re-run of a release's failed checks
  * (design/hub-protocol/catalog.md, the release gates row): the owner host
- * reserves `forge.write` `rerun-checks` under the duty's owner lease, and the
- * hub admits one re-run per counted authorization, up to the repository's
- * re-run budget (`changelog.release.rerun_failed_gates`, the flaky-check
- * tolerance). A repeat, a re-run past the count and one from a stale owner
- * generation are refused.
+ * reserves `forge.write` `rerun-checks` under the duty's owner lease. The
+ * hub keeps the release station's flaky-check tolerance: the first counted
+ * authorization admits one re-run of the release's failed checks, and
+ * `changelog.release.rerun_failed_gates: 0` admits none. A repeat, a re-run
+ * past the count and one from a stale owner generation are refused, each
+ * under the `effect.reserve` / `effect.consume` code it names.
  */
 
 /** The task the hub offers for an untagged release. */
@@ -14,14 +15,14 @@ export const RELEASE_TASK = "duty.release-tag";
 /** The effect one admitted re-run sends. */
 export const RERUN_EFFECT = "forge.rerun-checks";
 
-/** The repository's re-run budget when the source names none (`rerun_failed_gates` default). */
-export const DEFAULT_RERUN_BUDGET = 1;
+/** How many re-runs one release may have: the station's one-shot claim per release. */
+export const RERUNS_PER_RELEASE = 1;
 
 export const RERUN_REFUSALS = [
   "not-offered",
   "not-admitted",
   "stale-generation",
-  "past-count",
+  "budget-exhausted",
   "already-consumed",
 ] as const;
 export type RerunRefusal = (typeof RERUN_REFUSALS)[number];
@@ -33,8 +34,8 @@ export interface ReleaseFacts {
   attempt?: number;
   /** Counted authorizations the source shows: each a person's or the steward's guarded approval. */
   authorized?: number;
-  /** The repository's re-run budget; `0` disables re-runs. */
-  rerunBudget?: number;
+  /** The repository's `changelog.release.rerun_failed_gates`; the station reads only whether it is `0`, which admits no re-run. */
+  rerunFailedGates?: number;
 }
 
 /** The owner host's request to re-run the release's failed checks under one authorization. */
@@ -57,15 +58,10 @@ export interface RerunFaults {
   ignoreRerunCount?: boolean;
 }
 
-/** How many re-runs the release is authorized for: its counted authorizations, capped by the budget. */
+/** How many re-runs the release is authorized for: its counted authorizations, at most one per release, none when the repository disables re-runs. */
 export function authorizedReruns(release: ReleaseFacts): number {
-  return Math.max(
-    0,
-    Math.min(
-      release.authorized ?? 0,
-      release.rerunBudget ?? DEFAULT_RERUN_BUDGET,
-    ),
-  );
+  if (release.rerunFailedGates === 0) return 0;
+  return Math.max(0, Math.min(release.authorized ?? 0, RERUNS_PER_RELEASE));
 }
 
 /** Whether a release-tag duty attempt lies past the authorized re-run count, so the hub offers no re-run for it. */
@@ -100,7 +96,7 @@ export function rerunRefusal(
     faults.ignoreRerunCount !== true &&
     request.attempt > authorizedReruns(release)
   )
-    return "past-count";
+    return "budget-exhausted";
   return view.consumed ? "already-consumed" : null;
 }
 

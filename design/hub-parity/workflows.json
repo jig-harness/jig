@@ -1109,9 +1109,9 @@
       ],
       "duties": [
         "settle the release",
-        "re-run the release's failed checks once per counted authorization"
+        "re-run the release's failed checks once on its counted authorization"
       ],
-      "evidence": "followup-settle: the release settles after its merge. release-rerun: one re-run per counted authorization under the owner lease; a repeat, a re-run past the count and one from a stale owner generation are refused.",
+      "evidence": "followup-settle: the release settles after its merge. release-rerun: one re-run on the release's counted authorization under the owner lease; a repeat, a re-run past the count and one from a stale owner generation are refused.",
       "cases": ["followup-settle", "release-rerun"]
     },
     {

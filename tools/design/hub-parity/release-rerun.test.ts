@@ -12,7 +12,7 @@ const release = (facts: Partial<ReleaseFacts> = {}): ReleaseFacts => ({
   state: "ready",
   attempt: 1,
   authorized: 1,
-  rerunBudget: 1,
+  rerunFailedGates: 1,
   ...facts,
 });
 
@@ -40,28 +40,38 @@ describe("counted release re-runs", () => {
 
   test("a re-run past the authorized count is refused", () => {
     expect(rerunRefusal({ attempt: 2, ownerGeneration: 1 }, view())).toBe(
-      "past-count",
+      "budget-exhausted",
     );
   });
 
-  test("the repository's budget caps the counted authorizations", () => {
-    expect(authorizedReruns(release({ authorized: 3, rerunBudget: 2 }))).toBe(
-      2,
-    );
-    expect(authorizedReruns(release({ authorized: 1, rerunBudget: 2 }))).toBe(
-      1,
-    );
+  test("a release has one re-run whatever the repository's numeric budget", () => {
+    expect(
+      authorizedReruns(release({ authorized: 3, rerunFailedGates: 3 })),
+    ).toBe(1);
+    expect(
+      rerunRefusal(
+        { attempt: 2, ownerGeneration: 1 },
+        view({ release: release({ authorized: 2, rerunFailedGates: 3 }) }),
+      ),
+    ).toBe("budget-exhausted");
+  });
+
+  test("a repository that disables re-runs admits none", () => {
     expect(
       rerunRefusal(
         { attempt: 1, ownerGeneration: 1 },
-        view({ release: release({ rerunBudget: 0 }) }),
+        view({ release: release({ rerunFailedGates: 0 }) }),
       ),
-    ).toBe("past-count");
+    ).toBe("budget-exhausted");
   });
 
-  test("an unset budget allows one re-run, the configuration's default", () => {
-    const { rerunBudget: _unset, ...facts } = release({ authorized: 4 });
+  test("an unset budget keeps the one re-run, the configuration's default", () => {
+    const { rerunFailedGates: _unset, ...facts } = release({ authorized: 4 });
     expect(authorizedReruns(facts)).toBe(1);
+  });
+
+  test("a release no one authorized has no re-run", () => {
+    expect(authorizedReruns(release({ authorized: 0 }))).toBe(0);
   });
 
   test("a re-run from a stale owner generation is refused before its count", () => {

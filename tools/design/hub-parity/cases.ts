@@ -73,7 +73,7 @@ const EVENT_KEYS: Record<string, string[]> = {
     "question",
     "answer",
     "authorized",
-    "rerunBudget",
+    "rerunFailedGates",
   ],
   grant: ["actor", "targets"],
   fence: ["writer"],
@@ -216,7 +216,7 @@ function eventTypeIssues(event: Event): string[] {
   found.push(
     ...countIssue(event, "attempt", event.attempt, 1),
     ...countIssue(event, "authorized", event.authorized, 0),
-    ...countIssue(event, "rerunBudget", event.rerunBudget, 0),
+    ...countIssue(event, "rerunFailedGates", event.rerunFailedGates, 0),
   );
   return found;
 }
@@ -819,7 +819,7 @@ function countsReleaseReruns(c: Case): boolean {
           );
         return (
           refused.includes(`${sent}!already-consumed`) &&
-          ofWork("past-count") &&
+          ofWork("budget-exhausted") &&
           ofWork("stale-generation")
         );
       });
