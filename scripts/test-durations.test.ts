@@ -383,8 +383,15 @@ describe("the single-file cap's action", () => {
     writeFileSync(join(dir, ".config/jig.yaml"), "gates: warn\n");
     expectSpawnExit(runCli([report], env, dir), 2, "gates as a scalar");
 
+    // An over-cap report makes the default action observable: a null section
+    // that resolved to warn would exit 0 here instead of failing the run.
+    const overReport = join(dir, "over.xml");
+    writeFileSync(overReport, junitXml(over));
     writeFileSync(join(dir, ".config/jig.yaml"), "gates:\n");
     expectSpawnExit(runCli([report], env, dir), 0, "gates left null");
+    const nullOver = runCli([overReport], env, dir);
+    expectSpawnExit(nullOver, 1, "gates left null, over-cap file");
+    expect(nullOver.stdout.toString()).toContain("::error");
   });
 
   test("evaluation keeps an over-cap file out of the failures only when the cap warns", () => {
