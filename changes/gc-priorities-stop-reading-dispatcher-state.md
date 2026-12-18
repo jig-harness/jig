@@ -11,4 +11,4 @@ release: minor
 
 ### Changed
 
-- A process-owned worktree is kept while any process in its owner record is alive, and for a day while its owner names a launch with no recorded process yet; `jig gc` no longer consults launch rows in the dispatcher's database to decide it. Worktrees a person opened are judged as before, by their processes, uncommitted or unpushed work and pull request state.
+- A process-owned worktree is kept while any process in its owner record is alive, and for a day after its owner record was last written, since a launch records its process after publishing the owner; `jig gc` no longer consults launch rows in the dispatcher's database to decide it. Worktrees a person opened are judged as before, by their processes, uncommitted or unpushed work and pull request state.

@@ -26,9 +26,10 @@ async function deadProcesses(
 }
 
 /**
- * How long an owner that names a launch but no process identity is treated as
- * a start still in progress: the launch publishes the owner with its launch id
- * and witnesses its process afterwards, outside admission.
+ * How long a freshly written owner counts as a start still in progress: an
+ * opener publishes the owner with its launch id (on a reattach, beside the
+ * identities of earlier launches) and witnesses the new process afterwards,
+ * outside admission, rewriting the record when it does.
  */
 const UNWITNESSED_START_GRACE_MS = 24 * 60 * 60 * 1000;
 
@@ -55,17 +56,13 @@ export async function processWorktreeIdle(
       "owner-mismatch",
       "the process worktree's owner names another repository or branch",
     );
-  if (
-    owner !== null &&
-    owner.launches.length > 0 &&
-    owner.processes.length === 0
-  ) {
+  if (owner !== null && owner.launches.length > 0) {
     const written = worktreeOwnerWrittenMs(identity.admin);
     if (!written.ok) return written;
     if (currentMs() - written.value < UNWITNESSED_START_GRACE_MS)
       return failed(
         "owner-starting",
-        "the process worktree's owner names a launch whose process is not yet recorded",
+        "the process worktree's owner was written within the last day, so a launch's process may not be recorded yet",
       );
   }
   return deadProcesses(owner?.processes ?? []);

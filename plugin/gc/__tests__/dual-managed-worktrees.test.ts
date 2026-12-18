@@ -200,7 +200,7 @@ const SCENARIOS: Scenario[] = [
 function program(root: string, scenario: Scenario): string {
   const plugin = resolve(import.meta.dir, "../..");
   return `
-    import { mkdirSync, writeFileSync, chmodSync, existsSync } from "node:fs";
+    import { mkdirSync, writeFileSync, chmodSync, existsSync, utimesSync } from "node:fs";
     import { join } from "node:path";
     import { setupWorktreeFixture } from ${JSON.stringify(join(plugin, "gc/__tests__/worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(plugin, "gc/kinds/worktrees.ts"))};
@@ -225,6 +225,8 @@ function program(root: string, scenario: Scenario): string {
     const dead = { ...ownIdentity(), pid: 2147483647, start: "absent" };
     const owner = { version: 1, runtime: "process", repository: repo, branch: "topic", launches: [id], processes: [dead] };
     writeWorktreeOwner(admin, owner);
+    const aged = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    utimesSync(join(admin, "jig-process-owner.json"), aged, aged);
     if (scenario.work === "uncommitted") writeFileSync(join(tree, "scratch.txt"), "work");
     if (scenario.work === "unpushed") {
       writeFileSync(join(tree, "feature.txt"), "work");
