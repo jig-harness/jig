@@ -19,13 +19,15 @@
 //   reordered, which also covers rules with no findings to measure. Any other setting of a configuration file the base's
 //   wiring already compared is not ranked, so changing it counts as well.
 //
-// Usage: ratchet.ts --config <file> [--base <ref>] [--report]
-//   --config  JSON wiring: which commands produce findings and which
-//             configuration files to compare (see README.md)
-//   --base    branch to compare against (default: RATCHET_BASE, else
-//             origin/main); the merge base with HEAD is measured, and during
-//             a merge the base the merge commit will have
-//   --report  print the current counts only; no comparison, always exits 0
+// Usage: ratchet.ts --config <file> [--base <ref>] [--report | --changed-only]
+//   --config        JSON wiring: which commands produce findings and which
+//                   configuration files to compare (see README.md)
+//   --base          branch to compare against (default: RATCHET_BASE, else
+//                   origin/main); the merge base with HEAD is measured, and during
+//                   a merge the base the merge commit will have
+//   --report        print the current counts only; no comparison, always exits 0
+//   --changed-only  measure only local per-file counters (`file-lines`, `grep`)
+//                   on files changed since the merge base (no worktree checkout)
 // Exit: 0 pass (or skipped locally without a base, and said so), 1 a count
 // grew or a rule was loosened, 2 could not check: a usage or configuration
 // error, or no merge base in CI.
@@ -217,6 +219,7 @@ import {
   runAsync,
   type TextCache,
 } from "./ratchet-fast.ts";
+import { parseRatchetOptions, runChangedOnly } from "./ratchet-changed.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
 import { record } from "./ratchet-common.ts";
 import {
@@ -456,30 +459,6 @@ export function measuredLoosening(
   return [...byShortName(own)]
     .filter(([rule, before]) => (now.get(rule) ?? 0) < before)
     .map(([rule, before]) => ({ rule, before, after: now.get(rule) ?? 0 }));
-}
-
-interface Options {
-  configPath: string;
-  baseRef: string;
-  report: boolean;
-}
-
-function options(args: string[]): Options {
-  const out: Options = {
-    configPath: "",
-    baseRef: process.env.RATCHET_BASE || "origin/main",
-    report: false,
-  };
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--config") out.configPath = args[++i] ?? "";
-    else if (a === "--base") out.baseRef = args[++i] ?? "";
-    else if (a === "--report") out.report = true;
-    else throw new Error(`unknown argument: ${a}`);
-  }
-  if (!out.configPath)
-    throw new Error("usage: ratchet.ts --config <file> [--base <ref>]");
-  return out;
 }
 
 interface BaseMeasurement {
@@ -879,8 +858,19 @@ function passLine(mergeBase: string, config: RatchetConfig): string {
   return `ratchet: no count grew and no rule loosened without a Ratchet-Loosen trailer against ${mergeBase.slice(0, 12)} (${config.counters.length} counters: ${config.counters.map((c) => c.name).join(", ")})`;
 }
 
+const changedRatchetOps = {
+  baseOf,
+  missingBase,
+  baseWiringOf,
+  counterChanged,
+  compare,
+  trailers,
+  git,
+  report,
+};
+
 async function main(args: string[]): Promise<number> {
-  const opts = options(args);
+  const opts = parseRatchetOptions(args);
   const top = git(["rev-parse", "--show-toplevel"], process.cwd());
   if (!top) throw new Error("not inside a git repository");
   // Git prints the top level with forward slashes, also on Windows; resolve
@@ -892,6 +882,14 @@ async function main(args: string[]): Promise<number> {
     printReport(await measureAllAsync(root, config.counters, false));
     return 0;
   }
+  if (opts.changedOnly)
+    return runChangedOnly(
+      root,
+      configPath,
+      config,
+      opts.baseRef,
+      changedRatchetOps,
+    );
   // Start HEAD before the base lookup: an unreadable counter must fail even
   // when no comparison is possible, not pass as an unavailable base.
   const headRun = measureAllAsync(root, config.counters, false);

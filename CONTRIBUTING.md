@@ -93,9 +93,9 @@ so moves that are harmless alone collide here.
   new ones while it collects. Native Windows uses one worker because
   concurrent process startups and process-table queries exceed the tests'
   budgets; other platforms use four. CI and `RESOURCE_LOCK_BYPASS=1` skip
-  the lock. A single file run with `bun test <file>` takes no lock, and
-  neither do the targeted tests of a
-  [dispatched pass](#local-validation-in-dispatched-passes). After the last test,
+  the lock. A single file run with `bun test <file>` takes no lock; targeted
+  tests in a [dispatched pass](#local-validation-in-dispatched-passes) take a
+  lock share sized to their worker count. After the last test,
   a test process kills every descendant a test left running whose identity
   it can read, and reports on stderr what it killed and what it had to leave
   (`lib/test-reap-children-bun-preload.ts`): a reported leak is a fixture
@@ -519,20 +519,31 @@ its code runs the whole gate set.
 
 ### Local validation in dispatched passes
 
-Jig's `gates.dispatch_fast` setting selects the fast checks and targeted
-tests for the sessions the dispatcher starts: pickups, drives it launched and
-its other passes, and the drives a dispatched session arms, in a terminal tab
-or in the background. A tab's login shell does not inherit the session's
-`JIG_LAUNCH`, so the arm hands the tab the launch as `JIG_DISPATCHED_FROM`,
-which the driver passes on.
-The targeted run takes changed test files, then nearby tests named for changed
-files, then tests that import changed files directly, up to 40 files; the rest
-are left to CI. The website's tests join only where `website/` has its
-dependencies installed. These tests run through the suite's runner, one file at
-a time, without the shared `heavy` lock and without the session's `JIG_LAUNCH`,
-`JIG_DISPATCHED_FROM` and `DRIVE_PR_*` variables. The lock admits full suites
-by worker count. Applying it to short targeted runs would make them queue
-behind those suites.
+Jig's `gates.dispatch_fast` setting selects the fast checks, the protocol's
+generate step, the change-scoped audit, the changed-file ratchet
+(`bun run quality --changed-only`, covering the local per-file counters such as
+source size and suppressions on changed files only), the package gate
+(`bun run packages`) whenever files under `packages/` or the package toolchain
+changed, and targeted tests for the sessions the dispatcher starts: pickups,
+drives it launched and its other passes, and the drives a dispatched session
+arms, in a terminal tab or in the background. A tab's login shell does not
+inherit the session's `JIG_LAUNCH`, so the arm hands the tab the launch as
+`JIG_DISPATCHED_FROM`, which the driver passes on.
+The targeted run selects changed test files, then nearby tests named for
+changed files, then tests reached through the same transitive test reach CI
+uses (`scripts/test-reach.ts`), up to 40 files; the rest are left to CI and
+reported. The website's tests join only where `website/` has its dependencies
+installed. These tests run through the suite's runner with bounded parallelism
+(up to four workers on POSIX, one on Windows, never more than the selected
+files), holding a share of the shared `heavy` lock sized to those workers
+(`LOCK_RUN_COST`), and without the session's `JIG_LAUNCH`,
+`JIG_DISPATCHED_FROM` and `DRIVE_PR_*` variables. When full suites hold the
+lock, the targeted run waits for a share, naming the holder; a wait that
+outlasts `LOCK_TIMEOUT` (an hour by default) exits 3, and the gates report
+the stage as not passed (exit 2) rather than a failure of the change. The
+gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
+(30 minutes by default), so with default settings that shorter deadline stops
+the wait first and reports the stage as could not check (exit 2).
 Required CI jobs still run the full checks and suites.
 
 Turn the setting off to return dispatched passes to the full local gates.

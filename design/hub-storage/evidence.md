@@ -21,6 +21,10 @@ remain distinguishable from a measured zero or a clean result.
 | Claim, review read and acceptance duty, `OP-HOST-04`, `08`, `15` | Preserve forecast, routing, scope revision and times locally. Retain authorized review occurrences from source reads, including author, checked head, source revision, observation time, edits and dispositions where available. Pin each review page to its inventory. | A worker reply in `OP-WORK-04` records a proposal. A truncated page, missing summary, stale head or skipped review cannot establish convergence. An offer cannot prove launch or acceptance. Require a trusted verdict bound to the current scope. |
 | Dispatcher result, `OP-HOST-07` | Keep run evidence with the authenticated attempt, lease generation and host. Preserve token lines, price basis, parent relationships, procedure, model, applied context and advisory signals where known. | A check receipt cannot establish why a test applies. A reported bill cannot establish billing authority. See the reconciliation below. |
 
+The [fact matrix](fact-matrix.md) reconciles these boundaries with the
+facts each assessment needs, one row per fact, and records the facts
+with no field or column today as deferrals or unsupported measures.
+
 Write typed, versioned details to [observation](inventory.sql) in the
 producer's partition with the accepting decision. Encode the canonical
 producer and target in `source` and the stable event key in `event_id`
@@ -134,23 +138,60 @@ terminal, historical and independently authorized reports.
 ## Replay example
 
 Run `bun tools/design/verify-hub-storage.ts`. The
-[SQLite check](check-evidence.ts) uses the [scope](../hub-protocol/fixtures/accepted/delivery-scope.json),
+[delivery replay](check-delivery.ts) folds the
+[worked delivery](../hosted-hub.md#worked-delivery) as an
+[arrival stream](fixtures/worked-delivery.json) into a fresh database
+built from these schemas. The stream reuses the accepted
+[scope](../hub-protocol/fixtures/accepted/delivery-scope.json),
 [merge](../hub-protocol/fixtures/accepted/delivery-merge.json),
 [failed check](../hub-protocol/fixtures/accepted/delivery-check.json)
 and [retry](../hub-protocol/fixtures/accepted/delivery-retry.json)
-from the [worked delivery](../hosted-hub.md#worked-delivery). The first
-merge occurs 60 minutes after entry. The revised scope still needs
-the second pull and independent acceptance. Those fixtures alone cannot
-establish the full 90-minute duration.
+messages and adds the review of head A, the second merge, check
+observations, a parent run's report, the acceptance verdict and the
+final tracker state. Each message keeps its source occurrence and
+observation times separate from the hub's receipt time. Each must pass
+its version 1 request schema and the shared runtime rules before it is
+folded. The hub's own ledger supplies the granted attempts and the
+scope each acceptance offer carried. Charge attribution is assumed
+verified, since no billing producer exists at cutover.
 
-Assuming verified account and work attribution, replaying the first
-dollar twice and adding the two-dollar retry yields a three-dollar
-subtotal. The missing earlier bill still blocks a full cost. A separate
-conflict example withholds even the subtotal until a newer trusted revision changes
-the first charge to $1.50. Replaying a stale report leaves $3.50.
-The check exercises storage and fixture semantics. Adapter tests must
-still establish trusted intake, access revocation, actual history
-coverage, source replay and recovery after interruption.
+The replay establishes these results:
+
+- Both scope revisions survive with their effective times and required
+  pulls. Acceptance covers the revised scope only through the offer
+  that carried it. A verdict on the original scope cannot.
+- The review of A stays in the history. A late passing report for A
+  cannot cover head B. A corrected check receipt replaces the one it
+  supersedes once. Coverage is shown per required pull against that
+  pull's current head: an approval posted on one pull for another
+  pull's head covers neither.
+- A redelivered report adds nothing. A second reporter of the same
+  charge leaves one charge with both reports kept. A late correction
+  after the merges replaces it once. A stale report is ignored.
+- Two granted attempts at B confirm $3. A report without the granted
+  lease is refused. So is a changed payload under a used key.
+- The missing bill for A and the failed attempt's partial report each
+  withhold the total and the cost per delivered unit. The confirmed
+  subtotal stays visible. An unverified claim is shown apart.
+- Two distinct merges land at minutes 60 and 80. The checks at each merge
+  are the statuses observed by the time it landed; a check that fails
+  after the merge leaves them unchanged. Commitment to acceptance
+  takes 90 minutes. Without the first Todo transition, the duration is
+  unknown even though the tracker reports Done. A missing merge,
+  acceptance or check observation withholds the measures that need it.
+
+Replaying the stream twice, reversed or in seeded shuffles yields the
+same projection. Every clock comes from the messages and the ledger.
+A [separate check](check-evidence.ts) covers charge conflicts: a report
+for another binding, work item or currency withholds the subtotal until
+a newer trusted revision settles it. It also refuses a second receipt
+row under the same check key and confirms the merge commit differs from
+the reviewed head.
+
+The replay exercises storage keys and fixture semantics only. Adapter
+tests must still establish trusted intake and billing attribution, real
+source history coverage, access revocation and recovery after an
+interrupted replay.
 
 ## Derived later
 
