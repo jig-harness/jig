@@ -32,19 +32,6 @@ import {
   type JunitSuite,
   parseJunitReport,
 } from "../plugin/shared/junit-report.ts";
-import {
-  DURATION_BASELINE_ENV,
-  DURATION_CHECK_ENV,
-  shouldCheckDurations,
-  withoutDurationEnv,
-} from "../lib/test-launch-env.ts";
-
-export {
-  DURATION_BASELINE_ENV,
-  DURATION_CHECK_ENV,
-  shouldCheckDurations,
-  withoutDurationEnv,
-};
 
 export const SLOW_TESTS_BASELINE_FILE = ".config/slow-tests-baseline.yaml";
 export const WARN_THRESHOLD_SECONDS = 45;
@@ -58,10 +45,34 @@ export type CapAction = "fail" | "warn";
 export const CAP_ACTIONS: readonly CapAction[] = ["fail", "warn"];
 export const DEFAULT_CAP_ACTION: CapAction = "fail";
 
-type Env = Record<string, string | undefined>;
+export const DURATION_CHECK_ENV = "JIG_TEST_DURATION_CHECK";
+export const DURATION_BASELINE_ENV = "JIG_TEST_DURATION_BASELINE";
+const DURATION_ENV_VARS = [DURATION_CHECK_ENV, DURATION_BASELINE_ENV];
 
 const RULE = "test-duration";
 const REPO_ROOT = resolve(import.meta.dir, "..");
+
+type Env = Record<string, string | undefined>;
+
+/** The environment without the duration-check variables, for child test processes. */
+export function withoutDurationEnv<T extends Env>(env: T): T {
+  const clean = { ...env };
+  for (const name of DURATION_ENV_VARS) delete clean[name];
+  return clean;
+}
+
+/** Whether `scripts/test.ts` should check file durations for this invocation. */
+export function shouldCheckDurations(
+  env: Env,
+  platform: string = process.platform,
+  nightly = false,
+): boolean {
+  const explicit = env[DURATION_CHECK_ENV];
+  if (explicit === "1") return true;
+  if (explicit === "0") return false;
+  const ci = env.CI === "true" || env.CI === "1";
+  return ci && platform === "linux" && !nightly;
+}
 
 /** One baselined slow test file, with the issue that owns splitting it. */
 export interface SlowTestEntry {

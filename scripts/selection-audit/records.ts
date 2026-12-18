@@ -14,6 +14,8 @@ import { isRecord } from "../../lib/record.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { parseJunitReport } from "../../plugin/shared/junit-report.ts";
 import {
+  AUDIT_PRODUCER_ENV,
+  AUDIT_RESULTS_ENV,
   extractPackageFailures,
   type PackageTaskFailure,
   recordPackageFailures,
@@ -22,13 +24,6 @@ import { keyId } from "../../tools/packages/select.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { outcomes } from "../nightly/classify.ts";
 import {
-  AUDIT_PRODUCER_ENV,
-  AUDIT_RESULTS_ENV,
-  DOWNLOAD_ENV,
-  FAILED_JOBS_ENV,
-  withoutSelectionAuditEnv,
-} from "../../lib/test-launch-env.ts";
-import {
   parseRunJobList,
   readResults as readNightlyResults,
 } from "../nightly/results.ts";
@@ -36,13 +31,16 @@ import {
 export {
   AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
-  DOWNLOAD_ENV,
   extractPackageFailures,
-  FAILED_JOBS_ENV,
   type PackageTaskFailure,
   recordPackageFailures,
-  withoutSelectionAuditEnv,
 };
+
+/** Explicit override listing failed producer (job) names, for local runs. */
+export const FAILED_JOBS_ENV = "JIG_SELECTION_AUDIT_FAILED_JOBS";
+
+/** The workflow's failure-record download outcome (`actions/download-artifact`). */
+export const DOWNLOAD_ENV = "JIG_SELECTION_AUDIT_DOWNLOAD";
 
 /** One failing test observed in a full run. */
 export interface TestFailure {
@@ -80,6 +78,16 @@ type Env = Record<string, string | undefined>;
 /** Code-point ordering so sorted listings never depend on the host locale. */
 const compareText = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
+
+/** Strip the audit-results directory and failed-job names so nested test subprocesses never write into CI's folder or read CI's jobs. */
+export function withoutSelectionAuditEnv<T extends Env>(env: T): T {
+  const clean = { ...env };
+  delete clean[AUDIT_RESULTS_ENV];
+  delete clean[FAILED_JOBS_ENV];
+  delete clean[DOWNLOAD_ENV];
+  delete clean[AUDIT_PRODUCER_ENV];
+  return clean;
+}
 
 /** Normalize a repository-relative test path (forward slashes, no leading `./`). */
 export function normalizePath(path: string): string {
