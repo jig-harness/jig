@@ -3,13 +3,11 @@
 // generating code at run time (a browser under a content security policy
 // cannot). Each module exports `Check(value)`; it never converts, defaults or
 // removes a field. A module is JavaScript with a declaration file beside it.
+// The checks are for parsed JSON: like any JavaScript `in` test, they accept
+// an optional field set to `undefined` and see inherited properties, which
+// JSON.parse never produces.
 import { Code } from "typebox/compile";
-import type { Json } from "./json.ts";
-
-/** A compiled module needs a value the generator cannot write as source. */
-class ValidatorError extends Error {
-  override name = "ValidatorError";
-}
+import { ContractError, type Json } from "./json.ts";
 
 export interface CompiledDocument {
   file: string;
@@ -37,7 +35,7 @@ function referenceContext(documents: readonly CompiledDocument[]): Json {
 function externalSource(variables: unknown[], at: string): string {
   const items = variables.map((variable) => {
     if (!(variable instanceof RegExp))
-      throw new ValidatorError(
+      throw new ContractError(
         `${at}: the compiled validator needs a ${typeof variable} it cannot write as source`,
       );
     return `new RegExp(${JSON.stringify(variable.source)}, ${JSON.stringify(variable.flags)})`;

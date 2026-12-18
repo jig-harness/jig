@@ -9,7 +9,12 @@ import {
   OperationEntrySchema,
   SharedFrameSchema,
 } from "../../src/contract/registry/entry.ts";
+import { Guard } from "typebox/guard";
 import { type Json, jsonForm, pascal } from "./json.ts";
+
+// The package reads only its own directory and dependencies, so it takes its
+// plain-object guard from TypeBox rather than the repository's shared one.
+const { IsObjectNotArray: isPlainJson } = Guard;
 
 /** The keywords the portable subset uses; anything else is refused. */
 const KEYWORDS = new Set([
@@ -50,13 +55,16 @@ const FILE = /^[a-z]+\.schema\.json$/;
 const REF = /^(?:([a-z]+\.schema\.json))?#\/\$defs\/([A-Za-z0-9]+)$/;
 const KIND = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/;
 /**
- * Identifiers the generated types would shadow: a definition named `record`
- * becomes `Record`, which the generated code and its readers already mean.
+ * Identifiers a definition's generated name may not take: a built-in the
+ * generated code and its readers already mean (a definition named `record`
+ * would become `Record`), or a name the generated modules declare themselves.
  */
-const SHADOWED = new Set([
+const RESERVED = new Set([
   "Array",
   "Boolean",
+  "Check",
   "Date",
+  "DefinitionName",
   "Error",
   "Map",
   "Number",
@@ -76,18 +84,24 @@ const SHADOWED = new Set([
 const folded = (name: string): string =>
   name.toLowerCase().replaceAll(/[_-]/g, "");
 
+/**
+ * What a schema node is where it sits. A `value` describes a value and must
+ * say what it admits. A `fragment` is a typeless branch of an object's
+ * `oneOf` or `dependentSchemas`, constraining field combinations; its fields
+ * are `refinement`s, which narrow a field the object already declares, so
+ * their bounds may be partial but never leave the safe integer range.
+ */
+type Role = "value" | "fragment" | "refinement";
+
 interface Walk {
   file: string;
-  /**
-   * Inside a constraint fragment (a typeless branch of an object's `oneOf` or
-   * `dependentSchemas`), which narrows a field the object already bounds: its
-   * bounds may be partial, but never leave the safe integer range.
-   */
-  refining?: boolean;
   /** Definition names per file, for resolving references. */
   names: ReadonlyMap<string, ReadonlySet<string>>;
   problems: string[];
 }
+
+/** Keywords that say what a value schema admits. */
+const TYPING = ["type", "$ref", "const", "enum", "oneOf"];
 
 function refProblem(ref: unknown, at: string, walk: Walk): string | undefined {
   const match = typeof ref === "string" ? REF.exec(ref) : null;
@@ -145,15 +159,25 @@ function propertiesProblems(node: Json, at: string, walk: Walk): void {
     );
 }
 
-function typeProblems(node: Json, at: string, walk: Walk): void {
+function typeProblems(node: Json, at: string, role: Role, walk: Walk): void {
   const type = node.type;
-  if (type === undefined) return;
+  if (type === undefined) {
+    if (role === "value" && "properties" in node)
+      walk.problems.push(
+        `${at}: fields without type "object" are not checked as a closed object`,
+      );
+    else if (role === "value" && !TYPING.some((key) => key in node))
+      walk.problems.push(
+        `${at}: the schema declares no type, so it admits any value`,
+      );
+    return;
+  }
   if (typeof type !== "string" || !TYPES.has(type)) {
     walk.problems.push(`${at}: type ${JSON.stringify(type)} is not portable`);
     return;
   }
   if ((type === "integer" || type === "number") && !("const" in node)) {
-    const problem = boundsProblem(node, at, walk.refining === true);
+    const problem = boundsProblem(node, at, role === "refinement");
     if (problem !== undefined) walk.problems.push(problem);
   }
   if (type === "object" && "properties" in node)
@@ -164,26 +188,35 @@ function typeProblems(node: Json, at: string, walk: Walk): void {
     );
   if (type === "array" && typeof node.maxItems !== "number")
     walk.problems.push(`${at}: an array must declare maxItems`);
+  if (type === "array" && !isPlainJson(node.items))
+    walk.problems.push(`${at}: an array must declare the schema of its items`);
 }
 
-/** Every subschema under `node`, with the JSON path each sits at. */
-function children(node: Json, at: string): [Json, string][] {
-  const out: [Json, string][] = [];
-  const push = (value: unknown, path: string) => {
-    if (typeof value === "object" && value !== null && !Array.isArray(value))
-      out.push([value as Json, path]);
+/** The role of a child under `key`, given its parent's node and role. */
+function childRole(parent: Json, role: Role, key: string): Role {
+  const constraint = key === "oneOf" || key === "dependentSchemas";
+  if (constraint && parent.type === "object") return "fragment";
+  if (role === "fragment" && key === "properties") return "refinement";
+  return role === "value" ? "value" : role;
+}
+
+/** Every subschema under `node`, with the JSON path and role each has. */
+function children(node: Json, at: string, role: Role): [Json, string, Role][] {
+  const out: [Json, string, Role][] = [];
+  const push = (value: unknown, path: string, key: string) => {
+    if (isPlainJson(value)) out.push([value, path, childRole(node, role, key)]);
   };
   for (const key of ["items", "additionalProperties"])
-    push(node[key], `${at}/${key}`);
+    push(node[key], `${at}/${key}`, key);
   for (const key of ["properties", "dependentSchemas"])
     for (const [name, value] of Object.entries((node[key] as Json) ?? {}))
-      push(value, `${at}/${key}/${name}`);
+      push(value, `${at}/${key}/${name}`, key);
   for (const [i, value] of ((node.oneOf as unknown[]) ?? []).entries())
-    push(value, `${at}/oneOf/${i}`);
+    push(value, `${at}/oneOf/${i}`, "oneOf");
   return out;
 }
 
-function walkSchema(node: Json, at: string, walk: Walk): void {
+function walkSchema(node: Json, at: string, role: Role, walk: Walk): void {
   for (const key of Object.keys(node))
     if (!KEYWORDS.has(key))
       walk.problems.push(
@@ -193,11 +226,9 @@ function walkSchema(node: Json, at: string, walk: Walk): void {
     const problem = refProblem(node.$ref, at, walk);
     if (problem !== undefined) walk.problems.push(problem);
   }
-  typeProblems(node, at, walk);
-  const fragment = node.type === undefined && "properties" in node;
-  const inner = fragment ? { ...walk, refining: true } : walk;
-  for (const [child, path] of children(node, at))
-    walkSchema(child, path, inner);
+  typeProblems(node, at, role, walk);
+  for (const [child, path, childRoleValue] of children(node, at, role))
+    walkSchema(child, path, childRoleValue, walk);
 }
 
 function fileProblems(documents: readonly ContractDocument[]): string[] {
@@ -221,8 +252,10 @@ function definitionNameProblems(
   const problems: string[] = [];
   if (!NAME.test(name))
     problems.push(`${at}: definition name is not lower camel case`);
-  if (SHADOWED.has(pascal(name)))
-    problems.push(`${at}: generated name ${pascal(name)} shadows a built-in`);
+  if (RESERVED.has(pascal(name)))
+    problems.push(
+      `${at}: generated name ${pascal(name)} is reserved (a built-in or a name the generated modules declare)`,
+    );
   const other = owners.get(folded(name));
   if (other !== undefined)
     problems.push(
@@ -241,6 +274,22 @@ function nameProblems(documents: readonly ContractDocument[]): string[] {
         ...definitionNameProblems(name, `${doc.file}#/$defs/${name}`, owners),
       );
   return problems;
+}
+
+/** Every message kind in an entry, nested ones included, against the naming rule. */
+function kindProblems(value: unknown, at: string): string[] {
+  if (Array.isArray(value))
+    return value.flatMap((item, i) => kindProblems(item, `${at}/${i}`));
+  if (!isPlainJson(value)) return [];
+  return Object.entries(value).flatMap(([key, child]) =>
+    /^(?:kind|requestKind|replyKind)$/.test(key)
+      ? KIND.test(String(child))
+        ? []
+        : [
+            `${at}/${key}: kind ${JSON.stringify(child)} is not dot-separated lowercase words`,
+          ]
+      : kindProblems(child, `${at}/${key}`),
+  );
 }
 
 function registryProblems(
@@ -268,11 +317,7 @@ function registryProblems(
     if (ids.has(entry.opId))
       problems.push(`${at}: operation ${entry.opId} is registered twice`);
     ids.add(entry.opId);
-    for (const kind of [entry.kind, entry.requestKind, entry.replyKind])
-      if (kind !== undefined && !KIND.test(kind))
-        problems.push(
-          `${at}: kind ${JSON.stringify(kind)} is not dot-separated lowercase words`,
-        );
+    problems.push(...kindProblems(entry, at));
     refs(entry, at);
   });
   const frames = new Set<string>();
@@ -282,6 +327,7 @@ function registryProblems(
     if (frames.has(entry.name))
       problems.push(`${at}: frame ${entry.name} is listed twice`);
     frames.add(entry.name);
+    problems.push(...kindProblems(entry, at));
     refs(entry, at);
   });
   return problems;
@@ -301,7 +347,7 @@ export function contractProblems(
       const at = `${doc.file}#/$defs/${name}`;
       const form = jsonForm(schema, at, problems);
       if (form !== undefined)
-        walkSchema(form, at, { file: doc.file, names, problems });
+        walkSchema(form, at, "value", { file: doc.file, names, problems });
     }
   return [...problems, ...registryProblems(registry, names)];
 }

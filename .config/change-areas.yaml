@@ -828,7 +828,9 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      # tools/design holds the contract check, which holds the declarations
+      # to the frozen schemas and compares the generated validators.
+      ownTests: "bun run test ./tools/packages/ ./packages/protocol/ ./tools/design/"
 
   package-harness:
     title: "Stand-in local harness package"

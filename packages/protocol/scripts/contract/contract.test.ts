@@ -38,7 +38,7 @@ describe("the generator refuses", () => {
 
   test("a definition that would shadow a built-in type", () => {
     expect(problemsWith("record", Type.String({ maxLength: 1 }))).toContain(
-      "shadows a built-in",
+      "is reserved",
     );
   });
 
@@ -108,6 +108,60 @@ describe("the generator refuses", () => {
     );
     expect(contractProblems(misdirected, registry).join("\n")).toContain(
       'identity.schema.json#/$defs/probe: $ref "#/$defs/idToken" resolves to no definition',
+    );
+  });
+
+  test("a definition named like a generated module's own export", () => {
+    expect(problemsWith("check", Type.String({ maxLength: 1 }))).toContain(
+      "generated name Check is reserved",
+    );
+  });
+
+  test("fields outside a closed object and schemas that admit anything", () => {
+    const loose = Type.Unsafe({
+      properties: { n: Type.Integer({ minimum: 0, maximum: 9 }) },
+    });
+    expect(problemsWith("probe", loose)).toContain(
+      'fields without type "object" are not checked as a closed object',
+    );
+    expect(problemsWith("probe", Type.Unsafe({ oneOf: [loose] }))).toContain(
+      'fields without type "object" are not checked as a closed object',
+    );
+    const open = Type.Object(
+      { a: Type.Unknown() },
+      { additionalProperties: false },
+    );
+    expect(problemsWith("probe", open)).toContain(
+      "declares no type, so it admits any value",
+    );
+  });
+
+  test("a list without the schema of its items", () => {
+    expect(
+      problemsWith("probe", Type.Unsafe({ type: "array", maxItems: 2 })),
+    ).toContain("an array must declare the schema of its items");
+  });
+
+  test("a message kind that breaks the naming rule, nested ones included", () => {
+    const [first, ...rest] = registry.operations;
+    if (first === undefined) throw new Error("the registry is empty");
+    const bad = {
+      ...registry,
+      operations: [
+        {
+          ...first,
+          feedEvents: [
+            {
+              kind: "Pr_Changed",
+              schemaRef: "common.schema.json#/$defs/idToken",
+            },
+          ],
+        },
+        ...rest,
+      ],
+    };
+    expect(contractProblems(DOCUMENTS, bad).join("\n")).toContain(
+      'feedEvents/0/kind: kind "Pr_Changed" is not dot-separated lowercase words',
     );
   });
 

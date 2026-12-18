@@ -29,11 +29,15 @@ import {
   type Registry,
   registry,
 } from "../../packages/protocol/src/contract/index.ts";
-import { contractOutputs } from "../../packages/protocol/scripts/contract/outputs.ts";
+import {
+  ContractError,
+  contractOutputs,
+} from "../../packages/protocol/scripts/contract/outputs.ts";
 import {
   type Definitions,
   derived,
   harvest,
+  type Hostile,
   type Json,
   synthesize,
 } from "./hub-contract-samples.ts";
@@ -62,12 +66,29 @@ export interface ContractReport {
   timings: Record<string, number>;
 }
 
-/** Sorted keys; a `const` fixes its own type, so a `type` beside it is dropped. */
+/** The JSON Schema type a `const` value has. */
+function constType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  if (typeof value === "number")
+    return Number.isInteger(value) ? "integer" : "number";
+  return typeof value;
+}
+
+/** Whether `type` says no more than `constant` already does. */
+const impliedType = (type: unknown, constant: unknown): boolean =>
+  type === constType(constant) ||
+  (type === "number" && constType(constant) === "integer");
+
+/**
+ * Sorted keys. A `const` fixes its own type, so a `type` beside it that says
+ * the same is dropped; any other `type` stays, and the comparison sees it.
+ */
 export function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (!isRecord(value)) return value;
   const copy: Json = { ...value };
-  if ("const" in copy) delete copy.type;
+  if ("const" in copy && impliedType(copy.type, copy.const)) delete copy.type;
   return Object.fromEntries(
     Object.keys(copy)
       .sort()
@@ -75,22 +96,51 @@ export function canonical(value: unknown): unknown {
   );
 }
 
-/** The tree's state where generation could write: the package and the frozen inputs. */
-const status = (root: string): string =>
-  spawnSync(
-    "git",
+/** A git command's output, or a failure naming why git could not answer. */
+function git(root: string, args: string[], failures: string[]): string {
+  const run = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  if (run.error === undefined && run.status === 0) return run.stdout;
+  failures.push(
+    `git ${args[0]} failed: ${run.error?.message ?? (run.stderr || `exit ${run.status}`).trim()}`,
+  );
+  return "";
+}
+
+/**
+ * The tree's state: every tracked file's content anywhere, and the untracked
+ * files where generation could write. Other untracked files are left out, so
+ * a concurrent run elsewhere in the tree cannot change the answer.
+ */
+function treeState(root: string, failures: string[]): string {
+  const tracked = git(root, ["diff", "HEAD", "--binary"], failures);
+  const untracked = git(
+    root,
     [
-      "-C",
-      root,
-      "status",
-      "--porcelain=v1",
-      "--untracked-files=all",
+      "ls-files",
+      "--others",
+      "--exclude-standard",
       "--",
       PACKAGE,
       "design/hub-protocol",
     ],
-    { encoding: "utf8" },
-  ).stdout;
+    failures,
+  );
+  const digest = new Bun.CryptoHasher("sha256").update(tracked).digest("hex");
+  return `${digest}\n${untracked}`;
+}
+
+/** Whether git ignores `path`; a git failure is reported, not read as "no". */
+function ignored(root: string, path: string, failures: string[]): boolean {
+  const run = spawnSync("git", ["-C", root, "check-ignore", "-q", path], {
+    encoding: "utf8",
+  });
+  if (run.error === undefined && (run.status === 0 || run.status === 1))
+    return run.status === 0;
+  failures.push(
+    `git check-ignore failed: ${run.error?.message ?? (run.stderr || `exit ${run.status}`).trim()}`,
+  );
+  return true;
+}
 
 /** Phase 1: run the generator and hold its outputs to the tree and to a second run. */
 function regenerate(
@@ -98,26 +148,25 @@ function regenerate(
   outputs: ReadonlyMap<string, string>,
   failures: string[],
 ): void {
-  const before = status(root);
+  const before = treeState(root, failures);
   const run = spawnSync(process.execPath, ["scripts/generate.ts"], {
     cwd: join(root, PACKAGE),
     encoding: "utf8",
   });
-  if (run.status !== 0) {
-    failures.push(`generate failed: ${(run.stderr || run.stdout).trim()}`);
+  if (run.error !== undefined || run.status !== 0) {
+    const why =
+      run.error?.message ??
+      (run.signal ? `signal ${run.signal}` : `exit ${run.status}`);
+    failures.push(
+      `generate failed (${why}): ${(run.stderr ?? run.stdout ?? "").trim()}`,
+    );
     return;
   }
-  const after = status(root);
-  if (after !== before)
-    failures.push(`regeneration changed the tree:\n${after}`);
-  const ignored = spawnSync("git", [
-    "-C",
-    root,
-    "check-ignore",
-    "-q",
-    `${PACKAGE}/generated/contract/index.ts`,
-  ]);
-  if (ignored.status !== 0)
+  if (treeState(root, failures) !== before)
+    failures.push(
+      "regeneration changed a tracked file or left an untracked one",
+    );
+  if (!ignored(root, `${PACKAGE}/generated/contract/index.ts`, failures))
     failures.push(
       `${PACKAGE}/generated/ is not ignored, so its outputs would become tracked inputs`,
     );
@@ -172,6 +221,8 @@ function unchangedOutput(
 /** The old and new validators by definition name, and the frozen definitions. */
 export interface Judges {
   old: Map<string, Check>;
+  /** The error keywords the old validator reports for a value it refuses. */
+  why: Map<string, (value: unknown) => ReadonlySet<string>>;
   fresh: Map<string, Check>;
   defs: Definitions & Map<string, Json>;
 }
@@ -180,7 +231,7 @@ export interface Judges {
 function oldValidators(
   root: string,
   failures: string[],
-): Pick<Judges, "old" | "defs"> {
+): Pick<Judges, "old" | "why" | "defs"> {
   const ajv = new Ajv2020({ strict: true, allErrors: true });
   const { schemaIdByFile, schemaDocsByFile } = registerSchemas(
     join(root, FROZEN),
@@ -188,6 +239,7 @@ function oldValidators(
     failures,
   );
   const old = new Map<string, Check>();
+  const why = new Map<string, (value: unknown) => ReadonlySet<string>>();
   const defs = new Map<string, Json>();
   for (const [file, doc] of schemaDocsByFile)
     for (const [name, schema] of Object.entries((doc.$defs ?? {}) as Json)) {
@@ -195,10 +247,14 @@ function oldValidators(
       const validate = ajv.getSchema(
         `${schemaIdByFile.get(file)}#/$defs/${name}`,
       );
-      if (validate !== undefined)
-        old.set(name, (value) => validate(value) === true);
+      if (validate === undefined) continue;
+      old.set(name, (value) => validate(value) === true);
+      why.set(name, (value) => {
+        validate(value);
+        return new Set((validate.errors ?? []).map((e) => e.keyword));
+      });
     }
-  return { old, defs };
+  return { old, why, defs };
 }
 
 /** Every declared name needs both validators, and every generated one a declaration. */
@@ -225,11 +281,16 @@ export async function judges(
   documents: readonly ContractDocument[],
   failures: string[],
 ): Promise<Judges> {
-  const { old, defs } = oldValidators(root, failures);
+  const { old, why, defs } = oldValidators(root, failures);
   // Loaded at run time: the generated modules exist only after phase 1.
   const index = join(root, PACKAGE, "generated/contract/validators.ts");
   const module = (await import(index)) as { validators: Record<string, Check> };
-  const j = { old, defs, fresh: new Map(Object.entries(module.validators)) };
+  const j = {
+    old,
+    why,
+    defs,
+    fresh: new Map(Object.entries(module.validators)),
+  };
   failures.push(...coverageProblems(documents, j));
   return j;
 }
@@ -352,6 +413,17 @@ interface Pair {
   name: string;
   old: Check;
   fresh: Check;
+  why: (value: unknown) => ReadonlySet<string>;
+}
+
+/** Why a hostile sample fails, if it does: accepted, or refused for another reason. */
+function hostileProblem(pair: Pair, h: Hostile): string | undefined {
+  const [o, n] = [pair.old(h.value), pair.fresh(h.value)];
+  if (o || n)
+    return `${pair.name} ${h.label}: old ${verdict(o)}, new ${verdict(n)}; both must refuse`;
+  const keywords = pair.why(h.value);
+  if (h.reasons.some((reason) => keywords.has(reason))) return undefined;
+  return `${pair.name} ${h.label}: refused for ${[...keywords].join(", ")}, not for ${h.reasons.join(" or ")}`;
 }
 
 /** Judges one valid sample and what derives from it; returns the hostile ones both refused. */
@@ -373,12 +445,9 @@ function judgeSample(
   let refused = 0;
   for (const h of hostile) {
     counts.hostile++;
-    const [o, n] = [old(h.value), fresh(h.value)];
-    if (!o && !n) refused++;
-    else
-      failures.push(
-        `${name} ${h.label}: old ${verdict(o)}, new ${verdict(n)}; both must refuse`,
-      );
+    const problem = hostileProblem(pair, h);
+    if (problem === undefined) refused++;
+    else failures.push(problem);
   }
   for (const p of opaque) {
     counts.opaque++;
@@ -411,7 +480,9 @@ export function samples(
       );
       continue;
     }
-    const pair = { name, old, fresh };
+    const why = j.why.get(name);
+    if (why === undefined) continue;
+    const pair = { name, old, fresh, why };
     const refused = valid.reduce<number>(
       (n, sample) => n + judgeSample(pair, schema, sample, j.defs, report),
       0,
@@ -461,7 +532,9 @@ export async function verifyHubContract(
       contractOutputs(documents, contractRegistry),
     );
   } catch (error) {
-    failures.push(error instanceof Error ? error.message : String(error));
+    // The generator's refusal lists every problem; anything else is a bug and keeps its stack.
+    if (!(error instanceof ContractError)) throw error;
+    failures.push(error.message);
     return report;
   }
   report.counts.definitions = documents.reduce(

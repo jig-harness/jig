@@ -91,11 +91,41 @@ function childPairs(value: unknown, schema: Json): [unknown, Json][] {
   return pairs;
 }
 
-/** A mutated sample and why its verdict is known in advance. */
+/**
+ * A mutated sample and why its verdict is known in advance: the old
+ * validator's refusal must name one of `reasons` (Ajv error keywords), so a
+ * sample refused for some other reason does not pass for this one.
+ */
 export interface Hostile {
   label: string;
   value: unknown;
+  reasons: readonly string[];
 }
+
+/** The error keywords each kind of mutation is refused under. */
+const REASON = {
+  unknownKey: ["additionalProperties"],
+  omitted: ["required"],
+  nulled: ["type", "const", "enum", "oneOf"],
+  wrongType: ["type"],
+  listed: ["enum", "const"],
+  maximum: ["maximum"],
+  maxLength: ["maxLength"],
+  maxItems: ["maxItems"],
+  keyPattern: ["propertyNames", "pattern"],
+  maxProperties: ["maxProperties"],
+  closedBranch: ["oneOf", "additionalProperties"],
+  misplaced: [
+    "type",
+    "additionalProperties",
+    "required",
+    "oneOf",
+    "const",
+    "enum",
+    "propertyNames",
+    "pattern",
+  ],
+} as const;
 
 /** A sample the validators must both accept and leave unchanged. */
 export interface Opaque {
@@ -142,30 +172,35 @@ function setField(
   });
 }
 
-type Mutation = [string, unknown];
+type Mutation = [string, unknown, readonly string[]];
 
 function numberMutations(node: Json, value: number, where: string): Mutation[] {
   if (node.type === "number")
-    return [[`${where}: number sent as a string`, String(value)]];
+    return [
+      [`${where}: number sent as a string`, String(value), REASON.wrongType],
+    ];
   const out: Mutation[] = [
-    [`${where}: integer sent as a string`, String(value)],
-    [`${where}: fraction in an integer`, value + 0.5],
-    [`${where}: 2^53 (integer overflow)`, 2 ** 53],
+    [`${where}: integer sent as a string`, String(value), REASON.wrongType],
+    [`${where}: fraction in an integer`, value + 0.5, REASON.wrongType],
+    [`${where}: 2^53 (integer overflow)`, 2 ** 53, REASON.maximum],
   ];
   if (
     typeof node.maximum === "number" &&
     node.maximum < Number.MAX_SAFE_INTEGER
   )
-    out.push([`${where}: maximum + 1`, node.maximum + 1]);
+    out.push([`${where}: maximum + 1`, node.maximum + 1, REASON.maximum]);
   return out;
 }
 
 function stringMutations(node: Json, value: string, where: string): Mutation[] {
-  const out: Mutation[] = [[`${where}: number in a string field`, 42]];
+  const out: Mutation[] = [
+    [`${where}: number in a string field`, 42, REASON.wrongType],
+  ];
   if (typeof node.maxLength === "number")
     out.push([
       `${where}: longer than maxLength`,
       value.padEnd(node.maxLength + 1, value.at(-1) ?? "a"),
+      REASON.maxLength,
     ]);
   return out;
 }
@@ -178,12 +213,20 @@ function scalarMutations(
   const out: Mutation[] = [];
   const listed = Array.isArray(node.enum) || typeof node.const === "string";
   if (listed)
-    out.push([`${where}: value outside the enum`, "__not-a-member__"]);
+    out.push([
+      `${where}: value outside the enum`,
+      "__not-a-member__",
+      REASON.listed,
+    ]);
   const numeric = node.type === "integer" || node.type === "number";
   if (numeric && typeof value === "number")
     out.push(...numberMutations(node, value, where));
   if (node.type === "boolean" && typeof value === "boolean")
-    out.push([`${where}: boolean sent as a string`, String(value)]);
+    out.push([
+      `${where}: boolean sent as a string`,
+      String(value),
+      REASON.wrongType,
+    ]);
   if (node.type === "string" && typeof value === "string")
     out.push(...stringMutations(node, value, where));
   return out;
@@ -193,12 +236,15 @@ function arrayMutations(
   node: Json,
   value: unknown[],
   where: string,
-): [string, unknown][] {
-  const out: [string, unknown][] = [[`${where}: object in a list field`, {}]];
+): Mutation[] {
+  const out: Mutation[] = [
+    [`${where}: object in a list field`, {}, REASON.wrongType],
+  ];
   if (typeof node.maxItems === "number" && value.length > 0)
     out.push([
       `${where}: more than maxItems`,
       Array.from({ length: node.maxItems + 1 }, () => value[0]),
+      REASON.maxItems,
     ]);
   return out;
 }
@@ -241,11 +287,13 @@ function mapMutations(
         ...(at as Json),
         work_id: sampleValue,
       })),
+      reasons: REASON.keyPattern,
     });
   }
   if (typeof node.maxProperties === "number")
     c.hostile.push({
       label: `${where}: more than maxProperties keys`,
+      reasons: REASON.maxProperties,
       value: replaced(c.root, path, () =>
         Object.fromEntries(
           Array.from({ length: (node.maxProperties as number) + 1 }, (_, i) => [
@@ -271,10 +319,12 @@ function fieldMutations(
   if (camel !== undefined) {
     c.hostile.push({
       label: `${where}: unknown key ${snake(camel)} beside ${camel}`,
+      reasons: REASON.unknownKey,
       value: setField(c.root, path, snake(camel), value[camel]),
     });
     c.hostile.push({
       label: `${where}: unknown key ${snake(camel)} in place of ${camel}`,
+      reasons: REASON.unknownKey,
       value: replaced(c.root, path, (at) => {
         const { [camel]: moved, ...rest } = at as Json;
         return { ...rest, [snake(camel)]: moved };
@@ -285,21 +335,27 @@ function fieldMutations(
     if (required.has(key))
       c.hostile.push({
         label: `${where}: required ${key} omitted`,
+        reasons: REASON.omitted,
         value: setField(c.root, path, key, OMIT),
       });
     if (!admitsNull(child, c.defs))
       c.hostile.push({
         label: `${where}: null in non-nullable ${key}`,
+        reasons: REASON.nulled,
         value: setField(c.root, path, key, null),
       });
     if (!(key in value)) continue;
     const target = resolved(child, c.defs);
-    for (const [label, mutated] of scalarMutations(
+    for (const [label, mutated, reasons] of scalarMutations(
       target,
       value[key],
       `${where}/${key}`,
     ))
-      c.hostile.push({ label, value: setField(c.root, path, key, mutated) });
+      c.hostile.push({
+        label,
+        value: setField(c.root, path, key, mutated),
+        reasons,
+      });
     if (child.$ref === undefined) mutate(target, value[key], [...path, key], c);
   }
 }
@@ -315,12 +371,16 @@ function mutate(node: Json, value: unknown, path: string[], c: Collect): void {
   )
     mapMutations(node, value, path, c);
   else if (Array.isArray(value) && node.type === "array") {
-    for (const [label, mutated] of arrayMutations(
+    for (const [label, mutated, reasons] of arrayMutations(
       node,
       value,
       `/${path.join("/")}`,
     ))
-      c.hostile.push({ label, value: replaced(c.root, path, () => mutated) });
+      c.hostile.push({
+        label,
+        value: replaced(c.root, path, () => mutated),
+        reasons,
+      });
   }
 }
 
@@ -340,20 +400,26 @@ export function derived(
     c.hostile.push({
       label: "/: unknown key beside a closed branch",
       value: { ...sample, unknown_key: true },
+      reasons: REASON.closedBranch,
     });
   else mutate(node, sample, [], c);
   // A nullable wrapper has one branch besides null; its mutations are that branch's.
   const single = branches?.filter((b) => b.type !== "null" && b.const !== null);
   const scalarNode = single?.length === 1 ? (single[0] as Json) : node;
   if (!isRecord(sample) && !Array.isArray(sample))
-    for (const [label, mutated] of scalarMutations(scalarNode, sample, ""))
-      c.hostile.push({ label, value: mutated });
+    for (const [label, mutated, reasons] of scalarMutations(
+      scalarNode,
+      sample,
+      "",
+    ))
+      c.hostile.push({ label, value: mutated, reasons });
   c.hostile.push({
     label: "/: a closed object where this value belongs",
     value: { unknown_key: true },
+    reasons: REASON.misplaced,
   });
   if (!admitsNull(node, defs))
-    c.hostile.push({ label: "/: null", value: null });
+    c.hostile.push({ label: "/: null", value: null, reasons: REASON.nulled });
   return c;
 }
 

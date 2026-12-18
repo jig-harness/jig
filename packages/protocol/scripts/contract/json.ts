@@ -3,6 +3,11 @@
 
 export type Json = Record<string, unknown>;
 
+/** The declarations cannot be generated; the message lists every reason. */
+export class ContractError extends Error {
+  override name = "ContractError";
+}
+
 /** `idToken` → `IdToken`: the name a definition's type and guard carry. */
 export const pascal = (name: string): string =>
   name.charAt(0).toUpperCase() + name.slice(1);

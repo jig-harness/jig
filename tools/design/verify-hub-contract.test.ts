@@ -87,6 +87,8 @@ describe("the old and new comparison catches a wrong validator", () => {
     expect(report.failures).toEqual([]);
     const accept = () => true;
     j.fresh.set("epochMs", accept);
+    // An old validator refusing for the wrong reason: the sample proves nothing.
+    j.why.set("durationMs", () => new Set(["required"]));
     j.fresh.set("hostLeaveRequest", accept);
     const envelope = j.fresh.get("errorEnvelope");
     if (envelope === undefined) throw new Error("no errorEnvelope validator");
@@ -111,5 +113,8 @@ describe("the old and new comparison catches a wrong validator", () => {
     );
     expect(text).toContain("errorEnvelope /payload/details: opaque keys");
     expect(text).toContain("validation changed the value");
+    expect(text).toContain(
+      "durationMs : integer sent as a string: refused for required, not for type",
+    );
   }, 60_000);
 });

@@ -1,9 +1,9 @@
 // Scope: the portable subset the hosted hub contract is declared in, and the
 // document shape the generator reads. Every declaration uses builders that
-// emit plain Draft 2020-12 JSON Schema; codecs, transforms, refinements,
-// defaults and JavaScript-only types (dates, byte arrays, big integers,
-// functions, undefined) have no portable meaning and are refused by the
-// generator's keyword check.
+// emit plain Draft 2020-12 JSON Schema. The generator refuses what has no
+// portable meaning: a default or other unlisted keyword, a codec or
+// refinement (TypeBox keeps them in markers the JSON form drops), and a
+// JavaScript-only type (big integers, undefined and the like).
 import { type TSchema, Type } from "typebox";
 
 /**
