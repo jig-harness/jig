@@ -136,7 +136,6 @@ function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
     );
   const problems: string[] = [];
   for (const [id, area] of entries) {
-    if (area.validation?.separateSuite === true) continue;
     for (const dir of ownTestDirs(area))
       for (const suite of suites)
         if (

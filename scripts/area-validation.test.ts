@@ -152,6 +152,30 @@ test("own tests take one shape CI can route, and a separate suite names its test
   (sibling.areas.app?.validation as Record<string, unknown>).ownTests =
     "bun run test ./app/ ./longer/";
   expect(ownTestsProblems(sibling)).toEqual([]);
+  // Two separate suites cannot share or nest a test directory either: the
+  // suite directories are deduplicated, so the one job left checks only one
+  // area and the other area's tests run nowhere when it alone is resolved.
+  const sharedSuites = structuredClone(fixture);
+  (sharedSuites.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/";
+  (
+    sharedSuites.areas.app?.validation as Record<string, unknown>
+  ).separateSuite = true;
+  (sharedSuites.areas.long?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/";
+  expect(ownTestsProblems(sharedSuites)).toEqual([
+    "app: validation.ownTests directory ./app/ overlaps long's separate suite ./app/, which every gate-set leg skips",
+    "long: validation.ownTests directory ./app/ overlaps app's separate suite ./app/, which every gate-set leg skips",
+  ]);
+  // The suite's area in `impliedBy` still allows the overlap in that
+  // direction only.
+  const sharedImplied = structuredClone(sharedSuites);
+  const sharedLong = sharedImplied.areas.long;
+  if (!sharedLong) throw new Error("fixture has no long area");
+  sharedLong.impliedBy.push("app");
+  expect(ownTestsProblems(sharedImplied)).toEqual([
+    "long: validation.ownTests directory ./app/ overlaps app's separate suite ./app/, which every gate-set leg skips",
+  ]);
 });
 
 test("the separate suites are the own tests of the areas the catalog marks, and follow an edit to it", () => {
