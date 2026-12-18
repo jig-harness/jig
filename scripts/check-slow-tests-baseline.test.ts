@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
+import { renamesSince } from "./check-slow-tests-baseline.ts";
 import { SLOW_TESTS_BASELINE_FILE } from "./test-durations.ts";
 
 const SCRIPT = join(import.meta.dir, "check-slow-tests-baseline.ts");
@@ -52,7 +53,10 @@ function write(root: string, rel: string, content: string): void {
   writeFileSync(full, content);
 }
 
-function initRepo(baselineYaml?: string): string {
+function initRepo(
+  baselineYaml?: string,
+  extraFiles: Record<string, string> = {},
+): string {
   const root = mkdtempSync(join(tmpdir(), "jig-slow-baseline-"));
   roots.push(root);
   git(root, ["init", "-b", "main"]);
@@ -60,6 +64,8 @@ function initRepo(baselineYaml?: string): string {
   write(root, "tests/a.test.ts", "export const a = 1;\n");
   write(root, "tests/b.test.ts", "export const b = 2;\n");
   write(root, "tests/c.test.ts", "export const c = 3;\n");
+  for (const [rel, content] of Object.entries(extraFiles))
+    write(root, rel, content);
   if (baselineYaml !== undefined)
     write(root, SLOW_TESTS_BASELINE_FILE, baselineYaml);
   git(root, ["add", "."]);
@@ -373,6 +379,16 @@ function commitAll(root: string, message: string): void {
   git(root, ["commit", "-m", message]);
 }
 
+describe("check-slow-tests-baseline paths", () => {
+  test("a tracked test file inside a directory of the same name passes", () => {
+    const path = "dup.test.ts/dup.test.ts";
+    const root = initRepo(baseline(entry(path)), {
+      [path]: "export const dup = 1;\n",
+    });
+    expectSpawnExit(runCheck(root), 0, "a repeated path segment");
+  });
+});
+
 describe("check-slow-tests-baseline renames", () => {
   test("a renamed baselined file with its baseline path updated passes without a trailer", () => {
     const root = initRepo(baseline(ENTRY_A));
@@ -417,7 +433,7 @@ describe("check-slow-tests-baseline renames", () => {
     );
   });
 
-  test("one rename does not cover a second entry for the file's old path", () => {
+  test("a file recreated at the old path leaves the moved entry an ordinary addition", () => {
     const root = initRepo(baseline(ENTRY_A));
     move(root, "tests/a.test.ts", "tests/moved/a.test.ts");
     write(root, "tests/a.test.ts", "export const again = 4;\n");
@@ -430,6 +446,81 @@ describe("check-slow-tests-baseline renames", () => {
     const result = runCheck(root);
     expectSpawnExit(result, 1, "two entries for one baselined file");
     expect(result.stderr.toString()).toContain("tests/moved/a.test.ts");
+  });
+});
+
+describe("check-slow-tests-baseline renames git reports", () => {
+  test("a rename whose old entry stays listed covers nobody and names the obsolete entry", () => {
+    const root = initRepo(baseline(ENTRY_A));
+    const base = gitOutput(root, ["rev-parse", "HEAD"]);
+    move(root, "tests/a.test.ts", "tests/moved/a.test.ts");
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      baseline(ENTRY_A, entry("tests/moved/a.test.ts")),
+    );
+    commitAll(root, "move the slow test and keep both entries");
+    // The precondition: git itself reports this as a rename.
+    expect(
+      gitOutput(root, ["diff", "--name-status", "-M", "--diff-filter=R", base]),
+    ).toMatch(/^R\d+\ttests\/a\.test\.ts\ttests\/moved\/a\.test\.ts$/);
+    const result = runCheck(root);
+    expectSpawnExit(result, 1, "both entries kept after a rename");
+    const stderr = result.stderr.toString();
+    expect(stderr).toContain(
+      "tests/moved/a.test.ts was added to the slow-tests baseline",
+    );
+    expect(stderr).toContain("already lists");
+    expect(stderr).toContain("remove the obsolete tests/a.test.ts entry");
+  });
+
+  test("a rename with edits git still pairs passes with the baseline path updated", () => {
+    const root = initRepo(baseline(ENTRY_A), {
+      "tests/a.test.ts": `${"export const line = 1;\n".repeat(20)}`,
+    });
+    const base = gitOutput(root, ["rev-parse", "HEAD"]);
+    move(root, "tests/a.test.ts", "tests/moved/a.test.ts");
+    write(
+      root,
+      "tests/moved/a.test.ts",
+      `${"export const line = 1;\n".repeat(20)}export const extra = 2;\n`,
+    );
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      baseline(entry("tests/moved/a.test.ts")),
+    );
+    commitAll(root, "move and edit the slow test");
+    expect(
+      gitOutput(root, ["diff", "--name-status", "-M", "--diff-filter=R", base]),
+    ).toMatch(/^R\d+\t/);
+    expectSpawnExit(runCheck(root), 0, "an edited move git still pairs");
+  });
+
+  test("a skipped rename pairing is reported as incomplete", () => {
+    const root = initRepo(baseline(ENTRY_A), {
+      "tests/a.test.ts": "export const line = 1;\n".repeat(20),
+      "tests/b.test.ts": "export const other = 1;\n".repeat(20),
+    });
+    const base = gitOutput(root, ["rev-parse", "HEAD"]);
+    move(root, "tests/a.test.ts", "tests/moved/one.test.ts");
+    move(root, "tests/b.test.ts", "tests/moved/two.test.ts");
+    write(
+      root,
+      "tests/moved/one.test.ts",
+      `${"export const line = 1;\n".repeat(20)}export const extra = 2;\n`,
+    );
+    write(
+      root,
+      "tests/moved/two.test.ts",
+      `${"export const other = 1;\n".repeat(20)}export const extra = 2;\n`,
+    );
+    commitAll(root, "move and edit two files");
+    const env = withoutLeakyGitEnv(process.env);
+    const found = renamesSince(root, base, env);
+    expect("renames" in found && found.renames.complete).toBe(true);
+    const skipped = renamesSince(root, base, env, 1);
+    expect("renames" in skipped && skipped.renames.complete).toBe(false);
   });
 });
 
@@ -485,6 +576,71 @@ describe("check-slow-tests-baseline loosening", () => {
     expectSpawnExit(result, 1, "missing file stays a finding");
     expect(result.stderr.toString()).toContain(
       "tests/a.test.ts does not exist",
+    );
+    expect(result.stderr.toString()).not.toContain("may only shrink");
+    expect(result.stdout.toString()).toContain(
+      "LOOSENED with a Ratchet-Loosen trailer: tests/b.test.ts was added",
+    );
+  });
+
+  test("a trailer folded under another trailer's value does not waive the addition", () => {
+    const root = addedEntryRepo(
+      "baseline b\n\nRatchet-Loosen: noDebugger: unrelated\n  slow-tests-baseline: tucked into that value",
+    );
+    expectSpawnExit(runCheck(root), 1, "a folded continuation");
+    const stated = addedEntryRepo(
+      "baseline b\n\nRatchet-Loosen: noDebugger: unrelated\n  folded on\nRatchet-Loosen: slow-tests-baseline: stated",
+    );
+    expectSpawnExit(
+      runCheck(stated),
+      0,
+      "a stated trailer beside a folded one",
+    );
+  });
+
+  test("the log of a waived addition keeps a path with a line break on one line", () => {
+    const path = "tests/odd\nname.test.ts";
+    const root = initRepo(baseline(ENTRY_A), {
+      [path]: "export const odd = 1;\n",
+    });
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      baseline(
+        ENTRY_A,
+        `  - path: ${JSON.stringify(path)}\n    issue: "#100"\n    reason: "Odd."\n`,
+      ),
+    );
+    commitAll(
+      root,
+      "baseline odd\n\nRatchet-Loosen: slow-tests-baseline: asked for",
+    );
+    const result = runCheck(root);
+    expectSpawnExit(result, 0, "a waived path with a line break");
+    const lines = result.stdout.toString().split("\n");
+    expect(lines.some((line) => line.startsWith("name.test.ts"))).toBe(false);
+    expect(lines.some((line) => line.includes("LOOSENED"))).toBe(true);
+  });
+
+  test("a squash merge's message carries the trailer on a push event, not on a pull request", () => {
+    const message =
+      "feat: baseline b (#1)\n\n* baseline b\n\nRatchet-Loosen: slow-tests-baseline: asked for\n\n* later commit";
+    const root = addedEntryRepo(message);
+    expectSpawnExit(
+      runCheck(root),
+      1,
+      "outside a push event the last paragraph decides",
+    );
+    expectSpawnExit(
+      runCheck(root, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
+      0,
+      "the pushed squash commit's message",
+    );
+    const without = addedEntryRepo("feat: baseline b (#1)\n\n* baseline b");
+    expectSpawnExit(
+      runCheck(without, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
+      1,
+      "a push without the trailer",
     );
   });
 });

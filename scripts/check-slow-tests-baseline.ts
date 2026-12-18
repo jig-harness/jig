@@ -1,12 +1,13 @@
 // Scope: the slow-tests baseline (`.config/slow-tests-baseline.yaml`).
 // Validates its format, checks that every listed file exists in the working
 // tree, and enforces that the baseline can only shrink compared to the merge
-// base (adding any new file entry fails). An entry whose file git detects as
-// renamed since the merge base counts as the same entry at its new path, and a
-// `Ratchet-Loosen: slow-tests-baseline: <reason>` trailer on a commit in the
-// range accepts an added entry, as the M1 reference ratchet does for its
-// counters. Exit 1 on a finding, 2 when the baseline or required base commit
-// cannot be read.
+// base: an entry added since then fails unless git recognises its file as the
+// rename of a baselined one (the same entry at its new path) or a
+// `Ratchet-Loosen: slow-tests-baseline: <reason>` trailer accepts it, as the M1
+// reference ratchet does for its counters. On a push event the trailer may also
+// stand on any line of the pushed commit's message, which is where a squash
+// merge carries the pull request's commit messages. Exit 1 on a finding, 2 when
+// the baseline or required base commit cannot be read.
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
@@ -14,8 +15,10 @@ import { isRecord } from "../lib/record.ts";
 import {
   couldNotCheck,
   type Finding,
+  oneLine,
   reportFindings,
 } from "../lib/findings.ts";
+import { trailers } from "../modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet-common.ts";
 import { checkBase } from "../plugin/skills/changelog/scripts/branches.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import {
@@ -33,7 +36,9 @@ function gitOutput(
   root: string,
   args: string[],
   env: Env,
-): { ok: true; stdout: string } | { ok: false; stderr: string; code: number } {
+):
+  | { ok: true; stdout: string; stderr: string }
+  | { ok: false; stderr: string; code: number } {
   const result = Bun.spawnSync(["git", ...args], {
     cwd: root,
     env: withoutLeakyGitEnv(env),
@@ -41,7 +46,11 @@ function gitOutput(
     stderr: "pipe",
   });
   if (result.exitCode === 0)
-    return { ok: true, stdout: result.stdout.toString() };
+    return {
+      ok: true,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
   return {
     ok: false,
     stderr: result.stderr.toString().trim(),
@@ -252,12 +261,12 @@ const TEST_FILE = /\.test\.tsx?$/;
 function pathProblem(root: string, path: string): string | null {
   const parts = path.split("/");
   let at = root;
-  for (const part of parts) {
+  for (const [index, part] of parts.entries()) {
     at = join(at, part);
     const stat = lstatSync(at, { throwIfNoEntry: false });
     if (stat === undefined) return `${path} does not exist`;
     if (stat.isSymbolicLink()) return `${path} is a symlink`;
-    if (part === parts.at(-1) && !stat.isFile())
+    if (index === parts.length - 1 && !stat.isFile())
       return `${path} is not a regular file`;
   }
   return null;
@@ -286,23 +295,42 @@ function fileProblem(root: string, path: string, env: Env): string | null {
   return trackedProblem(root, path, env);
 }
 
-/** Paths renamed since the merge base, from the old path to the new one. */
-type Renames = ReadonlyMap<string, string>;
+/**
+ * Paths renamed since the merge base, from the old path to the new one;
+ * `complete` is false when git skipped pairing edited files because too many
+ * files changed, so a rename it would have found may be missing.
+ */
+type Renames = { map: ReadonlyMap<string, string>; complete: boolean };
+
+const NO_RENAMES: Renames = { map: new Map(), complete: true };
+
+/** Candidate files git pairs exhaustively, set here so no git configuration lowers it. */
+export const RENAME_LIMIT = 4000;
 
 /**
  * Renames git detects between `sha` and the working tree. Only renames within
  * what git can pair are found (exact moves, and edits git still sees as the
  * same file); a moved file rewritten past recognition is an add and a delete.
  */
-function renamesSince(
+export function renamesSince(
   root: string,
   sha: string,
   env: Env,
+  limit = RENAME_LIMIT,
 ): { renames: Renames } | { error: string } {
   const diffed = gitOutput(
     root,
-    ["diff", "--name-status", "-z", "-M", "--diff-filter=R", sha, "--"],
-    env,
+    [
+      "diff",
+      "--name-status",
+      "-z",
+      "-M",
+      `-l${limit}`,
+      "--diff-filter=R",
+      sha,
+      "--",
+    ],
+    { ...env, LC_ALL: "C" },
   );
   if (!diffed.ok)
     return {
@@ -310,13 +338,18 @@ function renamesSince(
     };
   // `-z` output is `R<score>\0<old>\0<new>\0` per rename.
   const fields = diffed.stdout.split("\0");
-  const renames = new Map<string, string>();
+  const map = new Map<string, string>();
   for (let i = 0; i + 2 < fields.length; i += 3) {
     const from = fields[i + 1];
     const to = fields[i + 2];
-    if (from && to) renames.set(from, to);
+    if (from && to) map.set(from, to);
   }
-  return { renames };
+  return {
+    renames: {
+      map,
+      complete: !/rename detection was skipped/.test(diffed.stderr),
+    },
+  };
 }
 
 /** Findings for entries that do not name a tracked test file inside `root`. */
@@ -328,14 +361,17 @@ function missingFileFindings(
 ): { findings: Finding[]; errors: string[] } {
   const findings: Finding[] = [];
   const errors: string[] = [];
+  const listed = new Set(entries.map((entry) => entry.path));
   for (const entry of entries) {
     const problem = fileProblem(root, entry.path, env);
     if (problem === null) continue;
-    const movedTo = renames.get(entry.path);
+    const movedTo = renames.map.get(entry.path);
     const remedy =
-      movedTo !== undefined && TEST_FILE.test(movedTo)
-        ? `${entry.path} was renamed to ${movedTo}: change its path in ${SLOW_TESTS_BASELINE_FILE} to ${movedTo} in the same change`
-        : `remove ${entry.path} from ${SLOW_TESTS_BASELINE_FILE}`;
+      movedTo === undefined || !TEST_FILE.test(movedTo)
+        ? `remove ${entry.path} from ${SLOW_TESTS_BASELINE_FILE}`
+        : listed.has(movedTo)
+          ? `${entry.path} was renamed to ${movedTo}, which ${SLOW_TESTS_BASELINE_FILE} already lists: remove the obsolete ${entry.path} entry`
+          : `${entry.path} was renamed to ${movedTo}: change its path in ${SLOW_TESTS_BASELINE_FILE} to ${movedTo} in the same change`;
     if (problem.startsWith("could not check whether ")) errors.push(problem);
     else
       findings.push({
@@ -361,7 +397,7 @@ function addedEntryFindings(
   const allowed = new Set(base.map((entry) => entry.path));
   const kept = new Set(current.map((entry) => entry.path));
   const claimed = new Set<string>();
-  const sources = new Map([...renames].map(([from, to]) => [to, from]));
+  const sources = new Map([...renames.map].map(([from, to]) => [to, from]));
   const findings: Finding[] = [];
   for (const entry of current) {
     if (allowed.has(entry.path)) continue;
@@ -385,32 +421,37 @@ function addedEntryFindings(
   return findings;
 }
 
-/** The names `Ratchet-Loosen: <name>: <reason>` trailers in the range `base..HEAD` accept. */
+/**
+ * The names `Ratchet-Loosen: <name>: <reason>` trailers in the range
+ * `sha..HEAD` accept. With `anywhere`, a line of a message that starts with
+ * `Ratchet-Loosen:` counts too, not only the last paragraph's trailers.
+ */
 function loosenNames(
   root: string,
   sha: string,
+  anywhere: boolean,
   env: Env,
 ): { names: Set<string> } | { error: string } {
+  const format = anywhere
+    ? "%B"
+    : "%(trailers:key=Ratchet-Loosen,valueonly,separator=%x0A)";
   const logged = gitOutput(
     root,
-    [
-      "log",
-      "--format=%(trailers:key=Ratchet-Loosen,valueonly,separator=%x0A)",
-      `${sha}..HEAD`,
-    ],
+    ["log", `--format=${format}`, `${sha}..HEAD`],
     env,
   );
   if (!logged.ok)
     return {
       error: `could not read the commit trailers since ${sha}: ${logged.stderr || `git exited ${logged.code}`}`,
     };
-  const names = new Set<string>();
-  // A value with no reason on its line accepts nothing, as in the ratchet.
-  for (const line of logged.stdout.split("\n")) {
-    const match = /^([^\s:]+)[ \t]*:[ \t]*\S/.exec(line.trim());
-    if (match?.[1]) names.add(match[1]);
-  }
-  return { names };
+  const values = anywhere
+    ? logged.stdout
+        .split("\n")
+        .filter((line) => line.startsWith("Ratchet-Loosen:"))
+        .map((line) => line.slice("Ratchet-Loosen:".length).trim())
+        .join("\n")
+    : logged.stdout;
+  return { names: trailers(values) };
 }
 
 type BaseComparison = { findings: Finding[]; note: string } | { error: string };
@@ -458,12 +499,23 @@ function compareWithMergeBase(
     }),
   );
   if (added.length === 0) return { findings: [], note: "" };
-  const loosened = loosenNames(root, base.sha, env);
+  const loosened = loosenNames(
+    root,
+    base.sha,
+    env.GITHUB_EVENT_NAME === "push",
+    env,
+  );
   if ("error" in loosened) return loosened;
-  if (!loosened.names.has(RULE)) return { findings: added, note: "" };
+  if (!loosened.names.has(RULE)) {
+    if (!renames.complete)
+      return {
+        error: `git skipped rename detection because more than ${RENAME_LIMIT} files changed, so ${added.length} added baseline entr${added.length === 1 ? "y" : "ies"} cannot be told from a move; split the change or add the commit trailer "${LOOSEN_TRAILER}" if a person asked for it`,
+      };
+    return { findings: added, note: "" };
+  }
   for (const finding of added)
     console.log(
-      `${RULE}: LOOSENED with a Ratchet-Loosen trailer: ${finding.problem}`,
+      `${RULE}: LOOSENED with a Ratchet-Loosen trailer: ${oneLine(finding.problem)}`,
     );
   return {
     findings: [],
@@ -517,11 +569,8 @@ export function checkSlowTestsBaseline(
   const explicit = options.base ?? (env[BASE_ENV]?.trim() || null);
   const base = loadBase(root, explicit, env);
   const found =
-    "sha" in base
-      ? renamesSince(root, base.sha, env)
-      : { renames: new Map<string, string>() };
-  const renames =
-    "renames" in found ? found.renames : new Map<string, string>();
+    "sha" in base ? renamesSince(root, base.sha, env) : { renames: NO_RENAMES };
+  const renames = "renames" in found ? found.renames : NO_RENAMES;
   const checkedFiles = missingFileFindings(root, entries, renames, env);
   findings.push(...checkedFiles.findings);
   const compared =
