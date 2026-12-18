@@ -50,6 +50,8 @@ export type SafetyRule =
   | "reserve-exclusivity"
   | "claim-exclusivity"
   | "action-prerequisites"
+  | "launch-start-evidence"
+  | "authoritative-absence-consistent"
   | "transition-matches";
 
 export interface Violation {
@@ -77,6 +79,7 @@ interface Tally {
   receipts: number;
   handoffs: number;
   launches: number;
+  launchStarted: boolean;
   burned: boolean;
   fenced: boolean;
   senderExcluded: boolean;
@@ -103,6 +106,7 @@ function emptyTally(): Tally {
     receipts: 0,
     handoffs: 0,
     launches: 0,
+    launchStarted: false,
     burned: false,
     fenced: false,
     senderExcluded: false,
@@ -149,6 +153,7 @@ function settlementProof(step: HubStep): SettlementEvidence | null {
   const evidence = event.evidence;
   if (
     evidence === undefined ||
+    evidence === "launch-started" ||
     evidence === "bare-absence-read" ||
     evidence === "operator-resolved"
   )
@@ -163,7 +168,7 @@ const RECORD_HANDLERS: Partial<Record<Operation, RecordHandler>> = {
     if (d.kind !== "admitted") return;
     t.admissions += 1;
     t.invocation = d.invocation;
-    t.state = "possibly-sent";
+    t.state = t.effectKind === "launch" ? "possibly-started" : "possibly-sent";
     t.reply = true;
   },
   "effect.admitted": (t, _ev, d) => {
@@ -190,7 +195,6 @@ const RECORD_HANDLERS: Partial<Record<Operation, RecordHandler>> = {
   "host.launch": (t, _ev, d) => {
     if (d.kind !== "launched") return;
     t.launches += 1;
-    t.state = "running";
     t.ready = false;
   },
   "host.runtime-fence": (t) => {
@@ -221,6 +225,12 @@ const RECORD_HANDLERS: Partial<Record<Operation, RecordHandler>> = {
 };
 
 function recordSettled(t: Tally, ev: HubEvent, d: HubDecision): void {
+  if (d.kind === "launch-started") {
+    t.state = "running";
+    if (ev.op === "effect.reconcile" && ev.evidence === "launch-started")
+      t.launchStarted = true;
+    return;
+  }
   if (d.kind !== "settled") return;
   t.state = d.state as ReservationState;
   t.ready = false;
@@ -292,6 +302,7 @@ const BACKED: Record<SettlementEvidence, (t: Tally) => boolean> = {
     t.launches >= 1 &&
     t.handoffs >= 1 &&
     t.journal === "handoff-started" &&
+    t.launchStarted &&
     t.launchExited,
   "local-burn-attestation": (t) =>
     t.burned &&
@@ -307,7 +318,11 @@ const BACKED: Record<SettlementEvidence, (t: Tally) => boolean> = {
     t.launches === 0,
   "applied-evidence": (t) => t.authoritativeApplied && t.handoffs >= 1,
   "sender-and-destination-exclusion": (t) =>
-    t.senderExcluded && t.destinationExcluded && t.authoritativeAbsent,
+    t.effectKind === "external-write" &&
+    t.launches === 0 &&
+    t.senderExcluded &&
+    t.destinationExcluded &&
+    t.authoritativeAbsent,
 };
 
 /** Why the previous derived state gave no authority to admit `r`, or null. */
@@ -538,6 +553,7 @@ const EXTERNAL_PROOFS: ReadonlySet<string> = new Set([
   "destination-fenced-guarantee",
 ]);
 const LAUNCH_PROOFS: ReadonlySet<string> = new Set([
+  "launch-started",
   "launch-exited",
   "runtime-fence",
 ]);
@@ -592,17 +608,26 @@ function handoffReady(t: Tally): boolean {
     t.journal === "undecided" &&
     !t.fenced &&
     !t.senderExcluded &&
-    t.state === "possibly-sent"
+    (t.state === "possibly-sent" || t.state === "possibly-started")
   );
 }
 
 function launchReady(t: Tally): boolean {
   return (
     t.effectKind === "launch" &&
-    t.state === "possibly-sent" &&
+    t.state === "possibly-started" &&
     t.ready &&
     !t.fenced &&
     !t.senderExcluded
+  );
+}
+
+function launchStartReady(t: Tally): boolean {
+  return (
+    t.effectKind === "launch" &&
+    t.journal === "handoff-started" &&
+    t.state === "possibly-started" &&
+    t.launches >= 1
   );
 }
 
@@ -614,6 +639,10 @@ function actionReady(step: HubStep, t: Tally): boolean {
       return handoffReady(t);
     case "host.launch":
       return launchReady(t);
+    case "effect.reconcile":
+      return step.event.evidence === "launch-started"
+        ? launchStartReady(t)
+        : true;
     case "host.burn-unused":
       return (
         t.journal === "undecided" && t.invocation === step.event.invocation
@@ -630,6 +659,54 @@ const checkActionPrerequisites: StepCheck = ({ step, priorTallies }) => {
   if (r === undefined) return [];
   if (actionReady(step, priorTallies.get(r) ?? emptyTally())) return [];
   return [["action-prerequisites", `reservation ${r} ${event.op}`]];
+};
+
+const checkAuthoritativeAbsence: StepCheck = ({ step, priorTallies }) => {
+  const event = step.event;
+  if (step.decision.kind === "refused") return [];
+  const r = event.reservation;
+  if (r === undefined) return [];
+  const t = priorTallies.get(r) ?? emptyTally();
+  const consistent = t.effectKind === "external-write" && t.launches === 0;
+  if (event.op === "hub.confirm-authoritative-absent" && !consistent) {
+    return [
+      ["authoritative-absence-consistent", `reservation ${r} after launch`],
+    ];
+  }
+  if (
+    event.op === "admin.effect.resolve" &&
+    event.decision === "absent" &&
+    !(
+      consistent &&
+      t.senderExcluded &&
+      t.destinationExcluded &&
+      t.authoritativeAbsent
+    )
+  ) {
+    return [
+      [
+        "authoritative-absence-consistent",
+        `reservation ${r} absent after launch`,
+      ],
+    ];
+  }
+  return [];
+};
+
+const checkLaunchStartEvidence: StepCheck = ({ step, priorTallies }) => {
+  if (
+    step.event.op !== "effect.reconcile" ||
+    step.event.evidence !== "launch-exited" ||
+    step.decision.kind !== "settled"
+  )
+    return [];
+  const r = step.event.reservation;
+  if (r === undefined) return [];
+  const t = priorTallies.get(r) ?? emptyTally();
+  if (t.launchStarted && t.state === "running") return [];
+  return [
+    ["launch-start-evidence", `reservation ${r} exited without start evidence`],
+  ];
 };
 
 /** Cross-check: the model's counters and audit flag agree with the counted
@@ -689,6 +766,8 @@ const STEP_CHECKS: readonly StepCheck[] = [
   checkEvidenceKind,
   checkLeaseBinding,
   checkActionPrerequisites,
+  checkAuthoritativeAbsence,
+  checkLaunchStartEvidence,
   checkState,
   checkTransition,
 ];

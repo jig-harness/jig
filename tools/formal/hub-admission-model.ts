@@ -185,9 +185,10 @@ const PROOF_OUTCOMES: Record<Evidence, ProofOutcome> = {
   "definite-refusal": (r) =>
     r.journal === "handoff-started" &&
     r.launches === 0 &&
-    r.state === "possibly-sent"
+    (r.state === "possibly-sent" || r.state === "possibly-started")
       ? "definiteRefusal"
       : null,
+  "launch-started": () => null,
   "launch-exited": (r) =>
     r.effectKind === "launch" &&
     r.journal === "handoff-started" &&
@@ -405,7 +406,8 @@ function handlerConsume(m: ModelState, ev: HubEvent): HubDecision {
   if (gate !== null) return refused(gate);
   const host = modelHost(m, res.host);
   const l = required(m.lease);
-  res.state = "possibly-sent";
+  res.state =
+    res.effectKind === "launch" ? "possibly-started" : "possibly-sent";
   res.invocation = inv;
   res.replyRight = true;
   res.auditOk = consumeAudited(m, host, res, l);
@@ -443,7 +445,7 @@ function handoffAllowed(res: ModelReservation): boolean {
     res.journal === "undecided" &&
     !res.fenced &&
     !res.senderExcluded &&
-    res.state === "possibly-sent"
+    (res.state === "possibly-sent" || res.state === "possibly-started")
   );
 }
 
@@ -484,7 +486,7 @@ function handlerHostCrash(m: ModelState, ev: HubEvent): HubDecision {
 function launchAllowed(res: ModelReservation): boolean {
   return (
     res.effectKind === "launch" &&
-    res.state === "possibly-sent" &&
+    res.state === "possibly-started" &&
     res.ready &&
     !res.fenced &&
     !res.senderExcluded
@@ -494,7 +496,6 @@ function launchAllowed(res: ModelReservation): boolean {
 function handlerLaunch(m: ModelState, ev: HubEvent): HubDecision {
   const res = m.reservations[required(ev.reservation)];
   if (res !== undefined && launchAllowed(res)) {
-    res.state = "running";
     res.ready = false;
     res.launches += 1;
     return { kind: "launched" };
@@ -538,6 +539,8 @@ function handlerConfirmAuthoritativeAbsent(
   const res = m.reservations[required(ev.reservation)];
   if (res === undefined || res.invocation !== ev.invocation)
     return refused("no-invocation");
+  if (res.effectKind !== "external-write" || res.launches > 0)
+    return refused("reconciliation-proof-invalid");
   res.authoritativeAbsent = true;
   return { kind: "ack" };
 }
@@ -558,18 +561,36 @@ function handlerReconcile(m: ModelState, ev: HubEvent): HubDecision {
   if (ev.evidence === "operator-resolved") return refused("invalid-request");
   if (
     res === undefined ||
-    (res.state !== "possibly-sent" && res.state !== "running")
+    (res.state !== "possibly-started" &&
+      res.state !== "possibly-sent" &&
+      res.state !== "running")
   )
     return refused("reconciliation-proof-invalid");
   if (res.invocation !== ev.invocation || res.attempt !== ev.attempt)
     return refused("reconciliation-proof-invalid");
+  if (ev.evidence === "launch-started") {
+    if (
+      res.effectKind === "launch" &&
+      res.journal === "handoff-started" &&
+      res.state === "possibly-started" &&
+      res.launches > 0
+    ) {
+      res.state = "running";
+      return { kind: "launch-started" };
+    }
+    return refused("reconciliation-proof-invalid");
+  }
   return reconcileWithModel(res, required(ev.evidence));
 }
 
 function handlerEscalate(m: ModelState, ev: HubEvent): HubDecision {
   const res = m.reservations[required(ev.reservation)];
   if (res === undefined) return refused("not-found");
-  if (res.state !== "possibly-sent" && res.state !== "running")
+  if (
+    res.state !== "possibly-started" &&
+    res.state !== "possibly-sent" &&
+    res.state !== "running"
+  )
     return refused("invalid-request");
   if (res.invocation !== ev.invocation) return refused("not-found");
   res.state = "escalated";
@@ -598,7 +619,13 @@ function handlerAdminResolve(m: ModelState, ev: HubEvent): HubDecision {
       return settleModel(res, "operatorApplied");
     return refused("reconciliation-proof-invalid");
   }
-  if (res.senderExcluded && res.destinationExcluded && res.authoritativeAbsent)
+  if (
+    res.effectKind === "external-write" &&
+    res.launches === 0 &&
+    res.senderExcluded &&
+    res.destinationExcluded &&
+    res.authoritativeAbsent
+  )
     return settleModel(res, "operatorAbsent");
   return refused("reconciliation-proof-invalid");
 }

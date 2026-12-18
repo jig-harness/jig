@@ -32,11 +32,12 @@ def lastDecision (f : Fault) (trace : List Event) : Decision :=
 /-! ## Scenarios -/
 
 /-- Claim, reserve, consume, receive the receipt, record the handoff, launch
-    once, settle as applied on the exit evidence, release, and let the next
-    attempt claim. -/
+    once, report start evidence, settle as applied on the exit evidence,
+    release, and let the next attempt claim. -/
 def successfulLaunch : List Event :=
   [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0,
-   reconcile 0 7 1 .launchExited, release 0 1 1, claim 2 1 1]
+   reconcile 0 7 1 .launchStarted, reconcile 0 7 1 .launchExited, release 0 1 1,
+   claim 2 1 1]
 
 /-- The receipt is lost, the hub crashes and recovers, and a replayed
     consume is refused. The host burns the unused invocation and settles
@@ -146,14 +147,38 @@ def runtimeFenceBeforeLaunch : List Event :=
 /-- The host crashes after the handoff and escalates. The host route cannot
     claim an operator resolution and releasing the lease keeps exclusivity.
     An administrator is refused until a sender exclusion, a destination
-    exclusion and authoritative absence are each verified; then the effect
-    settles and the rival may claim. -/
+    exclusion and authoritative absence are each verified; then the external
+    write settles and the rival may claim. -/
 def escalateOperatorResolution : List Event :=
-  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0,
+  [claim 1 1 1, reserve 1 1 1 .externalWrite, consume 0 7, reply 0, recordHandoff 0,
    hostCrash 1, escalate 0 7, reconcile 0 7 1 .operatorResolved, release 0 1 1,
    claim 2 2 1, adminResolve 0 .absent, senderExclude 0 7, adminResolve 0 .absent,
    destinationExclude 0 7, adminResolve 0 .absent, confirmAuthoritativeAbsent 0 7,
    adminResolve 0 .absent, claim 2 2 1]
+
+/-- The hub records the unconditionally started launch as `possibly-started`.
+    Start evidence offered before the call is refused, exit evidence before
+    start evidence is refused, and the launch reaches `running` only on
+    accepted start evidence and settles on its exit evidence. -/
+def launchStartedEvidence : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0,
+   reconcile 0 7 1 .launchStarted, launch 0, reconcile 0 7 1 .launchExited,
+   reconcile 0 7 1 .launchStarted, reconcile 0 7 1 .launchExited, release 0 1 1]
+
+/-- A launch that already ran cannot be classified absent: authoritative
+    absence confirmation and an administrator's absent decision are both
+    refused after the recorded launch. -/
+def postLaunchAbsentRefused : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0,
+   senderExclude 0 7, destinationExclude 0 7, confirmAuthoritativeAbsent 0 7,
+   escalate 0 7, adminResolve 0 .absent]
+
+/-- The host crashes after its runtime call and before reporting start
+    evidence. The launch stays `possibly-started`, its exit evidence is
+    refused, and it escalates without ever reaching `running`. -/
+def launchStartedReportLost : List Event :=
+  [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0,
+   hostCrash 1, reconcile 0 7 1 .launchExited, escalate 0 7]
 
 /-- Attempt 1 settles and releases; attempt 2 takes over. A late result
     bound to attempt 1's invocation cannot settle attempt 2's effect. -/
@@ -161,7 +186,8 @@ def lateResultOlderAttempt : List Event :=
   [claim 1 1 1, reserve 1 1 1 .launch, consume 0 7, reply 0, burn 0 7,
    reconcile 0 7 1 .localBurnAttestation, release 0 1 1, claim 2 1 1,
    reserve 2 1 1 .launch, consume 1 8, reply 1, recordHandoff 1, launch 1,
-   reconcile 1 7 1 .launchExited, reconcile 1 8 2 .launchExited]
+   reconcile 1 8 2 .launchStarted, reconcile 1 7 1 .launchExited,
+   reconcile 1 8 2 .launchExited]
 
 /-- An external write settles as applied on its typed applied proof. -/
 def externalWriteApplied : List Event :=
@@ -181,7 +207,7 @@ def externalWriteDestinationFence : List Event :=
     derived from the trace rather than fixed to hosts 1 and 2. -/
 def thirdHostLaunch : List Event :=
   [claim 1 3 1, reserve 1 3 1 .launch, consume 0 7, reply 0, recordHandoff 0, launch 0,
-   reconcile 0 7 1 .launchExited, release 0 3 1]
+   reconcile 0 7 1 .launchStarted, reconcile 0 7 1 .launchExited, release 0 3 1]
 
 /-- Every named history, in the order the vectors list them. -/
 def all : List (String × List Event) :=
@@ -203,6 +229,9 @@ def all : List (String × List Event) :=
   , ("uncertain_bare_read", uncertainBareRead)
   , ("runtime_fence_after_launch", runtimeFenceAfterLaunch)
   , ("runtime_fence_before_launch", runtimeFenceBeforeLaunch)
+  , ("launch_started_evidence", launchStartedEvidence)
+  , ("post_launch_absent_refused", postLaunchAbsentRefused)
+  , ("launch_started_report_lost", launchStartedReportLost)
   , ("escalate_operator_resolution", escalateOperatorResolution)
   , ("late_result_older_attempt", lateResultOlderAttempt)
   , ("external_write_applied", externalWriteApplied)
@@ -213,6 +242,10 @@ def all : List (String × List Event) :=
 
 example : (run successfulLaunch).launches 0 = 1 ∧
     (run successfulLaunch).phase 0 = .settled .confirmedApplied ∧
+    lastDecision {} (successfulLaunch.take 6) = .launched ∧
+    (run (successfulLaunch.take 6)).phase 0 = .possiblyStarted ∧
+    lastDecision {} (successfulLaunch.take 7) = .launchStarted ∧
+    (run (successfulLaunch.take 7)).phase 0 = .running ∧
     lastDecision {} successfulLaunch = .claimed := by decide
 
 example : (run lostReplyCrashRecover).issues 0 = 1 ∧
@@ -273,29 +306,51 @@ example : lastDecision {} reserveAfterConsume = .refused .exclusivityHeld := by 
 example : lastDecision {} rivalAfterLeaseExpiry = .refused .exclusivityHeld := by decide
 
 example : lastDecision {} (uncertainBareRead.take 8) = .refused .reconciliationProofInvalid ∧
-    (run uncertainBareRead).phase 0 = .running ∧
+    (run uncertainBareRead).phase 0 = .possiblyStarted ∧
     lastDecision {} uncertainBareRead = .refused .exclusivityHeld := by decide
 
 example : lastDecision {} runtimeFenceAfterLaunch = .refused .reconciliationProofInvalid ∧
-    (run runtimeFenceAfterLaunch).phase 0 = .running := by decide
+    (run runtimeFenceAfterLaunch).phase 0 = .possiblyStarted := by decide
 
 example : lastDecision {} (runtimeFenceBeforeLaunch.take 7) = .refused .noContinuation ∧
     (run runtimeFenceBeforeLaunch).phase 0 = .settled .absentByFence ∧
     (run runtimeFenceBeforeLaunch).launches 0 = 0 := by decide
 
-example : lastDecision {} (escalateOperatorResolution.take 9) = .refused .invalidRequest ∧
-    lastDecision {} (escalateOperatorResolution.take 10) = .released true ∧
-    lastDecision {} (escalateOperatorResolution.take 11) = .refused .exclusivityHeld ∧
-    lastDecision {} (escalateOperatorResolution.take 12) =
+example : lastDecision {} (escalateOperatorResolution.take 8) = .refused .invalidRequest ∧
+    lastDecision {} (escalateOperatorResolution.take 9) = .released true ∧
+    lastDecision {} (escalateOperatorResolution.take 10) = .refused .exclusivityHeld ∧
+    lastDecision {} (escalateOperatorResolution.take 11) =
       .refused .reconciliationProofInvalid ∧
-    lastDecision {} (escalateOperatorResolution.take 14) =
+    lastDecision {} (escalateOperatorResolution.take 13) =
       .refused .reconciliationProofInvalid ∧
-    lastDecision {} (escalateOperatorResolution.take 16) =
+    lastDecision {} (escalateOperatorResolution.take 15) =
       .refused .reconciliationProofInvalid ∧
     (run escalateOperatorResolution).phase 0 = .settled .operatorAbsent ∧
     lastDecision {} escalateOperatorResolution = .claimed := by decide
 
-example : lastDecision {} (lateResultOlderAttempt.take 14) =
+example : lastDecision {} (launchStartedEvidence.take 6) =
+      .refused .reconciliationProofInvalid ∧
+    lastDecision {} (launchStartedEvidence.take 7) = .launched ∧
+    (run (launchStartedEvidence.take 7)).phase 0 = .possiblyStarted ∧
+    lastDecision {} (launchStartedEvidence.take 8) =
+      .refused .reconciliationProofInvalid ∧
+    lastDecision {} (launchStartedEvidence.take 9) = .launchStarted ∧
+    (run (launchStartedEvidence.take 9)).phase 0 = .running ∧
+    (run launchStartedEvidence).phase 0 = .settled .confirmedApplied := by decide
+
+example : lastDecision {} (postLaunchAbsentRefused.take 9) =
+      .refused .reconciliationProofInvalid ∧
+    lastDecision {} postLaunchAbsentRefused =
+      .refused .reconciliationProofInvalid ∧
+    (run postLaunchAbsentRefused).phase 0 = .escalated ∧
+    (run postLaunchAbsentRefused).launches 0 = 1 := by decide
+
+example : lastDecision {} (launchStartedReportLost.take 8) =
+      .refused .reconciliationProofInvalid ∧
+    (run launchStartedReportLost).phase 0 = .escalated ∧
+    (run launchStartedReportLost).launches 0 = 1 := by decide
+
+example : lastDecision {} (lateResultOlderAttempt.take 15) =
       .refused .reconciliationProofInvalid ∧
     (run lateResultOlderAttempt).phase 1 = .settled .confirmedApplied ∧
     lastDecision {} lateResultOlderAttempt = .settled .confirmedApplied := by decide
@@ -328,7 +383,7 @@ example : lastDecision { anyGrant := true } widenedGrantLiveLease = .admitted 7 
   have hc : ((runWith { anyGrant := true } widenedGrantLiveLease).phase 0).consumed = true :=
     by decide
   have ha : (runWith { anyGrant := true } widenedGrantLiveLease).auditOk 0 = false := by decide
-  have had := (h.2.2.2.2.2.2.2.2.2.1 hc).1
+  have had := (h.2.2.2.2.2.2.2.2.2.2.2.1 hc).1
   rw [ha] at had
   simp at had
 

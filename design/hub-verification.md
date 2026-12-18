@@ -26,13 +26,16 @@ reservation's own lease, one handoff per receipt, revocation and
 incarnation fencing, lease- and host-bound renewals and releases, one
 exclusivity holder across competing attempts, launch start and exit kept
 separate, invocation-bound and effect-kind-specific evidence, and
-settlement only from typed evidence. A launch runs from `possibly-sent`
-to `running` on its call and settles on `launch-exited` evidence, never
-directly from its call; an external write settles as applied from
-`possibly-sent`. A runtime fence settles an absent launch only before its
-call, and a handed-off external write reaches absence only with a
-verified destination exclusion and authoritative invocation outcome
-evidence. Reopening the restore fence requires every allocated
+settlement only from typed evidence. A launch is admitted as
+`possibly-started`, stays uncertain through its runtime call, moves to
+`running` only when the hub accepts `launch-started` evidence, and
+settles on `launch-exited` evidence; an external write settles as
+applied from `possibly-sent`. A runtime fence settles an absent launch
+only before its call. A handed-off external write reaches absence only
+with a verified destination exclusion and authoritative invocation
+outcome evidence, and authoritative absence is refused once a launch is
+recorded, so an administrator cannot classify a launch that ran as
+absent. Reopening the restore fence requires every allocated
 reservation to be settled, abandoned or escalated. Its
 [typed examples](../formal/vectors/hub-admission.json)
 wait for a hub implementation to replay against; until then Bun rebuilds

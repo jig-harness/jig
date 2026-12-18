@@ -37,6 +37,9 @@ const REQUIRED_SCENARIOS = [
   "uncertain_bare_read",
   "runtime_fence_after_launch",
   "runtime_fence_before_launch",
+  "launch_started_evidence",
+  "post_launch_absent_refused",
+  "launch_started_report_lost",
   "escalate_operator_resolution",
   "late_result_older_attempt",
   "external_write_applied",
@@ -184,7 +187,7 @@ describe("hub-admission vectors", () => {
     last.decision = { kind: "admitted", invocation: 7 };
     const row = last.state.reservations.find((r) => r.id === 0);
     if (row === undefined) throw new Error("no reservation 0");
-    row.state = "possibly-sent";
+    row.state = "possibly-started";
     row.invocation = 7;
     row.auditOk = true;
     row.replyRight = true;
@@ -326,6 +329,11 @@ describe("hub-admission vectors", () => {
       state: "confirmed-absent",
       launches: 0,
     });
+    const after = scenario("runtime_fence_after_launch").steps;
+    expect(after[5]?.state.reservations[0]).toMatchObject({
+      state: "possibly-started",
+      launches: 1,
+    });
   });
 
   test("admit one of two racing consumes", () => {
@@ -346,23 +354,117 @@ describe("hub-admission vectors", () => {
       "receipt-issued",
       "handoff-started",
       "launched",
+      "launch-started",
       "settled",
       "released",
       "claimed",
     ]);
-    expect(decisions("third_host_launch").slice(0, 7)).toEqual([
+    const launch = scenario("successful_launch").steps[5];
+    expect(launch?.state.reservations[0]).toMatchObject({
+      state: "possibly-started",
+      launches: 1,
+    });
+    expect(decisions("third_host_launch").slice(0, 8)).toEqual([
       "claimed",
       "reserved",
       "admitted",
       "receipt-issued",
       "handoff-started",
       "launched",
+      "launch-started",
       "settled",
     ]);
     const hosts = scenario("third_host_launch").steps[0]?.state.hosts.map(
       (h) => h.host,
     );
     expect(hosts).toContain(3);
+  });
+
+  test("keep a launch uncertain until the hub accepts start evidence", () => {
+    expect(decisions("launch_started_evidence")).toEqual([
+      "claimed",
+      "reserved",
+      "admitted",
+      "receipt-issued",
+      "handoff-started",
+      "refused:reconciliation-proof-invalid",
+      "launched",
+      "refused:reconciliation-proof-invalid",
+      "launch-started",
+      "settled",
+      "released",
+    ]);
+    const steps = scenario("launch_started_evidence").steps;
+    expect(steps[6]?.state.reservations[0]).toMatchObject({
+      state: "possibly-started",
+      launches: 1,
+    });
+    expect(steps[8]?.state.reservations[0]).toMatchObject({
+      state: "running",
+      launches: 1,
+    });
+  });
+
+  test("refuse authoritative absence after a recorded launch", () => {
+    expect(decisions("post_launch_absent_refused")).toEqual([
+      "claimed",
+      "reserved",
+      "admitted",
+      "receipt-issued",
+      "handoff-started",
+      "launched",
+      "ack",
+      "ack",
+      "refused:reconciliation-proof-invalid",
+      "escalated",
+      "refused:reconciliation-proof-invalid",
+    ]);
+  });
+
+  test("keep a crash after the launch uncertain without start evidence", () => {
+    expect(decisions("launch_started_report_lost")).toEqual([
+      "claimed",
+      "reserved",
+      "admitted",
+      "receipt-issued",
+      "handoff-started",
+      "launched",
+      "ack",
+      "refused:reconciliation-proof-invalid",
+      "escalated",
+    ]);
+    expect(
+      scenario("launch_started_report_lost").steps.at(-1)?.state
+        .reservations[0],
+    ).toMatchObject({
+      state: "escalated",
+      launches: 1,
+    });
+  });
+
+  test("catch authoritative absence accepted after a launch", () => {
+    const tampered = structuredClone(scenario("post_launch_absent_refused"));
+    const confirm = tampered.steps[8];
+    if (confirm === undefined) throw new Error("no confirm step");
+    confirm.decision = { kind: "ack" };
+    const row = confirm.state.reservations[0];
+    if (row === undefined) throw new Error("no reservation 0");
+    row.authoritativeAbsent = true;
+    const rules = safetyViolations(tampered).map((v) => v.rule);
+    expect(rules).toContain("authoritative-absence-consistent");
+  });
+
+  test("catch a launch exit accepted before start evidence", () => {
+    const tampered = structuredClone(scenario("launch_started_evidence"));
+    const started = tampered.steps[8];
+    if (started === undefined) throw new Error("no launch-started step");
+    started.decision = {
+      kind: "refused",
+      code: "reconciliation-proof-invalid",
+      catalogCode: true,
+    };
+    const rules = safetyViolations(tampered).map((v) => v.rule);
+    expect(rules).toContain("launch-start-evidence");
   });
 
   test("settle an external write on its own evidence, never a runtime fence", () => {
@@ -435,10 +537,10 @@ describe("hub-admission vectors", () => {
       exclusivityStillHeld: true,
     });
     const outcomes = decisions("escalate_operator_resolution");
-    expect(outcomes[11]).toBe("refused:reconciliation-proof-invalid");
-    expect(outcomes[13]).toBe("refused:reconciliation-proof-invalid");
-    expect(outcomes[15]).toBe("refused:reconciliation-proof-invalid");
-    expect(outcomes[17]).toBe("settled");
+    expect(outcomes[10]).toBe("refused:reconciliation-proof-invalid");
+    expect(outcomes[12]).toBe("refused:reconciliation-proof-invalid");
+    expect(outcomes[14]).toBe("refused:reconciliation-proof-invalid");
+    expect(outcomes[16]).toBe("settled");
     const final = steps.at(-1)?.state.reservations[0];
     expect(final).toMatchObject({
       state: "operator-resolved",

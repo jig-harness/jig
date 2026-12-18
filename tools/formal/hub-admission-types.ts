@@ -110,6 +110,7 @@ export type Operation = keyof typeof EVENT_SHAPES;
 export const EVIDENCE = [
   "confirmed-applied",
   "definite-refusal",
+  "launch-started",
   "launch-exited",
   "local-burn-attestation",
   "runtime-fence",
@@ -204,6 +205,7 @@ export const PLAIN_DECISIONS = [
   "receipt-issued",
   "handoff-started",
   "launched",
+  "launch-started",
   "burned-unused",
   "abandoned",
   "escalated",
@@ -221,6 +223,7 @@ export const RESERVATION_STATES = [
   "free",
   "reserved",
   "abandoned",
+  "possibly-started",
   "possibly-sent",
   "running",
   "escalated",
@@ -229,6 +232,7 @@ export const RESERVATION_STATES = [
 export type ReservationState = (typeof RESERVATION_STATES)[number];
 
 export const OPEN_STATES: ReadonlySet<ReservationState> = new Set([
+  "possibly-started",
   "possibly-sent",
   "running",
   "escalated",

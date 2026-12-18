@@ -46,6 +46,7 @@ def hostList (trace : List Event) : List Nat :=
 def evidenceCode : Evidence → String
   | .confirmedApplied => "confirmed-applied"
   | .definiteRefusal => "definite-refusal"
+  | .launchStarted => "launch-started"
   | .launchExited => "launch-exited"
   | .localBurnAttestation => "local-burn-attestation"
   | .runtimeFence => "runtime-fence"
@@ -145,6 +146,7 @@ def serializeDecision : Decision → String
   | .receiptIssued => jsonObj [("kind", str "receipt-issued")]
   | .handoffStarted => jsonObj [("kind", str "handoff-started")]
   | .launched => jsonObj [("kind", str "launched")]
+  | .launchStarted => jsonObj [("kind", str "launch-started")]
   | .burned => jsonObj [("kind", str "burned-unused")]
   | .abandoned => jsonObj [("kind", str "abandoned")]
   | .settled o =>
@@ -165,6 +167,7 @@ def phaseFields : Phase → String × Option String
   | .free => ("free", none)
   | .reserved => ("reserved", none)
   | .abandoned => ("abandoned", none)
+  | .possiblyStarted => ("possibly-started", none)
   | .possiblySent => ("possibly-sent", none)
   | .running => ("running", none)
   | .escalated => ("escalated", none)

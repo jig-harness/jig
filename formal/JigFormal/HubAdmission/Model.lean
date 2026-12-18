@@ -19,11 +19,13 @@ lease, so exclusivity has one slot, and at most one admitted effect is
 unsettled at a time. Clocks are abstracted: lease expiry is its own event,
 and receipt deadlines, suspend detection and retry windows are outside the
 model. A reservation records its effect kind at `effect.reserve`: a `launch`
-runs through `possiblySent` → `running` (after the runtime call) → settled
-on `launch-exited` evidence, while an `externalWrite` (a push or merge)
-settles from `possiblySent` without a launch. The runtime service and push
-or merge share no evidence: a runtime fence settles an absent launch only,
-and a destination-fenced guarantee settles an absent external write only.
+is admitted as `possiblyStarted`, stays uncertain through the runtime call,
+and reaches `running` only when `effect.reconcile` accepts `launch-started`
+evidence, settling on `launch-exited` evidence; an `externalWrite` (a push
+or merge) is admitted as `possiblySent` and settles from there without a
+launch. The runtime service and push or merge share no evidence: a runtime
+fence settles an absent launch only, and a destination-fenced guarantee
+settles an absent external write only.
 
 ## Assumptions
 
@@ -40,9 +42,11 @@ and a destination-fenced guarantee settles an absent external write only.
 - Every typed settlement proof the hub accepts is authentic: an applied or
   refused result reports a real handoff, a burn attestation reports a
   journal that never started a handoff, a runtime fence really bars any
-  later start, and a verified sender or destination exclusion holds. The
-  model reads those facts from the host's journal, fence and exclusion
-  state instead of from signatures.
+  later start, and a verified sender or destination exclusion holds.
+  Authoritative absence reports an external write that never committed at
+  the destination, and the hub refuses it once a recorded launch
+  contradicts that. The model reads those facts from the host's journal,
+  fence and exclusion state instead of from signatures.
 - Requests are authenticated, so a request names the host, incarnation,
   lease and reservation it was issued for.
 - Invocation identifiers are fresh: a caller never presents an invocation
@@ -63,9 +67,11 @@ handoff started, and a runtime fence counts only for a launch and only if
 it landed before the call. An external write that was handed off reaches
 absence only through a Hub-verified destination exclusion paired with
 authoritative invocation outcome evidence that the target invocation never
-committed and no in-flight request can still commit. An administrator's
-absent decision needs a verified sender exclusion, a verified destination
-exclusion and that same authoritative absence evidence.
+committed and no in-flight request can still commit. Authoritative absence
+evidence applies only to an external write and is refused once a recorded
+launch contradicts it. An administrator's absent decision needs a verified
+sender exclusion, a verified destination exclusion and that same
+authoritative absence evidence for an external write that never launched.
 
 Under those assumptions `reachable_safe` proves `Safe` for every finite
 history from `init`, whatever its order, duplication, loss or crashes.
@@ -142,6 +148,7 @@ inductive Phase where
   | free
   | reserved
   | abandoned
+  | possiblyStarted
   | possiblySent
   | running
   | escalated
@@ -150,19 +157,19 @@ inductive Phase where
 
 /-- An admitted effect that still holds exclusivity. -/
 def Phase.isOpen : Phase → Bool
-  | .possiblySent | .running | .escalated => true
+  | .possiblyStarted | .possiblySent | .running | .escalated => true
   | _ => false
 
 /-- The reservation was admitted by `effect.consume`. -/
 def Phase.consumed : Phase → Bool
-  | .possiblySent | .running | .escalated | .settled _ => true
+  | .possiblyStarted | .possiblySent | .running | .escalated | .settled _ => true
   | _ => false
 
 /-- A reservation still holding branch or work-item exclusivity: an admitted
     unsettled effect, or a reservation under the live lease it was made
     under. A reservation whose lease was dropped no longer blocks. -/
 def Phase.holds : Phase → Bool
-  | .possiblySent | .running | .escalated => true
+  | .possiblyStarted | .possiblySent | .running | .escalated => true
   | _ => false
 
 /-- The phase is a terminal settlement. -/
@@ -182,6 +189,9 @@ inductive Evidence where
   /-- Typed applied proof for an external write (push or merge). -/
   | confirmedApplied
   | definiteRefusal
+  /-- `launch-started`: the hub accepts start evidence from the host,
+      moving `possibly-started` to `running`. -/
+  | launchStarted
   /-- `launch-exited`: zero live processes, settling a running launch. -/
   | launchExited
   | localBurnAttestation
@@ -274,6 +284,7 @@ inductive Decision where
   | receiptIssued
   | handoffStarted
   | launched
+  | launchStarted
   | burned
   | abandoned
   | settled (o : Outcome)
@@ -460,7 +471,13 @@ def reconcileWith (f : Fault) (s : State) (r : Nat) : Evidence → State × Deci
     else (s, .refused .reconciliationProofInvalid)
   | .definiteRefusal =>
     if s.journal r = .handoffStarted ∧ s.launches r = 0 ∧
-        s.phase r = .possiblySent then settle s r .definiteRefusal
+        (s.phase r = .possiblySent ∨ s.phase r = .possiblyStarted) then
+      settle s r .definiteRefusal
+    else (s, .refused .reconciliationProofInvalid)
+  | .launchStarted =>
+    if s.resKind r = .launch ∧ s.journal r = .handoffStarted ∧
+        s.phase r = .possiblyStarted ∧ 0 < s.launches r then
+      ({ s with phase := upd s.phase r .running }, .launchStarted)
     else (s, .refused .reconciliationProofInvalid)
   | .launchExited =>
     if s.resKind r = .launch ∧ s.journal r = .handoffStarted ∧
@@ -564,7 +581,8 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
           else if !noOpen s then (s, .refused .exclusivityHeld)
           else
             ({ s with
-                phase := upd s.phase r .possiblySent
+                phase := upd s.phase r
+                  (if s.resKind r = .launch then .possiblyStarted else .possiblySent)
                 invocation := upd s.invocation r (some inv)
                 pending := upd s.pending r true
                 auditOk := upd s.auditOk r
@@ -587,7 +605,8 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
     else (s, .ack)
   | .recordHandoff r =>
     if s.packet r && !s.dead r && s.journal r == .empty && !s.fenced r &&
-        !s.senderExcluded r && s.phase r == .possiblySent then
+        !s.senderExcluded r &&
+        (s.phase r == .possiblySent || s.phase r == .possiblyStarted) then
       ({ s with
           journal := upd s.journal r .handoffStarted
           ready := upd s.ready r true
@@ -606,10 +625,10 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
         packet := fun r => !hit r && s.packet r
         ready := fun r => !hit r && s.ready r }, .ack)
   | .launch r =>
-    if decide (r < s.next) && s.resKind r == .launch && s.phase r == .possiblySent &&
-        s.ready r && !s.fenced r && !s.senderExcluded r then
+    if decide (r < s.next) && s.resKind r == .launch &&
+        s.phase r == .possiblyStarted && s.ready r && !s.fenced r &&
+        !s.senderExcluded r then
       ({ s with
-          phase := upd s.phase r .running
           ready := upd s.ready r false
           launches := upd s.launches r (s.launches r + 1) }, .launched)
     else if decide (r < s.next) && s.resKind r ≠ .launch then (s, .refused .noInvocation)
@@ -629,20 +648,24 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
     else ({ s with destinationExcluded := upd s.destinationExcluded r true }, .ack)
   | .confirmAuthoritativeAbsent r inv =>
     if s.invocation r ≠ some inv then (s, .refused .noInvocation)
+    else if s.resKind r ≠ .externalWrite ∨ 0 < s.launches r then
+      (s, .refused .reconciliationProofInvalid)
     else ({ s with authoritativeAbsent := upd s.authoritativeAbsent r true }, .ack)
   | .confirmAuthoritativeApplied r inv =>
     if s.invocation r ≠ some inv then (s, .refused .noInvocation)
     else ({ s with authoritativeApplied := upd s.authoritativeApplied r true }, .ack)
   | .reconcile r inv a ev =>
     if ev = .operatorResolved then (s, .refused .invalidRequest)
-    else if s.phase r ≠ .possiblySent ∧ s.phase r ≠ .running then
+    else if s.phase r ≠ .possiblySent ∧ s.phase r ≠ .possiblyStarted ∧
+        s.phase r ≠ .running then
       (s, .refused .reconciliationProofInvalid)
     else if s.invocation r ≠ some inv ∨ s.resAttempt r ≠ a then
       (s, .refused .reconciliationProofInvalid)
     else reconcileWith f s r ev
   | .escalate r inv =>
     if decide (r < s.next) then
-      if s.phase r ≠ .possiblySent ∧ s.phase r ≠ .running then
+      if s.phase r ≠ .possiblySent ∧ s.phase r ≠ .possiblyStarted ∧
+          s.phase r ≠ .running then
         (s, .refused .invalidRequest)
       else if s.invocation r ≠ some inv then (s, .refused .notFound)
       else ({ s with phase := upd s.phase r .escalated }, .escalated)
@@ -662,7 +685,8 @@ def stepWith (f : Fault) (s : State) : Event → State × Decision
             settle s r .operatorApplied
           else (s, .refused .reconciliationProofInvalid)
         | .absent =>
-          if s.senderExcluded r = true ∧ s.destinationExcluded r = true ∧
+          if s.resKind r = .externalWrite ∧ s.launches r = 0 ∧
+              s.senderExcluded r = true ∧ s.destinationExcluded r = true ∧
               s.authoritativeAbsent r = true then
             settle s r .operatorAbsent
           else (s, .refused .reconciliationProofInvalid)
@@ -685,12 +709,16 @@ def ResInv (s : State) (r : Nat) : Prop :=
   (s.journal r = .handoffStarted → s.handoffs r = 1 ∧ s.issues r = 1) ∧
   (s.journal r ≠ .handoffStarted → s.handoffs r = 0) ∧
   s.launches r ≤ s.handoffs r ∧
+  (s.resKind r = .externalWrite → s.launches r = 0) ∧
+  (s.authoritativeAbsent r = true → s.resKind r = .externalWrite) ∧
   (s.ready r = true →
     s.journal r = .handoffStarted ∧ s.launches r = 0 ∧ s.fenced r = false ∧
       s.senderExcluded r = false ∧ (s.phase r).isSettled = false) ∧
   ((s.phase r).consumed = true → s.auditOk r = true ∧ (s.invocation r).isSome = true) ∧
+  ((s.invocation r).isSome = true → (s.phase r).consumed = true) ∧
+  (s.phase r = .possiblyStarted → s.resKind r = .launch ∧ s.launches r ≤ 1) ∧
   (s.phase r = .possiblySent → s.launches r = 0) ∧
-  (s.phase r = .free → s.launches r = 0) ∧
+  (s.phase r = .free → s.launches r = 0 ∧ s.authoritativeAbsent r = false) ∧
   (s.phase r = .reserved → s.launches r = 0) ∧
   (s.phase r = .running →
     s.launches r = 1 ∧ s.journal r = .handoffStarted ∧ s.resKind r = .launch) ∧
@@ -711,7 +739,8 @@ def ResInv (s : State) (r : Nat) : Prop :=
       s.launches r = 0 ∧ s.resKind r = .externalWrite ∧ s.ready r = false) ∧
   (s.phase r = .settled .operatorAbsent →
     s.senderExcluded r = true ∧ s.destinationExcluded r = true ∧
-      s.authoritativeAbsent r = true ∧ s.ready r = false) ∧
+      s.authoritativeAbsent r = true ∧ s.ready r = false ∧
+      s.resKind r = .externalWrite ∧ s.launches r = 0) ∧
   ((s.phase r).isOpen = true → ∀ l, s.lease = some l →
     l.attempt = s.resAttempt r ∧ l.id = s.resLease r)
 
@@ -741,7 +770,7 @@ theorem preserves_res (s : State) (e : Event) (h : Safe s) (r : Nat) :
     first
     | exact hr
     | (unfold ResInv at hr ⊢
-       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
          grind [Phase.isOpen, Phase.consumed, Phase.isSettled, holdsExclusivity, noHeld_held,
            upd, noOpen_open])
 
@@ -1044,7 +1073,8 @@ theorem settled_stable_trace (s : State) (hs : Safe s) (trace : List Event) (r :
     verified destination exclusion and authoritative invocation outcome
     evidence that it never committed. An operator's absent settlement means
     a verified sender exclusion, a verified destination exclusion and that
-    authoritative absence evidence all held. -/
+    authoritative absence evidence all held for an external write that never
+    launched. -/
 theorem absent_settlement_sound (s : State) (h : Safe s) (r : Nat) :
     (s.phase r = .settled .absentByBurn →
       s.handoffs r = 0 ∧ s.launches r = 0 ∧ s.ready r = false) ∧
@@ -1057,7 +1087,8 @@ theorem absent_settlement_sound (s : State) (h : Safe s) (r : Nat) :
         s.ready r = false) ∧
     (s.phase r = .settled .operatorAbsent →
       s.senderExcluded r = true ∧ s.destinationExcluded r = true ∧
-        s.authoritativeAbsent r = true ∧ s.ready r = false) := by
+        s.authoritativeAbsent r = true ∧ s.ready r = false ∧
+        s.resKind r = .externalWrite ∧ s.launches r = 0) := by
   have hr := h.1 r
   unfold ResInv at hr
   refine ⟨fun hp => ?_, fun hp => ?_, fun hp => ?_, fun hp => ?_⟩ <;> grind
@@ -1087,10 +1118,12 @@ def admissions (r : Nat) : State → List Event → Nat
   | s, e :: rest =>
     (if admitsAt r e (step s e).2 then 1 else 0) + admissions r (step s e).1 rest
 
-/-- An admitted consume leaves the effect uncertain (`possibly-sent`). -/
+/-- An admitted consume leaves the effect uncertain: a launch in
+    `possibly-started`, an external write in `possibly-sent`. -/
 theorem consume_admitted_phase (s : State) (r inv i : Nat) :
     (step s (.consume r inv)).2 = .admitted i →
-    (step s (.consume r inv)).1.phase r = .possiblySent := by
+    (step s (.consume r inv)).1.phase r =
+      (if s.resKind r = .launch then .possiblyStarted else .possiblySent) := by
   simp only [step, stepWith, grantOk]
   (repeat' split) <;> simp_all [upd]
 
@@ -1105,7 +1138,8 @@ theorem admits_from_unconsumed (s : State) (e : Event) (r : Nat)
     subst h
     have := consume_admits_only_under_live_authority s k inv _ hd
     have hp := consume_admitted_phase s k inv _ hd
-    simp [this.1, hp, Phase.consumed]
+    rw [hp, this.1]
+    split <;> simp [Phase.consumed]
   | _ => simp [admitsAt] at h
 
 /-- From any safe state a reservation is admitted at most once more, and never again once admitted. -/
@@ -1149,7 +1183,7 @@ theorem one_receipt_one_handoff (trace : List Event) (r : Nat) :
     revision and the live incarnation with the restore fence open. -/
 theorem admission_audited (trace : List Event) (r : Nat)
     (h : ((run trace).phase r).consumed = true) : (run trace).auditOk r = true :=
-  (((reachable_safe trace).1 r).2.2.2.2.2.2.2.2.2.1 h).1
+  (((reachable_safe trace).1 r).2.2.2.2.2.2.2.2.2.2.2.1 h).1
 
 /-- After a hub crash and recovery no later history issues another receipt
     for an admitted reservation, even if none reached the host. -/
@@ -1191,7 +1225,8 @@ theorem reachable_settled_stable (trace suffix : List Event) (r : Nat) (o : Outc
     transport call, a destination-fenced absent external write rests on
     verified destination exclusion and authoritative absence, and an
     operator's absent settlement rests on verified sender and destination
-    exclusions and the same authoritative absence. -/
+    exclusions and the same authoritative absence for an external write
+    that never launched. -/
 theorem reachable_absent_sound (trace : List Event) (r : Nat) :
     let s := run trace
     (s.phase r = .settled .absentByBurn →
@@ -1205,7 +1240,8 @@ theorem reachable_absent_sound (trace : List Event) (r : Nat) :
         s.ready r = false) ∧
     (s.phase r = .settled .operatorAbsent →
       s.senderExcluded r = true ∧ s.destinationExcluded r = true ∧
-        s.authoritativeAbsent r = true ∧ s.ready r = false) :=
+        s.authoritativeAbsent r = true ∧ s.ready r = false ∧
+        s.resKind r = .externalWrite ∧ s.launches r = 0) :=
   absent_settlement_sound _ (reachable_safe trace) r
 
 /-! ## Host crashes -/
