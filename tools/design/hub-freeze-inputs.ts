@@ -382,12 +382,36 @@ export interface DerivedBase {
   readonly aggregateDigest: string;
 }
 
+function mergeBaseSnapshot(root: string): string | undefined {
+  const head = Bun.spawnSync(
+    [
+      "git",
+      "-C",
+      root,
+      "symbolic-ref",
+      "--quiet",
+      "--short",
+      "refs/remotes/origin/HEAD",
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const baseRef =
+    head.exitCode === 0 ? head.stdout.toString().trim() : "origin/main";
+  const base = Bun.spawnSync(
+    ["git", "-C", root, "merge-base", "HEAD", baseRef],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  return base.exitCode === 0 ? base.stdout.toString().trim() : undefined;
+}
+
 /** The committed derived snapshot, even when its decisions changed shape. */
 export function baseInputSet(root: string): DerivedBase | undefined {
-  const run = Bun.spawnSync(["git", "-C", root, "show", `HEAD:${INPUT_SET}`], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const snapshot = mergeBaseSnapshot(root);
+  if (snapshot === undefined) return undefined;
+  const run = Bun.spawnSync(
+    ["git", "-C", root, "show", `${snapshot}:${INPUT_SET}`],
+    { stdout: "pipe", stderr: "pipe" },
+  );
   if (run.exitCode !== 0) return undefined;
   try {
     const value: unknown = JSON.parse(run.stdout.toString());

@@ -158,9 +158,13 @@ function firstDeploymentProblems(
     (fact) =>
       `${fact}: required first-deployment fact missing from the input set`,
   );
+  const asserted = new Set<string>([
+    ...MANDATORY_FIRST_DEPLOYMENT_FACTS,
+    ...set.firstDeploymentFacts,
+  ]);
   return [
     ...missing,
-    ...MANDATORY_FIRST_DEPLOYMENT_FACTS.flatMap((fact) => {
+    ...[...asserted].flatMap((fact) => {
       const decision =
         byFact.get(fact)?.decision ?? "missing from the fact matrix";
       return decision === "Stored" || decision === "Local"

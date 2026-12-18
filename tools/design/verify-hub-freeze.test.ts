@@ -378,6 +378,17 @@ describe("freeze checks beyond the editable lists", () => {
     );
   });
 
+  test("an added first-deployment fact must also reach its reader", () => {
+    const root = inputsCopy();
+    editJson<InputSet>(root, INPUT_SET, (set) => {
+      set.firstDeploymentFacts.push("Per-area features at merge");
+    });
+    regenerate(root);
+    expect(problems(root).join("\n")).toContain(
+      "Per-area features at merge: required from the first deployment but Deferred",
+    );
+  });
+
   test("the mandatory input inventory cannot shrink to empty", () => {
     const root = inputsCopy();
     editJson<InputSet>(root, INPUT_SET, (set) => {
