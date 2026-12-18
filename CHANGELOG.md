@@ -429,7 +429,7 @@ changes are marked **Breaking** and say what a consumer changes.
   clipboard and into the worktree's Orca comment, for the person to start the
   agent, model and effort they choose. Set `agent` (with optional `model`,
   `effort` and `surface`) to keep the agent started
-  ([tools/launcher](tools/launcher/README.md)).
+  ([tools/launcher](https://github.com/jig-harness/jig/blob/main/tools/launcher/README.md)).
 - [ADR-0005](docs/adr/ADR-0005-herdr-is-the-primary-workspace-runtime.md)
   is amended: Herdr stays the first workspace runtime for Jig's tooling,
   except the planned dispatcher, which targets Orca first.
