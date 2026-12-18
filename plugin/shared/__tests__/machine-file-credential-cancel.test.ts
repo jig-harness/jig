@@ -15,14 +15,16 @@ it("refuses a value printed by a command that traps the cancellation and exits 0
   const controller = new AbortController();
   const resolving = resolveCredential(
     settings(
-      "process.on('SIGTERM', () => { process.stdout.write('sk-valid-looking-value'); process.exit(0); }); setInterval(() => {}, 1000);",
+      // The value is printed before the cancellation, so no platform needs a
+      // gentle signal to deliver it; the handler also exits 0 where one exists.
+      "process.stdout.write('sk-valid-looking-value'); process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000);",
     ),
     "op://vault/item/field",
     process.env,
     undefined,
     controller.signal,
   );
-  setTimeout(() => controller.abort(), 500);
+  setTimeout(() => controller.abort(), 1000);
   const outcome = await resolving;
   expect(outcome.ok).toBe(false);
   if (!outcome.ok) expect(outcome.failure.reason).toContain("cancelled");
