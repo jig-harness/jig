@@ -193,9 +193,9 @@ function documentedFields(): Map<string, string[] | null> {
     "utf8",
   ).split("\n")) {
     if (line.startsWith("#")) {
-      // The triage and fleet-health files and the hub's settings file are separate files with their own fields.
+      // The triage and fleet-health files, the hub's settings file and the retired dashboard settings (which the audit schema no longer lists) are separate from the overlay's fields.
       skip =
-        /^### The |^## (What is derived|Environment variables|Complete example|The hub's settings file)/.test(
+        /^### (The |Retired dashboard settings)|^## (What is derived|Environment variables|Complete example|The hub's settings file)/.test(
           line,
         );
       continue;
