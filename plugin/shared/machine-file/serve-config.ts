@@ -1,8 +1,8 @@
 /** People this host serves, read only from its machine file. */
-import { isMapping } from "../../shared/config-layers.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { isGithubLogin } from "../../shared/forge-logins.ts";
-import { path } from "./machine-values.ts";
+import { isMapping } from "../config-layers.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
+import { isGithubLogin } from "../forge-logins.ts";
+import { path } from "./values.ts";
 
 const TRACKERS = ["github", "linear", "jira"] as const;
 export interface ServedPerson {

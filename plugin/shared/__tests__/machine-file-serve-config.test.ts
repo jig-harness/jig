@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readMachineConfig } from "../lib/machine-config.ts";
+import { readMachineFile } from "../machine-file/config.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -13,7 +13,7 @@ function read(value: unknown) {
   dirs.push(dir);
   const file = join(dir, "dispatch.yaml");
   writeFileSync(file, JSON.stringify(value));
-  return readMachineConfig(file);
+  return readMachineFile(file);
 }
 
 describe("the host's served people", () => {

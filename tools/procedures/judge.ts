@@ -31,8 +31,8 @@
  * refused there.
  */
 import { isRecord } from "../../lib/record.ts";
-import { credentialEnvOf } from "../../plugin/dispatch/lib/credential-env.ts";
-import { resolveCredential } from "../../plugin/dispatch/lib/provider-credential.ts";
+import { credentialEnvOf } from "../../plugin/shared/machine-file/credential-env.ts";
+import { resolveCredential } from "../../plugin/shared/machine-file/provider-credential.ts";
 import type { OutboundFailure } from "../../plugin/shared/outbound/failure.ts";
 import { answerFailure, readHttp } from "../../plugin/shared/outbound/http.ts";
 import { providerSystem } from "../../plugin/shared/outbound/provider-cost.ts";

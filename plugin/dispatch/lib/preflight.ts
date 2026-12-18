@@ -45,7 +45,7 @@ import { callerForChild } from "../../shared/outbound/ledger.ts";
 import { missingCredentials } from "../../shared/outbound/missing-credential.ts";
 import { run } from "../../shared/proc.ts";
 import { admittedVendor, passEnvironment } from "./accounts.ts";
-import { withheldNames } from "./credential-env.ts";
+import { withheldNames } from "../../shared/machine-file/credential-env.ts";
 import type { LineNeed } from "./dashboard-contract.ts";
 import type { LaunchAction } from "./launches.ts";
 import type { OpenedRepo } from "./tick-observe.ts";

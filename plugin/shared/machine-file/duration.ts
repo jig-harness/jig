@@ -1,5 +1,5 @@
 /** A duration setting of the machine file or a repository's `dispatch` section, read into milliseconds, and a span written in whole minutes. */
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
 
 const UNITS: Record<string, number> = {
   s: 1000,

@@ -25,7 +25,7 @@ import {
   invalid,
   only,
   text,
-} from "./machine-values.ts";
+} from "../../shared/machine-file/values.ts";
 
 const DASHBOARD_KEYS = [
   "listen",

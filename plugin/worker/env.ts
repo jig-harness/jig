@@ -14,7 +14,7 @@ import {
 import {
   credentialEnvOf,
   withheldNames,
-} from "../dispatch/lib/credential-env.ts";
+} from "../shared/machine-file/credential-env.ts";
 import {
   commandResolved,
   credentialCommandRevision,

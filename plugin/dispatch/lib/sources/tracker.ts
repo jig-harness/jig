@@ -31,7 +31,7 @@ import { sharedView, type ServedView } from "./served-reads.ts";
 import { nativeQueueRequirements } from "../../../skills/do-item/scripts/lib/tracker/dispatch-source.ts";
 import { type AssignedBy, byTrustedAssigner } from "./trusted-assigner.ts";
 import { scopeFailureRow } from "./scope-failures.ts";
-import type { ServedPerson } from "../serve-config.ts";
+import type { ServedPerson } from "../../../shared/machine-file/serve-config.ts";
 import { type PickupReads, pickupReads } from "../pickup-reads.ts";
 import {
   CUT_AT_BOUND,

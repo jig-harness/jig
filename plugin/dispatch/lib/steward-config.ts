@@ -1,7 +1,12 @@
 import { isMapping } from "../../shared/config-layers.ts";
-import { duration } from "./duration.ts";
+import { duration } from "../../shared/machine-file/duration.ts";
 import { ok } from "../../shared/outcome.ts";
-import { type Checked, flag, invalid, only } from "./machine-values.ts";
+import {
+  type Checked,
+  flag,
+  invalid,
+  only,
+} from "../../shared/machine-file/values.ts";
 import {
   STEWARD_RECORD_KINDS,
   type StewardKindName,

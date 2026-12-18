@@ -25,8 +25,8 @@ import type { MachineAccount } from "../lib/machine-config.ts";
 import {
   providerIdentity,
   setProviderAdmissionHold,
-} from "../lib/provider-account.ts";
-import type { AllowList } from "../lib/provider-allow.ts";
+} from "../../shared/machine-file/provider-account.ts";
+import type { AllowList } from "../../shared/machine-file/provider-allow.ts";
 import { reserveLaunch, spendOf } from "../lib/provider-spend.ts";
 import type { Action } from "../lib/types.ts";
 import { writeWall } from "../lib/walls.ts";

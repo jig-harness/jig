@@ -128,7 +128,7 @@ accounts. Require one binding per pool per host across all roles and state
 roots. Reject local `reserve_for_workers` on a bound account, including an
 overlay. The existing usage-window `reserve` and `outside_consumers` retain
 their separate meanings. An absent `shared_pool` keeps today's behavior.
-Extend [the common fields](../plugin/dispatch/lib/account-fields.ts) and
+Extend [the common fields](../plugin/shared/machine-file/account-fields.ts) and
 both account key lists. No repository may supply these fields.
 
 - **Connected.** A positive base maximum sets the fallback cap. The

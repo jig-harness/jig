@@ -15,7 +15,7 @@ import {
   queueCredentialRequest,
 } from "../lib/credential-state.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerIdentity } from "../../shared/machine-file/provider-account.ts";
 import {
   holdForCredential,
   resolveCredential,

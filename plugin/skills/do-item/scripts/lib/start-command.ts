@@ -10,9 +10,9 @@
  */
 import { parseArgs } from "node:util";
 import {
-  readMachineConfig,
-  type MachineConfig,
-} from "../../../../dispatch/lib/machine-config.ts";
+  readMachineFile,
+  type MachineFile,
+} from "../../../../shared/machine-file/config.ts";
 import { dispatchSection } from "../../../../dispatch/lib/section.ts";
 import { isMapping } from "../../../../shared/config-layers.ts";
 import { consumerRoot } from "../../../../shared/consumer.ts";
@@ -53,7 +53,7 @@ function resolveTarget(
   target: string,
   factory: string | null,
   adapter: string,
-  people: NonNullable<MachineConfig["serve"]>,
+  people: NonNullable<MachineFile["serve"]>,
 ): string {
   const lower = target.toLowerCase();
   if (lower === "factory") {
@@ -189,7 +189,7 @@ function targetIdentity(
   factory: string | null,
   adapter: string,
 ): string {
-  const machine = readMachineConfig();
+  const machine = readMachineFile();
   const needsServed =
     target.toLowerCase() !== "factory" &&
     target.toLowerCase() !== factory?.toLowerCase();

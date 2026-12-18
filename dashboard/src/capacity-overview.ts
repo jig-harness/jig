@@ -10,7 +10,7 @@ import {
   type ServedStage,
   serves,
   SERVED_STAGES,
-} from "../../plugin/dispatch/lib/account-stages.ts";
+} from "../../plugin/shared/machine-file/stages.ts";
 import type {
   LineAccount,
   LineQueued,

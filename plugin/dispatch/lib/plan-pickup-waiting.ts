@@ -1,5 +1,5 @@
 /** How a tick reports a launched session that has waited too long. */
-import { minutes } from "./duration.ts";
+import { minutes } from "../../shared/machine-file/duration.ts";
 import { agentOf } from "./actions/pickup-hold.ts";
 import { isInteractive, type LaunchRecord, targetOf } from "./launches.ts";
 import { pickupNotice } from "./notices.ts";

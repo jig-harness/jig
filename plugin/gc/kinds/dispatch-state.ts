@@ -7,7 +7,7 @@
  */
 import { existsSync } from "node:fs";
 import { reclaimPending } from "../../shared/records/reclaim.ts";
-import { stateRoot } from "../../dispatch/receipts.ts";
+import { stateRoot } from "../../shared/machine-file/state-root.ts";
 import {
   readOnlyStateDb,
   stateDb,

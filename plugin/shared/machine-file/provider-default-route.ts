@@ -1,10 +1,10 @@
 /** Read the routing settings a harness takes from its own account directory. */
-import { codexResponsesConfig } from "../../shared/agent-harness/codex.ts";
+import { codexResponsesConfig } from "../agent-harness/codex.ts";
 import { join } from "node:path";
-import { isMapping } from "../../shared/config-layers.ts";
-import { readBoundedText } from "../../shared/driver-report.ts";
-import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { type Checked, invalid } from "./machine-values.ts";
+import { isMapping } from "../config-layers.ts";
+import { readBoundedText } from "../driver-report.ts";
+import { attempt, failed, ok, type Outcome } from "../outcome.ts";
+import { type Checked, invalid } from "./values.ts";
 import { type Harness, isRoutingVariable } from "./provider-environment.ts";
 
 const SETTINGS_LIMIT = 1024 * 1024;

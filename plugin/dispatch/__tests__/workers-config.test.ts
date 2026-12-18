@@ -7,14 +7,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { duration, localInterval } from "../lib/duration.ts";
+import { duration, localInterval } from "../../shared/machine-file/duration.ts";
 import {
   parseMachineConfigText,
   readMachineConfig,
 } from "../lib/machine-config.ts";
 import { parseOverlap } from "../lib/overlap-config.ts";
 import { dispatchSection } from "../lib/section.ts";
-import { WORKERS_DEFAULTS } from "../lib/workers-config.ts";
+import { WORKERS_DEFAULTS } from "../../shared/machine-file/workers-config.ts";
 
 const tempDirs: string[] = [];
 

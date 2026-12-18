@@ -20,7 +20,7 @@ import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-a
 import type { LabelConfig } from "./labels.ts";
 import { duration } from "./machine-config.ts";
 import { parseOverlap, unknownKeys } from "./overlap-config.ts";
-import { allowedProviders } from "./provider-allow.ts";
+import { allowedProviders } from "../../shared/machine-file/provider-allow.ts";
 import { redriveSection } from "./redrive-config.ts";
 import {
   DEFAULT_REVIEWER_FAILURES_BEFORE_ESCALATION,

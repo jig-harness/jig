@@ -34,7 +34,7 @@ its namespace, stream redaction of a stage's output, removal of the
 original transcripts, the withheld names read once per launch and one
 resolution of the credential per launch. Provider accounts are admitted
 for the built-in harness and provider pairs the routing table names
-(`plugin/dispatch/lib/provider-environment.ts`) and for the compatible
+(`plugin/shared/machine-file/provider-environment.ts`) and for the compatible
 provider profiles whose launch runs through Jig's per-launch
 redirect-refusing loopback forwarder (`anthropic-messages` on `claude-code`
 and `openai-responses` on `codex`); a profile whose harness has no
@@ -451,7 +451,7 @@ The contract of the command:
   home directory, never the directory the wrapper started in, which can be a
   launch's checkout, with only the absolute entries of its `PATH`, and a bare
   name is resolved to its absolute path on that `PATH` before it starts
-  (`plugin/dispatch/lib/credential-command.ts`), so no program planted in a
+  (`plugin/shared/machine-file/credential-command.ts`), so no program planted in a
   checkout runs with the vault's variables.
 - It runs with a small base of the host's environment (`PATH`, the home, the
   user, the locale and the temporary directory) and the variables

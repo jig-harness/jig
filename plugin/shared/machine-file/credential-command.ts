@@ -17,8 +17,8 @@
 import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
 import { delimiter, isAbsolute, relative, resolve, sep } from "node:path";
-import { swallow } from "../../shared/errors.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { swallow } from "../errors.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
 
 /**
  * Whether `path` is absolute and names its root in full: on Windows with its

@@ -3,8 +3,8 @@
  * audit judges the repository's file alone, but the skills on this machine,
  * and `trackerCheck`, also read the user file and the environment.
  */
-import { readMachineConfig } from "../../../../dispatch/lib/machine-config.ts";
-import { briefProfileProblem } from "../../../../dispatch/lib/worker-profiles.ts";
+import { readMachineFile } from "../../../../shared/machine-file/config.ts";
+import { briefProfileProblem } from "../../../../shared/machine-file/worker-profiles.ts";
 import {
   ENV_PREFIX,
   isMapping as isRecord,
@@ -86,10 +86,8 @@ export function machineLayers(config: Config, schema: Schema): Finding[] {
       severity: "warning",
       message: `this machine's ${path}: ${problem}, and a drive here stops on it`,
     });
-  const dispatch = readMachineConfig();
-  const dispatchProblem = !dispatch.ok
-    ? dispatch.failure.reason
-    : dispatch.value?.localProblem;
+  const dispatch = readMachineFile();
+  const dispatchProblem = !dispatch.ok ? dispatch.failure.reason : undefined;
   if (dispatchProblem !== undefined)
     findings.push({
       id: "fact:dispatch-machine-config-invalid",

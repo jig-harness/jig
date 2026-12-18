@@ -1,14 +1,19 @@
 /** Parsing for the machine file's `failures` section (`machine-config.ts`). */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
-import { optionalDuration } from "./duration.ts";
+import { optionalDuration } from "../../shared/machine-file/duration.ts";
 import {
   DEFAULT_STARTUP_THRESHOLD,
   FAILURE_DEFAULTS,
   type FailureGrouping,
   type FailureSettings,
 } from "./failures.ts";
-import { type Checked, count, invalid, only } from "./machine-values.ts";
+import {
+  type Checked,
+  count,
+  invalid,
+  only,
+} from "../../shared/machine-file/values.ts";
 
 const FAILURES_KEYS = [
   "backoff",

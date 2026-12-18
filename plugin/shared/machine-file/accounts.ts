@@ -14,12 +14,12 @@
  * `config_dir` once per vendor, and a provider account's once across every
  * account of both kinds.
  */
-import { harnessNamed } from "../../shared/agent-harness/index.ts";
-import { isMapping } from "../../shared/config-layers.ts";
-import { ok } from "../../shared/outcome.ts";
+import { harnessNamed } from "../agent-harness/index.ts";
+import { isMapping } from "../config-layers.ts";
+import { ok } from "../outcome.ts";
 import { accountName, slotsAndStages } from "./account-fields.ts";
-import { accountReserve, outsideConsumers } from "./account-reserve.ts";
-import type { MachineAccount } from "./machine-config.ts";
+import { accountReserve, outsideConsumers } from "./reserve.ts";
+import type { MachineAccount } from "./config.ts";
 import {
   type Checked,
   distinct,
@@ -29,7 +29,7 @@ import {
   only,
   path,
   text,
-} from "./machine-values.ts";
+} from "./values.ts";
 import {
   type CredentialSettings,
   providerAccount,

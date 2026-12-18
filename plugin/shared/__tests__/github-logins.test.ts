@@ -18,7 +18,7 @@ import {
   REVIEWER,
   uniqueLogins,
 } from "../forge-logins.ts";
-import { servedPeople } from "../../dispatch/lib/serve-config.ts";
+import { servedPeople } from "../machine-file/serve-config.ts";
 import { userOf } from "../outbound/github-owner.ts";
 import { activeUserIn } from "../outbound/github-credential.ts";
 import { isPerson } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";

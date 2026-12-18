@@ -15,17 +15,17 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readHostLocalFile } from "../../shared/host-local-file.ts";
+import { readHostLocalFile } from "../host-local-file.ts";
 import {
-  type MachineConfig,
-  parseMachineConfigText,
-} from "../lib/machine-config.ts";
+  type MachineFile,
+  parseMachineFileText,
+} from "../machine-file/config.ts";
 import {
   briefProfileProblem,
   loadBriefProfiles,
   MAX_PROFILE_BYTES,
   readBriefProfile,
-} from "../lib/worker-profiles.ts";
+} from "../machine-file/worker-profiles.ts";
 
 const tempDirs: string[] = [];
 
@@ -50,8 +50,8 @@ function writeProfile(dir: string, name: string, text: string): string {
   return path;
 }
 
-function machineWith(workers: string): MachineConfig {
-  const parsed = parseMachineConfigText(
+function machineWith(workers: string): MachineFile {
+  const parsed = parseMachineFileText(
     `credential_command: [/bin/true]
 accounts:
   - name: router
@@ -84,7 +84,7 @@ ${workers}
   return parsed.value;
 }
 
-function loaded(machine: MachineConfig, role = "scout") {
+function loaded(machine: MachineFile, role = "scout") {
   const entry = machine.workers?.roles[role];
   if (entry === undefined) throw new Error(`role ${role} is not configured`);
   return loadBriefProfiles(

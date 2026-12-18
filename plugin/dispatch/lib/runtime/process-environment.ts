@@ -15,22 +15,19 @@
  */
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import {
-  credentialVariables,
-  directoryVariables,
   withAccountDirectory,
   type HarnessName,
   harnessOrDefault,
-  isSessionMarker,
 } from "../../../shared/agent-harness/index.ts";
+import { isBlockedVariable } from "../../../shared/machine-file/blocked-variable.ts";
 import { isMapping } from "../../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
-import { HOOK_WORKTREE_ENV } from "../../../shared/worktree-hooks.ts";
 import {
   type ProviderLaunch,
   withoutRouting,
   withoutVariables,
   withProviderVariables,
-} from "../provider-environment.ts";
+} from "../../../shared/machine-file/provider-environment.ts";
 
 export interface ProcessSettings {
   path?: string;
@@ -81,39 +78,6 @@ const BASE = [
 ];
 /** Directory variables: a relative value would name another place once the launch changes to its workspace. */
 const PLACES = new Set(["TMPDIR", "LOCK_ROOT"]);
-const BLOCKED = new Set([
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_CUSTOM_HEADERS",
-  "OPENAI_API_KEY",
-  "CODEX_API_KEY",
-  "CLAUDE_CONFIG_DIR",
-  "CODEX_HOME",
-  "CLAUDECODE",
-  "JIG_LAUNCH",
-  // A pass carrying it would be read as a worktree hook's leftover.
-  HOOK_WORKTREE_ENV,
-  "PATH",
-  "BASH_ENV",
-  "ENV",
-  "NODE_OPTIONS",
-  "BUN_OPTIONS",
-]);
-
-/** Whether the process runtime never passes `name` on: a credential, a directory, a session marker, or what changes the program that runs. */
-export function isBlockedVariable(name: string): boolean {
-  const upper = name.toUpperCase();
-  return (
-    BLOCKED.has(upper) ||
-    directoryVariables().some((v) => v.toUpperCase() === upper) ||
-    credentialVariables().some((v) => v.toUpperCase() === upper) ||
-    isSessionMarker(name) ||
-    isSessionMarker(upper) ||
-    /^(CODEX_|LD_|DYLD_)/.test(upper)
-  );
-}
-
 function isTasksMax(value: unknown): value is number | "infinity" {
   return (
     value === "infinity" ||

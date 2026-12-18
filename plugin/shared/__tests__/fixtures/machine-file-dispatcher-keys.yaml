@@ -1,0 +1,77 @@
+# A machine file that sets every top-level key the captured release's
+# dispatcher reader accepts, the keys kept code does not read among them
+# (the list is that reader's `TOP_KEYS`). The shared reader reads the accounts
+# and credential settings below and leaves every other key alone.
+hub:
+  url: https://hub.example.test
+  fingerprint: "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+runtime: process
+process:
+  path: /usr/local/bin:/usr/bin:/bin
+  env_keep: [LANG]
+  tasks_max: 4096
+  memory_max: 16G
+steward:
+  enabled: false
+serve:
+  - name: example
+    forge: [example-login]
+    tracker:
+      linear: person@example.test
+serve_defaults:
+  linear:ENG: /srv/example/web
+repositories:
+  - path: /srv/example/web
+    stages: [rearm]
+    followup_since: 2026-10-30T00:00:00Z
+    owner: true
+accounts:
+  - name: work
+    vendor: claude
+    config_dir: /srv/example/.claude-work
+    identity: person@example.test
+    max_per_account: 2
+interval: 5m
+wall_backoff: 1h
+runtime_timeout: 1m
+workspace_timeout: 50m
+opens_per_tick: 4
+followup_opens_per_tick: 2
+followup_concurrency: 2
+receipts_days: 30
+unclaimed_after: 15m
+redrive_max: 1
+failures:
+  backoff: 2m
+  backoff_max: 1h
+  notify_after: 3
+dashboard:
+  listen: 127.0.0.1:8765
+  require_token: true
+records:
+  shared: forge
+send: true
+change_probe: true
+probe_share: 0.1
+local_loop:
+  interval: 30s
+load:
+  enforce: false
+priorities:
+  enforce: false
+progress_review:
+  enabled: false
+outbound_share: 0.5
+preflight: [tracker]
+notify:
+  channels: []
+not_settled:
+  backoff: 15m
+  notify_after: 3
+credential_command: [op, read, --no-newline]
+credential_timeout: 10s
+credential_env: [OP_SERVICE_ACCOUNT_TOKEN]
+provider_hosts: {}
+workers:
+  max_concurrency: 4
+detach_idle_holders: false

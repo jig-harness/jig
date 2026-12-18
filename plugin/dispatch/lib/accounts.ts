@@ -119,13 +119,13 @@ import {
 } from "./account-stage-caps.ts";
 export { holdingRecords } from "./slot-holds.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import type { ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "../../shared/machine-file/stages.ts";
 import {
   launchEligibilityRefusal,
   type Tier,
   tierRefusal,
   unservedReason,
-} from "./account-tiers.ts";
+} from "../../shared/machine-file/tiers.ts";
 import {
   evaluateReserve,
   formatWallBlock,
@@ -138,7 +138,7 @@ import { accountWall, latestOf, type Wall } from "./walls.ts";
 import {
   interactiveProviderRefusal,
   providerHold,
-} from "./provider-account.ts";
+} from "../../shared/machine-file/provider-account.ts";
 import { isInteractive } from "./launch-kind.ts";
 import {
   capNote,
@@ -150,7 +150,7 @@ import {
   type AllowList,
   PROVIDER_NOT_ALLOWED,
   providerRefusal,
-} from "./provider-allow.ts";
+} from "../../shared/machine-file/provider-allow.ts";
 import type { Env } from "./pass-environment.ts";
 
 // The environment a pass runs in, and the identity it resolves to, live in

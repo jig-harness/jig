@@ -18,8 +18,8 @@ import {
   type MachineConfig,
   readMachineConfig,
 } from "../dispatch/lib/machine-config.ts";
-import { loadBriefProfiles } from "../dispatch/lib/worker-profiles.ts";
-import { WORKERS_DEFAULTS } from "../dispatch/lib/workers-config.ts";
+import { loadBriefProfiles } from "../shared/machine-file/worker-profiles.ts";
+import { WORKERS_DEFAULTS } from "../shared/machine-file/workers-config.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { openSecretScope } from "../shared/credentials.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";

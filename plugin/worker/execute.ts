@@ -11,18 +11,18 @@ import { answerText, classifyWorkerOutput } from "./classify.ts";
 import { parseClaudeJsonOutput } from "./claude-stream.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { withheldNames } from "../dispatch/lib/credential-env.ts";
+import { withheldNames } from "../shared/machine-file/credential-env.ts";
 import type {
   MachineAccount,
   MachineConfig,
 } from "../dispatch/lib/machine-config.ts";
 import { StageStream } from "../dispatch/lib/stream-redact.ts";
 import { spendOf } from "../dispatch/lib/provider-spend.ts";
-import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
+import { resolvedModelFor } from "../shared/machine-file/worker-profiles.ts";
 import {
   WORKERS_DEFAULTS,
   type WorkerRoleConfig,
-} from "../dispatch/lib/workers-config.ts";
+} from "../shared/machine-file/workers-config.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { opencode } from "../shared/agent-harness/opencode.ts";
 import { swallow } from "../shared/errors.ts";

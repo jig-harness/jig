@@ -11,12 +11,8 @@
  * Either list may name `rearm` as `drive`, its configuration-only name
  * (`shared/stage-aliases.ts`); both read it as `rearm`.
  */
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import {
-  aliasHint,
-  canonicalStage,
-  repeatedStage,
-} from "../../shared/stage-aliases.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
+import { aliasHint, canonicalStage, repeatedStage } from "../stage-aliases.ts";
 
 /** The stages a machine file can enable. */
 const MACHINE_STAGES = [

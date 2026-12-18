@@ -1,7 +1,7 @@
 /** Scalar and list readers used by the dispatcher's machine configuration. */
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../outcome.ts";
 
 export type Checked<T> = Outcome<T, "invalid">;
 

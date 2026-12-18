@@ -31,7 +31,7 @@ import { stateDb } from "../state.ts";
 import type { RepoReport, RetireOutcome } from "../types.ts";
 import { type ApplyState, enforcedDeadlineMs, outOfTime } from "./launch.ts";
 import { currentMs } from "../../../shared/time.ts";
-import { minutes } from "../duration.ts";
+import { minutes } from "../../../shared/machine-file/duration.ts";
 import { OWNER_EFFECT_MS, OWNER_WAIT } from "../owner-effects.ts";
 
 /** What the retire step reads from the tick's notifications. */

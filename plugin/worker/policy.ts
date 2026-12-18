@@ -19,18 +19,18 @@ import type {
   MachineAccount,
   MachineConfig,
 } from "../dispatch/lib/machine-config.ts";
-import { providerHold } from "../dispatch/lib/provider-account.ts";
+import { providerHold } from "../shared/machine-file/provider-account.ts";
 import {
   type AllowList,
   allowedProviders,
   providerRefusal,
-} from "../dispatch/lib/provider-allow.ts";
+} from "../shared/machine-file/provider-allow.ts";
 import { capRefusal, spendOf } from "../dispatch/lib/provider-spend.ts";
-import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
+import { resolvedModelFor } from "../shared/machine-file/worker-profiles.ts";
 import type {
   WorkerRoleConfig,
   WorkersSettings,
-} from "../dispatch/lib/workers-config.ts";
+} from "../shared/machine-file/workers-config.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
 import { codex } from "../shared/agent-harness/codex.ts";

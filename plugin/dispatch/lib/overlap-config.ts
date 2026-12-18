@@ -20,7 +20,7 @@
 import { isMapping } from "../../shared/config-layers.ts";
 import { globProblem } from "../../shared/glob.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { duration } from "./duration.ts";
+import { duration } from "../../shared/machine-file/duration.ts";
 
 /** A path's conflict rate before enough merged pull requests changed it (`file_rate`'s default). */
 export const DEFAULT_FILE_RATE = 0.5;

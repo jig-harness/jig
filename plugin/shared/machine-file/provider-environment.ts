@@ -32,16 +32,16 @@
  * can still set a routing variable inside a pass: that is the checkout's
  * trust, as its hooks are, and the repository's own reviewed files decide it.
  */
-import { SECRET_VARIABLES } from "../../shared/credentials.ts";
-import { Defect } from "../../shared/outcome.ts";
-import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
+import { SECRET_VARIABLES } from "../credentials.ts";
+import { Defect } from "../outcome.ts";
+import { claudeCode } from "../agent-harness/claude-code.ts";
 import {
   CODEX_NAME,
   CODEX_PROFILE_BASE_URL_ENV,
   codex,
-} from "../../shared/agent-harness/codex.ts";
-import { harnessOfProgram } from "../../shared/agent-harness/index.ts";
-import { opencode } from "../../shared/agent-harness/opencode.ts";
+} from "../agent-harness/codex.ts";
+import { harnessOfProgram } from "../agent-harness/index.ts";
+import { opencode } from "../agent-harness/opencode.ts";
 import {
   PROVIDER_IDENTITY_VARIABLE,
   PROVIDER_MODEL_VARIABLE,
