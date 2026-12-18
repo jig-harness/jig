@@ -20,19 +20,20 @@ export type SuiteContract = {
 /**
  * The timing lookups and keys the workflows share. A run pins one snapshot
  * before any suite leg starts and publishes it as `TIMINGS_PIN_ARTIFACT`, a
- * run-scoped artifact every suite leg of every attempt downloads once the pin
- * job has succeeded (`PIN_READY`), so a rerun recovers the pinned snapshot
- * even after a cache eviction. A failed pin makes every suite leg skip the
- * download and fall back to the default split together, so all legs of a run
- * always compute the same shard assignments and checks still run; a failed
- * upload fails the pin job. The first attempt's decision is kept on every
- * attempt: a retry after a successful pin keeps the artifact it published
- * and uploads nothing, while a retry after a failed pin fails the pin job
- * again, so no attempt can change the split a leg already ran. When the
- * retry cannot read the earlier attempt's result, the decision is unknown:
- * the pin job publishes that and fails, and every test leg fails rather
- * than running the default split beside shards that may have used a weighted
- * one. The pin job
+ * run-scoped artifact kept for `PIN_RETENTION_DAYS` (the window in which
+ * GitHub allows a re-run) that every suite leg of every attempt downloads
+ * once the pin job has succeeded (`PIN_READY`), so a rerun recovers the
+ * pinned snapshot even after a cache eviction. On the first attempt a failed
+ * pin makes every suite leg skip the download and fall back to the default
+ * split together, so all legs compute the same shard assignments and checks
+ * still run; a failed upload fails the pin job. The first attempt decides
+ * the split of every attempt: a re-run keeps the artifact the first attempt
+ * published and uploads nothing, and the pin job fails when it cannot
+ * confirm that the first attempt's pin job succeeded (a failed pin, an
+ * unreadable or empty job listing). On a re-run (`PIN_RERUN_UNCONFIRMED`)
+ * every sharded test leg fails unless the pin job succeeded, whatever the
+ * way it failed, rather than running a split that may differ from the
+ * shards that already ran. The pin job
  * looks up the latest shared map through `TIMINGS_RESTORE_PREFIX` under
  * `TIMINGS_PIN_KEY` (a key no job saves), and the refresh job merges onto
  * the latest shared map at refresh time under `TIMINGS_REFRESH_LOOKUP_KEY`,
@@ -49,14 +50,17 @@ export const TIMINGS_UPLOAD_STEP =
   "Upload shard timings for main cache refresh";
 /** The pin job step that keeps an earlier attempt's timing decision. */
 export const PIN_DECISION_STEP = "Keep an earlier attempt's timing decision";
-/** The suite step that fails a test leg when the earlier pin decision is unknown. */
-export const PIN_UNKNOWN_STEP = "Fail when the earlier pin decision is unknown";
+/** The suite step that fails a sharded test leg of a re-run whose pin did not succeed. */
+export const PIN_RERUN_STEP =
+  "Fail a re-run that cannot confirm the pinned timings";
+/** Days the pin artifact is kept: GitHub allows a re-run for 30 days. */
+export const PIN_RETENTION_DAYS = 30;
 
 /** The pin job result a suite leg requires before it reads the pinned snapshot. */
 export const PIN_READY = `needs.${PIN_JOB}.result == 'success'`;
 
-/** The decision a pin job publishes when it cannot read an earlier attempt. */
-export const PIN_UNKNOWN = "unknown";
+/** A re-run whose pin job did not succeed: it cannot confirm the first attempt's split. */
+export const PIN_RERUN_UNCONFIRMED = `github.run_attempt != 1 && needs.${PIN_JOB}.result != 'success'`;
 
 /** The per-job leg prefix on the pin result gate and the timing input. */
 const PIN_LEG: Readonly<Record<string, string>> = {
@@ -76,13 +80,23 @@ export const PIN_DOWNLOAD_IF: Readonly<Record<string, string>> =
     ].map((key) => [key, `\${{ ${PIN_LEG[key] ?? ""}${PIN_READY} }}`]),
   );
 
-/** The guard condition that fails each test leg whose earlier pin decision is unknown. */
-export const PIN_UNKNOWN_IF: Readonly<Record<string, string>> = {
-  "gates.yml gate-set": `\${{ !cancelled() && matrix.part == 'tests' && needs.${PIN_JOB}.outputs.decision == '${PIN_UNKNOWN}' }}`,
-  "gates.yml drive-pr-suite": `\${{ !cancelled() && needs.${PIN_JOB}.outputs.decision == '${PIN_UNKNOWN}' }}`,
-  "nightly.yml platform-gates": `\${{ !cancelled() && matrix.part != 'checks' && ((matrix.os == 'macos' && needs.${PIN_JOB}.outputs.decision_macos == '${PIN_UNKNOWN}') || (matrix.os == 'windows' && needs.${PIN_JOB}.outputs.decision_windows == '${PIN_UNKNOWN}')) }}`,
-  "nightly.yml drive-pr-suite": `\${{ !cancelled() && needs.${PIN_JOB}.outputs.decision_macos == '${PIN_UNKNOWN}' }}`,
-  "nightly.yml drive-pr-suite-windows": `\${{ !cancelled() && needs.${PIN_JOB}.outputs.decision_windows == '${PIN_UNKNOWN}' }}`,
+/** The guard condition that fails each sharded test leg of a re-run whose pin did not succeed. */
+export const PIN_RERUN_IF: Readonly<Record<string, string>> = {
+  "gates.yml gate-set": `\${{ !cancelled() && matrix.part == 'tests' && ${PIN_RERUN_UNCONFIRMED} }}`,
+  "gates.yml drive-pr-suite": `\${{ !cancelled() && ${PIN_RERUN_UNCONFIRMED} }}`,
+  "nightly.yml platform-gates": `\${{ !cancelled() && matrix.part == 'tests' && ${PIN_RERUN_UNCONFIRMED} }}`,
+  "nightly.yml drive-pr-suite": `\${{ !cancelled() && ${PIN_RERUN_UNCONFIRMED} }}`,
+  "nightly.yml drive-pr-suite-windows": `\${{ !cancelled() && ${PIN_RERUN_UNCONFIRMED} }}`,
+};
+
+/**
+ * The one download that may fail without skipping its job's later steps: the
+ * macOS nightly row runs its checks and every test file in one job, so a
+ * failed download there falls back to the default split and never skips the
+ * checks. Every other download is mandatory.
+ */
+export const PIN_DOWNLOAD_OPTIONAL: Readonly<Record<string, string>> = {
+  "nightly.yml platform-gates": `\${{ !matrix.part }}`,
 };
 
 /**

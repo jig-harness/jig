@@ -126,14 +126,16 @@ jobs:
   # fails this job, so every test leg sees this job's result and falls back to
   # the default split together while checks still run.
   #
-  # The first attempt's decision is kept on every attempt: a retry after a
-  # successful pin keeps the artifact it published and uploads nothing, while
-  # a retry after a failed pin fails this job again, so the legs of a retry
-  # use the same default split as the legs that already passed. When a retry
-  # cannot read the earlier attempt's result, the decision is unknown: the
-  # pin job publishes that and fails, and the test legs fail rather than run
-  # the default split beside shards that may have used a weighted one. The
-  # pin artifact is never replaced, so no attempt can change a run's split.
+  # The first attempt decides the split of every attempt. The artifact is
+  # kept for 30 days, the window in which GitHub allows a re-run, so a re-run
+  # always finds it. A re-run keeps the artifact the first attempt published
+  # and uploads nothing, and it fails this job when it cannot confirm that
+  # the first attempt's pin job succeeded: a failed pin, an unreadable or
+  # empty job listing, or a timeout. On a re-run every test leg runs only
+  # after this job succeeded and fails otherwise, so no leg runs a split that
+  # may differ from the shards that already ran; a first attempt never fails
+  # on a missing or unusable map and falls back to the default split. The
+  # pin artifact is never replaced.
   pin-timings:
     name: pin test timings (linux)
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
@@ -143,9 +145,6 @@ jobs:
       contents: read
       # The run's job listing says how an earlier attempt's pin job ended.
       actions: read
-    outputs:
-      # Read by the suite legs so an unknown earlier decision fails them.
-      decision: ${{ steps.decision.outputs.decision }}
     steps:
       # Keep the split the first attempt chose instead of re-deciding from a
       # newer cache map, so every shard of every attempt uses the same map.
@@ -159,23 +158,23 @@ jobs:
           PIN_NAME: pin test timings (linux)
         run: |
           set -euo pipefail
+          # The first attempt's pin job decided every attempt's split.
           if ! matches=$(gh api --paginate \
             "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" \
-            --jq '.jobs[] | select(.name == env.PIN_NAME and (.run_attempt | tonumber) < (env.ATTEMPT | tonumber)) | "\(.run_attempt) \(.conclusion // "none")"'); then
-            echo "decision=unknown" >> "$GITHUB_OUTPUT"
-            echo "::error::could not read an earlier attempt's pin job, so this retry's earlier timing decision is unknown; failing its test legs rather than running the default split beside shards that may have used a weighted one"
+            --jq '.jobs[] | select(.name == env.PIN_NAME and (.run_attempt | tonumber) == 1) | .conclusion // "none"'); then
+            echo "::error::could not read the first attempt's pin job, so this retry cannot confirm which timing split the first attempt used; failing rather than running a split that may differ from the shards that already ran"
             exit 1
           fi
-          earlier=none
-          if [ -n "$matches" ]; then
-            earlier=$(printf '%s\n' "$matches" | sort -n | tail -n 1)
-            earlier=${earlier#* }
+          first=$(printf '%s\n' "$matches" | tail -n 1)
+          if [ -z "$first" ]; then
+            echo "::error::the run's job listing has no first-attempt pin job, so this retry cannot confirm which timing split the first attempt used; failing rather than running a split that may differ from the shards that already ran"
+            exit 1
           fi
-          if [ "$earlier" = success ]; then
+          if [ "$first" = success ]; then
             echo "published=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::an earlier attempt pinned this run's test timings; keeping that snapshot for every retry"
-          elif [ "$earlier" != none ]; then
-            echo "::error::an earlier attempt's pin job ended $earlier, so this run's suite legs ran the default split together; re-run all jobs or push a new commit to balance them"
+            echo "::notice::the first attempt pinned this run's test timings; keeping that snapshot for every retry"
+          else
+            echo "::error::the first attempt's pin job ended $first, so this run's first suite legs ran the default split together; re-run all jobs or push a new commit to balance them"
             exit 1
           fi
       - name: Restore the latest timing snapshot
@@ -207,7 +206,7 @@ jobs:
           name: test-timings-pin-${{ runner.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/test-timings/timings.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
 
   gate-set:
     name: gates (linux, ${{ matrix.part }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
@@ -225,11 +224,11 @@ jobs:
     # and about one for the website steps.
     timeout-minutes: 20
     steps:
-      - name: Fail when the earlier pin decision is unknown
-        if: ${{ !cancelled() && matrix.part == 'tests' && needs.pin-timings.outputs.decision == 'unknown' }}
+      - name: Fail a re-run that cannot confirm the pinned timings
+        if: ${{ !cancelled() && matrix.part == 'tests' && github.run_attempt != 1 && needs.pin-timings.result != 'success' }}
         shell: bash
         run: |
-          echo "::error::could not read an earlier attempt's pin job, so this test leg fails instead of running the default split beside shards that may have used a weighted one"
+          echo "::error::this is a re-run and the pin job did not succeed, so it cannot confirm which timing split the first attempt used; failing this test leg instead of running a split that may differ from the shards that already ran. Re-run all jobs or push a new commit"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -406,11 +405,11 @@ jobs:
     # headroom over that instead of cancelling a green shard at the wire.
     timeout-minutes: 30
     steps:
-      - name: Fail when the earlier pin decision is unknown
-        if: ${{ !cancelled() && needs.pin-timings.outputs.decision == 'unknown' }}
+      - name: Fail a re-run that cannot confirm the pinned timings
+        if: ${{ !cancelled() && github.run_attempt != 1 && needs.pin-timings.result != 'success' }}
         shell: bash
         run: |
-          echo "::error::could not read an earlier attempt's pin job, so this test leg fails instead of running the default split beside shards that may have used a weighted one"
+          echo "::error::this is a re-run and the pin job did not succeed, so it cannot confirm which timing split the first attempt used; failing this test leg instead of running a split that may differ from the shards that already ran. Re-run all jobs or push a new commit"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -19,9 +19,10 @@ import {
   PIN_DOWNLOAD_IF,
   PIN_JOB,
   PIN_READY,
-  PIN_UNKNOWN,
-  PIN_UNKNOWN_IF,
-  PIN_UNKNOWN_STEP,
+  PIN_DOWNLOAD_OPTIONAL,
+  PIN_RERUN_IF,
+  PIN_RERUN_STEP,
+  PIN_RETENTION_DAYS,
   TIMINGS_PIN_ARTIFACT,
   TIMINGS_PIN_KEY,
   TIMINGS_REFRESH_KEY,
@@ -380,14 +381,10 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
       contents: "read",
       actions: "read",
     });
-    expect(pin.outputs, `${name} pin outputs`).toEqual(
-      name === "gates.yml"
-        ? { decision: `\${{ steps.decision.outputs.decision }}` }
-        : {
-            decision_macos: `\${{ matrix.os == 'macos' && steps.decision.outputs.decision || '' }}`,
-            decision_windows: `\${{ matrix.os == 'windows' && steps.decision.outputs.decision || '' }}`,
-          },
-    );
+    // No leg reads a decision output: a pin job that times out or stops
+    // before publishing one must fail a re-run too, so a re-run reads only
+    // the job's result.
+    expect(pin.outputs, `${name} pin outputs`).toBeUndefined();
     const steps = pin.steps ?? [];
     const decision = steps.find((step) => step.name === PIN_DECISION_STEP);
     if (decision === undefined)
@@ -446,11 +443,28 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
       name: TIMINGS_PIN_ARTIFACT,
       path: `\${{ runner.temp }}/test-timings/timings.json`,
       "if-no-files-found": "error",
-      "retention-days": 1,
+      // GitHub allows a re-run of a failed job for 30 days, and a re-run
+      // downloads this artifact, so it must outlive that window.
+      "retention-days": PIN_RETENTION_DAYS,
     });
 
     const refresh = wf.jobs["refresh-timings"];
-    expect(refresh?.if, `${name} refresh`).toContain("refs/heads/main");
+    // The whole condition: dropping `!cancelled()` would skip a refresh when
+    // a leg failed and drop the shards that passed, while a different
+    // comparison or an `|| true` would widen or invert where it publishes.
+    expect(refresh?.if, `${name} refresh`).toBe(
+      name === "gates.yml"
+        ? `\${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`
+        : `\${{ !cancelled() && github.ref == 'refs/heads/main' }}`,
+    );
+    const refreshSave = saveSteps(refresh)[0];
+    expect(refreshSave?.if, `${name} refresh save`).toBe(
+      "steps.merge.outputs.ready == 'true'",
+    );
+    expect(
+      refreshSave?.["continue-on-error"],
+      `${name} refresh save`,
+    ).toBeUndefined();
     expect(restoreSteps(refresh), `${name} refresh restore`).toHaveLength(1);
     expect(restoreSteps(refresh)[0]?.with, `${name} refresh restore`).toEqual({
       path: `\${{ runner.temp }}/test-timings`,
@@ -493,18 +507,40 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
     });
     expect(download?.if, `${key} download`).toBe(PIN_DOWNLOAD_IF[key]);
     expect(download?.if, `${key} download`).toContain(PIN_READY);
-    expect(download?.["continue-on-error"], `${key} download`).toBeUndefined();
+    expect(download?.["continue-on-error"], `${key} download`).toBe(
+      PIN_DOWNLOAD_OPTIONAL[key],
+    );
     const steps = job.steps ?? [];
-    const guard = steps.find((step) => step.name === PIN_UNKNOWN_STEP);
-    if (guard === undefined)
-      throw new Error(`${key} has no unknown guard step`);
-    expect(guard.if, `${key} unknown guard`).toBe(PIN_UNKNOWN_IF[key]);
-    expect(guard.run, `${key} unknown guard`).toContain("exit 1");
-    expect(guard.env, `${key} unknown guard`).toBeUndefined();
+    const guard = steps.find((step) => step.name === PIN_RERUN_STEP);
+    if (guard === undefined) throw new Error(`${key} has no re-run guard step`);
+    expect(guard.if, `${key} re-run guard`).toBe(PIN_RERUN_IF[key]);
+    expect(guard.env, `${key} re-run guard`).toBeUndefined();
+    // The guard fails the leg: it is not best-effort, it runs before the
+    // suite step, and its script really exits nonzero (a script that only
+    // echoes the words would pass a text match).
+    expect(
+      guard["continue-on-error"],
+      `${key} re-run guard must fail the leg`,
+    ).toBeUndefined();
     const suite = steps.find((step) =>
       Object.keys(step.env ?? {}).some((name) => isTimingsEnv(name)),
     );
     if (suite === undefined) throw new Error(`${key} has no suite step`);
+    expect(steps.indexOf(guard), `${key} re-run guard order`).toBeLessThan(
+      steps.indexOf(suite),
+    );
+    expect(guard.run, `${key} re-run guard`).toBeDefined();
+    const guardDir = temp();
+    const guardScript = join(guardDir, "guard.sh");
+    writeFileSync(guardScript, guard.run ?? "");
+    const guardRun = Bun.spawnSync(["bash", "-e", guardScript], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(guardRun, 1, `${key} re-run guard`);
+    expect(guardRun.stdout.toString(), `${key} re-run guard`).toContain(
+      "::error::",
+    );
     expect(
       steps.indexOf(download as WorkflowStep),
       `${key} download order`,
@@ -553,17 +589,16 @@ if (answer === "FAIL" || !args.includes("--paginate") || !args.includes("--jq"))
 const filter = args[args.indexOf("--jq") + 1];
 if (
   !filter.includes("select(.name == env.PIN_NAME") ||
-  !filter.includes(".run_attempt | tonumber") ||
+  !filter.includes("(.run_attempt | tonumber) == 1") ||
   !filter.includes(".conclusion // \\"none\\"")
 ) {
   console.error("gh: fake does not understand filter " + filter);
   process.exit(1);
 }
-const attempt = Number(process.env.ATTEMPT);
 for (const page of answer.pages) {
   for (const job of page.jobs ?? []) {
-    if (job.name === process.env.PIN_NAME && Number(job.run_attempt) < attempt) {
-      process.stdout.write(\`\${job.run_attempt} \${job.conclusion ?? "none"}\\n\`);
+    if (job.name === process.env.PIN_NAME && Number(job.run_attempt) === 1) {
+      process.stdout.write(\`\${job.conclusion ?? "none"}\\n\`);
     }
   }
 }
@@ -597,55 +632,82 @@ for (const page of answer.pages) {
     ["gates.yml", "pin test timings (linux)"],
     ["nightly.yml", "pin test timings (macos)"],
   ] as const) {
+    // The first attempt's pin job decides every attempt, whatever a later
+    // attempt's pin job ended with.
     const success = runStep(workflow, pinName, {
       pages: [
         {
           jobs: [
-            job(pinName, 1, "failure"),
-            job(pinName, 2, "success"),
+            job(pinName, 1, "success"),
+            job(pinName, 2, "failure"),
             job(pinName, 3, null),
           ],
         },
       ],
     });
-    expectSpawnExit(success.result, 0, `${workflow} earlier success`);
-    expect(success.published, `${workflow} earlier success`).toBe(true);
+    expectSpawnExit(success.result, 0, `${workflow} first success`);
+    expect(success.published, `${workflow} first success`).toBe(true);
 
     const paged = runStep(workflow, pinName, {
       pages: [
-        { jobs: [job(pinName, 1, "failure")] },
-        { jobs: [job(pinName, 2, "success")] },
+        { jobs: [job(pinName, 2, "failure")] },
+        { jobs: [job(pinName, 1, "success")] },
       ],
     });
     expectSpawnExit(paged.result, 0, `${workflow} paged success`);
     expect(paged.published, `${workflow} paged success`).toBe(true);
 
-    const failed = runStep(workflow, pinName, {
-      pages: [{ jobs: [job(pinName, 1, "failure")] }],
-    });
-    expectSpawnExit(failed.result, 1, `${workflow} earlier failure`);
-    expect(failed.published, `${workflow} earlier failure`).toBe(false);
-    expect(
-      failed.result.stdout.toString(),
-      `${workflow} earlier failure`,
-    ).toContain("default split");
-
-    const fresh = runStep(workflow, pinName, {
-      pages: [{ jobs: [job(pinName, 3, "success")] }],
-    });
-    expectSpawnExit(fresh.result, 0, `${workflow} no earlier attempt`);
-    expect(fresh.published, `${workflow} no earlier attempt`).toBe(false);
-
-    const unreadable = runStep(workflow, pinName, "FAIL");
-    expectSpawnExit(unreadable.result, 1, `${workflow} unreadable listing`);
-    expect(unreadable.published, `${workflow} unreadable listing`).toBe(false);
-    expect(unreadable.output, `${workflow} unreadable listing`).toContain(
-      `decision=${PIN_UNKNOWN}`,
-    );
-    expect(
-      unreadable.result.stdout.toString(),
-      `${workflow} unreadable listing`,
-    ).toContain("default split");
+    // Every way the first attempt's pin job did not succeed, and every way
+    // the listing cannot say, fails the job without publishing anything: a
+    // failed pin, a missing conclusion, an empty listing, a listing holding
+    // only later attempts, a sibling platform's job, and an unreadable one.
+    const failures: [string, { pages: object[] } | "FAIL", string][] = [
+      [
+        "first attempt failed",
+        {
+          pages: [
+            { jobs: [job(pinName, 1, "failure"), job(pinName, 2, "success")] },
+          ],
+        },
+        "default split",
+      ],
+      [
+        "first attempt cancelled",
+        { pages: [{ jobs: [job(pinName, 1, "cancelled")] }] },
+        "default split",
+      ],
+      [
+        "first attempt has no conclusion",
+        { pages: [{ jobs: [job(pinName, 1, null)] }] },
+        "default split",
+      ],
+      ["empty listing", { pages: [{ jobs: [] }] }, "cannot confirm"],
+      ["no pages", { pages: [] }, "cannot confirm"],
+      [
+        "only later attempts",
+        {
+          pages: [
+            { jobs: [job(pinName, 2, "success"), job(pinName, 3, "success")] },
+          ],
+        },
+        "cannot confirm",
+      ],
+      [
+        "another job's first attempt",
+        { pages: [{ jobs: [job(`${pinName} other`, 1, "success")] }] },
+        "cannot confirm",
+      ],
+      ["unreadable listing", "FAIL", "cannot confirm"],
+    ];
+    for (const [label, answer, message] of failures) {
+      const run = runStep(workflow, pinName, answer);
+      expectSpawnExit(run.result, 1, `${workflow} ${label}`);
+      expect(run.published, `${workflow} ${label}`).toBe(false);
+      expect(run.output, `${workflow} ${label}`).toBe("");
+      expect(run.result.stdout.toString(), `${workflow} ${label}`).toContain(
+        message,
+      );
+    }
   }
 });
 
