@@ -570,6 +570,8 @@ areas:
           - "plugin/dispatch/lib/dashboard-contract.ts"
           - "plugin/shared/forge-logins.ts"
           - "plugin/shared/repo-icon-url.ts"
+          - "plugin/dispatch/dashboard-page/manifest.webmanifest"
+          - "plugin/dispatch/dashboard-page/icons/**"
         command: "bun dashboard/build.ts"
         check: "bun dashboard/build.ts --check"
         parallel: true
@@ -615,6 +617,7 @@ areas:
           - "plugin/skills/changelog/scripts/markdown-blocks.ts"
           - "plugin/skills/changelog/scripts/formats.ts"
           - "plugin/skills/changelog/scripts/config.ts"
+          - "plugin/.claude-plugin/plugin.json"
         command: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --write"
         check: "bun plugin/skills/changelog/scripts/consumer-actions-record.ts --check"
         parallel: true
@@ -640,6 +643,7 @@ areas:
         source:
           - "plugin/skills/docs/scripts/index/generate-index.ts"
           - "plugin/skills/docs/__tests__/fixtures/index/docs/**/*.md"
+          - ".config/jig.yaml"
         command: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts\""
         check: "bun exec \"DOCS_DIR=plugin/skills/docs/__tests__/fixtures/index/docs bun plugin/skills/docs/scripts/index/generate-index.ts --check\""
         parallel: true
@@ -1232,7 +1236,7 @@ areas:
       profile: deep
     generated:
       - outputs: ["bun.lock"]
-        source: ["package.json"]
+        source: ["package.json", "packages/*"]
         command: "bun install"
         check: "bun install --frozen-lockfile --dry-run --silent"
         parallel: true
@@ -1345,7 +1349,7 @@ areas:
       separateSuite: true
     generated:
       - outputs: ["website/bun.lock"]
-        source: ["website/package.json"]
+        source: ["website/package.json", "packages/*"]
         command: "bun install --cwd website"
         check: "bun install --cwd website --frozen-lockfile --dry-run --silent"
         parallel: true
