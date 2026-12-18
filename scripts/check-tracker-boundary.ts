@@ -100,6 +100,15 @@ const RUN = "a run of the `linear` command-line client";
 /** The literal `linear` in any of the three quotes. */
 const LINEAR = String.raw`["'\`]linear["'\`]`;
 
+/** A command line invoking the `linear` client with a known subcommand. */
+const CLI_COMMAND = String.raw`(?<![\w./-])linear[ \t]+(?:api|auth|config|issues?|teams?|projects?|labels?|cycles?|comments?|documents?|milestones?|initiatives?)\b`;
+
+/** Every token and command the boundary check matches contains `linear` in some letter case. */
+const MAY_MENTION_TRACKER = /linear/i;
+
+/** Every branch of `runPattern` requires either a quoted `linear` literal or `CLI_COMMAND`. */
+const MAY_RUN_CLIENT = new RegExp(`${LINEAR}|${CLI_COMMAND}`);
+
 /** Functions that start a process from a program name and its arguments. */
 const LAUNCHERS = [
   "spawn",
@@ -331,7 +340,7 @@ function runPattern(code: string): RegExp {
       String.raw`\(${GAP}${LINEAR}${GAP},${GAP}\[`,
       `${call(launcher)}${PROGRAM}`,
       `${call(modeFirst)}${MODE},${GAP}${PROGRAM}`,
-      String.raw`(?<![\w./-])linear[ \t]+(?:api|auth|config|issues?|teams?|projects?|labels?|cycles?|comments?|documents?|milestones?|initiatives?)\b`,
+      CLI_COMMAND,
     ].join("|"),
     "g",
   );
@@ -344,18 +353,31 @@ export function inScope(path: string): boolean {
   return CODE.test(path) || PLANNING_SKILLS.some((p) => path.startsWith(p));
 }
 
+export interface ViolationOptions {
+  /** Skip scanning files that cannot match any token or command pattern. Default: `true`. */
+  prefilter?: boolean;
+}
+
 /**
  * Every place in a file that holds a token, one finding per token and line;
  * a construct over several lines is reported at the line it starts on.
  */
-export function violations(path: string, text: string): Finding[] {
+export function violations(
+  path: string,
+  text: string,
+  options: ViolationOptions = {},
+): Finding[] {
+  const prefilter = options.prefilter ?? true;
+  if (prefilter && !MAY_MENTION_TRACKER.test(text)) return [];
   const findings: { line: number; order: number; finding: Finding }[] = [];
   const tokens = [
     ...TOKENS.map((t) => ({
       ...t,
       pattern: new RegExp(t.pattern, `${t.pattern.flags}g`),
     })),
-    { what: RUN, pattern: runPattern(text) },
+    ...(!prefilter || MAY_RUN_CLIENT.test(text)
+      ? [{ what: RUN, pattern: runPattern(text) }]
+      : []),
   ];
   tokens.forEach((token, order) => {
     const lines = new Set<number>();
