@@ -5,6 +5,7 @@
 // once at its highest revision. Every time comes from the messages or the
 // fixture's ledger; nothing reads the wall clock.
 import { Database } from "bun:sqlite";
+import { EVENT_FAMILIES } from "./families.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -53,12 +54,15 @@ export interface Ledger {
     host: string;
     leaseId: string;
     generation: number;
+    grantedAtMs: number;
   }[];
   offers: {
     workId: string;
     evidenceRevision: number;
     scope: string;
     scopeRevision: number;
+    criteriaDigest: string;
+    requiredPulls: { forgeId: string; repo: string; prNumber: number }[];
     atMs: number;
   }[];
   verifiedCharges: (ChargeKey & { workId: string })[];
@@ -98,29 +102,41 @@ export function openHub(
   for (const work of ledger.work)
     order.run(work.workId, epic, JSON.stringify({ kind: work.kind }));
   const attempt = db.prepare(
-    `INSERT INTO attempt VALUES ('work',?,?,?,'boot',?,?,0,NULL,NULL,'{}',0)`,
+    `INSERT INTO attempt VALUES ('work',?,?,?,'boot',?,?,0,NULL,NULL,'{}',?)`,
   );
   for (const a of ledger.attempts)
-    attempt.run(a.workId, a.attempt, a.host, a.generation, a.leaseId);
+    attempt.run(
+      a.workId,
+      a.attempt,
+      a.host,
+      a.generation,
+      a.leaseId,
+      a.grantedAtMs,
+    );
   const offer = db.prepare(
-    `INSERT INTO event_record VALUES ('work','offered-scope',?,?,?,?,?)`,
+    `INSERT INTO event_record VALUES ('work','${EVENT_FAMILIES["offered-scope"].name}',?,?,?,?,?)`,
   );
   for (const o of ledger.offers)
     offer.run(
       o.workId,
       o.evidenceRevision,
-      epic,
+      String(o.evidenceRevision),
       o.atMs,
-      JSON.stringify({ scope: o.scope, revision: o.scopeRevision }),
+      JSON.stringify({
+        scope: o.scope,
+        revision: o.scopeRevision,
+        criteriaDigest: o.criteriaDigest,
+        requiredPulls: o.requiredPulls,
+      }),
     );
   const verdict = db.prepare(
-    `INSERT INTO event_record VALUES ('work','published-verdict',?,?,?,?,?)`,
+    `INSERT INTO event_record VALUES ('work','${EVENT_FAMILIES["published-verdict"].name}',?,?,?,?,?)`,
   );
   for (const v of ledger.verdicts)
     verdict.run(
       v.workId,
       v.evidenceRevision,
-      epic,
+      String(v.evidenceRevision),
       v.settledAtMs,
       JSON.stringify({
         disposition: v.disposition,
@@ -231,7 +247,7 @@ export function canonical(value: unknown): string {
  */
 function recordReplay(
   hub: Hub,
-  { label, caller, message }: Arrival,
+  { label, caller, message, at }: Arrival,
   handler: Handler,
 ): boolean {
   const { db } = hub;
@@ -247,7 +263,7 @@ function recordReplay(
   );
   const recorded = db
     .query(`INSERT INTO replay(caller,operation,retry_key,p,payload_digest,op_id,outcome,message_id,received_ms)
-      VALUES (?,?,?,?,?,?,'{}',?,0) ON CONFLICT(caller,operation,retry_key) DO NOTHING`)
+      VALUES (?,?,?,?,?,?,'{}',?,?) ON CONFLICT(caller,operation,retry_key) DO NOTHING`)
     .run(
       caller,
       operation,
@@ -256,14 +272,22 @@ function recordReplay(
       digest,
       tuple(caller, operation, key),
       message.id,
+      at,
     );
   if (recorded.changes > 0) return true;
   const prior = db
     .query(
-      `SELECT payload_digest FROM replay WHERE caller=? AND operation=? AND retry_key=?`,
+      `SELECT payload_digest, received_ms FROM replay WHERE caller=? AND operation=? AND retry_key=?`,
     )
-    .get(caller, operation, key) as { payload_digest: string };
+    .get(caller, operation, key) as {
+    payload_digest: string;
+    received_ms: number;
+  };
   if (prior.payload_digest !== digest) hub.refused.add(label);
+  else if (at < prior.received_ms)
+    db.query(
+      `UPDATE replay SET received_ms=? WHERE caller=? AND operation=? AND retry_key=?`,
+    ).run(at, caller, operation, key);
   return false;
 }
 

@@ -14,7 +14,7 @@ CREATE TABLE replay (
   caller TEXT NOT NULL, operation TEXT NOT NULL, retry_key TEXT NOT NULL,
   p TEXT NOT NULL REFERENCES partition_head, payload_digest TEXT NOT NULL,
   op_id TEXT NOT NULL UNIQUE, outcome TEXT NOT NULL, retain_until BIGINT,
-  message_id TEXT, received_ms BIGINT NOT NULL, PRIMARY KEY(caller,operation,retry_key),
+  message_id TEXT, received_ms BIGINT NOT NULL CHECK(received_ms>=0), PRIMARY KEY(caller,operation,retry_key),
   CHECK(operation NOT IN ('OP-SRC-05','OP-SRC-06','OP-SRC-07') OR message_id IS NOT NULL)
 );
 CREATE UNIQUE INDEX replay_message ON replay(caller,operation,message_id) WHERE message_id IS NOT NULL;
@@ -98,7 +98,7 @@ CREATE INDEX work_offers ON offer(p,work_id,status,offer_id);
 CREATE TABLE attempt (
   p TEXT NOT NULL, work_id TEXT NOT NULL, attempt_no BIGINT NOT NULL, host_id TEXT NOT NULL, boot TEXT NOT NULL,
   generation BIGINT NOT NULL, lease_id TEXT NOT NULL, expires_ms BIGINT NOT NULL,
-  patch_digest TEXT, proposal TEXT, terminal TEXT, granted_ms BIGINT NOT NULL,
+  patch_digest TEXT, proposal TEXT, terminal TEXT, granted_ms BIGINT NOT NULL CHECK(granted_ms>=0),
   PRIMARY KEY(p,work_id,attempt_no), UNIQUE(p,lease_id),
   FOREIGN KEY(p,work_id) REFERENCES work_order
 );
@@ -119,12 +119,19 @@ CREATE TABLE effect (
   CHECK(effect_kind IN ('launch','git.push','forge.write','tracker.write','pr.merge')),
   CHECK((invocation IS NULL) = (status IN ('reserved','abandoned'))),
   CHECK((consumed_ms IS NULL) = (invocation IS NULL)),
+  CHECK(consumed_ms IS NULL OR consumed_ms>=0),
   CHECK(invocation IS NULL OR length(invocation)=32),
   CHECK(effect_kind='launch' OR status NOT IN ('possibly-started','running','settled')),
   CHECK(effect_kind<>'launch' OR status NOT IN ('possibly-sent','confirmed-applied')),
   CHECK(status IN ('reserved','abandoned','possibly-started','running','settled','possibly-sent',
     'confirmed-applied','confirmed-absent','definite-refusal','escalated','operator-resolved'))
 );
+CREATE TRIGGER effect_consumed_ms_stable
+BEFORE UPDATE OF consumed_ms ON effect
+WHEN OLD.consumed_ms IS NOT NULL AND NEW.consumed_ms IS NOT OLD.consumed_ms
+BEGIN
+  SELECT RAISE(ABORT, 'effect consumed time is immutable');
+END;
 CREATE INDEX attempt_effects ON effect(p,work_id,attempt_no,status,reservation);
 CREATE INDEX expiry_due ON effect(p,status,expires_ms,reservation);
 CREATE TABLE exclusive_target (

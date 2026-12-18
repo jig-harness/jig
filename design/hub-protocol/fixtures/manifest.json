@@ -1669,6 +1669,24 @@
         "required"
       ],
       "expectedInstancePath": "/payload/observations/0/approvalEvidence"
+    },
+    {
+      "path": "rejected/effect-consume-override-assignment.json",
+      "schemaRef": "effects.schema.json#/$defs/effectConsumeRequest",
+      "expect": "reject",
+      "description": "Rejects a caller-supplied reviewAssignment override on effect.consume",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload",
+      "expectedAdditionalProperty": "reviewAssignment"
+    },
+    {
+      "path": "rejected/review-assignment-out-of-range.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
+      "expect": "reject",
+      "description": "Rejects a review page whose offset and count exceed total",
+      "expectedSemanticRule": "review-assignment-range"
     }
   ]
 }

@@ -2,22 +2,80 @@
   "$comment": "Regression cases for the Hub's review page admission (ordering-and-recovery.md#review-page-admission), decided by tools/design/hub-page-admission.ts. Each launch case runs at effect.reserve and again at effect.consume. The ids are stable: later implementation batches replay them.",
   "inventories": {
     "inv-a": {
-      "occurrences": ["t1", "t2", "t3", "t4", "t5"],
+      "occurrences": [
+        {
+          "threadId": "t1",
+          "threadRevision": 1
+        },
+        {
+          "threadId": "t2",
+          "threadRevision": 2
+        },
+        {
+          "threadId": "t3",
+          "threadRevision": 3
+        },
+        {
+          "threadId": "t4",
+          "threadRevision": 4
+        },
+        {
+          "threadId": "t5",
+          "threadRevision": 5
+        }
+      ],
       "pages": [[0, 2], [2, 2], [4, 1]],
       "summaryFindings": 0
     },
     "inv-b": {
-      "occurrences": ["t1", "t2", "t3", "t4", "t5"],
+      "occurrences": [
+        {
+          "threadId": "t1",
+          "threadRevision": 1
+        },
+        {
+          "threadId": "t2",
+          "threadRevision": 2
+        },
+        {
+          "threadId": "t3",
+          "threadRevision": 3
+        },
+        {
+          "threadId": "t4",
+          "threadRevision": 4
+        },
+        {
+          "threadId": "t5",
+          "threadRevision": 5
+        }
+      ],
       "pages": [[0, 2], [2, 2], [4, 1]],
       "summaryFindings": 0
     },
     "inv-single": {
-      "occurrences": ["t1", "t2"],
+      "occurrences": [
+        {
+          "threadId": "t1",
+          "threadRevision": 1
+        },
+        {
+          "threadId": "t2",
+          "threadRevision": 2
+        }
+      ],
       "pages": [[0, 2]],
       "summaryFindings": 0
     },
     "inv-summary": {
-      "occurrences": ["s1"],
+      "occurrences": [
+        {
+          "sourceKind": "review",
+          "sourceId": "s1",
+          "sourceRevision": 1,
+          "findingId": "f-s1"
+        }
+      ],
       "pages": [[0, 1]],
       "summaryFindings": 1
     }
@@ -160,7 +218,16 @@
           "offset": 2,
           "count": 2,
           "predecessor": "r1",
-          "digestOf": ["t4", "t3"]
+          "digestOf": [
+            {
+              "threadId": "t4",
+              "threadRevision": 4
+            },
+            {
+              "threadId": "t3",
+              "threadRevision": 3
+            }
+          ]
         }
       },
       "expect": {
@@ -547,7 +614,7 @@
         }
       },
       "expect": {
-        "consume": "effect-forbidden"
+        "consume": "already-consumed"
       }
     },
     {

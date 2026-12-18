@@ -13,6 +13,8 @@ import type {
   Inventory,
   Launch,
   LaunchTarget,
+  Occurrence,
+  PageResult,
   Settlement,
 } from "./hub-page-admission.ts";
 
@@ -27,16 +29,23 @@ interface PageSpec {
   count: number;
   predecessor: string | null;
   total?: number;
-  digestOf?: string[];
+  digestOf?: Occurrence[];
 }
 
 interface LaunchSpec {
   reservationId: string;
   workflow: string;
+  workId?: string;
+  attempt?: number;
   status?: Launch["status"];
   consumedSeq?: number;
-  page?: PageSpec;
-  settled?: { kind: string; exitCode?: number; pageResult?: string };
+  page?: PageSpec | null;
+  settled?: {
+    kind: string;
+    exitCode?: number;
+    pageResult?: "own" | "other";
+    resultDigest?: string;
+  };
 }
 
 interface Common {
@@ -57,7 +66,7 @@ interface LaunchCase extends Common {
 
 interface SettlementCase extends Common {
   reservationId: string;
-  settlement: { kind: string; exitCode?: number; pageResult?: string };
+  settlement: { kind: string; exitCode?: number; pageResult?: "own" | "other" };
   expect: string;
 }
 
@@ -82,12 +91,411 @@ export const GUARDS = {
   proposalCases: ["OP-HOST-07"],
 } as const;
 
-function isPageCases(value: unknown): value is PageCases {
-  return (
-    isRecord(value) &&
-    isRecord(value.inventories) &&
-    Object.keys(GUARDS).every((key) => Array.isArray(value[key]))
+const DECISIONS = new Set([
+  "admitted",
+  "stale-revision",
+  "effect-forbidden",
+  "already-consumed",
+]);
+const SETTLEMENT_DECISIONS = new Set([
+  "recorded",
+  "reconciliation-proof-invalid",
+]);
+const SETTLEMENT_KINDS = new Set([
+  "launch-exited",
+  "definite-refusal",
+  "confirmed-absent",
+]);
+const LAUNCH_STATUSES = new Set([
+  "reserved",
+  "consumed",
+  "abandoned",
+  "expired",
+]);
+
+const nonblank = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+const integer = (value: unknown, min: number, max = Number.MAX_SAFE_INTEGER) =>
+  Number.isSafeInteger(value) &&
+  (value as number) >= min &&
+  (value as number) <= max;
+
+function threadOccurrenceProblem(
+  value: Record<string, unknown>,
+  label: string,
+): string | undefined {
+  const mixed = ["sourceKind", "sourceId", "sourceRevision", "findingId"].some(
+    (key) => value[key] !== undefined,
   );
+  return !nonblank(value.threadId) || !integer(value.threadRevision, 1) || mixed
+    ? `${label}: invalid thread occurrence`
+    : undefined;
+}
+
+function summaryOccurrenceProblem(
+  value: Record<string, unknown>,
+  label: string,
+): string | undefined {
+  const valid =
+    nonblank(value.sourceKind) &&
+    nonblank(value.sourceId) &&
+    nonblank(value.findingId) &&
+    integer(value.sourceRevision, 1);
+  return valid ? undefined : `${label}: invalid summary occurrence`;
+}
+
+function occurrenceProblem(value: unknown, label: string): string | undefined {
+  if (!isRecord(value)) return `${label}: not an occurrence`;
+  return "threadId" in value || "threadRevision" in value
+    ? threadOccurrenceProblem(value, label)
+    : summaryOccurrenceProblem(value, label);
+}
+
+function occurrenceKey(entry: unknown): string {
+  if (isRecord(entry) && "threadId" in entry)
+    return JSON.stringify(["thread", entry.threadId]);
+  if (!isRecord(entry)) return JSON.stringify(entry);
+  return JSON.stringify([
+    "summary",
+    entry.sourceKind,
+    entry.sourceId,
+    entry.findingId,
+  ]);
+}
+
+function occurrenceListProblems(
+  value: unknown,
+  label: string,
+  allowEmpty: boolean,
+): string[] {
+  if (!Array.isArray(value)) return [`${label}: not an occurrence list`];
+  if (!allowEmpty && value.length === 0) return [`${label}: no occurrences`];
+  const problems = value.flatMap((entry, index) => {
+    const problem = occurrenceProblem(entry, `${label}[${index}]`);
+    return problem ? [problem] : [];
+  });
+  if (problems.length > 0) return problems;
+  const keys = value.map(occurrenceKey);
+  return new Set(keys).size === keys.length
+    ? []
+    : [`${label}: duplicate occurrence identity`];
+}
+
+function inventoryProblem(
+  value: Record<string, unknown>,
+  label: string,
+  inventories: Record<string, unknown>,
+  allowUnknownInventory: boolean,
+): string[] {
+  if (!nonblank(value.inventory)) return [`${label}.inventory is not a name`];
+  if (!allowUnknownInventory && !Object.hasOwn(inventories, value.inventory))
+    return [`${label}: unknown inventory ${value.inventory}`];
+  return [];
+}
+
+function pageRangeProblems(
+  value: Record<string, unknown>,
+  label: string,
+): string[] {
+  const problems: string[] = [];
+  if (!integer(value.offset, 0))
+    problems.push(`${label}.offset is not a nonnegative integer`);
+  if (!integer(value.count, 1))
+    problems.push(`${label}.count is not a positive integer`);
+  if (value.predecessor !== null && !nonblank(value.predecessor))
+    problems.push(`${label}.predecessor is not null or a reservation id`);
+  const total = value.total;
+  if (total === undefined) return problems;
+  const fits =
+    integer(total, 1) &&
+    integer(value.offset, 0) &&
+    integer(value.count, 1) &&
+    (value.offset as number) + (value.count as number) <= (total as number);
+  if (!fits) problems.push(`${label}.total is outside the page range`);
+  return problems;
+}
+
+function pageSpecProblems(
+  value: unknown,
+  label: string,
+  inventories: Record<string, unknown>,
+  allowUnknownInventory: boolean,
+): string[] {
+  if (!isRecord(value)) return [`${label}: not a page spec`];
+  return [
+    ...inventoryProblem(value, label, inventories, allowUnknownInventory),
+    ...pageRangeProblems(value, label),
+    ...(value.digestOf === undefined
+      ? []
+      : occurrenceListProblems(value.digestOf, `${label}.digestOf`, false)),
+  ];
+}
+
+function settlementKindProblems(
+  value: Record<string, unknown>,
+  label: string,
+): string[] {
+  const problems: string[] = [];
+  if (value.exitCode !== undefined && !integer(value.exitCode, 0, 255))
+    problems.push(`${label}.exitCode is not 0..255`);
+  if (
+    value.pageResult !== undefined &&
+    value.pageResult !== "own" &&
+    value.pageResult !== "other"
+  )
+    problems.push(`${label}.pageResult is not own or other`);
+  if (value.resultDigest !== undefined && !nonblank(value.resultDigest))
+    problems.push(`${label}.resultDigest is not a digest`);
+  if (value.kind !== "launch-exited" && value.pageResult !== undefined)
+    problems.push(`${label}.pageResult is only for launch-exited`);
+  return problems;
+}
+
+function settledProblems(value: unknown, label: string): string[] {
+  if (!isRecord(value)) return [`${label}: not a settlement spec`];
+  if (!SETTLEMENT_KINDS.has(String(value.kind)))
+    return [`${label}.kind is not a settlement kind`];
+  return settlementKindProblems(value, label);
+}
+
+function optionalTextProblem(
+  value: unknown,
+  key: string,
+  label: string,
+): string | undefined {
+  return value !== undefined && !nonblank(value)
+    ? `${label}.${key} is blank`
+    : undefined;
+}
+
+function optionalIntegerProblem(
+  value: unknown,
+  key: string,
+  label: string,
+): string | undefined {
+  return value !== undefined && !integer(value, 1)
+    ? `${label}.${key} is not a positive integer`
+    : undefined;
+}
+
+function launchIdentityProblems(
+  value: Record<string, unknown>,
+  label: string,
+): string[] {
+  const problems: string[] = [];
+  if (!nonblank(value.reservationId))
+    problems.push(`${label}.reservationId is blank`);
+  if (!nonblank(value.workflow)) problems.push(`${label}.workflow is blank`);
+  for (const problem of [
+    optionalTextProblem(value.workId, "workId", label),
+    optionalIntegerProblem(value.attempt, "attempt", label),
+    optionalIntegerProblem(value.consumedSeq, "consumedSeq", label),
+  ])
+    if (problem !== undefined) problems.push(problem);
+  if (value.status !== undefined && !LAUNCH_STATUSES.has(String(value.status)))
+    problems.push(`${label}.status is not a launch status`);
+  return problems;
+}
+
+function launchSpecProblems(
+  value: unknown,
+  label: string,
+  inventories: Record<string, unknown>,
+  allowUnknownInventory = false,
+): string[] {
+  if (!isRecord(value)) return [`${label}: not a launch spec`];
+  return [
+    ...launchIdentityProblems(value, label),
+    ...(value.page === undefined || value.page === null
+      ? []
+      : pageSpecProblems(
+          value.page,
+          `${label}.page`,
+          inventories,
+          allowUnknownInventory,
+        )),
+    ...(value.settled === undefined
+      ? []
+      : settledProblems(value.settled, `${label}.settled`)),
+  ];
+}
+
+function namesListProblem(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  return Array.isArray(value) && value.every(nonblank)
+    ? undefined
+    : `${label} is not a list of names`;
+}
+
+function servedProblems(
+  value: unknown,
+  label: string,
+  inventories: Record<string, unknown>,
+): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((name) =>
+    nonblank(name) && !Object.hasOwn(inventories, name)
+      ? [`${label}: serves unknown inventory ${name}`]
+      : [],
+  );
+}
+
+function commonProblems(
+  value: Record<string, unknown>,
+  label: string,
+  inventories: Record<string, unknown>,
+): string[] {
+  const problems: string[] = [];
+  if (!nonblank(value.id)) problems.push(`${label}.id is blank`);
+  if (!nonblank(value.description))
+    problems.push(`${label}.description is blank`);
+  for (const key of ["served", "expired"] as const) {
+    const problem = namesListProblem(value[key], `${label}.${key}`);
+    if (problem !== undefined) problems.push(problem);
+  }
+  problems.push(...servedProblems(value.served, label, inventories));
+  if (!Array.isArray(value.launches)) {
+    problems.push(`${label}.launches is not a list`);
+    return problems;
+  }
+  value.launches.forEach((spec, index) => {
+    problems.push(
+      ...launchSpecProblems(spec, `${label}.launches[${index}]`, inventories),
+    );
+  });
+  return problems;
+}
+
+function inventoryProblems(name: string, spec: unknown): string[] {
+  if (!isRecord(spec)) return [`inventory ${name}: not an object`];
+  const problems = nonblank(name) ? [] : ["inventory has a blank name"];
+  problems.push(
+    ...occurrenceListProblems(
+      spec.occurrences,
+      `inventory ${name}.occurrences`,
+      false,
+    ),
+  );
+  if (!integer(spec.summaryFindings, 0))
+    problems.push(`inventory ${name}.summaryFindings is not a count`);
+  problems.push(...inventoryPagesProblems(name, spec));
+  return problems;
+}
+
+function inventoryPagesProblems(
+  name: string,
+  spec: Record<string, unknown>,
+): string[] {
+  if (!Array.isArray(spec.pages))
+    return [`inventory ${name}.pages is not a list`];
+  const length = Array.isArray(spec.occurrences) ? spec.occurrences.length : 0;
+  return spec.pages.flatMap((page, index) => {
+    const label = `inventory ${name}.pages[${index}]`;
+    const bounded =
+      Array.isArray(page) &&
+      page.length === 2 &&
+      integer(page[0], 0) &&
+      integer(page[1], 1) &&
+      (page[0] as number) + (page[1] as number) <= length;
+    return bounded ? [] : [`${label}: not a bounded page`];
+  });
+}
+
+function launchExpectationProblems(expect: unknown, label: string): string[] {
+  if (!isRecord(expect)) return [`${label}.expect is not an object`];
+  const problems: string[] = [];
+  if (!DECISIONS.has(String(expect.consume)))
+    problems.push(`${label}.expect.consume is not a decision`);
+  if (expect.reserve !== undefined && !DECISIONS.has(String(expect.reserve)))
+    problems.push(`${label}.expect.reserve is not a decision`);
+  return problems;
+}
+
+function launchCaseProblems(
+  item: Record<string, unknown>,
+  label: string,
+  inventories: Record<string, unknown>,
+): string[] {
+  const expect = isRecord(item.expect) ? item.expect : {};
+  const refused =
+    expect.consume === "effect-forbidden" &&
+    (expect.reserve === undefined || expect.reserve === "effect-forbidden");
+  const problems: string[] = [
+    ...launchSpecProblems(item.launch, `${label}.launch`, inventories, refused),
+    ...launchExpectationProblems(item.expect, label),
+  ];
+  if (
+    item.expireBeforeConsume !== undefined &&
+    (!Array.isArray(item.expireBeforeConsume) ||
+      !item.expireBeforeConsume.every(nonblank))
+  )
+    problems.push(`${label}.expireBeforeConsume is not a list of names`);
+  return problems;
+}
+
+function settlementCaseProblems(
+  item: Record<string, unknown>,
+  label: string,
+): string[] {
+  const problems = nonblank(item.reservationId)
+    ? []
+    : [`${label}.reservationId is blank`];
+  problems.push(...settledProblems(item.settlement, `${label}.settlement`));
+  if (!SETTLEMENT_DECISIONS.has(String(item.expect)))
+    problems.push(`${label}.expect is not a settlement decision`);
+  return problems;
+}
+
+function caseItemProblems(
+  key: string,
+  item: Record<string, unknown>,
+  label: string,
+  inventories: Record<string, unknown>,
+): string[] {
+  const problems = commonProblems(item, label, inventories);
+  if (key === "launchCases")
+    return [...problems, ...launchCaseProblems(item, label, inventories)];
+  if (key === "settlementCases")
+    return [...problems, ...settlementCaseProblems(item, label)];
+  return DECISIONS.has(String(item.expect))
+    ? problems
+    : [...problems, `${label}.expect is not a decision`];
+}
+
+function caseListProblems(
+  key: string,
+  list: readonly unknown[],
+  inventories: Record<string, unknown>,
+): string[] {
+  const problems: string[] = [];
+  list.forEach((item, index) => {
+    if (!isRecord(item)) {
+      problems.push(`${key}[${index}]: not an object`);
+      return;
+    }
+    const label = nonblank(item.id) ? item.id : `${key}[${index}]`;
+    problems.push(...caseItemProblems(key, item, label, inventories));
+  });
+  return problems;
+}
+
+function caseProblems(value: unknown): string[] {
+  if (!isRecord(value)) return ["not an object"];
+  const problems: string[] = [];
+  if (!isRecord(value.inventories))
+    problems.push("inventories is not an object");
+  const inventories = isRecord(value.inventories) ? value.inventories : {};
+  for (const [name, spec] of Object.entries(inventories))
+    problems.push(...inventoryProblems(name, spec));
+  for (const key of Object.keys(GUARDS)) {
+    const list = value[key];
+    if (!Array.isArray(list)) {
+      problems.push(`${key} is not a list`);
+      continue;
+    }
+    problems.push(...caseListProblems(key, list, inventories));
+  }
+  return problems;
 }
 
 /** The case file, or an empty set carrying the reason it could not load. */
@@ -99,7 +507,11 @@ export function loadPageCases(path: string): PageCases {
   } catch (error) {
     cause = error instanceof Error ? error.message : String(error);
   }
-  if (isPageCases(value)) return value;
+  if (value !== undefined) {
+    const problems = caseProblems(value);
+    if (problems.length === 0) return value as PageCases;
+    cause = problems[0] ?? cause;
+  }
   return {
     inventories: {},
     launchCases: [],
@@ -131,27 +543,71 @@ export function caseIds(
   ];
 }
 
-function assignment(cases: PageCases, page: PageSpec): Assignment {
+const WORK_ID = "work-page";
+const ATTEMPT = 1;
+const OWN_RESULT_DIGEST = `sha256:${"c".repeat(64)}`;
+const OTHER_RESULT_DIGEST = `sha256:${"d".repeat(64)}`;
+const OTHER_ASSIGNMENT_DIGEST = `sha256:${"e".repeat(64)}`;
+
+function assignment(
+  cases: PageCases,
+  page: PageSpec,
+  workId: string,
+  attempt: number,
+): Assignment {
   const occurrences = cases.inventories[page.inventory]?.occurrences ?? [];
   const own = occurrences.slice(page.offset, page.offset + page.count);
+  const total = page.total ?? occurrences.length;
+  const orderId = `order-${page.offset}`;
+  const targets = page.digestOf ?? own;
   return {
     inventoryDigest: page.inventory,
     offset: page.offset,
     count: page.count,
-    total: page.total ?? occurrences.length,
-    orderId: `order-${page.offset}`,
-    assignmentDigest: reference.pageDigest(page.digestOf ?? own),
+    total,
+    orderId,
+    assignmentDigest: reference.pageDigest({
+      workId,
+      attempt,
+      inventoryDigest: page.inventory,
+      offset: page.offset,
+      count: page.count,
+      total,
+      orderId,
+      targets,
+    }),
     predecessorReservationId: page.predecessor,
   };
 }
 
 function target(cases: PageCases, spec: LaunchSpec): LaunchTarget {
+  const workId = spec.workId ?? WORK_ID;
+  const attempt = spec.attempt ?? ATTEMPT;
   return spec.page
     ? {
         workflow: spec.workflow,
-        reviewAssignment: assignment(cases, spec.page),
+        workId,
+        attempt,
+        reviewAssignment: assignment(cases, spec.page, workId, attempt),
       }
-    : { workflow: spec.workflow };
+    : { workflow: spec.workflow, workId, attempt };
+}
+
+function pageResultOf(
+  page: Assignment | undefined,
+  spec: NonNullable<LaunchSpec["settled"]>,
+): PageResult | undefined {
+  if (spec.pageResult === "own")
+    return {
+      assignmentDigest: page?.assignmentDigest ?? `sha256:${"0".repeat(64)}`,
+      resultDigest: spec.resultDigest ?? OWN_RESULT_DIGEST,
+    };
+  if (spec.pageResult === "other")
+    return {
+      assignmentDigest: OTHER_ASSIGNMENT_DIGEST,
+      resultDigest: spec.resultDigest ?? OTHER_RESULT_DIGEST,
+    };
+  return undefined;
 }
 
 function settlement(
@@ -160,12 +616,7 @@ function settlement(
 ): Settlement {
   if (spec.kind !== "launch-exited")
     return { kind: spec.kind as "definite-refusal" | "confirmed-absent" };
-  const result =
-    spec.pageResult === "own"
-      ? page?.assignmentDigest
-      : spec.pageResult === undefined
-        ? undefined
-        : reference.pageDigest([spec.pageResult]);
+  const result = pageResultOf(page, spec);
   return {
     kind: "launch-exited",
     exitCode: spec.exitCode ?? 0,
@@ -265,7 +716,9 @@ export function runPageCases(
   });
   const settled = cases.settlementCases.flatMap((c) => {
     const page = c.launches.find((l) => l.reservationId === c.reservationId);
-    const own = page?.page ? assignment(cases, page.page) : undefined;
+    const own = page?.page
+      ? assignment(cases, page.page, WORK_ID, ATTEMPT)
+      : undefined;
     const got = model.settle(
       state(cases, c),
       c.reservationId,

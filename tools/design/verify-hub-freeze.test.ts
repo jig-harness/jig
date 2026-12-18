@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import * as reference from "./hub-page-admission.ts";
+import { checkAuthority } from "../../design/hub-storage/check-authority.ts";
+import { checkStorage } from "../../design/hub-storage/check.ts";
 import { checkFreezeInputs } from "./hub-freeze-checks.ts";
 import {
   INPUT_SET,
@@ -21,6 +23,7 @@ import {
   readInputSet,
   refreshed,
   staleFields,
+  versionProblems,
 } from "./hub-freeze-inputs.ts";
 import {
   loadPageCases,
@@ -175,10 +178,10 @@ describe("freeze inputs", () => {
         edit(root, "design/hub-storage/operations.md", (t) =>
           t.replace(
             "The registry controls scope.",
-            "Keep audits in the `audit` family. The registry controls scope.",
+            "Keep diagnostics in the `legend` family. The registry controls scope.",
           ),
         ),
-      /event_record family audit: not registered/,
+      /event_record family legend: not registered/,
     ],
     [
       "the reserve target loses the page binding",
@@ -350,11 +353,257 @@ describe("freeze inputs", () => {
   });
 });
 
+describe("freeze checks beyond the editable lists", () => {
+  test("a coordinated first-deployment deletion still blocks", () => {
+    const root = inputsCopy();
+    const fact = "Provider charge";
+    edit(root, "design/hub-storage/fact-matrix.md", (t) =>
+      t
+        .split("\n")
+        .filter((line) => !line.startsWith(`| ${fact} |`))
+        .join("\n"),
+    );
+    editJson<InputSet>(root, INPUT_SET, (set) => {
+      set.firstDeploymentFacts = set.firstDeploymentFacts.filter(
+        (entry) => entry !== fact,
+      );
+    });
+    regenerate(root);
+    const found = problems(root).join("\n");
+    expect(found).toContain(
+      "Provider charge: required first-deployment fact missing from the input set",
+    );
+    expect(found).toContain(
+      "Provider charge: required from the first deployment but missing from the fact matrix",
+    );
+  });
+
+  test("the mandatory input inventory cannot shrink to empty", () => {
+    const root = inputsCopy();
+    editJson<InputSet>(root, INPUT_SET, (set) => {
+      set.inputs = set.inputs.filter(
+        (input) => input.path !== "design/hub-protocol/catalog.md",
+      );
+    });
+    regenerate(root);
+    expect(problems(root).join("\n")).toContain(
+      "mandatory input design/hub-protocol/catalog.md is missing from the input set",
+    );
+  });
+
+  test("an out-of-root input is refused before hashing", () => {
+    const root = inputsCopy();
+    editJson<InputSet>(root, INPUT_SET, (set) => {
+      set.inputs.push({
+        path: "../../etc/passwd",
+        role: "bad",
+        sha256: "0".repeat(64),
+      });
+    });
+    expect(problems(root).join("\n")).toContain(
+      "input ../../etc/passwd is outside the root",
+    );
+  });
+
+  test("a nested malformed entry fails shape parsing", () => {
+    const root = inputsCopy();
+    editJson<InputSet>(root, INPUT_SET, (set) => {
+      const first = set.deferrals[0];
+      if (first) first.settledBy = "";
+    });
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "tools/design/verify-hub-freeze.ts",
+        "--write",
+        "--root",
+        root,
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toMatch(/not the input set shape/);
+  });
+
+  test("a required regression pins its guards and expectation", () => {
+    const root = inputsCopy();
+    editJson<PageCases>(root, PAGE_CASES, (cases) => {
+      const skipped = cases.launchCases.find((c) => c.id === "page-skipped");
+      if (skipped) skipped.expect = { consume: "effect-forbidden" };
+    });
+    regenerate(root);
+    expect(problems(root).join("\n")).toContain(
+      "required regression page-skipped: guards differ from the pinned OP-EFF-01, OP-EFF-02",
+    );
+  });
+
+  test("duplicate and bodyless family rows are refused", () => {
+    const root = inputsCopy();
+    edit(root, "design/hub-storage/README.md", (t) => {
+      const row = t
+        .split("\n")
+        .find((line) => line.startsWith("| `approval` |"));
+      expect(row).toBeDefined();
+      return t.replace(`${row}\n`, `${row}\n${row}\n`);
+    });
+    const found = problems(root).join("\n");
+    expect(found).toContain("event_record family approval: registered twice");
+  });
+
+  test("an unknown reader operation is refused", () => {
+    const root = inputsCopy();
+    edit(root, "design/hub-storage/README.md", (t) =>
+      t.replace(
+        "| `OP-SRC-03`, `OP-SRC-06` and the approval",
+        "| `OP-SRC-99`, `OP-SRC-06` and the approval",
+      ),
+    );
+    expect(problems(root).join("\n")).toContain(
+      "event_record family approval: unknown reader OP-SRC-99",
+    );
+  });
+
+  test("version advances only on change against the trusted base", () => {
+    const root = inputsCopy();
+    const base = readInputSet(root);
+    const unchanged = refreshed(root, base, base);
+    expect(unchanged.version).toBe(base.version);
+    expect(versionProblems(unchanged, base)).toEqual([]);
+    expect(
+      versionProblems({ ...unchanged, version: base.version + 1 }, base)[0],
+    ).toMatch(/version must be/);
+    const changed: InputSet = {
+      ...base,
+      requiredWorkflows: [...base.requiredWorkflows, "skill:extra"],
+    };
+    const next = refreshed(root, changed, base);
+    expect(next.version).toBe(base.version + 1);
+    expect(versionProblems(next, base)).toEqual([]);
+    expect(
+      versionProblems({ ...next, version: base.version }, base)[0],
+    ).toMatch(/version must be/);
+  });
+
+  test("the storage verifiers run again after a mutation", async () => {
+    const root = inputsCopy();
+    await checkStorage(root);
+    checkAuthority(root);
+    edit(root, "design/hub-storage/fact-matrix.md", (t) =>
+      t.replace("**Stored.**", "**Deferred.**"),
+    );
+    await expect(checkStorage(root)).rejects.toThrow();
+    edit(root, "design/hub-storage/authority.sql", (t) =>
+      t.replace("CHECK(received_ms>=0)", ""),
+    );
+    expect(() => checkAuthority(root)).toThrow();
+  });
+
+  test("deferred handoff keeps optional replay diagnostics", () => {
+    const root = inputsCopy();
+    editJson<PageCases>(root, PAGE_CASES, (cases) => {
+      const first = cases.launchCases[0];
+      if (first) cases.launchCases.push(structuredClone(first));
+    });
+    editJson<InputSet>(root, INPUT_SET, (set) => {
+      set.pageHandoff = "deferred";
+    });
+    regenerate(root);
+    expect(problems(root).join("\n")).toContain("case id listed twice");
+  });
+});
+
 describe("review page admission regressions", () => {
   const cases = loadPageCases(join(ROOT, PAGE_CASES));
 
   test("the reference model decides every case as recorded", () => {
     expect(runPageCases(cases)).toEqual([]);
+  });
+
+  test("page digest uses the documented structured input", () => {
+    const thread = { threadId: "t1", threadRevision: 2 };
+    const finding = {
+      sourceKind: "review",
+      sourceId: "s1",
+      sourceRevision: 4,
+      findingId: "f1",
+    };
+    const input = {
+      workId: "w7",
+      attempt: 3,
+      inventoryDigest: `sha256:${"5".repeat(64)}`,
+      offset: 0,
+      count: 2,
+      total: 3,
+      orderId: "order-0",
+      targets: [thread, finding],
+    };
+    expect(reference.pageDigest(input)).toBe(
+      "sha256:a340415ef1cce3923893b99f4cf1d61dff9b21b42b99d08ff71f5a342419d0ca",
+    );
+    expect(reference.pageDigest({ ...input, orderId: "order-1" })).toBe(
+      "sha256:a3b420d41b6e11deacc4f093a753a3309b1e692b13a6790ae4811170d5a25716",
+    );
+    expect(
+      reference.pageDigest({
+        ...input,
+        targets: [thread, { ...finding, sourceRevision: 5 }],
+      }),
+    ).toBe(
+      "sha256:dcd488f6b22978d5065e59155d7f8f557cb24e40bfedcbf1f4cad0a2ee4f39a2",
+    );
+  });
+
+  test("a settlement records both page result commitments", () => {
+    const assignment = {
+      inventoryDigest: "inv-a",
+      offset: 0,
+      count: 2,
+      total: 5,
+      orderId: "order-0",
+      assignmentDigest: `sha256:${"1".repeat(64)}`,
+      predecessorReservationId: null,
+    };
+    const launch = {
+      reservationId: "r1",
+      target: {
+        workflow: "review.respond",
+        workId: "w1",
+        attempt: 1,
+        reviewAssignment: assignment,
+      },
+      status: "consumed" as const,
+      consumedSeq: 1,
+    };
+    const state = { inventories: [], launches: [launch] };
+    expect(
+      reference.settle(state, "r1", {
+        kind: "launch-exited",
+        exitCode: 0,
+        pageResult: {
+          assignmentDigest: assignment.assignmentDigest,
+          resultDigest: `sha256:${"2".repeat(64)}`,
+        },
+      }),
+    ).toBe("recorded");
+    expect(
+      reference.settle(state, "r1", {
+        kind: "launch-exited",
+        exitCode: 0,
+        pageResult: {
+          assignmentDigest: assignment.assignmentDigest,
+          resultDigest: "",
+        },
+      }),
+    ).toBe("reconciliation-proof-invalid");
+    expect(
+      reference.consume(
+        {
+          ...state,
+          launches: [{ ...launch, status: "consumed" }],
+        },
+        "r1",
+      ),
+    ).toBe("already-consumed");
   });
 
   const unsafe: [string, Partial<Model>, RegExp][] = [

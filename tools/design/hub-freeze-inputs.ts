@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { canonical } from "../../design/hub-storage/replay-delivery.ts";
 import { isRecord } from "../../lib/record.ts";
 import { caseIds, loadPageCases } from "./hub-page-cases.ts";
@@ -19,6 +19,37 @@ export const PAGE_CASES = "design/hub-protocol/page-admission-cases.json";
 export const REPLAY_BATCHES = [
   "shared reservation and consumption",
   "first end-to-end managed loop",
+] as const;
+
+/**
+ * The independently reviewed mandatory inventory. Deleting an entry from the
+ * editable set cannot remove it from the freeze, and an empty inventory can
+ * never pass.
+ */
+export const MANDATORY_INPUTS = [
+  "design/hub-protocol/README.md",
+  "design/hub-protocol/catalog.md",
+  "design/hub-protocol/catalog-identity-and-sources.md",
+  "design/hub-protocol/catalog-host-and-worker.md",
+  "design/hub-protocol/catalog-effects-and-extensions.md",
+  "design/hub-protocol/ordering-and-recovery.md",
+  "design/hub-protocol/traces.md",
+  "design/hub-protocol/verification-matrix.md",
+  "design/hub-protocol/dashboard-ux-inputs.md",
+  "design/hub-protocol/typebox-blueprint.md",
+  "design/hub-protocol/schemas",
+  "design/hub-protocol/fixtures",
+  "design/hub-protocol/page-admission-cases.json",
+  "tools/design/hub-page-admission.ts",
+  "design/hub-storage/authority.sql",
+  "design/hub-storage/inventory.sql",
+  "design/hub-storage/anchor.sql",
+  "design/hub-storage/operations.md",
+  "design/hub-storage/README.md",
+  "design/hub-storage/fact-matrix.md",
+  "design/hub-parity/workflows.json",
+  "design/hub-parity/cases",
+  "design/hub-parity/review-cases",
 ] as const;
 
 export interface Input {
@@ -52,6 +83,13 @@ export interface Regression {
   replayedBy: readonly string[];
 }
 
+/** The operation and safety expectation a mandatory regression pins. */
+export interface RequiredRegression {
+  id: string;
+  guards: readonly string[];
+  expect: string | { reserve?: string; consume: string };
+}
+
 export interface InputSet {
   $comment?: string;
   version: number;
@@ -63,8 +101,8 @@ export interface InputSet {
   deferrals: Deferral[];
   unsupported: Unsupported[];
   conflicts: Conflict[];
-  /** Regression case ids the case file must keep; people edit this list. */
-  requiredRegressions: string[];
+  /** Regression case ids the case file must keep, with pinned expectations. */
+  requiredRegressions: RequiredRegression[];
   regressions: Regression[];
 }
 
@@ -91,9 +129,15 @@ function files(dir: string): string[] {
 export function inputDigest(root: string, path: string): string {
   const full = join(root, path);
   if (!statSync(full).isDirectory()) return fileDigest(full);
+  const entries = files(full)
+    .map((file) => ({
+      path: relative(full, file).split("\\").join("/"),
+      file,
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return sha256(
-    files(full)
-      .map((file) => `${relative(full, file)}\0${fileDigest(file)}\n`)
+    entries
+      .map(({ path: rel, file }) => `${rel}\0${fileDigest(file)}\n`)
       .join(""),
   );
 }
@@ -129,19 +173,162 @@ const LISTS = [
   "regressions",
 ] as const;
 
+const nonblank = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+const isDigest = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const uniqueProblems = (values: readonly string[], label: string): string[] => {
+  const seen = new Set<string>();
+  return values.flatMap((value) => {
+    const repeated = seen.has(value);
+    seen.add(value);
+    return repeated ? [`${label} ${value} is duplicated`] : [];
+  });
+};
+
+interface EntryResult {
+  id?: string;
+  problems: string[];
+}
+
+function checkInputEntry(entry: unknown, label: string): EntryResult {
+  if (
+    !isRecord(entry) ||
+    !nonblank(entry.path) ||
+    !nonblank(entry.role) ||
+    !isDigest(entry.sha256)
+  )
+    return { problems: [`${label}: not an input with path, role and sha256`] };
+  return { id: entry.path, problems: [] };
+}
+
+function checkTextEntry(entry: unknown, label: string): EntryResult {
+  return nonblank(entry)
+    ? { id: entry, problems: [] }
+    : { problems: [`${label}: not nonblank text`] };
+}
+
+function checkDeferralEntry(entry: unknown, label: string): EntryResult {
+  if (
+    !isRecord(entry) ||
+    !nonblank(entry.fact) ||
+    !nonblank(entry.withheld) ||
+    !nonblank(entry.recoverableFrom) ||
+    !nonblank(entry.settledBy)
+  )
+    return { problems: [`${label}: not a complete deferral`] };
+  return { id: entry.fact, problems: [] };
+}
+
+function checkUnsupportedEntry(entry: unknown, label: string): EntryResult {
+  if (!isRecord(entry) || !nonblank(entry.fact) || !nonblank(entry.withheld))
+    return { problems: [`${label}: not a complete unsupported measure`] };
+  return { id: entry.fact, problems: [] };
+}
+
+function checkConflictEntry(entry: unknown, label: string): EntryResult {
+  if (
+    !isRecord(entry) ||
+    !nonblank(entry.id) ||
+    (entry.status !== "open" && entry.status !== "resolved") ||
+    !nonblank(entry.subject) ||
+    typeof entry.resolution !== "string" ||
+    (entry.status === "resolved" && !nonblank(entry.resolution))
+  )
+    return { problems: [`${label}: not a conflict with a closed status`] };
+  return { id: entry.id, problems: [] };
+}
+
+function expectationProblems(id: string, expect: unknown): string[] {
+  if (isRecord(expect)) {
+    const problems = nonblank(expect.consume)
+      ? []
+      : [`${id}: consume expectation is blank`];
+    if (expect.reserve !== undefined && !nonblank(expect.reserve))
+      problems.push(`${id}: reserve expectation is blank`);
+    return problems;
+  }
+  return nonblank(expect) ? [] : [`${id}: missing expectation`];
+}
+
+function checkRequiredRegressionEntry(
+  entry: unknown,
+  label: string,
+): EntryResult {
+  if (!isRecord(entry) || !nonblank(entry.id))
+    return { problems: [`${label}: missing regression id`] };
+  const problems: string[] = [];
+  if (
+    !Array.isArray(entry.guards) ||
+    entry.guards.length === 0 ||
+    !entry.guards.every(nonblank)
+  )
+    problems.push(`${entry.id}: guards are not nonblank terms`);
+  problems.push(...expectationProblems(entry.id, entry.expect));
+  return { id: entry.id, problems };
+}
+
+function checkRegressionEntry(entry: unknown, label: string): EntryResult {
+  if (
+    !isRecord(entry) ||
+    !nonblank(entry.id) ||
+    !Array.isArray(entry.guards) ||
+    !entry.guards.every(nonblank) ||
+    !Array.isArray(entry.replayedBy) ||
+    entry.replayedBy.length === 0 ||
+    !entry.replayedBy.every(nonblank)
+  )
+    return { problems: [`${label}: not a regression with guards and batches`] };
+  return { id: entry.id, problems: [] };
+}
+
+const ENTRY_CHECKS: Record<
+  (typeof LISTS)[number],
+  (entry: unknown, label: string) => EntryResult
+> = {
+  inputs: checkInputEntry,
+  requiredWorkflows: checkTextEntry,
+  firstDeploymentFacts: checkTextEntry,
+  deferrals: checkDeferralEntry,
+  unsupported: checkUnsupportedEntry,
+  conflicts: checkConflictEntry,
+  requiredRegressions: checkRequiredRegressionEntry,
+  regressions: checkRegressionEntry,
+};
+
+function entryProblems(
+  key: (typeof LISTS)[number],
+  value: readonly unknown[],
+): string[] {
+  const problems: string[] = [];
+  const ids: string[] = [];
+  value.forEach((entry, index) => {
+    const result = ENTRY_CHECKS[key](entry, `${key}[${index}]`);
+    problems.push(...result.problems);
+    if (result.id !== undefined) ids.push(result.id);
+  });
+  problems.push(...uniqueProblems(ids, key));
+  return problems;
+}
+
 /** What keeps `value` from having the input set's shape; empty when it has it. */
 function shapeProblems(value: unknown): string[] {
   if (!isRecord(value)) return ["not an object"];
-  const missing = LISTS.filter((key) => !Array.isArray(value[key])).map(
-    (key) => `${key} is not a list`,
-  );
-  if (typeof value.version !== "number")
-    missing.push("version is not a number");
-  if (typeof value.aggregateDigest !== "string")
-    missing.push("aggregateDigest is not a string");
-  if (typeof value.pageHandoff !== "string")
-    missing.push("pageHandoff is not a string");
-  return missing;
+  const problems: string[] = [];
+  for (const key of LISTS) {
+    if (!Array.isArray(value[key])) {
+      problems.push(`${key} is not a list`);
+      continue;
+    }
+    problems.push(...entryProblems(key, value[key]));
+  }
+  if (!Number.isSafeInteger(value.version))
+    problems.push("version is not an integer");
+  if (!isDigest(value.aggregateDigest))
+    problems.push("aggregateDigest is not a sha256 digest");
+  if (value.pageHandoff !== "enabled" && value.pageHandoff !== "deferred")
+    problems.push("pageHandoff is not enabled or deferred");
+  return problems;
 }
 
 const isInputSet = (value: unknown): value is InputSet =>
@@ -189,8 +376,63 @@ export function readInputSet(root: string): InputSet {
   };
 }
 
-/** Recompute derived fields; bump the version when the aggregate changes. */
-export function refreshed(root: string, set: InputSet): InputSet {
+/** The version and aggregate a trusted base snapshot carries. */
+export interface DerivedBase {
+  readonly version: number;
+  readonly aggregateDigest: string;
+}
+
+/** The committed derived snapshot, even when its decisions changed shape. */
+export function baseInputSet(root: string): DerivedBase | undefined {
+  const run = Bun.spawnSync(["git", "-C", root, "show", `HEAD:${INPUT_SET}`], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (run.exitCode !== 0) return undefined;
+  try {
+    const value: unknown = JSON.parse(run.stdout.toString());
+    if (
+      !isRecord(value) ||
+      typeof value.version !== "number" ||
+      !Number.isSafeInteger(value.version) ||
+      !isDigest(value.aggregateDigest)
+    )
+      return undefined;
+    return { version: value.version, aggregateDigest: value.aggregateDigest };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Missing, duplicate or out-of-root inputs, before any hashing. */
+export function inventoryProblems(root: string, set: InputSet): string[] {
+  const paths = set.inputs.map((input) => input.path);
+  const problems = uniqueProblems(paths, "input");
+  const present = new Set(paths);
+  for (const path of MANDATORY_INPUTS)
+    if (!present.has(path))
+      problems.push(`mandatory input ${path} is missing from the input set`);
+  const base = resolve(root);
+  for (const path of paths) {
+    const full = resolve(base, path);
+    const rel = relative(base, full);
+    if (
+      isAbsolute(path) ||
+      rel.length === 0 ||
+      rel.startsWith("..") ||
+      isAbsolute(rel)
+    )
+      problems.push(`input ${path} is outside the root`);
+  }
+  return problems;
+}
+
+/** Recompute derived fields; bump the version against the trusted base. */
+export function refreshed(
+  root: string,
+  set: InputSet,
+  base: DerivedBase = set,
+): InputSet {
   const next: InputSet = {
     ...set,
     inputs: set.inputs.map((input) => ({
@@ -200,13 +442,17 @@ export function refreshed(root: string, set: InputSet): InputSet {
     regressions: regressionsOf(root),
   };
   const aggregate = aggregateOf(next);
-  return aggregate === set.aggregateDigest
+  const version =
+    aggregate === base.aggregateDigest ? base.version : base.version + 1;
+  return aggregate === set.aggregateDigest && version === set.version
     ? next
-    : { ...next, version: set.version + 1, aggregateDigest: aggregate };
+    : { ...next, version, aggregateDigest: aggregate };
 }
 
 /** Every derived field that no longer matches the files. */
 export function staleFields(root: string, set: InputSet): string[] {
+  const inventory = inventoryProblems(root, set);
+  if (inventory.length > 0) return [...inventory, ...caseFileProblems(root)];
   const problems = set.inputs.flatMap((input) => {
     try {
       const actual = inputDigest(root, input.path);
@@ -228,4 +474,19 @@ export function staleFields(root: string, set: InputSet): string[] {
   if (aggregateOf(set) !== set.aggregateDigest)
     problems.push("aggregate digest differs from the recorded decisions");
   return problems;
+}
+
+/** The version counts regenerations from one, advancing only on change. */
+export function versionProblems(set: InputSet, base?: DerivedBase): string[] {
+  if (!Number.isInteger(set.version) || set.version < 1)
+    return [`version must be a positive integer, not ${set.version}`];
+  if (base === undefined) return [];
+  const aggregate = aggregateOf(set);
+  const expected =
+    aggregate === base.aggregateDigest ? base.version : base.version + 1;
+  return set.version === expected
+    ? []
+    : [
+        `version must be ${expected} against the trusted base snapshot, not ${set.version}`,
+      ];
 }

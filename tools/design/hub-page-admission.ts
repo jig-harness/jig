@@ -9,17 +9,35 @@
  * changes the state it reads.
  */
 import { createHash } from "node:crypto";
+import { canonical } from "../../design/hub-storage/replay-delivery.ts";
 
-export type Decision = "admitted" | "stale-revision" | "effect-forbidden";
+export type Decision =
+  | "admitted"
+  | "stale-revision"
+  | "effect-forbidden"
+  | "already-consumed";
 export type SettlementDecision = "recorded" | "reconciliation-proof-invalid";
+
+/** One structured occurrence the inventory digest and page digest bind. */
+export type Occurrence =
+  | {
+      readonly threadId: string;
+      readonly threadRevision: number;
+    }
+  | {
+      readonly sourceKind: string;
+      readonly sourceId: string;
+      readonly sourceRevision: number;
+      readonly findingId: string;
+    };
 
 /** An inventory the Hub served through `OP-HOST-08` and retains for the work. */
 export interface Inventory {
   readonly digest: string;
   /** False once any field the digest binds changes or its grant is revoked. */
   readonly current: boolean;
-  /** Occurrence identities in the Hub's own order. */
-  readonly occurrences: readonly string[];
+  /** Structured occurrence identities in the Hub's own order. */
+  readonly occurrences: readonly Occurrence[];
   /** Page boundaries the Hub served, as `[offset, count]`. */
   readonly pages: readonly (readonly [number, number])[];
   readonly summaryFindings: number;
@@ -37,14 +55,22 @@ export interface Assignment {
 
 export interface LaunchTarget {
   readonly workflow: string;
+  readonly workId: string;
+  readonly attempt: number;
   readonly reviewAssignment?: Assignment;
+}
+
+/** The two commitments a `launch-exited` settlement records. */
+export interface PageResult {
+  readonly assignmentDigest: string;
+  readonly resultDigest: string;
 }
 
 export type Settlement =
   | {
       readonly kind: "launch-exited";
       readonly exitCode: number;
-      readonly pageResult?: string;
+      readonly pageResult?: PageResult;
     }
   | { readonly kind: "definite-refusal" | "confirmed-absent" };
 
@@ -62,9 +88,20 @@ export interface HubState {
   readonly launches: readonly Launch[];
 }
 
-/** The digest the Hub recomputes over its own ordered occurrences in a page. */
-export function pageDigest(occurrences: readonly string[]): string {
-  return createHash("sha256").update(JSON.stringify(occurrences)).digest("hex");
+export interface AssignmentDigestInput {
+  readonly workId: string;
+  readonly attempt: number;
+  readonly inventoryDigest: string;
+  readonly offset: number;
+  readonly count: number;
+  readonly total: number;
+  readonly orderId: string;
+  readonly targets: readonly Occurrence[];
+}
+
+/** The RFC 8785 digest the Hub recomputes over its own frozen page. */
+export function pageDigest(input: AssignmentDigestInput): string {
+  return `sha256:${createHash("sha256").update(canonical(input)).digest("hex")}`;
 }
 
 const consumed = (state: HubState, except?: string): Launch[] =>
@@ -78,11 +115,19 @@ const samePage = (a: Assignment, b: Assignment | undefined): boolean =>
   a.offset === b.offset &&
   a.count === b.count;
 
-/** A settlement that finished its page: exit zero with a recorded result. */
-const finished = (launch: Launch): boolean =>
-  launch.settlement?.kind === "launch-exited" &&
-  launch.settlement.exitCode === 0 &&
-  launch.settlement.pageResult !== undefined;
+/** A settlement that finished its page: exit zero with both commitments. */
+const finished = (launch: Launch): boolean => {
+  const page = launch.target.reviewAssignment;
+  const settlement = launch.settlement;
+  if (settlement?.kind !== "launch-exited" || settlement.exitCode !== 0)
+    return false;
+  const result = settlement.pageResult;
+  return (
+    result !== undefined &&
+    result.resultDigest.length > 0 &&
+    (page === undefined || result.assignmentDigest === page.assignmentDigest)
+  );
+};
 
 /** Condition 1: a launch that names no review page. */
 function unassigned(
@@ -111,7 +156,11 @@ function singlePage(inventory: Inventory): boolean {
 }
 
 /** Conditions 2 and 3: the page is one the Hub served, with its own digest. */
-function servedPage(inventory: Inventory, a: Assignment): boolean {
+function servedPage(
+  inventory: Inventory,
+  target: LaunchTarget,
+  a: Assignment,
+): boolean {
   const boundary = inventory.pages.some(
     ([offset, count]) => offset === a.offset && count === a.count,
   );
@@ -119,7 +168,16 @@ function servedPage(inventory: Inventory, a: Assignment): boolean {
   return (
     a.total === inventory.occurrences.length &&
     boundary &&
-    pageDigest(own) === a.assignmentDigest
+    pageDigest({
+      workId: target.workId,
+      attempt: target.attempt,
+      inventoryDigest: a.inventoryDigest,
+      offset: a.offset,
+      count: a.count,
+      total: a.total,
+      orderId: a.orderId,
+      targets: own,
+    }) === a.assignmentDigest
   );
 }
 
@@ -153,7 +211,7 @@ function decide(state: HubState, target: LaunchTarget, self: string): Decision {
   const held = consumed(state, self).some((l) =>
     samePage(a, l.target.reviewAssignment),
   );
-  return servedPage(inventory, a) && chained(state, a, self) && !held
+  return servedPage(inventory, target, a) && chained(state, a, self) && !held
     ? "admitted"
     : "effect-forbidden";
 }
@@ -172,6 +230,7 @@ export function reserve(
 /** `effect.consume` (`OP-EFF-02`): recheck the reserved target. */
 export function consume(state: HubState, reservationId: string): Decision {
   const launch = state.launches.find((l) => l.reservationId === reservationId);
+  if (launch?.status === "consumed") return "already-consumed";
   if (launch?.status !== "reserved") return "effect-forbidden";
   return decide(state, launch.target, reservationId);
 }
@@ -192,10 +251,13 @@ export function settle(
   )
     return "recorded";
   const page = launch.target.reviewAssignment;
+  const result = settlement.pageResult;
   const valid =
     page !== undefined &&
     settlement.exitCode === 0 &&
-    settlement.pageResult === page.assignmentDigest;
+    result !== undefined &&
+    result.resultDigest.length > 0 &&
+    result.assignmentDigest === page.assignmentDigest;
   return valid ? "recorded" : "reconciliation-proof-invalid";
 }
 

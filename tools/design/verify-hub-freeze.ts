@@ -10,11 +10,18 @@
  * its version when the aggregate digest changes; it never edits a decision.
  * `--check` fails only when those derived fields are stale.
  */
-import { existsSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { checkAuthority } from "../../design/hub-storage/check-authority.ts";
+import { checkStorage } from "../../design/hub-storage/check.ts";
 import { cli, strictOptions } from "../../lib/cli.ts";
-import { checkFreezeInputs } from "./hub-freeze-checks.ts";
 import {
+  checkFreezeInputs,
+  requiredRegressionCaseProblems,
+} from "./hub-freeze-checks.ts";
+import {
+  baseInputSet,
   caseFileProblems,
   INPUT_SET,
   type InputSet,
@@ -22,6 +29,7 @@ import {
   readInputSet,
   refreshed,
   staleFields,
+  versionProblems,
 } from "./hub-freeze-inputs.ts";
 import { verifyHubParity } from "./hub-parity/inventory.ts";
 import { verifyHubProtocolDesign } from "./verify-hub-protocol.ts";
@@ -39,8 +47,8 @@ async function verifiers(root: string): Promise<string[]> {
   const log = console.log;
   console.log = () => undefined;
   try {
-    for (const file of ["check.ts", "check-authority.ts"])
-      await import(join(root, "design", "hub-storage", file));
+    await checkStorage(root);
+    checkAuthority(root);
   } catch (error) {
     storage.push(`storage: ${(error as Error).message.split("\n")[0]}`);
   } finally {
@@ -92,21 +100,41 @@ function writable(root: string): InputSet | string[] {
   const parsed = parseInputSet(root);
   if (parsed.error !== undefined)
     return [`contract input set unreadable: ${parsed.error}`];
-  const blocked = caseFileProblems(root);
+  const blocked = [
+    ...caseFileProblems(root),
+    ...requiredRegressionCaseProblems(root, parsed.set),
+  ];
   return blocked.length > 0 ? blocked : parsed.set;
 }
 
-/** Write the refreshed set, or write nothing when its sources cannot be read. */
+function reportProblems(problems: string[]): number {
+  for (const problem of problems) console.error(problem);
+  return 1;
+}
+
+function atomicWrite(path: string, content: string): boolean {
+  const temp = `${path}.tmp-${process.pid}-${randomUUID()}.json`;
+  writeFileSync(temp, content);
+  try {
+    if (!format(temp)) {
+      rmSync(temp, { force: true });
+      return false;
+    }
+    renameSync(temp, path);
+    return true;
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/** Write the refreshed set atomically, after formatting succeeds. */
 function write(root: string): number {
   const set = writable(root);
-  if (Array.isArray(set)) {
-    for (const problem of set) console.error(problem);
-    return 1;
-  }
-  const next = refreshed(root, set);
+  if (Array.isArray(set)) return reportProblems(set);
+  const next = refreshed(root, set, baseInputSet(root) ?? set);
   const path = join(root, INPUT_SET);
-  writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
-  if (!format(path)) return 1;
+  if (!atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`)) return 1;
   console.log(
     `contract input set: version ${next.version} (${next.aggregateDigest})`,
   );
@@ -115,7 +143,11 @@ function write(root: string): number {
 
 /** Fail when the input set's derived fields no longer match the files. */
 function check(root: string): number {
-  const stale = staleFields(root, readInputSet(root));
+  const set = readInputSet(root);
+  const stale = [
+    ...staleFields(root, set),
+    ...versionProblems(set, baseInputSet(root)),
+  ];
   for (const problem of stale) console.error(`stale: ${problem}`);
   if (stale.length === 0) return 0;
   console.error(`regenerate: bun tools/design/verify-hub-freeze.ts --write`);

@@ -7,9 +7,19 @@
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkFactMatrix } from "../../design/hub-storage/check-fact-matrix.ts";
+import {
+  checkFactMatrix,
+  factMatrixContext,
+} from "../../design/hub-storage/check-fact-matrix.ts";
+import { EVENT_FAMILIES } from "../../design/hub-storage/families.ts";
 import { isRecord } from "../../lib/record.ts";
-import { type InputSet, PAGE_CASES, staleFields } from "./hub-freeze-inputs.ts";
+import {
+  baseInputSet,
+  type InputSet,
+  PAGE_CASES,
+  staleFields,
+  versionProblems,
+} from "./hub-freeze-inputs.ts";
 import {
   caseIds,
   loadPageCases,
@@ -66,7 +76,11 @@ function matrixLoads(root: string): string[] {
   try {
     for (const file of ["authority.sql", "inventory.sql"])
       db.exec(read(root, `${STORAGE}/${file}`));
-    checkFactMatrix(db, read(root, `${STORAGE}/fact-matrix.md`));
+    checkFactMatrix(
+      db,
+      read(root, `${STORAGE}/fact-matrix.md`),
+      factMatrixContext(root),
+    );
     return [];
   } catch (error) {
     return [`fact matrix: ${(error as Error).message.split("\n")[0]}`];
@@ -109,18 +123,51 @@ function rowProblem(row: Fact, set: InputSet): string[] {
   return found ? [`${row.fact}: ${found}`] : [];
 }
 
+/** Independently reviewed facts required from the first deployment. */
+const MANDATORY_FIRST_DEPLOYMENT_FACTS = [
+  "Workflow transition, including first entry",
+  "Scope commitment and required pulls",
+  "Merge event and landed range",
+  "Forecast, units and routing at pickup",
+  "Grant, launch and wait times",
+  "Launched attempts",
+  "Run evidence",
+  "Provider charge",
+  "Token usage lines",
+  "Acceptance verdict",
+  "Scope named on the verdict",
+  "Replay receipt time",
+  "Review submission",
+  "Review page inventory",
+  "Response proposal",
+  "Reported check state",
+  "Verification receipt",
+  "Producing lease generation",
+  "Provider delivery identity",
+] as const;
+
 /** A fact needed from the first deployment must be kept, never withheld. */
 function firstDeploymentProblems(
   byFact: Map<string, Fact>,
   set: InputSet,
 ): string[] {
-  return set.firstDeploymentFacts.flatMap((fact) => {
-    const decision =
-      byFact.get(fact)?.decision ?? "missing from the fact matrix";
-    return decision === "Stored" || decision === "Local"
-      ? []
-      : [`${fact}: required from the first deployment but ${decision}`];
-  });
+  const listed = new Set(set.firstDeploymentFacts);
+  const missing = MANDATORY_FIRST_DEPLOYMENT_FACTS.filter(
+    (fact) => !listed.has(fact),
+  ).map(
+    (fact) =>
+      `${fact}: required first-deployment fact missing from the input set`,
+  );
+  return [
+    ...missing,
+    ...MANDATORY_FIRST_DEPLOYMENT_FACTS.flatMap((fact) => {
+      const decision =
+        byFact.get(fact)?.decision ?? "missing from the fact matrix";
+      return decision === "Stored" || decision === "Local"
+        ? []
+        : [`${fact}: required from the first deployment but ${decision}`];
+    }),
+  ];
 }
 
 /** Each recorded entry matches its row and names what it withholds. */
@@ -158,7 +205,30 @@ export function checkFacts(root: string, set: InputSet): string[] {
 const FAMILY_MENTION =
   /`([a-z][a-z-]*)` (?:`event_record` )?family|family `([a-z][a-z-]*)`|family='([a-z][a-z-]*)'/g;
 
-/** Every `event_record` family the storage documents and code name. */
+/** Resolve one SQL family expression to its name, when it names the registry. */
+function familyExpression(token: string): string | undefined {
+  const value = token.trim().replace(/^'|'$/g, "");
+  const dynamic =
+    /^\$\{EVENT_FAMILIES\.([A-Za-z0-9_-]+)\.name\}$/.exec(value) ??
+    /^\$\{EVENT_FAMILIES\["([^"]+)"\]\.name\}$/.exec(value);
+  if (dynamic) {
+    const key = dynamic[1] as keyof typeof EVENT_FAMILIES;
+    return EVENT_FAMILIES[key]?.name;
+  }
+  return /^[a-z][a-z-]*$/.test(value) ? value : undefined;
+}
+
+/** The first two values of the first SQL `VALUES (...)` after `INSERT`. */
+function sqlValues(text: string, from: number): string[] | undefined {
+  const slice = text.slice(from, from + 400);
+  const match =
+    /VALUES\s*\(\s*('(?:[^']|'')*'|[^,()]*)\s*,\s*('(?:[^']|'')*'|[^,()]*)/.exec(
+      slice,
+    );
+  return match ? [match[1] ?? "", match[2] ?? ""] : undefined;
+}
+
+/** Event record families named in the tree's documents and writers. */
 export function familiesNamed(root: string): Set<string> {
   const dir = join(root, STORAGE);
   const texts = ["README.md", "operations.md", "fact-matrix.md"].map((f) =>
@@ -173,35 +243,107 @@ export function familiesNamed(root: string): Set<string> {
   return named;
 }
 
-/** A registered family's row: every cell filled and known writers named. */
+/** Event record writes that do not name a shared family registry entry. */
+function eventWriteProblems(root: string): string[] {
+  const dir = join(root, STORAGE);
+  const problems: string[] = [];
+  for (const file of new Bun.Glob("*.ts").scanSync(dir)) {
+    const text = readFileSync(join(dir, file), "utf8");
+    let at = text.indexOf("INSERT INTO event_record");
+    while (at >= 0) {
+      const values = sqlValues(text, at) ?? [];
+      const family = familyExpression(values[1] ?? "");
+      if (family === undefined)
+        problems.push(
+          `event_record write in ${file}: does not name a registered family`,
+        );
+      at = text.indexOf("INSERT INTO event_record", at + 1);
+    }
+    for (const m of text.matchAll(/family\s*=\s*'([^']*)'/g)) {
+      const family = familyExpression(m[1] ?? "");
+      if (family !== undefined) continue;
+      problems.push(
+        `event_record query in ${file}: does not name a registered family`,
+      );
+    }
+  }
+  return problems;
+}
+
+function familyBodyProblems(family: string, body: string): string[] {
+  const definition =
+    family in EVENT_FAMILIES
+      ? EVENT_FAMILIES[family as keyof typeof EVENT_FAMILIES]
+      : undefined;
+  if (definition === undefined) return ["not in the shared family registry"];
+  return definition.bodyFields
+    .filter((field) => !body.includes(`\`${field}\``))
+    .map((field) => `body does not define field ${field}`);
+}
+
+function familySideProblems(
+  side: "writer" | "reader",
+  cell: string,
+  operations: Set<string>,
+): string[] {
+  const ops = cell.match(/OP-[A-Z]+-\d+/g) ?? [];
+  const problems = ops
+    .filter((op) => !operations.has(op))
+    .map((op) => `unknown ${side} ${op}`);
+  if (ops.length === 0 && !/\bhub\b/i.test(cell))
+    problems.push(`names no ${side}`);
+  return problems;
+}
+
+/** A registered family's row: unique, with body fields and known readers. */
 function familyRowProblems(
   family: string,
   row: string[],
   operations: Set<string>,
 ): string[] {
-  const writers = row[4] ?? "";
-  const ops = writers.match(/OP-[A-Z]+-\d+/g) ?? [];
-  const problems = ops
-    .filter((op) => !operations.has(op))
-    .map((op) => `unknown writer ${op}`);
-  if (row.length < 6 || row.some((cell) => cell.length === 0))
-    problems.push("empty cell");
-  if (ops.length === 0 && !/\bhub\b/i.test(writers))
-    problems.push("names no writer");
+  const problems =
+    row.length !== 6 || row.some((cell) => cell.length === 0)
+      ? ["empty cell"]
+      : [];
+  problems.push(...familyBodyProblems(family, row[3] ?? ""));
+  for (const [side, index] of [
+    ["writer", 4],
+    ["reader", 5],
+  ] as const)
+    problems.push(...familySideProblems(side, row[index] ?? "", operations));
   return problems.map((p) => `event_record family ${family}: ${p}`);
 }
 
 /** Check c: each named family has its entity, binding, body and writers. */
 export function checkFamilies(root: string, operations: Set<string>): string[] {
   const rows = tableRows(read(root, `${STORAGE}/README.md`), "Family");
-  const registered = new Map(rows.map((r) => [ticked(r[0] ?? "")[0] ?? "", r]));
-  const missing = [...familiesNamed(root)]
+  const registered = new Map<string, string[][]>();
+  for (const row of rows) {
+    const family = ticked(row[0] ?? "")[0] ?? "";
+    const list = registered.get(family) ?? [];
+    list.push(row);
+    registered.set(family, list);
+  }
+  const named = familiesNamed(root);
+  const missing = [...named]
     .filter((family) => !registered.has(family))
     .map((family) => `event_record family ${family}: not registered`);
+  const duplicated = [...registered]
+    .filter(([, list]) => list.length > 1)
+    .map(([family]) => `event_record family ${family}: registered twice`);
+  const unlisted = Object.keys(EVENT_FAMILIES)
+    .filter((family) => !registered.has(family))
+    .map(
+      (family) =>
+        `event_record family ${family}: missing from the README family register`,
+    );
   return [
     ...missing,
-    ...[...registered].flatMap(([family, row]) =>
-      familyRowProblems(family, row, operations),
+    ...duplicated,
+    ...unlisted,
+    ...eventWriteProblems(root),
+    ...[...registered].flatMap(([family, list]) =>
+      familyRowProblems(family, list[0] ?? [], operations),
     ),
   ];
 }
@@ -236,12 +378,37 @@ function effectsAt(root: string) {
     );
 }
 
-/** The reserve target carries the whole page binding. */
-function reserveBinding(at: ReturnType<typeof effectsAt>): string[] {
-  const required = at("reviewAssignment", "required");
-  const problems = PAGE_FIELDS.filter((f) => !requires(required, f)).map(
-    (f) => `page handoff: reviewAssignment does not require ${f}`,
+function atNode(node: unknown, ...path: string[]): unknown {
+  return path.reduce<unknown>(
+    (value, key) => (isRecord(value) ? value[key] : undefined),
+    node,
   );
+}
+
+/** The request schema definition registered for `opId` in the selected root. */
+function requestDefinition(
+  root: string,
+  opId: string,
+): Record<string, unknown> | undefined {
+  const registry: unknown = JSON.parse(
+    read(root, "design/hub-protocol/schemas/registry.json"),
+  );
+  const operations =
+    isRecord(registry) && Array.isArray(registry.operations)
+      ? registry.operations.filter(isRecord)
+      : [];
+  const op = operations.find((entry) => entry.opId === opId);
+  if (typeof op?.requestSchemaRef !== "string") return undefined;
+  const [file, pointer = ""] = op.requestSchemaRef.split("#");
+  const defs = schemaDefs(root, file ?? "");
+  const definition = defs[pointer.replace("/$defs/", "")];
+  return isRecord(definition) ? definition : undefined;
+}
+
+function definitionBindingProblems(at: ReturnType<typeof effectsAt>): string[] {
+  const problems = PAGE_FIELDS.filter(
+    (f) => !requires(at("reviewAssignment", "required"), f),
+  ).map((f) => `page handoff: reviewAssignment does not require ${f}`);
   if (
     at("launchTarget", "properties", "reviewAssignment", "$ref") !==
     "#/$defs/reviewAssignment"
@@ -251,37 +418,168 @@ function reserveBinding(at: ReturnType<typeof effectsAt>): string[] {
     problems.push(
       "page handoff: reviewPageResult does not bind assignmentDigest",
     );
+  if (!requires(at("reviewPageResult", "required"), "resultDigest"))
+    problems.push("page handoff: reviewPageResult does not bind resultDigest");
   return problems;
 }
 
+function payloadBranches(node: unknown): Record<string, unknown>[] {
+  const payload = atNode(node, "properties", "payload");
+  return isRecord(payload) && Array.isArray(payload.oneOf)
+    ? payload.oneOf.filter(isRecord)
+    : [];
+}
+
+function reserveReachProblems(root: string): string[] {
+  const branches = payloadBranches(requestDefinition(root, "OP-EFF-01"));
+  const launch = branches.find(
+    (branch) =>
+      atNode(branch, "properties", "effectKind", "const") === "launch",
+  );
+  const reached =
+    launch !== undefined &&
+    atNode(launch, "properties", "target", "$ref") === "#/$defs/launchTarget" &&
+    requires(launch.required, "target");
+  return reached
+    ? []
+    : ["page handoff: effect.reserve does not reach launchTarget"];
+}
+
+function reconcileReachProblems(
+  root: string,
+  at: ReturnType<typeof effectsAt>,
+): string[] {
+  const applied = payloadBranches(requestDefinition(root, "OP-EFF-04")).find(
+    (branch) =>
+      atNode(branch, "properties", "resolution", "const") ===
+      "confirmed-applied",
+  );
+  const proof = at("appliedProof");
+  const proofBranches =
+    isRecord(proof) && Array.isArray(proof.oneOf)
+      ? proof.oneOf.filter(isRecord)
+      : [];
+  const launchExited = proofBranches.find(
+    (branch) =>
+      atNode(branch, "properties", "kind", "const") === "launch-exited",
+  );
+  const reached =
+    atNode(applied, "properties", "appliedProof", "$ref") ===
+      "#/$defs/appliedProof" &&
+    atNode(launchExited, "properties", "reviewPageResult", "$ref") ===
+      "#/$defs/reviewPageResult";
+  return reached
+    ? []
+    : ["page handoff: effect.reconcile does not reach reviewPageResult"];
+}
+
+/** The reserve target carries the whole page binding on the reachable request. */
+function reserveBinding(
+  root: string,
+  at: ReturnType<typeof effectsAt>,
+): string[] {
+  return [
+    ...definitionBindingProblems(at),
+    ...reserveReachProblems(root),
+    ...reconcileReachProblems(root, at),
+  ];
+}
+
 /** Consume names only the reservation, so the Hub rechecks the reserved target. */
-function consumeBinding(at: ReturnType<typeof effectsAt>): string[] {
+function consumeBinding(root: string): string[] {
   const problems: string[] = [];
-  if (
-    !requires(
-      at("effectConsumeRequest", "properties", "payload", "required"),
-      "reservationId",
-    )
-  )
+  const consume = requestDefinition(root, "OP-EFF-02");
+  const payload = atNode(consume, "properties", "payload");
+  if (!isRecord(payload)) {
+    problems.push("page handoff: effect.consume does not reach its payload");
+    return problems;
+  }
+  if (!requires(payload.required, "reservationId"))
     problems.push(
       "page handoff: effect.consume does not require reservationId",
     );
-  if (
-    at(
-      "effectConsumeRequest",
-      "properties",
-      "payload",
-      "properties",
-      "target",
-    ) !== undefined
-  )
-    problems.push("page handoff: effect.consume carries its own target");
+  if (payload.additionalProperties !== false)
+    problems.push("page handoff: effect.consume payload is open");
+  const properties = isRecord(payload.properties) ? payload.properties : {};
+  for (const field of [
+    "target",
+    "reviewAssignment",
+    ...PAGE_FIELDS.filter((f) => f !== "reservationId"),
+  ]) {
+    if (properties[field] === undefined) continue;
+    problems.push(
+      field === "target"
+        ? "page handoff: effect.consume carries its own target"
+        : `page handoff: effect.consume carries its own ${field}`,
+    );
+  }
   return problems;
 }
 
 function bindingProblems(root: string): string[] {
   const at = effectsAt(root);
-  return [...reserveBinding(at), ...consumeBinding(at)];
+  return [...reserveBinding(root, at), ...consumeBinding(root)];
+}
+
+interface ManifestEntry {
+  path?: unknown;
+  schemaRef?: unknown;
+  expect?: unknown;
+  expectedKeywords?: unknown;
+  expectedInstancePath?: unknown;
+  expectedAdditionalProperty?: unknown;
+}
+
+const RESERVE_REF = "effects.schema.json#/$defs/effectReserveRequest";
+
+function acceptedReserveLaunches(
+  entries: readonly ManifestEntry[],
+  readFixture: (path: string) => unknown,
+): unknown[] {
+  return entries.flatMap((entry) => {
+    if (
+      entry.expect !== "accept" ||
+      entry.schemaRef !== RESERVE_REF ||
+      typeof entry.path !== "string"
+    )
+      return [];
+    const fixture = readFixture(entry.path);
+    if (
+      !isRecord(fixture) ||
+      !isRecord(fixture.payload) ||
+      !isRecord(fixture.payload.target) ||
+      "reviewAssignment" in fixture.payload.target
+    )
+      return [];
+    return [fixture];
+  });
+}
+
+function withoutReviewAssignment(fixture: unknown): unknown {
+  if (
+    !isRecord(fixture) ||
+    !isRecord(fixture.payload) ||
+    !isRecord(fixture.payload.target) ||
+    !isRecord(fixture.payload.target.reviewAssignment)
+  )
+    return undefined;
+  const without = structuredClone(fixture);
+  const target = (without.payload as { target: Record<string, unknown> })
+    .target;
+  delete target.reviewAssignment;
+  return without;
+}
+
+function isClosedRejection(entry: ManifestEntry): boolean {
+  return (
+    entry.expect === "reject" &&
+    entry.schemaRef === RESERVE_REF &&
+    typeof entry.path === "string" &&
+    Array.isArray(entry.expectedKeywords) &&
+    entry.expectedKeywords.includes("additionalProperties") &&
+    entry.expectedInstancePath === "/payload/target" &&
+    entry.expectedAdditionalProperty === "reviewAssignment"
+  );
 }
 
 /** A deferred handoff is closed only when a paged reserve is refused. */
@@ -290,21 +588,24 @@ function closedProblems(root: string): string[] {
   const manifest: unknown = JSON.parse(
     readFileSync(join(dir, "manifest.json"), "utf8"),
   );
-  const entries =
+  const entries: ManifestEntry[] =
     isRecord(manifest) && Array.isArray(manifest.fixtures)
-      ? manifest.fixtures
+      ? manifest.fixtures.filter(isRecord)
       : [];
-  const closed = entries.some(
-    (e: unknown) =>
-      isRecord(e) &&
-      e.expect === "reject" &&
-      e.schemaRef === "effects.schema.json#/$defs/effectReserveRequest" &&
-      Array.isArray(e.expectedKeywords) &&
-      e.expectedKeywords.includes("additionalProperties") &&
-      readFileSync(join(dir, String(e.path)), "utf8").includes(
-        '"reviewAssignment"',
-      ),
-  );
+  const readFixture = (path: string): unknown =>
+    JSON.parse(readFileSync(join(dir, path), "utf8"));
+  const accepted = acceptedReserveLaunches(entries, readFixture);
+  const closed = entries.some((entry) => {
+    if (!isClosedRejection(entry) || typeof entry.path !== "string")
+      return false;
+    const without = withoutReviewAssignment(readFixture(entry.path));
+    return (
+      without !== undefined &&
+      accepted.some(
+        (expected) => JSON.stringify(without) === JSON.stringify(expected),
+      )
+    );
+  });
   const problems = closed
     ? []
     : [
@@ -317,6 +618,20 @@ function closedProblems(root: string): string[] {
   return problems;
 }
 
+function positiveExpectation(expect: unknown): string {
+  return JSON.stringify(expect);
+}
+
+function sameExpectation(actual: unknown, expected: unknown): boolean {
+  if (typeof expected === "string") return actual === expected;
+  return (
+    isRecord(actual) &&
+    isRecord(expected) &&
+    actual.reserve === expected.reserve &&
+    actual.consume === expected.consume
+  );
+}
+
 /** The regressions the input set requires are kept and decide as recorded. */
 function requiredRegressionProblems(
   set: InputSet,
@@ -325,11 +640,50 @@ function requiredRegressionProblems(
 ): string[] {
   if (set.requiredRegressions.length === 0)
     return ["no required regressions listed"];
-  const kept = new Set(caseIds(cases).map(({ id }) => id));
-  return set.requiredRegressions.flatMap((id) =>
-    kept.has(id)
-      ? decided.filter((p) => p.startsWith(`page regression ${id}:`))
-      : [`required regression ${id}: missing from the page admission cases`],
+  const all = [
+    ...cases.launchCases,
+    ...cases.settlementCases,
+    ...cases.proposalCases,
+  ];
+  const byId = new Map<string, (typeof all)[number]>();
+  for (const c of all) if (!byId.has(c.id)) byId.set(c.id, c);
+  const guards = new Map(caseIds(cases).map((c) => [c.id, c.guards]));
+  return set.requiredRegressions.flatMap((required) => {
+    const found = byId.get(required.id);
+    if (found === undefined)
+      return [
+        `required regression ${required.id}: missing from the page admission cases`,
+      ];
+    const problems: string[] = [];
+    const actualGuards = [...(guards.get(required.id) ?? [])];
+    if (
+      actualGuards.length !== required.guards.length ||
+      actualGuards.some((g, i) => g !== required.guards[i])
+    )
+      problems.push(
+        `required regression ${required.id}: guards differ from the pinned ${required.guards.join(", ")}`,
+      );
+    const actual = "expect" in found ? found.expect : undefined;
+    if (!sameExpectation(actual, required.expect))
+      problems.push(
+        `required regression ${required.id}: expectation differs from the pinned ${positiveExpectation(required.expect)}`,
+      );
+    problems.push(
+      ...decided.filter((p) => p.startsWith(`page regression ${required.id}:`)),
+    );
+    return problems;
+  });
+}
+
+/** Regeneration refuses a case file whose required regressions drifted. */
+export function requiredRegressionCaseProblems(
+  root: string,
+  set: InputSet,
+): string[] {
+  return requiredRegressionProblems(
+    set,
+    loadPageCases(join(root, PAGE_CASES)),
+    [],
   );
 }
 
@@ -339,18 +693,15 @@ export function checkPageHandoff(root: string, set: InputSet): string[] {
   const decided = runPageCases(cases).map((p) => `page regression ${p}`);
   const required = requiredRegressionProblems(set, cases, decided);
   if (set.pageHandoff === "deferred")
-    return [...closedProblems(root), ...required];
+    return [
+      ...closedProblems(root),
+      ...decided,
+      ...required.filter((p) => !decided.includes(p)),
+    ];
   if (set.pageHandoff !== "enabled")
     return [`page handoff: unknown state ${String(set.pageHandoff)}`];
   const enabled = [...bindingProblems(root), ...decided];
   return [...enabled, ...required.filter((p) => !enabled.includes(p))];
-}
-
-/** The version counts regenerations from one, so it is a positive integer. */
-function versionProblems(set: InputSet): string[] {
-  return Number.isInteger(set.version) && set.version >= 1
-    ? []
-    : [`version must be a positive integer, not ${set.version}`];
 }
 
 /** Check e: each required workflow is present, supported and backed by cases. */
@@ -410,7 +761,7 @@ export function checkFreezeInputs(root: string, set: InputSet): string[] {
     ...checkPageHandoff(root, set),
     ...checkWorkflows(root, set),
     ...checkConflicts(set),
-    ...versionProblems(set),
+    ...versionProblems(set, baseInputSet(root)),
     ...staleFields(root, set),
   ];
 }

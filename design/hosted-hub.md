@@ -720,8 +720,10 @@ the bill for A is missing and the failed attempt's report is partial.
 Variations drop the first transition, the second merge, the acceptance
 and each check observation, and each withholds only the measures that
 need it. The [fact matrix](hub-storage/fact-matrix.md) lists the facts with
-no field or column today; the contract input set records each with the
-measure it withholds and the step that settles it. Require implementation
+no field or column today. The contract input set records each Deferred
+row with the measure it withholds and the step (`settledBy`) that settles
+it; an Unsupported row names the measure it withholds and remains
+unsupported until an authorized producer exists. Require implementation
 tests for adapter trust, real source coverage, revocation and interrupted
 replay before trusting such results.
 

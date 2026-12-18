@@ -5,12 +5,11 @@
 // must project the expected results; a repeated stream adds nothing.
 import { strict as assert } from "node:assert";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import Ajv2020 from "ajv/dist/2020";
 import { isRecord } from "../../lib/record.ts";
 import { checkSharedRuntimeSemantics } from "../../tools/design/hub-protocol-semantics.ts";
-import registry from "../hub-protocol/schemas/registry.json";
 import fixture from "./fixtures/worked-delivery.json";
 import type { ChargeKey } from "./fold-delivery.ts";
 import { byCodeUnit, type Projection, project } from "./project-delivery.ts";
@@ -39,6 +38,8 @@ interface Variation {
   verify?: Verified[] | undefined;
   /** Verdicts the hub published, replacing the ledger's. */
   verdicts?: Ledger["verdicts"] | undefined;
+  /** Offers the hub authored, replacing the ledger's. */
+  offers?: Ledger["offers"] | undefined;
   ordered?: boolean | undefined;
   /** Which message a divergent pair refuses depends on arrival order. */
   refusedAnyOf?: string[][] | undefined;
@@ -55,7 +56,12 @@ export interface WorkedDelivery {
   cases: Variation[];
 }
 const workedDelivery: WorkedDelivery = fixture;
-const protocol = join(import.meta.dir, "..", "hub-protocol");
+
+function protocolOf(root: string): string {
+  return root === resolvePath(import.meta.dir, "..", "..")
+    ? join(import.meta.dir, "..", "hub-protocol")
+    : join(root, "design", "hub-protocol");
+}
 
 function toMessage(value: unknown, label: string): Message {
   assert(
@@ -89,7 +95,7 @@ function setPath(target: unknown, path: string, value: unknown): void {
 }
 
 /** Expand fixture references and overrides into concrete arrivals. */
-function resolve(entries: readonly Entry[]): Arrival[] {
+function resolve(entries: readonly Entry[], protocol: string): Arrival[] {
   const byLabel = new Map<string, Message>();
   return entries.map((entry) => {
     const base = entry.message
@@ -114,7 +120,7 @@ function resolve(entries: readonly Entry[]): Arrival[] {
   });
 }
 
-function validator() {
+function validator(protocol: string) {
   // The protocol verifier checks the schemas themselves strictly; here they
   // only validate messages, so skip the costly schema self-validation.
   const ajv = new Ajv2020({
@@ -124,6 +130,12 @@ function validator() {
   });
   const ids = new Map<string, string>();
   const dir = join(protocol, "schemas");
+  const registry: {
+    operations: {
+      requestKind?: string;
+      requestSchemaRef?: string;
+    }[];
+  } = JSON.parse(readFileSync(join(dir, "registry.json"), "utf8"));
   for (const file of readdirSync(dir).filter((name) =>
     name.endsWith(".schema.json"),
   )) {
@@ -185,8 +197,13 @@ function replay(
   arrivals: readonly Arrival[],
   verified: readonly Verified[],
   verdicts: Ledger["verdicts"],
+  offers: Ledger["offers"],
 ): Projection {
-  const hub = openHub({ ...worked.ledger, verdicts }, worked.epic, verified);
+  const hub = openHub(
+    { ...worked.ledger, verdicts, offers },
+    worked.epic,
+    verified,
+  );
   for (const arrival of arrivals) hub.apply(arrival);
   const result = project(hub, {
     ...worked,
@@ -202,6 +219,7 @@ interface Expectation {
   arrivals: readonly Arrival[];
   verified: readonly Verified[];
   verdicts: Ledger["verdicts"];
+  offers: Ledger["offers"];
   expected: Projection;
   ordered: boolean;
   refusedAnyOf?: string[][] | undefined;
@@ -227,7 +245,7 @@ function ordersOf(
 function expectAll(worked: WorkedDelivery, e: Expectation): number {
   const orders = ordersOf(e.arrivals, e.ordered);
   for (const [order, list] of orders) {
-    const actual = replay(worked, list, e.verified, e.verdicts);
+    const actual = replay(worked, list, e.verified, e.verdicts, e.offers);
     assert.deepEqual(
       Object.keys(actual).sort(byCodeUnit),
       Object.keys(e.expected).sort(byCodeUnit),
@@ -260,6 +278,7 @@ function variationOf(
   stream: readonly Arrival[],
   variation: Variation,
   check: (arrival: Arrival) => void,
+  protocol: string,
 ): Expectation {
   const drop = new Set(variation.drop ?? []);
   for (const label of drop)
@@ -267,9 +286,10 @@ function variationOf(
       stream.some((arrival) => arrival.label === label),
       `${variation.name}: no ${label}`,
     );
-  const added = resolve([...worked.stream, ...(variation.add ?? [])]).slice(
-    stream.length,
-  );
+  const added = resolve(
+    [...worked.stream, ...(variation.add ?? [])],
+    protocol,
+  ).slice(stream.length);
   for (const arrival of added) check(arrival);
   return {
     name: variation.name,
@@ -279,18 +299,23 @@ function variationOf(
     ].sort((a, b) => a.at - b.at),
     verified: [...worked.ledger.verifiedCharges, ...(variation.verify ?? [])],
     verdicts: variation.verdicts ?? worked.ledger.verdicts,
+    offers: variation.offers ?? worked.ledger.offers,
     expected: { ...worked.expected, ...variation.expect } as Projection,
     ordered: variation.ordered ?? false,
     refusedAnyOf: variation.refusedAnyOf,
   };
 }
 
-export function checkDelivery(worked = workedDelivery): {
+export function checkDelivery(
+  worked = workedDelivery,
+  root = resolvePath(import.meta.dir, "..", ".."),
+): {
   variations: number;
   replays: number;
 } {
-  const check = validator();
-  const stream = resolve(worked.stream);
+  const protocol = protocolOf(root);
+  const check = validator(protocol);
+  const stream = resolve(worked.stream, protocol);
   stream.forEach((arrival, index) => {
     check(arrival);
     assert(
@@ -301,6 +326,7 @@ export function checkDelivery(worked = workedDelivery): {
   const base = {
     verified: worked.ledger.verifiedCharges,
     verdicts: worked.ledger.verdicts,
+    offers: worked.ledger.offers,
     expected: worked.expected,
   };
   let replays = expectAll(worked, {
@@ -317,7 +343,7 @@ export function checkDelivery(worked = workedDelivery): {
     ordered: true,
   });
   for (const variation of worked.cases) {
-    const one = variationOf(worked, stream, variation, check);
+    const one = variationOf(worked, stream, variation, check, protocol);
     replays += expectAll(worked, one);
     // A variation delivered twice, in every arrival order, changes nothing.
     replays += expectAll(worked, {
