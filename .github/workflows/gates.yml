@@ -479,19 +479,21 @@ jobs:
       # takes main's as the base. A previous tip the checkout cannot load, or
       # one that is not an ancestor of the pushed tip (a rewritten history,
       # which `--base` would resolve to a common ancestor), fails the check
-      # rather than comparing with something else. A pull request compares with
-      # the tip of its own base branch, which is main's for a change to main
-      # and hub-1.0's for a change to the program branch.
+      # rather than comparing with something else. A pull request's run compares
+      # with the first parent of the merge it checks out, as the area resolver
+      # does: neither a moving branch name nor the candidate's own
+      # `.config/jig.yaml` chooses what its change is compared with, and that
+      # parent is the tip of the branch the change targets (main's for a change
+      # to main, hub-1.0's for one to the program branch).
       - name: Run package boundary checks
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
           BEFORE_SHA: ${{ github.event.before }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
-            bun run packages --base "origin/$BASE_REF"
+            bun run packages --base HEAD^1
           elif [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = 0000000000000000000000000000000000000000 ]; then
             bun run packages --all
           else

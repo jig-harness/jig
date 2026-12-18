@@ -141,8 +141,12 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
   expect(packagesStep).toBeDefined();
   const stepEnv = isRecord(packagesStep?.env) ? packagesStep.env : {};
   expect(stepEnv.EVENT_NAME).toBe("$" + "{{ github.event_name }}");
-  expect(stepEnv.BASE_REF).toBe("$" + "{{ github.base_ref }}");
   expect(stepEnv.BEFORE_SHA).toBe("$" + "{{ github.event.before }}");
+  // A pull request compares with the first parent of the merge it checks out,
+  // as the area resolver does, not with a branch name that can move.
+  expect(String(packagesStep?.run)).toContain(
+    'if [ "$EVENT_NAME" = pull_request ]; then\n  bun run packages --base HEAD^1\nelif',
+  );
 
   const gatesJob = wf.jobs.gates;
   expect(gatesJob?.needs).toContain("packages");
@@ -261,15 +265,14 @@ function runPackagesStep(
 const NO_TIP = "0000000000000000000000000000000000000000";
 
 posixOnly(
-  "the packages step compares a pull request with its own base branch",
+  "the packages step compares a pull request with the first parent of its merge",
   () => {
     const run = runPackagesStep({
       EVENT_NAME: "pull_request",
-      BASE_REF: "hub-1.0",
       BEFORE_SHA: "",
     });
     expectSpawnExit(run, 0);
-    expect(run.bunCalls).toEqual(["run packages --base origin/hub-1.0"]);
+    expect(run.bunCalls).toEqual(["run packages --base HEAD^1"]);
   },
 );
 
@@ -277,7 +280,6 @@ posixOnly("the packages step takes main's base only for a new branch", () => {
   for (const before of ["", NO_TIP]) {
     const run = runPackagesStep({
       EVENT_NAME: "push",
-      BASE_REF: "",
       BEFORE_SHA: before,
     });
     expectSpawnExit(run, 0);
@@ -288,10 +290,7 @@ posixOnly("the packages step takes main's base only for a new branch", () => {
 posixOnly(
   "the packages step compares a push with the tip the branch had before it",
   () => {
-    const run = runPackagesStep(
-      { EVENT_NAME: "push", BASE_REF: "" },
-      (tips) => tips.first,
-    );
+    const run = runPackagesStep({ EVENT_NAME: "push" }, (tips) => tips.first);
     expectSpawnExit(run, 0);
     expect(run.bunCalls).toEqual([
       `run packages --all --base ${run.tips.first}`,
@@ -304,7 +303,6 @@ posixOnly(
   () => {
     const unloadable = runPackagesStep({
       EVENT_NAME: "push",
-      BASE_REF: "",
       BEFORE_SHA: "1234567890abcdef1234567890abcdef12345678",
     });
     expectSpawnExit(unloadable, 1);
@@ -312,7 +310,7 @@ posixOnly(
     expect(unloadable.bunCalls).toEqual([]);
 
     const rewritten = runPackagesStep(
-      { EVENT_NAME: "push", BASE_REF: "" },
+      { EVENT_NAME: "push" },
       (tips) => tips.rewritten,
     );
     expectSpawnExit(rewritten, 1);

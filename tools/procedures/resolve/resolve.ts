@@ -4,7 +4,7 @@
  * [pilot protocol](../../../docs/procedure-pilot.md)).
  */
 import { dirname, resolve } from "node:path";
-import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
 import { canonicalJson, digestOf, sha256 } from "../canonical.ts";
 import type { StagedFile } from "../contract.ts";

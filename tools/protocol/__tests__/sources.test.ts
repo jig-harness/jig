@@ -25,13 +25,13 @@ import {
   NOT_RECORDS,
   RECORD_KINDS,
 } from "../../../plugin/shared/records/registry.ts";
-import { SEND_VERBS } from "../../../plugin/send/lib/verb-values.ts";
+import { SEND_VERBS } from "../../../plugin/shared/send-verb-values.ts";
 import {
   STEWARD_CAUSE_VALUES,
   STEWARD_COMMON_FIELDS,
   STEWARD_RECORD_KINDS,
   STEWARD_RECORD_LIMITS,
-} from "../../../plugin/dispatch/lib/steward-record-values.ts";
+} from "../../../plugin/shared/records/steward-record-values.ts";
 import { STATIONS } from "../../../plugin/shared/address.ts";
 import {
   ADAPTER_FACET_STORES,
