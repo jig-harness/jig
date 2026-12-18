@@ -292,7 +292,9 @@ function isWorkflow(value: unknown): value is Workflow {
   ].every(Boolean);
 }
 
-function isInventory(value: unknown): value is { workflows: Workflow[] } {
+export function isInventory(
+  value: unknown,
+): value is { workflows: Workflow[] } {
   return (
     isRecord(value) &&
     Array.isArray(value.workflows) &&
