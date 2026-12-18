@@ -31,8 +31,6 @@ tools/procedures/grants.ts -> plugin/dispatch/lib/provider-environment.ts #3651
 tools/procedures/judge.ts -> plugin/dispatch/lib/credential-env.ts #3651
 tools/procedures/judge.ts -> plugin/dispatch/lib/provider-credential.ts #3651
 
-# #3652: The delivery tooling (gate runner, protocol chapters, procedures, review-capacity, formal checks) still imports dispatcher or send code. Moving the shared parts into kept code removes these edges.
-
 # #3653: gc, priorities and the plugin-level and shared tests still read dispatcher state or fixtures. Cutting those reads removes these edges.
 plugin/__tests__/jig-entry.test.ts -> plugin/dispatch/install.ts #3653
 plugin/__tests__/upgrade-doctor.test.ts -> plugin/dispatch/receipts.ts #3653
