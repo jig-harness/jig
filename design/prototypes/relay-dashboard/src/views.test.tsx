@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import Queue from "./Queue";
+import Queue, { queueSelectionIsVisible } from "./Queue";
 import Work from "./Work";
 import { items, route, visible } from "./model";
 import { queueItems } from "./Queue";
@@ -19,6 +19,12 @@ test("queue records are available to command destinations", () => {
     "Resume contact imports from the last successful batch",
   );
   expect(route("#queue/483")).toEqual({ page: "queue", selected: 483 });
+});
+
+test("queue navigation preserves controls unless they hide the selected record", () => {
+  const filtered = queueItems.filter(([id]) => id === 483);
+  expect(queueSelectionIsVisible(filtered, 483)).toBe(true);
+  expect(queueSelectionIsVisible(filtered, 481)).toBe(false);
 });
 
 test("each visible Work row and its open detail include a sample activity report", () => {

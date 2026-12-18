@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowDown,
@@ -86,6 +86,13 @@ export const queueItems = [
 ] as const;
 type Row = (typeof queueItems)[number];
 
+export function queueSelectionIsVisible(
+  rows: readonly Row[],
+  selected?: number,
+) {
+  return !selected || rows.some(([id]) => id === selected);
+}
+
 export default function Queue({
   scope,
   selected,
@@ -93,13 +100,7 @@ export default function Queue({
   scope: Scope;
   selected?: number;
 }) {
-  return (
-    <QueueView
-      key={`${scope}-${selected ?? "queue"}`}
-      scope={scope}
-      selected={selected}
-    />
-  );
+  return <QueueView scope={scope} selected={selected} />;
 }
 
 function Dependency({ dep }: { dep: number | null }) {
@@ -159,6 +160,19 @@ function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
   const [message, announce] = useState("");
   const { base, facets, filtered } = queueRows(scope, repo, query, facet, sort);
   const list = preview ?? filtered;
+  const previousSelection = useRef(selected);
+  const visibleRows = useRef(list);
+  visibleRows.current = list;
+  useEffect(() => {
+    if (!selected || selected === previousSelection.current) return;
+    previousSelection.current = selected;
+    if (queueSelectionIsVisible(visibleRows.current, selected)) return;
+    search("");
+    filter("");
+    choose("All");
+    setPreview(null);
+    clearDrag();
+  }, [selected]);
   function move(from: number, to: number) {
     if (!preview || to < 0 || to >= list.length || from === to) return;
     const next = preview.slice();
