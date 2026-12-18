@@ -22,11 +22,16 @@
 # The machine file accepts `runtime: process` on Windows on the strength of
 # this verification.
 #
-# It runs on a pull request that changes what it checks, and on demand.
+# It runs on a pull request that changes what it checks, and on demand. A
+# pull request into hub-1.0, the hosted-Hub program's integration branch,
+# does not start it: the program accepts the small risk of a Windows-only
+# break there, which this job catches on the pull request back to main; a
+# manual run on hub-1.0 checks sooner.
 name: windows process runtime
 
 on:
   pull_request:
+    branches-ignore: [hub-1.0]
     paths:
       - plugin/shared/**
       - plugin/dispatch/**
