@@ -28,6 +28,7 @@ import { ALWAYS_RUN } from "./gates-scope.ts";
 import { byCheck, checkInputs, workingTree } from "./scope-inputs.ts";
 import {
   auditTraceFile,
+  auditWithRetries,
   type TracedCommand,
   tracedCommand,
 } from "./trace-reads.ts";
@@ -68,11 +69,16 @@ function auditFindings(
   for (const [check, run] of traced) {
     const group = groups.get(check);
     if (group === undefined) continue;
-    const violations = auditTraceFile(
-      run.trace,
-      checkInputs(tree, group),
-      tree,
-      root,
+    const inputs = checkInputs(tree, group);
+    const violations = auditWithRetries(
+      () => auditTraceFile(run.trace, inputs, tree, root),
+      () => {
+        Bun.spawnSync(["sh", "-c", run.command], {
+          cwd: root,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+      },
     );
     run.cleanup();
     for (const violation of violations.slice(0, SHOWN))

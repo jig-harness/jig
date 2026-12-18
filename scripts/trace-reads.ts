@@ -113,14 +113,15 @@ const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
 /**
  * What strace writes for a process whose call it never decoded:
  * `???( <unfinished ...>` or `???( <detached ...>`. The call names no path
- * the audit can read, so the line counts only when the process is known to
- * have ended, by the `+++ exited` line below; otherwise the process went on
- * unseen.
+ * the audit can read, and a process ending says nothing about what the call
+ * did first, so the trace is incomplete whatever followed.
  */
 const LOST_CALL = /^(\d+)\s+\?\?\?\( <(?:unfinished|detached) \.\.\.>\s*$/;
-/** What strace writes when a process ends: `+++ exited with 0 +++`, `+++ killed by SIGKILL +++`. */
+/** What strace writes when a process ends: `+++ exited with 0 +++`, `+++ killed by SIGKILL +++`; it names no read. */
 const ENDED =
-  /^(\d+)\s+\+\+\+ (?:exited with -?\d+|killed by \w+(?: \(core dumped\))?) \+\+\+\s*$/;
+  /^\d+\s+\+\+\+ (?:exited with -?\d+|killed by \w+(?: \(core dumped\))?) \+\+\+\s*$/;
+/** How a violation for a lost call begins; the process id follows. */
+export const LOST_CALL_PROBLEM = "strace lost a call of process";
 /** A path named relative to a descriptor: `AT_FDCWD` bare or annotated, or an annotated descriptor. */
 const DIRFD_PATH =
   /(?<!\d)(?:AT_FDCWD(?:<((?:[^>\\]|\\.)*)>)?|-?\d+<((?:[^>\\]|\\.)*)>),\s*"((?:[^"\\]|\\.)*)"/g;
@@ -453,23 +454,19 @@ export function parseTrace(log: string, root: string): ParsedTrace {
   const reader = new TraceReader(root);
   const unread: string[] = [];
   const lostPids = new Set<string>();
-  const endedPids = new Set<string>();
   for (const text of log.split("\n")) {
     const line = lineOf(text);
     if (line) reader.read(line);
     else if (text.trim()) {
       const lost = LOST_CALL.exec(text);
-      const ended = ENDED.exec(text);
       if (lost) lostPids.add(lost[1] as string);
-      else if (ended) endedPids.add(ended[1] as string);
-      else unread.push(text);
+      else if (!ENDED.test(text)) unread.push(text);
     }
   }
   for (const pid of lostPids)
-    if (!endedPids.has(pid))
-      reader.blind.add(
-        `strace lost a call of process ${pid} and never saw it end, so what it read after is unknown`,
-      );
+    reader.blind.add(
+      `${LOST_CALL_PROBLEM} ${pid}, so what that call read is unknown`,
+    );
   reader.finish();
   if (unread.length)
     reader.blind.add(
@@ -803,6 +800,36 @@ export function auditTrace(
     if (ignoredPaths.has(rel)) continue;
     const problem = pathProblem(rel, how, inputs, tree, lazyHolding);
     if (problem) violations.push({ path: rel || ".", problem });
+  }
+  return violations;
+}
+
+/** How many more times a check is traced when only lost calls kept its trace from being read in full. */
+export const LOST_CALL_RETRIES = 2;
+
+/**
+ * `audit()`'s violations, with the traced run repeated (by `rerun`) while
+ * every one is a call strace lost. strace loses a call of a thread that dies
+ * as it runs, which varies from run to run; a trace that is whole decides
+ * the audit, and a call still lost after the retries is reported.
+ */
+export function auditWithRetries(
+  audit: () => Violation[],
+  rerun: () => void,
+  retries = LOST_CALL_RETRIES,
+): Violation[] {
+  let violations = audit();
+  for (
+    let attempt = 0;
+    attempt < retries &&
+    violations.length > 0 &&
+    violations.every(
+      (v) => v.path === "" && v.problem.startsWith(LOST_CALL_PROBLEM),
+    );
+    attempt++
+  ) {
+    rerun();
+    violations = audit();
   }
   return violations;
 }

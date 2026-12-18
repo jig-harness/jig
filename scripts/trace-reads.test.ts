@@ -14,8 +14,11 @@ import type { CheckInputs, Tree } from "./scope-inputs.ts";
 import {
   auditTrace,
   auditTraceFile,
+  auditWithRetries,
+  LOST_CALL_PROBLEM,
   parseTrace,
   stateFreeGit,
+  type Violation,
 } from "./trace-reads.ts";
 
 const ROOT = "/repo";
@@ -219,29 +222,26 @@ describe("parsing a trace", () => {
     ]);
   });
 
-  test("a call strace lost counts only for a process it saw end", () => {
-    const parsed = parseTrace(
-      [
-        `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`,
-        `11 ???( <unfinished ...>`,
-        `10 ???( <detached ...>`,
-        `11 +++ exited with 0 +++`,
-        `10 +++ killed by SIGKILL (core dumped) +++`,
-        ``,
-      ].join("\n"),
-      ROOT,
-    );
-    expect(parsed.blind).toEqual([]);
-    expect(parsed.accesses).toHaveLength(1);
-    // A process that never ended may have read on, unseen.
+  test("a call strace lost is reported whether or not its process ended", () => {
+    const lost = (pid: number) =>
+      `strace lost a call of process ${pid}, so what that call read is unknown`;
+    expect(
+      parseTrace(
+        [
+          `11 ???( <unfinished ...>`,
+          `10 ???( <detached ...>`,
+          `11 +++ exited with 0 +++`,
+          `10 +++ killed by SIGKILL (core dumped) +++`,
+        ].join("\n"),
+        ROOT,
+      ).blind,
+    ).toEqual([lost(11), lost(10)]);
     expect(
       parseTrace(
         [`11 ???( <unfinished ...>`, `12 +++ exited with 0 +++`].join("\n"),
         ROOT,
       ).blind,
-    ).toEqual([
-      "strace lost a call of process 11 and never saw it end, so what it read after is unknown",
-    ]);
+    ).toEqual([lost(11)]);
     // Anything else shaped like it is still reported.
     expect(parseTrace(`10 ???( <something else ...>`, ROOT).blind).toEqual([
       'the trace held 1 line(s) the audit could not read, the first: "10 ???( <something else ...>"',
@@ -550,4 +550,33 @@ describe("the audit around a real check", () => {
       expect(await checkGeneratedFiles(root, { trace: true })).toBe(0);
     },
   );
+
+  test("a traced run is repeated only while a lost call is all that is wrong", () => {
+    const lost = {
+      path: "",
+      problem: `${LOST_CALL_PROBLEM} 11, so what that call read is unknown`,
+    };
+    const read = { path: "a.ts", problem: "reads a file that is not an input" };
+    const run = (results: Violation[][]) => {
+      let reruns = 0;
+      const violations = auditWithRetries(
+        () => results[Math.min(reruns, results.length - 1)] as Violation[],
+        () => {
+          reruns += 1;
+        },
+      );
+      return { violations, reruns };
+    };
+    // A whole trace on the second run decides the audit.
+    expect(run([[lost], []])).toEqual({ violations: [], reruns: 1 });
+    // A call lost on every run is reported after the retries.
+    expect(run([[lost]])).toEqual({ violations: [lost], reruns: 2 });
+    // A real finding, alone or beside a lost call, is not re-run away.
+    expect(run([[read], []])).toEqual({ violations: [read], reruns: 0 });
+    expect(run([[lost, read], []])).toEqual({
+      violations: [lost, read],
+      reruns: 0,
+    });
+    expect(run([[]])).toEqual({ violations: [], reruns: 0 });
+  });
 });

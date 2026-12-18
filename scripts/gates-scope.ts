@@ -76,6 +76,8 @@ export const ALWAYS_RUN: Readonly<Record<string, string>> = {
     "compares the migrations with origin/main's, read through git",
   "bun tools/formal/check-formal.ts --check":
     "runs Lake, which reads through io_uring",
+  "bun tools/design/verify-hub-freeze.ts --check":
+    "reads the contract input set at the merge base through git",
   "bun tools/protocol/generate.ts --check":
     "reads the stable chapters at the merge base and the branch's change notes through git",
   "bun design/prototypes/relay-website/builder/build-catalog.mjs --check":
