@@ -35,6 +35,7 @@
  * applying runs apart), and one that fails or hangs then never delays a
  * sweep, nor a sweep it.
  */
+import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ExitError, failureExit } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
@@ -74,6 +75,7 @@ import {
   MIN_TICK_DEADLINE_MS,
   tickBudgetMs,
 } from "./lib/machine-config.ts";
+import { currentMs } from "../shared/time.ts";
 import { stateRoot } from "./receipts.ts";
 import { WAKE_ATTEMPTS, WAKE_SPACING_MS } from "../shared/wake.ts";
 
@@ -421,7 +423,7 @@ export function retiredDashboardJobSpec(): JobSpec {
     label: "dev.jig.dispatch-dashboard",
     description: "Jig read-only dashboard reader",
     timerDescription: "Retry the dashboard reader every minute",
-    stateRoot: join(stateRoot(), "dashboard"),
+    stateRoot: retiredReaderRoot(),
     args: ["dispatch", "dashboard", "--scheduled"],
     schedule: { everyMinutes: 1, afterExit: true },
     deadlineSec: 86400,
@@ -435,6 +437,35 @@ export function retiredDashboardJobSpec(): JobSpec {
  */
 function retiredDashboardChange(): JobChange {
   return { spec: retiredDashboardJobSpec(), remove: true };
+}
+
+/** Where an earlier release's dashboard reader kept its marker and access file. */
+function retiredReaderRoot(): string {
+  return join(stateRoot(), "dashboard");
+}
+
+/**
+ * Stop a dashboard reader an earlier release left running: its install
+ * marker (`enabled`) is what the reader polls to keep serving, so removing
+ * it makes the reader exit, and it removes its access file (`access.json`)
+ * as it stops. Waits up to `waitMs` for that; false, with what to inspect
+ * on standard error, when the reader is still there. Nothing to stop (no
+ * marker and no access file) is true without waiting.
+ */
+export async function retireDashboardReader(
+  root: string = retiredReaderRoot(),
+  waitMs = 10_000,
+): Promise<boolean> {
+  const access = join(root, "access.json");
+  if (!existsSync(join(root, "enabled")) && !existsSync(access)) return true;
+  rmSync(join(root, "enabled"), { force: true });
+  const deadline = currentMs() + waitMs;
+  while (existsSync(access) && currentMs() < deadline) await Bun.sleep(100);
+  if (!existsSync(access)) return true;
+  log.error(
+    `The dashboard job is removed but its reader has not stopped; stop the process named in ${access}`,
+  );
+  return false;
 }
 
 /** Print each job's preview, the probes' floors and the loop's cron note; false when a preview could not be built. */
@@ -531,6 +562,6 @@ export async function installDispatch(
     const updated = await updateJobs(changes);
     if (!updated.ok) return failureExit(updated.failure);
     for (const line of updated.value) console.log(line);
-    return 0;
+    return (await retireDashboardReader()) ? 0 : 1;
   });
 }

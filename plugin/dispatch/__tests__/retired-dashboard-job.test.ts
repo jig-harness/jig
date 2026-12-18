@@ -7,6 +7,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,8 +16,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { currentMs } from "../../shared/time.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { retiredDashboardJobSpec } from "../install.ts";
+import { retireDashboardReader, retiredDashboardJobSpec } from "../install.ts";
 
 describe("the retired dashboard job", () => {
   it("keeps the names an earlier release installed it under", () => {
@@ -93,5 +95,49 @@ describe("the retired dashboard job", () => {
       "Scheduler removed: crontab: jig-dispatch-dashboard",
     );
     expect(crontab).toBe(other);
+  });
+});
+
+describe("the retired dashboard reader", () => {
+  /** A state root holding the files a reader of an earlier release left. */
+  function root(files: string[]): string {
+    const dir = mkdtempSync(join(tmpdir(), "retired-reader-"));
+    for (const name of files) writeFileSync(join(dir, name), "x");
+    return dir;
+  }
+
+  it("needs no wait where there is no marker and no access file", async () => {
+    const dir = root([]);
+    try {
+      expect(await retireDashboardReader(dir, 50)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("removes the marker the reader polls and waits for its access file to go", async () => {
+    const dir = root(["enabled", "access.json"]);
+    try {
+      const stopping = retireDashboardReader(dir, 5_000);
+      // The reader stops itself once its marker is gone, taking its access file with it.
+      const deadline = currentMs() + 5_000;
+      while (existsSync(join(dir, "enabled")) && currentMs() < deadline)
+        await Bun.sleep(20);
+      rmSync(join(dir, "access.json"), { force: true });
+      expect(await stopping).toBe(true);
+      expect(existsSync(join(dir, "enabled"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports a reader that did not stop", async () => {
+    const dir = root(["enabled", "access.json"]);
+    try {
+      expect(await retireDashboardReader(dir, 150)).toBe(false);
+      expect(existsSync(join(dir, "enabled"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

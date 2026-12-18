@@ -13,7 +13,9 @@ release: minor
 - The dashboard's own timer job (`jig-dispatch-dashboard`, label
   `dev.jig.dispatch-dashboard`) is removed by the next
   `jig dispatch install --yes` or `jig dispatch install --uninstall --yes`
-  on a host that still has it, and both leave a host without it alone.
+  on a host that still has it, and both leave a host without it alone. The
+  same run removes the reader's install marker, which stops a reader still
+  running, and reports one that does not stop.
   **Consumer action:** advised at machine. Run `jig dispatch install --yes`
   once after upgrading a host that installed the dashboard.
 - The dashboard's `dashboard.*` machine settings are still read and checked,
