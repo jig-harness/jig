@@ -35,7 +35,7 @@ import type { Workspace } from "../lib/runtime/port.ts";
 import { pickupPassArgv } from "../lib/session.ts";
 import type { ClaimedItem, DispatchSection, WantedItem } from "../lib/types.ts";
 import { measureValidation } from "../lib/validation-capacity.ts";
-import { readWaitFor } from "../lib/wait-for.ts";
+import { readWaitFor } from "../../shared/pickup-wait-for.ts";
 import { resultMain } from "../result.ts";
 import {
   currentIso,

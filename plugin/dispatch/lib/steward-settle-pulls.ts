@@ -8,7 +8,10 @@ import type { CommentFact } from "../../skills/do-item/scripts/lib/tracker/port.
 import type { ListedPr } from "./forge.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { lowBudget } from "./tick-reads.ts";
-import { type PrLinkText, workLinks } from "./work-links.ts";
+import {
+  type PrLinkText,
+  workLinks,
+} from "../../skills/followup/scripts/lib/work-links.ts";
 
 type Checked<T> = Outcome<T, "refused" | "unreadable">;
 const refuse = (why: string) => failed("refused", why);

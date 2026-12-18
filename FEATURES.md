@@ -368,11 +368,7 @@ month's worktrees fill the disk."
 Several agents on one machine and one repository collide on ports, shared
 resources and the files every pull request edits. The module gives each
 workspace its own ports and locks, sets the worktree lifecycle, and nudges a
-reflection before a worktree is removed. The [launcher](GLOSSARY.md) wires
-an issue tracker's "open in coding agent" button to a workspace. It assigns
-the issue and writes the whole issue to a file the agent reads. It picks the
-repository from the issue's label and opens the workspace through a
-[provider](GLOSSARY.md#workspace-provider). Herdr is the [workspace runtime](GLOSSARY.md) the
+reflection before a worktree is removed. Herdr is the [workspace runtime](GLOSSARY.md) the
 tooling targets first, on macOS, Linux and remote hosts. The
 [Herdr workspace tool](tools/herdr/README.md) opens an issue's branch as a
 worktree workspace, starts its agent and sends its first prompt, once. It

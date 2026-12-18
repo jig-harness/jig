@@ -6,7 +6,7 @@ import type { ReadFailure } from "../types.ts";
 import { branchHead } from "../forge.ts";
 import { heldRead, secondsLeft, type TickBound } from "./bounded.ts";
 import { readFailureOf, readFailureOfError } from "../read-failures.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 
 /** What the head of a pull request's base branch read as; where it did not, the failed call's class. */
 export type ReadBaseHead = (branch: string | undefined) => Promise<BaseHead>;

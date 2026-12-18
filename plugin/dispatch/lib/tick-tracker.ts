@@ -30,7 +30,7 @@ import type { ReadRecord } from "./launches.ts";
 import { batchSafePickups } from "./queue-batch-areas.ts";
 import { pool as proofPool, type Pool } from "./pool.ts";
 import { combinedFailure, readFailureOfError } from "./read-failures.ts";
-import { trackerConfigOf } from "./section.ts";
+import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import type { ServedPerson } from "./serve-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import {
@@ -44,7 +44,7 @@ import { sharedView, type ServedView } from "./sources/served-reads.ts";
 import { readPickups } from "./sources/tracker.ts";
 import { facetBound } from "./sources/tracker-facets.ts";
 import { trackerRefusal } from "./configuration-refusals.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { lowBudget, type TickReads } from "./tick-reads.ts";
 import type {
   ClaimedItem,

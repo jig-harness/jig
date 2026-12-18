@@ -8,7 +8,7 @@
  * GraphQL points. The check runs are read after the workflow runs, so a job
  * a finished workflow run created is in them.
  */
-import { defaultBranchLabels } from "../../../../dispatch/lib/label-config.ts";
+import { defaultBranchLabels } from "./default-branch-labels.ts";
 import { commandLabel } from "../../../../shared/pr-labels/projection.ts";
 import type { ParkedDecision } from "../../../../shared/decisions/park.ts";
 import { currentMs } from "../../../../shared/time.ts";
