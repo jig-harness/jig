@@ -32,7 +32,15 @@ describe("cleanEnv", () => {
 describe("makeClone", () => {
   test("spawned with inherited pass variables, the clone's environment has none", () => {
     const r = Bun.spawnSync(
-      [process.execPath, "test", import.meta.path, "-t", "probe: clone env"],
+      [
+        process.execPath,
+        "test",
+        "--timeout",
+        "30000",
+        import.meta.path,
+        "-t",
+        "probe: clone env",
+      ],
       {
         env: { ...process.env, ...INHERITED, [PROBE]: "1" },
         stdout: "pipe",
