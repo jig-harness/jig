@@ -129,8 +129,11 @@ jobs:
   # The first attempt's decision is kept on every attempt: a retry after a
   # successful pin keeps the artifact it published and uploads nothing, while
   # a retry after a failed pin fails this job again, so the legs of a retry
-  # use the same default split as the legs that already passed. The pin
-  # artifact is never replaced, so no attempt can change a run's split.
+  # use the same default split as the legs that already passed. When a retry
+  # cannot read the earlier attempt's result, the decision is unknown: the
+  # pin job publishes that and fails, and the test legs fail rather than run
+  # the default split beside shards that may have used a weighted one. The
+  # pin artifact is never replaced, so no attempt can change a run's split.
   pin-timings:
     name: pin test timings (linux)
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
@@ -140,6 +143,9 @@ jobs:
       contents: read
       # The run's job listing says how an earlier attempt's pin job ended.
       actions: read
+    outputs:
+      # Read by the suite legs so an unknown earlier decision fails them.
+      decision: ${{ steps.decision.outputs.decision }}
     steps:
       # Keep the split the first attempt chose instead of re-deciding from a
       # newer cache map, so every shard of every attempt uses the same map.
@@ -153,9 +159,13 @@ jobs:
           PIN_NAME: pin test timings (linux)
         run: |
           set -euo pipefail
-          matches=$(gh api --paginate \
+          if ! matches=$(gh api --paginate \
             "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" \
-            --jq '.jobs[] | select(.name == env.PIN_NAME and (.run_attempt | tonumber) < (env.ATTEMPT | tonumber)) | "\(.run_attempt) \(.conclusion // "none")"')
+            --jq '.jobs[] | select(.name == env.PIN_NAME and (.run_attempt | tonumber) < (env.ATTEMPT | tonumber)) | "\(.run_attempt) \(.conclusion // "none")"'); then
+            echo "decision=unknown" >> "$GITHUB_OUTPUT"
+            echo "::error::could not read an earlier attempt's pin job, so this retry's earlier timing decision is unknown; failing its test legs rather than running the default split beside shards that may have used a weighted one"
+            exit 1
+          fi
           earlier=none
           if [ -n "$matches" ]; then
             earlier=$(printf '%s\n' "$matches" | sort -n | tail -n 1)
@@ -215,6 +225,12 @@ jobs:
     # and about one for the website steps.
     timeout-minutes: 20
     steps:
+      - name: Fail when the earlier pin decision is unknown
+        if: ${{ !cancelled() && matrix.part == 'tests' && needs.pin-timings.outputs.decision == 'unknown' }}
+        shell: bash
+        run: |
+          echo "::error::could not read an earlier attempt's pin job, so this test leg fails instead of running the default split beside shards that may have used a weighted one"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The ratchet and fallow's audit compare against the merge base
@@ -414,6 +430,12 @@ jobs:
     # headroom over that instead of cancelling a green shard at the wire.
     timeout-minutes: 30
     steps:
+      - name: Fail when the earlier pin decision is unknown
+        if: ${{ !cancelled() && needs.pin-timings.outputs.decision == 'unknown' }}
+        shell: bash
+        run: |
+          echo "::error::could not read an earlier attempt's pin job, so this test leg fails instead of running the default split beside shards that may have used a weighted one"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The summary-findings tests position a reviewer against real commits

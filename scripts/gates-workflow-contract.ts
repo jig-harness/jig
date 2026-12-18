@@ -26,7 +26,11 @@ export type SuiteContract = {
  * upload fails the pin job. The first attempt's decision is kept on every
  * attempt: a retry after a successful pin keeps the artifact it published
  * and uploads nothing, while a retry after a failed pin fails the pin job
- * again, so no attempt can change the split a leg already ran. The pin job
+ * again, so no attempt can change the split a leg already ran. When the
+ * retry cannot read the earlier attempt's result, the decision is unknown:
+ * the pin job publishes that and fails, and every test leg fails rather
+ * than running the default split beside shards that may have used a weighted
+ * one. The pin job
  * looks up the latest shared map through `TIMINGS_RESTORE_PREFIX` under
  * `TIMINGS_PIN_KEY` (a key no job saves), and the refresh job merges onto
  * the latest shared map at refresh time under `TIMINGS_REFRESH_LOOKUP_KEY`,
@@ -43,9 +47,14 @@ export const TIMINGS_UPLOAD_STEP =
   "Upload shard timings for main cache refresh";
 /** The pin job step that keeps an earlier attempt's timing decision. */
 export const PIN_DECISION_STEP = "Keep an earlier attempt's timing decision";
+/** The suite step that fails a test leg when the earlier pin decision is unknown. */
+export const PIN_UNKNOWN_STEP = "Fail when the earlier pin decision is unknown";
 
 /** The pin job result a suite leg requires before it reads the pinned snapshot. */
 export const PIN_READY = `needs.${PIN_JOB}.result == 'success'`;
+
+/** The decision a pin job publishes when it cannot read an earlier attempt. */
+export const PIN_UNKNOWN = "unknown";
 
 /** The per-job leg prefix on the pin result gate and the timing input. */
 const PIN_LEG: Readonly<Record<string, string>> = {
@@ -64,6 +73,15 @@ export const PIN_DOWNLOAD_IF: Readonly<Record<string, string>> =
       "nightly.yml drive-pr-suite-windows",
     ].map((key) => [key, `\${{ ${PIN_LEG[key] ?? ""}${PIN_READY} }}`]),
   );
+
+/** The guard condition that fails each test leg whose earlier pin decision is unknown. */
+export const PIN_UNKNOWN_IF: Readonly<Record<string, string>> = {
+  "gates.yml gate-set": `\${{ !cancelled() && matrix.part == 'tests' && needs.${PIN_JOB}.outputs.decision == '${PIN_UNKNOWN}' }}`,
+  "gates.yml drive-pr-suite": `\${{ !cancelled() && needs.${PIN_JOB}.outputs.decision == '${PIN_UNKNOWN}' }}`,
+  "nightly.yml platform-gates": `\${{ !cancelled() && matrix.part != 'checks' && ((matrix.os == 'macos' && needs.${PIN_JOB}.outputs.decision_macos == '${PIN_UNKNOWN}') || (matrix.os == 'windows' && needs.${PIN_JOB}.outputs.decision_windows == '${PIN_UNKNOWN}')) }}`,
+  "nightly.yml drive-pr-suite": `\${{ !cancelled() && needs.${PIN_JOB}.outputs.decision_macos == '${PIN_UNKNOWN}' }}`,
+  "nightly.yml drive-pr-suite-windows": `\${{ !cancelled() && needs.${PIN_JOB}.outputs.decision_windows == '${PIN_UNKNOWN}' }}`,
+};
 
 /**
  * The one timing input and output a sharded suite step sets, per workflow and

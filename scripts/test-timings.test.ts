@@ -19,6 +19,9 @@ import {
   PIN_DOWNLOAD_IF,
   PIN_JOB,
   PIN_READY,
+  PIN_UNKNOWN,
+  PIN_UNKNOWN_IF,
+  PIN_UNKNOWN_STEP,
   TIMINGS_PIN_ARTIFACT,
   TIMINGS_PIN_KEY,
   TIMINGS_REFRESH_KEY,
@@ -311,6 +314,7 @@ type WorkflowJob = {
   if?: string;
   needs?: string | string[];
   env?: Record<string, string>;
+  outputs?: Record<string, string>;
   permissions?: Record<string, unknown>;
   steps?: WorkflowStep[];
 };
@@ -376,6 +380,14 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
       contents: "read",
       actions: "read",
     });
+    expect(pin.outputs, `${name} pin outputs`).toEqual(
+      name === "gates.yml"
+        ? { decision: `\${{ steps.decision.outputs.decision }}` }
+        : {
+            decision_macos: `\${{ matrix.os == 'macos' && steps.decision.outputs.decision || '' }}`,
+            decision_windows: `\${{ matrix.os == 'windows' && steps.decision.outputs.decision || '' }}`,
+          },
+    );
     const steps = pin.steps ?? [];
     const decision = steps.find((step) => step.name === PIN_DECISION_STEP);
     if (decision === undefined)
@@ -483,6 +495,12 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
     expect(download?.if, `${key} download`).toContain(PIN_READY);
     expect(download?.["continue-on-error"], `${key} download`).toBeUndefined();
     const steps = job.steps ?? [];
+    const guard = steps.find((step) => step.name === PIN_UNKNOWN_STEP);
+    if (guard === undefined)
+      throw new Error(`${key} has no unknown guard step`);
+    expect(guard.if, `${key} unknown guard`).toBe(PIN_UNKNOWN_IF[key]);
+    expect(guard.run, `${key} unknown guard`).toContain("exit 1");
+    expect(guard.env, `${key} unknown guard`).toBeUndefined();
     const suite = steps.find((step) =>
       Object.keys(step.env ?? {}).some((name) => isTimingsEnv(name)),
     );
@@ -533,14 +551,21 @@ if (answer === "FAIL" || !args.includes("--paginate") || !args.includes("--jq"))
   process.exit(1);
 }
 const filter = args[args.indexOf("--jq") + 1];
+if (
+  !filter.includes("select(.name == env.PIN_NAME") ||
+  !filter.includes(".run_attempt | tonumber") ||
+  !filter.includes(".conclusion // \\"none\\"")
+) {
+  console.error("gh: fake does not understand filter " + filter);
+  process.exit(1);
+}
+const attempt = Number(process.env.ATTEMPT);
 for (const page of answer.pages) {
-  const jq = Bun.spawnSync(["jq", "-r", filter], {
-    stdin: new TextEncoder().encode(JSON.stringify(page)),
-    env: process.env,
-  });
-  process.stdout.write(jq.stdout);
-  process.stderr.write(jq.stderr);
-  if (jq.exitCode !== 0) process.exit(jq.exitCode ?? 1);
+  for (const job of page.jobs ?? []) {
+    if (job.name === process.env.PIN_NAME && Number(job.run_attempt) < attempt) {
+      process.stdout.write(\`\${job.run_attempt} \${job.conclusion ?? "none"}\\n\`);
+    }
+  }
 }
 `,
     );
@@ -564,6 +589,7 @@ for (const page of answer.pages) {
     });
     return {
       result,
+      output: readFileSync(output, "utf8"),
       published: readFileSync(output, "utf8").includes("published=true"),
     };
   };
@@ -612,6 +638,14 @@ for (const page of answer.pages) {
 
     const unreadable = runStep(workflow, pinName, "FAIL");
     expectSpawnExit(unreadable.result, 1, `${workflow} unreadable listing`);
+    expect(unreadable.published, `${workflow} unreadable listing`).toBe(false);
+    expect(unreadable.output, `${workflow} unreadable listing`).toContain(
+      `decision=${PIN_UNKNOWN}`,
+    );
+    expect(
+      unreadable.result.stdout.toString(),
+      `${workflow} unreadable listing`,
+    ).toContain("default split");
   }
 });
 

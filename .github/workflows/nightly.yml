@@ -61,8 +61,12 @@ jobs:
   # The first attempt's decision is kept on every attempt: a retry after a
   # successful pin keeps the artifact it published and uploads nothing, while
   # a retry after a failed pin fails this job again, so the legs of a retry
-  # use the same default split as the legs that already passed. The pin
-  # artifact is never replaced, so no attempt can change a run's split.
+  # use the same default split as the legs that already passed. When a retry
+  # cannot read the earlier attempt's result, the decision is unknown: the
+  # pin job publishes that per platform and fails, and the test legs of that
+  # platform fail rather than run the default split beside shards that may
+  # have used a weighted one. The pin artifact is never replaced, so no
+  # attempt can change a run's split.
   pin-timings:
     name: pin test timings (${{ matrix.os }})
     strategy:
@@ -77,6 +81,11 @@ jobs:
       contents: read
       # The run's job listing says how an earlier attempt's pin job ended.
       actions: read
+    outputs:
+      # Each platform's key is set only by its own matrix leg, so an unknown
+      # decision on one platform does not hide or disturb the other's.
+      decision_macos: ${{ matrix.os == 'macos' && steps.decision.outputs.decision || '' }}
+      decision_windows: ${{ matrix.os == 'windows' && steps.decision.outputs.decision || '' }}
     steps:
       # Keep the split the first attempt chose instead of re-deciding from a
       # newer cache map, so every shard of every attempt uses the same map.
@@ -91,9 +100,13 @@ jobs:
           PIN_NAME: pin test timings (${{ matrix.os }})
         run: |
           set -euo pipefail
-          matches=$(gh api --paginate \
+          if ! matches=$(gh api --paginate \
             "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" \
-            --jq '.jobs[] | select(.name == env.PIN_NAME and (.run_attempt | tonumber) < (env.ATTEMPT | tonumber)) | "\(.run_attempt) \(.conclusion // "none")"')
+            --jq '.jobs[] | select(.name == env.PIN_NAME and (.run_attempt | tonumber) < (env.ATTEMPT | tonumber)) | "\(.run_attempt) \(.conclusion // "none")"'); then
+            echo "decision=unknown" >> "$GITHUB_OUTPUT"
+            echo "::error::could not read an earlier attempt's pin job, so this retry's earlier timing decision is unknown; failing its test legs rather than running the default split beside shards that may have used a weighted one"
+            exit 1
+          fi
           earlier=none
           if [ -n "$matches" ]; then
             earlier=$(printf '%s\n' "$matches" | sort -n | tail -n 1)
@@ -181,6 +194,12 @@ jobs:
       # The job's name, as its test results and the tracking issue give it.
       JIG_NIGHTLY_JOB: gates (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
     steps:
+      - name: Fail when the earlier pin decision is unknown
+        if: ${{ !cancelled() && matrix.part != 'checks' && ((matrix.os == 'macos' && needs.pin-timings.outputs.decision_macos == 'unknown') || (matrix.os == 'windows' && needs.pin-timings.outputs.decision_windows == 'unknown')) }}
+        shell: bash
+        run: |
+          echo "::error::could not read an earlier attempt's pin job, so this test leg fails instead of running the default split beside shards that may have used a weighted one"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The ratchet and fallow's audit compare against the merge base
@@ -255,6 +274,12 @@ jobs:
     env:
       JIG_NIGHTLY_JOB: drive-pr suite (macos, ${{ matrix.shard }}/4)
     steps:
+      - name: Fail when the earlier pin decision is unknown
+        if: ${{ !cancelled() && needs.pin-timings.outputs.decision_macos == 'unknown' }}
+        shell: bash
+        run: |
+          echo "::error::could not read an earlier attempt's pin job, so this test leg fails instead of running the default split beside shards that may have used a weighted one"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The summary-findings tests position a reviewer against real commits
@@ -318,6 +343,12 @@ jobs:
     env:
       JIG_NIGHTLY_JOB: drive-pr suite (windows, ${{ matrix.shard }}/4)
     steps:
+      - name: Fail when the earlier pin decision is unknown
+        if: ${{ !cancelled() && needs.pin-timings.outputs.decision_windows == 'unknown' }}
+        shell: bash
+        run: |
+          echo "::error::could not read an earlier attempt's pin job, so this test leg fails instead of running the default split beside shards that may have used a weighted one"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The summary-findings tests position a reviewer against real commits
