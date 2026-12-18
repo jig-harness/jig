@@ -1,5 +1,6 @@
 // Manual gates use the same local area plan as review and drive. Execute
 // only built-in stages, never shell commands read from a branch's catalog.
+import { resolveBaseRef } from "../lib/base-ref.ts";
 import { repoFiles } from "../lib/files.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import { deepestProfile } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
@@ -38,11 +39,12 @@ function manualSelection(
   skipped: string[],
   env: Record<string, string | undefined>,
 ): Selection {
-  const files = changedFilesFromWorktree("origin/main", (args) =>
+  const base = resolveBaseRef(root, env);
+  const files = changedFilesFromWorktree(base, (args) =>
     defaultGitRunner(["-C", root, ...args]),
   );
   if (!files.length)
-    return { full: true, reason: "no changes against origin/main" };
+    return { full: true, reason: `no changes against ${base}` };
   const doc = validDocument(root);
   const { validation, unmatched } = manualPlanChange(files, doc);
   if (unmatched.length)

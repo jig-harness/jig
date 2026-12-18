@@ -504,7 +504,7 @@ function dispatchRun(
   let selection: DispatchSelection;
   try {
     if (!useDispatchFastGates(repository, env)) return null;
-    selection = dispatchSelection(repository);
+    selection = dispatchSelection(repository, env);
   } catch (error: unknown) {
     const failed: Stage = {
       name: "dispatch test selection",

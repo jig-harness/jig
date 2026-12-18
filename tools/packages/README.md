@@ -11,7 +11,9 @@ built artifact's install test in an isolated directory outside the checkout.
 Today it checks the stand-in packages in [packages/](../../packages/README.md).
 
 Run it with `bun run packages` (`bun tools/packages/check.ts [--base <ref>]
-[--all]`). Locally and in the nightly workflow it runs as a heavy stage of
+[--all]`). Without `--base` it diffs against the pull request's base, resolved
+as drive-pr resolves it: `DRIVE_PR_BASE_BRANCH`, then `repository.base_branch`,
+then the remote's `HEAD`, and `origin/main` when none answers. Locally and in the nightly workflow it runs as a heavy stage of
 `bun run gates`; in pull-request and `main` CI (`.github/workflows/gates.yml`)
 it runs in its own `packages` job with a cached `node_modules/.cache/turbo`
 directory, selected by the `packages` change area and on every push to `main`.
@@ -26,7 +28,7 @@ configuration), as the gates do.
    `turbo.jsonc` of its own, and that the root `workspaces` is exactly
    `["packages/*"]`.
 2. Reads the boundary map, the packages and the change-area catalog at the
-   merge base with `origin/main` and in the working tree, and the changed
+   merge base with the pull request's base and in the working tree, and the changed
    files with both old and new paths. When the base cannot be read it still
    runs everything, then says the removed obligations were not compared: it
    passes when the base only predates `packages/boundaries.json`, prints a

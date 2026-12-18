@@ -37,13 +37,27 @@ function check(dir: string, ...args: string[]) {
   return checkIn(dir, "", ...args);
 }
 
-function checkIn(dir: string, ci: string, ...args: string[]) {
+function checkIn(
+  dir: string,
+  ci: string,
+  ...args: string[]
+): ReturnType<typeof checkWith> {
+  return checkWith(dir, ci, {}, ...args);
+}
+
+/** Run the command with `CI` and `extra` variables set as given. */
+function checkWith(
+  dir: string,
+  ci: string,
+  extra: Record<string, string>,
+  ...args: string[]
+) {
   const { CI: _inherited, ...rest } = process.env;
   const run = Bun.spawnSync(
     [process.execPath, join(dir, "tools", "packages", "check.ts"), ...args],
     {
       cwd: dir,
-      env: ci === "" ? rest : { ...rest, CI: ci },
+      env: { ...(ci === "" ? rest : { ...rest, CI: ci }), ...extra },
       stdout: "pipe",
       stderr: "pipe",
       timeout: 200_000,
@@ -217,6 +231,25 @@ describe.skipIf(
       const ci = checkIn(ws, "true", "--base", "no-such-ref");
       expectSpawnExit(ci, 2, "CI");
       expect(ci.text).toContain("not compared with a base");
+    },
+    SLOW,
+  );
+
+  test(
+    "the base is the pull request's, unless --base names another",
+    () => {
+      branch("pr-base");
+      const named = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "hub-1.0" });
+      expect(named.text).toContain("origin/hub-1.0");
+      const explicit = checkWith(
+        ws,
+        "",
+        { DRIVE_PR_BASE_BRANCH: "hub-1.0" },
+        "--base",
+        "no-such-ref",
+      );
+      expect(explicit.text).toContain("no-such-ref");
+      expect(explicit.text).not.toContain("hub-1.0");
     },
     SLOW,
   );

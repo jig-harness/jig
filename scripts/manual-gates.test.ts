@@ -164,6 +164,56 @@ test("manual gates retain a staged path hidden by a later worktree edit", () => 
   );
 });
 
+/** An integration branch one change ahead of `main`, and a docs edit on top. */
+function integrationBranchFixture(config?: string) {
+  const root = fixture();
+  if (config !== undefined) put(root, ".config/jig.yaml", config);
+  put(root, "tools/formal/integration.ts");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "integration branch work");
+  git(root, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
+  put(root, "README.md", "changed");
+  return root;
+}
+
+const noUserLayer = { JIG_USER_LAYER: "off" };
+
+test("manual gates diff against origin/main when no base is named", () => {
+  const root = integrationBranchFixture();
+  expect(testNames(gateRun(false, undefined, root, noUserLayer))).toEqual([
+    "bun run test ./tools/",
+  ]);
+});
+
+test("manual gates diff against the base DRIVE_PR_BASE_BRANCH names", () => {
+  const root = integrationBranchFixture();
+  const run = gateRun(false, undefined, root, {
+    ...noUserLayer,
+    DRIVE_PR_BASE_BRANCH: "hub-1.0",
+  });
+  expect(testNames(run)).toEqual([]);
+  expect(run.notes.join(" ")).toContain("docs");
+});
+
+test("manual gates diff against the base repository.base_branch names", () => {
+  const root = integrationBranchFixture(
+    "gates:\n  dispatch_fast: false\nrepository:\n  base_branch: hub-1.0\n",
+  );
+  const run = gateRun(false, undefined, root, noUserLayer);
+  expect(testNames(run)).toEqual([]);
+  expect(run.notes.join(" ")).toContain("docs");
+});
+
+test("manual gates name the resolved base when nothing changed against it", () => {
+  const root = fixture();
+  git(root, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
+  const run = gateRun(false, undefined, root, {
+    ...noUserLayer,
+    DRIVE_PR_BASE_BRANCH: "hub-1.0",
+  });
+  expect(run.notes.join(" ")).toContain("no changes against origin/hub-1.0");
+});
+
 test("the touched area's suites run once, even with nested directories", () => {
   const root = fixture();
   put(root, "tools/formal/new.ts");

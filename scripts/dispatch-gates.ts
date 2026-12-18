@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
+import { resolveBaseRef } from "../lib/base-ref.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
 import { CATALOG_PATH } from "../tools/packages/boundaries.ts";
@@ -159,7 +160,11 @@ function byPath(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-export function dispatchSelection(root: string): DispatchSelection {
+export function dispatchSelection(
+  root: string,
+  env: Record<string, string | undefined> = process.env,
+): DispatchSelection {
+  const base = resolveBaseRef(root, env);
   const untracked = gitPaths(root, [
     "ls-files",
     "--others",
@@ -173,7 +178,7 @@ export function dispatchSelection(root: string): DispatchSelection {
         "--name-only",
         "--no-renames",
         "-z",
-        "origin/main...HEAD",
+        `${base}...HEAD`,
         "--",
       ]),
       ...gitPaths(root, [
