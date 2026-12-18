@@ -106,6 +106,12 @@ function childPosition(position: Position, key: string): Position {
   return NAMED_SCHEMAS.has(key) ? "names" : "schema";
 }
 
+/** Orders keys by UTF-16 code unit, the same in every locale. */
+function compareCodeUnits(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 /**
  * Sorted keys. At a schema node a `const` fixes its own type, so a `type`
  * beside it that says the same is dropped; any other `type` stays, and the
@@ -127,7 +133,7 @@ export function canonical(
     delete copy.type;
   return Object.fromEntries(
     Object.keys(copy)
-      .sort()
+      .sort(compareCodeUnits)
       .map((key) => [key, canonical(copy[key], childPosition(position, key))]),
   );
 }
