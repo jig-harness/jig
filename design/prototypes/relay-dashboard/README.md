@@ -24,12 +24,34 @@ bun x tsc --noEmit -p design/prototypes/relay-dashboard
 bun test ./design/prototypes/relay-dashboard/src
 ```
 
+## Navigate with the keyboard
+
+Open the command palette with **Ctrl+K**, **⌘K**, **?** or the search button in the header.
+Search for a page, title, issue number or pull request number. Use the arrow keys
+to choose a result, Enter to open it and Escape to dismiss the palette.
+
+- Press **g** then **w**, **m**, **i**, **q** or **h** to jump to Work, Merge, Inbox, Queue or Health.
+- Press **j** or **k** to focus the next or previous visible row. Enter opens a focused link.
+- Press **/** to search the current list or open the palette where there is no search field.
+- Press **Escape** to leave search or a detail view. Letter shortcuts pause while typing and can be turned off in the palette.
+
 ## Walk through the decisions
 
-- **Work** opens with one priority queue across [dispatchers](../../../GLOSSARY.md). Filter by host when a machine needs attention. Open **Account schema** and inspect rounds 18 and 20. The columns count new comments. The line shows unresolved threads where sampled. Missing evidence leaves a gap. A build failure and a conflict can overlap. Expand the change areas to see work that spans several parts of a repository.
+- **Work** opens with one priority queue across [dispatchers](../../../GLOSSARY.md). Filter by host when a machine needs attention. Open **PR #184** and inspect rounds 18 and 20. The columns count new comments. The line shows unresolved threads where sampled. Missing evidence leaves a gap. A build failure and a conflict can overlap. Expand the change areas to see work that spans several parts of a repository.
 - **Merge** makes ready work easy to act on. Open `index.html?theme=dark#merge/83`, then `index.html?theme=light#merge/88`. Compare what each pick would release. **Move first** changes the local order, **Preview first** shows a hypothetical outcome and **Reset** restores the suggestion. The preview lasts within Merge. The order also appears on Work details until reload.
 - **Inbox** keeps requests for a human decision visible independently of the queue. Open `#inbox/46`, follow the linked work, preview a reply and simulate the station's receipt. Sending a choice and seeing it acted on are separate events.
+- **Queue** shows issues marked queued. Filter by repository, claim or dependency and sort by priority or update time. Choose **Preview order** and drag the handles or use the move buttons. Exit to discard the preview. It never sets pickup order.
 - **Health** shows outcomes and resource use. Change the range and the host filter. Pine has a stale report, so the combined view flags partial coverage. Occupancy measures time using agent slots.
+
+On Work, compare attempt outcomes and slot use over the last 24 hours.
+Switch epics to see how partial results affect the visible counts. On a
+phone, expand **Activity & epic progress** to reveal the charts.
+
+Work rows and details show a sample model, account alias, active time and
+last contact. Active time excludes waits. Last contact shows an observed
+event and its age at the sample snapshot. It cannot establish that an agent
+is running. These proposed fields need authorized item reports before
+live use. The current viewer contract does not guarantee them.
 
 Try desktop and phone widths, including 390 and 320 pixels. The phone moves navigation to the bottom. The upper-right theme control offers System, Light and Dark. System follows device changes. Browser storage retains a preference where supported. The optional theme query overrides it for that visit.
 

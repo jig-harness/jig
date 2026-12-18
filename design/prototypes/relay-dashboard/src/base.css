@@ -256,7 +256,7 @@ summary {
 	flex-wrap: wrap;
 	gap: 16px;
 }
-@media (max-width: 980px) {
+@media (max-width: 1120px) {
 	.app-badge {
 		display: none;
 	}
@@ -267,7 +267,7 @@ summary {
 		gap: 18px;
 	}
 }
-@media (max-width: 800px) {
+@media (max-width: 920px) {
 	.app-tabs {
 		position: fixed;
 		inset: auto 0 0;
@@ -397,7 +397,7 @@ html[data-theme="light"] .record-id {
 	background: var(--panel);
 	color: var(--text);
 }
-@media (max-width: 800px) {
+@media (max-width: 920px) {
 	.app-controls {
 		gap: 0;
 	}
@@ -413,5 +413,41 @@ html[data-theme="light"] .record-id {
 	}
 	.app-menu option {
 		background: var(--panel);
+	}
+}
+.wk-name,
+.mg-change,
+.wk-detail,
+.mg-picked,
+.app-record,
+.app-main h2,
+.app-main strong {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.wk-name > a,
+.mg-target {
+	display: block;
+	line-height: 1.4;
+	text-wrap: pretty;
+}
+.wk-name > div {
+	margin-top: 5px;
+}
+@media (max-width: 1050px) {
+	.wk-selected .activity-wrap {
+		display: none;
+	}
+}
+@media (max-width: 360px) {
+	.app-strip {
+		padding-inline: 8px;
+		gap: 4px;
+	}
+	.app-controls {
+		gap: 3px;
+	}
+	.app-tabs a {
+		font-size: 11px;
 	}
 }

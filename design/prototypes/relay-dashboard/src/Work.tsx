@@ -1,3 +1,4 @@
+import Activity from "./Activity";
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -217,6 +218,41 @@ function RoundPlot({ r }: { r: WorkItem }) {
     </div>
   );
 }
+const reports: Record<number, [string, string, string, number]> = {
+  79: ["GPT-5.4", "atlas", "Build failed", 76],
+  48: ["Sonnet 4.6", "harbor", "Repair update", 2],
+  81: ["GPT-5.4", "spruce", "Review started", 6],
+  46: ["Opus 4.6", "harbor", "Asked for input", 224],
+  92: ["GPT-5.4", "river", "Host report", 32],
+  65: ["Unassigned", "Unassigned", "Asked for input", 50],
+  83: ["Opus 4.6", "summit", "Checks passed", 8],
+  87: ["GPT-5.4", "spruce", "Review passed", 12],
+  88: ["Sonnet 4.6", "harbor", "Checks passed", 14],
+  42: ["GPT-5.4", "atlas", "Checks passed", 3],
+  89: ["Opus 4.6", "summit", "Review passed", 24],
+};
+function WorkReport({ r }: { r: WorkItem }) {
+  const [model, account, event, minutes] = reports[r.issue];
+  return (
+    <div className="wk-report">
+      <span>
+        Model <b>{model}</b>
+      </span>
+      <span>
+        Account <b>{account}</b>
+      </span>
+      <span>
+        Active <b>{time(r.duration[0])}</b>
+      </span>
+      <span>
+        Last contact{" "}
+        <b>
+          {event} · {time(minutes)} ago
+        </b>
+      </span>
+    </div>
+  );
+}
 function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
   return (
     <aside className="wk-detail">
@@ -232,6 +268,7 @@ function WorkDetail({ r, place }: { r: WorkItem; place: number }) {
         </div>
       </div>
       <h2>{r.title}</h2>
+      <WorkReport r={r} />
       <p>{r.reason}</p>
       {place > 0 && (
         <a href={`#merge/${r.issue}`}>Preview merge order · Pick {place} →</a>
@@ -323,7 +360,8 @@ export default function Work({
               <span style={{ color: "var(--amber)" }}>Pine stale 32m</span>
             ) : (
               "Current reports"
-            )}
+            )}{" "}
+            · Sample agent data
           </p>
         </div>
         <div className="wk-quick">
@@ -336,6 +374,9 @@ export default function Work({
             <b>{open}</b> Open decisions <ArrowRight size={15} />
           </a>
         </div>
+      </div>
+      <div className="activity-wrap">
+        <Activity scope={scope} />
       </div>
       <div className="wk-layout">
         <div className="wk-list">
@@ -389,7 +430,13 @@ export default function Work({
                 {i.priority}
               </span>
               <div className="wk-name">
-                <a href={`#work/${i.issue}`}>{i.title}</a>
+                <a
+                  data-command-row
+                  aria-current={row === i}
+                  href={`#work/${i.issue}`}
+                >
+                  {i.title}
+                </a>
                 <div>
                   {i.repo} · <ID kind="pr" item={i} /> <ID item={i} />
                 </div>
@@ -429,10 +476,8 @@ export default function Work({
                   </small>
                 )}
               </div>
-              <span className="wk-time">
-                {time(sum(i.duration))}
-                <small>{time(i.duration[0])} active</small>
-              </span>
+              <span className="wk-time">{time(sum(i.duration))}</span>
+              <WorkReport r={i} />
             </div>
           ))}
           {!rows.length && (

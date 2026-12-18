@@ -1,8 +1,11 @@
+import Commands from "./Commands";
+import Queue from "./Queue";
 import { ThemeSelector } from "./theme";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import {
   Layers,
+  ListOrdered,
   GitMerge,
   Inbox as InboxIcon,
   Activity,
@@ -109,6 +112,13 @@ function App() {
     return () => window.removeEventListener("hashchange", update);
   }, []);
   const props = { items, scope, setScope, selected, order, setOrder };
+  const pages: Record<string, React.ReactNode> = {
+    work: <Work {...props} status={status} open={open} />,
+    merge: <Merge {...props} />,
+    inbox: <Inbox {...props} />,
+    queue: <Queue scope={scope} />,
+    health: <Health {...props} />,
+  };
   return (
     <>
       <header className="app-bar">
@@ -122,6 +132,7 @@ function App() {
                 ["Work", Layers, 0],
                 ["Merge", GitMerge, count],
                 ["Inbox", InboxIcon, open],
+                ["Queue", ListOrdered, 0],
                 ["Health", Activity, 0],
               ] as const
             ).map(([label, Icon, n]) => (
@@ -140,6 +151,7 @@ function App() {
             <span className="app-badge">
               <FlaskConical size={15} /> Sample data
             </span>
+            <Commands />
             <label className="app-menu">
               <Network size={16} />
               <select
@@ -165,17 +177,7 @@ function App() {
         </div>
       </header>
       <main className="app-main">
-        {page === "work" ? (
-          <Work {...props} status={status} open={open} />
-        ) : page === "merge" ? (
-          <Merge {...props} />
-        ) : page === "inbox" ? (
-          <Inbox {...props} />
-        ) : page === "health" ? (
-          <Health {...props} />
-        ) : (
-          <RecordView {...view} />
-        )}
+        {pages[page] ?? <RecordView {...view} />}
       </main>
     </>
   );
