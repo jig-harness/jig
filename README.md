@@ -152,11 +152,15 @@ change notes ([changes/](changes/README.md)) the release step writes into the
 changelog after a merge.
 GitHub Actions runs the same command on Linux for every pull request and
 every push to `main`; there the long drive-pr suite runs in its own job,
-split into parallel [test shards](GLOSSARY.md). A pull request runs the
-drive-pr suite only when its changes need it, as Jig's
-[change-area catalog](.config/change-areas.yaml) resolves them: when the
-drive-pr skill or something it depends on changed. A push to `main` runs
-everything. macOS and Windows run once a day, against `main`, in the nightly
+split into parallel [test shards](GLOSSARY.md). The exception is a pull
+request carrying the `ci:hold` label the drive sets between review rounds:
+its heavy jobs skip, and the `gates` check fails naming the label. A pull
+request runs the drive-pr suite when its changes need it, as Jig's
+[change-area catalog](.config/change-areas.yaml) resolves them — when the
+drive-pr skill or something it depends on changed — and whenever the whole
+suite runs, as when the change selects the deepest
+[validation profile](GLOSSARY.md). A push to `main` runs everything.
+macOS and Windows run once a day, against `main`, in the nightly
 workflow: the gate set, the drive-pr suite and the website's tests on both
 (Windows leaves out only the POSIX-only suites, which [scripts/gates.ts](scripts/gates.ts)
 lists with the reason).
