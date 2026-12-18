@@ -576,6 +576,31 @@ describe("readFiles", () => {
     history.close();
   });
 
+  it("answers not-found for a name no tree can hold, beside a valid sibling", async () => {
+    const repo = scratchRepo();
+    repo.write("a.txt", "a\n");
+    const base = repo.commit("one");
+    const head = repo.commit("two");
+    const history = await open(repo.gitDir, { base, head });
+    const invalid = ["../x", "a\0b", "", "./a.txt", "dir//a.txt"];
+    const got = await history.readFiles("head", ["a.txt", ...invalid], {
+      each: 10,
+      together: 10,
+    });
+    if (!got.ok) throw new Error(got.failure.reason);
+    expect(got.value.get("a.txt")).toEqual({
+      ok: true,
+      value: Buffer.from("a\n"),
+    });
+    for (const path of invalid)
+      expect(got.value.get(path)).toMatchObject({
+        ok: false,
+        failure: { code: "not-found" },
+      });
+    expect(history.gitFailure()).toBeNull();
+    history.close();
+  });
+
   it("is git's own failure where a partial clone lacks a file", async () => {
     const { repo, base, head } = comparison();
     repo.git("config", "uploadpack.allowFilter", "true");

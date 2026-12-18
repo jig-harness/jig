@@ -85,14 +85,56 @@ function eventSha(
   return { sha: value };
 }
 
-/** The pull request event's immutable base commit. */
+/** The base parent of HEAD when HEAD is the forge's merge of `head` into a descendant of `base`; null when it is not. */
+function mergeParent(
+  root: string,
+  base: string,
+  head: unknown,
+  env: Env,
+): { sha: string } | { error: string } | null {
+  if (typeof head !== "string" || !COMMIT_SHA.test(head)) return null;
+  const listed = gitOutput(
+    root,
+    ["rev-list", "--parents", "-n", "1", "HEAD"],
+    env,
+  );
+  if (!listed.ok) return null;
+  const [, first, second, ...more] = listed.stdout.trim().split(" ");
+  if (first === undefined || second !== head || more.length > 0) return null;
+  const descends = gitOutput(
+    root,
+    ["merge-base", "--is-ancestor", base, first],
+    env,
+  );
+  if (descends.ok) return { sha: first };
+  if (descends.code === 1) return null;
+  return {
+    error: `could not check whether the merge's base parent ${first} descends from the event base ${base}: ${descends.stderr || `git exited ${descends.code}`}`,
+  };
+}
+
+/**
+ * The pull request event's comparison commit. A run checks out the merge of
+ * the head into the base, whose first parent is the base it was merged into;
+ * the event's base commit can be older than that parent, and compared with
+ * it every change the base gained since would count as the pull request's.
+ * When HEAD is not that merge, the event's base commit is what remains.
+ */
 function pullRequestCommit(
+  root: string,
   payload: Record<string, unknown>,
+  env: Env,
 ): { sha: string } | { error: string } {
   const pullRequest = payload.pull_request;
   const base = isRecord(pullRequest) ? pullRequest.base : undefined;
-  const sha = isRecord(base) ? base.sha : undefined;
-  return eventSha(sha, "the pull_request event payload has no base commit SHA");
+  const head = isRecord(pullRequest) ? pullRequest.head : undefined;
+  const found = eventSha(
+    isRecord(base) ? base.sha : undefined,
+    "the pull_request event payload has no base commit SHA",
+  );
+  if ("error" in found) return found;
+  const headSha = isRecord(head) ? head.sha : undefined;
+  return mergeParent(root, found.sha, headSha, env) ?? found;
 }
 
 /** The push event's trusted pre-push tip, or the branch-creation initialization. */
@@ -112,11 +154,12 @@ function pushCommit(
 }
 
 /**
- * The immutable commit a CI event compares against: the pull request's
- * base commit, or a push's pre-push tip. A push that created its branch
- * has no previous commit, which is an initialization to state plainly.
+ * The immutable commit a CI event compares against: the base parent of a
+ * pull request's merge, or a push's pre-push tip. A push that created its
+ * branch has no previous commit, which is an initialization to state plainly.
  */
 function eventCommit(
+  root: string,
   env: Env,
 ): { sha: string } | { skipped: string } | { error: string } | null {
   const event = eventPayload(env);
@@ -124,7 +167,7 @@ function eventCommit(
   if (!isRecord(event.payload))
     return { error: `the ${event.name} event payload is not an object` };
   return event.name === "pull_request"
-    ? pullRequestCommit(event.payload)
+    ? pullRequestCommit(root, event.payload, env)
     : pushCommit(event.payload);
 }
 
@@ -166,7 +209,7 @@ function resolveBaseCommit(
   env: Env,
 ): { sha: string } | { skipped: string } | { error: string } {
   if (explicit) return mergeBaseFor(root, explicit, env);
-  return eventCommit(env) ?? mergeBaseFor(root, null, env);
+  return eventCommit(root, env) ?? mergeBaseFor(root, null, env);
 }
 
 /** Read `.config/slow-tests-baseline.yaml` at `sha`: text when present, null when absent at base. */

@@ -428,7 +428,9 @@ async function entriesAt(
   revision: "base" | "head",
   paths: readonly string[],
 ): Promise<Outcome<Map<string, Entry>, "unreadable">> {
-  const unique = [...new Set(paths)];
+  // A name no tree can hold is not-found for its own path; sent to git it
+  // could fail the whole lookup and lose the answers of valid siblings.
+  const unique = [...new Set(paths)].filter(canBeInTree);
   const entries = new Map<string, Entry>();
   for (let at = 0; at < unique.length; at += LOOKUP_BATCH) {
     const some = unique.slice(at, at + LOOKUP_BATCH);
@@ -585,6 +587,7 @@ async function lookedAt(
   found: ReadonlyMap<string, Entry>,
   mostEach: number,
 ): Promise<Outcome<Looked, "unreadable">> {
+  if (!canBeInTree(path)) return ok({ kind: "not-found" });
   const own = found.get(path);
   const entry =
     own === undefined

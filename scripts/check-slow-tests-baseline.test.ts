@@ -290,4 +290,56 @@ files:
     expectSpawnExit(initialized, 0, "initial push is stated");
     expect(initialized.stdout.toString()).toContain("created its branch");
   });
+
+  test("judges a pull request's merge against its base parent, not an older event base", () => {
+    const root = initRepo(`version: 1
+files: []
+`);
+    const eventBase = gitOutput(root, ["rev-parse", "main"]);
+    write(root, "tests/feature.test.ts", "export {};\n");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "feature"]);
+    const head = gitOutput(root, ["rev-parse", "HEAD"]);
+    git(root, ["checkout", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/b.test.ts
+    issue: "#101"
+    reason: "Baselined on the base after the event."
+`,
+    );
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "base gains an entry"]);
+    git(root, ["checkout", "--detach", "main"]);
+    git(root, ["merge", "--no-ff", "-m", "merge", head]);
+    const event = join(root, "event.json");
+    writeFileSync(
+      event,
+      JSON.stringify({
+        pull_request: { base: { sha: eventBase }, head: { sha: head } },
+      }),
+    );
+    const merged = runCheck(root, [], {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_EVENT_PATH: event,
+    });
+    expectSpawnExit(
+      merged,
+      0,
+      "the base's own entry is not the pull request's",
+    );
+
+    writeFileSync(
+      event,
+      JSON.stringify({ pull_request: { base: { sha: eventBase } } }),
+    );
+    const unmatched = runCheck(root, [], {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_EVENT_PATH: event,
+    });
+    expectSpawnExit(unmatched, 1, "without the merge, the event base remains");
+  });
 });
