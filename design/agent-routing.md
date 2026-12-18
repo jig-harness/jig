@@ -115,6 +115,18 @@ carries one is complex whatever its type and size. That is a rule of the
 table, the same for every item, not a raise: a raise still moves only the
 effort.
 
+A repository that wants to force the complex tier for a hard item without
+claiming a sensitivity keeps a flag whose only meaning is that, lists it in
+`routing.complex_flags`, and applies it where the item is hard but touches
+nothing sensitive. It stays out of the applicable effort-raise rules — listed
+in `routing.raise.flags`, or in a catalog area's `tracker.flags` where
+`routing.raise.flags` is `catalog` — so applying it moves no effort. It fires
+no review, gate or promotion block, and the route record names it as the
+reason for the tier where it is the first matching entry in
+`routing.complex_flags`. Using a sensitivity label such as `security` as
+that stand-in would carry its review obligation along; the neutral flag
+raises the tier and nothing else.
+
 Each tier maps to a model per runtime, the account's vendor choosing the
 runtime, with Claude's and OpenAI's families known out of the box:
 
