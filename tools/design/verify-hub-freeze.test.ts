@@ -17,6 +17,7 @@ import { checkAuthority } from "../../design/hub-storage/check-authority.ts";
 import { checkStorage } from "../../design/hub-storage/check.ts";
 import { checkFreezeInputs } from "./hub-freeze-checks.ts";
 import {
+  baseInputSet,
   INPUT_SET,
   type InputSet,
   PAGE_CASES,
@@ -765,5 +766,89 @@ describe("review page admission regressions", () => {
   test.each(unsafe)("an unsafe model fails: %s", (_, override, message) => {
     const found = runPageCases(cases, { ...reference, ...override });
     expect(found.join("\n")).toMatch(message);
+  });
+});
+
+describe("the trusted base of the input set", () => {
+  const git = (cwd: string, ...args: string[]) =>
+    expectSpawnExit(
+      Bun.spawnSync(
+        [
+          "git",
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=fixture@example.invalid",
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+          ...args,
+        ],
+        { cwd, stdout: "pipe", stderr: "pipe" },
+      ),
+      0,
+    );
+  const setText = (version: number, digest: string) =>
+    JSON.stringify({ version, aggregateDigest: digest.repeat(64) });
+
+  /** A default branch with no input set, a program branch holding version 1, and a head beyond it. */
+  function programRepo(): string {
+    const dir = mkdtempSync(join(tmpdir(), "jig-hub-base-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "design/hub-protocol"), { recursive: true });
+    git(dir, "init", "--quiet");
+    writeFileSync(join(dir, "README.md"), "base\n");
+    git(dir, "add", "--force", "README.md");
+    git(dir, "commit", "--quiet", "-m", "default branch");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(
+      dir,
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    );
+    writeFileSync(join(dir, INPUT_SET), setText(1, "a"));
+    git(dir, "add", "--force", INPUT_SET);
+    git(dir, "commit", "--quiet", "-m", "program branch");
+    git(dir, "update-ref", "refs/remotes/origin/hub-1.0", "HEAD");
+    writeFileSync(join(dir, INPUT_SET), setText(1, "b"));
+    git(dir, "add", "--force", INPUT_SET);
+    git(dir, "commit", "--quiet", "-m", "change");
+    return dir;
+  }
+
+  test("a change on a program branch is judged against that branch", () => {
+    const dir = programRepo();
+    expect(baseInputSet(dir, {})).toEqual({
+      version: 1,
+      aggregateDigest: "a".repeat(64),
+    });
+  });
+
+  test("a pull request run is judged against its named target alone", () => {
+    const dir = programRepo();
+    git(dir, "update-ref", "refs/remotes/origin/hub-2.0", "HEAD");
+    expect(baseInputSet(dir, { GITHUB_BASE_REF: "hub-1.0" })).toEqual({
+      version: 1,
+      aggregateDigest: "a".repeat(64),
+    });
+  });
+
+  test("a branch that only has a hub- name, or this checkout's own, is no base", () => {
+    const dir = programRepo();
+    git(dir, "update-ref", "refs/remotes/origin/hub-example", "HEAD");
+    git(dir, "update-ref", "refs/remotes/origin/hub-3.0", "HEAD");
+    git(dir, "checkout", "--quiet", "-b", "hub-3.0");
+    expect(baseInputSet(dir, {})).toEqual({
+      version: 1,
+      aggregateDigest: "a".repeat(64),
+    });
+  });
+
+  test("a change beyond the default branch alone is judged against it", () => {
+    const dir = programRepo();
+    git(dir, "update-ref", "-d", "refs/remotes/origin/hub-1.0");
+    expect(baseInputSet(dir, {})).toBeNull();
   });
 });
