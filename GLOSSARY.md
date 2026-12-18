@@ -2281,6 +2281,20 @@ make, use the entry's term instead.
   unanswered; the drive enumerates these and
   answers each with a top-level comment
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
+- <a id="review-inventory"></a>**Review inventory** — the complete set of a
+  review's actionable findings, threads and summary findings together, that
+  the hub freezes at one source revision and serves to review work in pages.
+  It is bound to the work, head, base, policy and evidence revision. See
+  [complete review inventory](design/hub-protocol/catalog-host-and-worker.md#op-host-08--worldread-v-1)
+  and [review cases](design/hub-parity/README.md#review-cases).
+- <a id="inventory-digest"></a>**Inventory digest** — the SHA-256 digest the
+  hub computes over a *review inventory* and its binding; it changes only
+  when the inventory or its binding does, and it grants no access. See
+  [canonical encodings and digest definitions](design/hub-protocol/ordering-and-recovery.md#canonical-encodings-and-digest-definitions).
+- <a id="reviewer-profile"></a>**Reviewer profile** — the extraction profile
+  in force for a review, whose revision keys the required review result: a
+  review result from a superseded profile does not satisfy the review. See
+  [review cases](design/hub-parity/README.md#review-cases).
 - **Precision bar** — the pre-committed threshold of measured precision an
   automated reviewer (or *lens*) must clear before it may be promoted from
   comment-only to blocking. Recorded up front so "advisory forever" is visible.

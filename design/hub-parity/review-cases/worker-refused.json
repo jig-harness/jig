@@ -1,0 +1,48 @@
+{
+  "id": "worker-refused",
+  "title": "A worker's refusal leaves the round incomplete",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1", "review-body body-1/f-1@1"],
+    "pages": [1, 1]
+  },
+  "steps": [
+    { "at": 0, "do": "read" },
+    { "at": 10, "do": "read", "offset": 1 },
+    { "at": 20, "do": "handoff", "order": "o-1", "offset": 0 },
+    {
+      "at": 30,
+      "do": "refuse",
+      "order": "o-1",
+      "code": "version-incompatible"
+    },
+    { "at": 40, "do": "settle", "order": "o-1" },
+    { "at": 50, "do": "handoff", "order": "o-2", "offset": 1 },
+    { "at": 60, "do": "write", "kind": "push" }
+  ],
+  "expect": {
+    "findings": [],
+    "assignments": [{ "order": "o-1", "attempt": 1, "offset": 0, "count": 1 }],
+    "refusals": [
+      { "at": 30, "code": "version-incompatible" },
+      { "at": 50, "code": "round-incomplete" },
+      { "at": 60, "code": "review-incomplete" }
+    ],
+    "covered": false,
+    "reviewSatisfied": false,
+    "admittedWrites": []
+  }
+}

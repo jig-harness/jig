@@ -253,7 +253,7 @@ function listJsonFiles(dir: string, prefix: string): string[] {
     .map((name) => `${prefix}/${name}`);
 }
 
-function registerSchemas(
+export function registerSchemas(
   schemasDir: string,
   ajv: Ajv2020,
   failures: string[],

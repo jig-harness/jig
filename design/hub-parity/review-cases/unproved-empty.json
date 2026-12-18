@@ -1,0 +1,36 @@
+{
+  "id": "unproved-empty",
+  "title": "An empty thread list does not show that no summary finding exists",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": { "findings": ["review-body body-1/f-1@1"], "pages": [1] },
+  "steps": [
+    { "at": 0, "do": "read", "projection": "threads" },
+    { "at": 10, "do": "result", "coverage": "complete" },
+    { "at": 20, "do": "write", "kind": "push" },
+    { "at": 30, "do": "write", "kind": "merge" }
+  ],
+  "expect": {
+    "findings": [],
+    "assignments": [],
+    "refusals": [
+      { "at": 20, "code": "review-incomplete" },
+      { "at": 30, "code": "review-incomplete" }
+    ],
+    "covered": false,
+    "reviewSatisfied": true,
+    "admittedWrites": []
+  }
+}
