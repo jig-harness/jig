@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import {
   gitPredatesAudit as gitPredatesAuditAt,
@@ -277,6 +279,17 @@ describe("the default pre-audit check", () => {
       ),
     ).toEqual({ complete: true });
     expect(reads).toEqual([30, 20, 10]);
+  });
+
+  test("a commit whose tree cannot be read is unknown, not absent", () => {
+    const root = tempDir("jig-checkpoint-broken-");
+    const sha = history(root);
+    const tree = gitRun(root, ["rev-parse", `${sha.audited}^{tree}`]);
+    rmSync(join(root, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+    const script = "scripts/selection-audit/audit.ts";
+    expect(pathExistsAtRevision(root, sha.audited, script)).toBe(undefined);
+    expect(pathExistsAtRevision(root, sha.legacy, script)).toBe(false);
+    expect(gitPredatesAuditAt(root)(sha.audited, 10_000)).toBe(false);
   });
 
   test("a revision or path that cannot be read is unknown, not absent", () => {

@@ -466,11 +466,14 @@ export function pathExistsAtRevision(
     options,
   );
   if (commit.exitCode !== 0) return undefined;
+  // `ls-tree` answers an absent path with an empty listing and success; a tree
+  // that cannot be read, or a read that outlived the budget, is a failure.
   const proc = Bun.spawnSync(
-    ["git", "-C", root, "cat-file", "-e", `${rev}:${path}`],
+    ["git", "-C", root, "ls-tree", "--name-only", rev, "--", path],
     options,
   );
-  return proc.exitCode === 0 ? true : proc.exitCode === 128 ? false : undefined;
+  if (proc.exitCode !== 0) return undefined;
+  return proc.stdout.toString().trim() !== "";
 }
 
 /** Commit subject line for `rev`. */
