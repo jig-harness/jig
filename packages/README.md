@@ -70,12 +70,15 @@ Draft 2020-12 JSON Schema, plus two helpers in `portable.ts`: `OneOf`
 `OpaqueMap` (keys that are data and pass through unchanged).
 
 `generate` refuses the whole contract, before writing anything, on a
-definition or field name that collides with another in the same scope or
-breaks the lower camel case rule, an object that admits unknown keys, an
-integer without bounds inside the safe range (a larger value loses
-precision when parsed), a keyword or TypeBox feature with no JSON Schema
-meaning (a default, a codec, a refinement, a JavaScript-only type), a
-reference that resolves nowhere and a registry entry out of shape. It then
+definition or field name that collides with another in the same scope,
+breaks the lower camel case rule or takes a name the generated modules
+declare (`Check`, `DefinitionName`), an object that admits unknown keys,
+fields outside a closed object, a schema that declares no type and so
+admits any value, a list without the schema of its items, an integer
+without bounds inside the safe range (a larger value loses precision when
+parsed), a keyword or TypeBox feature with no JSON Schema meaning (a
+default, a codec, a refinement, a JavaScript-only type), a reference that
+resolves nowhere and a registry entry out of shape. It then
 writes, under `generated/contract/`:
 
 - `schemas/`: one JSON Schema file per document, and `registry.json`;
