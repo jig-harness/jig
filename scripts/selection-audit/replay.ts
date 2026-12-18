@@ -439,6 +439,7 @@ export function githubFullRunFetcher(
   repository: string,
   api: GhTransport,
   token: string,
+  configuredProducer?: (name: string) => boolean,
 ): FullRunFetcher {
   return (sha: string): FullRunOutcome => {
     const lookup = latestCompletedRun(repository, sha, api);
@@ -462,6 +463,7 @@ export function githubFullRunFetcher(
       api,
       API_DEADLINE_MS,
       MAIN_PRODUCER_STEP,
+      configuredProducer,
     );
     // The comparison describes what the records hold; this lists what the
     // job listing adds.

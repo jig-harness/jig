@@ -5,6 +5,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
+import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
+import { swallow } from "../../plugin/shared/errors.ts";
 import { inlineCode } from "../../lib/inline-code.ts";
 import {
   AUDIT_PRODUCER_ENV,
@@ -319,15 +321,64 @@ export const MAIN_PRODUCER_STEP = "Upload selection-audit failure records";
 export const NIGHTLY_PRODUCER_STEP =
   "Keep this job's test results for the report";
 
+/** A concrete job name matches a configured template's literal ends. */
+function jobNameMatcher(template: string): (name: string) => boolean {
+  const first = template.indexOf("${{");
+  if (first < 0) return (name) => name === template;
+  const last = template.lastIndexOf("}}") + 2;
+  const prefix = template.slice(0, first);
+  const suffix = template.slice(last);
+  return (name) =>
+    name.length >= prefix.length + suffix.length &&
+    name.startsWith(prefix) &&
+    name.endsWith(suffix);
+}
+
+/**
+ * Match the job names a workflow configures to run `producerStep`, or
+ * undefined when the workflow cannot be read. A failed job whose step list
+ * ends before its upload step is still a producer by its configured name.
+ */
+export function configuredProducerJob(
+  workflowPath: string,
+  producerStep: string,
+): ((name: string) => boolean) | undefined {
+  try {
+    const workflow: unknown = loadYaml(readFileSync(workflowPath, "utf8"));
+    if (!isRecord(workflow) || !isRecord(workflow.jobs)) return undefined;
+    const matchers: Array<(name: string) => boolean> = [];
+    for (const job of Object.values(workflow.jobs)) {
+      if (!isRecord(job) || typeof job.name !== "string") continue;
+      if (!Array.isArray(job.steps)) continue;
+      if (
+        job.steps.some((step) => isRecord(step) && step.name === producerStep)
+      )
+        matchers.push(jobNameMatcher(job.name));
+    }
+    return matchers.length
+      ? (name) => matchers.some((matches) => matches(name))
+      : undefined;
+  } catch (error) {
+    swallow(error, `${workflowPath} is unreadable; producer jobs are unknown`);
+    return undefined;
+  }
+}
+
 function isProducerJob(
   job: Record<string, unknown>,
   producerStep: string,
+  configuredProducer?: (name: string) => boolean,
 ): boolean {
   if (!Array.isArray(job.steps)) return true;
   // A failed job with no steps never started (the runner was lost), so its
   // tests never ran: it is a producer that left no record, not an aggregate job.
   if (job.steps.length === 0) return true;
-  return job.steps.some((step) => isRecord(step) && step.name === producerStep);
+  if (job.steps.some((step) => isRecord(step) && step.name === producerStep))
+    return true;
+  // A listing that ends before the upload step still names a configured
+  // producer by its configured job name. Without that configuration, treat
+  // the job as a producer rather than drop a producer's missing records.
+  return configuredProducer ? configuredProducer(String(job.name)) : true;
 }
 
 /** How many of a listed job's steps ended unsuccessfully, when it lists them. */
@@ -345,12 +396,14 @@ function unsuccessfulSteps(job: Record<string, unknown>): number | undefined {
 function isFailedProducer(
   job: Record<string, unknown>,
   producerStep: string | undefined,
+  configuredProducer?: (name: string) => boolean,
 ): boolean {
   return (
     job.status === "completed" &&
     typeof job.conclusion === "string" &&
     !PASSING_CONCLUSIONS.has(job.conclusion) &&
-    (producerStep === undefined || isProducerJob(job, producerStep))
+    (producerStep === undefined ||
+      isProducerJob(job, producerStep, configuredProducer))
   );
 }
 
@@ -358,8 +411,10 @@ function isFailedProducer(
  * Read the failed producer jobs of a workflow run from its job listing. Every
  * failed matrix leg is its own producer named by its job name, so a lost
  * artifact from one leg cannot be counted as verified by another leg's records.
- * Only jobs that run the workflow's failure-record step are producers; an
- * aggregate required job or reporting job fails without ever writing records.
+ * Jobs that run the workflow's failure-record step are producers, and so are
+ * jobs the workflow configures to run it when the listing's steps end before
+ * it; an aggregate required job or reporting job fails without ever writing
+ * records.
  */
 export function failedProducersFromRun(
   repo: string,
@@ -368,6 +423,7 @@ export function failedProducersFromRun(
   api: GhTransport,
   deadlineMs = 30_000,
   producerStep?: string,
+  configuredProducer?: (name: string) => boolean,
 ): FailedProducers {
   const path = attempt
     ? `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
@@ -385,7 +441,7 @@ export function failedProducersFromRun(
   const failedSteps: Record<string, number> = {};
   const neverStarted = new Set<string>();
   for (const job of listed.jobs.filter((j) =>
-    isFailedProducer(j, producerStep),
+    isFailedProducer(j, producerStep, configuredProducer),
   )) {
     const name = job.name as string;
     names.add(name);

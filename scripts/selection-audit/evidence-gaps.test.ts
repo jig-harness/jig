@@ -54,12 +54,14 @@ describe("a leg that never started", () => {
   test("a failed job with no steps is a producer that left no record", () => {
     const api = jobs([
       {
+        id: 1,
         name: "gates (linux, tests 1)",
         status: "completed",
         conclusion: "failure",
         steps: [],
       },
       {
+        id: 2,
         name: "gates",
         status: "completed",
         conclusion: "failure",
@@ -73,6 +75,7 @@ describe("a leg that never started", () => {
       api,
       30_000,
       MAIN_PRODUCER_STEP,
+      (name) => name.startsWith("gates (linux, "),
     );
     expect(failed.names).toEqual(["gates (linux, tests 1)"]);
     const failures = readAuditFailures({ auditDir: tempDir() });
@@ -148,100 +151,84 @@ describe("package failures", () => {
     { package: "@jig/hub", task: "replay" },
     { package: "@jig/hub-tunnel", task: "replay" },
   ];
-  const finding = (problem: string) => ({
-    rule: "obligation-handler-not-reached",
-    problem,
+  const taskFinding = (
+    key: { package: string; task: string } | undefined,
+    overrides: { rule?: string; problem?: string } = {},
+  ) => ({
+    rule: overrides.rule ?? "obligation-handler-not-reached",
+    problem:
+      overrides.problem ??
+      `the replay suite of obligation ob-1 in ${key?.package ?? "@jig/hub"} does not import handler.ts`,
     remedy: "import it",
+    ...(key ? { package: key.package, task: key.task } : {}),
   });
-  const run = (problem: string) =>
+  const run = (finding: ReturnType<typeof taskFinding>) =>
     extractPackageRun({
-      findings: [finding(problem)],
+      findings: [finding],
       evidence: [],
       required,
       ranStatus: 0,
     });
 
-  const handlerFinding = (pkg: string, id = "ob-1", handler = "handler.ts") =>
-    `the replay suite of obligation ${id} in ${pkg} does not import ${handler}`;
-
-  test("a package whose name prefixes another does not collide", () => {
-    expect(run(handlerFinding("@jig/hub-tunnel"))).toEqual({
-      packages: [
-        expect.objectContaining({ package: "@jig/hub-tunnel", task: "replay" }),
-      ],
-      unparsed: [],
-    });
-    expect(run(handlerFinding("@jig/hub")).packages).toEqual([
-      expect.objectContaining({ package: "@jig/hub" }),
-    ]);
-  });
-
-  test("a key-shaped fragment in the obligation or handler never names the task", () => {
-    const run2 = run(
-      handlerFinding(
-        "@jig/hub",
-        "@jig/hub-tunnel#replay",
-        "a/@jig/hub-tunnel#replay.ts",
-      ),
-    );
-    expect(run2.packages).toEqual([
-      expect.objectContaining({ package: "@jig/hub", task: "replay" }),
-    ]);
-    const leading = extractPackageRun({
-      findings: [
+  test("a finding's structured task identity records its failure, whatever its prose says", () => {
+    const recorded = run(
+      taskFinding(
+        { package: "@jig/hub-tunnel", task: "replay" },
         {
-          rule: "evidence-failed",
           problem:
-            "@jig/hub#replay reported failed; see @jig/hub-tunnel#replay",
-          remedy: "fix",
+            "the replay suite of obligation @jig/hub#replay in @jig/hub-tunnel does not import handler.ts",
         },
-      ],
-      evidence: [],
-      required,
-      ranStatus: 0,
-    });
-    expect(leading.packages).toEqual([
-      expect.objectContaining({ package: "@jig/hub", task: "replay" }),
-    ]);
-  });
-
-  test("a handler path that repeats the package marker is ambiguous and recorded as unparsed", () => {
-    const spaced = run(handlerFinding("@jig/hub", "ob-1", "src/my handler.ts"));
-    expect(spaced.packages).toEqual([
-      expect.objectContaining({ package: "@jig/hub", task: "replay" }),
-    ]);
-    const ambiguous = run(
-      handlerFinding(
-        "@jig/hub",
-        "ob-1",
-        "in @jig/hub-tunnel does not import some file.ts",
       ),
     );
-    expect(ambiguous.packages).toEqual([]);
-    expect(ambiguous.unparsed).toHaveLength(1);
+    expect(recorded.packages).toEqual([
+      expect.objectContaining({ package: "@jig/hub-tunnel", task: "replay" }),
+    ]);
+    expect(recorded.unparsed).toEqual([]);
   });
 
-  test("a failure naming no required package, or an unknown task, is recorded as unparsed", () => {
-    const none = run("a handler nobody named lacks handler.ts");
+  test("a failing finding naming no required task is preserved as unparsed", () => {
+    const none = run(taskFinding(undefined));
     expect(none.packages).toEqual([]);
     expect(none.unparsed).toEqual([
-      "obligation-handler-not-reached: a handler nobody named lacks handler.ts",
+      "obligation-handler-not-reached: the replay suite of obligation ob-1 in @jig/hub does not import handler.ts",
     ]);
-    expect(run(handlerFinding("@jig/other")).unparsed).toHaveLength(1);
-    const unknown = extractPackageRun({
+    for (const key of [
+      { package: "@jig/other", task: "replay" },
+      { package: "@jig/hub", task: "nope" },
+    ]) {
+      const result = run(taskFinding(key));
+      expect(result.packages).toEqual([]);
+      expect(result.unparsed).toHaveLength(1);
+    }
+  });
+
+  test("failing findings that cannot be compared stay gaps beside the task failures", () => {
+    const result = extractPackageRun({
       findings: [
         {
+          rule: "obligation-handler-missing",
+          problem:
+            "obligation ob-1 points at handler.ts, which no longer exists (moved or deleted)",
+          remedy: "point the obligation at the handler's new path",
+        },
+        {
           rule: "evidence-failed",
-          problem: "@jig/x#nope reported failed",
-          remedy: "",
+          problem: "@jig/hub#replay reported failed",
+          remedy: "fix",
+          package: "@jig/hub",
+          task: "replay",
         },
       ],
       evidence: [],
       required,
       ranStatus: 0,
     });
-    expect(unknown.packages).toEqual([]);
-    expect(unknown.unparsed).toHaveLength(1);
+    expect(result.packages).toEqual([
+      expect.objectContaining({ package: "@jig/hub", task: "replay" }),
+    ]);
+    expect(result.unparsed).toEqual([
+      "obligation-handler-missing: obligation ob-1 points at handler.ts, which no longer exists (moved or deleted)",
+    ]);
   });
 
   test("an unreadable evidence file is a gap beside the task failures", () => {
@@ -256,6 +243,8 @@ describe("package failures", () => {
           rule: "evidence-failed",
           problem: "@jig/hub#replay reported failed",
           remedy: "fix",
+          package: "@jig/hub",
+          task: "replay",
         },
       ],
       evidence: [],
@@ -272,7 +261,11 @@ describe("package failures", () => {
     const dir = tempDir("jig-literal-");
     recordPackageFailures(
       {
-        findings: [finding("see [x](https://example.invalid) @someone `tick`")],
+        findings: [
+          taskFinding(undefined, {
+            problem: "see [x](https://example.invalid) @someone `tick`",
+          }),
+        ],
         evidence: [],
         required,
         ranStatus: 0,
@@ -288,7 +281,11 @@ describe("package failures", () => {
     const dir = tempDir("jig-unparsed-");
     recordPackageFailures(
       {
-        findings: [finding("a handler nobody named lacks handler.ts")],
+        findings: [
+          taskFinding(undefined, {
+            problem: "a handler nobody named lacks handler.ts",
+          }),
+        ],
         evidence: [],
         required,
         ranStatus: 0,
@@ -846,7 +843,13 @@ describe("a failed job that never started", () => {
       "9",
       "2",
       jobs([
-        { name: "leg", status: "completed", conclusion: "failure", steps: [] },
+        {
+          id: 1,
+          name: "leg",
+          status: "completed",
+          conclusion: "failure",
+          steps: [],
+        },
       ]),
       30_000,
       MAIN_PRODUCER_STEP,
