@@ -156,9 +156,9 @@ split into parallel [test shards](GLOSSARY.md). The exception is a pull
 request carrying the `ci:hold` label the drive sets between review rounds:
 its heavy jobs skip, and the `gates` check fails naming the label. A pull
 request runs the drive-pr suite when its changes need it, as Jig's
-[change-area catalog](.config/change-areas.yaml) resolves them — when the
-drive-pr skill or something it depends on changed — and whenever the whole
-suite runs, as when the change selects the deepest
+[change-area catalog](.config/change-areas.yaml) resolves them. The suite
+runs when the drive-pr skill or something it depends on changed. A pull
+request also runs the whole suite when its change selects the deepest
 [validation profile](GLOSSARY.md). A push to `main` runs everything.
 macOS and Windows run once a day, against `main`, in the nightly
 workflow: the gate set, the drive-pr suite and the website's tests on both
