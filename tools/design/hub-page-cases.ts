@@ -193,23 +193,28 @@ function inventoryProblem(
   return [];
 }
 
+function validPredecessor(value: unknown): boolean {
+  return value === null || nonblank(value);
+}
+
 function pageRangeProblems(
   value: Record<string, unknown>,
   label: string,
 ): string[] {
   const problems: string[] = [];
-  if (!integer(value.offset, 0))
+  const validOffset = integer(value.offset, 0);
+  const validCount = integer(value.count, 1);
+  if (!validOffset)
     problems.push(`${label}.offset is not a nonnegative integer`);
-  if (!integer(value.count, 1))
-    problems.push(`${label}.count is not a positive integer`);
-  if (value.predecessor !== null && !nonblank(value.predecessor))
+  if (!validCount) problems.push(`${label}.count is not a positive integer`);
+  if (!validPredecessor(value.predecessor))
     problems.push(`${label}.predecessor is not null or a reservation id`);
   const total = value.total;
   if (total === undefined) return problems;
   const fits =
     integer(total, 1) &&
-    integer(value.offset, 0) &&
-    integer(value.count, 1) &&
+    validOffset &&
+    validCount &&
     (value.offset as number) + (value.count as number) <= (total as number);
   if (!fits) problems.push(`${label}.total is outside the page range`);
   return problems;
@@ -231,6 +236,10 @@ function pageSpecProblems(
   ];
 }
 
+function validPageResult(value: unknown): boolean {
+  return value === "own" || value === "other";
+}
+
 function settlementKindProblems(
   value: Record<string, unknown>,
   label: string,
@@ -238,11 +247,7 @@ function settlementKindProblems(
   const problems: string[] = [];
   if (value.exitCode !== undefined && !integer(value.exitCode, 0, 255))
     problems.push(`${label}.exitCode is not 0..255`);
-  if (
-    value.pageResult !== undefined &&
-    value.pageResult !== "own" &&
-    value.pageResult !== "other"
-  )
+  if (value.pageResult !== undefined && !validPageResult(value.pageResult))
     problems.push(`${label}.pageResult is not own or other`);
   if (value.resultDigest !== undefined && !nonblank(value.resultDigest))
     problems.push(`${label}.resultDigest is not a digest`);
