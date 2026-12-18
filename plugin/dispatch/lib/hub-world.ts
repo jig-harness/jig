@@ -82,7 +82,7 @@ import type { HubPullLookup } from "./hub-pull-reads.ts";
 import { serveLinearQueues } from "./hub-tracker.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
-import { trackerConfigOf } from "./section.ts";
+import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import type { TickContext } from "./tick-context.ts";
 import { releaseStationOn } from "./release-handoff.ts";

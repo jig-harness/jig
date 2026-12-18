@@ -31,3 +31,20 @@ export function canonical(value: unknown): string {
       : v,
   );
 }
+
+/**
+ * The names `Ratchet-Loosen: <name>: <reason>` trailers accept. The input is
+ * trailer values as git parses them (the last paragraph of a message), one
+ * per line; a value with no reason on its first line accepts nothing. A line
+ * that begins with whitespace continues the value above it (git folds a long
+ * trailer that way) and never states a name of its own.
+ */
+export function trailers(values: string): Set<string> {
+  const out = new Set<string>();
+  for (const line of values.split("\n")) {
+    if (/^\s/.test(line)) continue;
+    const m = /^([^\s:]+)[ \t]*:[ \t]*\S/.exec(line);
+    if (m?.[1]) out.add(m[1]);
+  }
+  return out;
+}

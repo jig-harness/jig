@@ -9,7 +9,7 @@ import {
   type PickupCondition,
   pickupConditionWords,
   readPickupCondition,
-} from "./pickup-condition.ts";
+} from "../../shared/pickup-condition.ts";
 import { readOnlyStateDb, stateDb, statePath } from "./state.ts";
 
 export interface PersonPickupHold {

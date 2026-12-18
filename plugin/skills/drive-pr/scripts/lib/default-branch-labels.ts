@@ -1,17 +1,17 @@
 /**
  * `dispatch.labels` as every writer of the pull request state labels reads
  * it: from the repository's configuration file on its default branch, as the
- * tick and the label setup read it (`section.ts`), never from a checkout's
+ * tick and the label setup read it (`dispatch-section.ts`), never from a checkout's
  * copy. A drive and a follow-up then write under the same prefix the tick
  * projects with and the setup created, whatever a pull request's own branch
  * says, so a pull request that changes the prefix never ends up with a state
  * label under each. Two forge calls, each under `ghCall`'s deadline.
  */
-import type { Outcome } from "../../shared/outcome.ts";
-import { failed, ok } from "../../shared/outcome.ts";
-import type { LabelConfig } from "../../shared/pr-labels/projection.ts";
-import { defaultBranchConfig, repoTarget } from "./forge.ts";
-import { readSection } from "./section.ts";
+import type { Outcome } from "../../../../shared/outcome.ts";
+import { failed, ok } from "../../../../shared/outcome.ts";
+import type { LabelConfig } from "../../../../shared/pr-labels/projection.ts";
+import { defaultBranchConfig, repoTarget } from "./default-branch.ts";
+import { readLocalSection } from "../../../do-item/scripts/lib/dispatch-section.ts";
 
 /** The repository's `owner/name`, and its `dispatch.labels` from its default branch. */
 export interface RepositoryLabels {
@@ -33,7 +33,7 @@ export async function defaultBranchLabels(
   const file = await defaultBranchConfig(repo);
   if (!file.ok) return file;
   const where = `${repo.slug}@${repo.defaultBranch}:.config/jig.yaml`;
-  const read = readSection(file.value, where);
+  const read = readLocalSection(file.value, where);
   if (!read.ok)
     return failed(
       "unreadable",

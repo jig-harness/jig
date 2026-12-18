@@ -16,7 +16,7 @@ import { probeCloneKey } from "../host-drivers.ts";
 import type { Action, DrivenPr, RepoTarget } from "../types.ts";
 import type { SessionsReport, Workspace } from "../runtime/port.ts";
 import type { RemovedTree } from "../runtime/superseded-head.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 
 /** A proven mismatch requires readable identities. */
 export async function originalTree(

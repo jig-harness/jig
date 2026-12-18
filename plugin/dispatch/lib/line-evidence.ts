@@ -8,7 +8,7 @@
  * defect in computing it never keeps the line from being written: the line
  * then carries what the one before held of it.
  */
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { defectOf, logDefect } from "./defect.ts";
 import { attempt } from "../../shared/outcome.ts";
 import { continues } from "./need-identity.ts";

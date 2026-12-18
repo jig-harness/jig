@@ -77,14 +77,14 @@ import {
   WAIT_REASONS,
   type WaitFor,
   type WaitReason,
-} from "./lib/wait-for.ts";
+} from "../shared/pickup-wait-for.ts";
 
 import {
   parsePickupPr,
   pickupConditionWords,
   readPickupCondition,
   type PickupCondition,
-} from "./lib/pickup-condition.ts";
+} from "../shared/pickup-condition.ts";
 
 const USAGE =
   "usage: jig dispatch result <record> <token> done|failed [--pr <number> | --none <reason>] | failed --decision <file|-> | failed (--refused <updated-at> [--key <item>])... --reason <reason>... | waits --until <time> [--reason rate-limit|pending] [--arm <name>] | waits --until-merged <pr> | waits --until-closed <item> | waits --reason test-lock [--until <time>]";

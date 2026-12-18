@@ -14,9 +14,9 @@ on the machine Herdr runs on or on a remote host over
 [SSH](../../GLOSSARY.md), and opening the same work twice ends in the same
 place as opening it once.
 
-It is machine tooling, like the [launcher](../launcher/README.md), which
-uses it as its `herdr` provider: it runs from a checkout of this repository,
-not from the plugin. Its command runner and its git rules for choosing and
+It is machine tooling: it runs from a checkout of this repository, not from
+the plugin. (The workspace launcher that once used it as its `herdr` provider
+left with the `hub-1.0` cutover and lives on `main`.) Its command runner and its git rules for choosing and
 checking out a branch live in the plugin
 ([plugin/shared/orca-workspace/](../../plugin/shared/orca-workspace/git.ts)),
 where the Orca rules that open a workspace use them too.
@@ -73,9 +73,9 @@ resolved on the host.
 Each command holds itself to a time limit
 ([`limits.ts`](limits.ts)): every git and Herdr call, hook run and pause is
 cut to the time left, so a run ends at its limit, saying so, however many
-steps it took. The SSH session of a `--host` run, and the launcher's budget,
-are that limit plus two minutes for the connection, so neither ends a run
-the tool allows.
+steps it took. The SSH session of a `--host` run is that limit plus two
+minutes for the connection, so it never ends a run the tool allows; a caller
+that wraps the tool in a deadline of its own should allow the same.
 
 Exit codes: 0 done; 1 a step failed, and the message says what to do; 2
 usage.
@@ -157,7 +157,7 @@ runs under a small `bun` supervisor (the plugin's
 which `jig gc` runs a hook under too) that starts it in a session and process
 group of its own and ends that whole group when the hook fails, when it
 outlives its 15 minutes, or when the tool that started it has gone (killed by
-a launcher's or SSH session's deadline, say). The claim names both its owner's process and that
+a caller's or SSH session's deadline, say). The claim names both its owner's process and that
 group, each by its id and when it started, so a waiter on the same machine runs the hook again only once the
 owner and every process of the earlier run have ended without a result. A
 failed run's leftover processes are ended before its claim is given back. Without the

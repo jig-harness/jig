@@ -13,7 +13,7 @@ import { gitIdentityEnv, run } from "../../../shared/proc.ts";
 import { isRecord } from "../../../shared/guards.ts";
 import { type CardLock, withCardLock } from "../../../shared/orca-card-lock.ts";
 import { call, withCardDeadline } from "./orca-comment.ts";
-import { probeFailure } from "../text.ts";
+import { probeFailure } from "../../../shared/failure-text.ts";
 import { retirementCheckoutVeto } from "../retire-checkout.ts";
 import { NOTICES_BRANCH, type RuntimeReceipt } from "./port.ts";
 

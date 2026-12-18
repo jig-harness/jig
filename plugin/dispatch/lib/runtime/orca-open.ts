@@ -44,7 +44,7 @@ import { followupCheckout } from "./followup-checkout.ts";
 import { replacementSetup } from "./replacement-setup.ts";
 import { prepareReplacement, type RemovedTree } from "./superseded-head.ts";
 import { resolvePullRequestHead } from "./orca-pr-head.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { call } from "./orca-comment.ts";
 import type { DetachedCheckout } from "../types.ts";
 import type {

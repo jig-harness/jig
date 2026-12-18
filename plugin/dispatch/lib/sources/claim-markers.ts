@@ -10,7 +10,7 @@ import { readClaimMarker } from "../../../skills/do-item/scripts/lib/claim-marke
 import { isRateLimited } from "../../../shared/outbound/budget.ts";
 import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import {
   CUT_AT_BOUND,
   ended,

@@ -8,7 +8,7 @@ import {
   userConfigPath,
   userLayerEnabled,
 } from "../../../shared/config-layers.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { Unplaced } from "../types.ts";
 
 /**

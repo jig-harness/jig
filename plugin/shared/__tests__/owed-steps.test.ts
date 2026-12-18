@@ -9,7 +9,7 @@ import {
   outOfTreeSteps,
   owedSteps,
   owesSteps,
-} from "../lib/owed-steps.ts";
+} from "../owed-steps.ts";
 
 const body = (...lines: string[]) => lines.join("\n");
 

@@ -24,7 +24,7 @@ import {
 } from "../../skills/do-item/scripts/lib/tracker/jira/transport.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { pickupReads, type PickupReads } from "./pickup-reads.ts";
-import { trackerConfigOf } from "./section.ts";
+import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { cachedNativeProbeKeysResult } from "./sources/served-reads.ts";
 import { readOnlyStateDb } from "./state.ts";
 import type { OpenedRepo } from "./tick-observe.ts";

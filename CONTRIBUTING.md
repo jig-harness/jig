@@ -302,8 +302,7 @@ natively under the pinned Bun runtime. That version has one source,
 `bun run pins` (in the gates) fails when one differs
 ([M2](modules/M2-generated-artifact-freshness/README.md#one-version-source)).
 
-The [Orca workspace tool](tools/orca/README.md) and the launcher's `orca`
-provider run only on POSIX hosts: the tool drives the host it works on, this
+The [Orca workspace tool](tools/orca/README.md) runs only on POSIX hosts: the tool drives the host it works on, this
 machine or a paired Orca server's, with `sh`, `test` and `mkdir`. A hook on
 this machine runs under the supervisor it shares with the Herdr tool, which
 reads `/proc` or `ps`; one on a server's host runs as one SSH command under
@@ -348,7 +347,12 @@ for the whole set. The stages below are listed cheapest first.
    no origin references; plugin code reaching Linear only through the
    tracker interface (`scripts/check-tracker-boundary.ts`, with the files
    that still bypass it, each under its reason, in
-   `scripts/tracker-boundary-allow.txt`); every hidden marker, drive state
+   `scripts/tracker-boundary-allow.txt`); no kept code importing an area the
+   hosted-hub program retires (the dispatcher, chat, hub, `send`, `ask`,
+   `worker` and root dashboard, listed in `RETIRING_AREAS`:
+   `scripts/check-retiring-boundary.ts`, with the edges
+   that remain, each tagged with the item that removes it, in
+   `scripts/retiring-boundary-allow.txt`); every hidden marker, drive state
    family and table the plugin's code names held by the
    [records registry](GLOSSARY.md), and every registry entry still named
    (`scripts/check-records-registry.ts`); no throw in the dispatcher,
@@ -602,8 +606,8 @@ little:
   and `wont-fix` otherwise.
 - `gates.single_file_test_cap: warn` makes a test file over the 90 s
   single-file cap a warning (`scripts/test-durations.ts`); main leaves the
-  field unset, which fails the run. The slow-tests baseline still only
-  shrinks.
+  field unset, which fails the run. The slow-tests baseline's own rules
+  (`scripts/check-slow-tests-baseline.ts`) are unchanged.
 - The branch's ruleset should require `gates` and resolved review threads, and
   block deletion and force-push. It is a repository setting a person applies,
   from the JSON the setup issue records; until it is applied and checked, these
@@ -968,8 +972,8 @@ work as part of the plugin:
   `tools/plugin/plugin.test.ts` when the skill reads consumer files. A suite
   that can only run on a POSIX system is listed in `POSIX_ONLY_SUITES` in
   [scripts/gates.ts](scripts/gates.ts), with the reason, so Windows CI
-  leaves it out (the launcher's, the Herdr tool's and the Orca tool's suites
-  today; § Toolchain says why the Orca tool's are); a suite too long for the
+  leaves it out (the Herdr and Orca tools' suites among them; § Toolchain
+  says why the Orca tool's are); a suite too long for the
   gate job is marked `validation.separateSuite: true` on its area in
   `.config/change-areas.yaml` (`scripts/gates.ts` reads the separate suites
   from there) and gets its own sharded job in

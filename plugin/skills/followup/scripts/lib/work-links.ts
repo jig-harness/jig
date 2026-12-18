@@ -26,8 +26,8 @@
 import {
   type IssueKeys,
   keyFromBranch,
-} from "../../skills/do-item/scripts/lib/tracker/keys.ts";
-import { markdownVisibleTextLines } from "./owed-steps.ts";
+} from "../../../do-item/scripts/lib/tracker/keys.ts";
+import { markdownVisibleTextLines } from "../../../../shared/owed-steps.ts";
 
 /** What links one open pull request to the items it works on, as the repository's query read it. */
 export interface PrLinkText {

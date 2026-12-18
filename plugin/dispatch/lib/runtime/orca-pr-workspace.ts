@@ -33,7 +33,7 @@ import {
   output,
   withLimit,
 } from "../../../shared/orca-workspace/runner.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { type HeadReader, resolvePullRequestHead } from "./orca-pr-head.ts";
 import { workspaceHeadReader } from "./orca-workspace-head.ts";
 
