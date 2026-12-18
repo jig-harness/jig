@@ -318,6 +318,32 @@ function checkpointInNightlyRuns(
 }
 
 /**
+ * What the end of one listed page says about the walk: a complete or an
+ * incomplete result when the listing stops here, `undefined` to read on.
+ */
+function nightlyListingEnd(
+  listed: PreviousNightlyRuns,
+  page: number,
+): NightlyCheckpoint | undefined {
+  const read = (page - 1) * NIGHTLY_RUN_PAGE_SIZE + listed.runs.length;
+  const shortPage = listed.runs.length < NIGHTLY_RUN_PAGE_SIZE;
+  const counted = listed.total !== undefined;
+  const fewer = counted && read < (listed.total as number);
+  if (fewer && shortPage)
+    return {
+      complete: false,
+      reason: `the previous nightly runs ended at ${read} of ${listed.total}`,
+    };
+  if (shortPage || (counted && !fewer)) return { complete: true };
+  if (page === NIGHTLY_RUN_PAGES)
+    return {
+      complete: false,
+      reason: `the previous nightly runs beyond ${read} were not read`,
+    };
+  return undefined;
+}
+
+/**
  * The previous nightly run's head on main that recorded a completed audit
  * with complete evidence. A cancelled run (no report job), an unverified
  * audit, a run newer than the current run (an older run rerun after a newer
@@ -348,20 +374,8 @@ export function previousNightlyHead(
     if (typeof listed === "string") return { complete: false, reason: listed };
     const found = checkpointInNightlyRuns(reader, listed.runs, currentId);
     if (found !== undefined) return found;
-    const read = (page - 1) * NIGHTLY_RUN_PAGE_SIZE + listed.runs.length;
-    const shortPage = listed.runs.length < NIGHTLY_RUN_PAGE_SIZE;
-    if (listed.total !== undefined && read < listed.total && shortPage)
-      return {
-        complete: false,
-        reason: `the previous nightly runs ended at ${read} of ${listed.total}`,
-      };
-    if (shortPage || (listed.total !== undefined && read >= listed.total))
-      return { complete: true };
-    if (page === NIGHTLY_RUN_PAGES)
-      return {
-        complete: false,
-        reason: `the previous nightly runs beyond ${read} were not read`,
-      };
+    const ended = nightlyListingEnd(listed, page);
+    if (ended !== undefined) return ended;
   }
   return { complete: true };
 }
