@@ -17,6 +17,9 @@ const workflowOn = (name: string): Record<string, unknown> => {
 };
 
 const RESULTS = `\${{ runner.temp }}/nightly-results`;
+const AUDIT_RESULTS = `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}`;
+const DRIVE_PR_PRODUCER = `drive-pr suite (linux, \${{ matrix.shard }}/4)`;
+const GATE_SET_PRODUCER = `gates (linux, \${{ matrix.part }}\${{ matrix.shard && format(' {0}', matrix.shard) || '' }})`;
 
 test("a suite's job and step may set only the nightly's baseline variables, naming the checked baseline", () => {
   expect(nightlyEnvAllowed(undefined, "job", true)).toBe(true);
@@ -57,6 +60,109 @@ test("a contract that is not the nightly's takes no nightly variable", () => {
     ],
   ] as const)
     expect(nightlyEnvAllowed(env, scope, false)).toBe(false);
+});
+
+test("a non-nightly step may set only the main-push audit results variable, exactly", () => {
+  expect(
+    nightlyEnvAllowed(
+      { JIG_SELECTION_AUDIT_RESULTS: AUDIT_RESULTS },
+      "step",
+      false,
+    ),
+  ).toBe(true);
+  for (const [env, scope] of [
+    [{ JIG_SELECTION_AUDIT_RESULTS: AUDIT_RESULTS }, "job"],
+    [{ JIG_SELECTION_AUDIT_RESULTS: "results" }, "step"],
+    [{ JIG_SELECTION_AUDIT_RESULTS: RESULTS }, "step"],
+    [
+      {
+        JIG_SELECTION_AUDIT_RESULTS:
+          "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+      },
+      "step",
+    ],
+    [
+      {
+        JIG_SELECTION_AUDIT_RESULTS: `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) }}`,
+      },
+      "step",
+    ],
+    [{ JIG_NIGHTLY_RESULTS: RESULTS }, "step"],
+    [
+      {
+        JIG_SELECTION_AUDIT_RESULTS: AUDIT_RESULTS,
+        JIG_NIGHTLY_RESULTS: RESULTS,
+      },
+      "step",
+    ],
+  ] as const)
+    expect(nightlyEnvAllowed(env, scope, false)).toBe(false);
+});
+
+test("a non-nightly step may attribute audit records only to its own job leg name", () => {
+  expect(
+    nightlyEnvAllowed(
+      {
+        JIG_SELECTION_AUDIT_RESULTS: AUDIT_RESULTS,
+        JIG_SELECTION_AUDIT_PRODUCER: DRIVE_PR_PRODUCER,
+      },
+      "step",
+      false,
+    ),
+  ).toBe(true);
+  for (const producer of [
+    GATE_SET_PRODUCER,
+    "dashboard browser suite (linux)",
+    "formal proofs (linux)",
+    "packages (linux)",
+  ] as const)
+    expect(
+      nightlyEnvAllowed(
+        { JIG_SELECTION_AUDIT_PRODUCER: producer },
+        "step",
+        false,
+      ),
+    ).toBe(true);
+  for (const value of [
+    "gate-set",
+    "gates (linux, checks)",
+    "gates (linux, tests, 1)",
+    "drive-pr suite (linux, 1/4)",
+    `drive-pr suite (linux, \${{ matrix.shard }}/3)`,
+    "",
+    1,
+  ] as const)
+    expect(
+      nightlyEnvAllowed({ JIG_SELECTION_AUDIT_PRODUCER: value }, "step", false),
+    ).toBe(false);
+  expect(
+    nightlyEnvAllowed(
+      { JIG_SELECTION_AUDIT_PRODUCER: DRIVE_PR_PRODUCER },
+      "job",
+      false,
+    ),
+  ).toBe(false);
+});
+
+test("a nightly step does not accept the main-push audit results expression", () => {
+  expect(
+    nightlyEnvAllowed(
+      { JIG_SELECTION_AUDIT_RESULTS: AUDIT_RESULTS },
+      "step",
+      true,
+    ),
+  ).toBe(false);
+  expect(
+    nightlyEnvAllowed(
+      {
+        JIG_NIGHTLY_BASELINE: ".config/nightly-baseline.yaml",
+        JIG_NIGHTLY_RESULTS: RESULTS,
+        JIG_SELECTION_AUDIT_RESULTS: AUDIT_RESULTS,
+      },
+      "step",
+      true,
+    ),
+  ).toBe(false);
 });
 
 test("a nightly matrix job names each platform with its matching runner and no other key", () => {
