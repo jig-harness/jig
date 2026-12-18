@@ -28,7 +28,6 @@
 // On the nightly run, which names its known-failure baseline in the
 // environment, the report is also classified against that baseline, and a run
 // that failed on recorded tests alone passes (scripts/nightly/invocation.ts).
-import { spawnSync } from "node:child_process";
 import { availableParallelism } from "node:os";
 import {
   existsSync,
@@ -49,8 +48,11 @@ import {
   capturedCommand,
   settle,
   withoutNightlyEnv,
-  withoutSelectionAuditEnv,
 } from "./nightly/invocation.ts";
+import {
+  recordTestFailures,
+  withoutSelectionAuditEnv,
+} from "./selection-audit/test-records.ts";
 import {
   checkTestDurations,
   shouldCheckDurations,
@@ -62,23 +64,6 @@ class InputError extends Error {}
 
 /** The fixed `bun test` arguments; the caller's extra ones follow them. */
 export const TEST_ARGS = ["test", "--timeout", "30000"];
-
-/** How long the failure recorder may run before the launcher moves on, in milliseconds. */
-const RECORDER_TIMEOUT_MS = 30_000;
-
-/**
- * The line naming a failed recorder run, or undefined when it succeeded. A
- * recorder that could not start has an `error`, a null status and no `stderr`.
- */
-export function recorderFailure(recorded: {
-  error?: Error;
-  status: number | null;
-  stderr?: string | null;
-}): string | undefined {
-  if (!recorded.error && recorded.status === 0) return undefined;
-  const detail = recorded.error?.message ?? recorded.stderr ?? "";
-  return `selection-audit failure record not written: ${detail.trim().slice(-400)}`;
-}
 
 /** How long one run waits for another worktree's run, in seconds. */
 export const DEFAULT_LOCK_TIMEOUT = "3600";
@@ -446,20 +431,7 @@ if (import.meta.main)
         lockEnv(process.env, process.platform, extra),
       );
       const status = nightly ? settle(ran, { report, tail }) : ran;
-      if (!nightly && status !== 0) {
-        // A separate process, so a passing run never loads the audit's modules.
-        const recorded = spawnSync(
-          process.execPath,
-          [
-            join(import.meta.dir, "selection-audit", "record-test-failures.ts"),
-            report,
-          ],
-          { env: process.env, encoding: "utf8", timeout: RECORDER_TIMEOUT_MS },
-        );
-        // The record is best-effort; a failed write is named, never fatal.
-        const note = recorderFailure(recorded);
-        if (note) console.error(note);
-      }
+      if (!nightly && status !== 0) recordTestFailures(report, process.env);
       return suiteStatus(status, report, nightly);
     } finally {
       rmSync(work, { recursive: true, force: true });

@@ -12,6 +12,18 @@ import { FIXTURE_TOKEN } from "../serve-fixture.ts";
 
 export const TOKEN = FIXTURE_TOKEN;
 export const TIMEOUT = 60_000;
+export const WRONG_TOKEN = "wrong-token";
+export const LONG_VIEW =
+  "window=30d&repo=example-org/web&class=gates+failed&reason=conflict";
+
+/** Card views by their tab labels. */
+export const CARD_VIEWS = [
+  "Merge",
+  "Needs you",
+  "Running",
+  "Queue",
+  "History",
+] as const;
 
 export const PHONE = { width: 390, height: 844 };
 export const SMALL_PHONE = { width: 320, height: 568 };

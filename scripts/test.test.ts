@@ -12,7 +12,6 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
   DEFAULT_LOCK_TIMEOUT,
   lockEnv,
-  recorderFailure,
   TIMINGS_ENV,
   testCommand,
   timingsArgs,
@@ -321,18 +320,4 @@ test("scrubbed", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("a recorder that could not start is named without a stderr stream", () => {
-  const note = recorderFailure({
-    error: new Error("spawn EAGAIN"),
-    status: null,
-    stderr: null,
-  });
-  expect(note).toContain("spawn EAGAIN");
-});
-
-test("a recorder that exited non-zero is named by its stderr, and a clean exit is silent", () => {
-  expect(recorderFailure({ status: 1, stderr: "boom\n" })).toEndWith("boom");
-  expect(recorderFailure({ status: 0, stderr: "" })).toBeUndefined();
 });

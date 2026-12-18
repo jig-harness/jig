@@ -29,19 +29,6 @@ export const RESULTS_ENV = "JIG_NIGHTLY_RESULTS";
 export const JOB_ENV = "JIG_NIGHTLY_JOB";
 const NIGHTLY_ENV = [BASELINE_ENV, RESULTS_ENV, JOB_ENV];
 
-/**
- * The selection audit's variables. They live here, beside the nightly's, so the
- * test launcher can scrub them without loading the audit's record modules at
- * startup; `scripts/selection-audit/workflow.test.ts` holds each name equal to
- * the one its owner exports.
- */
-const SELECTION_AUDIT_ENV = [
-  "JIG_SELECTION_AUDIT_RESULTS",
-  "JIG_SELECTION_AUDIT_PRODUCER",
-  "JIG_SELECTION_AUDIT_FAILED_JOBS",
-  "JIG_SELECTION_AUDIT_DOWNLOAD",
-];
-
 /** The script that keeps the end of bun's output for its summary. */
 export const CAPTURE_SCRIPT = join(import.meta.dir, "capture-output.ts");
 
@@ -51,13 +38,6 @@ type Env = Record<string, string | undefined>;
 export function withoutNightlyEnv<T extends Env>(env: T): T {
   const clean = { ...env };
   for (const name of NIGHTLY_ENV) delete clean[name];
-  return clean;
-}
-
-/** Strip the audit-results directory and failed-job names so nested test subprocesses never write into CI's folder or read CI's jobs. */
-export function withoutSelectionAuditEnv<T extends Env>(env: T): T {
-  const clean = { ...env };
-  for (const name of SELECTION_AUDIT_ENV) delete clean[name];
   return clean;
 }
 
