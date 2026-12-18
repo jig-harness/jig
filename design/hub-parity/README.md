@@ -22,11 +22,15 @@ in this folder and in `tools/design/hub-parity/`.
   The inventory follows the plugin in the same tree, so it describes
   the release that tree ships, and a release that adds a workflow fails
   the check until the workflow is mapped. Each entry names the installed
-  entry point, its inputs, the observable result, its failure cases, the
-  duties it carries and the acceptance evidence, and maps it either to
+  entry point, the arguments it installs, its inputs, the observable
+  result, its failure cases, the duties it carries and the acceptance
+  evidence, and maps it either to
   reproducible cases or to an explicit
   [cutover retirement](../hub-protocol/catalog.md#explicit-cutover-retirements),
   naming the row of that table that retires it.
+- [The release baseline](#the-release-baseline) records what each
+  captured full release installs, in [`release-baseline.json`](release-baseline.json)
+  and `releases/`.
 - The cases in `cases/` are portable scenarios. Each holds a synthetic
   history of source observations under a controlled clock (every event
   carries its second from the case's start), explicit enrollment of
@@ -114,6 +118,46 @@ not captured from a run: until a comparison adapter can replay a history
 through the released runtime, the recorded baseline is the reference,
 and the first comparison against a captured run checks it.
 
+## The release baseline
+
+The inventory is written by hand, so it can miss something the released
+plugin really does. The [release baseline](../../GLOSSARY.md#release-baseline)
+checks it against the installed bytes. The capture installs a release
+tag's plugin directory outside the checkout, digests every file, and runs
+each installed workflow the way a host would run it: with an empty home,
+no inherited settings and a clock fixed at one instant. It records, for
+each workflow:
+
+| Kind | Entry point | Arguments | Result | Refusal |
+| --- | --- | --- | --- | --- |
+| `jig` command | `jig <command> [<subcommand>]` | each option and operand its help lists | its help, with its exit status | its answer to an argument it does not take |
+| Skill | `/jig:<name>` | its argument hint | its description | none |
+| Agent | its name | none | its description and tools | none |
+| Hook | the event it registers on | none | its registration | none |
+
+Output is stored with the run's own paths and every timestamp replaced by
+placeholders, beside the SHA-256 digest of each output. The first release
+captured is the pinned one; each release published after it is captured
+in turn, until the cutover names the last full release.
+
+The comparison fails parity acceptance when a captured release installs
+a workflow with no inventory entry, an entry point the entry does not
+name, or an argument the entry does not list; when a command accepts an
+argument it does not take; when an archived output no longer matches its
+digest; or when the inventory lists an argument no captured release
+installs. These checks need no installed release, so they run with the
+rest of the parity check.
+
+Capturing needs the release tags:
+
+- `bun tools/design/capture-hub-release.ts --release <tag>` captures one
+  release; the first one captured becomes the pinned release.
+- `--intervening` captures every release tag after the last captured one
+  that the checked-out commit contains.
+- `--check` reinstalls every captured release, fails on any byte or
+  behaviour that changed, and fails while a later release is not yet
+  captured.
+
 ## Running the check
 
 Run `bun tools/design/verify-hub-parity.ts` from the repository root.
@@ -122,7 +166,7 @@ dispatcher actions from the protocol catalog, then fails when a workflow
 has no entry, an entry names a missing case or no exercising event in
 it, a retirement names no section or row, a required condition has no
 case with the assertions that show it, or any case fails its
-comparison. Removing a workflow's entry or its case therefore fails the
-check. Its tests also break one guard at a time in the model (pausing,
+comparison, and when a captured release disagrees with the inventory.
+Removing a workflow's entry or its case therefore fails the check. Its tests also break one guard at a time in the model (pausing,
 revision order, grants, crash recovery, resending a possibly-sent
 effect) and require the cases to catch each break.

@@ -1,0 +1,311 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import type { ReleaseRecord } from "./hub-parity/baseline.ts";
+import {
+  captureTags,
+  checkReleases,
+  uncapturedTags,
+} from "./hub-parity/capture.ts";
+import { type Workflow, verifyHubParity } from "./hub-parity/inventory.ts";
+
+const REPO_ROOT = resolve(import.meta.dir, "..", "..");
+const PARITY = join(REPO_ROOT, "design", "hub-parity");
+const CAPTURE = join(import.meta.dir, "capture-hub-release.ts");
+const FIXED_MS = "1767225600000";
+const temps: string[] = [];
+
+afterEach(() => {
+  for (const dir of temps.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+function temp(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+}
+
+function readJson<T>(path: string): T {
+  return JSON.parse(readFileSync(path, "utf8")) as T;
+}
+
+function editJson<T>(path: string, edit: (value: T) => void): void {
+  const value = readJson<T>(path);
+  edit(value);
+  writeFileSync(path, JSON.stringify(value, null, 2));
+}
+
+function copyParity(): string {
+  const dir = temp("jig-hub-release-parity-");
+  cpSync(PARITY, dir, { recursive: true });
+  return dir;
+}
+
+const pinnedRecord = (dir: string): string => {
+  const index = readJson<{ pinned: string }>(
+    join(dir, "release-baseline.json"),
+  );
+  return join(dir, "releases", `${index.pinned}.json`);
+};
+
+const editInventory = (dir: string, edit: (list: Workflow[]) => void) =>
+  editJson<{ workflows: Workflow[] }>(join(dir, "workflows.json"), (r) =>
+    edit(r.workflows),
+  );
+
+describe("the recorded release baseline", () => {
+  test("omitting an installed argument from the inventory blocks acceptance", () => {
+    const dir = copyParity();
+    editInventory(dir, (list) => {
+      const entry = list.find((w) => w.id === "cli:dispatch result");
+      if (entry?.arguments)
+        entry.arguments = entry.arguments.filter((a) => a !== "--until");
+    });
+    expect(verifyHubParity(REPO_ROOT, dir)).toContainEqual(
+      expect.stringContaining(
+        'cli:dispatch result installs the argument "--until" its parity entry does not list, which blocks parity acceptance',
+      ),
+    );
+  });
+
+  test("an archived output edited without its digest fails", () => {
+    const dir = copyParity();
+    editJson<ReleaseRecord>(pinnedRecord(dir), (record) => {
+      const status = record.workflows.find((w) => w.id === "cli:status");
+      if (status) status.result.output += "\nedited";
+    });
+    expect(verifyHubParity(REPO_ROOT, dir)).toContainEqual(
+      expect.stringContaining(
+        "cli:status's archived output does not match its digest",
+      ),
+    );
+  });
+
+  test("a command recorded as accepting an unknown argument fails", () => {
+    const dir = copyParity();
+    editJson<ReleaseRecord>(pinnedRecord(dir), (record) => {
+      const gc = record.workflows.find((w) => w.id === "cli:gc");
+      if (gc?.refusal) gc.refusal.exit = 0;
+    });
+    expect(verifyHubParity(REPO_ROOT, dir)).toContainEqual(
+      expect.stringContaining("cli:gc does not refuse an unknown argument"),
+    );
+  });
+
+  test("an argument no captured release installs fails", () => {
+    const dir = copyParity();
+    editInventory(dir, (list) => {
+      const entry = list.find((w) => w.id === "cli:budget");
+      entry?.arguments?.push("--invented");
+    });
+    expect(verifyHubParity(REPO_ROOT, dir)).toContain(
+      'cli:budget: lists the argument "--invented" no captured release installs',
+    );
+  });
+});
+
+const PLUGIN_FILES: Record<string, string> = {
+  "plugin/dispatch/bunfig.toml": "# no preloads\n",
+  "plugin/skills/one/SKILL.md":
+    '---\nname: one\ndescription: Does one thing.\nargument-hint: "<item> [--dry-run]"\n---\n\n# One\n',
+  "plugin/agents/judge.md":
+    "---\nname: judge\ndescription: Rules on a finding.\ntools: Read\n---\n",
+  "plugin/hooks/hooks.json": JSON.stringify({
+    hooks: {
+      PreToolUse: [{ hooks: [{ command: "bun hooks/guard.ts", timeout: 5 }] }],
+    },
+  }),
+  "plugin/hooks/codex-hooks.json": JSON.stringify({ hooks: {} }),
+  "plugin/jig.ts": `const commands = JSON.parse(await Bun.file(import.meta.dir + "/commands.json").text());
+const [name, ...rest] = process.argv.slice(2);
+if (name === "--help") {
+  console.log("Usage: jig COMMAND\\n");
+  for (const command of commands) console.log("  " + command.padEnd(12) + "A command.");
+  console.log("  help        Show help.");
+  process.exit(0);
+}
+if (!commands.includes(name)) process.exit(2);
+if (rest[0] === "--help") {
+  console.log("Runs " + name + " at " + Date.now() + " in " + process.cwd() + " from " + import.meta.dir + "\\n");
+  console.log("  --flag VALUE  A flag.");
+  console.log("  NAME          ");
+  process.exit(0);
+}
+console.error("Error: Unexpected option: " + rest[0]);
+process.exit(2);
+`,
+};
+
+const mapped = (id: string, entryPoint: string, args: string[]) => ({
+  id,
+  entryPoint,
+  inputs: "fixture",
+  arguments: args,
+  result: "fixture",
+  failures: ["fixture"],
+  duties: [],
+  evidence: "fixture",
+});
+
+function git(repo: string, args: string[]): void {
+  const result = Bun.spawnSync(
+    [
+      "git",
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "tag.gpgsign=false",
+      ...args,
+    ],
+    { cwd: repo, stdout: "pipe", stderr: "pipe" },
+  );
+  expectSpawnExit(result, 0, `git ${args.join(" ")}`);
+}
+
+function release(repo: string, tag: string, commands: string[]): void {
+  writeFileSync(
+    join(repo, "plugin", "commands.json"),
+    JSON.stringify(commands),
+  );
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-q", "-m", tag]);
+  git(repo, ["tag", tag]);
+}
+
+/** A repository with one release of a small plugin and an inventory that maps it. */
+function fixtureRepo(): { repo: string; parity: string } {
+  const repo = temp("jig-hub-release-repo-");
+  for (const [path, text] of Object.entries(PLUGIN_FILES)) {
+    mkdirSync(join(repo, path, ".."), { recursive: true });
+    writeFileSync(join(repo, path), text);
+  }
+  git(repo, ["init", "-q"]);
+  release(repo, "v1.0.0", ["alpha"]);
+  const parity = join(repo, "parity");
+  mkdirSync(parity);
+  writeFileSync(
+    join(parity, "workflows.json"),
+    JSON.stringify({
+      workflows: [
+        mapped("skill:one", "/jig:one", ["<item> [--dry-run]"]),
+        mapped("agent:judge", "the judge agent", []),
+        mapped("hook:guard", "PreToolUse hook", []),
+        mapped("cli:alpha", "jig alpha", ["--flag", "NAME"]),
+      ],
+    }),
+  );
+  return { repo, parity };
+}
+
+function capture(repo: string, parity: string, ...mode: string[]) {
+  const result = Bun.spawnSync(
+    ["bun", CAPTURE, ...mode, "--repo", repo, "--parity", parity],
+    { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+  );
+  return {
+    exitCode: result.exitCode,
+    stdout: result.stdout.toString(),
+    stderr: result.stderr.toString(),
+  };
+}
+
+describe("capturing a release", () => {
+  test("installs the tag outside the checkout and records sanitized output under the fixed clock", () => {
+    const { repo, parity } = fixtureRepo();
+    const [record] = captureTags(repo, parity, ["v1.0.0"]);
+    const alpha = record?.workflows.find((w) => w.id === "cli:alpha");
+    expect(alpha?.arguments).toEqual(["--flag", "NAME"]);
+    expect(alpha?.result.output).toContain(
+      `at ${FIXED_MS} in <work> from <plugin>`,
+    );
+    expect(alpha?.refusal?.exit).toBe(2);
+    expect(record?.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(record)).not.toContain(tmpdir());
+    expect(record?.workflows.map((w) => w.id)).toEqual([
+      "agent:judge",
+      "cli:alpha",
+      "hook:guard",
+      "skill:one",
+    ]);
+    expect(
+      readJson<ReleaseRecord>(join(parity, "releases", "v1.0.0.json")),
+    ).toEqual(record as ReleaseRecord);
+    expect(checkReleases(repo, parity)).toEqual([]);
+  });
+
+  test("an intervening release with an unmapped workflow blocks acceptance until it is mapped", () => {
+    const { repo, parity } = fixtureRepo();
+    captureTags(repo, parity, ["v1.0.0"]);
+    release(repo, "v1.0.1", ["alpha", "beta"]);
+
+    expect(checkReleases(repo, parity)).toContainEqual(
+      expect.stringContaining(
+        "v1.0.1: a release after the last captured one is not captured",
+      ),
+    );
+
+    captureTags(repo, parity, uncapturedTags(repo, parity));
+    expect(checkReleases(repo, parity)).toEqual([
+      "v1.0.1: cli:beta is installed but has no parity entry, which blocks parity acceptance",
+    ]);
+
+    editInventory(parity, (list) =>
+      list.push(mapped("cli:beta", "jig beta", ["--flag", "NAME"]) as Workflow),
+    );
+    expect(checkReleases(repo, parity)).toEqual([]);
+    expect(
+      readJson<{ pinned: string; releases: string[] }>(
+        join(parity, "release-baseline.json"),
+      ),
+    ).toMatchObject({ pinned: "v1.0.0", releases: ["v1.0.0", "v1.0.1"] });
+  });
+
+  test("a recorded digest that no longer matches the release fails the check", () => {
+    const { repo, parity } = fixtureRepo();
+    captureTags(repo, parity, ["v1.0.0"]);
+    editJson<ReleaseRecord>(join(parity, "releases", "v1.0.0.json"), (r) => {
+      r.digest = "0".repeat(64);
+    });
+    expect(checkReleases(repo, parity)).toEqual(["v1.0.0: its digest changed"]);
+  });
+
+  test("the command fails on a problem and passes once the inventory maps the release", () => {
+    const { repo, parity } = fixtureRepo();
+    editInventory(parity, (list) => {
+      list.splice(
+        list.findIndex((w) => w.id === "skill:one"),
+        1,
+      );
+    });
+    const blocked = capture(repo, parity, "--release", "v1.0.0");
+    expectSpawnExit(blocked, 1, "unmapped skill");
+    expect(blocked.stderr).toContain(
+      "v1.0.0: skill:one is installed but has no parity entry, which blocks parity acceptance",
+    );
+    editInventory(parity, (list) =>
+      list.push(
+        mapped("skill:one", "/jig:one", ["<item> [--dry-run]"]) as Workflow,
+      ),
+    );
+    expectSpawnExit(capture(repo, parity, "--check"), 0, "mapped");
+    expectSpawnExit(
+      capture(repo, parity, "--check", "--intervening"),
+      2,
+      "two modes",
+    );
+  });
+});
