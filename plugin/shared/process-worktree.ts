@@ -124,10 +124,17 @@ function prepareCheckout(
     throw new OrcaError(reserved.failure.reason, {
       cause: reserved.failure.cause,
     });
+  // A record written before `pending` was kept has no per-launch association:
+  // leaving it absent keeps its launches unwitnessed until the grace ends,
+  // instead of replacing the uncertainty with only this launch.
+  const pending =
+    owner.pending === undefined && previous.value !== null
+      ? undefined
+      : [...new Set([...(owner.pending ?? []), options.launch])];
   const written = writeWorktreeOwner(admin, {
     ...owner,
     launches: [...new Set([...owner.launches, options.launch])],
-    pending: [...new Set([...(owner.pending ?? []), options.launch])],
+    ...(pending === undefined ? {} : { pending }),
   });
   if (!written.ok)
     throw new OrcaError(written.failure.reason, {

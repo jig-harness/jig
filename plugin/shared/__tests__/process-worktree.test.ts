@@ -133,7 +133,7 @@ test("plain worktrees keep branch identity, upstream and shared admission throug
     import { boundedHook } from ${JSON.stringify(join(shared, "orca-workspace/port.ts"))};
     import { exclusiveGcLock } from ${JSON.stringify(join(shared, "gc-lock.ts"))};
     import { failed, ok } from ${JSON.stringify(join(shared, "outcome.ts"))};
-    import { readWorktreeOwner, processWorktreeRoot, withProcessOwnerLock } from ${JSON.stringify(join(shared, "process-worktree-owner.ts"))};
+    import { readWorktreeOwner, writeWorktreeOwner, processWorktreeRoot, withProcessOwnerLock } from ${JSON.stringify(join(shared, "process-worktree-owner.ts"))};
     const root = ${JSON.stringify(root)};
     const repo = join(root, "repo"), remote = join(root, "remote.git");
     mkdirSync(repo);
@@ -225,6 +225,12 @@ test("plain worktrees keep branch identity, upstream and shared admission throug
     const published = readWorktreeOwner(admin).value;
     if (published.pending.join() !== published.launches.join() || published.pending.length !== 2)
       throw Error("published launches were not pending: " + JSON.stringify(published));
+    writeWorktreeOwner(admin, { version: 1, runtime: "process", repository: published.repository, branch: published.branch, launches: published.launches, processes: [] });
+    const legacy = await openProcessWorktree(port, { repository: repo, branch: "topic", launch: "20261114T234951Z-470fe362", createHook: false }, () => ok(undefined));
+    if (!legacy.ok) throw Error("legacy owner did not open: " + JSON.stringify(legacy));
+    const legacyOwner = readWorktreeOwner(admin).value;
+    if (legacyOwner.pending !== undefined || !legacyOwner.launches.includes("20261114T234951Z-470fe362"))
+      throw Error("legacy pending uncertainty was replaced: " + JSON.stringify(legacyOwner));
     const ownerPath = join(admin, "jig-process-owner.json");
     rmSync(ownerPath); mkdirSync(ownerPath);
     const unreadable = await openProcessWorktree(port, { repository: repo, branch: "topic", launch: "20261114T234950Z-470fe362", createHook: false }, publish);

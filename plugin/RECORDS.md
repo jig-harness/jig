@@ -327,7 +327,8 @@ The owner host also keeps the steward's records in `<dispatch>/state.sqlite`:
 ### How long the dispatch state database keeps its rows
 
 The dispatcher's `<dispatch>/state.sqlite` keeps each kind of row for a
-stated time. The tick enforces all of it; `jig gc` no longer touches this
+stated time. The tick enforces all of it, gives the freed pages back to the
+disk and folds the write-ahead log in; `jig gc` no longer touches this
 database.
 
 | Table | Kept | Removed by |

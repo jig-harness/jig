@@ -6,7 +6,7 @@ release: minor
 
 ### Removed
 
-- **Breaking:** `jig gc` no longer collects the `dispatch-state` kind: it does not prune the dispatcher's `state.sqlite` (the tick now cuts superseded steward digests and removes expired pickup reads itself), and `jig gc install` no longer keeps a scheduled job just for it. A machine file that still lists `dispatch-state` under `gc.disabled` is read and the entry ignored. **Consumer action:** none.
+- **Breaking:** `jig gc` no longer collects the `dispatch-state` kind: it does not prune the dispatcher's `state.sqlite` (the tick now cuts superseded steward digests, removes expired pickup reads, gives the freed pages back to the disk and folds the write-ahead log itself), and `jig gc install` no longer keeps a scheduled job just for it. A machine file that still lists `dispatch-state` under `gc.disabled` is read and the entry ignored. **Consumer action:** none.
 - **Breaking:** The `priorities` skill's `shortlist` and `review` subcommands are gone. They read the dispatcher's ranking and progress-review records, which this release no longer reads; `validate`, `validate --local`, `weights` and `batchable` are unchanged. **Consumer action:** advised at instructions. Stop calling `priorities.ts shortlist` or `priorities.ts review` from runbooks.
 
 ### Changed

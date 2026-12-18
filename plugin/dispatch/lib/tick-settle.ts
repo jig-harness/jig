@@ -4,7 +4,8 @@
  * (log-ended.ts). A repository's turn logs its own records with its ledgers
  * beside them (`logRepo`); the close of the tick logs the records of every
  * repository the tick did not read, without them, and then prunes the
- * records whose rows are in the log (`settleOutcomes`). On a tick with
+ * records whose rows are in the log (`settleOutcomes`), then gives the freed
+ * pages back to the disk and folds the log in. On a tick with
  * `--apply`, each turn also has the session runtime end what an ended run
  * left (`end-runs.ts`), once per record. The close of the tick also removes
  * what a provider account's harness kept of its sessions, on every such
@@ -49,6 +50,7 @@ import { timeLeftMs } from "./actions/launch.ts";
 import { aboutTargets } from "./line.ts";
 import { hasEnded } from "./log.ts";
 import {
+  reclaimStateDb,
   removeExpiredPickupReads,
   trimSupersededDigests,
 } from "./state-retention.ts";
@@ -255,6 +257,7 @@ export async function settleOutcomes(
   eraseStewardOutput(context.nowMs, days ?? 30, context.apply?.root);
   trimSupersededDigests(context.nowMs, context.apply?.root);
   removeExpiredPickupReads(context.nowMs, context.apply?.root);
+  reclaimStateDb(context.apply?.root);
   pruneTranscriptCopies(context.nowMs, days ?? 30, context.apply?.root);
   if (context.apply !== null)
     await sweepProviderTranscripts(

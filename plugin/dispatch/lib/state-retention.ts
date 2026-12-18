@@ -19,11 +19,15 @@
  *   `PICKUP_READ_REUSE_DAYS` can no longer be reused: every live key is read
  *   on the tick that needs it. The merge journal's durable entries are never
  *   removed by age.
+ * - **Compaction.** After the removals the file gives its free pages back to
+ *   the disk (`shared/records/reclaim.ts`), and the write-ahead log is folded
+ *   in and truncated.
  */
 import type { Database } from "bun:sqlite";
 import { swallow } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt } from "../../shared/outcome.ts";
+import { reclaimFreedSpace } from "../../shared/records/reclaim.ts";
 import { DURABLE_PICKUP_READ_KEY_PREFIXES } from "./pickup-reads.ts";
 import { inTransaction, stateDb } from "./state.ts";
 import { isStewardDigest, type StewardDigest } from "./steward.ts";
@@ -249,4 +253,32 @@ export function removeExpiredPickupReads(nowMs: number, root?: string): number {
     return db.query(`DELETE ${EXPIRED_READS}`).run(...expiredArgs(nowMs))
       .changes;
   });
+}
+
+/**
+ * Give the pages the removals freed back to the disk, then fold the
+ * write-ahead log into the file and truncate it. Best effort: a database a
+ * reader holds keeps its pages, and its log, until a later tick, which
+ * `logBusy` reports. `reclaimPending` says enough free pages remain that a
+ * later tick should try again.
+ */
+export function reclaimStateDb(root?: string): {
+  reclaimPending: boolean;
+  logBusy: boolean;
+} {
+  const db = stateDb(root);
+  const reclaimPending = reclaimFreedSpace(
+    db,
+    "the dispatch state database keeps its free pages until a later tick",
+  );
+  let logBusy = true;
+  try {
+    const [row] = db.query("PRAGMA wal_checkpoint(TRUNCATE)").all() as Array<{
+      busy: number;
+    }>;
+    logBusy = row === undefined || row.busy !== 0;
+  } catch (error) {
+    swallow(error, "the dispatch state database's log is folded in later");
+  }
+  return { reclaimPending, logBusy };
 }
