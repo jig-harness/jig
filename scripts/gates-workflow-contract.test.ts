@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { nightlyEnvAllowed } from "./gates-workflow-contract.ts";
+import {
+  nightlyEnvAllowed,
+  TIMINGS_STEP_ENV,
+} from "./gates-workflow-contract.ts";
 
 const RESULTS = `\${{ runner.temp }}/nightly-results`;
 
@@ -42,4 +45,61 @@ test("a contract that is not the nightly's takes no nightly variable", () => {
     ],
   ] as const)
     expect(nightlyEnvAllowed(env, scope, false)).toBe(false);
+});
+
+test("a timing step sets exactly its job's pair of variables and nothing else", () => {
+  const expected = TIMINGS_STEP_ENV["gates.yml"]?.["drive-pr-suite"];
+  if (expected === undefined) throw new Error("no drive-pr timing contract");
+  expect(nightlyEnvAllowed({ ...expected }, "step", false, expected)).toBe(
+    true,
+  );
+  expect(
+    nightlyEnvAllowed(
+      { ...expected, JIG_NIGHTLY_RESULTS: RESULTS },
+      "step",
+      false,
+      expected,
+    ),
+  ).toBe(false);
+  // An absent, half or unexpected timing variable is not the contracted step.
+  for (const env of [
+    { JIG_TEST_TIMINGS: expected.JIG_TEST_TIMINGS },
+    { JIG_TEST_TIMINGS_OUT: expected.JIG_TEST_TIMINGS_OUT },
+    { ...expected, JIG_TEST_TIMINGS_EXTRA: "x" },
+    { ...expected, JIG_TEST_UPDATE_TIMINGS: "1" },
+    {
+      JIG_TEST_TIMINGS_OUT: expected.JIG_TEST_TIMINGS_OUT,
+      JIG_TEST_TIMINGS: "/tmp/other.json",
+    },
+  ] as const)
+    expect(nightlyEnvAllowed(env, "step", false, expected)).toBe(false);
+  // The filename, leg condition and index belong to one job: another job's
+  // expression, or a mix of two, is not that job's step.
+  const other = TIMINGS_STEP_ENV["gates.yml"]?.["gate-set"];
+  if (other === undefined) throw new Error("no gate-set timing contract");
+  for (const env of [
+    other,
+    {
+      JIG_TEST_TIMINGS: expected.JIG_TEST_TIMINGS,
+      JIG_TEST_TIMINGS_OUT: other.JIG_TEST_TIMINGS_OUT,
+    },
+    {
+      JIG_TEST_TIMINGS_OUT: expected.JIG_TEST_TIMINGS_OUT?.replace(
+        "drive-pr-",
+        "gate-set-",
+      ) as string,
+      JIG_TEST_TIMINGS: expected.JIG_TEST_TIMINGS,
+    },
+  ] as Record<string, string>[])
+    expect(nightlyEnvAllowed(env, "step", false, expected)).toBe(false);
+  // Without a contracted pair, either variable is refused at every job scope.
+  for (const env of [
+    { JIG_TEST_TIMINGS: expected.JIG_TEST_TIMINGS },
+    { JIG_TEST_TIMINGS_OUT: expected.JIG_TEST_TIMINGS_OUT },
+  ]) {
+    expect(nightlyEnvAllowed(env, "step", false)).toBe(false);
+    expect(nightlyEnvAllowed(env, "step", true)).toBe(false);
+    expect(nightlyEnvAllowed(env, "job", false)).toBe(false);
+    expect(nightlyEnvAllowed(env, "job", true)).toBe(false);
+  }
 });

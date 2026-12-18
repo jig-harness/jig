@@ -12,7 +12,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
-import { nightlyEnvAllowed } from "./gates-workflow-contract.ts";
+import {
+  nightlyEnvAllowed,
+  PIN_JOB,
+  TIMINGS_PIN_KEY,
+  TIMINGS_REFRESH_KEY,
+  TIMINGS_RESTORE_PREFIX,
+  TIMINGS_STEP_ENV,
+  TIMINGS_UPLOAD_STEP,
+} from "./gates-workflow-contract.ts";
+import { isTimingsEnv } from "./test.ts";
 import {
   filterReadableTimings,
   inspectTimingsFile,
@@ -282,90 +291,212 @@ test("merge CLI writes merged map atomically (including in-place over --base) an
   expect(readFileSync(ghOut, "utf8")).toContain("ready=false\n");
 });
 
-test("CI workflows restore and refresh per-file test timings on main without widening test step env", () => {
-  type WorkflowDoc = {
-    jobs: Record<
-      string,
-      {
-        if?: string;
-        needs?: string[];
-        steps?: { uses?: string; run?: string; env?: Record<string, string> }[];
-      }
-    >;
-  };
-  const read = (name: string) =>
-    loadYaml(
-      readFileSync(join(ROOT, ".github/workflows", name), "utf8"),
-    ) as WorkflowDoc;
-  const gatesWf = read("gates.yml");
-  const nightlyWf = read("nightly.yml");
+type WorkflowStep = {
+  id?: string;
+  name?: string;
+  uses?: string;
+  run?: string;
+  if?: unknown;
+  env?: Record<string, string>;
+  with?: Record<string, unknown>;
+  "continue-on-error"?: unknown;
+};
+type WorkflowJob = {
+  if?: string;
+  needs?: string | string[];
+  env?: Record<string, string>;
+  steps?: WorkflowStep[];
+};
+type WorkflowDoc = { jobs: Record<string, WorkflowJob> };
 
-  expect(gatesWf.jobs["refresh-timings"]?.if).toContain("refs/heads/main");
+const workflowDoc = (name: string) =>
+  loadYaml(
+    readFileSync(join(ROOT, ".github/workflows", name), "utf8"),
+  ) as WorkflowDoc;
+const gatesWf = workflowDoc("gates.yml");
+const nightlyWf = workflowDoc("nightly.yml");
+const WORKFLOWS = [
+  ["gates.yml", gatesWf],
+  ["nightly.yml", nightlyWf],
+] as const;
+const SUITE_JOBS = [
+  ["gates.yml", "gate-set"],
+  ["gates.yml", "drive-pr-suite"],
+  ["nightly.yml", "platform-gates"],
+  ["nightly.yml", "drive-pr-suite"],
+  ["nightly.yml", "drive-pr-suite-windows"],
+] as const;
+const cacheSteps = (job: WorkflowJob | undefined, action: string) =>
+  (job?.steps ?? []).filter((step) =>
+    String(step.uses ?? "").startsWith(action),
+  );
+const restoreSteps = (job: WorkflowJob | undefined) =>
+  cacheSteps(job, "actions/cache/restore@");
+const saveSteps = (job: WorkflowJob | undefined) =>
+  cacheSteps(job, "actions/cache/save@");
+const jobOf = (name: string, jobId: string): WorkflowJob => {
+  const job = WORKFLOWS.find(([w]) => w === name)?.[1].jobs[jobId];
+  if (job === undefined) throw new Error(`${name} has no ${jobId} job`);
+  return job;
+};
+
+test("CI workflows pin one timing snapshot per run and refresh it on main", () => {
   expect(gatesWf.jobs.gates?.needs).not.toContain("refresh-timings");
-  expect(nightlyWf.jobs["refresh-timings"]?.if).toContain("refs/heads/main");
 
-  for (const [wf, jobId] of [
-    [gatesWf, "gate-set"],
-    [gatesWf, "drive-pr-suite"],
-    [nightlyWf, "platform-gates"],
-    [nightlyWf, "drive-pr-suite"],
-    [nightlyWf, "drive-pr-suite-windows"],
-  ] as const) {
-    const steps = wf.jobs[jobId]?.steps ?? [];
-    expect(
-      steps.some((step) => step.uses?.startsWith("actions/cache/restore@")),
-    ).toBe(true);
+  // One timing snapshot is pinned for a whole workflow run before any suite
+  // leg starts: the pin job resolves the latest snapshot (or an empty map)
+  // once, and the refresh merges onto that pinned snapshot and publishes the
+  // refreshed map for later runs under an attempt-specific key.
+  for (const [name, wf] of WORKFLOWS) {
+    const pin = wf.jobs[PIN_JOB];
+    if (pin === undefined) throw new Error(`${name} has no ${PIN_JOB} job`);
+    expect(restoreSteps(pin), `${name} pin restore`).toHaveLength(1);
+    expect(restoreSteps(pin)[0]?.with, `${name} pin restore`).toEqual({
+      path: `\${{ runner.temp }}/test-timings`,
+      key: TIMINGS_PIN_KEY,
+      "restore-keys": `${TIMINGS_RESTORE_PREFIX}\n`,
+    });
+    expect(saveSteps(pin), `${name} pin save`).toHaveLength(1);
+    expect(saveSteps(pin)[0]?.with, `${name} pin save`).toEqual({
+      path: `\${{ runner.temp }}/test-timings`,
+      key: TIMINGS_PIN_KEY,
+    });
+    expect(saveSteps(pin)[0]?.if, `${name} pin save`).toBe(
+      "steps.restore.outputs.cache-hit != 'true'",
+    );
+
+    const refresh = wf.jobs["refresh-timings"];
+    expect(refresh?.if, `${name} refresh`).toContain("refs/heads/main");
+    expect(restoreSteps(refresh), `${name} refresh restore`).toHaveLength(1);
+    expect(restoreSteps(refresh)[0]?.with, `${name} refresh restore`).toEqual({
+      path: `\${{ runner.temp }}/test-timings`,
+      key: TIMINGS_PIN_KEY,
+    });
+    expect(saveSteps(refresh), `${name} refresh save`).toHaveLength(1);
+    expect(saveSteps(refresh)[0]?.with, `${name} refresh save`).toEqual({
+      path: `\${{ runner.temp }}/test-timings`,
+      key: TIMINGS_REFRESH_KEY,
+    });
   }
 
-  // Every timing variable in the workflows stays inside the contract's
-  // shapes, so a widened expression in a real step fails here.
-  const timingJobs: Record<string, string[]> = {};
-  for (const [name, wf] of [
-    ["gates.yml", gatesWf],
-    ["nightly.yml", nightlyWf],
-  ] as const) {
+  // Every suite leg starts after the pin and restores its exact snapshot
+  // alone, so a selective re-run assigns files to the same shards the first
+  // attempt ran instead of picking up a snapshot another attempt or run
+  // published in between.
+  for (const [name, jobId] of SUITE_JOBS) {
+    const job = jobOf(name, jobId);
+    expect(job.needs, `${name} ${jobId} needs`).toContain(PIN_JOB);
+    expect(restoreSteps(job).length, `${name} ${jobId}`).toBeGreaterThan(0);
+    for (const step of restoreSteps(job))
+      expect(step.with, `${name} ${jobId} restore`).toEqual({
+        path: `\${{ runner.temp }}/test-timings`,
+        key: TIMINGS_PIN_KEY,
+      });
+  }
+});
+
+test("CI workflows set each suite step's timing env exactly as its job contracts", () => {
+  // Every timing variable in the workflows is exactly the pair contracted for
+  // its job, on the expected step alone: a step never hides an extra timing
+  // control (JIG_TEST_UPDATE_TIMINGS included) or one variable of the pair.
+  const timingSteps: Record<string, string[]> = {};
+  for (const [name, wf] of WORKFLOWS) {
     for (const [jobId, job] of Object.entries(wf.jobs)) {
+      expect(
+        Object.keys(job.env ?? {}).filter((key) => isTimingsEnv(key)),
+        `${name} ${jobId} job env`,
+      ).toEqual([]);
       for (const step of job.steps ?? []) {
         const env = step.env ?? {};
         const timings = Object.fromEntries(
-          Object.entries(env).filter(
-            ([key]) =>
-              key === "JIG_TEST_TIMINGS" || key === "JIG_TEST_TIMINGS_OUT",
-          ),
+          Object.entries(env).filter(([key]) => isTimingsEnv(key)),
         );
         if (Object.keys(timings).length === 0) continue;
-        timingJobs[name] = [...(timingJobs[name] ?? []), jobId];
+        const key = `${name} ${jobId}`;
+        timingSteps[key] = [...(timingSteps[key] ?? []), step.name ?? ""];
         expect(
-          nightlyEnvAllowed(timings, "step", false),
-          `${name} ${jobId} ${step.run ?? step.uses ?? ""}`,
+          nightlyEnvAllowed(
+            timings,
+            "step",
+            false,
+            TIMINGS_STEP_ENV[name]?.[jobId],
+          ),
+          `${key} ${step.run ?? step.uses ?? ""}`,
         ).toBe(true);
       }
     }
   }
-  expect(timingJobs).toEqual({
-    "gates.yml": ["gate-set", "drive-pr-suite"],
-    "nightly.yml": [
-      "platform-gates",
-      "drive-pr-suite",
-      "drive-pr-suite-windows",
+  expect(timingSteps).toEqual({
+    "gates.yml gate-set": ["Run gate set"],
+    "gates.yml drive-pr-suite": ["Run this shard of the drive-pr suite"],
+    "nightly.yml platform-gates": ["Run gate set"],
+    "nightly.yml drive-pr-suite": ["Run this shard of the drive-pr suite"],
+    "nightly.yml drive-pr-suite-windows": [
+      "Run this shard of the drive-pr suite",
     ],
   });
+});
 
-  expect(
-    nightlyEnvAllowed(
-      {
-        JIG_TEST_TIMINGS: `\${{ runner.temp }}/test-timings/timings.json`,
-        JIG_TEST_TIMINGS_OUT: `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/test-timings-out/drive-pr-{1}.json', runner.temp, matrix.shard) || '' }}`,
-      },
-      "step",
-      false,
-    ),
-  ).toBe(true);
-  for (const bad of [
-    `\${{ runner.temp }}/test-timings-out/unconditional.json`,
-    `\${{ github.ref == 'refs/heads/main' && format('{0}/test-timings-out/{1}.json', runner.temp, github.run_id) || '' }}`,
-  ])
+test("CI workflows upload each shard's timing part as a best-effort artifact", () => {
+  // Each suite leg uploads its timing part as the best-effort artifact that
+  // replaces the same shard's earlier attempt in this run, so the refresh
+  // merges one part per shard and a failed cache refresh never turns the
+  // required check red.
+  const uploads = [
+    {
+      key: "gates.yml gate-set",
+      when: `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'tests' }}`,
+      name: `test-timings-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}`,
+      file: `gate-set-\${{ strategy.job-index }}.json`,
+    },
+    {
+      key: "gates.yml drive-pr-suite",
+      when: `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}`,
+      name: `test-timings-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}`,
+      file: `drive-pr-\${{ matrix.shard }}.json`,
+    },
+    {
+      key: "nightly.yml platform-gates",
+      when: `\${{ github.ref == 'refs/heads/main' && matrix.part != 'checks' }}`,
+      name: `test-timings-\${{ matrix.os }}-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}`,
+      file: `\${{ matrix.os }}-gate-set-\${{ strategy.job-index }}.json`,
+    },
+    {
+      key: "nightly.yml drive-pr-suite",
+      when: `\${{ github.ref == 'refs/heads/main' }}`,
+      name: `test-timings-macos-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}`,
+      file: `macos-drive-pr-\${{ matrix.shard }}.json`,
+    },
+    {
+      key: "nightly.yml drive-pr-suite-windows",
+      when: `\${{ github.ref == 'refs/heads/main' }}`,
+      name: `test-timings-windows-drive-pr-\${{ github.sha }}-\${{ matrix.shard }}`,
+      file: `windows-drive-pr-\${{ matrix.shard }}.json`,
+    },
+  ];
+  for (const expected of uploads) {
+    const [name, jobId] = expected.key.split(" ") as [string, string];
+    const steps = jobOf(name, jobId).steps ?? [];
+    const upload = steps.find((step) => step.name === TIMINGS_UPLOAD_STEP);
+    if (upload === undefined)
+      throw new Error(`${expected.key} has no timing upload`);
+    expect(upload.if, expected.key).toBe(expected.when);
+    expect(upload["continue-on-error"], expected.key).toBe(true);
     expect(
-      nightlyEnvAllowed({ JIG_TEST_TIMINGS_OUT: bad }, "step", false),
-    ).toBe(false);
+      String(upload.uses ?? "").startsWith("actions/upload-artifact@"),
+      expected.key,
+    ).toBe(true);
+    expect(upload.with, expected.key).toEqual({
+      name: expected.name,
+      path: `\${{ runner.temp }}/test-timings-out/${expected.file}`,
+      "if-no-files-found": "ignore",
+      "retention-days": 1,
+      overwrite: true,
+    });
+    const run = steps.findIndex((step) =>
+      /^bun run (test|gates)\b/.test(step.run ?? ""),
+    );
+    expect(run, expected.key).toBeGreaterThanOrEqual(0);
+    expect(steps.indexOf(upload), expected.key).toBeGreaterThan(run);
+  }
 });

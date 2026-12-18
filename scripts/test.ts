@@ -71,6 +71,15 @@ export const TIMINGS_OUT_ENV = "JIG_TEST_TIMINGS_OUT";
 
 const TIMINGS_ENV_VARS = [TIMINGS_ENV, UPDATE_TIMINGS_ENV, TIMINGS_OUT_ENV];
 
+/**
+ * Whether `name` is one of the timing controls this runner reads, or a
+ * variant of the shared input's name: a workflow step may set only the exact
+ * variables its contract names.
+ */
+export function isTimingsEnv(name: string): boolean {
+  return TIMINGS_ENV_VARS.includes(name) || name.startsWith(`${TIMINGS_ENV}_`);
+}
+
 /** The environment without the timing-capture variables, so nested fixture runs never inherit CI's paths. */
 export function withoutTimingsEnv<T extends Record<string, string | undefined>>(
   env: T,

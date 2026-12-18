@@ -26,7 +26,7 @@ import {
   NIGHTLY_TRIGGERS,
   PR_SUITE,
   PR_TRIGGERS,
-  PR_WEBSITE_SUITE,
+  suiteContract,
   nightlyEnvAllowed,
   runsEveryShard,
   type SuiteContract,
@@ -1213,6 +1213,9 @@ const SUITE_STEP_KEYS = new Set(["name", "run", "env"]);
 
 const onlyKeys = (value: object, allowed: Set<string>) =>
   Object.keys(value).every((key) => allowed.has(key));
+const same = (a: unknown, b: unknown) => Bun.deepEquals(a, b);
+const nightlyContract = (job: string) =>
+  suiteContract("nightly.yml", job, NIGHTLY_TRIGGERS);
 
 function suiteJobShapeAllowed(job: SuiteJob, contract: SuiteContract) {
   if (
@@ -1220,7 +1223,7 @@ function suiteJobShapeAllowed(job: SuiteJob, contract: SuiteContract) {
     !nightlyEnvAllowed(job.env, "job", contract.nightly)
   )
     return false;
-  if (job.if !== contract.if || job.needs !== contract.needs) return false;
+  if (job.if !== contract.if || !same(job.needs, contract.needs)) return false;
   const strategy = job.strategy;
   if (strategy === undefined) return true;
   if (!onlyKeys(strategy, SUITE_STRATEGY_KEYS)) return false;
@@ -1262,10 +1265,11 @@ function runsSuite(job: SuiteJob, dir: string, contract: SuiteContract = {}) {
     contract.stepIf === undefined
       ? SUITE_STEP_KEYS
       : new Set([...SUITE_STEP_KEYS, "if"]);
+  const { nightly, timings } = contract;
   return (job.steps ?? []).some(
     (step) =>
       onlyKeys(step, stepKeys) &&
-      nightlyEnvAllowed(step.env, "step", contract.nightly) &&
+      nightlyEnvAllowed(step.env, "step", nightly, timings) &&
       step.if === contract.stepIf &&
       typeof step.run === "string" &&
       (step.run.trim() === `bun run test ./${dir}` ||
@@ -1340,17 +1344,17 @@ test("a suite counts as run only by an allowlisted job and command", async () =>
         PR_SUITE,
       ),
     ).toBe(false);
+    const pr = {
+      needs: PR_SUITE.needs as string | string[],
+      if: PR_SUITE.if as string,
+    };
     expect(
-      runsSuite(
-        { ...all, ...PR_SUITE, steps: [{ run: sharded }] },
-        dir,
-        PR_SUITE,
-      ),
+      runsSuite({ ...all, ...pr, steps: [{ run: sharded }] }, dir, PR_SUITE),
     ).toBe(true);
     for (const condition of ["false", `${DRIVE_PR_AREA} && false`])
       expect(
         runsSuite(
-          { ...all, ...PR_SUITE, if: condition, steps: [{ run: sharded }] },
+          { ...all, ...pr, if: condition, steps: [{ run: sharded }] },
           dir,
           PR_SUITE,
         ),
@@ -1359,7 +1363,7 @@ test("a suite counts as run only by an allowlisted job and command", async () =>
     for (const needs of ["skipped-job", ["areas", "skipped-job"], ["areas"]])
       expect(
         runsSuite(
-          { ...all, ...PR_SUITE, needs, steps: [{ run: sharded }] },
+          { ...all, ...pr, needs, steps: [{ run: sharded }] },
           dir,
           PR_SUITE,
         ),
@@ -1504,11 +1508,12 @@ function suiteRunner(
   on: unknown,
 ): [string, WorkflowContract] {
   const website = suite === "website/**";
-  if (workflow !== "gates.yml")
-    return [website ? "website" : "drive-pr-suite", { on, nightly: true }];
-  return website
-    ? [gateJob, { ...PR_WEBSITE_SUITE, on }]
-    : ["drive-pr-suite", { ...PR_SUITE, on }];
+  const job = !website
+    ? "drive-pr-suite"
+    : workflow === "gates.yml"
+      ? gateJob
+      : "website";
+  return [job, suiteContract(workflow, job, on)];
 }
 
 /** Whether the gate job, or its step running the gate set, skips the separate suites. */
@@ -1566,14 +1571,9 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
     const workflow = read(name);
     expect(skipsSeparate(workflow.jobs[gateJob], SKIP_SEPARATE_ENV)).toBe(true);
     for (const suite of SEPARATE_SUITES) {
-      const [job, suiteContract] = suiteRunner(name, gateJob, suite, on);
+      const [job, contract] = suiteRunner(name, gateJob, suite, on);
       expect(
-        workflowRunsSuite(
-          workflow,
-          job,
-          suite.replace(/\*\*$/, ""),
-          suiteContract,
-        ),
+        workflowRunsSuite(workflow, job, suite.replace(/\*\*$/, ""), contract),
       ).toBe(true);
     }
   }
@@ -1597,12 +1597,9 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
       ["drive-pr-suite", "macos"],
       ["drive-pr-suite-windows", "windows"],
     ] as const) {
-      expect(
-        workflowRunsSuite(nightly, job, dir, {
-          on: NIGHTLY_TRIGGERS,
-          nightly: true,
-        }),
-      ).toBe(true);
+      expect(workflowRunsSuite(nightly, job, dir, nightlyContract(job))).toBe(
+        true,
+      );
       expect(nightly.jobs[job]?.["runs-on"]).toContain(platform);
     }
   }
@@ -1636,7 +1633,7 @@ test("the workflow selects jobs by area names the change-area catalog defines", 
     }
   ).jobs;
   expect(jobs["drive-pr-suite"]?.if).toContain('"drive-pr"');
-  expect(jobs["gate-set"]?.needs).toBe("areas");
+  expect(jobs["gate-set"]?.needs).toEqual(["areas", "pin-timings"]);
 });
 
 test("the changelog must carry the current plugin version, and every change note must read", async () => {

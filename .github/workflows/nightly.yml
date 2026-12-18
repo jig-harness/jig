@@ -48,8 +48,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Pin one per-file timing snapshot for this run before any suite leg starts:
+  # every attempt of the run restores the same snapshot, so a selective re-run
+  # assigns files to the same shards the first attempt ran. A run with no
+  # snapshot yet pins an explicit empty map, so a retry never picks up a
+  # snapshot another run published in between.
+  pin-timings:
+    name: pin test timings (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos, runner: macos-latest }
+          - { os: windows, runner: windows-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Restore the latest timing snapshot
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            test-timings-v1-${{ runner.os }}-
+      - name: Write an empty snapshot when none exists
+        if: steps.restore.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/test-timings"
+          if [ ! -f "$RUNNER_TEMP/test-timings/timings.json" ]; then
+            printf '{"version":1,"files":{}}\n' > "$RUNNER_TEMP/test-timings/timings.json"
+          fi
+      - name: Save this run's pinned snapshot
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
+
   platform-gates:
     name: gates (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
+    needs: pin-timings
     strategy:
       fail-fast: false
       matrix:
@@ -118,14 +159,12 @@ jobs:
         env:
           JIG_TEST_PWSH: "1"
         run: bun run test --timeout 60000 tools/plugin/powershell-smoke.test.ts --test-name-pattern PowerShell
-      - name: Restore test timings for balanced sharding
+      - name: Restore this run's pinned test timings
         if: matrix.part != 'checks'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-timings
-          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-v1-${{ runner.os }}-
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
       - name: Run gate set
         env:
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
@@ -146,13 +185,15 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-${{ matrix.os }}-gate-set-${{ github.sha }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+          name: test-timings-${{ matrix.os }}-gate-set-${{ github.sha }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/test-timings-out/${{ matrix.os }}-gate-set-${{ strategy.job-index }}.json
           if-no-files-found: ignore
           retention-days: 1
+          overwrite: true
 
   drive-pr-suite:
     name: drive-pr suite (macos, ${{ matrix.shard }}/4)
+    needs: pin-timings
     strategy:
       fail-fast: false
       matrix:
@@ -178,13 +219,11 @@ jobs:
             bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
-      - name: Restore test timings for balanced sharding
+      - name: Restore this run's pinned test timings
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-timings
-          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-v1-${{ runner.os }}-
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
       - name: Run this shard of the drive-pr suite
         env:
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
@@ -205,13 +244,15 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-macos-drive-pr-${{ github.sha }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: test-timings-macos-drive-pr-${{ github.sha }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/test-timings-out/macos-drive-pr-${{ matrix.shard }}.json
           if-no-files-found: ignore
           retention-days: 1
+          overwrite: true
 
   drive-pr-suite-windows:
     name: drive-pr suite (windows, ${{ matrix.shard }}/4)
+    needs: pin-timings
     strategy:
       fail-fast: false
       matrix:
@@ -248,13 +289,11 @@ jobs:
         run: |
           "JIG_TRACE=1" >> $env:GITHUB_ENV
           "JIG_TRACE_FILE=$env:RUNNER_TEMP/drive-pr-trace.jsonl" >> $env:GITHUB_ENV
-      - name: Restore test timings for balanced sharding
+      - name: Restore this run's pinned test timings
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-timings
-          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-v1-${{ runner.os }}-
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
       - name: Run this shard of the drive-pr suite
         env:
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
@@ -275,10 +314,11 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-windows-drive-pr-${{ github.sha }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: test-timings-windows-drive-pr-${{ github.sha }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/test-timings-out/windows-drive-pr-${{ matrix.shard }}.json
           if-no-files-found: ignore
           retention-days: 1
+          overwrite: true
       - name: Print Windows drive timing spans on failure
         if: failure()
         shell: pwsh
@@ -384,13 +424,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Restore previous test timings
+      - name: Restore this run's pinned test timings
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-timings
-          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-v1-${{ runner.os }}-
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
       - name: Download shard timing parts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

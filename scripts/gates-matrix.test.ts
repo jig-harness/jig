@@ -9,7 +9,9 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
     "./gates.ts"
   );
   const { fullMatrix } = await import("./area-validation.ts");
-  const { GATE_SET_MATRIX } = await import("./gates-workflow-contract.ts");
+  const { GATE_SET_MATRIX, TIMINGS_UPLOAD_STEP } = await import(
+    "./gates-workflow-contract.ts"
+  );
   const { load } = await import("js-yaml");
   type Step = {
     id?: string;
@@ -18,6 +20,7 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
     uses?: string;
     if?: unknown;
     env?: Record<string, string>;
+    with?: Record<string, unknown>;
     "continue-on-error"?: unknown;
   };
   const { jobs } = load(
@@ -38,16 +41,30 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
   // Every leg must report: one failing leg may not cancel the others, and no
   // leg may fail without failing the job. The best-effort timing artifact
   // upload after the gate stage alone may continue on error, since a failed
-  // cache refresh must not turn the required check red.
+  // cache refresh must not turn the required check red; no other step may
+  // suppress its own failure or report evidence on this job.
   expect(job.strategy?.["fail-fast"]).toBe(false);
   expect(job["continue-on-error"]).toBeUndefined();
-  expect(
-    job.steps.some(
-      (step) =>
-        "continue-on-error" in step &&
-        !String(step.uses ?? "").startsWith("actions/upload-artifact@"),
-    ),
-  ).toBe(false);
+  const gate = job.steps.findIndex((step) => step.run === "bun run gates");
+  expect(gate).toBeGreaterThanOrEqual(0);
+  const continued = job.steps.flatMap((step, index) =>
+    "continue-on-error" in step ? [{ step, index }] : [],
+  );
+  expect(continued).toHaveLength(1);
+  const upload = continued[0]?.step;
+  expect(continued[0]?.index).toBeGreaterThan(gate);
+  expect(upload?.name).toBe(TIMINGS_UPLOAD_STEP);
+  expect(upload?.["continue-on-error"]).toBe(true);
+  expect(String(upload?.uses ?? "")).toMatch(
+    /^actions\/upload-artifact@[0-9a-f]{40}$/,
+  );
+  expect(upload?.with).toEqual({
+    name: `test-timings-gate-set-\${{ github.sha }}-\${{ strategy.job-index }}`,
+    path: `\${{ runner.temp }}/test-timings-out/gate-set-\${{ strategy.job-index }}.json`,
+    "if-no-files-found": "ignore",
+    "retention-days": 1,
+    overwrite: true,
+  });
   // The legs come from the change's resolution, written by the areas job.
   expect(job.strategy?.matrix).toBe(GATE_SET_MATRIX);
   expect(jobs.areas?.outputs?.matrix).toBe(

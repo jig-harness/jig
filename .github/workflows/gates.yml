@@ -115,9 +115,43 @@ jobs:
             bun scripts/change-areas.ts --all
           fi
 
+  # Pin one per-file timing snapshot for this run before any suite leg starts:
+  # every attempt of the run restores the same snapshot, so a selective re-run
+  # assigns files to the same shards the first attempt ran. A run with no
+  # snapshot yet pins an explicit empty map, so a retry never picks up a
+  # snapshot another run published in between.
+  pin-timings:
+    name: pin test timings (linux)
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Restore the latest timing snapshot
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            test-timings-v1-${{ runner.os }}-
+      - name: Write an empty snapshot when none exists
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/test-timings"
+          if [ ! -f "$RUNNER_TEMP/test-timings/timings.json" ]; then
+            printf '{"version":1,"files":{}}\n' > "$RUNNER_TEMP/test-timings/timings.json"
+          fi
+      - name: Save this run's pinned snapshot
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
+
   gate-set:
     name: gates (linux, ${{ matrix.part }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
-    needs: areas
+    needs: [areas, pin-timings]
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     strategy:
       # Every leg reports, so one run shows a failing format check and a
@@ -242,14 +276,12 @@ jobs:
             echo "XDG_RUNTIME_DIR=/run/user/$uid"
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
-      - name: Restore test timings for balanced sharding
+      - name: Restore this run's pinned test timings
         if: matrix.part == 'tests'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-timings
-          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-v1-${{ runner.os }}-
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
@@ -287,10 +319,11 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-gate-set-${{ github.sha }}-${{ strategy.job-index }}-${{ github.run_attempt }}
+          name: test-timings-gate-set-${{ github.sha }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/test-timings-out/gate-set-${{ strategy.job-index }}.json
           if-no-files-found: ignore
           retention-days: 1
+          overwrite: true
       # The website steps run after a failed gate set too, so one run reports
       # both. The build renders the live audit example with the audit skill's
       # renderer, which needs the repository's own dependencies installed
@@ -315,7 +348,7 @@ jobs:
 
   drive-pr-suite:
     name: drive-pr suite (linux, ${{ matrix.shard }}/4)
-    needs: areas
+    needs: [areas, pin-timings]
     if: ${{ contains(needs.areas.outputs.areas, '"drive-pr"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     strategy:
       fail-fast: false
@@ -342,13 +375,11 @@ jobs:
             bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
-      - name: Restore test timings for balanced sharding
+      - name: Restore this run's pinned test timings
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-timings
-          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-v1-${{ runner.os }}-
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
       - name: Run this shard of the drive-pr suite
         env:
           JIG_TEST_TIMINGS: ${{ runner.temp }}/test-timings/timings.json
@@ -359,10 +390,11 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-drive-pr-${{ github.sha }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: test-timings-drive-pr-${{ github.sha }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/test-timings-out/drive-pr-${{ matrix.shard }}.json
           if-no-files-found: ignore
           retention-days: 1
+          overwrite: true
 
   formal-proofs:
     name: formal proofs (linux)
@@ -559,13 +591,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Restore previous test timings
+      - name: Restore this run's pinned test timings
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-timings
-          key: test-timings-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            test-timings-v1-${{ runner.os }}-
+          key: test-timings-pin-v1-${{ runner.os }}-${{ github.run_id }}
       - name: Download shard timing parts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

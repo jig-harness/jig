@@ -15,7 +15,7 @@ const workflow = load(
 ) as { jobs: Record<string, Record<string, unknown>> };
 const steps = (job: Record<string, unknown>) =>
   (job.steps as unknown[]).filter(isRecord);
-const NON_TEST_JOBS = new Set(["report", "refresh-timings"]);
+const NON_TEST_JOBS = new Set(["pin-timings", "report", "refresh-timings"]);
 const testJobs = Object.entries(workflow.jobs).filter(
   ([id]) => !NON_TEST_JOBS.has(id),
 );
