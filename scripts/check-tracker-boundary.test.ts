@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { reasonedEntries } from "../lib/findings.ts";
+import { readRegularFile, repoFiles } from "../lib/files.ts";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
   ADAPTERS,
@@ -352,5 +353,40 @@ describe("the gate", () => {
       { cwd: root, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(r, 0);
+  });
+});
+
+describe("prefilter", () => {
+  test("still reports obfuscated negative controls: spawned command and upper-case API host", () => {
+    for (const code of [
+      'const API = "https://API.LINEAR.APP/graphql";',
+      'const tool = "mcp__LINEAR__list_issues";',
+      'Bun.spawn(["linear", "issue", "create"]);',
+      'import { spawnSync as run } from "node:child_process";\nrun("linear", ["api", "query"]);',
+    ]) {
+      expect(violations("plugin/x.ts", code)).toMatchObject([
+        { rule: "tracker-boundary", file: "plugin/x.ts" },
+      ]);
+      const dir = scratch({
+        "plugin/skills/x/scripts/hit.ts": code,
+        [ALLOW]: "",
+      });
+      expect(checkTrackerBoundary(dir)).toBe(1);
+    }
+  });
+
+  test("prefiltered findings equal unfiltered findings over the whole repository", () => {
+    const paths = repoFiles(root).filter(inScope);
+    const allow = reasonedEntries(readRegularFile(join(root, ALLOW)));
+    const prefiltered = paths.flatMap((path) =>
+      violations(path, readRegularFile(join(root, path))),
+    );
+    const unfiltered = paths.flatMap((path) =>
+      violations(path, readRegularFile(join(root, path)), { prefilter: false }),
+    );
+    expect(prefiltered).toEqual(unfiltered);
+    expect(applyAllowList(prefiltered, allow)).toEqual(
+      applyAllowList(unfiltered, allow),
+    );
   });
 });
