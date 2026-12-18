@@ -1,5 +1,5 @@
 import { requireUnshimmedGit } from "../lib/test-helpers/unshimmed-git.ts";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -16,7 +16,7 @@ import {
   withoutLeakyGitEnv,
 } from "../plugin/shared/guarded-git-spawn.ts";
 import { writeWorkingArtifact } from "../tools/plugin/artifact.ts";
-import { linkFindings, manifestFindings } from "./check-plugin.ts";
+import { checkPlugin, linkFindings, manifestFindings } from "./check-plugin.ts";
 
 const root = resolve(import.meta.dir, "..");
 const FILES = [
@@ -254,6 +254,80 @@ test.skipIf(process.platform === "win32")(
     const passed = runGate(0);
     expectSpawnExit({ ...passed, exitCode: passed.status }, 0);
     expect(passed.stdout).toContain("passes on the artifact");
+  },
+  60_000,
+);
+
+/** Serialize async slots so a self-removing stub runs first and the sibling gets ENOENT. */
+function serialSlot(): <T>(fn: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = tail.then(fn, fn);
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+}
+
+async function runWithVanishingClaude(exitCode: number): Promise<{
+  code: number;
+  stderr: string;
+  warnings: string;
+}> {
+  const bin = mkdtempSync(join(tmpdir(), "jig-check-plugin-vanish-"));
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const errSpy = spyOn(console, "error").mockImplementation((...args) => {
+    errors.push(args.map(String).join(" "));
+  });
+  const warnSpy = spyOn(console, "warn").mockImplementation((...args) => {
+    warnings.push(args.map(String).join(" "));
+  });
+  const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    writeFileSync(
+      join(bin, "claude"),
+      `#!/bin/sh\nrm -f "$0"\necho "vanishing validator: $*"\nexit ${exitCode}\n`,
+      { mode: 0o755 },
+    );
+    const git = requireUnshimmedGit();
+    const env = {
+      ...withoutLeakyGitEnv(),
+      GITHUB_ACTIONS: "",
+      JIG_REQUIRE_CLAUDE: "",
+      PATH: [bin, dirname(process.execPath), dirname(git)].join(delimiter),
+    };
+    const code = await checkPlugin(root, env, { withSlot: serialSlot() });
+    return {
+      code,
+      stderr: errors.join("\n"),
+      warnings: warnings.join("\n"),
+    };
+  } finally {
+    errSpy.mockRestore();
+    warnSpy.mockRestore();
+    logSpy.mockRestore();
+    rmSync(bin, { recursive: true, force: true });
+  }
+}
+
+test.skipIf(process.platform === "win32")(
+  "mixed validator results surface findings and fail closed when claude disappears mid-run",
+  async () => {
+    const withFinding = await runWithVanishingClaude(1);
+    expect(withFinding.code).toBe(1);
+    expect(withFinding.stderr).toContain(
+      "claude plugin validate --strict fails as installed",
+    );
+    expect(withFinding.stderr).toContain("vanishing validator:");
+    expect(withFinding.warnings).not.toContain("claude is not on PATH");
+
+    const afterPass = await runWithVanishingClaude(0);
+    expect(afterPass.code).toBe(2);
+    expect(afterPass.stderr).toContain("claude could not be started for");
+    expect(afterPass.warnings).not.toContain("claude is not on PATH");
   },
   60_000,
 );

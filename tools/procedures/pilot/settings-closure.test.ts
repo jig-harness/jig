@@ -178,4 +178,85 @@ describe("no module is given when", () => {
       "its code is over 33554432 bytes",
     );
   });
+
+  test("batched readFiles follows imports and maps missing, oversized and total-size failures", async () => {
+    let calls = 0;
+    const make = (sources: Record<string, string>): Files => ({
+      readFile: async () => {
+        throw new Error("should use readFiles when provided");
+      },
+      readFiles: async (revision, paths, most) => {
+        calls += 1;
+        const map = new Map();
+        let total = 0;
+        for (const path of paths) {
+          const source = revision === "head" ? sources[path] : undefined;
+          if (source === undefined) {
+            map.set(path, failed("not-found", `no ${path}`));
+            continue;
+          }
+          const bytes = new TextEncoder().encode(source);
+          if (bytes.length > most.each) {
+            map.set(path, failed("too-large", `${path} too large`));
+            continue;
+          }
+          total += bytes.length;
+          map.set(path, ok(bytes));
+        }
+        if (total > most.together)
+          return failed(
+            "unreadable",
+            `the files asked for at the ${revision} are too large`,
+          );
+        return ok(map);
+      },
+    });
+    const okResult = await modulesFor(
+      make({
+        "src/a.ts": 'import { b } from "./b.ts"; export const a = b;',
+        "src/b.ts": "export const b = 1;",
+      }),
+      ["src/a.ts"],
+    );
+    expect(okResult.ok).toBe(true);
+    if (okResult.ok)
+      expect([...okResult.value.keys()]).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(calls).toBe(2);
+
+    const missing = await modulesFor(
+      make({ "src/a.ts": 'import "./gone.ts";' }),
+      ["src/a.ts"],
+    );
+    expect(missing).toMatchObject({
+      ok: false,
+      failure: {
+        code: "unavailable",
+        reason: "src/gone.ts is not there at the head",
+      },
+    });
+
+    const tooBig = await modulesFor(make({ "src/a.ts": COMMENT.repeat(3) }), [
+      "src/a.ts",
+    ]);
+    expect(tooBig).toMatchObject({
+      ok: false,
+      failure: { code: "unavailable", reason: "src/a.ts is too long to run" },
+    });
+
+    const tooManyBytes = await modulesFor(
+      make(
+        Object.fromEntries(
+          Array.from({ length: 33 }, (_, at) => [`src/m${at}.ts`, COMMENT]),
+        ),
+      ),
+      Array.from({ length: 33 }, (_, at) => `src/m${at}.ts`),
+    );
+    expect(tooManyBytes).toMatchObject({
+      ok: false,
+      failure: {
+        code: "unavailable",
+        reason: "its code is over 33554432 bytes",
+      },
+    });
+  });
 });

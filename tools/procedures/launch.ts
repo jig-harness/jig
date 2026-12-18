@@ -82,6 +82,57 @@ interface LaunchOptions {
   /** Variables of the launcher itself, which the check must not see. */
   environment?: Record<string, string>;
   seam?: Seam;
+  /** Pre-staged runtime from `stageRuntime`, verified once for a bounded scope. */
+  runtime?: StagedRuntime;
+}
+
+/** A host runtime staged once under `/tmp/jig-check-*` for a bounded set of launches. */
+export interface StagedRuntime {
+  /** Remove the staged copies; safe to call more than once. */
+  remove(): void;
+}
+
+interface StagedState {
+  profile: Profile;
+  mounts: readonly ReadOnlyMount[];
+  removed: boolean;
+}
+
+/** What a staging handle holds: no caller can make one for another profile or after its removal. */
+const STAGED = new WeakMap<StagedRuntime, StagedState>();
+
+/** Stage `profile.runtime` once, verify every copy against its digest, and return a profile-bound handle. */
+export function stageRuntime(
+  profile: Profile,
+): Outcome<StagedRuntime, "digest-mismatch" | "not-confined"> {
+  const stage = openStage();
+  if (!stage.ok) return notConfined(stage.failure.reason, stage.failure.cause);
+  const { directory, remove } = stage.value;
+  const runtimeDirectory = join(directory, "runtime");
+  const made = attempt("unwritable", "the runtime could not be staged", () =>
+    mkdirSync(runtimeDirectory, { mode: 0o700 }),
+  );
+  if (!made.ok) {
+    remove();
+    return notConfined(made.failure.reason, made.failure.cause);
+  }
+  const staged = stageCopies(runtimeDirectory, profile.runtime);
+  if (!staged.ok) {
+    remove();
+    return staged.failure.code === "digest-mismatch"
+      ? failed("digest-mismatch", staged.failure.reason, staged.failure.cause)
+      : notConfined(staged.failure.reason, staged.failure.cause);
+  }
+  const handle: StagedRuntime = {
+    remove: () => {
+      const state = STAGED.get(handle);
+      if (state === undefined || state.removed) return;
+      state.removed = true;
+      remove();
+    },
+  };
+  STAGED.set(handle, { profile, mounts: staged.value, removed: false });
+  return ok(handle);
 }
 
 /** How a run ended: by itself, or at the bound the host ended it for. */
@@ -130,23 +181,34 @@ function stageMounts(
   directory: string,
   profile: Profile,
   check: CheckLaunch,
+  runtime?: StagedRuntime,
 ): Outcome<
   { mounts: ReadOnlyMount[]; masks: ReadOnlyMount[] },
-  "invalid" | "digest-mismatch" | "unwritable"
+  "invalid" | "digest-mismatch" | "unwritable" | "not-confined"
 > {
   const runtimeDirectory = join(directory, "runtime");
   const prepared = attempt(
     "unwritable",
     "the launch could not be staged",
     () => {
-      mkdirSync(runtimeDirectory, { mode: 0o700 });
+      if (runtime === undefined) mkdirSync(runtimeDirectory, { mode: 0o700 });
       return procMasks(directory);
     },
   );
   if (!prepared.ok) return prepared;
-  const runtime = stageCopies(runtimeDirectory, profile.runtime);
-  if (!runtime.ok) return runtime;
-  const mounts = [...runtime.value];
+  let mounts: ReadOnlyMount[];
+  if (runtime !== undefined) {
+    const state = STAGED.get(runtime);
+    if (state === undefined || state.profile !== profile)
+      return notConfined("the staged runtime does not belong to this profile");
+    if (state.removed)
+      return notConfined("the staged runtime has already been removed");
+    mounts = [...state.mounts];
+  } else {
+    const staged = stageCopies(runtimeDirectory, profile.runtime);
+    if (!staged.ok) return staged;
+    mounts = [...staged.value];
+  }
   for (const [target, files] of [
     [PROCEDURE, check.program],
     [INPUTS, check.inputs],
@@ -161,14 +223,17 @@ function stageMounts(
 
 /** A staging failure as the runner answers it: a bad file is the check's, a directory that cannot be written the host's. */
 function stagingFailure(failure: {
-  code: "invalid" | "digest-mismatch" | "unwritable";
+  code: "invalid" | "digest-mismatch" | "unwritable" | "not-confined";
   reason: string;
 }) {
   if (failure.code === "digest-mismatch")
     return failed("digest-mismatch", failure.reason);
-  return failure.code === "invalid"
-    ? failed("check-failed", `the check could not start: ${failure.reason}`)
-    : notConfined(failure.reason);
+  if (failure.code === "invalid")
+    return failed(
+      "check-failed",
+      `the check could not start: ${failure.reason}`,
+    );
+  return notConfined(failure.reason);
 }
 
 interface Started {
@@ -510,7 +575,7 @@ export async function launchConfined(
   if (!stage.ok) return notConfined(stage.failure.reason);
   const { directory, remove } = stage.value;
   try {
-    const staged = stageMounts(directory, profile, check);
+    const staged = stageMounts(directory, profile, check, options.runtime);
     if (!staged.ok) return stagingFailure(staged.failure);
     const started = attempt(
       "not-confined",

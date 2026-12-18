@@ -26,13 +26,14 @@ import {
   type Finding,
   reportFindings,
 } from "../lib/findings.ts";
+import { type Drained, drain, KEEP_BYTES } from "../lib/bounded-shell.ts";
+import { spawnRooted } from "../lib/tree-root.ts";
 import {
-  gitEnv,
   MARKETPLACE_FILES,
   PLUGIN_DIR,
   writeWorkingArtifact,
 } from "../tools/plugin/artifact.ts";
-import { spawnSync } from "../plugin/shared/guarded-git-spawn.ts";
+import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 
 const RULE = "plugin-as-installed";
 
@@ -200,32 +201,119 @@ function resolvesInside(out: string, path: string, target: string): boolean {
   );
 }
 
-/** Whether `claude` runs here; only a missing executable means it does not. */
-function claudeAvailable(): boolean {
-  const result = spawnSync("claude", ["--version"], {
-    env: gitEnv(),
-    timeout: 60_000,
-  });
-  return (result.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT";
+const VALIDATE_TIMEOUT_SEC = 120;
+
+class PluginValidatorError extends Error {
+  override name = "PluginValidatorError";
 }
 
+export interface PluginCheckOptions {
+  /** Shared concurrency slot limiter (e.g. from scripts/gates-runner.ts). */
+  withSlot?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
+}
+
+type SpawnClaudeResult =
+  | { missing: true }
+  | { missing: false; code: number | null; output: string };
+
+function claudeOutput(stdout: Drained, stderr: Drained): string {
+  const truncated = [
+    stdout.truncated ? "stdout" : "",
+    stderr.truncated ? "stderr" : "",
+  ].filter(Boolean);
+  const note = truncated.length
+    ? `\n(output truncated: only the last ${KEEP_BYTES / 1024} KiB of ${truncated.join(" and ")} is shown)`
+    : "";
+  return `${stdout.text}${stderr.text}${note}`;
+}
+
+/**
+ * Run `claude <args>` asynchronously in a process tree the caller owns:
+ * ended with it, its pipes drained with a bound after it ends, and its
+ * missing binary reported directly. It never blocks the gate runner.
+ */
+async function spawnClaude(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Promise<SpawnClaudeResult> {
+  const childEnv = withoutLeakyGitEnv(env);
+  const tree = spawnRooted(["claude", ...args], {
+    cwd: process.cwd(),
+    env: childEnv,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeoutSec: VALIDATE_TIMEOUT_SEC,
+  });
+  const output = Promise.all([
+    drain(tree.child.stdout, tree.ended),
+    drain(tree.child.stderr, tree.ended),
+  ]);
+  try {
+    const end = await tree.ended;
+    tree.end("SIGKILL");
+    const [stdout, stderr] = await output;
+    if (!(await tree.rootExited()))
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} kept running after it was ended`,
+      );
+    const cleanupError = tree.cleanupError();
+    if (cleanupError)
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} process tree cleanup failed: ${cleanupError}`,
+      );
+    if (end.startError) {
+      if (end.startError.code === "ENOENT") return { missing: true };
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} could not start: ${end.startError.message}`,
+      );
+    }
+    if (tree.timedOut())
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} did not finish within ${VALIDATE_TIMEOUT_SEC} seconds`,
+      );
+    if (!stdout.complete || !stderr.complete)
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} output was not read to its end`,
+      );
+    return {
+      missing: false,
+      code: end.reported ? end.code : null,
+      output: claudeOutput(stdout, stderr),
+    };
+  } finally {
+    tree.release();
+  }
+}
+
+type ValidateOutcome =
+  | { kind: "missing"; target: string }
+  | { kind: "finding"; finding: Finding | null };
+
+type ValidatorResult =
+  | { kind: "skipped" }
+  | { kind: "checked"; findings: Finding[] }
+  | { kind: "incomplete"; findings: Finding[]; missingTargets: string[] };
+
 /** Run `claude plugin validate --strict` on `target`; a finding when it fails. */
-function validate(target: string, shown: string): Finding | null {
-  const result = spawnSync(
-    "claude",
-    ["plugin", "validate", "--strict", target],
-    {
-      env: gitEnv(),
-      timeout: 120_000,
-    },
-  );
-  if (result.error) throw result.error;
-  if (result.status === 0) return null;
-  return finding(
-    shown,
-    `claude plugin validate --strict fails as installed:\n${(result.stdout + result.stderr).trim()}`,
-    "fix what the validator names; a file only development needs belongs in __tests__/ or is left out by tools/plugin/artifact.ts",
-  );
+async function validate(
+  target: string,
+  shown: string,
+  env: Record<string, string | undefined>,
+  withSlot?: <T>(fn: () => Promise<T>) => Promise<T>,
+): Promise<ValidateOutcome> {
+  const run = () =>
+    spawnClaude(["plugin", "validate", "--strict", target], env);
+  const result = await (withSlot ? withSlot(run) : run());
+  if (result.missing) return { kind: "missing", target: shown };
+  if (result.code === 0) return { kind: "finding", finding: null };
+  return {
+    kind: "finding",
+    finding: finding(
+      shown,
+      `claude plugin validate --strict fails as installed:\n${result.output.trim()}`,
+      "fix what the validator names; a file only development needs belongs in __tests__/ or is left out by tools/plugin/artifact.ts",
+    ),
+  };
 }
 
 /** The four JSON files from the built artifact, or why they cannot be read. */
@@ -247,60 +335,113 @@ function readFiles(out: string): Record<string, Json> | string {
 
 /**
  * Claude Code's validator over the artifact: its marketplace (which validates
- * the plugin it lists) and its plugin. Null when `claude` is not here.
+ * the plugin it lists) and its plugin, run asynchronously. Returns `skipped`
+ * only when both launches report `claude` missing; mixed results fail closed
+ * while preserving any finding from the validator that ran.
  */
-function validatorFindings(out: string): Finding[] | null {
-  if (!claudeAvailable()) return null;
-  return [
-    validate(out, CLAUDE_MARKETPLACE),
-    validate(join(out, PLUGIN_DIR), PLUGIN_DIR),
-  ].filter((found): found is Finding => found !== null);
+async function validatorFindings(
+  out: string,
+  env: Record<string, string | undefined>,
+  withSlot?: <T>(fn: () => Promise<T>) => Promise<T>,
+): Promise<ValidatorResult> {
+  const settled = await Promise.allSettled([
+    validate(out, CLAUDE_MARKETPLACE, env, withSlot),
+    validate(join(out, PLUGIN_DIR), PLUGIN_DIR, env, withSlot),
+  ]);
+  const outcomes: ValidateOutcome[] = [];
+  let failed = false;
+  let failure: unknown;
+  for (const outcome of settled) {
+    if (outcome.status === "rejected") {
+      failed = true;
+      failure ??= outcome.reason;
+      continue;
+    }
+    outcomes.push(outcome.value);
+  }
+  // Let the sibling validator finish (or release its slot) before the caller
+  // removes the artifact, then report the original error.
+  if (failed) throw failure;
+  const missingTargets = outcomes
+    .filter(
+      (outcome): outcome is Extract<ValidateOutcome, { kind: "missing" }> =>
+        outcome.kind === "missing",
+    )
+    .map((outcome) => outcome.target);
+  if (outcomes.length > 0 && missingTargets.length === outcomes.length)
+    return { kind: "skipped" };
+  const findings = outcomes
+    .map((outcome) => (outcome.kind === "finding" ? outcome.finding : null))
+    .filter((found): found is Finding => found !== null);
+  if (missingTargets.length > 0)
+    return { kind: "incomplete", findings, missingTargets };
+  return { kind: "checked", findings };
 }
 
-export function checkPlugin(
+export async function checkPlugin(
   root = ".",
   env: Record<string, string | undefined> = process.env,
-): number {
+  options: PluginCheckOptions = {},
+): Promise<number> {
+  const { withSlot } = options;
+  const charge = <T>(fn: () => T): Promise<T> =>
+    withSlot ? withSlot(async () => fn()) : Promise.resolve().then(fn);
   const out = mkdtempSync(join(tmpdir(), "jig-plugin-artifact-"));
   try {
-    let written: string[];
-    try {
-      written = writeWorkingArtifact(root, out);
-    } catch (error) {
-      return couldNotCheck(
-        RULE,
-        `building the artifact failed: ${error instanceof Error ? error.message : String(error)}`,
-        env,
-      );
-    }
-    const files = readFiles(out);
-    if (typeof files === "string") return couldNotCheck(RULE, files, env);
-    const validated = validatorFindings(out);
-    if (validated === null && env.JIG_REQUIRE_CLAUDE === "1")
+    const built = await charge(
+      ():
+        | { written: string[]; files: Record<string, Json> }
+        | { problem: string } => {
+        let written: string[];
+        try {
+          written = writeWorkingArtifact(root, out);
+        } catch (error) {
+          return {
+            problem: `building the artifact failed: ${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
+        const files = readFiles(out);
+        if (typeof files === "string") return { problem: files };
+        return { written, files };
+      },
+    );
+    if ("problem" in built) return couldNotCheck(RULE, built.problem, env);
+    const validated = await validatorFindings(out, env, withSlot);
+    if (validated.kind === "skipped" && env.JIG_REQUIRE_CLAUDE === "1")
       return couldNotCheck(
         RULE,
         "`claude` is not on PATH and JIG_REQUIRE_CLAUDE=1 demands Claude Code's validator",
         env,
       );
-    if (validated === null)
+    if (validated.kind === "skipped")
       console.warn(
         `${RULE}: claude is not on PATH, so the plugin was not run through Claude Code's validator; set JIG_REQUIRE_CLAUDE=1 to make that an error`,
       );
-    const findings = [
-      ...manifestFindings(files),
-      ...linkFindings(out, written),
-      ...(validated ?? []),
-    ];
+    const findings = await charge(() => [
+      ...manifestFindings(built.files),
+      ...linkFindings(out, built.written),
+      ...(validated.kind === "skipped" ? [] : validated.findings),
+    ]);
     if (findings.length) {
       reportFindings(findings, env);
+      if (validated.kind === "incomplete")
+        console.error(
+          `${RULE}: claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
+        );
       return 1;
     }
+    if (validated.kind === "incomplete")
+      return couldNotCheck(
+        RULE,
+        `claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
+        env,
+      );
     console.log(
-      `${RULE}: OK — manifests and marketplaces agree; every relative link in its Markdown resolves inside it${validated ? "; claude plugin validate --strict passes on the artifact" : ""}`,
+      `${RULE}: OK — manifests and marketplaces agree; every relative link in its Markdown resolves inside it${validated.kind === "checked" ? "; claude plugin validate --strict passes on the artifact" : ""}`,
     );
     return 0;
   } finally {
-    rmSync(out, { recursive: true, force: true });
+    await charge(() => rmSync(out, { recursive: true, force: true }));
   }
 }
 
