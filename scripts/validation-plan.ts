@@ -10,7 +10,7 @@ import { cli } from "../lib/cli.ts";
 import { repoFiles } from "../lib/files.ts";
 import { validDocument, resolveAreas } from "./change-areas.ts";
 import { jigValidation } from "./area-validation.ts";
-import { fileReader, testReach } from "./test-reach.ts";
+import { fileReader, testReach, testStartupFiles } from "./test-reach.ts";
 import { toResolution } from "../plugin/skills/change-areas/scripts/lib/emit.ts";
 
 if (import.meta.main)
@@ -24,10 +24,29 @@ if (import.meta.main)
     const resolution = resolveAreas(files, doc.areas);
     // The same reverse-dependency walk CI's test legs use: the tests the
     // change reaches, and whether every test run loads a changed file.
-    const present = repoFiles(root).filter((file) =>
-      existsSync(join(root, file)),
+    const tracked = repoFiles(root);
+    const read = fileReader(root);
+    const present = tracked.filter((file) => existsSync(join(root, file)));
+    const walked = testReach(changed, present, read);
+    // Startup detection reads every entry, a dangling link among them: a
+    // preload whose target the change deleted is unreadable, and an
+    // unreadable startup counts every changed file as loaded by every run.
+    const startup = testStartupFiles(
+      [...new Set([...tracked, ...changed])],
+      read,
     );
-    const reach = testReach(changed, present, fileReader(root));
+    const reach = {
+      ...walked,
+      everyRun:
+        startup === undefined
+          ? changed
+          : [
+              ...new Set([
+                ...walked.everyRun,
+                ...changed.filter((file) => startup.includes(file)),
+              ]),
+            ],
+    };
     const plan = toResolution(
       {
         changedFiles: files,

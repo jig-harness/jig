@@ -186,11 +186,12 @@ export function untestedFiles(
 }
 
 /**
- * The test run a local plan owes for the reached tests no seed area's own
- * tests hold, as `./path` arguments to `bun run test`; `[]` when none is
- * owed, and `undefined` when the paths cannot be passed safely.
+ * The test runs a local plan owes for the reached tests no seed area's own
+ * tests hold, as `bun run test ./path ...` commands whose arguments each stay
+ * within MAX_TEST_COMMAND_PATHS_LENGTH; `[]` when none is owed, and
+ * `undefined` when a path cannot be passed safely.
  */
-function reachedTestPaths(
+function reachedTestRuns(
   plan: ValidationPlan,
   catalog: SharedCatalog,
   tests: readonly string[],
@@ -201,12 +202,23 @@ function reachedTestPaths(
   const paths = tests
     .filter((file) => !dirs.some((dir) => file.startsWith(dir)))
     .map((file) => `./${file}`);
-  if (
-    paths.some((path) => !TEST_PATH.test(path)) ||
-    paths.join(" ").length > MAX_TEST_COMMAND_PATHS_LENGTH
-  )
-    return undefined;
-  return paths;
+  if (paths.some((path) => !TEST_PATH.test(path))) return undefined;
+  const batches: string[][] = [];
+  let length = 0;
+  for (const path of paths) {
+    const last = batches.at(-1);
+    if (
+      last === undefined ||
+      length + 1 + path.length > MAX_TEST_COMMAND_PATHS_LENGTH
+    ) {
+      batches.push([path]);
+      length = path.length;
+    } else {
+      last.push(path);
+      length += 1 + path.length;
+    }
+  }
+  return batches.map((batch) => `bun run test ${batch.join(" ")}`);
 }
 
 /**
@@ -214,9 +226,9 @@ function reachedTestPaths(
  * own test covers or every test run loads a changed file (`reach.everyRun`),
  * with only the generators the change touches. The test files the change
  * reaches outside the seed areas' own tests (`reach.tests`, the walk CI's
- * legs use) join both check lists as one more test run, so a local plan runs
- * what CI would select; a run too long to pass deepens the plan instead. A
- * plan that selects the deepest profile runs that profile's checks alone,
+ * legs use) join both check lists as test runs, split where one run's
+ * arguments would grow too long, so a local plan runs what CI would select; a
+ * path that cannot be passed safely deepens the plan instead. A plan that selects the deepest profile runs that profile's checks alone,
  * since they hold every narrower check and every suite; the seed areas'
  * generators still come first.
  */
@@ -228,7 +240,7 @@ export function jigValidation(
   const plan = defaultValidation(ctx);
   const deepest = deepestProfile(ctx.catalog);
   if (deepest === undefined) return plan;
-  const reached = reachedTestPaths(plan, ctx.catalog, reach.tests);
+  const reached = reachedTestRuns(plan, ctx.catalog, reach.tests);
   const profiles = new Set(plan.profiles);
   if (
     reach.everyRun.length > 0 ||
@@ -238,11 +250,10 @@ export function jigValidation(
     profiles.add(deepest);
   if (!profiles.has(deepest)) {
     if (reached === undefined || reached.length === 0) return plan;
-    const command = `bun run test ${reached.join(" ")}`;
     return {
       ...plan,
-      localChecks: [...plan.localChecks, command],
-      verificationChecks: [...plan.verificationChecks, command],
+      localChecks: [...plan.localChecks, ...reached],
+      verificationChecks: [...plan.verificationChecks, ...reached],
     };
   }
   const definition = ctx.catalog.profiles?.[deepest];

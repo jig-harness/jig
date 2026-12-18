@@ -12,6 +12,7 @@ import {
   fullMatrix,
   jigValidation,
   MAX_SHARDS,
+  MAX_TEST_COMMAND_PATHS_LENGTH,
   MAX_TEST_PATHS_LENGTH,
   ownTestsProblems,
   runsWholeSuite,
@@ -168,10 +169,27 @@ test("a local plan runs the reached tests no seed area's own tests hold, and dee
     plan(["lib/x.ts"], fixture, { tests: ["lib/x.test.ts"], everyRun: [] }),
   ).toMatchObject({ localChecks: ["quick", "bun run test ./lib/"] });
   const deep = { localChecks: ["all"], verificationChecks: ["all"] };
-  // A list too long to pass, or a changed file every run loads, runs it all.
+  // A list too long for one run is split into several, each within the
+  // argument bound, together naming every reached test.
   const many = Array.from({ length: 2_000 }, (_, i) => `misc/t${i}.test.ts`);
+  const split = plan(["lib/x.ts"], fixture, { tests: many, everyRun: [] });
+  const runs = split.localChecks.filter((check) =>
+    check.startsWith("bun run test ./misc/"),
+  );
+  expect(runs.length).toBeGreaterThan(1);
+  for (const run of runs)
+    expect(run.slice("bun run test ".length).length).toBeLessThanOrEqual(
+      MAX_TEST_COMMAND_PATHS_LENGTH,
+    );
+  expect(runs.flatMap((run) => run.split(" ").slice(3))).toEqual(
+    many.map((file) => `./${file}`),
+  );
+  expect(split.verificationChecks).toEqual(expect.arrayContaining(runs));
+  expect(split.localChecks).not.toContain("all");
+  // A path that cannot be passed safely, or a changed file every run loads,
+  // runs it all.
   expect(
-    plan(["lib/x.ts"], fixture, { tests: many, everyRun: [] }),
+    plan(["lib/x.ts"], fixture, { tests: ["odd dir/a.test.ts"], everyRun: [] }),
   ).toMatchObject(deep);
   expect(
     plan(["lib/x.ts"], fixture, { tests: [], everyRun: ["lib/x.ts"] }),

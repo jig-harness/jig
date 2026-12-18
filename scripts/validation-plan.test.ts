@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -108,17 +114,71 @@ test("a change to a shared test preload runs the full gates through the configur
   }
 });
 
-test("a change to a shared module runs the tests that reach it outside its own tests, or the full gates", () => {
+test("a change to a shared module names the tests that reach it outside its own tests", () => {
   // plugin/shared/outbound/budget.ts is exercised by a lib/ test its own
-  // tests do not hold; the plan must run that test, by path or in the gates.
+  // tests do not hold; the plan must name that test, since a dispatched
+  // gates run may narrow its own selection and leave the rest to CI.
   const plan = jigPlan("plugin/shared/outbound/budget.ts");
   for (const checks of [plan.localChecks, plan.verificationChecks])
     expect(
-      checks.includes("bun run gates") ||
-        checks.some((check) =>
+      checks.some(
+        (check) =>
+          check.startsWith("bun run test ") &&
           check.split(" ").includes("./lib/test-tmpdir-bun-preload.test.ts"),
-        ),
+      ),
     ).toBe(true);
+});
+
+test("a preload whose link target the change deleted runs the full gates through the configured command", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-startup-plan-"));
+  try {
+    mkdirSync(join(dir, ".config"));
+    mkdirSync(join(dir, "lib"));
+    writeFileSync(
+      join(dir, ".config/change-areas.yaml"),
+      `profiles:
+  area: {localChecks: [make quick], verificationChecks: [make quick]}
+  deep: {localChecks: [make all], verificationChecks: [make all]}
+areas:
+  lib:
+    title: Library
+    category: library
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    paths: ['lib/**', 'bunfig.toml']
+    validation: {profile: area, ownTests: "bun run test ./lib/"}
+`,
+    );
+    writeFileSync(
+      join(dir, "bunfig.toml"),
+      '[test]\npreload = ["./lib/preload.ts"]\n',
+    );
+    writeFileSync(join(dir, "lib/target.ts"), "export const x = 1;\n");
+    symlinkSync("target.ts", join(dir, "lib/preload.ts"));
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-A"],
+      [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "seed",
+      ],
+    ])
+      expectSpawnExit(Bun.spawnSync(["git", ...args], { cwd: dir }), 0);
+    rmSync(join(dir, "lib/target.ts"));
+    const result = run(dir, "lib/target.ts\n");
+    expectSpawnExit(result, 0);
+    const plan = JSON.parse(result.stdout.toString()).validation;
+    expect(plan.profiles).toContain("deep");
+    expect(plan.localChecks).toEqual(["make all"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("review routing preserves closure, deduplication, deleted paths and strict schema", () => {
