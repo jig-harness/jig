@@ -12,5 +12,9 @@ export const I = ReplyEnvelope("host.held-state", {});
 export const D = RequestEnvelope(kind, {});
 // Only the envelope builders and a `kind` property take a message kind.
 export const E = otherBuilder("pr_changed");
-export const F = Type.Object({ kind: Type.Literal("health.status") });
+export const F = Type.Object({ kind: Type.Literal("health.status"), payload: Type.Object({}) });
 export const G = Type.Object({ mode: Type.Literal("dry_run") });
+// A `kind` discriminant of a schema that is not a message has no `payload`.
+export const J = Type.Object({ kind: Type.Literal("PullRequest") });
+// A `payload` nested in a field does not make the outer object a message.
+export const K = Type.Object({ kind: Type.Literal("PullRequest"), meta: Type.Object({ payload: Type.String() }) });

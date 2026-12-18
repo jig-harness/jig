@@ -3,12 +3,16 @@
 // viewer's source: the server framework (`elysia`, its plugins; the client
 // `@elysia/eden` is not server code), the packages that run on the server
 // side (`@jig/hub`, `@jig/dispatcher`, `@jig/integration`, `@jig/harness`)
-// and a relative path that climbs at least two directories to a sibling
-// package's `src/` of the same names. A viewer's source lives in
-// `packages/app/src/`, so one climb (`../hub/src`) stays inside the viewer's
-// package and is not a sibling; the importer's depth is not known, so a path
-// that climbs out of a deeper folder is judged by its spelling alone. Elysia 2
-// names its plugins `@elysia/<name>`; `@elysia/eden` is the client.
+// and a relative path that resolves to a sibling package's `src/` of the same
+// names. A viewer's source lives in `packages/app/src/`; the importing file's
+// path (`$filename`) gives how many folders it sits below `src/`, and the
+// specifier must climb that many plus two to leave the viewer's package
+// (`../../hub/src` from `src/`, `../../../hub/src` from `src/components/`) or
+// that many plus three when it spells `packages/` (`../../../packages/hub/src`
+// from `src/`). A specifier that climbs less resolves inside the viewer's
+// package and is not read; so is any import from a file more than five
+// folders below `src/`. Elysia 2 names its plugins `@elysia/<name>`;
+// `@elysia/eden` is the client.
 // An import (an `import x = require()` included), an `export … from`, a
 // `require()` and a dynamic `import()` of a literal are read; only a file's own
 // imports are read: what the imported files import in turn stays with the
@@ -19,12 +23,55 @@ or {
   `import($source)`,
   `require($source)`
 } as $import where {
-  $source <: or {
-    r"[\"']elysia(?:/.*)?[\"']",
-    r"[\"']@elysiajs/.*[\"']",
-    r"[\"']@elysia/.*[\"']",
-    r"[\"']@jig/(?:hub|dispatcher|integration|harness)(?:/.*)?[\"']",
-    r"[\"'](?:\.\./){2,}(?:packages/)?(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+  or {
+    $source <: or {
+      r"[\"']elysia(?:/.*)?[\"']",
+      r"[\"']@elysiajs/.*[\"']",
+      r"[\"']@elysia/.*[\"']",
+      r"[\"']@jig/(?:hub|dispatcher|integration|harness)(?:/.*)?[\"']"
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){0}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){2}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){3}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){1}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){3}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){4}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){2}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){4}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){5}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){3}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){5}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){6}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){4}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){6}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){7}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    },
+    and {
+      $filename <: r".*packages[/\\]app[/\\]src[/\\](?:[^/\\]+[/\\]){5}[^/\\]+$",
+      $source <: or {
+        r"[\"'](?:\.\./){7}(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']",
+        r"[\"'](?:\.\./){8}packages/(?:hub|dispatcher|integration|harness)/src(?:/.*)?[\"']"
+      }
+    }
   },
   $source <: not r"[\"']@elysia/eden(?:/.*)?[\"']",
   register_diagnostic(

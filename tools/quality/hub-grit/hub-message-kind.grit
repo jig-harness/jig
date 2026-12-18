@@ -1,8 +1,11 @@
 // Flags a message kind that is not lowercase words separated by dots
 // (`pr.changed`) when it is a string literal passed as the first argument of
-// an envelope builder (RequestEnvelope, ReplyEnvelope) or the literal of a
-// wire schema's `kind` property (`kind: Type.Literal('health.status')`). A
-// segment after the first may join words with a hyphen
+// an envelope builder (RequestEnvelope, ReplyEnvelope) or the literal of the
+// `kind` property of a wire message schema: an object schema that also has a
+// `payload` property (`Type.Object({ kind: Type.Literal('health.status'),
+// payload: … })`). A `kind` literal in an object without a `payload` is some
+// other discriminant (`Type.Object({ kind: Type.Literal('PullRequest') })`)
+// and is left alone (a `payload` key spelled in quotes is not read). A segment after the first may join words with a hyphen
 // (`repo.default-branch-moved`), as the frozen kinds do; the first segment
 // names a family and stays one word. A kind held in a variable is not
 // followed, and a builder is read under the name the design gives it, so one
@@ -10,7 +13,10 @@
 or {
   `RequestEnvelope($kind, $...)`,
   `ReplyEnvelope($kind, $...)`,
-  JsPropertyObjectMember(name = r"[\"']?kind[\"']?", value = `Type.Literal($kind, $...)`)
+  `{ $..., kind: Type.Literal($kind, $...), $..., payload: $_, $... }`,
+  `{ $..., payload: $_, $..., kind: Type.Literal($kind, $...), $... }`,
+  `{ $..., "kind": Type.Literal($kind, $...), $..., payload: $_, $... }`,
+  `{ $..., payload: $_, $..., "kind": Type.Literal($kind, $...), $... }`
 } as $call where {
   $kind <: string(),
   $kind <: not r"^[\"'`][a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)*[\"'`]$",

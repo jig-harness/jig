@@ -10,6 +10,7 @@
  */
 import {
   copyFileSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -17,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isRecord } from "../record.ts";
 
 /** What a fixture run could not do, as opposed to findings it did not expect. */
@@ -142,18 +143,33 @@ export function pluginMessages(what: string, outcome: LintOutcome): string[] {
 }
 
 /**
- * The plugin diagnostics `rule` (in `dir`) reports when it lints `fixture`
- * alone, with Biome's built-in rules off.
+ * The path a fixture says it is linted at (`// path: packages/app/src/a.ts` in
+ * its first three lines), for a rule that reads the importing file's own path;
+ * `f.ts` when it says none.
  */
-export function ruleDiagnostics(
+function fixtureLintPath(fixturePath: string): string {
+  const stated = /^\/\/ path: (\S+)$/m.exec(
+    readFileSync(fixturePath, "utf8").split("\n").slice(0, 3).join("\n"),
+  )?.[1];
+  return stated ?? "f.ts";
+}
+
+/**
+ * The plugin diagnostics `rule` (in `dir`) reports when it lints `source`
+ * alone, as a file at `lintPath` under a scratch folder, with Biome's
+ * built-in rules off.
+ */
+export function ruleDiagnosticsOf(
   dir: string,
   rule: string,
-  fixture: string,
+  source: string,
+  lintPath = "f.ts",
 ): PluginDiagnostic[] {
   const scratch = mkdtempSync(join(tmpdir(), "grit-"));
   try {
     copyFileSync(join(dir, `${rule}.grit`), join(scratch, "rule.grit"));
-    copyFileSync(join(dir, "fixtures", rule, fixture), join(scratch, "f.ts"));
+    mkdirSync(dirname(join(scratch, lintPath)), { recursive: true });
+    writeFileSync(join(scratch, lintPath), source);
     writeFileSync(
       join(scratch, "biome.json"),
       JSON.stringify({
@@ -163,10 +179,10 @@ export function ruleDiagnostics(
       }),
     );
     const r = Bun.spawnSync(
-      [biome, "lint", "--reporter=json", "--max-diagnostics=none", "f.ts"],
+      [biome, "lint", "--reporter=json", "--max-diagnostics=none", lintPath],
       { cwd: scratch, stdout: "pipe", stderr: "pipe" },
     );
-    return pluginDiagnostics(`${rule}: ${fixture}`, {
+    return pluginDiagnostics(`${rule}: ${lintPath}`, {
       exitCode: r.exitCode,
       stdout: r.stdout.toString(),
       stderr: r.stderr.toString(),
@@ -174,6 +190,24 @@ export function ruleDiagnostics(
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * The plugin diagnostics `rule` (in `dir`) reports when it lints `fixture`
+ * alone, at the path the fixture states (see `fixtureLintPath`).
+ */
+export function ruleDiagnostics(
+  dir: string,
+  rule: string,
+  fixture: string,
+): PluginDiagnostic[] {
+  const path = join(dir, "fixtures", rule, fixture);
+  return ruleDiagnosticsOf(
+    dir,
+    rule,
+    readFileSync(path, "utf8"),
+    fixtureLintPath(path),
+  );
 }
 
 /** The messages of the plugin diagnostics `rule` reports on `fixture` (see `ruleDiagnostics`). */

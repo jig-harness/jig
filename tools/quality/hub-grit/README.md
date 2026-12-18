@@ -20,7 +20,7 @@ counts and a `good.ts` that must report none
 | Rule | Reads | Convention |
 | --- | --- | --- |
 | `hub-field-case` | the members, written out or shorthand, of the first argument of `Type.Object({ … })` (its options are data), and any property whose value is a TypeBox builder call | lower camel case, acronyms as words (`workId`, `runUrl`) |
-| `hub-message-kind` | the string literal passed to `RequestEnvelope` or `ReplyEnvelope`, and the literal of a `kind: Type.Literal(…)` property | lowercase words separated by dots (`pr.changed`); a segment after the first may join words with a hyphen (`repo.default-branch-moved`), as the frozen kinds do |
+| `hub-message-kind` | the string literal passed to `RequestEnvelope` or `ReplyEnvelope`, and the literal of a `kind: Type.Literal(…)` property of an object that also has a `payload` property (a wire message schema) | lowercase words separated by dots (`pr.changed`); a segment after the first may join words with a hyphen (`repo.default-branch-moved`), as the frozen kinds do |
 | `hub-error-code` | a string literal (or `Type.Literal`) that is a `code` property's value, and a `Type.Literal` inside a declaration named `…ErrorCode` | lowercase words joined by hyphens (`rate-limited`) |
 | `hub-cli-flag` | a string literal that opens with `--` and a letter | lowercase words joined by hyphens (`--expected-revision`) |
 
@@ -57,7 +57,7 @@ directory only while it exists.
 | Rule | Reads | Convention |
 | --- | --- | --- |
 | `hub-route-import-type` | imports, `export … from`, `require()` and dynamic `import()` in `packages/app/src` and `packages/harness/src` of a module under a `types/` directory (the route declarations emitted from the actual routes) | type-only: `import type`, `export type … from` |
-| `hub-viewer-no-server` | imports in `packages/app/src` of `elysia`, its plugins (`@elysia/*` except the client `@elysia/eden`, and `@elysiajs/*`), the server-side packages or a sibling package's `src/` (a path that climbs at least two directories; the importer's depth is not known) | none; the viewer pulls in no server code |
+| `hub-viewer-no-server` | imports in `packages/app/src` of `elysia`, its plugins (`@elysia/*` except the client `@elysia/eden`, and `@elysiajs/*`), the server-side packages or a sibling package's `src/` (a relative path resolved by the importing file's depth below `src/`, down to five folders) | none; the viewer pulls in no server code |
 
 Only a file's own imports are read. What an imported file imports in turn stays
 with the bundle inspection the design requires.

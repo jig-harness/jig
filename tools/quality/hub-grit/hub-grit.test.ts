@@ -14,6 +14,7 @@ import {
   FIXTURES,
   fixtureFiles,
   ruleDiagnostics,
+  ruleDiagnosticsOf,
   ruleNames,
 } from "../../../lib/test-helpers/grit-fixtures.ts";
 
@@ -78,6 +79,33 @@ for (const dir of dirs) {
         }
       });
 }
+
+// The viewer rule resolves a relative specifier against the importing file's
+// depth below `packages/app/src/`: it takes `depth + 2` climbs (`depth + 3`
+// when the path spells `packages/`) to reach a sibling package.
+test.skipIf(!existsSync(framework))(
+  "hub-viewer-no-server reads a relative import by the importer's depth",
+  () => {
+    for (let depth = 0; depth <= 6; depth++) {
+      const lintPath = `packages/app/src/${"d/".repeat(depth)}f.ts`;
+      const up = (n: number) => "../".repeat(n);
+      const found = (specifier: string) =>
+        ruleDiagnosticsOf(
+          framework,
+          "hub-viewer-no-server",
+          `import { x } from "${specifier}";\nexport { x };\n`,
+          lintPath,
+        ).length;
+      // Deeper than five folders below `src/` is not read.
+      const read = depth <= 5 ? 1 : 0;
+      expect(found(`${up(depth + 2)}hub/src/x`)).toBe(read);
+      expect(found(`${up(depth + 3)}packages/harness/src/x`)).toBe(read);
+      // One climb fewer stays inside the viewer's package; one more leaves the repository.
+      expect(found(`${up(depth + 1)}hub/src/x`)).toBe(0);
+      expect(found(`${up(depth + 3)}hub/src/x`)).toBe(0);
+    }
+  },
+);
 
 /** A design file's text with line breaks folded and Markdown links reduced to their text. */
 function designText(file: string): string {
