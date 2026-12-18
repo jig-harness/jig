@@ -141,9 +141,11 @@ export interface Clone {
  * `JIG_DRIVE_PASS_TOKEN`): a leaked shim directory makes `base-sync.ts` and
  * `start-merge.ts` treat the fixture's merge as running inside a guarded pass.
  */
-function cleanEnv(): Record<string, string> {
+export function cleanEnv(
+  source: Record<string, string | undefined> = process.env,
+): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env))
+  for (const [k, v] of Object.entries(source))
     if (
       v !== undefined &&
       !k.startsWith("GIT_") &&
