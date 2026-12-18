@@ -93,8 +93,8 @@ describe("fact matrix", () => {
     ],
     ["**Stored.** Totals", "**Kept.** Totals", /decision must start/],
     [
-      "| None kept | None |",
-      "| None kept | `replay.retry_key` |",
+      "| A later report that changes the same run is disputed | None |",
+      "| A later report that changes the same run is disputed | `observation.revision` |",
       /Deferred needs the location None/,
     ],
     [

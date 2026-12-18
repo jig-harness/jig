@@ -1,0 +1,1228 @@
+{
+  "$comment": "Regression cases for the Hub's review page admission (ordering-and-recovery.md#review-page-admission), decided by tools/design/hub-page-admission.ts. Each launch case runs at effect.reserve and again at effect.consume. The ids are stable: later implementation batches replay them.",
+  "inventories": {
+    "inv-a": {
+      "occurrences": ["t1", "t2", "t3", "t4", "t5"],
+      "pages": [[0, 2], [2, 2], [4, 1]],
+      "summaryFindings": 0
+    },
+    "inv-b": {
+      "occurrences": ["t1", "t2", "t3", "t4", "t5"],
+      "pages": [[0, 2], [2, 2], [4, 1]],
+      "summaryFindings": 0
+    },
+    "inv-single": {
+      "occurrences": ["t1", "t2"],
+      "pages": [[0, 2]],
+      "summaryFindings": 0
+    },
+    "inv-summary": {
+      "occurrences": ["s1"],
+      "pages": [[0, 1]],
+      "summaryFindings": 1
+    }
+  },
+  "launchCases": [
+    {
+      "id": "page-first",
+      "description": "The first page of a served inventory, with no predecessor",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "admitted",
+        "consume": "admitted"
+      }
+    },
+    {
+      "id": "page-next",
+      "description": "The next page, naming the settled launch before it",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "admitted",
+        "consume": "admitted"
+      }
+    },
+    {
+      "id": "page-last",
+      "description": "The final short page after two settled pages",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        },
+        {
+          "reservationId": "r2",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 2,
+            "count": 2,
+            "predecessor": "r1"
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          },
+          "consumedSeq": 2
+        }
+      ],
+      "launch": {
+        "reservationId": "r3",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 4,
+          "count": 1,
+          "predecessor": "r2"
+        }
+      },
+      "expect": {
+        "reserve": "admitted",
+        "consume": "admitted"
+      }
+    },
+    {
+      "id": "page-substituted-digest",
+      "description": "An assignment digest over reordered occurrences",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1",
+          "digestOf": ["t4", "t3"]
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-substituted-boundary",
+      "description": "A page boundary the Hub never served",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 3,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-substituted-total",
+      "description": "A total that differs from the inventory's size",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1",
+          "total": 4
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-skipped",
+      "description": "A page past the one the predecessor ended at",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 4,
+          "count": 1,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-skipped-first",
+      "description": "A later page with no consumed launch before it",
+      "launches": [],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r0"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-predecessor-not-latest",
+      "description": "A predecessor that is not the most recently consumed launch",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        },
+        {
+          "reservationId": "r2",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 2,
+            "count": 2,
+            "predecessor": "r1"
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          },
+          "consumedSeq": 2
+        }
+      ],
+      "launch": {
+        "reservationId": "r3",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 4,
+          "count": 1,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-other-inventory",
+      "description": "A next page from a different inventory than its predecessor",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-b",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      },
+      "served": ["inv-a", "inv-b"]
+    },
+    {
+      "id": "page-replayed",
+      "description": "A second launch for a page already consumed",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-replayed-unsettled",
+      "description": "A second reservation for a page whose first launch was consumed and not yet settled",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-first-consume-wins",
+      "description": "Of two reservations for one page, the first consume is admitted",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "reserved",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "admitted",
+        "consume": "admitted"
+      }
+    },
+    {
+      "id": "page-abandoned-sibling",
+      "description": "An abandoned reservation for the same page does not hold it",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "abandoned",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "admitted",
+        "consume": "admitted"
+      }
+    },
+    {
+      "id": "page-reservation-reused",
+      "description": "A reservation already consumed is neither reserved nor consumed again",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "continuation-alone",
+      "description": "A review.respond launch without a page after a consumed launch",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond"
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "relaunch-alone",
+      "description": "Any later launch in the attempt without a page",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "pickup",
+          "status": "consumed",
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "pickup"
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "predecessor-unsettled",
+      "description": "A next page while its predecessor is still running",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "predecessor-nonzero-exit",
+      "description": "A next page after a launch that exited non-zero",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 1
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "predecessor-missing-result",
+      "description": "A next page after a launch that exited without a recorded page result",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "predecessor-refused",
+      "description": "A next page after a definite refusal",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "definite-refusal"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "inventory-expired",
+      "description": "Any page of an inventory whose binding expired",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "stale-revision",
+        "consume": "stale-revision"
+      },
+      "expired": ["inv-a"]
+    },
+    {
+      "id": "inventory-expired-mid-round",
+      "description": "A next page after the inventory expired",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        }
+      ],
+      "launch": {
+        "reservationId": "r2",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 2,
+          "count": 2,
+          "predecessor": "r1"
+        }
+      },
+      "expect": {
+        "reserve": "stale-revision",
+        "consume": "stale-revision"
+      },
+      "expired": ["inv-a"]
+    },
+    {
+      "id": "inventory-expired-before-consume",
+      "description": "An inventory that expires between reservation and consumption",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "admitted",
+        "consume": "stale-revision"
+      },
+      "expireBeforeConsume": ["inv-a"]
+    },
+    {
+      "id": "inventory-unknown",
+      "description": "A page of an inventory the Hub does not retain",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond",
+        "page": {
+          "inventory": "inv-x",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "page-wrong-workflow",
+      "description": "A page assignment on a launch that is not review.respond",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "pickup",
+        "page": {
+          "inventory": "inv-a",
+          "offset": 0,
+          "count": 2,
+          "predecessor": null
+        }
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "unpaged-single-page",
+      "description": "A review.respond launch without a page over a single-page inventory with no summary finding",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond"
+      },
+      "expect": {
+        "reserve": "admitted",
+        "consume": "admitted"
+      },
+      "served": ["inv-single"]
+    },
+    {
+      "id": "unpaged-multi-page",
+      "description": "A review.respond launch without a page over an inventory served in several pages",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond"
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      }
+    },
+    {
+      "id": "unpaged-summary",
+      "description": "A review.respond launch without a page over an inventory holding a summary finding",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond"
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      },
+      "served": ["inv-summary"]
+    },
+    {
+      "id": "unpaged-expired",
+      "description": "A review.respond launch without a page over an expired inventory",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond"
+      },
+      "expect": {
+        "reserve": "stale-revision",
+        "consume": "stale-revision"
+      },
+      "served": ["inv-single"],
+      "expired": ["inv-single"]
+    },
+    {
+      "id": "unpaged-none-served",
+      "description": "A review.respond launch without a page when the Hub served no inventory",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "review.respond"
+      },
+      "expect": {
+        "reserve": "effect-forbidden",
+        "consume": "effect-forbidden"
+      },
+      "served": []
+    },
+    {
+      "id": "first-launch-other-workflow",
+      "description": "The first launch of a non-review workflow",
+      "launches": [],
+      "launch": {
+        "reservationId": "r1",
+        "workflow": "pickup"
+      },
+      "expect": {
+        "reserve": "admitted",
+        "consume": "admitted"
+      },
+      "served": []
+    }
+  ],
+  "settlementCases": [
+    {
+      "id": "settle-page-result",
+      "description": "Exit zero with the launch's own page result",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "reservationId": "r1",
+      "settlement": {
+        "kind": "launch-exited",
+        "exitCode": 0,
+        "pageResult": "own"
+      },
+      "expect": "recorded"
+    },
+    {
+      "id": "settle-result-mismatch",
+      "description": "A page result for a different assignment",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "reservationId": "r1",
+      "settlement": {
+        "kind": "launch-exited",
+        "exitCode": 0,
+        "pageResult": "other"
+      },
+      "expect": "reconciliation-proof-invalid"
+    },
+    {
+      "id": "settle-result-without-page",
+      "description": "A page result for a launch with no page",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "pickup",
+          "status": "consumed"
+        }
+      ],
+      "reservationId": "r1",
+      "settlement": {
+        "kind": "launch-exited",
+        "exitCode": 0,
+        "pageResult": "other"
+      },
+      "expect": "reconciliation-proof-invalid"
+    },
+    {
+      "id": "settle-result-nonzero-exit",
+      "description": "A page result on a non-zero exit",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "reservationId": "r1",
+      "settlement": {
+        "kind": "launch-exited",
+        "exitCode": 1,
+        "pageResult": "own"
+      },
+      "expect": "reconciliation-proof-invalid"
+    },
+    {
+      "id": "settle-nonzero-without-result",
+      "description": "A non-zero exit without a page result leaves the page unfinished",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "reservationId": "r1",
+      "settlement": {
+        "kind": "launch-exited",
+        "exitCode": 1
+      },
+      "expect": "recorded"
+    }
+  ],
+  "proposalCases": [
+    {
+      "id": "proposal-covered",
+      "description": "Page results cover the whole inventory",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        },
+        {
+          "reservationId": "r2",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 2,
+            "count": 2,
+            "predecessor": "r1"
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          },
+          "consumedSeq": 2
+        },
+        {
+          "reservationId": "r3",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 4,
+            "count": 1,
+            "predecessor": "r2"
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          },
+          "consumedSeq": 3
+        }
+      ],
+      "expect": "admitted"
+    },
+    {
+      "id": "proposal-coverage-gap",
+      "description": "Page results stop short of the inventory's total",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        },
+        {
+          "reservationId": "r2",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 2,
+            "count": 2,
+            "predecessor": "r1"
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          },
+          "consumedSeq": 2
+        }
+      ],
+      "expect": "effect-forbidden"
+    },
+    {
+      "id": "proposal-last-unfinished",
+      "description": "The last page exited without a recorded result",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          }
+        },
+        {
+          "reservationId": "r2",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 2,
+            "count": 2,
+            "predecessor": "r1"
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0,
+            "pageResult": "own"
+          },
+          "consumedSeq": 2
+        },
+        {
+          "reservationId": "r3",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 4,
+            "count": 1,
+            "predecessor": "r2"
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0
+          },
+          "consumedSeq": 3
+        }
+      ],
+      "expect": "effect-forbidden"
+    },
+    {
+      "id": "proposal-unpaged",
+      "description": "An attempt with one launch and no page",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0
+          }
+        }
+      ],
+      "expect": "admitted"
+    }
+  ]
+}

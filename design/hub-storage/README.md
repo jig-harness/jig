@@ -78,6 +78,22 @@ names in the protocol such as `hub_joins` describe logical records.
 | Reports and feeds | Persist per-boot report and acknowledgement checkpoints in host events. Keep raw observations and stream deltas separately. A gap requires resynchronization. |
 | Work | Store owner generations in `owner_lease`, attempts and effects under work IDs and current controls in `control_request`. |
 
+### Event record families
+
+Each `event_record` family has one closed, versioned body. A reader
+decodes only a family registered here; an unregistered family is never
+written. The [contract freeze gate](../../GLOSSARY.md#contract-freeze-gate)
+fails when these documents or the storage checks name a family this
+table leaves out.
+
+| Family | Entity | Binding | Body | Written by | Read by |
+| --- | --- | --- | --- | --- | --- |
+| `approval` | Pull, in its repository partition | The pull | The forge's approval evidence for one source revision: decision, requirements digest and review events | `OP-SRC-06`, refreshed by `OP-SRC-03` | The approval columns of `source_item` and merge readiness |
+| `breaker` | Registered outbound key, in the work partition | Immutable registration | Recovery epoch, probe generation, backoff step and one [hold state](#outbound-holds) | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | Health holds in `health.check` (`OP-ID-12`) and the dashboard's Health view |
+| `delivery` | Provider delivery ID, in the source's partition | The source target | The body digest and the pending refresh or sealed body, recorded before acknowledgement | `OP-SRC-01`, `OP-SRC-02` | Redelivery deduplication and the refresh queue |
+| `offered-scope` | Acceptance work, in the work partition | The work's evidence revision | The scope event identity and revision, criteria digest and required pulls the offer carried | The hub, when it offers `OP-HOST-15` | The scope an acceptance verdict covers |
+| `published-verdict` | Acceptance work, in the work partition | The work's evidence revision | The disposition and its settlement time | The hub, when it settles the `OP-HOST-15` result reported through `OP-HOST-07` | Acceptance in delivery measurement |
+
 ### Outbound holds
 
 Keep [breaker decisions](../hub-resilience.md) in the work partition

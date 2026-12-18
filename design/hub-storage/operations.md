@@ -6,7 +6,7 @@ once and L hands off locally once. Each row gives the deciding reads
 and the state committed together in the named partition. Arrows between
 stores mean successive durable steps with resumable progress. “Event”
 uses `event_record` with the named family, stable entity, revision,
-binding and closed body from the [catalog](../hub-protocol/catalog.md).
+binding and closed body of its [registered family](README.md#event-record-families).
 The registry controls scope. Only Slack among the extensions ships at
 cutover.
 

@@ -14,7 +14,7 @@ CREATE TABLE replay (
   caller TEXT NOT NULL, operation TEXT NOT NULL, retry_key TEXT NOT NULL,
   p TEXT NOT NULL REFERENCES partition_head, payload_digest TEXT NOT NULL,
   op_id TEXT NOT NULL UNIQUE, outcome TEXT NOT NULL, retain_until BIGINT,
-  message_id TEXT, PRIMARY KEY(caller,operation,retry_key),
+  message_id TEXT, received_ms BIGINT NOT NULL, PRIMARY KEY(caller,operation,retry_key),
   CHECK(operation NOT IN ('OP-SRC-05','OP-SRC-06','OP-SRC-07') OR message_id IS NOT NULL)
 );
 CREATE UNIQUE INDEX replay_message ON replay(caller,operation,message_id) WHERE message_id IS NOT NULL;
@@ -98,7 +98,8 @@ CREATE INDEX work_offers ON offer(p,work_id,status,offer_id);
 CREATE TABLE attempt (
   p TEXT NOT NULL, work_id TEXT NOT NULL, attempt_no BIGINT NOT NULL, host_id TEXT NOT NULL, boot TEXT NOT NULL,
   generation BIGINT NOT NULL, lease_id TEXT NOT NULL, expires_ms BIGINT NOT NULL,
-  patch_digest TEXT, proposal TEXT, terminal TEXT, PRIMARY KEY(p,work_id,attempt_no), UNIQUE(p,lease_id),
+  patch_digest TEXT, proposal TEXT, terminal TEXT, granted_ms BIGINT NOT NULL,
+  PRIMARY KEY(p,work_id,attempt_no), UNIQUE(p,lease_id),
   FOREIGN KEY(p,work_id) REFERENCES work_order
 );
 CREATE UNIQUE INDEX one_attempt ON attempt(p,work_id) WHERE terminal IS NULL;
@@ -112,11 +113,12 @@ CREATE INDEX active_controls ON control_request(p,target,action) WHERE dispositi
 CREATE TABLE effect (
   p TEXT NOT NULL, reservation TEXT NOT NULL, work_id TEXT NOT NULL, attempt_no BIGINT NOT NULL,
   invocation TEXT, effect_kind TEXT NOT NULL, target_body TEXT NOT NULL, digest TEXT NOT NULL,
-  expires_ms BIGINT NOT NULL, status TEXT NOT NULL, evidence TEXT NOT NULL,
+  expires_ms BIGINT NOT NULL, status TEXT NOT NULL, evidence TEXT NOT NULL, consumed_ms BIGINT,
   PRIMARY KEY(p,reservation), UNIQUE(p,invocation), UNIQUE(p,work_id,attempt_no,reservation),
   FOREIGN KEY(p,work_id,attempt_no) REFERENCES attempt,
   CHECK(effect_kind IN ('launch','git.push','forge.write','tracker.write','pr.merge')),
   CHECK((invocation IS NULL) = (status IN ('reserved','abandoned'))),
+  CHECK((consumed_ms IS NULL) = (invocation IS NULL)),
   CHECK(invocation IS NULL OR length(invocation)=32),
   CHECK(effect_kind='launch' OR status NOT IN ('possibly-started','running','settled')),
   CHECK(effect_kind<>'launch' OR status NOT IN ('possibly-sent','confirmed-applied')),

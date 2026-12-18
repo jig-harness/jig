@@ -98,7 +98,7 @@ export function openHub(
   for (const work of ledger.work)
     order.run(work.workId, epic, JSON.stringify({ kind: work.kind }));
   const attempt = db.prepare(
-    `INSERT INTO attempt VALUES ('work',?,?,?,'boot',?,?,0,NULL,NULL,'{}')`,
+    `INSERT INTO attempt VALUES ('work',?,?,?,'boot',?,?,0,NULL,NULL,'{}',0)`,
   );
   for (const a of ledger.attempts)
     attempt.run(a.workId, a.attempt, a.host, a.generation, a.leaseId);
@@ -246,8 +246,8 @@ function recordReplay(
     kind,
   );
   const recorded = db
-    .query(`INSERT INTO replay(caller,operation,retry_key,p,payload_digest,op_id,outcome,message_id)
-      VALUES (?,?,?,?,?,?,'{}',?) ON CONFLICT(caller,operation,retry_key) DO NOTHING`)
+    .query(`INSERT INTO replay(caller,operation,retry_key,p,payload_digest,op_id,outcome,message_id,received_ms)
+      VALUES (?,?,?,?,?,?,'{}',?,0) ON CONFLICT(caller,operation,retry_key) DO NOTHING`)
     .run(
       caller,
       operation,

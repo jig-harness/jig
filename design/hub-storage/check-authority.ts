@@ -11,7 +11,7 @@ db.exec(`
   WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<10000)
     INSERT INTO work_order SELECT 'work','w'||i,'t'||i,1,1,NULL,1,'{}' FROM ids;
   INSERT INTO offer SELECT 'work','o'||work_id,'h','b',work_id,1,1,'pending',999,'{}' FROM work_order;
-  INSERT INTO attempt SELECT p,work_id,1,'h','b',1,'l'||work_id,999,NULL,NULL,NULL FROM work_order;
+  INSERT INTO attempt SELECT p,work_id,1,'h','b',1,'l'||work_id,999,NULL,NULL,NULL,1 FROM work_order;
   INSERT INTO exclusive_target SELECT p,'branch',work_id,work_id,1,NULL FROM work_order;
   ANALYZE;
 `);
@@ -19,7 +19,7 @@ db.exec(`
 // OP-EFF-02 and OP-EFF-04 constrain persisted outcomes, including the
 // distinction between a launch acknowledgement and publication settlement.
 const insert = db.prepare(`INSERT INTO effect VALUES
-  ('work','r','w5',1,?,?,'{}','digest',999,?,'{}')`);
+  ('work','r','w5',1,?1,?2,'{}','digest',999,?3,'{}',?4)`);
 const states = $defs.effectStatusReply.properties.payload.properties.state.enum;
 for (const kind of $defs.effectKind.enum) {
   for (const state of states) {
@@ -34,11 +34,11 @@ for (const kind of $defs.effectKind.enum) {
         (invocation !== null) === consumed &&
         (launch ? !publishOnly : !launchOnly);
       if (valid) {
-        insert.run(invocation, kind, state);
+        insert.run(invocation, kind, state, invocation && 5);
         db.exec("DELETE FROM effect");
       } else {
         assert.throws(
-          () => insert.run(invocation, kind, state),
+          () => insert.run(invocation, kind, state, invocation && 5),
           /CHECK constraint/,
           `${kind} ${state} with invocation ${invocation}`,
         );
@@ -47,15 +47,18 @@ for (const kind of $defs.effectKind.enum) {
   }
 }
 assert.throws(
-  () => insert.run(null, "unknown", "reserved"),
+  () => insert.run(null, "unknown", "reserved", null),
   /CHECK constraint/,
 );
 for (const state of ["cancelled", "expired"]) {
-  assert.throws(() => insert.run(null, "launch", state), /CHECK constraint/);
+  assert.throws(
+    () => insert.run(null, "launch", state, null),
+    /CHECK constraint/,
+  );
 }
 insert.finalize();
 const consume = db.prepare(`INSERT INTO effect VALUES
-  ('work',?,'w5',1,?,'git.push','{}','digest',999,'possibly-sent','{}')`);
+  ('work',?,'w5',1,?,'git.push','{}','digest',999,'possibly-sent','{}',5)`);
 assert.throws(() => consume.run("r", ""), /CHECK constraint/);
 consume.run("r", "b".repeat(32));
 assert.throws(() => consume.run("other", "b".repeat(32)), /UNIQUE constraint/);
@@ -88,7 +91,7 @@ for (const [i, sql] of lookups.entries()) {
 // Insert identical rows into full and partial secondary indexes.
 db.exec(`CREATE UNIQUE INDEX full_message ON replay(caller,operation,message_id);
   CREATE INDEX full_expiry ON replay(p,retain_until);
-  INSERT INTO replay SELECT 'h','OP-HOST-04','k'||work_id,'work','digest','op'||work_id,'{}',NULL,NULL FROM work_order;`);
+  INSERT INTO replay SELECT 'h','OP-HOST-04','k'||work_id,'work','digest','op'||work_id,'{}',NULL,NULL,1 FROM work_order;`);
 console.log(
   db
     .query(`SELECT name, SUM(pgsize)/1024 AS KiB FROM dbstat
@@ -100,7 +103,7 @@ db.clearQueryCache();
 db.exec("DROP INDEX full_message; DROP INDEX full_expiry");
 db.exec("INSERT INTO partition_head VALUES ('repo:r','repo',0,NULL,NULL)");
 const batch = db.prepare(`INSERT INTO replay VALUES
-  ('h','OP-SRC-06',?,'repo:r','digest',?,'{}',?,'msg')`);
+  ('h','OP-SRC-06',?,'repo:r','digest',?,'{}',?,'msg',1)`);
 batch.run("k", "first", 999);
 assert.throws(() => batch.run("k2", "second", null), /UNIQUE constraint/);
 assert.deepEqual(

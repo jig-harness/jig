@@ -100,11 +100,11 @@ assert.deepEqual(
 db.exec(`INSERT INTO work_order VALUES
   ('work','a','item',1,1,NULL,1,'{}');
   INSERT INTO attempt VALUES
-    ('work','a',1,'h','boot',1,'lease1',10,NULL,NULL,'done'),
-    ('work','a',2,'h','boot',2,'lease2',20,NULL,NULL,NULL);
+    ('work','a',1,'h','boot',1,'lease1',10,NULL,NULL,'done',1),
+    ('work','a',2,'h','boot',2,'lease2',20,NULL,NULL,NULL,11);
   INSERT INTO effect VALUES
-    ('work','first','a',1,NULL,'git.push','{}','digest',10,'abandoned','{}'),
-    ('work','second','a',2,NULL,'git.push','{}','digest',20,'reserved','{}');
+    ('work','first','a',1,NULL,'git.push','{}','digest',10,'abandoned','{}',NULL),
+    ('work','second','a',2,NULL,'git.push','{}','digest',20,'reserved','{}',NULL);
   INSERT INTO exclusive_target VALUES ('work','branch','ref','a',2,NULL)`);
 const bind = db.prepare(
   "UPDATE exclusive_target SET reservation=? WHERE resource_id='ref'",
@@ -131,11 +131,11 @@ assert.equal(
   "b",
 );
 db.exec(`INSERT INTO partition_head VALUES ('repo:r','repo',0,NULL,NULL),('repo:s','repo',0,NULL,NULL);
-  INSERT INTO replay(caller,operation,retry_key,message_id,p,payload_digest,op_id,outcome)
-  VALUES ('c','OP-SRC-06','k','m','repo:r','digest','decision','{}')`);
+  INSERT INTO replay(caller,operation,retry_key,message_id,p,payload_digest,op_id,outcome,received_ms)
+  VALUES ('c','OP-SRC-06','k','m','repo:r','digest','decision','{}',1)`);
 const otherBatch =
-  db.prepare(`INSERT INTO replay(caller,operation,retry_key,message_id,p,payload_digest,op_id,outcome)
-  VALUES ('c','OP-SRC-06',?,?,'repo:s','changed','other','{}')`);
+  db.prepare(`INSERT INTO replay(caller,operation,retry_key,message_id,p,payload_digest,op_id,outcome,received_ms)
+  VALUES ('c','OP-SRC-06',?,?,'repo:s','changed','other','{}',2)`);
 assert.throws(() => otherBatch.run("k", "other"), /UNIQUE constraint/);
 assert.throws(() => otherBatch.run("other", "m"), /UNIQUE constraint/);
 assert.throws(() => otherBatch.run("other", null), /CHECK constraint/);

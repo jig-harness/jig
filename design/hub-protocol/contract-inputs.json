@@ -1,0 +1,584 @@
+{
+  "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
+  "version": 1,
+  "aggregateDigest": "3f0dd0453ec2577e4810e12c23eeb6739a899f0e88fefeee17a6eb7c6428f3ba",
+  "inputs": [
+    {
+      "path": "design/hub-protocol/catalog.md",
+      "role": "catalog",
+      "sha256": "c01f1911ffe1dd64c40fe95252c24a76bfa8061eef1238677085ccb6a68a641f"
+    },
+    {
+      "path": "design/hub-protocol/catalog-identity-and-sources.md",
+      "role": "catalog",
+      "sha256": "21ec1bdfc7e0945093418589e9290085ae7f46ea2fd41719c7877f8471538fe9"
+    },
+    {
+      "path": "design/hub-protocol/catalog-host-and-worker.md",
+      "role": "catalog",
+      "sha256": "587e17065f60d740c72dbdf45aa94de09e99ae197fdd58895944bfd605f6a19e"
+    },
+    {
+      "path": "design/hub-protocol/catalog-effects-and-extensions.md",
+      "role": "catalog",
+      "sha256": "f20aeaa9992931b12505b224b51aa0eb501d63313e0793d0f7a44572f525ff75"
+    },
+    {
+      "path": "design/hub-protocol/schemas",
+      "role": "schemas and operation registry",
+      "sha256": "59323b7ee6d11a4de7a3e122467cbc5a40153eedb5040da38f5239288ea9257a"
+    },
+    {
+      "path": "design/hub-protocol/fixtures",
+      "role": "examples",
+      "sha256": "8d005db5f4eb5e46479ad40e7e9f7c37942385dd6309a61999b8f68254ca84dc"
+    },
+    {
+      "path": "design/hub-protocol/traces.md",
+      "role": "examples",
+      "sha256": "a50403807556d52d46277e3cbc1b4e804710a847a7131e6d8e82205c6efaabb6"
+    },
+    {
+      "path": "design/hub-protocol/ordering-and-recovery.md",
+      "role": "recovery and admission rules",
+      "sha256": "9362abbda9e9cfd4b4b1e05339b3615ec0175f05d6d1a81c38b504a04f85aed3"
+    },
+    {
+      "path": "design/hub-protocol/verification-matrix.md",
+      "role": "verification matrix",
+      "sha256": "fcfbfaa93b1d32a4b3e9985487c8e058c6227290e8045f4e177a5bc26fd40b60"
+    },
+    {
+      "path": "design/hub-protocol/typebox-blueprint.md",
+      "role": "generator blueprint",
+      "sha256": "ea46ab6cf8e03d273ed3e5472dc27e21d85a1378805defa63bf1ab012ce4ff46"
+    },
+    {
+      "path": "design/hub-protocol/page-admission-cases.json",
+      "role": "review page regressions",
+      "sha256": "557dbc83f6cbca42d8d2255bbefd6659d51dd9c619b2de4957a1e23c441aaf23"
+    },
+    {
+      "path": "design/hub-storage/authority.sql",
+      "role": "storage",
+      "sha256": "79a2f1fe7522da5700a24a1ab3d9410aed9af76443ccfc0533764b158c834ca2"
+    },
+    {
+      "path": "design/hub-storage/inventory.sql",
+      "role": "storage",
+      "sha256": "9d1dc05947140de3358dc677ee58ba504ac605291cdf518a77a29b2b84a4fa2b"
+    },
+    {
+      "path": "design/hub-storage/anchor.sql",
+      "role": "storage",
+      "sha256": "b8027acf00de469ef3b08b3a10f95e8bccbe4be629d12595e57bbedc07431390"
+    },
+    {
+      "path": "design/hub-storage/operations.md",
+      "role": "storage decisions by operation",
+      "sha256": "0f9d545bbaacad5587223bf0f8513b7139db6a2034ca968ac34f2c5d825cc00e"
+    },
+    {
+      "path": "design/hub-storage/README.md",
+      "role": "event record families",
+      "sha256": "f52dc357e924f6ab9d950c061fd439969bafa34feb5de61d385b280c1515d28b"
+    },
+    {
+      "path": "design/hub-storage/fact-matrix.md",
+      "role": "fact matrix",
+      "sha256": "fa9b0aae6a06369d8eeafbadb320b53f6f8773ef4c448aaeb19bea1af94e789a"
+    },
+    {
+      "path": "design/hub-parity/workflows.json",
+      "role": "parity workflows",
+      "sha256": "5e5140a3ab8a4b05b4c3539b878479570a4cbf876ce8cba94507c9d70cd5176a"
+    },
+    {
+      "path": "design/hub-parity/cases",
+      "role": "parity cases",
+      "sha256": "0d3a89e14156ca0299e4cc75dc0bf3b040c4523a41ef9ee9d24f5dfeca7f865f"
+    },
+    {
+      "path": "design/hub-parity/review-cases",
+      "role": "review parity cases",
+      "sha256": "472025a95fb90be97ca3203d8a677c60e9153465ee9f6b1ff4b7fc6a89002284"
+    }
+  ],
+  "pageHandoff": "enabled",
+  "requiredWorkflows": [
+    "skill:do-item",
+    "skill:drive-pr",
+    "skill:resolve-review-comments",
+    "skill:fix-ci",
+    "skill:resolve-conflicts",
+    "skill:followup",
+    "skill:accept-epic"
+  ],
+  "firstDeploymentFacts": [
+    "Workflow transition, including first entry",
+    "Scope commitment and required pulls",
+    "Merge event and landed range",
+    "Forecast, units and routing at pickup",
+    "Grant, launch and wait times",
+    "Launched attempts",
+    "Run evidence",
+    "Provider charge",
+    "Token usage lines",
+    "Acceptance verdict",
+    "Scope named on the verdict",
+    "Replay receipt time",
+    "Review submission",
+    "Review page inventory",
+    "Response proposal",
+    "Reported check state",
+    "Verification receipt",
+    "Producing lease generation",
+    "Provider delivery identity"
+  ],
+  "deferrals": [
+    {
+      "fact": "Per-area features at merge",
+      "withheld": "Per-area change counts, exclusion reasons and the classification revision",
+      "recoverableFrom": "The stored landed range: a later governed read of the merge comparison reclassifies it",
+      "settledBy": "The quality assessment trial after activation"
+    },
+    {
+      "fact": "Run report correction",
+      "withheld": "Which of two differing reports for one run is current; both stay kept and the run shows as disputed",
+      "recoverableFrom": "Every report stays an observation with its receipt, so a later revision field orders them without loss",
+      "settledBy": "A later work.result version after activation"
+    },
+    {
+      "fact": "Delivery Unit count",
+      "withheld": "Delivery Units and cost per unit; accepted epics are counted apart",
+      "recoverableFrom": "Derived later from the stored scope, acceptance and charge facts",
+      "settledBy": "Score calibration after activation"
+    },
+    {
+      "fact": "Finding time and checked head",
+      "withheld": "Finding latency and which commit a summary finding checked; only the page's head binds a finding",
+      "recoverableFrom": "The forge keeps each summary's creation time and commit, readable later through governed reads",
+      "settledBy": "Managed review after activation"
+    },
+    {
+      "fact": "Expected checks and why they apply",
+      "withheld": "The obligation map of expected checks and their reasons",
+      "recoverableFrom": "Derived locally from the stored policy, base, candidate and catalog revisions",
+      "settledBy": "The verification assessment trial after activation"
+    },
+    {
+      "fact": "Check transition time",
+      "withheld": "Check waits and durations; the observation time is kept",
+      "recoverableFrom": "The CI provider keeps each run's start and completion times, readable later through governed reads",
+      "settledBy": "The verification assessment trial after activation"
+    },
+    {
+      "fact": "Finding severity",
+      "withheld": "Severity-weighted quality measures",
+      "recoverableFrom": "No first-deployment measure uses severity; the findings themselves are stored",
+      "settledBy": "The quality assessment trial after activation"
+    },
+    {
+      "fact": "Correction and revert links",
+      "withheld": "Correction and revert rates",
+      "recoverableFrom": "Derived later from the stored landed ranges and source history",
+      "settledBy": "The quality assessment trial after activation"
+    }
+  ],
+  "unsupported": [
+    {
+      "fact": "Billing ownership and attribution",
+      "withheld": "Confirmed spend; reported amounts are shown apart"
+    },
+    {
+      "fact": "Enrolled reviewer verdict per requirement",
+      "withheld": "Review convergence"
+    },
+    {
+      "fact": "Input provenance",
+      "withheld": "Dependency, tool and generated-artifact provenance of a check"
+    },
+    {
+      "fact": "Exercised assertions and case details",
+      "withheld": "Which assertions a check exercised"
+    },
+    {
+      "fact": "Deployment, exposure and incidents",
+      "withheld": "Escaped-defect and exposure measures"
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "event-record-families-unregistered",
+      "status": "resolved",
+      "subject": "Storage requires an exact typed body for each event_record family, but no list registered the families",
+      "resolution": "design/hub-storage/README.md registers each family with entity, binding, body, writers and readers; the freeze gate fails on any family named but not registered"
+    },
+    {
+      "id": "acceptance-verdict-families",
+      "status": "resolved",
+      "subject": "The fact matrix named published-verdict and offered-scope families that the catalog does not register, while operations.md said closed bodies come from the catalog",
+      "resolution": "Both are hub records with no wire form, registered as event record families; operations.md points at the family register"
+    },
+    {
+      "id": "scope-named-on-verdict",
+      "status": "resolved",
+      "subject": "Whether the acceptance result names the accepted scope",
+      "resolution": "It does not: the hub's offered-scope record binds a verdict to the scope its evidence revision carried, so the fact is Local"
+    },
+    {
+      "id": "health-holds-store",
+      "status": "resolved",
+      "subject": "Health holds read hubCircuitBreakers.holds without a registered store",
+      "resolution": "The breaker family is registered as the store health.check reads"
+    },
+    {
+      "id": "provider-delivery-identity",
+      "status": "resolved",
+      "subject": "The fact matrix said no column holds the provider's delivery ID, while storage retains admitted delivery IDs and records each intake in source events",
+      "resolution": "The delivery event record family keys each admitted delivery by the provider's ID, so the fact is Local"
+    },
+    {
+      "id": "unreconstructable-hub-times",
+      "status": "resolved",
+      "subject": "Grant, launch and replay receipt times were deferred though only the hub observes them",
+      "resolution": "Storage keeps attempt.granted_ms, effect.consumed_ms and replay.received_ms from the first deployment"
+    },
+    {
+      "id": "review-page-authority",
+      "status": "resolved",
+      "subject": "The review page admission conditions at reserve and consume had no executable check",
+      "resolution": "tools/design/hub-page-admission.ts decides them and page-admission-cases.json holds the regressions; the page handoff is enabled"
+    }
+  ],
+  "regressions": [
+    {
+      "id": "page-first",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-next",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-last",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-substituted-digest",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-substituted-boundary",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-substituted-total",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-skipped",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-skipped-first",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-predecessor-not-latest",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-other-inventory",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-replayed",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-replayed-unsettled",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-first-consume-wins",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-abandoned-sibling",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-reservation-reused",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "continuation-alone",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "relaunch-alone",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "predecessor-unsettled",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "predecessor-nonzero-exit",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "predecessor-missing-result",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "predecessor-refused",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "inventory-expired",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "inventory-expired-mid-round",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "inventory-expired-before-consume",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "inventory-unknown",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "page-wrong-workflow",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "unpaged-single-page",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "unpaged-multi-page",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "unpaged-summary",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "unpaged-expired",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "unpaged-none-served",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "first-launch-other-workflow",
+      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "settle-page-result",
+      "guards": ["OP-EFF-04"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "settle-result-mismatch",
+      "guards": ["OP-EFF-04"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "settle-result-without-page",
+      "guards": ["OP-EFF-04"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "settle-result-nonzero-exit",
+      "guards": ["OP-EFF-04"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "settle-nonzero-without-result",
+      "guards": ["OP-EFF-04"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "proposal-covered",
+      "guards": ["OP-HOST-07"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "proposal-coverage-gap",
+      "guards": ["OP-HOST-07"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "proposal-last-unfinished",
+      "guards": ["OP-HOST-07"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "proposal-unpaged",
+      "guards": ["OP-HOST-07"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    }
+  ]
+}
