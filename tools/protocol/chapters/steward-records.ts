@@ -18,7 +18,7 @@ import {
 import {
   STEWARD_RECORD_SHAPES,
   STEWARD_SUBMISSION_SHAPE,
-} from "../../../plugin/dispatch/lib/steward-record-shapes.ts";
+} from "../../../plugin/shared/records/steward-record-shapes.ts";
 import {
   STEWARD_CAUSE_VALUES,
   STEWARD_COMMON_FIELDS,
@@ -26,14 +26,14 @@ import {
   STEWARD_RECORD_LIMITS,
   type StewardField,
   type StewardKindName,
-} from "../../../plugin/dispatch/lib/steward-record-values.ts";
+} from "../../../plugin/shared/records/steward-record-values.ts";
 import type { Chapter, DataValue, FieldSpec } from "../chapter.ts";
 import { checkHeldPhrases, type HeldPhrase } from "../held.ts";
 import { table } from "../markdown.ts";
 import { recordKindsTable } from "../record-kinds.ts";
 
 const REGISTRY = "plugin/shared/records/registry.ts";
-const VALUES = "plugin/dispatch/lib/steward-record-values.ts";
+const VALUES = "plugin/shared/records/steward-record-values.ts";
 
 /** The registry's kind the steward's records are kept as. */
 const KEPT = "dispatch-steward-record";

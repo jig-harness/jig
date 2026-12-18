@@ -16,7 +16,7 @@ import {
   type WorkflowRunReading,
 } from "./steward-rerun.ts";
 import { type KeptStewardRecord, refuseStewardRecord } from "./steward.ts";
-import type { StewardRecord } from "./steward-record-shapes.ts";
+import type { StewardRecord } from "../../shared/records/steward-record-shapes.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import { releaseRerunTarget } from "./steward-rerun-release.ts";
 import { currentMs } from "../../shared/time.ts";

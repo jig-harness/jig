@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -140,6 +142,41 @@ describe("hub parity record", () => {
     rmSync(join(dir, "review-cases", "overflow.json"));
     expect(verifyHubParity(REPO_ROOT, dir)).toEqual([
       "no passing review case shows: overflow past two hundred threads",
+    ]);
+  });
+
+  /** A tree whose `jig` lists only these commands and has no skill, agent or hook; its design folder is this repository's. */
+  function treeListing(commands: string[]): string {
+    const root = mkdtempSync(join(tmpdir(), "jig-hub-parity-tree-"));
+    temps.push(root);
+    symlinkSync(join(REPO_ROOT, "design"), join(root, "design"));
+    mkdirSync(join(root, "plugin"));
+    const listed = commands
+      .map((c) => `  ${c.padEnd(12)}A command.`)
+      .join("\n");
+    writeFileSync(
+      join(root, "plugin", "jig.ts"),
+      `const [name, ...rest] = process.argv.slice(2);
+if (name === "--help") {
+  console.log(${JSON.stringify(`Usage: jig COMMAND\n\n${listed}\n`)});
+  process.exit(0);
+}
+if (rest[0] === "--help") { console.log("Help."); process.exit(0); }
+process.exit(2);
+`,
+    );
+    return root;
+  }
+
+  test("a tree that dropped the dispatch, hub, send, ask and worker commands still passes against the captured release", () => {
+    const tree = treeListing(["gc", "budget", "upgrade"]);
+    expect(verifyHubParity(tree)).toEqual([]);
+  });
+
+  test("a tree workflow with no parity entry still fails when the tree dropped others", () => {
+    const tree = treeListing(["gc", "invented"]);
+    expect(verifyHubParity(tree)).toEqual([
+      "cli:invented is supported by the release but has no parity entry",
     ]);
   });
 

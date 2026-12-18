@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keep the model checker's output in scratch space and replay its actual traces.
+# Keep the model checker's output in scratch space and require each broken variant to fail.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -20,8 +20,8 @@ counterexample() {
     echo "Expected a counterexample for $name" >&2
     exit 1
   fi
-  # The Bun tests also validate the states. A process failure without a trace
-  # must fail the check rather than count as the expected invariant violation.
+  # A process failure without a trace must fail the check rather than count
+  # as the expected invariant violation.
   test -s "$name.json"
 }
 
@@ -29,6 +29,3 @@ verify --invariant=blocksUnverifiedMerge
 counterexample send-before-intent blocksUnverifiedMerge --step=sendBeforeIntent
 counterexample failed-pause-write blocksUnverifiedMerge --step=loseInterlockOnWriteFailure
 counterexample late-hold noSendAfterHold
-
-cd -- "$root"
-JIG_QUINT_TRACE_DIR="$scratch" bun test tools/formal/delegated-merge-traces.test.ts

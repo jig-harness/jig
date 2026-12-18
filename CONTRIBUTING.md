@@ -368,10 +368,7 @@ for the whole set. The stages below are listed cheapest first.
    matching the catalog's `reviewRisk: high` areas
    (`bun scripts/review-risk.ts --write` regenerates them); every
    ROADMAP.md item in `design/plan.md` in the same group and order
-   (`scripts/check-roadmap.ts`); and the configuration the dispatcher's
-   tick reads from this repository (its `dispatch` section, its issue
-   facets, its change-area catalog) read with the tick's own readers
-   (`bun plugin/jig.ts dispatch check`);
+   (`scripts/check-roadmap.ts`);
 4. unused code, and the changed files' complexity and duplication (fallow);
 5. the ratchet (below);
 6. gate self-tests, the plugin hook's tests among them, then build;
@@ -614,7 +611,6 @@ meet a rule:
 | `check-licences`, `check-changelog`, `check-audit-fit`, `change-areas --check`, `review-risk --check`, `check-workflow-safety` | Findings name no rule and are not annotated in CI | Their messages already name the file and the fix in prose; moving them to the shared format is open work |
 | `check-instruction-paths` | Findings name no rule or fix | It reports through M2's referenced-paths check, whose output format belongs to M2 |
 | `check-schedules-declared` | Findings name no rule and no file or line, and are not annotated in CI | It reports through M11's heartbeat check (`UNDECLARED <id> …`), whose output format belongs to M11 |
-| `check-hub-telemetry` | Findings name no rule and are not annotated in CI | It reports through M11's no-dark-instruments, event-schema and heartbeat checks, whose output formats belong to M11 |
 | The ratchet (`bun run quality`) | A missing merge base passes locally, reported as skipped | So the pre-push hook works in a shallow clone; CI, the authority, exits 2 |
 | Unused code (`bun run deadcode`, fallow) | Entry points are declared by folder pattern in `.fallowrc.jsonc` (the scripts, tools, skill scripts and reference gates folders) rather than file by file | Those folders hold the scripts a hook, CI, a skill or a reader runs by path; listing each from its invocation is open work |
 

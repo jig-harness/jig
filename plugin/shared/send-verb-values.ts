@@ -10,8 +10,8 @@
  * A person's command (every verb but the mailbox's) is refused in a session
  * the line started (`shared/launched-session.ts`).
  */
-import type { Station } from "../../shared/address.ts";
-import { GATE_NAMES } from "../../skills/drive-pr/scripts/lib/state/mailbox-values.ts";
+import type { Station } from "./address.ts";
+import { GATE_NAMES } from "../skills/drive-pr/scripts/lib/state/mailbox-values.ts";
 
 /** What `answer` takes after the address, as its usage names it. */
 export const ANSWER_ARGS =

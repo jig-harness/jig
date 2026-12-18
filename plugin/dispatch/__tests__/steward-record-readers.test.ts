@@ -1,15 +1,15 @@
 /**
- * What the steward's records reader (`checkedRecords` in `lib/steward.ts`)
+ * What the steward's records reader (`checkedRecords` in `shared/records/steward-record-check.ts`)
  * accepts and refuses, with the reason each refusal gives. It reads a pass's
  * submission (`skills/steward/scripts/steward.ts submit`) and each kept
  * record the tick applies (`stewardRecords`), against the shape descriptions
- * the Protocol's schemas are generated from (`lib/steward-record-shapes.ts`).
+ * the Protocol's schemas are generated from (`shared/records/steward-record-shapes.ts`).
  * These cases pin every form a record may take and each way a field can
  * break, with the reason each refusal gives. A facet named by a list
  * (`["type"]`) is refused: the tick could never apply one.
  */
 import { describe, expect, test } from "bun:test";
-import { checkedRecords } from "../lib/steward.ts";
+import { checkedRecords } from "../../shared/records/steward-record-check.ts";
 
 const ARRAY = "the steward submits at most 100 records as a JSON array";
 const REASON = "each steward record needs a reason";

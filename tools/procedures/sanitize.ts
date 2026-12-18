@@ -29,7 +29,7 @@
  * a reader does not collect such a value, or the policy names it.
  */
 import { scryptSync } from "node:crypto";
-import { byCodeUnit } from "../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
 import { isMapping } from "../../plugin/shared/config-layers.ts";
 import {
   exactSecretReserve,

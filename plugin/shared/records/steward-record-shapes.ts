@@ -1,6 +1,6 @@
 /**
  * The shapes of the steward's records, one per kind, and of a submission.
- * The reader (`checkedRecords` in `steward.ts`), which checks both a pass's
+ * The reader (`checkedRecords` in `steward-record-check.ts`), which checks both a pass's
  * submission and each kept record before the tick applies it, accepts a
  * record only when it fits its kind's shape here, and the Jig Protocol's
  * chapter on steward records publishes each shape's schema from the same
@@ -14,8 +14,8 @@
  * so accepts some strings of characters outside the Basic Multilingual Plane
  * the reader refuses. An order's targets are distinct by `uniqueItems`.
  */
-import { NEED_ACTS } from "../../shared/acts.ts";
-import { type Infer, s, type Shape } from "../../shared/shapes.ts";
+import { NEED_ACTS } from "../acts.ts";
+import { type Infer, s, type Shape } from "../shapes.ts";
 import {
   FACET_TABLE,
   PRIORITIES,
