@@ -63,7 +63,7 @@
  */
 import { formatJson } from "../../../shared/json-out.ts";
 import { resolve } from "node:path";
-import { isRecordId } from "../../../dispatch/lib/launches.ts";
+import { LAUNCH_RECORD_ID } from "../../../shared/records/launch-claims.ts";
 import { readLaunch } from "../../../dispatch/lib/read-launch.ts";
 import { launchOf } from "../../../shared/launched-session.ts";
 import { fail, isDigits, runMain, sleep } from "./lib/cli.ts";
@@ -448,7 +448,7 @@ async function recordTab(
 /** Only the dispatcher's recorded pickup hands its drive back. */
 function pickupRuntime(env: ArmInputs["env"]): boolean | string {
   const id = launchOf(env);
-  if (id === null || !isRecordId(id)) return false;
+  if (id === null || !LAUNCH_RECORD_ID.test(id)) return false;
   const found = readLaunch(id);
   if (!found.ok) return found.failure.reason;
   // A drive started beneath a supervised pickup is otherwise in that

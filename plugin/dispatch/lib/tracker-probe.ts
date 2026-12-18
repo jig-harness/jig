@@ -16,7 +16,7 @@ import {
   openTracker,
   type Tracker,
 } from "../../skills/do-item/scripts/lib/tracker/index.ts";
-import { trackerConfigOf } from "./section.ts";
+import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import type { TrackerAnswer } from "./preflight.ts";
 
 /** The longest reason the probe prints. */

@@ -36,7 +36,7 @@ import {
   personPickupHolds,
   pickupHoldReason,
 } from "../../dispatch/lib/person-pickup-holds.ts";
-import { pickupConditionWords } from "../../dispatch/lib/pickup-condition.ts";
+import { pickupConditionWords } from "../../shared/pickup-condition.ts";
 import { statePath } from "../../dispatch/lib/state.ts";
 import {
   type Holder,

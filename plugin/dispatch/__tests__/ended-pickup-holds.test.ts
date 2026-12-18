@@ -29,7 +29,7 @@ import { stationDecision } from "../lib/line-station.ts";
 import {
   ambiguousClaimReason,
   unnotedClaimReason,
-} from "../lib/pickup-refusal.ts";
+} from "../../shared/pickup-refusal.ts";
 import type { Workspace } from "../lib/runtime/port.ts";
 import { closeStateDb } from "../lib/state.ts";
 import type { DispatchSection, WantedItem } from "../lib/types.ts";

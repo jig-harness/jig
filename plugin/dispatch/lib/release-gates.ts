@@ -39,7 +39,7 @@ import {
   type OwnerPermit,
 } from "./owner-effects.ts";
 import type { RepoTarget } from "./types.ts";
-import { runWord, type WorkflowRun } from "./wait-for.ts";
+import { runWord, type WorkflowRun } from "../../shared/pickup-wait-for.ts";
 import { resolve } from "node:path";
 
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");

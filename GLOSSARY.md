@@ -1294,8 +1294,8 @@ make, use the entry's term instead.
 - **Slug** — a short form of a title that is safe to use in a name: its first
   few words in lower case, joined by hyphens. A repository can have the
   workspace launcher name an issue's branch with the issue key followed by
-  the slug of its title
-  ([tools/launcher/README.md](tools/launcher/README.md)).
+  the slug of its title (the launcher left with the `hub-1.0` cutover and
+  lives on `main`).
 - **Git reflog** — a local history of where a Git reference, such as a branch
   or `HEAD`, pointed. `git reflog` can locate commits no longer named by a
   branch. A missing linked working directory does not prove its commits
@@ -3186,6 +3186,7 @@ make, use the entry's term instead.
   runs. Jig's assigns the issue to whoever opened it, saves the whole
   issue to a file the agent reads, chooses the repository from the issue's
   label and opens a workspace for the agent through a *workspace provider*.
+  It left with the `hub-1.0` cutover and lives on `main`.
 - **Workspace runtime** — the app or terminal tool that creates an agent's
   workspace, usually a git *worktree*, and runs the agent session in it.
   Jig's practices name none; its tooling targets Herdr first and also
@@ -3197,8 +3198,7 @@ make, use the entry's term instead.
 - <a id="workspace-provider"></a>**Workspace provider** — the part of the *launcher* that opens the agent's
   workspace in one *workspace runtime*. Providers differ only in that last
   step, so adding one does not change the rest of the launcher; which exist
-  and which are planned is in the
-  [launcher's README](tools/launcher/README.md#providers).
+  and which are planned is in the launcher's README on `main`.
 - **Dispatcher** — the program that starts the stages of the execution
   line with nobody at the keyboard: a pickup for an item assigned to the
   *factory identity*, a restart of a stopped review drive, the follow-up

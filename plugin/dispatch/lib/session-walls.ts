@@ -38,7 +38,7 @@ import {
   within,
 } from "./sources/bounded.ts";
 import { stateDb } from "./state.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { type Wall, writeWall } from "./walls.ts";
 import { currentIso, isoFromMs, parseMs } from "../../shared/time.ts";
 

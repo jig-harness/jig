@@ -46,6 +46,7 @@ import { couldNotCheck } from "../../../../lib/findings.ts";
 import { lostCounts } from "./ratchet-json.ts";
 
 export { parseCountsJson } from "./ratchet-json.ts";
+export { trailers } from "./ratchet-common.ts";
 export {
   parseJsonc,
   strictness,
@@ -221,7 +222,7 @@ import {
 } from "./ratchet-fast.ts";
 import { parseRatchetOptions, runChangedOnly } from "./ratchet-changed.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
-import { record } from "./ratchet-common.ts";
+import { record, trailers } from "./ratchet-common.ts";
 import {
   loosened,
   ordering,
@@ -237,20 +238,6 @@ import type {
   Measured,
   RatchetConfig,
 } from "./ratchet-types.ts";
-
-/**
- * The names `Ratchet-Loosen: <name>: <reason>` trailers accept. The input is
- * trailer values as git parses them (the last paragraph of a message), one
- * per line; a value with no reason on the same line accepts nothing.
- */
-export function trailers(values: string): Set<string> {
-  const out = new Set<string>();
-  for (const line of values.split("\n")) {
-    const m = /^([^\s:]+)[ \t]*:[ \t]*\S/.exec(line.trim());
-    if (m?.[1]) out.add(m[1]);
-  }
-  return out;
-}
 
 /**
  * The name a trailer gives for a setting: a rule without its group or

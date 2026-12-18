@@ -45,7 +45,7 @@ import {
 } from "../runtime/port.ts";
 import type { ActionBook } from "../failures.ts";
 import { inTransaction, stateDb } from "../state.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { Action, RepoReport, Running, SteerOutcome } from "../types.ts";
 import { agentOf } from "./pickup-hold.ts";
 import { type ApplyState, outOfTime } from "./launch.ts";

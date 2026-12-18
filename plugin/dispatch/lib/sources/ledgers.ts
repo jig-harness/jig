@@ -158,7 +158,7 @@ import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
 import { classifyRearm, rearmableStop } from "../rearm-binding.ts";
 import { checkedCoordinationListing, type Listing } from "../tick-comments.ts";
-import { minutesBetween } from "../text.ts";
+import { minutesBetween } from "../../../shared/failure-text.ts";
 import {
   type HubDriveReads,
   hubParkOf,

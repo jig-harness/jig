@@ -6,7 +6,7 @@ import { setPersonPickupHold } from "../../dispatch/lib/person-pickup-holds.ts";
 import {
   type PickupCondition,
   pickupConditionWords,
-} from "../../dispatch/lib/pickup-condition.ts";
+} from "../../shared/pickup-condition.ts";
 import type { AskContext } from "../../ask/lib/station.ts";
 import {
   openTrackerHere,

@@ -110,7 +110,7 @@ import {
   retireCard,
 } from "../runtime/orca-card.ts";
 import type { SessionsReport } from "../runtime/port.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { currentIso, currentMs, isoFromMs } from "../../../shared/time.ts";
 import type {
   Action,

@@ -20,7 +20,7 @@ import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { type HostLoad, readHostLoad } from "../../shared/host-load.ts";
 import { lockPlace, resourceLockRuns } from "../../shared/resource-lock.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { TickBudget } from "./tick-reads.ts";
 
 /** A gauge's reading, or why the host gave none. */
