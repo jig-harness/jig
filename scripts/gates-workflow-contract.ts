@@ -54,8 +54,11 @@ export const NIGHTLY_TRIGGERS = {
 // files between shards and never excuse failures.
 const TIMINGS_STEP_ENV: Record<string, RegExp> = {
   JIG_TEST_TIMINGS: /^\$\{\{ runner\.temp \}\}\/test-timings\/timings\.json$/,
+  // Main-only outputs: the sharded suite steps and the full gate-set legs,
+  // the latter naming their leg by `strategy.job-index` (and platform on
+  // the nightly). Only `main` passes can write them.
   JIG_TEST_TIMINGS_OUT:
-    /^\$\{\{ (?:github\.event_name == 'push' && )?github\.ref == 'refs\/heads\/main' && format\('\{0\}\/test-timings-out\/[a-z0-9-]+-\{1\}\.json', runner\.temp, matrix\.shard\) \|\| '' \}\}$/,
+    /^\$\{\{ (?:github\.event_name == 'push' && )?github\.ref == 'refs\/heads\/main' && (?:(?:matrix\.part (?:== 'tests'|!= 'checks')) && )?format\('\{0\}\/test-timings-out\/(?:gate-set-\{1\}|\{1\}-gate-set-\{2\}|(?:[a-z0-9-]+-)?drive-pr-\{1\})\.json', runner\.temp, (?:matrix\.shard|strategy\.job-index|matrix\.os, strategy\.job-index)\) \|\| '' \}\}$/,
 };
 const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
   job: { JIG_NIGHTLY_JOB: /^[^\n]+$/ },

@@ -210,6 +210,8 @@ export function timingsArgs(
  * Validate `JIG_TEST_TIMINGS` files before passing them to `bun test` (dropping
  * missing or corrupt maps so the run falls back to the default split) and route
  * `JIG_TEST_TIMINGS_OUT` through a fresh temporary file inside `workDir`.
+ * Explicit `--timings` flags on the command line are the caller's own and pass
+ * through unvalidated, so a malformed one still fails the run.
  */
 export function prepareTimingsEnv(
   env: Record<string, string | undefined>,

@@ -284,9 +284,10 @@ jobs:
         run: bun run gates
       - name: Upload shard timings for main cache refresh
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'tests' }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-gate-set-${{ github.sha }}-${{ strategy.job-index }}
+          name: test-timings-gate-set-${{ github.sha }}-${{ strategy.job-index }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/test-timings-out/gate-set-${{ strategy.job-index }}.json
           if-no-files-found: ignore
           retention-days: 1
@@ -355,9 +356,10 @@ jobs:
         run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
       - name: Upload shard timings for main cache refresh
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-drive-pr-${{ github.sha }}-${{ matrix.shard }}
+          name: test-timings-drive-pr-${{ github.sha }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/test-timings-out/drive-pr-${{ matrix.shard }}.json
           if-no-files-found: ignore
           retention-days: 1
@@ -542,13 +544,14 @@ jobs:
             exit 1
           fi
 
-  # Refresh the Linux per-file timing map after a passing full run on main.
-  # Kept outside `gates`'s needs so the required check never waits on or fails
-  # for a cache refresh; pull requests only restore from main.
+  # Refresh the Linux per-file timing map on main from the shards that
+  # passed in this run. Kept outside `gates`'s needs so the required check
+  # never waits on or fails for a cache refresh; pull requests only restore
+  # from main.
   refresh-timings:
     name: refresh test timings (linux)
     needs: [gate-set, drive-pr-suite]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

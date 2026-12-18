@@ -282,11 +282,15 @@ test("merge CLI writes merged map atomically (including in-place over --base) an
   expect(readFileSync(ghOut, "utf8")).toContain("ready=false\n");
 });
 
-test("CI workflows restore and refresh per-file test timings on main without widening suite step env", () => {
+test("CI workflows restore and refresh per-file test timings on main without widening test step env", () => {
   type WorkflowDoc = {
     jobs: Record<
       string,
-      { if?: string; needs?: string[]; steps?: { uses?: string }[] }
+      {
+        if?: string;
+        needs?: string[];
+        steps?: { uses?: string; run?: string; env?: Record<string, string> }[];
+      }
     >;
   };
   const read = (name: string) =>
@@ -313,6 +317,40 @@ test("CI workflows restore and refresh per-file test timings on main without wid
     ).toBe(true);
   }
 
+  // Every timing variable in the workflows stays inside the contract's
+  // shapes, so a widened expression in a real step fails here.
+  const timingJobs: Record<string, string[]> = {};
+  for (const [name, wf] of [
+    ["gates.yml", gatesWf],
+    ["nightly.yml", nightlyWf],
+  ] as const) {
+    for (const [jobId, job] of Object.entries(wf.jobs)) {
+      for (const step of job.steps ?? []) {
+        const env = step.env ?? {};
+        const timings = Object.fromEntries(
+          Object.entries(env).filter(
+            ([key]) =>
+              key === "JIG_TEST_TIMINGS" || key === "JIG_TEST_TIMINGS_OUT",
+          ),
+        );
+        if (Object.keys(timings).length === 0) continue;
+        timingJobs[name] = [...(timingJobs[name] ?? []), jobId];
+        expect(
+          nightlyEnvAllowed(timings, "step", false),
+          `${name} ${jobId} ${step.run ?? step.uses ?? ""}`,
+        ).toBe(true);
+      }
+    }
+  }
+  expect(timingJobs).toEqual({
+    "gates.yml": ["gate-set", "drive-pr-suite"],
+    "nightly.yml": [
+      "platform-gates",
+      "drive-pr-suite",
+      "drive-pr-suite-windows",
+    ],
+  });
+
   expect(
     nightlyEnvAllowed(
       {
@@ -323,13 +361,11 @@ test("CI workflows restore and refresh per-file test timings on main without wid
       false,
     ),
   ).toBe(true);
-  expect(
-    nightlyEnvAllowed(
-      {
-        JIG_TEST_TIMINGS_OUT: `\${{ runner.temp }}/test-timings-out/unconditional.json`,
-      },
-      "step",
-      false,
-    ),
-  ).toBe(false);
+  for (const bad of [
+    `\${{ runner.temp }}/test-timings-out/unconditional.json`,
+    `\${{ github.ref == 'refs/heads/main' && format('{0}/test-timings-out/{1}.json', runner.temp, github.run_id) || '' }}`,
+  ])
+    expect(
+      nightlyEnvAllowed({ JIG_TEST_TIMINGS_OUT: bad }, "step", false),
+    ).toBe(false);
 });

@@ -15,8 +15,10 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
     id?: string;
     name?: string;
     run?: string;
+    uses?: string;
     if?: unknown;
     env?: Record<string, string>;
+    "continue-on-error"?: unknown;
   };
   const { jobs } = load(
     readFileSync(join(root, ".github/workflows/gates.yml"), "utf8"),
@@ -34,10 +36,18 @@ test("the gate-set job's matrix is the one the areas resolve, and the full one r
   const job = jobs["gate-set"];
   if (job === undefined) throw new Error("no gate-set job");
   // Every leg must report: one failing leg may not cancel the others, and no
-  // leg may fail without failing the job.
+  // leg may fail without failing the job. The best-effort timing artifact
+  // upload after the gate stage alone may continue on error, since a failed
+  // cache refresh must not turn the required check red.
   expect(job.strategy?.["fail-fast"]).toBe(false);
   expect(job["continue-on-error"]).toBeUndefined();
-  expect(job.steps.some((step) => "continue-on-error" in step)).toBe(false);
+  expect(
+    job.steps.some(
+      (step) =>
+        "continue-on-error" in step &&
+        !String(step.uses ?? "").startsWith("actions/upload-artifact@"),
+    ),
+  ).toBe(false);
   // The legs come from the change's resolution, written by the areas job.
   expect(job.strategy?.matrix).toBe(GATE_SET_MATRIX);
   expect(jobs.areas?.outputs?.matrix).toBe(

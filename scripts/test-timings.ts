@@ -3,8 +3,8 @@
 // Bun 1.4+ reads `{ "version": 1, "files": { "<path>": <ms> } }` to balance
 // `--shard` across CI legs and start the slowest files first under `--parallel`.
 // Bun fails the run if a passed `--timings` file is unreadable or malformed, so
-// `scripts/test.ts` validates inputs here first and drops bad or missing files
-// so CI always falls back to the default split. Full runs on `main` record each
+// `scripts/test.ts` validates the environment's timing inputs here first and
+// drops bad or missing files so CI always falls back to the default split. Full runs on `main` record each
 // shard's durations to a separate output file (`JIG_TEST_TIMINGS_OUT`) and the
 // `merge` subcommand combines them into one refreshed map per platform.
 import {
@@ -250,9 +250,10 @@ function pruneMissingFiles(
 }
 
 /**
- * Merge shard timing parts onto an optional previous map. Fresh positive
- * measurements overwrite older values; files not measured in this run are
- * carried over from `base` unless `repoRoot` shows they no longer exist.
+ * Merge shard timing parts onto an optional previous map. Every fresh
+ * measurement overwrites the older value for that file, including a fast file
+ * that Bun rounds down to `0`; files not measured in this run are carried
+ * over from `base` unless `repoRoot` shows they no longer exist.
  */
 export function mergeTimings(options: {
   base?: string | undefined;
