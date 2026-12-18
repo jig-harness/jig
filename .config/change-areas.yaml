@@ -1213,15 +1213,36 @@ areas:
   dashboard:
     title: "The source of the page jig dispatch dashboard serves"
     # Built into plugin/dispatch/dashboard-page/, whose generated-file entry
-    # lists this source; the page reads the dispatcher's types.
+    # lists this source; the page reads the dispatcher's types. Its browser
+    # suite runs in its own CI job (`dashboard-browser-suite`), leaving the
+    # unit tests here in the gate set.
     category: tooling
     paths: ["dashboard/**"]
     workspace: []
-    impliedBy: [plugin, shared-lib, toolchain]
+    impliedBy: [plugin-shared, shared-lib, toolchain]
     deployTier: none
     validation:
       profile: area
       ownTests: "bun run test ./dashboard/"
+
+  dashboard-browser:
+    title: "The dispatch dashboard's browser tests"
+    # Drives Chromium against the built page over the fixture server. Runs in
+    # its own CI job whenever the dashboard, its contract with the dispatcher,
+    # the served page, or the whole suite is affected.
+    category: tooling
+    paths:
+      - "dashboard/browser/**"
+      - "plugin/dispatch/dashboard-page/**"
+      - "plugin/dispatch/lib/dashboard-contract.ts"
+      - "plugin/dispatch/lib/dashboard-relay-contract.ts"
+    workspace: []
+    impliedBy: [dashboard, plugin-shared, shared-lib, toolchain]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./dashboard/browser/"
+      separateSuite: true
 
   module-reference:
     title: "Module reference code"

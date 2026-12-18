@@ -8,7 +8,7 @@ import {
   PHONE,
   TIMEOUT,
 } from "./browser-suite.ts";
-import { capacityReport } from "./fixture-capacity.ts";
+import { capacityReport } from "../fixture-capacity.ts";
 
 const { browserIt, requireBrowser, served } = await browserSuite();
 

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   NIGHTLY_TRIGGERS,
   nightlyEnvAllowed,
+  nightlyMatrixPlatforms,
   PR_TRIGGERS,
   runnerAllowed,
   suiteRunner,
@@ -80,4 +81,35 @@ test("the POSIX-only procedures suite must run on Linux per change and on macOS 
     NIGHTLY_TRIGGERS,
   );
   expect(runnerAllowed({ "runs-on": "windows-latest" }, drive)).toBe(true);
+});
+
+test("a nightly matrix job names each platform with its matching runner and no other key", () => {
+  const job = (include: unknown) => ({ strategy: { matrix: { include } } });
+  expect(
+    nightlyMatrixPlatforms(
+      job([
+        { os: "windows", runner: "windows-latest" },
+        { os: "macos", runner: "macos-latest" },
+      ]),
+    ),
+  ).toEqual(["macos", "windows"]);
+  expect(
+    nightlyMatrixPlatforms(job([{ os: "macos", runner: "macos-latest" }])),
+  ).toEqual(["macos"]);
+  for (const include of [
+    undefined,
+    "macos",
+    [null],
+    [{ os: "macos" }],
+    [{ os: "macos", runner: "windows-latest" }],
+    [{ os: "macos", runner: "macos-latest", extra: true }],
+    [{ os: 1, runner: "1-latest" }],
+    [{ os: "macos", runner: "macos-latest" }, null],
+    [
+      { os: "macos", runner: "macos-latest" },
+      { os: "windows", runner: "windows-latest" },
+      { os: "macos" },
+    ],
+  ])
+    expect(nightlyMatrixPlatforms(job(include))).toEqual([]);
 });

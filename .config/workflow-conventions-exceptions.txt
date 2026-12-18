@@ -5,9 +5,10 @@
 # blank line ends the group. The lint fails on an entry without a reason and
 # on one that suppresses no finding: delete such an entry.
 #
-# The gate set, drive-pr and procedures suites run on pull requests, and
-# `gates` requires each one the change selects; while the CI hold label is
-# on, they skip.
+# The gate set, drive-pr, procedures and dashboard browser suites run on pull
+# requests, and `gates` requires each one the change selects; while the CI hold
+# label is on, they skip.
 heavy-per-change .github/workflows/gates.yml gate-set
 heavy-per-change .github/workflows/gates.yml drive-pr-suite
 heavy-per-change .github/workflows/gates.yml procedures-suite
+heavy-per-change .github/workflows/gates.yml dashboard-browser-suite

@@ -9,8 +9,10 @@
 # times the Linux run and nothing waits for them (nightly.yml's header).
 heavy:
   - nightly.yml
-  # The gate set, drive-pr and procedures suites run per change, and the CI
-  # hold skips them between review rounds.
+  # The gate set, drive-pr, procedures and dashboard browser suites run per
+  # change (the drive-pr, procedures and dashboard browser suites on changes
+  # that select them), and the CI hold skips them between review rounds.
   - gates.yml#gate-set
   - gates.yml#drive-pr-suite
   - gates.yml#procedures-suite
+  - gates.yml#dashboard-browser-suite

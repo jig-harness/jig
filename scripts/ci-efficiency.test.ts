@@ -74,9 +74,11 @@ test("gates.yml fetches Claude Code only on checks and caches Bun packages", () 
   expect(hasBunCacheStep(wf.jobs["gate-set"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs["drive-pr-suite"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs["procedures-suite"])).toBe(true);
+  expect(hasBunCacheStep(wf.jobs["dashboard-browser-suite"])).toBe(true);
   expectBunCacheBeforeInstall(wf.jobs["gate-set"]);
   expectBunCacheBeforeInstall(wf.jobs["drive-pr-suite"]);
   expectBunCacheBeforeInstall(wf.jobs["procedures-suite"]);
+  expectBunCacheBeforeInstall(wf.jobs["dashboard-browser-suite"]);
 });
 
 test("nightly.yml runs Windows non-test checks once, caches Bun packages, and skips root install for website", () => {
@@ -96,11 +98,13 @@ test("nightly.yml runs Windows non-test checks once, caches Bun packages, and sk
   expect(hasBunCacheStep(wf.jobs["drive-pr-suite"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs["drive-pr-suite-windows"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs["procedures-suite"])).toBe(true);
+  expect(hasBunCacheStep(wf.jobs["dashboard-browser-suite"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs.website)).toBe(true);
   expectBunCacheBeforeInstall(platform);
   expectBunCacheBeforeInstall(wf.jobs["drive-pr-suite"]);
   expectBunCacheBeforeInstall(wf.jobs["drive-pr-suite-windows"]);
   expectBunCacheBeforeInstall(wf.jobs["procedures-suite"]);
+  expectBunCacheBeforeInstall(wf.jobs["dashboard-browser-suite"]);
   expectBunCacheBeforeInstall(wf.jobs.website);
   expect(hasRootBunInstall(wf.jobs.website)).toBe(false);
 });
