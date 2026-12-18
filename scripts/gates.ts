@@ -49,7 +49,11 @@ import { checkSlowTestsBaseline } from "./check-slow-tests-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
 import { checkRoadmap } from "./check-roadmap.ts";
 import { checkReviewRisk } from "./review-risk.ts";
-import { runStagesConcurrent } from "./gates-runner.ts";
+import {
+  type RunnableStage,
+  type RunStagesOptions,
+  runStagesConcurrent,
+} from "./gates-runner.ts";
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
 import { checkPlugin } from "./check-plugin.ts";
@@ -202,10 +206,7 @@ function configuredIgnores(): string[] {
  * `bun <args>` command spawned with its output inherited, or a check function
  * called in this process with the repository root.
  */
-export type Stage = { name: string } & (
-  | { command: string[]; env?: Record<string, string | undefined> }
-  | { check: (root: string) => number | Promise<number> }
-);
+export type Stage = RunnableStage;
 
 /**
  * An argument as a POSIX shell word: as it is when it holds no character a
@@ -257,12 +258,20 @@ export const CHECKS: Stage[] = [
   check("check-changelog.ts", checkChangelog),
   check("check-audit-fit.ts", checkAuditFit),
   check("change-areas.ts --check", checkChangeAreas),
-  check("check-generated-files.ts", checkGeneratedFiles),
+  {
+    name: "bun scripts/check-generated-files.ts",
+    asyncHeavy: true,
+    check: (r, ctx) => checkGeneratedFiles(r, { withSlot: ctx?.withSlot }),
+  },
   // Independent of the catalog binding: the fast gate runs no tests, so a
   // catalog edit must not be the only thing that keeps this control plane.
   check("review-risk.ts --check", checkReviewRisk),
   check("check-roadmap.ts", checkRoadmap),
-  check("check-plugin.ts", checkPlugin),
+  {
+    name: "bun scripts/check-plugin.ts",
+    asyncHeavy: true,
+    check: (r, ctx) => checkPlugin(r, process.env, { withSlot: ctx?.withSlot }),
+  },
   // What the dispatcher's tick reads from this repository's default branch, with the tick's readers.
   { name: "bun plugin/jig.ts dispatch check", check: checkMain },
   check("check-skill-runtime-forms.ts", checkSkillRuntimeForms),
@@ -315,7 +324,6 @@ const protocolGenerate = command(
 /** The stages `--fast` leaves out. */
 export function heavyStages(test: Stage): Stage[] {
   return [
-    protocolGenerate,
     command("run", "deadcode"),
     auditStage,
     command("run", "quality"),
@@ -375,6 +383,7 @@ export function plan(fast: boolean, test: Stage, part?: Part): Stage[] {
   if (part === "tests") return [test];
   const heavy = heavyStages(test);
   return [
+    protocolGenerate,
     ...quick,
     ...(part === "checks" ? heavy.filter((s) => s !== test) : heavy),
   ];
@@ -393,8 +402,12 @@ export interface Outcome {
  * declaration order. A stage that throws could not check (2), with the error
  * reported as the shared helper reports one.
  */
-export function runStages(stages: Stage[], root: string): Promise<Outcome[]> {
-  return runStagesConcurrent(stages, root);
+export function runStages(
+  stages: Stage[],
+  root: string,
+  options?: RunStagesOptions,
+): Promise<Outcome[]> {
+  return runStagesConcurrent(stages, root, options);
 }
 
 /**
@@ -463,8 +476,8 @@ export function dispatchPlan(
     env: dispatchTestEnv(env, workers),
   };
   return [
-    ...plan(true, targeted),
     protocolGenerate,
+    ...plan(true, targeted),
     auditStage,
     changedRatchetStage,
     ...(options.packages ? [packagesStage] : []),
