@@ -15,32 +15,32 @@ import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
-import { serveDashboard } from "../plugin/dispatch/dashboard.ts";
-import { ancestorProblem } from "../plugin/dispatch/dashboard-socket.ts";
+import { serveDashboard } from "../../plugin/dispatch/dashboard.ts";
+import { ancestorProblem } from "../../plugin/dispatch/dashboard-socket.ts";
 import type {
   LineSnapshot,
   StateAnswer,
-} from "../plugin/dispatch/lib/dashboard-contract.ts";
-import type { DashboardSource } from "../plugin/dispatch/lib/dashboard-source.ts";
+} from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import type { DashboardSource } from "../../plugin/dispatch/lib/dashboard-source.ts";
 import {
   filterLineSnapshotForViewer,
   findViewerScope,
   type ViewerScope,
-} from "../plugin/dispatch/lib/dashboard-viewer-scope.ts";
-import { writeLine } from "../plugin/dispatch/lib/line-store.ts";
-import { closeStateDb, stateDb } from "../plugin/dispatch/lib/state.ts";
-import { failed, ok } from "../plugin/shared/outcome.ts";
+} from "../../plugin/dispatch/lib/dashboard-viewer-scope.ts";
+import { writeLine } from "../../plugin/dispatch/lib/line-store.ts";
+import { closeStateDb, stateDb } from "../../plugin/dispatch/lib/state.ts";
+import { failed, ok } from "../../plugin/shared/outcome.ts";
 import {
   auditPageContrast,
   inspectFocusedElement,
 } from "./browser-contrast.ts";
 import { shows, until } from "./browser-page.ts";
 import { browserSuite, LAPTOP, openView, TIMEOUT } from "./browser-suite.ts";
-import { capacityReport } from "./fixture-capacity.ts";
+import { capacityReport } from "../fixture-capacity.ts";
 import {
   INBOX_QUESTION_ID,
   relayInboxHealthLine,
-} from "./fixture-relay-inbox-health.ts";
+} from "../fixture-relay-inbox-health.ts";
 
 const { browserIt, requireBrowser, served } = await browserSuite();
 

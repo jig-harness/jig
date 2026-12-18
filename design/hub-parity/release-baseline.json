@@ -1,0 +1,5 @@
+{
+  "$comment": "The pinned full release and each release captured after it, oldest first. tools/design/capture-hub-release.ts writes this file and releases/; do not edit them by hand.",
+  "pinned": "v0.442.3",
+  "releases": ["v0.442.3"]
+}

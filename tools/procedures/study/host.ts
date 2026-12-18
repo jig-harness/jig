@@ -21,3 +21,27 @@ export const thisHost = (env: Env): StudyHost => ({
   examine: () => examineHost(),
   now: currentMs,
 });
+
+/** Run `step` with a host that reuses one verified runtime staging directory for the call and removes it on exit. */
+export async function withThisHost<T>(
+  env: Env,
+  step: (host: StudyHost) => Promise<T>,
+): Promise<T> {
+  const cleanups: (() => void)[] = [];
+  const host: StudyHost = {
+    env,
+    grants: hostSources(env),
+    examine: () =>
+      examineHost({
+        keepRuntime: (remove) => {
+          cleanups.push(remove);
+        },
+      }),
+    now: currentMs,
+  };
+  try {
+    return await step(host);
+  } finally {
+    for (const remove of cleanups) remove();
+  }
+}

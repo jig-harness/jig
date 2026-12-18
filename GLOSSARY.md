@@ -1009,6 +1009,12 @@ make, use the entry's term instead.
   the people who use it, and its own version; a change that reaches none of
   them gets no entry. A repository can release several, at their own
   versions ([M16](modules/M16-releases-versions/README.md)).
+- **Release baseline** — the recorded behaviour of a released artifact,
+  captured by installing the released bytes outside the checkout and
+  observing each entry point: its digest, its arguments, what it prints and
+  what it refuses. Presently the workflow inventory is checked against it;
+  comparing a replacement with it is future work. See the
+  [hosted hub's parity cases](design/hub-parity/README.md#the-release-baseline).
 - **Semantic versioning (semver)** — a version scheme of three numbers,
   `major.minor.patch`, whose change says what an upgrade does to the people
   who use the software: a new major version may break something they rely

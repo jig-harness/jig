@@ -28,7 +28,7 @@ import {
 } from "../../plugin/shared/outcome.ts";
 import { gradeStudy, reportStudy } from "./study/conclude.ts";
 import { eraseStudy, runStudy, verifyStudy } from "./study/execute.ts";
-import { type StudyHost, thisHost } from "./study/host.ts";
+import { type StudyHost, withThisHost } from "./study/host.ts";
 import { notesOn, readyStudy, selectStudy } from "./study/prepare.ts";
 import { recheckCase, type Rechecked } from "./study/recheck.ts";
 import { openStudy, type SealedStudy, sealStudy } from "./study/seal.ts";
@@ -234,4 +234,6 @@ async function run(argv: string[], host: StudyHost): Promise<number> {
 }
 
 if (import.meta.main)
-  cli(() => run(process.argv.slice(2), thisHost(process.env)));
+  cli(() =>
+    withThisHost(process.env, (host) => run(process.argv.slice(2), host)),
+  );
