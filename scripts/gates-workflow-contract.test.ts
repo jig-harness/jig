@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   nightlyEnvAllowed,
+  nightlyMatrixPlatforms,
   TIMINGS_STEP_ENV,
 } from "./gates-workflow-contract.ts";
 
@@ -107,4 +108,35 @@ test("a timing step sets exactly its job's pair of variables and nothing else", 
     expect(nightlyEnvAllowed(env, "job", false)).toBe(false);
     expect(nightlyEnvAllowed(env, "job", true)).toBe(false);
   }
+});
+
+test("a nightly matrix job names each platform with its matching runner and no other key", () => {
+  const job = (include: unknown) => ({ strategy: { matrix: { include } } });
+  expect(
+    nightlyMatrixPlatforms(
+      job([
+        { os: "windows", runner: "windows-latest" },
+        { os: "macos", runner: "macos-latest" },
+      ]),
+    ),
+  ).toEqual(["macos", "windows"]);
+  expect(
+    nightlyMatrixPlatforms(job([{ os: "macos", runner: "macos-latest" }])),
+  ).toEqual(["macos"]);
+  for (const include of [
+    undefined,
+    "macos",
+    [null],
+    [{ os: "macos" }],
+    [{ os: "macos", runner: "windows-latest" }],
+    [{ os: "macos", runner: "macos-latest", extra: true }],
+    [{ os: 1, runner: "1-latest" }],
+    [{ os: "macos", runner: "macos-latest" }, null],
+    [
+      { os: "macos", runner: "macos-latest" },
+      { os: "windows", runner: "windows-latest" },
+      { os: "macos" },
+    ],
+  ])
+    expect(nightlyMatrixPlatforms(job(include))).toEqual([]);
 });

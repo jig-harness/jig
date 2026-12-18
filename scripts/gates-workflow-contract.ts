@@ -9,6 +9,8 @@ export type SuiteContract = {
   if?: string;
   needs?: string | string[];
   stepIf?: string;
+  /** Additional step env variables required and allowed beyond nightly baseline env. */
+  stepEnv?: Record<string, RegExp>;
   /** Whether the suite may set the nightly's baseline environment: only a nightly contract does. */
   nightly?: boolean;
   /** The exact timing environment its suite step may set, when it reads or writes timings. */
@@ -155,16 +157,20 @@ export const TIMINGS_STEP_ENV: Record<string, Record<string, TimingEnv>> = {
   },
 };
 
-// On pull requests the drive-pr suite runs when its area is affected, the CI
-// hold is off and the event is not another label's, after the jobs that resolve
-// the areas and pin the run's timing snapshot; every night it runs after the
-// pin. A failed pin does not skip either: the timing setup is optional, so the
-// checks leg runs without it and every test leg reads the pin job's result to
-// fall back to the default split together. The website's suite runs in the
-// gate-set job, which runs whenever the hold is off and the event is not
-// another label's, as a step selected by the website area and run in the one
-// matrix leg that takes the checks part, so no other leg repeats it.
+// On pull requests the drive-pr and dashboard-browser suites run when their
+// area is affected, the CI hold is off and the event is not another label's;
+// the drive-pr suite runs after the jobs that resolve the areas and pin the
+// run's timing snapshot, and the dashboard browser suite after the areas.
+// Every night the drive-pr suite runs after the pin and the dashboard
+// browser suite unconditionally. A failed pin does not skip either: the
+// timing setup is optional, so the checks leg runs without it and every test
+// leg reads the pin job's result to fall back to the default split
+// together. The website's suite runs in the gate-set job, which runs
+// whenever the hold is off and the event is not another label's, as a step
+// selected by the website area and run in the one matrix leg that takes the
+// checks part, so no other leg repeats it.
 export const DRIVE_PR_AREA = `contains(needs.areas.outputs.areas, '"drive-pr"')`;
+const DASHBOARD_BROWSER_AREA = `contains(needs.areas.outputs.areas, '"dashboard-browser"')`;
 const NOT_HELD = `!contains(github.event.pull_request.labels.*.name, 'ci:hold')`;
 const NOT_A_MIRROR = `!(github.event.label.name && github.event.label.name != 'ci:hold')`;
 export const PR_SUITE = {
@@ -175,6 +181,14 @@ export const PR_SUITE = {
   needs: string[];
   if: string;
   timings: TimingEnv;
+};
+const PR_DASHBOARD_BROWSER_SUITE: SuiteContract = {
+  needs: "areas",
+  if: `\${{ ${DASHBOARD_BROWSER_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
+  stepEnv: {
+    JIG_REQUIRE_BROWSER: /^1$/,
+    JIG_TEST_CHROMIUM: /^\/opt\/google\/chrome\/chrome$/,
+  },
 };
 // The gate-set job's legs are the matrix the change-area resolution writes
 // (scripts/area-validation.ts), which always holds the checks leg.
@@ -187,6 +201,62 @@ export const PR_WEBSITE_SUITE: SuiteContract = {
 };
 /** The nightly suite jobs run even when the pin leg failed, falling back together. */
 export const NIGHTLY_SUITE_IF = `\${{ !cancelled() }}`;
+
+export type WorkflowContract = SuiteContract & { on: unknown };
+
+/** A job's strategy, as the nightly matrix jobs name their platform rows. */
+export type MatrixJob = {
+  strategy?: { matrix?: { include?: unknown } };
+};
+
+/**
+ * The platforms a nightly matrix job names, in sorted order: one row each,
+ * with `os` and its matching `runner` and no other key, and none when a row
+ * is malformed.
+ */
+export function nightlyMatrixPlatforms(job: MatrixJob): string[] {
+  const include = job.strategy?.matrix?.include;
+  if (!Array.isArray(include)) return [];
+  const rows = include as Record<string, unknown>[];
+  const valid = rows.every(
+    (row) =>
+      typeof row === "object" &&
+      row !== null &&
+      !Array.isArray(row) &&
+      Object.keys(row).length === 2 &&
+      typeof row.os === "string" &&
+      row.runner === `${row.os}-latest`,
+  );
+  return valid
+    ? rows.map((row) => String(row.os)).sort((a, b) => a.localeCompare(b))
+    : [];
+}
+
+/**
+ * The job that runs a separate suite and the contract it runs it under. On
+ * pull requests the website's suite runs as steps of the gate job itself.
+ */
+export function suiteRunner(
+  workflow: string,
+  gateJob: string,
+  suite: string,
+  on: unknown,
+): [string, WorkflowContract] {
+  if (suite === "website/**")
+    return workflow === "gates.yml"
+      ? [gateJob, { ...PR_WEBSITE_SUITE, on }]
+      : ["website", { on, nightly: true }];
+  if (suite === "dashboard/browser/**")
+    return workflow === "gates.yml"
+      ? ["dashboard-browser-suite", { ...PR_DASHBOARD_BROWSER_SUITE, on }]
+      : [
+          "dashboard-browser-suite",
+          { on, nightly: true, stepEnv: { JIG_REQUIRE_BROWSER: /^1$/ } },
+        ];
+  return workflow === "gates.yml"
+    ? ["drive-pr-suite", { ...PR_SUITE, on }]
+    : ["drive-pr-suite", suiteContract(workflow, "drive-pr-suite", on)];
+}
 // Pull requests list the hold label's events beside the default types.
 export const PR_TRIGGERS = {
   pull_request: {
@@ -208,6 +278,12 @@ export function suiteContract(
   if (workflow === "gates.yml")
     return { ...(job === "gate-set" ? PR_WEBSITE_SUITE : PR_SUITE), on };
   if (job === "website") return { on, nightly: true };
+  if (job === "dashboard-browser-suite")
+    return {
+      on,
+      nightly: true,
+      stepEnv: { JIG_REQUIRE_BROWSER: /^1$/ },
+    };
   const timings =
     job === "drive-pr-suite-windows"
       ? NIGHTLY_WINDOWS_DRIVE_PR_TIMINGS
@@ -257,8 +333,13 @@ export function nightlyEnvAllowed(
   scope: "job" | "step",
   nightly = false,
   timings?: TimingEnv,
+  extra: Record<string, RegExp> = {},
 ): boolean {
-  if (env === undefined) return scope === "job" || timings === undefined;
+  const requiredKeys = Object.keys(extra);
+  if (env === undefined)
+    return (
+      requiredKeys.length === 0 && (scope === "job" || timings === undefined)
+    );
   if (typeof env !== "object" || env === null || Array.isArray(env))
     return false;
   const record = env as Record<string, unknown>;
@@ -270,21 +351,29 @@ export function nightlyEnvAllowed(
         : !sameEnv(actual, timings);
     if (timingMismatch) return false;
   }
-  const allowed: Record<string, RegExp> =
-    scope === "step"
+  const allowed: Record<string, RegExp> = {
+    ...(scope === "step"
       ? nightly
         ? NIGHTLY_ENV.step
         : {}
       : nightly
         ? NIGHTLY_ENV.job
-        : {};
-  return Object.entries(record).every(([name, value]) => {
-    if (scope === "step" && isTimingsEnv(name)) return timings !== undefined;
-    const shape = allowed[name];
-    return (
-      shape !== undefined && typeof value === "string" && shape.test(value)
-    );
-  });
+        : {}),
+    ...extra,
+  };
+  return (
+    requiredKeys.every(
+      (name) =>
+        typeof record[name] === "string" && extra[name]?.test(record[name]),
+    ) &&
+    Object.entries(record).every(([name, value]) => {
+      if (scope === "step" && isTimingsEnv(name)) return timings !== undefined;
+      const shape = allowed[name];
+      return (
+        shape !== undefined && typeof value === "string" && shape.test(value)
+      );
+    })
+  );
 }
 
 /**

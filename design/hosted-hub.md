@@ -450,7 +450,9 @@ record the installed entry point, inputs, observable result, failure
 cases and acceptance evidence. Link it to the equivalent test on the
 new packages or an explicit retirement in this design. The
 [parity cases](hub-parity/README.md) hold that inventory, its
-reproducible cases and the check that every workflow stays mapped.
+reproducible cases, the check that every workflow stays mapped and the
+[release baseline](hub-parity/README.md#the-release-baseline) that holds
+the inventory against each installed full release.
 
 Keep the released plugin authoritative while the new packages mature.
 Build replacements alongside it with no production credentials, writable

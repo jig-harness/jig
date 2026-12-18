@@ -15,7 +15,7 @@ import type { Page } from "playwright-core";
 import type {
   LineSnapshot,
   StateAnswer,
-} from "../plugin/dispatch/lib/dashboard-contract.ts";
+} from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { shortControls, shows, until } from "./browser-page.ts";
 import {
   browserSuite,
@@ -31,7 +31,7 @@ import {
   INBOX_OPTION_VERSION_V2,
   INBOX_QUESTION_ID,
   relayInboxHealthLine,
-} from "./fixture-relay-inbox-health.ts";
+} from "../fixture-relay-inbox-health.ts";
 
 const { browserIt, requireBrowser, served } = await browserSuite();
 

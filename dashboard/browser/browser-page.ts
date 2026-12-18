@@ -7,16 +7,36 @@ import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { expectSpawnExited } from "../lib/test-helpers/expect-spawn-exit.ts";
-import type { ScenarioId } from "./fixtures.ts";
+import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import type { ScenarioId } from "../fixtures.ts";
 
 /** A fixture server that did not come up, or a wait that ran out. */
 class BrowserCheckError extends Error {
   override name = "BrowserCheckError";
 }
 
-const SERVE = join(import.meta.dir, "serve-fixture.ts");
+const SERVE = join(import.meta.dir, "..", "serve-fixture.ts");
 const DEADLINE_MS = 15_000;
+/** How long the fixture server is given to stop before it is killed. */
+const STOP_DEADLINE_MS = 5_000;
+
+/** `wait`'s answer, or `undefined` when `ms` passes first; the timer is cleared either way. */
+async function withDeadline<T>(
+  ms: number,
+  wait: Promise<T>,
+): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      wait,
+      new Promise<undefined>((settle) => {
+        timer = setTimeout(() => settle(undefined), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function chromiumPath(): string | null {
   // JIG_CHROMIUM is this suite's own override; JIG_TEST_CHROMIUM is the one CI
@@ -25,6 +45,16 @@ export function chromiumPath(): string | null {
     const named = process.env[name];
     if (named !== undefined && named !== "") return named;
   }
+  // macOS and Windows runners install Chrome at its standard path; the
+  // design-brief browser tests find it there the same way.
+  const installed = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    join(
+      process.env.PROGRAMFILES ?? "C:/Program Files",
+      "Google/Chrome/Application/chrome.exe",
+    ),
+  ].find(existsSync);
+  if (installed !== undefined) return installed;
   const cache = join(homedir(), ".cache/ms-playwright");
   if (!existsSync(cache)) return null;
   for (const dir of readdirSync(cache).sort().reverse()) {
@@ -46,6 +76,7 @@ export interface Served {
 export async function start(scenario: ScenarioId): Promise<Served> {
   const child = Bun.spawn(["bun", SERVE, "--scenario", scenario], {
     env: { ...process.env, TZ: "UTC" },
+    stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -86,7 +117,27 @@ export async function start(scenario: ScenarioId): Promise<Served> {
     stop: async () => {
       if (stopped) return;
       stopped = true;
-      child.kill("SIGTERM");
+      // Ending a process from outside on Windows bypasses its handlers, so
+      // the server is asked to stop over its stdin, which it answers on
+      // every platform by closing its listener and temporary state and
+      // exiting 0. The graceful attempt is bounded: a server that ignores
+      // the request is killed and reaped, and the stall is reported here
+      // rather than waiting on an outer timeout with other fixtures left.
+      // A server that already exited fails its assertion below.
+      try {
+        await child.stdin.write("stop\n");
+        await child.stdin.end();
+      } catch {
+        // Its exit status is the assertion below.
+      }
+      const exitCode = await withDeadline(STOP_DEADLINE_MS, child.exited);
+      if (exitCode === undefined) {
+        child.kill("SIGKILL");
+        const reaped = await withDeadline(STOP_DEADLINE_MS, child.exited);
+        throw new BrowserCheckError(
+          `the ${scenario} fixture server did not stop within ${STOP_DEADLINE_MS} ms (SIGKILL${reaped === undefined ? " not yet reaped" : ` exit ${reaped}`})`,
+        );
+      }
       await expectSpawnExited(child, 0, `the ${scenario} fixture server`);
     },
   };

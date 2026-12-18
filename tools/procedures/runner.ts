@@ -5,7 +5,9 @@
  * kernel. Every run takes the identity again, so a host that changed since it
  * was verified confines nothing until it is verified once more.
  */
+import { readFileSync } from "node:fs";
 import {
+  attempt,
   failed,
   JigError,
   ok,
@@ -14,7 +16,12 @@ import {
 import { digestOf, sha256 } from "./canonical.ts";
 import type { CheckOutput, CheckRunner, RunnerCode } from "./contract.ts";
 import { hostIdentity } from "./host.ts";
-import { type ConfinedRun, launchConfined, type Profile } from "./launch.ts";
+import {
+  type ConfinedRun,
+  launchConfined,
+  type Profile,
+  type StagedRuntime,
+} from "./launch.ts";
 import { decodeOutput, DROPPED } from "./output.ts";
 import { PROFILE_VERSION, sandboxArguments, scopeCommand } from "./sandbox.ts";
 
@@ -22,9 +29,23 @@ function identityOf({
   host,
   limits,
   filter,
+  runtime,
 }: Profile): Outcome<string, "not-confined"> {
   const programs = hostIdentity(host);
   if (!programs.ok) return programs;
+  for (const copy of runtime) {
+    const current = attempt(
+      "not-confined",
+      "a runtime the confinement needs could not be read",
+      () => sha256(readFileSync(copy.source)),
+    );
+    if (!current.ok) return current;
+    if (current.value !== copy.sha256)
+      return failed(
+        "not-confined",
+        "a runtime the confinement needs has changed since this host was verified",
+      );
+  }
   return ok(
     digestOf({
       version: PROFILE_VERSION,
@@ -40,6 +61,11 @@ function identityOf({
       }),
       sandbox: sandboxArguments({ limits, mounts: [], masks: [] }),
       host: programs.value,
+      // The measured digests of the runtime that every launch mounts.
+      runtime: runtime.map(({ target, sha256: digest }) => ({
+        target,
+        sha256: digest,
+      })),
     }),
   );
 }
@@ -86,6 +112,7 @@ function answerTo(
 /** The runner for `profile`, on the host as it is now. */
 export function checkRunner(
   profile: Profile,
+  options: { runtime?: StagedRuntime } = {},
 ): Outcome<CheckRunner, "not-confined"> {
   const measured = identityOf(profile);
   if (!measured.ok) return measured;
@@ -100,7 +127,11 @@ export function checkRunner(
           "not-confined",
           "a program the confinement needs has changed since this host was verified",
         );
-      const run = await launchConfined(profile, launch);
+      const run = await launchConfined(
+        profile,
+        launch,
+        options.runtime === undefined ? {} : { runtime: options.runtime },
+      );
       return run.ok ? answerTo(run.value, profile) : run;
     },
   });

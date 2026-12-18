@@ -29,7 +29,7 @@ const CANNOT_PARSE_MARK = "bun: cannot parse the command: ";
 /** The seconds a command may run when the caller sets no deadline. */
 const DEFAULT_TIMEOUT_SEC = 1800;
 /** How much of each stream is kept for the caller; the rest is shown, not kept. */
-const KEEP_BYTES = 64 * 1024;
+export const KEEP_BYTES = 64 * 1024;
 
 /** The deadline from `$JIG_COMMAND_TIMEOUT_SEC`, a positive number of seconds. */
 export function timeoutSec(env = process.env): number {
@@ -65,11 +65,22 @@ export interface ShellResult {
 
 const POSIX = process.platform !== "win32";
 
-async function drain(
+/** A stream read to its end, or to the bound after its command ended: its last `KEEP_BYTES`. */
+export interface Drained {
+  text: string;
+  truncated: boolean;
+  complete: boolean;
+}
+
+/**
+ * Read `stream` until it ends, or a short grace after `ended` settles,
+ * keeping only its last `KEEP_BYTES`; `echo` sees every chunk as it arrives.
+ */
+export async function drain(
   stream: ReadableStream<Uint8Array>,
   ended: Promise<unknown>,
-  echo: ((chunk: Uint8Array) => void) | undefined,
-): Promise<{ text: string; truncated: boolean; complete: boolean }> {
+  echo?: (chunk: Uint8Array) => void,
+): Promise<Drained> {
   let kept = new Uint8Array(0);
   let truncated = false;
   const complete = await readWithin(stream, ended, (chunk) => {
@@ -122,13 +133,23 @@ export async function runShell(
   const end = await root.ended;
   root.end("SIGKILL");
   const [stdout, stderr] = await output;
-  await child.exited;
+  // A root that outlived its end stays owned until it exits, so this process's
+  // signals still reach it; its result is not read as the command's. Tree
+  // cleanup failure is tracked separately from shim exit so a failed Windows
+  // `taskkill` fails closed even when the fallback terminates the shim.
+  const rootGone = await root.rootExited();
+  const cleanupError = root.cleanupError();
   root.release();
-  const killed = root.timedOut() || !end.reported;
+  const killed =
+    root.timedOut() || !end.reported || !rootGone || cleanupError !== undefined;
+  const stderrText =
+    cleanupError !== undefined
+      ? `${stderr.text}${stderr.text && !stderr.text.endsWith("\n") ? "\n" : ""}process tree cleanup failed: ${cleanupError}\n`
+      : stderr.text;
   return {
     exitCode: killed ? -1 : end.code,
     stdout: stdout.text,
-    stderr: stderr.text,
+    stderr: stderrText,
     stdoutTruncated: stdout.truncated,
     stderrTruncated: stderr.truncated,
     incomplete: !stdout.complete || !stderr.complete,
