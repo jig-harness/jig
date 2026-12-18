@@ -332,7 +332,7 @@ test("the file reader reads under its root and refuses what is not a file", () =
 const pkg = (rel: string) => `${"packages"}/${rel}`;
 const schema = `plugin/hub/storage/${"schema"}.ts`;
 
-test("bare or under-qualified file names do not cross the workspace-package boundary, while full paths and imports do", () => {
+test("bare or under-qualified file names do not cross the workspace-package boundary, while full paths, spelled directories and imports do", () => {
   const hubMain = pkg("hub/src/main.ts");
   const protocolIndex = pkg("protocol/src/index.ts");
   // Imports carry no extension, so only import resolution can make the edge:
@@ -351,16 +351,23 @@ test("bare or under-qualified file names do not cross the workspace-package boun
     "website/worker/index.test.ts": 'import "./index.ts";\n',
     "website/worker/index.ts": "export {};\n",
     "tools/packages/full-path.test.ts": `const p = "${hubMain}";\np;\n`,
+    "tools/packages/cwd-main.test.ts": `Bun.spawn(["bun", "main.ts"], { cwd: "${pkg("hub/src")}" });\n`,
+    "tools/packages/cwd-root.test.ts": `const at = (d: string, f: string) => d + f;\nat("./${pkg("hub")}/", "src/main.ts");\n`,
+    "tools/packages/cwd-other.test.ts": `Bun.spawn(["bun", "main.ts"], { cwd: "${pkg("protocol/src")}" });\n`,
     "plugin/skills/drive-pr/__tests__/static-import.test.ts": `import "../../../../${pkg("hub/src/main")}";\n`,
     "plugin/skills/drive-pr/__tests__/dynamic-import.test.ts": `await import("../../../../${pkg("protocol/src/index")}");\n`,
     [pkg("hub/src/reverse-bare.test.ts")]:
       'const p = "storage/schema.ts";\np;\n',
     [pkg("hub/src/reverse-full.test.ts")]: `const p = "${schema}";\np;\n`,
+    [pkg("hub/src/reverse-dir.test.ts")]:
+      'const d = "../../../plugin/hub";\nconst p = "storage/schema.ts";\n',
     [pkg("hub/src/reverse-import.test.ts")]:
       `import "../../../${schema.replace(/\.ts$/, "")}";\n`,
   };
   expect(reach(files, hubMain).tests).toEqual([
     "plugin/skills/drive-pr/__tests__/static-import.test.ts",
+    "tools/packages/cwd-main.test.ts",
+    "tools/packages/cwd-root.test.ts",
     "tools/packages/full-path.test.ts",
   ]);
   expect(reach(files, protocolIndex).tests).toEqual([
@@ -368,6 +375,7 @@ test("bare or under-qualified file names do not cross the workspace-package boun
   ]);
   expect(reach(files, pkg("hub/src/unique-pkg.ts")).tests).toEqual([]);
   expect(reach(files, schema).tests).toEqual([
+    pkg("hub/src/reverse-dir.test.ts"),
     pkg("hub/src/reverse-full.test.ts"),
     pkg("hub/src/reverse-import.test.ts"),
   ]);
