@@ -312,6 +312,8 @@ test("plugin and generated-runner predicates match every relevant input", () => 
     "scripts/gates.ts",
     "scripts/gates-runner.ts",
     "scripts/gates-scope.ts",
+    "scripts/change-areas.ts",
+    "scripts/area-validation.ts",
     "lib/markdown-links.ts",
     "package.json",
     "bunfig.toml",
@@ -326,6 +328,12 @@ test("plugin and generated-runner predicates match every relevant input", () => 
   expect(allGeneratedNeeded([CATALOG])).toBe(true);
   expect(allGeneratedNeeded(["scripts/check-generated-files.ts"])).toBe(true);
   expect(allGeneratedNeeded(["lib/bounded-shell.ts"])).toBe(true);
+  // Reached through lib/bounded-shell.ts, so every check's process runs on it.
+  expect(allGeneratedNeeded(["lib/tree-root.ts"])).toBe(true);
+  // The scoping policy that selects the generated checks.
+  expect(allGeneratedNeeded(["scripts/gates-scope.ts"])).toBe(true);
+  expect(allGeneratedNeeded(["scripts/change-areas.ts"])).toBe(true);
+  expect(allGeneratedNeeded(["scripts/check-plugin.ts"])).toBe(false);
   expect(
     allGeneratedNeeded([
       "modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts",

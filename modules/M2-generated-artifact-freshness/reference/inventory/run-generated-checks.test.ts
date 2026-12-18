@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -13,7 +14,9 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   entryProblems,
+  type GeneratedEntry,
   generatedListProblems,
+  main,
   outcomeOf,
   parseInventory,
   runChecks,
@@ -553,8 +556,9 @@ test("a filter keeps the declaration-order serial rule decided by every declarin
   try {
     const active = join(dir, "x-active");
     const overlap = join(dir, "overlap");
-    const x = `bun -e 'const fs=require("node:fs"); fs.writeFileSync(${JSON.stringify(active)}, "1"); await Bun.sleep(60); fs.rmSync(${JSON.stringify(active)}, {force:true})'`;
-    const y = `bun -e 'const fs=require("node:fs"); const deadline=Date.now()+300; while (!fs.existsSync(${JSON.stringify(active)}) && Date.now()<deadline) await Bun.sleep(5); if (fs.existsSync(${JSON.stringify(active)})) fs.writeFileSync(${JSON.stringify(overlap)}, "1")'`;
+    const order = join(dir, "order");
+    const x = `bun -e 'const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(order)}, "x"); fs.writeFileSync(${JSON.stringify(active)}, "1"); await Bun.sleep(60); fs.rmSync(${JSON.stringify(active)}, {force:true})'`;
+    const y = `bun -e 'const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(order)}, "y"); const deadline=Date.now()+300; while (!fs.existsSync(${JSON.stringify(active)}) && Date.now()<deadline) await Bun.sleep(5); if (fs.existsSync(${JSON.stringify(active)})) fs.writeFileSync(${JSON.stringify(overlap)}, "1")'`;
     const entry = (where: string, check: string, parallel: boolean) => ({
       outputs: [`out/${where}.txt`],
       source: [`src/${where}.txt`],
@@ -567,6 +571,9 @@ test("a filter keeps the declaration-order serial rule decided by every declarin
       [entry("e1", x, false), entry("e2", y, true), entry("e3", x, true)],
       dir,
       {
+        // A slot that admits every check at once, so concurrency does not
+        // depend on the machine's core count.
+        withSlot: (fn) => fn(),
         filter: (candidate) =>
           candidate.where === "e2" || candidate.where === "e3",
       },
@@ -575,7 +582,61 @@ test("a filter keeps the declaration-order serial rule decided by every declarin
       "passed",
       "passed",
     ]);
+    // x runs alone, in declaration order, before y starts.
+    expect(readFileSync(order, "utf8")).toBe("xy");
     expect(existsSync(overlap)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a scoped run reports the coverage its checks ran, evaluating the filter once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-inventory-coverage-"));
+  try {
+    mkdirSync(join(dir, "out"));
+    mkdirSync(join(dir, "src"));
+    for (const name of ["one", "two"]) {
+      writeFileSync(join(dir, `out/${name}.txt`), `${name}\n`);
+      writeFileSync(join(dir, `src/${name}.txt`), `${name}\n`);
+    }
+    writeFileSync(
+      join(dir, "generated-files.yaml"),
+      [
+        "generated:",
+        '  - outputs: ["out/one.txt"]',
+        '    source: ["src/one.txt"]',
+        '    command: "echo regen"',
+        '    check: "bun -e \\"process.exit(0)\\""',
+        '  - outputs: ["out/two.txt"]',
+        '    source: ["src/two.txt"]',
+        '    command: "echo regen"',
+        '    check: "bun -e \\"process.exit(0) || 2\\""',
+        "",
+      ].join("\n"),
+    );
+    // Selects `out/one.txt` the first time it is asked about it, and nothing
+    // after: a second evaluation would report no coverage for the check that ran.
+    const asked = new Set<string>();
+    const filter = (entry: GeneratedEntry) => {
+      const key = entry.outputs.join(",");
+      const first = !asked.has(key);
+      asked.add(key);
+      return first && key === "out/one.txt";
+    };
+    const log = spyOn(console, "log").mockImplementation(() => undefined);
+    let code: number;
+    let printed: string[];
+    try {
+      code = await main(["generated-files.yaml"], { cwd: dir, filter });
+    } finally {
+      printed = log.mock.calls.map((call) => String(call[0]));
+      log.mockRestore();
+    }
+    expect(code).toBe(0);
+    const summary = printed.at(-1);
+    expect(summary).toContain(
+      "1 check(s) passed for 1 selected output(s) of 2 declared output(s) in 1 of 2 declared entries",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

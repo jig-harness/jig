@@ -607,7 +607,10 @@ export function gateRun(
         };
   const planned = plan(fast, test, part);
   if (!full && (fast || part === "checks" || manualFull)) {
-    const scoped = applyCheckScope(planned, repository, env, false);
+    // The manual selection compares with origin/main, so the checks it sent
+    // to the full plan are scoped against the same change set.
+    const scopeEnv = manualFull ? { ...env, [BASE_ENV]: undefined } : env;
+    const scoped = applyCheckScope(planned, repository, scopeEnv, false);
     return {
       stages: scoped.stages,
       notes: [...notes, ...scoped.notes],

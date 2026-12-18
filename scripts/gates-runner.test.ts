@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -234,29 +235,34 @@ test.skipIf(availableParallelism() < 2)(
   20_000,
 );
 
-test.skipIf(process.platform === "win32" || availableParallelism() < 2)(
+test.skipIf(process.platform === "win32" || availableParallelism() < 3)(
   "checkPlugin runs asynchronously without blocking sibling checks in the runner",
   async () => {
     const bin = tempDir("jig-async-plugin-bin-");
-    const started = join(bin, "claude-started");
-    const ended = join(bin, "claude-ended");
+    const marks = tempDir("jig-async-plugin-marks-");
     const release = join(bin, "claude-release");
     const script = join(bin, "claude-validator.ts");
+    // Each validation marks its own start and end, keyed by what it validates,
+    // so one run cannot stand in for the other.
     writeFileSync(
       script,
       [
         `import { existsSync, writeFileSync } from "node:fs";`,
-        `writeFileSync(${JSON.stringify(started)}, "");`,
+        `import { join } from "node:path";`,
+        `const key = Bun.hash(process.argv.slice(2).join(" ")).toString(16);`,
+        `writeFileSync(join(${JSON.stringify(marks)}, "started-" + key), "");`,
         `const deadline = Date.now() + 5_000;`,
         `while (!existsSync(${JSON.stringify(release)}) && Date.now() < deadline) await Bun.sleep(5);`,
-        `writeFileSync(${JSON.stringify(ended)}, "");`,
+        `writeFileSync(join(${JSON.stringify(marks)}, "ended-" + key), "");`,
       ].join("\n"),
     );
     writeFileSync(
       join(bin, "claude"),
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}\n`,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
       { mode: 0o755 },
     );
+    const marked = (prefix: string) =>
+      readdirSync(marks).filter((name) => name.startsWith(prefix)).length;
     const git = requireUnshimmedGit();
     const env = {
       ...withoutLeakyGitEnv(),
@@ -276,12 +282,12 @@ test.skipIf(process.platform === "win32" || availableParallelism() < 2)(
           name: "sibling-check",
           check: async () => {
             const deadline = Date.now() + 5_000;
-            while (!readFileSyncSafe(started) && Date.now() < deadline)
+            while (marked("started-") < 2 && Date.now() < deadline)
               await Bun.sleep(5);
-            if (readFileSyncSafe(started) && !readFileSyncSafe(ended)) {
+            if (marked("started-") === 2 && marked("ended-") === 0) {
               ranDuringClaude = true;
-              // Parent-controlled handshake: the validator finishes only once
-              // the sibling has observed it running.
+              // Parent-controlled handshake: the validators finish only once
+              // the sibling has observed both of them running.
               writeFileSync(release, "seen");
             }
             return 0;
@@ -293,7 +299,7 @@ test.skipIf(process.platform === "win32" || availableParallelism() < 2)(
     );
     expect(outcomes.map((o) => o.status)).toEqual([0, 0]);
     expect(ranDuringClaude).toBe(true);
-    expect(readFileSyncSafe(ended)).toBe(true);
+    expect(marked("ended-")).toBe(2);
   },
   20_000,
 );

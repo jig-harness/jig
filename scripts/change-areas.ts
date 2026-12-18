@@ -52,6 +52,7 @@ import {
   testReach,
 } from "./test-reach.ts";
 import { generatedListProblems } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
+import { importClosure } from "./import-closure.ts";
 
 export const CATALOG = ".config/change-areas.yaml";
 
@@ -59,12 +60,10 @@ export const CATALOG = ".config/change-areas.yaml";
 const CODE_CHECKED_EXT = /\.(?:[cm]?[jt]sx?|json|css|astro|html|sh)$/i;
 
 const PLUGIN_PREFIXES = ["plugin/", ".claude-plugin/", ".agents/", "lib/"];
+/** Inputs of the plugin validator's run that are not modules its closure reaches. */
 const PLUGIN_EXACT_FILES = new Set([
-  "tools/plugin/artifact.ts",
-  "scripts/check-plugin.ts",
   "scripts/gates.ts",
   "scripts/gates-runner.ts",
-  "scripts/gates-scope.ts",
   "package.json",
   "bun.lock",
   "bunfig.toml",
@@ -74,15 +73,32 @@ const PLUGIN_EXACT_FILES = new Set([
   ".github/workflows/gates.yml",
 ]);
 
-/** Files the generated-check runner's own run depends on: changing one runs every generator. */
-const GENERATED_RUNNER_FILES = new Set([
-  "lib/bounded-shell.ts",
-  "lib/cli.ts",
-  "lib/files.ts",
-  "lib/findings.ts",
-  "lib/record.ts",
-  "lib/vendor/js-yaml.mjs",
-]);
+/**
+ * The modules that decide which checks a change owes. Each forcing set holds
+ * its policy's closure, so a change to the routing that could skip a check
+ * runs that check, whatever the changed routing would now decide.
+ */
+const SCOPE_POLICY = "scripts/gates-scope.ts";
+/** The plugin validator and the policy deciding when it runs. */
+const PLUGIN_CHECK_ENTRIES = ["scripts/check-plugin.ts", SCOPE_POLICY];
+/** The generated-file check, its runner and the policy selecting its checks. */
+const GENERATED_CHECK_ENTRIES = [
+  "scripts/check-generated-files.ts",
+  "modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts",
+];
+
+const ROOT = join(import.meta.dir, "..");
+const closures = new Map<string, ReadonlySet<string>>();
+/** `entries`' import closure in this checkout, read once per process. */
+function closureOf(entries: readonly string[]): ReadonlySet<string> {
+  const key = entries.join("\0");
+  let closure = closures.get(key);
+  if (!closure) {
+    closure = importClosure(ROOT, entries);
+    closures.set(key, closure);
+  }
+  return closure;
+}
 
 const normalizeFiles = (files: readonly string[]): string[] =>
   files.map((file) => file.replaceAll("\\", "/"));
@@ -92,7 +108,8 @@ export function touchesPlugin(files: readonly string[]): boolean {
   return normalizeFiles(files).some(
     (file) =>
       PLUGIN_EXACT_FILES.has(file) ||
-      PLUGIN_PREFIXES.some((prefix) => file.startsWith(prefix)),
+      PLUGIN_PREFIXES.some((prefix) => file.startsWith(prefix)) ||
+      closureOf(PLUGIN_CHECK_ENTRIES).has(file),
   );
 }
 
@@ -101,8 +118,8 @@ export function allGeneratedNeeded(files: readonly string[]): boolean {
   return normalizeFiles(files).some(
     (file) =>
       file === CATALOG ||
-      file === "scripts/check-generated-files.ts" ||
-      GENERATED_RUNNER_FILES.has(file) ||
+      file === SCOPE_POLICY ||
+      closureOf(GENERATED_CHECK_ENTRIES).has(file) ||
       file.startsWith(
         "modules/M2-generated-artifact-freshness/reference/inventory/",
       ),

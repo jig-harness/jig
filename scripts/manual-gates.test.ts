@@ -208,6 +208,17 @@ test("an executable path with only docs coverage keeps the full test plan and sc
   expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
 });
 
+test("a manual full run scopes its checks against origin/main, not an exported JIG_GATES_BASE", () => {
+  const root = fixture();
+  put(root, "plugin/jig.ts", "export const changed = true;\n");
+  git(root, "commit", "-qam", "plugin change already on main");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  put(root, "design/prototype.ts");
+  const run = gateRun(false, undefined, root, { JIG_GATES_BASE: "HEAD~1" });
+  fullTestPlan(run);
+  expect(names(run)).not.toContain("bun scripts/check-plugin.ts");
+});
+
 test("an untracked workflow file runs the full manual gates for the deepest profile", () => {
   const root = fixture("whole");
   put(root, ".github/workflows/test.yml", "name: test\n");

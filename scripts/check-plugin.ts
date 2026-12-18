@@ -26,7 +26,8 @@ import {
   type Finding,
   reportFindings,
 } from "../lib/findings.ts";
-import { readWithin, spawnRooted } from "../lib/tree-root.ts";
+import { type Drained, drain, KEEP_BYTES } from "../lib/bounded-shell.ts";
+import { spawnRooted } from "../lib/tree-root.ts";
 import {
   MARKETPLACE_FILES,
   PLUGIN_DIR,
@@ -201,7 +202,6 @@ function resolvesInside(out: string, path: string, target: string): boolean {
 }
 
 const VALIDATE_TIMEOUT_SEC = 120;
-const KEEP_BYTES = 64 * 1024;
 
 class PluginValidatorError extends Error {
   override name = "PluginValidatorError";
@@ -215,29 +215,6 @@ export interface PluginCheckOptions {
 type SpawnClaudeResult =
   | { missing: true }
   | { missing: false; code: number | null; output: string };
-
-interface Drained {
-  text: string;
-  truncated: boolean;
-  complete: boolean;
-}
-
-/** Read `stream` to its end (bounded after the command ends), keeping only its tail. */
-async function drainBounded(
-  stream: ReadableStream<Uint8Array>,
-  ended: Promise<unknown>,
-): Promise<Drained> {
-  let kept = new Uint8Array(0);
-  let truncated = false;
-  const complete = await readWithin(stream, ended, (chunk) => {
-    const joined = new Uint8Array(kept.length + chunk.length);
-    joined.set(kept);
-    joined.set(chunk, kept.length);
-    if (joined.length > KEEP_BYTES) truncated = true;
-    kept = truncated ? joined.slice(-KEEP_BYTES) : joined;
-  });
-  return { text: new TextDecoder().decode(kept), truncated, complete };
-}
 
 function claudeOutput(stdout: Drained, stderr: Drained): string {
   const truncated = [
@@ -268,8 +245,8 @@ async function spawnClaude(
     timeoutSec: VALIDATE_TIMEOUT_SEC,
   });
   const output = Promise.all([
-    drainBounded(tree.child.stdout, tree.ended),
-    drainBounded(tree.child.stderr, tree.ended),
+    drain(tree.child.stdout, tree.ended),
+    drain(tree.child.stderr, tree.ended),
   ]);
   try {
     const end = await tree.ended;

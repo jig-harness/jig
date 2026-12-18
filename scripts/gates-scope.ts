@@ -41,27 +41,32 @@ export { allGeneratedNeeded, isDocsOnlyChange, runsPluginCheck, touchesPlugin };
  */
 export const BASE_ENV = "JIG_GATES_BASE";
 
-/** Stage names that belong to a docs-only run (plus any touched generators). */
-export const DOCS_CHECK_NAMES: ReadonlySet<string> = new Set([
-  "bun scripts/check-context-budget.ts",
-  "bun scripts/check-md-links.ts",
-  "bun scripts/check-instruction-paths.ts",
-  "bun scripts/check-skill-fallbacks.ts",
-  "bun scripts/check-md-tables.ts",
-  "bun scripts/check-glossary-coverage.ts",
-  "bun scripts/check-no-tracker-refs.ts",
-  "bun scripts/check-licences.ts",
-  "bun scripts/check-lifecycle-map.ts",
-  "bun scripts/check-changelog.ts",
-  "bun scripts/check-audit-fit.ts",
-  "bun scripts/change-areas.ts --check",
-  "bun scripts/check-generated-files.ts",
-  "bun scripts/check-roadmap.ts",
-  "bun scripts/check-voice.ts",
-]);
+/** A check stage's name, as `scripts/gates.ts` names the stage for a script. */
+const checkStage = (script: string): string => `bun scripts/${script}`;
 
-const GENERATED_CHECK_STAGE = "bun scripts/check-generated-files.ts";
-const PLUGIN_CHECK_STAGE = "bun scripts/check-plugin.ts";
+/** Stage names that belong to a docs-only run (plus any touched generators). */
+export const DOCS_CHECK_NAMES: ReadonlySet<string> = new Set(
+  [
+    "check-context-budget.ts",
+    "check-md-links.ts",
+    "check-instruction-paths.ts",
+    "check-skill-fallbacks.ts",
+    "check-md-tables.ts",
+    "check-glossary-coverage.ts",
+    "check-no-tracker-refs.ts",
+    "check-licences.ts",
+    "check-lifecycle-map.ts",
+    "check-changelog.ts",
+    "check-audit-fit.ts",
+    "change-areas.ts --check",
+    "check-generated-files.ts",
+    "check-roadmap.ts",
+    "check-voice.ts",
+  ].map(checkStage),
+);
+
+const GENERATED_CHECK_STAGE = checkStage("check-generated-files.ts");
+const PLUGIN_CHECK_STAGE = checkStage("check-plugin.ts");
 
 const normalize = (files: readonly string[]): string[] =>
   files.map((file) => file.replaceAll("\\", "/"));

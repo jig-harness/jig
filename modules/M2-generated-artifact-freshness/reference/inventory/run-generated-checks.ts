@@ -651,7 +651,11 @@ export async function main(
   const counts = await charge(() => {
     findings.push(...staleFindings(results));
     reportFindings(findings);
-    const selected = filter ? entries.filter(filter) : entries;
+    // The entries the run selected, as runChecks chose them: the filter is
+    // evaluated once, so the coverage reported is the coverage that ran.
+    const selected = filter
+      ? [...new Set(results.flatMap((result) => result.entries))]
+      : entries;
     return {
       selectedCount: selected.length,
       selectedOutputs: selected.reduce(

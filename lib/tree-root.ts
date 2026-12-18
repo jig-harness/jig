@@ -92,10 +92,16 @@ function forwardSignals(): void {
  * signalled on its own: the group it leads is the tree. On Windows `taskkill`
  * reaches the tree through the root, which is alive until its caller ends it.
  */
+/** How long `taskkill` may take to end a tree before the caller moves on. */
+const TASKKILL_TIMEOUT_MS = 10_000;
+
 function endTree(pid: number, signal: NodeJS.Signals): void {
   if (!POSIX) {
     // A tree already gone is the outcome wanted, so the result is not read.
-    Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"]);
+    // The deadline keeps a hung taskkill from blocking the caller's process.
+    Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], {
+      timeout: TASKKILL_TIMEOUT_MS,
+    });
     return;
   }
   try {
