@@ -25,21 +25,29 @@ function setting(value: unknown, source: string): string | undefined {
   return value.trim();
 }
 
-/** Whether `git` accepts the name as a branch: no option, range, reflog or lock spelling. */
-function isBranchName(name: string): boolean {
-  if (name.startsWith("-") || name === "@") return false;
+/** Why `git` refuses the name as a branch: no option, range, reflog or lock spelling. */
+function branchProblem(name: string): string | undefined {
+  if (name.startsWith("-") || name === "@") return "it reads as an option";
   const check = spawnSync("git", ["check-ref-format", `refs/heads/${name}`], {
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
     env: withoutLeakyGitEnv(),
   });
-  return check.status === 0;
+  if (check.error)
+    throw new JigError(
+      "config-invalid",
+      `could not run git to check ${JSON.stringify(name)}: ${check.error.message}`,
+    );
+  return check.status === 0
+    ? undefined
+    : `git refuses it as a ref name${(check.stderr ?? "").trim() ? `: ${check.stderr.trim()}` : ""}`;
 }
 
 function branchName(name: string, source: string): string {
-  if (!isBranchName(name))
+  const problem = branchProblem(name);
+  if (problem !== undefined)
     throw new JigError(
       "config-invalid",
-      `${source} is not a branch name: ${JSON.stringify(name)}`,
+      `${source} is not a branch name (${problem}): ${JSON.stringify(name)}`,
     );
   return name;
 }
@@ -83,7 +91,7 @@ export function resolveBaseRef(root: string, env: Env = process.env): string {
   if (configured !== undefined)
     return `${remote}/${branchName(configured, "repository.base_branch")}`;
   const derived = remoteHeadBranch(root, remote);
-  if (derived !== undefined && isBranchName(derived))
+  if (derived !== undefined && branchProblem(derived) === undefined)
     return `${remote}/${derived}`;
   return FALLBACK_BASE_REF;
 }
