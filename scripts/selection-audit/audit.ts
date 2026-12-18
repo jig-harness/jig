@@ -17,15 +17,19 @@ import { currentMs } from "../../plugin/shared/time.ts";
 import {
   type CommitSelection,
   commitSubject,
-  commitsInWindow,
   compareSelection,
+  compareText,
   REPO_ROOT,
   resolveCommit,
   selectionForCommit,
+  windowCommits,
 } from "./compare.ts";
 import {
   type AuditFailures,
+  DOWNLOAD_ENV,
   FAILED_JOBS_ENV,
+  type FailedProducers,
+  failedProducersFromRun,
   readAuditFailures,
 } from "./records.ts";
 import {
@@ -36,6 +40,8 @@ import {
   type WeeklyReplayResult,
 } from "./replay.ts";
 import { buildAuditReport } from "./report.ts";
+import { parseRunJobList } from "../nightly/results.ts";
+import { cell, code } from "../report-format.ts";
 import {
   githubSelectionTracking,
   reconcileSelectionMissIssue,
@@ -46,8 +52,8 @@ import {
 const USAGE =
   "usage: bun scripts/selection-audit/audit.ts --mode <main|nightly> [--results <dir>] [--nightly-results <dir>] [--base <ref>] [--head <ref>] [--since-hours <n>] [--window-base <ref>] [--failed-job <name>] [--weekly-replay] [--no-weekly-replay] [--replay-count <n>] [--no-issue]";
 
-/** Upstream jobs whose failure left no failure records for the audit. */
-export { FAILED_JOBS_ENV };
+/** Explicit failed producer names for local runs, and the download outcome. */
+export { DOWNLOAD_ENV, FAILED_JOBS_ENV };
 
 export class SelectionAuditError extends Error {}
 
@@ -67,7 +73,7 @@ export interface AuditRunOptions {
   failedJobs?: readonly string[];
   /** Commit before the nightly window starts (exclusive), from the previous nightly run. */
   windowBase?: string;
-  /** Reads the previous nightly run's head commit, when available. */
+  /** Reads the previous nightly run's verified checkpoint head, when available. */
   previousNightlyHeadFetcher?: () => string | undefined;
   env?: Record<string, string | undefined>;
   trackingPort?: SelectionTrackingPort;
@@ -100,7 +106,7 @@ const escapeData = (text: string) =>
 
 function normalizeFailedJobs(raw: readonly string[]): string[] {
   return [...new Set(raw.map((name) => name.trim()).filter(Boolean))].sort(
-    (a, b) => a.localeCompare(b),
+    compareText,
   );
 }
 
@@ -108,58 +114,151 @@ function parseFailedJobsEnv(raw: string | undefined): string[] {
   return raw ? normalizeFailedJobs(raw.split(/\s+/)) : [];
 }
 
-/** The previous completed nightly run's head on main, or `undefined`. */
-export function previousNightlyHead(
+/** The step name of the nightly's selection audit in `nightly.yml`. */
+export const NIGHTLY_AUDIT_STEP = "Audit narrowed selection";
+
+/** The previous nightly checkpoint: a completed audit with complete evidence. */
+export interface NightlyCheckpoint {
+  /** Head of the most recent completed nightly run whose audit completed with complete evidence. */
+  head?: string;
+  /** False when the previous runs could not be read, so no boundary can be trusted. */
+  complete: boolean;
+  reason?: string;
+}
+
+type AuditStepState = "verified" | "unverified" | "error";
+
+const stepSucceeded = (job: unknown, prefix: string): boolean => {
+  if (!isRecord(job) || !Array.isArray(job.steps)) return false;
+  return job.steps.some(
+    (step) =>
+      isRecord(step) &&
+      typeof step.name === "string" &&
+      step.name.startsWith(prefix) &&
+      step.conclusion === "success",
+  );
+};
+
+/** Whether a completed nightly run's audit step succeeded (complete evidence). */
+function runAuditVerified(
   repo: string,
-  currentRunId: string | undefined,
+  runId: number,
   api: GhTransport,
-  deadlineMs = 30_000,
-): string | undefined {
+  deadlineMs: number,
+): AuditStepState {
+  const res = api(
+    [`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`],
+    deadlineMs,
+  );
+  if (!res.ok) return "error";
+  const listed = parseRunJobList(res.stdout);
+  if (!listed.ok) return "error";
+  return listed.jobs.some((job) => stepSucceeded(job, NIGHTLY_AUDIT_STEP))
+    ? "verified"
+    : "unverified";
+}
+
+type CompletedNightlyRun = { id: number; head_sha: string };
+
+function isCompletedNightlyRun(run: unknown): run is CompletedNightlyRun {
+  return (
+    isRecord(run) &&
+    typeof run.id === "number" &&
+    typeof run.head_sha === "string" &&
+    run.status === "completed"
+  );
+}
+
+/** The previous nightly runs, or why they could not be read. */
+function previousNightlyRuns(
+  repo: string,
+  api: GhTransport,
+  deadlineMs: number,
+): unknown[] | string {
   const res = api(
     [
       `repos/${repo}/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=50`,
     ],
     deadlineMs,
   );
-  if (!res.ok) return undefined;
+  if (!res.ok)
+    return `the previous nightly runs could not be read: ${res.stderr.trim() || "no detail"}`;
   let value: unknown;
   try {
     value = JSON.parse(res.stdout);
   } catch (error) {
     swallow(error, "selection-audit: malformed JSON from GitHub API");
-    return undefined;
+    return "the previous nightly runs were not JSON";
   }
-  if (!isRecord(value) || !Array.isArray(value.workflow_runs)) return undefined;
-  for (const run of value.workflow_runs) {
-    if (
-      !isRecord(run) ||
-      typeof run.id !== "number" ||
-      typeof run.head_sha !== "string" ||
-      run.status !== "completed"
-    )
-      continue;
+  return isRecord(value) && Array.isArray(value.workflow_runs)
+    ? value.workflow_runs
+    : "the previous nightly runs were malformed";
+}
+
+/**
+ * The previous nightly run's head on main that recorded a completed audit
+ * with complete evidence. A cancelled run (no report job), an unverified
+ * audit, or a partial listing never becomes the checkpoint: the walk skips
+ * back to the last verified run so no unaudited range is excluded.
+ */
+export function previousNightlyHead(
+  repo: string,
+  currentRunId: string | undefined,
+  api: GhTransport,
+  deadlineMs = 30_000,
+): NightlyCheckpoint {
+  const runs = previousNightlyRuns(repo, api, deadlineMs);
+  if (typeof runs === "string") return { complete: false, reason: runs };
+  for (const run of runs) {
+    if (!isCompletedNightlyRun(run))
+      return { complete: false, reason: "a nightly run entry was malformed" };
     if (currentRunId && String(run.id) === currentRunId) continue;
-    return run.head_sha;
+    const state = runAuditVerified(repo, run.id, api, deadlineMs);
+    if (state === "error")
+      return {
+        complete: false,
+        reason: `the audit outcome of nightly run ${run.id} could not be read`,
+      };
+    if (state === "verified") return { head: run.head_sha, complete: true };
   }
-  return undefined;
+  return { complete: true };
+}
+
+interface WindowBase {
+  base?: string;
+  gaps: string[];
 }
 
 function resolveWindowBase(
   options: AuditRunOptions,
   env: Record<string, string | undefined>,
-): string | undefined {
-  if (options.mode !== "nightly") return undefined;
-  if (options.windowBase) return options.windowBase;
-  if (options.previousNightlyHeadFetcher)
-    return options.previousNightlyHeadFetcher();
+): WindowBase {
+  if (options.mode !== "nightly") return { gaps: [] };
+  if (options.windowBase) return { base: options.windowBase, gaps: [] };
+  if (options.previousNightlyHeadFetcher) {
+    const base = options.previousNightlyHeadFetcher();
+    return { ...(base ? { base } : {}), gaps: [] };
+  }
   const repo = env.GITHUB_REPOSITORY;
   const token = env.GH_TOKEN;
-  if (!repo || !token) return undefined;
-  return previousNightlyHead(
+  if (!repo || !token) return { gaps: [] };
+  const checkpoint = previousNightlyHead(
     repo,
     env.GITHUB_RUN_ID,
     ghProcess({ GH_TOKEN: token }),
   );
+  return {
+    ...(checkpoint.head ? { base: checkpoint.head } : {}),
+    gaps: checkpoint.complete
+      ? []
+      : [`previous nightly checkpoint: ${checkpoint.reason ?? "unavailable"}`],
+  };
+}
+
+interface CollectedSelections {
+  commits: CommitSelection[];
+  skipped?: string;
+  gaps: string[];
 }
 
 function collectCommitSelections(
@@ -167,13 +266,17 @@ function collectCommitSelections(
   headRef: string,
   headSha: string,
   options: AuditRunOptions,
-  windowBase: string | undefined,
-): { commits: CommitSelection[]; skipped?: string } {
+  windowBase: WindowBase,
+): CollectedSelections {
   if (options.mode === "main") {
     const baseRef = options.base ?? `${headRef}^1`;
     const baseSha = resolveCommit(root, baseRef);
     if (!baseSha)
-      return { commits: [], skipped: `no parent commit ${baseRef}` };
+      return {
+        commits: [],
+        skipped: `no parent commit ${baseRef}`,
+        gaps: windowBase.gaps,
+      };
     return {
       commits: [
         {
@@ -185,22 +288,19 @@ function collectCommitSelections(
           }),
         },
       ],
+      gaps: windowBase.gaps,
     };
   }
   const timeWindow = {
     sinceHours: options.sinceHours ?? 24,
     ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
   };
-  let windowCommits = windowBase
-    ? commitsInWindow(root, headSha, {
-        ...timeWindow,
-        sinceCommit: windowBase,
-      })
-    : [];
-  if (!windowCommits.length)
-    windowCommits = commitsInWindow(root, headSha, timeWindow);
+  const window = windowCommits(root, headSha, {
+    ...timeWindow,
+    ...(windowBase.base ? { sinceCommit: windowBase.base } : {}),
+  });
   return {
-    commits: windowCommits.map((c) => ({
+    commits: window.commits.map((c) => ({
       sha: c.sha,
       base: c.parent,
       subject: c.subject,
@@ -208,7 +308,46 @@ function collectCommitSelections(
         useWorktree: c.sha === headSha && headRef === "HEAD",
       }),
     })),
+    gaps: [...windowBase.gaps, ...window.gaps],
   };
+}
+
+function resolveFailedProducers(
+  options: AuditRunOptions,
+  env: Record<string, string | undefined>,
+): FailedProducers {
+  if (options.failedJobs)
+    return { names: normalizeFailedJobs(options.failedJobs), complete: true };
+  const repo = env.GITHUB_REPOSITORY;
+  const run = env.GITHUB_RUN_ID;
+  const token = env.GH_TOKEN;
+  if (repo && run && token)
+    return failedProducersFromRun(
+      repo,
+      run,
+      env.GITHUB_RUN_ATTEMPT,
+      ghProcess({ GH_TOKEN: token }),
+    );
+  return { names: parseFailedJobsEnv(env[FAILED_JOBS_ENV]), complete: true };
+}
+
+function evidenceGaps(
+  failures: AuditFailures,
+  failed: FailedProducers,
+  env: Record<string, string | undefined>,
+): string[] {
+  const gaps: string[] = [];
+  if (!failed.complete)
+    gaps.push(
+      `the run's failed jobs could not be determined: ${failed.reason ?? "unavailable"}`,
+    );
+  for (const name of failed.names)
+    if (!failures.producers.includes(name))
+      gaps.push(`failed job ${name} produced no failure records`);
+  const download = env[DOWNLOAD_ENV]?.trim();
+  if (download && download !== "success" && download !== "skipped")
+    gaps.push(`the failure-record download ended ${download}`);
+  return gaps;
 }
 
 function resolveFetcher(
@@ -279,13 +418,43 @@ function skippedOutput(
   skipped: string,
   headSha: string,
   start: number,
+  failures: AuditFailures,
+  failed: FailedProducers,
+  gaps: readonly string[],
 ): AuditRunOutput {
+  const observed = failures.tests.length + failures.packages.length;
+  const reasons = [...gaps];
+  if (failures.unreadable.length)
+    reasons.push(
+      `unreadable failure record file(s): ${failures.unreadable.join(", ")}`,
+    );
+  if (observed > 0 || failed.names.length > 0)
+    reasons.push(
+      `observed ${observed} full-run failure(s) from failed job(s) ${failed.names.join(", ") || "unknown"}, but no base commit was resolved to compare them against`,
+    );
+  const unverified = reasons.length > 0;
+  const headline = unverified
+    ? "**UNVERIFIED** (the full-run evidence is incomplete)"
+    : "no selection miss";
+  const lines = [
+    `## Selection audit (main): ${headline}`,
+    "",
+    `Commit ${code(headSha.slice(0, 12))} skipped (${cell(skipped)}).`,
+  ];
+  if (reasons.length)
+    lines.push(
+      "",
+      "The full-run evidence is incomplete, so the audit cannot tell whether narrowed selection missed a failure:",
+      "",
+      ...reasons.map((reason) => `- ${cell(reason)}`),
+    );
   return {
     hasMiss: false,
     skipped,
+    ...(unverified ? { unverified: true } : {}),
     elapsedMs: performance.now() - start,
-    reportText: `## Selection audit (main): skipped\n\nCommit \`${headSha.slice(0, 12)}\` skipped (${skipped}).\n`,
-    status: 0,
+    reportText: `${lines.join("\n")}\n`,
+    status: unverified ? 1 : 0,
   };
 }
 
@@ -310,19 +479,23 @@ export async function runSelectionAudit(
   if (!headSha)
     throw new SelectionAuditError(`cannot resolve head commit ${headRef}`);
 
-  const failedJobs = normalizeFailedJobs(
-    options.failedJobs ?? parseFailedJobsEnv(env[FAILED_JOBS_ENV]),
-  );
-  const { commits, skipped } = collectCommitSelections(
+  const failures = readFailuresForAudit(options);
+  const failed = resolveFailedProducers(options, env);
+  const {
+    commits,
+    skipped,
+    gaps: selectionGaps,
+  } = collectCommitSelections(
     root,
     headRef,
     headSha,
     options,
     resolveWindowBase(options, env),
   );
-  if (skipped) return skippedOutput(skipped, headSha, start);
+  const gaps = [...evidenceGaps(failures, failed, env), ...selectionGaps];
+  if (skipped)
+    return skippedOutput(skipped, headSha, start, failures, failed, gaps);
 
-  const failures = readFailuresForAudit(options);
   const comparison = compareSelection(
     commits.map((c) => c.selection),
     failures,
@@ -344,13 +517,12 @@ export async function runSelectionAudit(
     commits,
     comparison,
     unreadable: failures.unreadable,
-    ...(failedJobs.length ? { failedJobs } : {}),
+    ...(gaps.length ? { incomplete: gaps } : {}),
     ...(weeklyReplay ? { weeklyReplay } : {}),
   });
   const tracked = report.hasMiss
     ? await maybeReconcileIssue(report.text, options, env)
     : undefined;
-  const unreadable = failures.unreadable.length > 0;
   return {
     hasMiss: report.hasMiss,
     ...(report.unverified ? { unverified: true } : {}),
@@ -358,7 +530,7 @@ export async function runSelectionAudit(
     reportText: report.text,
     ...(tracked ? { trackingAction: tracked.action } : {}),
     ...(tracked?.issue ? { trackingIssueId: tracked.issue.id } : {}),
-    status: unreadable || report.unverified ? 1 : 0,
+    status: report.unverified ? 1 : 0,
   };
 }
 

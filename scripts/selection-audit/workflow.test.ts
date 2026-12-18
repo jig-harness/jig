@@ -20,7 +20,9 @@ import {
   withoutLeakyGitEnv,
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import {
+  AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
+  DOWNLOAD_ENV,
   FAILED_JOBS_ENV,
   readAuditFailures,
   withoutSelectionAuditEnv,
@@ -50,6 +52,49 @@ const readWorkflow = (file: string) =>
     jobs: Record<string, Job>;
   };
 
+const runIncludes = (needle: string) => (step: Step) =>
+  typeof step.run === "string" && step.run.includes(needle);
+
+const auditStepEnv = (step: Step | undefined): Record<string, unknown> =>
+  isRecord(step?.env) ? step.env : {};
+
+function expectDownloadOutcomeWired(step: Step | undefined): void {
+  const env = auditStepEnv(step);
+  expect(env[DOWNLOAD_ENV]).toBe(`\${{ steps.download.outcome }}`);
+  expect(env[FAILED_JOBS_ENV]).toBeUndefined();
+}
+
+function expectRecordSteps(
+  wf: { jobs: Record<string, Job> },
+  id: string,
+): void {
+  const jobSteps = (wf.jobs[id]?.steps ?? []).filter(isRecord);
+  const recordSteps = jobSteps.filter(
+    (s) => isRecord(s.env) && typeof s.env[AUDIT_RESULTS_ENV] === "string",
+  );
+  expect({ id, hasEnv: recordSteps.length > 0 }).toEqual({
+    id,
+    hasEnv: true,
+  });
+  for (const step of recordSteps) {
+    const env = auditStepEnv(step);
+    expect({
+      id,
+      hasProducer:
+        typeof env[AUDIT_PRODUCER_ENV] === "string" &&
+        env[AUDIT_PRODUCER_ENV].length > 0,
+    }).toEqual({ id, hasProducer: true });
+  }
+  const upload = jobSteps.find(
+    (s) =>
+      typeof s.uses === "string" &&
+      s.uses.startsWith("actions/upload-artifact@"),
+  );
+  expect(upload?.if).toBe(
+    `\${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`,
+  );
+}
+
 test("gates.yml wires main-only failure capture and a lightweight selection-audit job outside gates.needs", () => {
   const wf = readWorkflow("gates.yml");
   const auditJob = wf.jobs["selection-audit"];
@@ -59,54 +104,33 @@ test("gates.yml wires main-only failure capture and a lightweight selection-audi
   );
   expect(auditJob?.permissions).toEqual({
     contents: "read",
+    actions: "read",
     issues: "write",
   });
   // `gates` (the required branch-protection check) must not depend on `selection-audit`.
   expect(wf.jobs.gates?.needs).not.toContain("selection-audit");
 
   const steps = (auditJob?.steps ?? []).filter(isRecord);
+  const mainAudit = runIncludes("scripts/selection-audit/audit.ts --mode main");
+  expect(steps.some(mainAudit)).toBe(true);
+  // The audit step reads the run's failed job legs from the job listing
+  // (with actions: read) and the download outcome, so lost failure records
+  // from one leg or a failed download read as unverified instead of clean.
+  expectDownloadOutcomeWired(steps.find(mainAudit));
+  const downloadStep = steps.find((s) => s.id === "download");
+  expect(downloadStep).toBeDefined();
   expect(
-    steps.some(
-      (s) =>
-        typeof s.run === "string" &&
-        s.run.includes("scripts/selection-audit/audit.ts --mode main"),
-    ),
+    typeof downloadStep?.uses === "string" &&
+      downloadStep.uses.startsWith("actions/download-artifact@"),
   ).toBe(true);
-  // The audit step learns which upstream jobs failed, so lost failure
-  // records read as unverified instead of a clean run.
-  const auditStep = steps.find(
-    (s) =>
-      typeof s.run === "string" &&
-      s.run.includes("scripts/selection-audit/audit.ts --mode main"),
-  );
-  const auditEnv = isRecord(auditStep?.env) ? auditStep.env : {};
-  for (const job of ["areas", "gate-set", "drive-pr-suite", "formal-proofs"])
-    expect(String(auditEnv.JIG_SELECTION_AUDIT_FAILED_JOBS)).toContain(
-      `needs.${job}.result == 'failure'`,
-    );
   // Runs with Bun built-ins only — no `bun install` overhead on push to main.
-  expect(
-    steps.some(
-      (s) => typeof s.run === "string" && s.run.includes("bun install"),
-    ),
-  ).toBe(false);
+  expect(steps.some(runIncludes("bun install"))).toBe(false);
 
-  // Every full-run suite job records failures on push to main and uploads only on failure.
-  for (const id of ["gate-set", "drive-pr-suite", "formal-proofs"]) {
-    const jobSteps = (wf.jobs[id]?.steps ?? []).filter(isRecord);
-    const hasEnv = jobSteps.some(
-      (s) => isRecord(s.env) && typeof s.env[AUDIT_RESULTS_ENV] === "string",
-    );
-    expect({ id, hasEnv }).toEqual({ id, hasEnv: true });
-    const upload = jobSteps.find(
-      (s) =>
-        typeof s.uses === "string" &&
-        s.uses.startsWith("actions/upload-artifact@"),
-    );
-    expect(upload?.if).toBe(
-      `\${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}`,
-    );
-  }
+  // Every full-run suite job records failures on push to main, attributed
+  // to its own readable job name (the matrix leg that ran), and uploads only
+  // on failure.
+  for (const id of ["gate-set", "drive-pr-suite", "formal-proofs"])
+    expectRecordSteps(wf, id);
 });
 
 test("nightly.yml wires package failure capture and nightly/weekly selection audit in the report job", () => {
@@ -115,35 +139,23 @@ test("nightly.yml wires package failure capture and nightly/weekly selection aud
     isRecord,
   );
   const gatesStep = platformSteps.find((s) => s.run === "bun run gates");
-  expect(
-    isRecord(gatesStep?.env) ? gatesStep.env[AUDIT_RESULTS_ENV] : undefined,
-  ).toBe(`\${{ runner.temp }}/nightly-results/selection-audit`);
+  expect(auditStepEnv(gatesStep)[AUDIT_RESULTS_ENV]).toBe(
+    `\${{ runner.temp }}/nightly-results/selection-audit`,
+  );
 
   const reportSteps = (wf.jobs.report?.steps ?? []).filter(isRecord);
   const checkout = reportSteps.find(
     (s) => typeof s.uses === "string" && s.uses.startsWith("actions/checkout@"),
   );
-  expect(
-    isRecord(checkout?.with) ? Number(checkout.with["fetch-depth"]) : 0,
-  ).toBeGreaterThanOrEqual(20);
+  // Full history so a checkpoint beyond the time window stays reachable.
+  expect(isRecord(checkout?.with) ? checkout.with["fetch-depth"] : -1).toBe(0);
   const auditStep = reportSteps.find(
-    (s) =>
-      typeof s.run === "string" &&
-      s.run.includes("scripts/selection-audit/audit.ts --mode nightly"),
+    runIncludes("scripts/selection-audit/audit.ts --mode nightly"),
   );
   expect(auditStep).toBeDefined();
   // The audit runs even when the report step failed on incomplete results.
   expect(auditStep?.if).toBe(`\${{ !cancelled() }}`);
-  const auditEnv = isRecord(auditStep?.env) ? auditStep.env : {};
-  for (const job of [
-    "platform-gates",
-    "drive-pr-suite",
-    "drive-pr-suite-windows",
-    "website",
-  ])
-    expect(String(auditEnv.JIG_SELECTION_AUDIT_FAILED_JOBS)).toContain(
-      `needs.${job}.result == 'failure'`,
-    );
+  expectDownloadOutcomeWired(auditStep);
 });
 
 test("scripts/test.ts records failing tests when JIG_SELECTION_AUDIT_RESULTS is set and writes nothing on pass", () => {
@@ -182,6 +194,7 @@ test("scripts/test.ts records failing tests when JIG_SELECTION_AUDIT_RESULTS is 
         ...withoutLeakyGitEnv(process.env),
         RESOURCE_LOCK_BYPASS: "1",
         [AUDIT_RESULTS_ENV]: failOut,
+        [AUDIT_PRODUCER_ENV]: "gates (linux, tests 1)",
       },
     },
   );
@@ -190,6 +203,7 @@ test("scripts/test.ts records failing tests when JIG_SELECTION_AUDIT_RESULTS is 
   expect(recorded.unreadable).toEqual([]);
   expect(recorded.tests).toHaveLength(1);
   expect(recorded.tests[0]?.name).toBe("intentional failure");
+  expect(recorded.producers).toEqual(["gates (linux, tests 1)"]);
 
   const passOut = join(work, "out-pass");
   const passRun = spawnSync(
@@ -208,7 +222,9 @@ test("scripts/test.ts records failing tests when JIG_SELECTION_AUDIT_RESULTS is 
   expect(() => readdirSync(passOut)).toThrow();
   const envInput: Record<string, string | undefined> = {
     [AUDIT_RESULTS_ENV]: "/tmp/x",
+    [AUDIT_PRODUCER_ENV]: "gates (linux, checks)",
     [FAILED_JOBS_ENV]: "gate-set",
+    [DOWNLOAD_ENV]: "failure",
     KEEP: "1",
   };
   expect(withoutSelectionAuditEnv(envInput)).toEqual({ KEEP: "1" });

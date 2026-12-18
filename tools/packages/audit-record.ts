@@ -12,6 +12,9 @@ import { type EvidenceKey, keyId } from "./select.ts";
 /** Directory where full runs record failures for the selection audit. */
 export const AUDIT_RESULTS_ENV = "JIG_SELECTION_AUDIT_RESULTS";
 
+/** The producer (Actions job name, matrix leg included) a record is attributed to. */
+export const AUDIT_PRODUCER_ENV = "JIG_SELECTION_AUDIT_PRODUCER";
+
 /** One failing package evidence task observed in a full run. */
 export interface PackageTaskFailure {
   package: string;
@@ -153,7 +156,11 @@ export function recordPackageFailures(
   try {
     const packages = extractPackageFailures(input);
     if (!packages.length) return;
-    const job = env.JIG_NIGHTLY_JOB || env.GITHUB_JOB || undefined;
+    const job =
+      env[AUDIT_PRODUCER_ENV] ||
+      env.JIG_NIGHTLY_JOB ||
+      env.GITHUB_JOB ||
+      undefined;
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `package-failures-${crypto.randomUUID()}.json`);
     writeFileSync(

@@ -13,17 +13,16 @@
 // read the run's jobs and write issues.
 import { appendFileSync } from "node:fs";
 import { cli, strictOptions } from "../../lib/cli.ts";
-import { isRecord } from "../../lib/record.ts";
 import {
   ghProcess,
   type GhTransport,
 } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { NightlyError, type TestId } from "./baseline.ts";
 import type { NightlyResult, StaleEntry } from "./classify.ts";
-import { readResults } from "./results.ts";
+import { parseRunJobList, readResults } from "./results.ts";
 import { githubTracking, reconcileTrackingIssue } from "./tracking-issue.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
-import { capLines, cell, code, cutBody, LIST_LIMIT } from "../report-format.ts";
+import { cell, code, cutBody, LIST_LIMIT } from "../report-format.ts";
 
 export { code, LIST_LIMIT, readResults };
 
@@ -64,20 +63,11 @@ export function listJobs(
     throw new NightlyError(
       `the run's jobs could not be listed: ${result.stderr}`,
     );
-  const value: unknown = JSON.parse(result.stdout);
-  if (
-    !isRecord(value) ||
-    !Array.isArray(value.jobs) ||
-    value.total_count !== value.jobs.length ||
-    !value.jobs.every(
-      (job) =>
-        isRecord(job) &&
-        typeof job.name === "string" &&
-        typeof job.status === "string",
-    )
-  )
-    throw new NightlyError("the run's job listing is malformed or incomplete");
-  return (value.jobs as Job[]).filter((job) => job.status === "completed");
+  const listed = parseRunJobList(result.stdout);
+  if (!listed.ok) throw new NightlyError(listed.reason);
+  return (listed.jobs as unknown as Job[]).filter(
+    (job) => job.status === "completed",
+  );
 }
 
 type Listed = TestId & Partial<StaleEntry> & { platform?: string };
@@ -86,7 +76,10 @@ const line = (test: Listed) =>
   `- ${code(test.file)}: ${code(test.name)}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
 
 function capped(tests: Listed[]): string[] {
-  return capLines(tests.map(line));
+  const shown = tests.slice(0, LIST_LIMIT).map(line);
+  if (tests.length > LIST_LIMIT)
+    shown.push(`- and ${tests.length - LIST_LIMIT} more`);
+  return shown;
 }
 
 function minutes(job: Job): string {

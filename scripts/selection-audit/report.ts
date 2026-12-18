@@ -149,8 +149,8 @@ export interface AuditReportInput {
   commits: readonly CommitSelection[];
   comparison: AuditComparison;
   unreadable: readonly string[];
-  /** Upstream jobs that failed; zero records from them leaves the audit unverified. */
-  failedJobs?: readonly string[];
+  /** Evidence gaps (failed producers with no records, failed download, incomplete window, ...). */
+  incomplete?: readonly string[];
   weeklyReplay?: WeeklyReplayResult;
 }
 
@@ -171,12 +171,15 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
     input.comparison.missedTests.length +
     input.comparison.coveredPackages.length +
     input.comparison.missedPackages.length;
-  const failedJobs = input.failedJobs ?? [];
-  const unverified = failedJobs.length > 0 && totalObserved === 0;
+  const incomplete = input.incomplete ?? [];
+  const unverified =
+    incomplete.length > 0 ||
+    input.unreadable.length > 0 ||
+    (input.weeklyReplay?.unverified.length ?? 0) > 0;
   const headline = hasMiss
     ? "**SELECTION MISS DETECTED**"
     : unverified
-      ? `**UNVERIFIED** (no failure records from failed job(s) ${failedJobs.join(", ")})`
+      ? "**UNVERIFIED** (the full-run evidence is incomplete)"
       : "no selection miss";
 
   const out: string[] = [
@@ -187,10 +190,12 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
     ...formatCommitTable(input.commits),
     "",
     `Observed ${totalObserved} full-run failure(s): ${input.comparison.coveredTests.length} test(s) and ${input.comparison.coveredPackages.length} package task(s) inside selection; ${input.comparison.missedTests.length} test(s) and ${input.comparison.missedPackages.length} package task(s) outside selection.`,
-    ...(unverified
+    ...(incomplete.length
       ? [
           "",
-          `Failed job(s) ${failedJobs.join(", ")} produced no failure records, so the audit cannot tell whether narrowed selection missed a failure.`,
+          "The full-run evidence is incomplete, so the audit cannot tell whether narrowed selection missed a failure:",
+          "",
+          ...capLines(incomplete.map((gap) => `- ${cell(gap)}`)),
         ]
       : []),
     ...formatMissSections(input.comparison),

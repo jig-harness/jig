@@ -39,6 +39,10 @@ import {
 /** Raised when the selection audit cannot inspect a git revision or catalog. */
 export class SelectionCompareError extends Error {}
 
+/** Code-point ordering so sorted listings never depend on the host locale. */
+export const compareText = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0;
+
 /** What a commit's narrowed PR selection covers for both tests and packages. */
 export interface ComputedSelection {
   /** Changed files between base and head (old and new paths for renames). */
@@ -157,8 +161,8 @@ function collectMatrixPaths(plan: ReturnType<typeof planChange>): {
     }
   }
   return {
-    testDirs: [...testDirs].sort((a, b) => a.localeCompare(b)),
-    testFiles: [...testFiles].sort((a, b) => a.localeCompare(b)),
+    testDirs: [...testDirs].sort(compareText),
+    testFiles: [...testFiles].sort(compareText),
   };
 }
 
@@ -176,8 +180,8 @@ function collectSeparateSuites(
     }
   }
   return {
-    separateSuiteDirs: [...all].sort((a, b) => a.localeCompare(b)),
-    selectedSeparateSuiteDirs: [...selected].sort((a, b) => a.localeCompare(b)),
+    separateSuiteDirs: [...all].sort(compareText),
+    selectedSeparateSuiteDirs: [...selected].sort(compareText),
   };
 }
 
@@ -196,7 +200,7 @@ export function buildSelection(input: {
   const { separateSuiteDirs, selectedSeparateSuiteDirs } =
     collectSeparateSuites(doc, new Set(plan.areas));
   return {
-    changedFiles: [...changedFiles].sort((a, b) => a.localeCompare(b)),
+    changedFiles: [...changedFiles].sort(compareText),
     areas: plan.areas,
     wholeTestSuite: runsWholeSuite(plan.matrix),
     testDirs,
@@ -204,10 +208,8 @@ export function buildSelection(input: {
     separateSuiteDirs,
     selectedSeparateSuiteDirs,
     allPackages: packageSelection.all,
-    packages: [...packageSelection.packages].sort((a, b) => a.localeCompare(b)),
-    packageTasks: packageSelection.required
-      .map(keyId)
-      .sort((a, b) => a.localeCompare(b)),
+    packages: [...packageSelection.packages].sort(compareText),
+    packageTasks: packageSelection.required.map(keyId).sort(compareText),
   };
 }
 
@@ -448,16 +450,34 @@ export function commitSubject(root: string, rev: string): string {
   return git(root, ["log", "-1", "--format=%s", rev]).trim();
 }
 
-function isAncestor(
+type Ancestry = "ancestor" | "unrelated" | "error";
+
+/**
+ * Whether `ancestor` is an ancestor of `descendant`. Exit `1` is the only
+ * "not an ancestor": any other failure (a missing object in a shallow clone,
+ * a bad revision) cannot be told apart from it and is an error.
+ */
+function ancestorRelation(
   root: string,
   ancestor: string,
   descendant: string,
-): boolean {
+): Ancestry {
   const proc = Bun.spawnSync(
     ["git", "-C", root, "merge-base", "--is-ancestor", ancestor, descendant],
     { env: gitEnv(), stdout: "pipe", stderr: "pipe" },
   );
-  return proc.exitCode === 0;
+  if (proc.exitCode === 0) return "ancestor";
+  if (proc.exitCode === 1) return "unrelated";
+  return "error";
+}
+
+/** Whether the checkout has truncated history (a shallow clone). */
+function isShallowRepo(root: string): boolean {
+  const proc = Bun.spawnSync(
+    ["git", "-C", root, "rev-parse", "--is-shallow-repository"],
+    { env: gitEnv(), stdout: "pipe", stderr: "pipe" },
+  );
+  return proc.exitCode === 0 && proc.stdout.toString().trim() === "true";
 }
 
 interface WindowCommit {
@@ -470,8 +490,10 @@ interface WindowCommit {
 interface WindowPage {
   commits: WindowCommit[];
   reachedBase: boolean;
-  /** The first parent of the page's last commit and its timestamp. */
-  next?: { parent: string; timestamp: number };
+  /** The first parent of the page's last commit (start of the next page). */
+  next?: { parent: string };
+  /** A commit with no parent (the repository root or a shallow-clone boundary). */
+  boundary: boolean;
   full: boolean;
 }
 
@@ -491,26 +513,34 @@ function readWindowPage(
   const lines = raw.split(/\r?\n/).filter(Boolean);
   const commits: WindowCommit[] = [];
   let reachedBase = false;
+  let boundary = false;
   let next: WindowPage["next"];
   for (const line of lines) {
     const [sha, parents, ct, ...rest] = line.split("\x1f");
     const parent = (parents ?? "").trim().split(/\s+/)[0] ?? "";
-    if (sha && sha === sinceCommit) {
+    if (!sha) continue;
+    if (sha === sinceCommit) {
       reachedBase = true;
       break;
     }
-    next = { parent, timestamp: Number(ct) };
-    if (sha && parent)
-      commits.push({
-        sha,
-        parent,
-        timestamp: Number(ct),
-        subject: rest.join("\x1f"),
-      });
+    // A commit with no parent ends the available history; the caller cannot
+    // tell a repository root from a shallow clone's grafted boundary.
+    if (!parent) {
+      boundary = true;
+      break;
+    }
+    next = { parent };
+    commits.push({
+      sha,
+      parent,
+      timestamp: Number(ct),
+      subject: rest.join("\x1f"),
+    });
   }
   return {
     commits,
     reachedBase,
+    boundary,
     full: lines.length >= pageSize,
     ...(next ? { next } : {}),
   };
@@ -528,26 +558,121 @@ function mergeWindowPage(
   }
 }
 
-function nextWindowCursor(
-  page: WindowPage,
-  sinceCommit: string | undefined,
-  cutoffSec: number,
+export interface WindowCommits {
+  commits: Array<{ sha: string; parent: string; subject: string }>;
+  /** Reasons the window cannot be established as complete (missing or unreachable checkpoint, shallow history). */
+  gaps: string[];
+}
+
+/** Resolve a checkpoint ref to a local ancestor of `head`, or record why not. */
+function resolveCheckpoint(
+  root: string,
+  head: string,
+  ref: string,
+  gaps: string[],
 ): string | undefined {
-  if (page.reachedBase || !page.next?.parent) return undefined;
-  if (sinceCommit) return page.next.parent;
-  // `git log` lists commits newest first: once this page reaches past the
-  // cutoff, no older page can fall inside the time window.
-  if (!page.full || page.next.timestamp < cutoffSec) return undefined;
-  return page.next.parent;
+  const resolved = resolveCommit(root, ref);
+  if (!resolved) {
+    gaps.push(`window checkpoint ${ref} does not resolve`);
+    return undefined;
+  }
+  const relation = ancestorRelation(root, resolved, head);
+  if (relation === "ancestor") return resolved;
+  gaps.push(
+    relation === "unrelated"
+      ? `window checkpoint ${ref} is not an ancestor of ${head}; fell back to the time window`
+      : `cannot tell whether window checkpoint ${ref} is an ancestor of ${head}; fell back to the time window`,
+  );
+  return undefined;
+}
+
+interface FirstParentWalk {
+  commits: WindowCommit[];
+  reachedBase: boolean;
+  boundary: boolean;
+}
+
+/** Page the first-parent history until the checkpoint, the end of history, or a partial page. */
+function walkFirstParent(
+  root: string,
+  head: string,
+  sinceCommit: string | undefined,
+  pageSize: number,
+): FirstParentWalk {
+  const seen = new Set<string>();
+  const walk: FirstParentWalk = {
+    commits: [],
+    reachedBase: false,
+    boundary: false,
+  };
+  let cursor: string | undefined = head;
+  while (cursor) {
+    const page = readWindowPage(root, cursor, pageSize, sinceCommit);
+    walk.reachedBase ||= page.reachedBase;
+    walk.boundary ||= page.boundary;
+    mergeWindowPage(page, seen, walk.commits);
+    if (page.reachedBase || page.boundary || !page.full || !page.next?.parent)
+      break;
+    cursor = page.next.parent;
+  }
+  return walk;
 }
 
 /**
  * Commits merged onto `head` in the window — since `sinceCommit` (exclusive)
- * when it is an ancestor of `head`, otherwise within the last `sinceHours`
- * hours — each paired with its first parent. The first-parent walk pages
- * `pageSize` commits at a time so no commit in the window is dropped, and
- * falls back to `[head]` if no commit falls inside the time window.
+ * when it resolves to an ancestor of `head`, otherwise within the last
+ * `sinceHours` hours — each paired with its first parent. The walk pages
+ * `pageSize` commits at a time and continues until it reaches the checkpoint,
+ * the available history ends, or the page is not full: first-parent commit
+ * timestamps are not guaranteed to descend, so a timestamp alone never ends
+ * the walk. `gaps` names every reason the window cannot be called complete.
  */
+export function windowCommits(
+  root: string,
+  head: string,
+  options: {
+    sinceHours?: number;
+    sinceCommit?: string;
+    pageSize?: number;
+    nowMs?: number;
+  } = {},
+): WindowCommits {
+  const sinceHours = options.sinceHours ?? 24;
+  const pageSize = options.pageSize ?? 100;
+  const nowSec = Math.floor((options.nowMs ?? currentMs()) / 1000);
+  const cutoffSec = nowSec - Math.max(1, sinceHours) * 3600;
+  const gaps: string[] = [];
+  const sinceCommit = options.sinceCommit
+    ? resolveCheckpoint(root, head, options.sinceCommit, gaps)
+    : undefined;
+  const walk = walkFirstParent(root, head, sinceCommit, pageSize);
+  if (sinceCommit && !walk.reachedBase)
+    gaps.push(
+      `first-parent history ends before window checkpoint ${options.sinceCommit}; the window may be incomplete`,
+    );
+  if (!sinceCommit && walk.boundary && isShallowRepo(root))
+    gaps.push(
+      "first-parent history is shallow; the time window may be incomplete",
+    );
+  const inWindow = sinceCommit
+    ? walk.commits
+    : walk.commits.filter((c) => c.timestamp >= cutoffSec);
+  const chosen = inWindow.length
+    ? inWindow
+    : sinceCommit
+      ? []
+      : walk.commits.slice(0, 1);
+  return {
+    commits: chosen.map(({ sha, parent, subject }) => ({
+      sha,
+      parent,
+      subject,
+    })),
+    gaps,
+  };
+}
+
+/** `windowCommits(...).commits`, for callers that need only the commits. */
 export function commitsInWindow(
   root: string,
   head: string,
@@ -558,27 +683,7 @@ export function commitsInWindow(
     nowMs?: number;
   } = {},
 ): Array<{ sha: string; parent: string; subject: string }> {
-  const sinceHours = options.sinceHours ?? 24;
-  const pageSize = options.pageSize ?? 20;
-  const nowSec = Math.floor((options.nowMs ?? currentMs()) / 1000);
-  const cutoffSec = nowSec - Math.max(1, sinceHours) * 3600;
-  const sinceCommit =
-    options.sinceCommit && isAncestor(root, options.sinceCommit, head)
-      ? options.sinceCommit
-      : undefined;
-  const all: WindowCommit[] = [];
-  const seen = new Set<string>();
-  let cursor: string | undefined = head;
-  while (cursor) {
-    const page = readWindowPage(root, cursor, pageSize, sinceCommit);
-    mergeWindowPage(page, seen, all);
-    cursor = nextWindowCursor(page, sinceCommit, cutoffSec);
-  }
-  const inWindow = sinceCommit
-    ? all
-    : all.filter((c) => c.timestamp >= cutoffSec);
-  const chosen = inWindow.length ? inWindow : all.slice(0, 1);
-  return chosen.map(({ sha, parent, subject }) => ({ sha, parent, subject }));
+  return windowCommits(root, head, options).commits;
 }
 
 export const REPO_ROOT = join(import.meta.dir, "..", "..");

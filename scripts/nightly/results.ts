@@ -40,6 +40,41 @@ function isResult(value: unknown): value is NightlyResult {
   return named && where && ended && said && listsTests(value);
 }
 
+/** The run's job listing: the run's jobs, or why it could not be read. */
+export type RunJobList =
+  | { ok: true; jobs: Array<Record<string, unknown>> }
+  | { ok: false; reason: string };
+
+/**
+ * Parse a workflow run's job listing response; every job entry must be well
+ * formed and the listing complete, or the run's failed jobs cannot be told.
+ */
+export function parseRunJobList(stdout: string): RunJobList {
+  let value: unknown;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    return { ok: false, reason: "the run's job listing was not JSON" };
+  }
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.jobs) ||
+    value.total_count !== value.jobs.length ||
+    !value.jobs.every(
+      (job) =>
+        isRecord(job) &&
+        typeof job.name === "string" &&
+        typeof job.status === "string" &&
+        (job.conclusion === null || typeof job.conclusion === "string"),
+    )
+  )
+    return {
+      ok: false,
+      reason: "the run's job listing was malformed or incomplete",
+    };
+  return { ok: true, jobs: value.jobs as Array<Record<string, unknown>> };
+}
+
 /** Every result file in `dir`; one that cannot be read is named in `unreadable`. */
 export function readResults(dir: string): {
   results: NightlyResult[];

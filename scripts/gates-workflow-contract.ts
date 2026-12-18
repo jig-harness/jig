@@ -59,10 +59,14 @@ const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
 };
 // Main-only failure recording for the selection audit (scripts/selection-audit/):
 // writes failed test names on push to main and never alters a suite's exit status.
-// Only a non-nightly step may set it; a nightly step's push expression never fires.
+// Only a non-nightly step may set either; a nightly step's push expression never
+// fires. The producer is the job's own readable name, so a record is attributed
+// to the matrix leg that wrote it.
 const AUDIT_STEP_ENV: Record<string, RegExp> = {
   JIG_SELECTION_AUDIT_RESULTS:
     /^\$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,
+  JIG_SELECTION_AUDIT_PRODUCER:
+    /^(?:drive-pr suite \(linux, \$\{\{ matrix\.shard \}\}\/4\)|gates \(linux, \$\{\{ matrix\.part \}\}\$\{\{ matrix\.shard && format\(', \{0\}', matrix\.shard\) \|\| '' \}\}\))$/,
 };
 export function nightlyEnvAllowed(
   env: unknown,

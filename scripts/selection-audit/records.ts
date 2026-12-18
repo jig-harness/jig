@@ -14,24 +14,33 @@ import { isRecord } from "../../lib/record.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { parseJunitReport } from "../../plugin/shared/junit-report.ts";
 import {
+  AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
   extractPackageFailures,
   type PackageTaskFailure,
   recordPackageFailures,
 } from "../../tools/packages/audit-record.ts";
 import { keyId } from "../../tools/packages/select.ts";
+import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { outcomes } from "../nightly/classify.ts";
-import { readResults as readNightlyResults } from "../nightly/results.ts";
+import {
+  parseRunJobList,
+  readResults as readNightlyResults,
+} from "../nightly/results.ts";
 
 export {
+  AUDIT_PRODUCER_ENV,
   AUDIT_RESULTS_ENV,
   extractPackageFailures,
   type PackageTaskFailure,
   recordPackageFailures,
 };
 
-/** Upstream jobs whose failure left no failure records for the audit. */
+/** Explicit override listing failed producer (job) names, for local runs. */
 export const FAILED_JOBS_ENV = "JIG_SELECTION_AUDIT_FAILED_JOBS";
+
+/** The workflow's failure-record download outcome (`actions/download-artifact`). */
+export const DOWNLOAD_ENV = "JIG_SELECTION_AUDIT_DOWNLOAD";
 
 /** One failing test observed in a full run. */
 export interface TestFailure {
@@ -53,15 +62,23 @@ export interface AuditFailures {
   tests: TestFailure[];
   packages: PackageTaskFailure[];
   unreadable: string[];
+  /** Job names that supplied at least one readable failure record. */
+  producers: string[];
 }
 
 type Env = Record<string, string | undefined>;
+
+/** Code-point ordering so sorted listings never depend on the host locale. */
+const compareText = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0;
 
 /** Strip the audit-results directory and failed-job names so nested test subprocesses never write into CI's folder or read CI's jobs. */
 export function withoutSelectionAuditEnv<T extends Env>(env: T): T {
   const clean = { ...env };
   delete clean[AUDIT_RESULTS_ENV];
   delete clean[FAILED_JOBS_ENV];
+  delete clean[DOWNLOAD_ENV];
+  delete clean[AUDIT_PRODUCER_ENV];
   return clean;
 }
 
@@ -93,7 +110,11 @@ export function recordTestFailures(
   if (!dir) return;
   try {
     const report = parseJunitReport(readFileSync(junitPath, "utf8"));
-    const job = env.JIG_NIGHTLY_JOB || env.GITHUB_JOB || undefined;
+    const job =
+      env[AUDIT_PRODUCER_ENV] ||
+      env.JIG_NIGHTLY_JOB ||
+      env.GITHUB_JOB ||
+      undefined;
     const seen = new Set<string>();
     const tests: TestFailure[] = [];
     for (const outcome of outcomes(report)) {
@@ -139,26 +160,47 @@ function isAuditRecord(value: unknown): value is SelectionAuditRecord {
   return false;
 }
 
-function mergeAuditRecord(
+function addProducer(producers: Set<string>, job: string | undefined): void {
+  if (job) producers.add(job);
+}
+
+function mergeTests(
   parsed: SelectionAuditRecord,
   testsByKey: Map<string, TestFailure>,
-  pkgsByKey: Map<string, PackageTaskFailure>,
+  producers: Set<string>,
 ): void {
   for (const test of parsed.tests ?? []) {
     const file = normalizePath(test.file);
     const key = `${file}\0${test.name}`;
     const job = test.job ?? parsed.job;
-    if (!testsByKey.has(key))
-      testsByKey.set(key, {
-        file,
-        name: test.name,
-        ...(job ? { job } : {}),
-      });
+    addProducer(producers, job);
+    if (testsByKey.has(key)) continue;
+    testsByKey.set(key, { file, name: test.name, ...(job ? { job } : {}) });
   }
+}
+
+function mergePackages(
+  parsed: SelectionAuditRecord,
+  pkgsByKey: Map<string, PackageTaskFailure>,
+): void {
   for (const pkg of parsed.packages ?? []) {
     const key = keyId(pkg);
     if (!pkgsByKey.has(key)) pkgsByKey.set(key, pkg);
   }
+}
+
+function mergeAuditRecord(
+  parsed: SelectionAuditRecord,
+  testsByKey: Map<string, TestFailure>,
+  pkgsByKey: Map<string, PackageTaskFailure>,
+  producers: Set<string>,
+): void {
+  const hasTests = (parsed.tests?.length ?? 0) > 0;
+  const hasPackages = (parsed.packages?.length ?? 0) > 0;
+  if (!hasTests && !hasPackages) return;
+  addProducer(producers, parsed.job);
+  mergeTests(parsed, testsByKey, producers);
+  mergePackages(parsed, pkgsByKey);
 }
 
 function readAuditDir(
@@ -166,16 +208,17 @@ function readAuditDir(
   testsByKey: Map<string, TestFailure>,
   pkgsByKey: Map<string, PackageTaskFailure>,
   unreadable: string[],
+  producers: Set<string>,
 ): void {
   if (!existsSync(dir)) return;
   const files = readdirSync(dir)
     .filter((file) => file.endsWith(".json"))
-    .sort();
+    .sort(compareText);
   for (const name of files) {
     try {
       const parsed: unknown = JSON.parse(readFileSync(join(dir, name), "utf8"));
       if (isAuditRecord(parsed))
-        mergeAuditRecord(parsed, testsByKey, pkgsByKey);
+        mergeAuditRecord(parsed, testsByKey, pkgsByKey, producers);
       else unreadable.push(name);
     } catch {
       unreadable.push(name);
@@ -188,6 +231,29 @@ function readAuditDir(
  * and/or a nightly-results directory (taking only unrecorded `newFailures`
  * from nightly results, plus any `selection-audit/` subdirectory inside it).
  */
+function readNightlyFailures(
+  dir: string,
+  testsByKey: Map<string, TestFailure>,
+  pkgsByKey: Map<string, PackageTaskFailure>,
+  unreadable: string[],
+  producers: Set<string>,
+): void {
+  const nightly = readNightlyResults(dir);
+  unreadable.push(...nightly.unreadable);
+  for (const result of nightly.results) {
+    if (result.newFailures.length > 0) producers.add(result.job);
+    for (const failure of result.newFailures) {
+      const file = normalizePath(failure.file);
+      const key = `${file}\0${failure.name}`;
+      if (!testsByKey.has(key))
+        testsByKey.set(key, { file, name: failure.name, job: result.job });
+    }
+  }
+  const nested = join(dir, "selection-audit");
+  if (existsSync(nested))
+    readAuditDir(nested, testsByKey, pkgsByKey, unreadable, producers);
+}
+
 export function readAuditFailures(dirs: {
   auditDir?: string;
   nightlyDir?: string;
@@ -195,37 +261,73 @@ export function readAuditFailures(dirs: {
   const testsByKey = new Map<string, TestFailure>();
   const pkgsByKey = new Map<string, PackageTaskFailure>();
   const unreadable: string[] = [];
+  const producers = new Set<string>();
 
   if (dirs.auditDir)
-    readAuditDir(dirs.auditDir, testsByKey, pkgsByKey, unreadable);
-
-  if (dirs.nightlyDir && existsSync(dirs.nightlyDir)) {
-    const nightly = readNightlyResults(dirs.nightlyDir);
-    unreadable.push(...nightly.unreadable);
-    for (const result of nightly.results) {
-      for (const failure of result.newFailures) {
-        const file = normalizePath(failure.file);
-        const key = `${file}\0${failure.name}`;
-        if (!testsByKey.has(key))
-          testsByKey.set(key, {
-            file,
-            name: failure.name,
-            job: result.job,
-          });
-      }
-    }
-    const nested = join(dirs.nightlyDir, "selection-audit");
-    if (existsSync(nested))
-      readAuditDir(nested, testsByKey, pkgsByKey, unreadable);
-  }
+    readAuditDir(dirs.auditDir, testsByKey, pkgsByKey, unreadable, producers);
+  if (dirs.nightlyDir && existsSync(dirs.nightlyDir))
+    readNightlyFailures(
+      dirs.nightlyDir,
+      testsByKey,
+      pkgsByKey,
+      unreadable,
+      producers,
+    );
 
   return {
     tests: [...testsByKey.values()].sort(
-      (a, b) => a.file.localeCompare(b.file) || a.name.localeCompare(b.name),
+      (a, b) => compareText(a.file, b.file) || compareText(a.name, b.name),
     ),
     packages: [...pkgsByKey.values()].sort((a, b) =>
-      keyId(a).localeCompare(keyId(b)),
+      compareText(keyId(a), keyId(b)),
     ),
     unreadable,
+    producers: [...producers].sort(compareText),
   };
+}
+
+/** A run's failed jobs (matrix legs included) as its job listing gives them. */
+export interface FailedProducers {
+  names: string[];
+  /** False when the run's failed jobs could not be determined; `names` is then empty. */
+  complete: boolean;
+  reason?: string;
+}
+
+const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
+
+/**
+ * Read the failed jobs of a workflow run from its job listing. Every failed
+ * matrix leg is its own producer named by its job name, so a lost artifact
+ * from one leg cannot be counted as verified by another leg's records.
+ */
+export function failedProducersFromRun(
+  repo: string,
+  runId: string,
+  attempt: string | undefined,
+  api: GhTransport,
+  deadlineMs = 30_000,
+): FailedProducers {
+  const path = attempt
+    ? `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
+    : `repos/${repo}/actions/runs/${runId}/jobs?per_page=100`;
+  const res = api([path], deadlineMs);
+  if (!res.ok)
+    return {
+      names: [],
+      complete: false,
+      reason: `the run's jobs could not be listed: ${res.stderr.trim() || "no detail"}`,
+    };
+  const listed = parseRunJobList(res.stdout);
+  if (!listed.ok) return { names: [], complete: false, reason: listed.reason };
+  const names = new Set<string>();
+  for (const job of listed.jobs) {
+    if (
+      job.status === "completed" &&
+      typeof job.conclusion === "string" &&
+      !PASSING_CONCLUSIONS.has(job.conclusion)
+    )
+      names.add(job.name as string);
+  }
+  return { names: [...names].sort(compareText), complete: true };
 }

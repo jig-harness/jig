@@ -293,7 +293,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 50
+          # Full first-parent history, so the selection audit can reach the
+          # previous verified nightly checkpoint however long the gap was.
+          fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       # The reporter's tests load the baseline check's parser.
@@ -321,5 +323,5 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-          JIG_SELECTION_AUDIT_FAILED_JOBS: ${{ needs.platform-gates.result == 'failure' && 'platform-gates' || '' }} ${{ needs.drive-pr-suite.result == 'failure' && 'drive-pr-suite' || '' }} ${{ needs.drive-pr-suite-windows.result == 'failure' && 'drive-pr-suite-windows' || '' }} ${{ needs.website.result == 'failure' && 'website' || '' }}
+          JIG_SELECTION_AUDIT_DOWNLOAD: ${{ steps.download.outcome }}
         run: bun scripts/selection-audit/audit.ts --mode nightly --nightly-results "$RUNNER_TEMP/nightly-results"

@@ -17,6 +17,7 @@ import {
 } from "./compare.ts";
 import {
   type AuditFailures,
+  failedProducersFromRun,
   type PackageTaskFailure,
   readAuditFailures,
   type TestFailure,
@@ -36,6 +37,8 @@ export interface FullRunOutcome {
   failures?: AuditFailures;
   /** True when the full run failed but uploaded no selection-audit artifacts (e.g. non-test check or pre-audit run). */
   noArtifacts?: boolean;
+  /** Why the evidence is incomplete (download, extraction, parse or producer gaps). */
+  evidenceGaps?: string[];
 }
 
 export type FullRunFetcher = (sha: string) => FullRunOutcome;
@@ -97,12 +100,21 @@ export function selectReplayCommits(
   return selected;
 }
 
-function unverifiedReason(fullRun: FullRunOutcome): string | undefined {
+function unverifiedReasons(fullRun: FullRunOutcome): string[] {
+  const reasons: string[] = [...(fullRun.evidenceGaps ?? [])];
   if (fullRun.status === "missing")
-    return "no completed gates.yml push run on main was found";
+    reasons.unshift("no completed gates.yml push run on main was found");
   if (fullRun.status === "failed" && !fullRun.failures)
-    return "the full run failed with no failure records (artifacts missing or expired after 7 days)";
-  return undefined;
+    reasons.unshift(
+      "the full run failed with no failure records (artifacts missing or expired after 7 days)",
+    );
+  if (fullRun.failures) {
+    for (const name of fullRun.failures.unreadable)
+      reasons.push(`failure record ${name} could not be read`);
+    if (fullRun.failures.tests.length + fullRun.failures.packages.length === 0)
+      reasons.push("the full run's artifacts held no failure records");
+  }
+  return reasons;
 }
 
 interface CandidateOutcome {
@@ -117,25 +129,24 @@ function compareCandidate(
   selection: ComputedSelection,
   fullRun: FullRunOutcome,
 ): CandidateOutcome {
-  if (fullRun.status === "failed" && fullRun.failures) {
-    const comparison = compareSelection([selection], fullRun.failures);
-    return {
-      comparison,
-      missedTests: comparison.missedTests.map((t) => ({
-        ...t,
-        commit: candidate.sha,
-      })),
-      missedPackages: comparison.missedPackages.map((p) => ({
-        ...p,
-        commit: candidate.sha,
-      })),
-    };
-  }
-  const reason = unverifiedReason(fullRun);
+  const reasons = unverifiedReasons(fullRun);
+  const comparison =
+    fullRun.status === "failed" && fullRun.failures
+      ? compareSelection([selection], fullRun.failures)
+      : undefined;
   return {
-    missedTests: [],
-    missedPackages: [],
-    ...(reason ? { unverified: { candidate, reason } } : {}),
+    ...(comparison ? { comparison } : {}),
+    missedTests: (comparison?.missedTests ?? []).map((t) => ({
+      ...t,
+      commit: candidate.sha,
+    })),
+    missedPackages: (comparison?.missedPackages ?? []).map((p) => ({
+      ...p,
+      commit: candidate.sha,
+    })),
+    ...(reasons.length
+      ? { unverified: { candidate, reason: reasons.join("; ") } }
+      : {}),
   };
 }
 
@@ -268,14 +279,21 @@ function extractZip(zipBytes: Uint8Array, destDir: string): boolean {
   return proc.exitCode === 0;
 }
 
+interface DownloadedFailures {
+  failures: AuditFailures;
+  /** Why the downloaded evidence is incomplete; any entry keeps the run unverified. */
+  gaps: string[];
+}
+
 function downloadRunFailures(
   repository: string,
   artifacts: readonly ArtifactSummary[],
   token: string,
-): AuditFailures | undefined {
+): DownloadedFailures | undefined {
   const work = mkdtempSync(join(tmpdir(), "jig-selection-replay-"));
   try {
     let extracted = 0;
+    const gaps: string[] = [];
     for (const art of artifacts) {
       const dl = Bun.spawnSync(
         ["gh", "api", `repos/${repository}/actions/artifacts/${art.id}/zip`],
@@ -286,11 +304,23 @@ function downloadRunFailures(
           timeout: API_DEADLINE_MS,
         },
       );
-      if (dl.exitCode === 0 && dl.stdout.length > 0) {
-        if (extractZip(new Uint8Array(dl.stdout), work)) extracted++;
+      if (dl.exitCode !== 0 || dl.stdout.length === 0) {
+        gaps.push(`artifact ${art.name} could not be downloaded`);
+        continue;
       }
+      if (!extractZip(new Uint8Array(dl.stdout), work)) {
+        gaps.push(`artifact ${art.name} could not be extracted`);
+        continue;
+      }
+      extracted++;
     }
-    return extracted > 0 ? readAuditFailures({ auditDir: work }) : undefined;
+    if (extracted === 0) return undefined;
+    const failures = readAuditFailures({ auditDir: work });
+    for (const name of failures.unreadable)
+      gaps.push(`failure record ${name} could not be read`);
+    if (failures.tests.length + failures.packages.length === 0)
+      gaps.push("the full run's artifacts held no failure records");
+    return { failures, gaps };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -314,9 +344,28 @@ export function githubFullRunFetcher(
     const artifacts = listAuditArtifacts(repository, completed.id, api);
     if (!artifacts.length)
       return { status: "failed", ...urlPart, noArtifacts: true };
-    const failures = downloadRunFailures(repository, artifacts, token);
-    return failures
-      ? { status: "failed", ...urlPart, failures }
-      : { status: "failed", ...urlPart, noArtifacts: true };
+    const downloaded = downloadRunFailures(repository, artifacts, token);
+    if (!downloaded) return { status: "failed", ...urlPart, noArtifacts: true };
+    const gaps = [...downloaded.gaps];
+    const failed = failedProducersFromRun(
+      repository,
+      String(completed.id),
+      undefined,
+      api,
+    );
+    if (!failed.complete)
+      gaps.push(
+        `the full run's failed jobs could not be determined: ${failed.reason ?? "unavailable"}`,
+      );
+    else
+      for (const name of failed.names)
+        if (!downloaded.failures.producers.includes(name))
+          gaps.push(`failed job ${name} produced no failure records`);
+    return {
+      status: "failed",
+      ...urlPart,
+      failures: downloaded.failures,
+      ...(gaps.length ? { evidenceGaps: gaps } : {}),
+    };
   };
 }
