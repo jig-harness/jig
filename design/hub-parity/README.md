@@ -81,9 +81,12 @@ visible, a hub outage, recovery of the hub's own pending decision
 after a crash, and [a release's counted re-run](cases/release-rerun.json).
 
 In the release re-run case, an `authorize` event is a counted re-run
-authorization (a person's `gates` answer or a steward record) observed
-while one failed run of a release is at `runAttempt`; the owner host pins
-that run's `authorizedReruns` to the observed attempt. A `rerun` event is
+authorization already accepted by the source, projected onto one covered
+failed run of a release. A person's `gates` answer covers the release's
+failed runs. A steward record covers its named run at attempt `1` and
+can be used once per repository and run. The replay starts at the pinning
+step, where the owner host sets the run's `authorizedReruns` to the
+observed `runAttempt`. A `rerun` event is
 the owner host's reservation of a re-run of that run (`runId`, its
 observed `runAttempt`, `1` before any re-run, and the host's owner
 generation), and an `owner` event moves the target's owner lease to a new
@@ -100,14 +103,12 @@ case refuses a run with no authorization of its own release
 reservation of the same run and attempt, by the same release or
 another release of the repository (`exclusivity-held`; a run's attempt
 and exclusivity are kept per repository and run, its pin per release), a re-run
-past its authorization, a second authorization counted at the same attempt
-included (`budget-exhausted`), and one from a stale owner generation
+past its authorization (`budget-exhausted`), and one from a stale owner generation
 (`stale-generation`). The owner host, reading the run before it reserves,
 refuses a re-run naming an attempt its run has moved past
 (`stale-attempt`), such as an earlier attempt under a pin of `3`, or the
-authorized attempt itself once a `run` event shows the run past it. The case
-sends one more re-run after a second authorization on the same run, and
-an `expect` event's `refused` list asserts those refusals.
+authorized attempt itself once a `run` event shows the run past it. An
+`expect` event's `refused` list asserts those refusals.
 In a baseline, a refused row records that the released station sent
 nothing for that request: its release decision offers one re-run of the
 failed gates, and only the owner host writes.

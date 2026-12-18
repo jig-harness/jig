@@ -154,14 +154,6 @@
       "ownerGeneration": 2
     },
     {
-      "type": "authorize",
-      "at": 21,
-      "target": "sandbox/app",
-      "item": "release-3",
-      "runId": 102,
-      "runAttempt": 2
-    },
-    {
       "type": "rerun",
       "at": 22,
       "target": "sandbox/app",
@@ -296,41 +288,14 @@
       "ownerGeneration": 2
     },
     {
-      "type": "authorize",
-      "at": 30,
-      "target": "sandbox/app",
-      "item": "release-3",
-      "runId": 101,
-      "runAttempt": 2
-    },
-    {
-      "type": "rerun",
-      "at": 31,
-      "target": "sandbox/app",
-      "item": "release-3",
-      "runId": 101,
-      "runAttempt": 2,
-      "ownerGeneration": 2
-    },
-    {
-      "type": "rerun",
-      "at": 32,
-      "target": "sandbox/app",
-      "item": "release-3",
-      "runId": 101,
-      "runAttempt": 3,
-      "ownerGeneration": 2
-    },
-    {
       "type": "expect",
-      "at": 32,
+      "at": 29,
       "effects": [
         "duty.release-tag:sandbox/app#release-3@1",
         "forge.rerun-checks:sandbox/app#release-3/run-101@1",
         "forge.rerun-checks:sandbox/app#release-3/run-102@2",
         "forge.rerun-checks:sandbox/app#release-3/run-103@3",
         "duty.release-tag:sandbox/app#release-4@1",
-        "forge.rerun-checks:sandbox/app#release-3/run-101@2",
         "forge.rerun-checks:sandbox/app#release-3/run-106@1"
       ],
       "refused": [
@@ -346,7 +311,6 @@
         "forge.rerun-checks:sandbox/app#release-3/run-105@2!budget-exhausted",
         "forge.rerun-checks:sandbox/app#release-3/run-103@3!stale-attempt",
         "forge.rerun-checks:sandbox/app#release-4/run-101@1!exclusivity-held",
-        "forge.rerun-checks:sandbox/app#release-3/run-101@3!budget-exhausted",
         "forge.rerun-checks:sandbox/app#release-4/run-106@1!not-authorized"
       ]
     },
@@ -356,7 +320,7 @@
       "workflow": "dispatcher:release-tag",
       "duty": "duty",
       "outcome": "ok",
-      "result": "re-run each failed run of the release once per counted authorization"
+      "result": "re-run each covered failed run once per counted authorization"
     },
     {
       "type": "exercise",
@@ -406,10 +370,6 @@
         "outcome": "applied"
       },
       {
-        "id": "forge.rerun-checks:sandbox/app#release-3/run-101@2",
-        "outcome": "applied"
-      },
-      {
         "id": "duty.release-tag:sandbox/app#release-4@1",
         "outcome": "applied"
       },
@@ -447,10 +407,6 @@
       },
       {
         "id": "forge.rerun-checks:sandbox/app#release-3/run-102@3!budget-exhausted",
-        "outcome": "refused"
-      },
-      {
-        "id": "forge.rerun-checks:sandbox/app#release-3/run-101@3!budget-exhausted",
         "outcome": "refused"
       },
       {
@@ -499,11 +455,6 @@
         "id": "duty.release-tag:sandbox/app#release-4@1",
         "receiver": "sandbox://app",
         "work": "sandbox/app#release-4"
-      },
-      {
-        "id": "forge.rerun-checks:sandbox/app#release-3/run-101@2",
-        "receiver": "sandbox://app",
-        "work": "sandbox/app#release-3"
       },
       {
         "id": "forge.rerun-checks:sandbox/app#release-3/run-106@1",
