@@ -482,8 +482,8 @@ test("a change that selects no test adds no test stage", async () => {
   expect(
     dispatchPlan([], {}, { packages: true }).map((stage) => stage.name),
   ).toEqual([
-    ...quick,
     "bun run --cwd packages/protocol generate",
+    ...quick,
     "bun run audit",
     "bun run quality --changed-only",
     "bun run packages",
