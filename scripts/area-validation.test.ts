@@ -12,14 +12,16 @@ import {
   fullMatrix,
   jigValidation,
   MAX_SHARDS,
-  MAX_TEST_COMMAND_PATHS_LENGTH,
+  MAX_TEST_COMMAND_LENGTH,
   MAX_TEST_PATHS_LENGTH,
   ownTestsProblems,
   runsWholeSuite,
   separateSuites,
   TEST_PATH,
   untestedFiles,
+  withoutSuites,
 } from "./area-validation.ts";
+import { POSIX_ONLY_SUITES } from "./gates.ts";
 import {
   CATALOG,
   catalogProblems,
@@ -81,7 +83,11 @@ const fixture: SharedCatalog = {
   },
 };
 
-function plan(files: string[], catalog = fixture, reach = NO_REACH) {
+function plan(
+  files: string[],
+  catalog = fixture,
+  reach: TestReach | (() => TestReach) = NO_REACH,
+) {
   return jigValidation(
     {
       changedFiles: files,
@@ -169,8 +175,8 @@ test("a local plan runs the reached tests no seed area's own tests hold, and dee
     plan(["lib/x.ts"], fixture, { tests: ["lib/x.test.ts"], everyRun: [] }),
   ).toMatchObject({ localChecks: ["quick", "bun run test ./lib/"] });
   const deep = { localChecks: ["all"], verificationChecks: ["all"] };
-  // A list too long for one run is split into several, each within the
-  // argument bound, together naming every reached test.
+  // A list too long for one run is split into several, each a command
+  // cmd.exe can hold, together naming every reached test.
   const many = Array.from({ length: 2_000 }, (_, i) => `misc/t${i}.test.ts`);
   const split = plan(["lib/x.ts"], fixture, { tests: many, everyRun: [] });
   const runs = split.localChecks.filter((check) =>
@@ -178,9 +184,8 @@ test("a local plan runs the reached tests no seed area's own tests hold, and dee
   );
   expect(runs.length).toBeGreaterThan(1);
   for (const run of runs)
-    expect(run.slice("bun run test ".length).length).toBeLessThanOrEqual(
-      MAX_TEST_COMMAND_PATHS_LENGTH,
-    );
+    expect(run.length).toBeLessThanOrEqual(MAX_TEST_COMMAND_LENGTH);
+  expect(MAX_TEST_COMMAND_LENGTH).toBeLessThan(8191);
   expect(runs.flatMap((run) => run.split(" ").slice(3))).toEqual(
     many.map((file) => `./${file}`),
   );
@@ -194,6 +199,43 @@ test("a local plan runs the reached tests no seed area's own tests hold, and dee
   expect(
     plan(["lib/x.ts"], fixture, { tests: [], everyRun: ["lib/x.ts"] }),
   ).toMatchObject(deep);
+});
+
+test("a plan the catalog already sends to the whole gate set never walks the reach", () => {
+  let walks = 0;
+  const walk = (): TestReach => {
+    walks += 1;
+    return { tests: ["misc/uses-lib.test.ts"], everyRun: [] };
+  };
+  // misc has no own tests, so the catalog alone selects the deepest profile.
+  expect(plan(["misc/x.ts"], fixture, walk)).toMatchObject({
+    localChecks: ["all"],
+  });
+  expect(walks).toBe(0);
+  expect(plan(["lib/x.ts"], fixture, walk)).toMatchObject({
+    localChecks: [
+      "quick",
+      "bun run test ./lib/",
+      "bun run test ./misc/uses-lib.test.ts",
+    ],
+  });
+  expect(walks).toBe(1);
+});
+
+test("a local plan leaves out the reached tests in the suites its platform's gates skip", () => {
+  const reach: TestReach = {
+    tests: [
+      "tools/launcher/a.test.ts",
+      "scripts/gates-mirror.test.ts",
+      "misc/b.test.ts",
+    ],
+    everyRun: ["bunfig.toml"],
+  };
+  expect(withoutSuites(reach, POSIX_ONLY_SUITES)).toEqual({
+    tests: ["misc/b.test.ts"],
+    everyRun: ["bunfig.toml"],
+  });
+  expect(withoutSuites(reach, [])).toEqual(reach);
 });
 
 test("CI tests what the changed files' tested areas reach, never the separate suites, and outermost directories once", () => {
