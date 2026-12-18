@@ -7,6 +7,8 @@ const root = resolve(import.meta.dir, "..");
 type WorkflowStep = {
   env?: Record<string, string>;
   run?: string;
+  name?: string;
+  with?: Record<string, unknown>;
 };
 
 // The formal proof job and the gate job that waits for it: the workflow's
@@ -65,4 +67,25 @@ test("a selected formal proof job runs the bounded Hub models and cannot skip th
     step.run?.includes("bun run test tools/formal/hub-models/run.test.ts"),
   );
   expect(tests?.env?.JIG_REQUIRE_APALACHE).toBe("1");
+});
+
+test("the model run record is uploaded from its hidden directory", async () => {
+  const upload = ((await gatesJobs())["formal-proofs"]?.steps ?? []).find(
+    (step) => step.with?.name === "hub-model-run-record",
+  );
+  expect(upload?.with?.path).toBe(".context/hub-models");
+  // The uploader skips a dot-prefixed directory unless told to include it.
+  expect(upload?.with?.["include-hidden-files"]).toBe(true);
+});
+
+test("the formal area covers every document the Hub model checker reads", async () => {
+  const { load } = await import("js-yaml");
+  const catalog = load(
+    readFileSync(join(root, ".config/change-areas.yaml"), "utf8"),
+  ) as { areas: Record<string, { paths: string[] }> };
+  const paths = catalog.areas.formal?.paths ?? [];
+  // A change to only the chapter, the catalogs or the matrix must still run
+  // the static check that compares the index against them.
+  expect(paths).toContain("design/hub-verification.md");
+  expect(paths).toContain("design/hub-protocol/**");
 });

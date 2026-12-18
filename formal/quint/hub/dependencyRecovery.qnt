@@ -37,25 +37,31 @@ module hubDependencyRecovery {
     s' = { ...s, live: false },
   }
 
-  // A restart or restore opens a new recovery epoch and drops the lease.
+  // A restart or restore opens a new recovery epoch. A restored database can
+  // still show the lease as live, so the epoch is the only thing that tells an
+  // old success from a current one.
   action restart = all {
     s.epoch < 2,
-    s' = { ...s, epoch: s.epoch + 1, live: false },
+    s' = { ...s, epoch: s.epoch + 1 },
   }
 
-  // The probe observes the dependency healthy under its lease and epoch.
+  // The probe observes the dependency healthy under the live lease and epoch
+  // it was issued in; the lease and epoch are captured in the success.
   action probeSucceeds = all {
-    s.lease != 0,
+    s.lease != 0, s.live,
     s' = { ...s, successes: s.successes.union(Set({ lease: s.lease, epoch: s.epoch })) },
   }
 
   // Delivering a success clears the hold. The safe form requires the current
-  // lease, still live, in the current epoch.
-  action deliver(checkCurrent: bool): bool = {
+  // lease, still live, in the current epoch. Each faulty form skips exactly one
+  // of the three checks, so one branch cannot stand in for the others.
+  action deliver(checkLease: bool, checkLive: bool, checkEpoch: bool): bool = {
     nondet r = s.successes.oneOf()
     all {
       s.hold,
-      checkCurrent.implies(r.lease == s.lease and s.live and r.epoch == s.epoch),
+      checkLease.implies(r.lease == s.lease),
+      checkLive.implies(s.live),
+      checkEpoch.implies(r.epoch == s.epoch),
       s' = {
         ...s,
         hold: false,
@@ -66,8 +72,10 @@ module hubDependencyRecovery {
   }
 
   action rest = any { placeHold, grantLease, expireLease, restart, probeSucceeds }
-  action step = any { rest, deliver(true) }
-  action oldSuccess = any { rest, deliver(false) }
+  action step = any { rest, deliver(true, true, true) }
+  action replacedLease = any { rest, deliver(false, true, true) }
+  action expiredLease = any { rest, deliver(true, false, true) }
+  action oldEpoch = any { rest, deliver(true, true, false) }
 
   val noStaleClear = not(s.staleClear)
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -110,5 +110,20 @@ describe("check-hub-models", () => {
     expect(
       readFileSync(join(root, "formal/hub/index.json"), "utf8").endsWith("\n"),
     ).toBe(true);
+  });
+
+  test("--write does not replace an index the static check still rejects", () => {
+    const root = fresh();
+    const before = readFileSync(join(root, "formal/hub/index.json"), "utf8");
+    renameSync(
+      join(root, "formal/quint/hub/access.qnt"),
+      join(root, "formal/quint/hub/access-moved.qnt"),
+    );
+    const refused = run(["--write", root]);
+    expectSpawnExit(refused, 1, "write over a missing model");
+    expect(refused.stderr.toString()).toContain("not written");
+    expect(readFileSync(join(root, "formal/hub/index.json"), "utf8")).toBe(
+      before,
+    );
   });
 });

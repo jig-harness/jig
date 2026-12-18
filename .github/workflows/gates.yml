@@ -456,6 +456,9 @@ jobs:
         with:
           name: hub-model-run-record
           path: .context/hub-models
+          # The record and traces sit under a dot-prefixed directory, which the
+          # uploader skips unless told otherwise.
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
 

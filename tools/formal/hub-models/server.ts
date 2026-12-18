@@ -14,6 +14,8 @@ import { startChild } from "./child.ts";
 import type { HubModelIndex } from "./index-types.ts";
 
 const SERVER_START_MS = 60_000;
+/** How long a server that lost its port has to exit before its port is trusted. */
+const SETTLE_MS = 750;
 
 export interface SharedServer {
   readonly endpoint: string;
@@ -118,16 +120,29 @@ export async function startSharedServer(
   if (!existsSync(apalacheBinary(index))) await fetchApalache(index, env);
   if (!existsSync(apalacheBinary(index))) return undefined;
   const port = await freePort();
+  // A listener that is already there is not ours: its verdicts would be
+  // another process's, so fall back to a server for each check.
+  if (await accepts(port)) return undefined;
   const cwd = join(scratch, "server");
   mkdirSync(cwd, { recursive: true });
   const child = startChild(
     [apalacheBinary(index), "server", `--port=${port}`],
     { cwd, env, timeoutSec: 3600 },
   );
+  let ended = false;
+  void child.exited.then(() => {
+    ended = true;
+  });
   const deadline = currentMs() + SERVER_START_MS;
-  while (currentMs() < deadline) {
-    if (await accepts(port))
-      return { endpoint: `127.0.0.1:${port}`, stop: child.stop };
+  while (currentMs() < deadline && !ended) {
+    if (await accepts(port)) {
+      // The port is ours only while the server this call started still runs:
+      // a server that lost the port to another listener exits at once.
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+      if (!ended && (await accepts(port)))
+        return { endpoint: `127.0.0.1:${port}`, stop: child.stop };
+      break;
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   child.stop();

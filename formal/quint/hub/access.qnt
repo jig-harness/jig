@@ -39,8 +39,10 @@ module hubAccess {
     s.directory == "revoking", s.deciding != 0,
     s' = { ...s, deciding: 0 },
   }
+  // Closure stays available after an acknowledgement, early or not, so the
+  // early-confirmation fault isolates the acknowledgement rule alone.
   action closeOther = all {
-    s.directory == "revoking", s.other != 0,
+    s.directory == "revoking" or s.directory == "revoked", s.other != 0,
     s' = { ...s, other: 0 },
   }
 

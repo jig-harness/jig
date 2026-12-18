@@ -64,7 +64,8 @@ function refreshOperation(
     specSha256: fresh.specSha256,
     risk: risk ?? entry.risk,
   };
-  if (entry.specSha256 === fresh.specSha256) return next;
+  if (entry.specSha256 === fresh.specSha256 && entry.spec === fresh.spec)
+    return next;
   const modelMoved = entry.rules.some((id) => changedRules.has(id));
   if (modelMoved) {
     const { unchangedReason: _dropped, ...rest } = next;

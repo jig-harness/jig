@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   spawnSync,
   withoutLeakyGitEnv,
@@ -67,7 +67,7 @@ describe("selecting the rules a change affects", () => {
     const result = selected(root);
     expect(result.mode).toBe("affected");
     expect(result.rules?.has("publication")).toBe(true);
-    expect(result.rules?.has("instance-boundary")).toBe(false);
+    expect(result.rules?.has("scheduling")).toBe(false);
   });
 
   test("an edit to the index or the checker selects everything", () => {
@@ -92,6 +92,51 @@ describe("selecting the rules a change affects", () => {
       "module extra {}\n",
     );
     expect(selected(root).mode).toBe("all");
+  });
+
+  test("a shared dependency, the chapter or the matrix selects everything", () => {
+    for (const path of [
+      "tools/packages/child.ts",
+      "lib/tree-root.ts",
+      "design/hub-verification.md",
+      "design/hub-protocol/verification-matrix.md",
+    ]) {
+      const root = committedRoot();
+      mkdirSync(join(root, dirname(path)), { recursive: true });
+      writeFileSync(join(root, path), `${path} changed\n`);
+      const result = selected(root);
+      expect(result.mode, path).toBe("all");
+      expect(result.reason, path).toContain(path);
+    }
+  });
+
+  test("a catalog file the index does not name selects everything", () => {
+    const root = committedRoot();
+    writeFileSync(join(root, "design/hub-protocol/catalog-new.md"), "x\n");
+    expect(selected(root).mode).toBe("all");
+  });
+
+  test("a file whose name needs quoting keeps its exact identity", () => {
+    const root = committedRoot();
+    writeFileSync(
+      join(root, 'formal/quint/hub/odd "name".qnt'),
+      "module odd {}\n",
+    );
+    const result = selected(root);
+    expect(result.mode).toBe("all");
+    expect(result.reason).toContain('formal/quint/hub/odd "name".qnt');
+  });
+
+  test("a moved specification file selects the rules of both sides", () => {
+    const root = committedRoot();
+    git(
+      root,
+      "mv",
+      "design/hub-protocol/catalog-effects-and-extensions.md",
+      "design/hub-protocol/catalog-moved.md",
+    );
+    const result = selected(root);
+    expect(result.mode).toBe("all");
   });
 
   test("an unreadable base selects everything", () => {

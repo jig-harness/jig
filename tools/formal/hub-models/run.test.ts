@@ -115,8 +115,8 @@ withJava("the bounded checks, run for real", () => {
     const root = fresh();
     editFile(root, "formal/quint/hub/instanceBoundary.qnt", (text) =>
       text.replace(
-        "action sharedCache = any { compute(false), read(false), revoke }",
-        "action sharedCache = any { compute(true), read(true), revoke }",
+        "action sharedCache = any { compute(false), read(false, true), effect(true, true), revoke }",
+        "action sharedCache = any { compute(true), read(true, true), effect(true, true), revoke }",
       ),
     );
     rerecord(root);
@@ -132,8 +132,8 @@ withJava("the bounded checks, run for real", () => {
     const root = fresh();
     editFile(root, "formal/quint/hub/instanceBoundary.qnt", (text) =>
       text.replace(
-        "action step = any { compute(true), read(true), revoke }",
-        "action step = any { compute(false), read(false), revoke }",
+        "action step = any { compute(true), read(true, true), effect(true, true), revoke }",
+        "action step = any { compute(false), read(false, true), effect(true, true), revoke }",
       ),
     );
     rerecord(root);
@@ -173,7 +173,7 @@ withJava("the bounded checks, run for real", () => {
     const root = fresh();
     editFile(root, "formal/quint/hub/decisions.qnt", (text) =>
       text.replace(
-        "action step = any { rest, apply(true) }",
+        "action step = any { rest, apply(true), lateAnswer(false) }",
         "action step = all { s.open, apply(true) }",
       ),
     );

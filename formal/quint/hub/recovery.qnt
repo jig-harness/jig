@@ -18,6 +18,7 @@ module hubRecovery {
     staleAppend: bool,
     wrongSettle: bool,
     settled: bool,
+    settledAfterResume: bool, // the current attempt settled once recovery had resumed
   }
 
   var s: State
@@ -26,6 +27,7 @@ module hubRecovery {
     logLen: 0, dbLen: 0, backupLen: 0, paused: false, generation: 1,
     coordinator: 1, delayed: 0, attempt: 1, lateFrom: 0,
     resumedWithGap: false, staleAppend: false, wrongSettle: false, settled: false,
+    settledAfterResume: false,
   }
 
   // Append-before-commit: the log entry exists before the database commit.
@@ -71,17 +73,28 @@ module hubRecovery {
     s' = { ...s, delayed: s.coordinator },
   }
 
-  // The log anchor compares the fence token on every append. The faulty form
-  // accepts the delayed append from the fenced coordinator.
+  // The log anchor compares the fence token on every append. The current
+  // coordinator's append is the first half of an append-before-commit pair, so
+  // its commit lands with it; it is refused while recovery is paused or the
+  // obligation cap is reached. The fenced coordinator's append is refused, and
+  // the faulty form accepts it into the log without any database commit.
+  def landsCurrent: bool =
+    s.delayed == s.coordinator and not(s.paused) and s.logLen < 3
   action landDelayedAppend(checkFence: bool): bool = all {
     s.delayed != 0,
-    checkFence.implies(s.delayed == s.coordinator),
-    s' = {
-      ...s,
-      delayed: 0,
-      logLen: if (checkFence and s.delayed != s.coordinator) s.logLen else s.logLen + 1,
-      staleAppend: s.staleAppend or s.delayed != s.coordinator,
-    },
+    checkFence or s.logLen < 3,
+    s' = if (checkFence and landsCurrent)
+      { ...s, delayed: 0, logLen: s.logLen + 1, dbLen: s.dbLen + 1 }
+    else if (checkFence)
+      { ...s, delayed: 0 }
+    else
+      {
+        ...s,
+        delayed: 0,
+        logLen: s.logLen + 1,
+        dbLen: if (s.delayed == s.coordinator) s.dbLen + 1 else s.dbLen,
+        staleAppend: s.staleAppend or s.delayed != s.coordinator,
+      },
   }
 
   action newAttempt = all {
@@ -89,20 +102,21 @@ module hubRecovery {
     s' = { ...s, attempt: s.attempt + 1, lateFrom: s.attempt },
   }
 
-  // A result settles only the attempt it belongs to.
+  // A result of an older attempt arrives late. The safe form refuses it and
+  // leaves the work unsettled; the faulty form lets it settle the later attempt.
   action lateResult(checkAttempt: bool): bool = all {
     s.lateFrom != 0,
-    checkAttempt.implies(s.lateFrom == s.attempt),
-    s' = {
-      ...s,
-      lateFrom: 0,
-      wrongSettle: s.wrongSettle or s.lateFrom != s.attempt,
-    },
+    s' = if (checkAttempt)
+      { ...s, lateFrom: 0 }
+    else
+      { ...s, lateFrom: 0, settled: true, wrongSettle: true },
   }
 
+  // The current attempt's own result settles it, whether or not an older
+  // attempt's result is still outstanding.
   action settleCurrent = all {
-    not(s.paused), s.lateFrom == 0, s.logLen > 0,
-    s' = { ...s, settled: true },
+    not(s.paused), s.logLen > 0,
+    s' = { ...s, settled: true, settledAfterResume: s.settledAfterResume or s.generation == 2 },
   }
 
   action rest = any { record, backup, restore, replayLog, startDelayedAppend, newAttempt, settleCurrent }
@@ -118,6 +132,6 @@ module hubRecovery {
 
   // Useful completion: a restore lost an obligation, the log restored it, the
   // hub resumed and the current attempt settled.
-  val completed = s.generation == 2 and s.dbLen == s.logLen and s.logLen > 0 and s.settled
+  val completed = s.generation == 2 and s.dbLen == s.logLen and s.logLen > 0 and s.settledAfterResume
   val notCompleted = not(completed)
 }

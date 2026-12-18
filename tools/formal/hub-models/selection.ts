@@ -11,11 +11,24 @@ export interface Selection {
   readonly reason: string;
 }
 
+/** Paths whose change can alter any check: the index, the checker and what it
+    imports to run and bound Apalache, and the documents the static check reads. */
 const ALL_PATHS = [
   INDEX_PATH,
   "tools/formal/hub-models/",
   "tools/formal/check-hub-models.ts",
+  "tools/packages/child.ts",
+  "lib/tree-root.ts",
+  "lib/bounded-shell.ts",
+  "lib/findings.ts",
+  "lib/record.ts",
+  "plugin/shared/time.ts",
+  "plugin/shared/guarded-git-spawn.ts",
+  "design/hub-verification.md",
+  "design/hub-protocol/verification-matrix.md",
 ];
+
+const CATALOG_DIR = "design/hub-protocol/";
 
 function changedPaths(root: string, base: string): string[] | undefined {
   const git = (args: string[]) =>
@@ -24,11 +37,14 @@ function changedPaths(root: string, base: string): string[] | undefined {
       env: withoutLeakyGitEnv(),
       encoding: "utf8",
     });
-  const diff = git(["diff", "--name-only", base, "--"]);
+  // NUL-delimited, so a quoted or unusual name keeps its exact identity, and
+  // with no rename detection, so both sides of a move are listed.
+  const diff = git(["diff", "--name-only", "-z", "--no-renames", base, "--"]);
   if (diff.status !== 0) return undefined;
-  const untracked = git(["ls-files", "--others", "--exclude-standard"]);
-  return `${diff.stdout}\n${untracked.stdout}`
-    .split("\n")
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard"]);
+  if (untracked.status !== 0) return undefined;
+  return `${diff.stdout}\0${untracked.stdout}`
+    .split("\0")
     .filter((line) => line !== "");
 }
 
@@ -63,16 +79,18 @@ export function affectedRules(
       for (const id of t.operations) files.add(specs.get(id) ?? "");
     if (changed.some((path) => files.has(path))) rules.add(rule.id);
   }
-  const modelFile = changed.find(
+  const specFiles = new Set(index.operations.map((op) => op.spec));
+  const unknown = changed.find(
     (p) =>
-      p.startsWith("formal/quint/hub/") &&
-      !index.rules.some((r) => r.model.path === p),
+      (p.startsWith("formal/quint/hub/") &&
+        !index.rules.some((r) => r.model.path === p)) ||
+      (p.startsWith(CATALOG_DIR) && !specFiles.has(p)),
   );
-  if (modelFile !== undefined)
+  if (unknown !== undefined)
     return {
       mode: "all",
       rules: undefined,
-      reason: `${modelFile} is not in the index; running everything`,
+      reason: `${unknown} is not in the index; running everything`,
     };
   return {
     mode: "affected",

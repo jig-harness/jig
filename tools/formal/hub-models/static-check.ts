@@ -1,8 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../../lib/findings.ts";
 import {
   type CatalogOperation,
+  inventoryProblems,
   readCatalogOperations,
   sha256,
 } from "./catalog-ops.ts";
@@ -13,7 +14,8 @@ export const INDEX_PATH = "formal/hub/index.json";
 const RULE = "hub-models";
 const VERIFICATION_DOC = "design/hub-verification.md";
 const MATRIX_DOC = "design/hub-protocol/verification-matrix.md";
-const ISSUE = /^#\d+$/;
+/** A real issue number: `#0` and leading zeros are placeholders. */
+const ISSUE = /^#[1-9]\d*$/;
 
 type Report = (finding: Omit<Finding, "rule">) => void;
 
@@ -25,35 +27,82 @@ function reporter(findings: Finding[], file: string): Report {
 }
 
 /** The required rules: each row of the doc's table of boundaries, with the
-    deliberate fault its check must catch. */
+    deliberate fault its check must catch. `problems` lists what the reader
+    could not parse, so a renamed heading or a boundary cell that lost its
+    link cannot shrink the set of rules silently. */
+export function requiredRulesWithProblems(root: string): {
+  rules: { boundary: string; fault: string }[];
+  problems: string[];
+} {
+  const text = readFileSync(join(root, VERIFICATION_DOC), "utf8");
+  const start = text.indexOf("## Which rules to prove");
+  if (start === -1)
+    return {
+      rules: [],
+      problems: [`${VERIFICATION_DOC} has no "Which rules to prove" section`],
+    };
+  const end = text.indexOf("\n## ", start + 1);
+  const rules: { boundary: string; fault: string }[] = [];
+  const problems: string[] = [];
+  const section = text.slice(start, end === -1 ? undefined : end);
+  for (const line of section.split("\n")) {
+    const row = requiredRuleRow(line);
+    if (row === "skip") continue;
+    if (row === undefined)
+      problems.push(
+        `${VERIFICATION_DOC}: a row of the required-rules table has no linked boundary or no deliberate fault: ${line.slice(0, 80)}`,
+      );
+    else rules.push(row);
+  }
+  if (rules.length === 0 && problems.length === 0)
+    problems.push(`${VERIFICATION_DOC}: the required-rules table is empty`);
+  return { rules, problems };
+}
+
+/** One table line as a required rule, "skip" for a line that is not a row,
+    or nothing for a row that cannot be read. */
+function requiredRuleRow(
+  line: string,
+): { boundary: string; fault: string } | "skip" | undefined {
+  if (!line.startsWith("|")) return "skip";
+  const cells = line.split("|").map((cell) => cell.trim());
+  if (/^:?-+:?$/.test(cells[1] ?? "") || cells[1] === "Boundary") return "skip";
+  const boundary = /^\[([^\]]+)\]/.exec(cells[1] ?? "")?.[1];
+  const fault = cells[3];
+  return boundary === undefined || fault === undefined || fault === ""
+    ? undefined
+    : { boundary, fault };
+}
+
 export function requiredRules(
   root: string,
 ): { boundary: string; fault: string }[] {
-  const text = readFileSync(join(root, VERIFICATION_DOC), "utf8");
-  const start = text.indexOf("## Which rules to prove");
-  const end = text.indexOf("\n## ", start + 1);
-  const rows: { boundary: string; fault: string }[] = [];
-  for (const line of text.slice(start, end).split("\n")) {
-    const cells = line.split("|").map((cell) => cell.trim());
-    const boundary = /^\[([^\]]+)\]/.exec(cells[1] ?? "")?.[1];
-    const fault = cells[3];
-    if (boundary !== undefined && fault !== undefined && fault !== "")
-      rows.push({ boundary, fault });
+  return requiredRulesWithProblems(root).rules;
+}
+
+/** The risk class of each operation in the verification matrix, and the
+    operations the matrix lists more than once. */
+export function matrixRiskRows(root: string): {
+  risks: Map<string, string>;
+  duplicates: string[];
+} {
+  const text = readFileSync(join(root, MATRIX_DOC), "utf8");
+  const risks = new Map<string, string>();
+  const duplicates: string[] = [];
+  for (const match of text.matchAll(
+    /^\| `(OP-[A-Z]+-\d{2})` `[^`]+` \| ([^|]*?) \|/gm,
+  )) {
+    const [, id, risk] = match;
+    if (id === undefined || risk === undefined) continue;
+    if (risks.has(id)) duplicates.push(id);
+    risks.set(id, risk);
   }
-  return rows;
+  return { risks, duplicates };
 }
 
 /** The risk class of each operation in the verification matrix. */
 export function matrixRisks(root: string): Map<string, string> {
-  const text = readFileSync(join(root, MATRIX_DOC), "utf8");
-  const risks = new Map<string, string>();
-  for (const match of text.matchAll(
-    /^\| `(OP-[A-Z]+-\d{2})` `[^`]+` \| ([A-D]) \|/gm,
-  )) {
-    const [, id, risk] = match;
-    if (id !== undefined && risk !== undefined) risks.set(id, risk);
-  }
-  return risks;
+  return matrixRiskRows(root).risks;
 }
 
 function checkRequiredRules(
@@ -61,7 +110,14 @@ function checkRequiredRules(
   index: HubModelIndex,
   report: Report,
 ): void {
-  for (const row of requiredRules(root)) {
+  const required = requiredRulesWithProblems(root);
+  for (const problem of required.problems)
+    report({
+      problem,
+      remedy:
+        "Restore the section and its linked table so every required rule is read.",
+    });
+  for (const row of required.rules) {
     const rule = index.rules.find((r) => r.boundary === row.boundary);
     if (rule === undefined) {
       report({
@@ -107,7 +163,15 @@ function checkMappedActions(
   actions: readonly string[],
   report: Report,
 ): void {
-  const listed = new Set(rule.transitions.map((t) => t.action));
+  const listed = new Set<string>();
+  for (const t of rule.transitions) {
+    if (listed.has(t.action))
+      report({
+        problem: `rule ${rule.id}: action ${t.action} has more than one entry in transitions`,
+        remedy: "Keep one entry per action.",
+      });
+    listed.add(t.action);
+  }
   for (const action of actions)
     if (!listed.has(action))
       report({
@@ -131,6 +195,12 @@ function checkTransitions(
   checkMappedActions(rule, actions, report);
   const assumptions = new Set(rule.assumptions.map((a) => a.id));
   for (const t of rule.transitions) {
+    if (t.kind !== "transition" && t.operations.length > 0)
+      report({
+        problem: `rule ${rule.id}: ${t.kind} ${t.action} lists operations, but only a transition models one`,
+        remedy:
+          "Move the operations to the transition that carries them, or make the action a transition.",
+      });
     if (t.kind === "transition" && t.operations.length === 0)
       report({
         problem: `rule ${rule.id}: transition ${t.action} names no catalog operation`,
@@ -192,16 +262,41 @@ function checkProperties(
   }
 }
 
+/** Lean source with its comments removed, so a theorem named in a comment is
+    not a declaration. */
+function stripLeanComments(text: string): string {
+  let out = text;
+  let previous = "";
+  while (previous !== out) {
+    previous = out;
+    out = out.replace(/\/-(?:(?!\/-|-\/)[\s\S])*-\//g, " ");
+  }
+  return out.replace(/--[^\n]*/g, "");
+}
+
+const THEOREM_NAME = /^[A-Za-z_][A-Za-z0-9_.']*$/;
+
 function checkProof(root: string, rule: Rule, report: Report): void {
   if (rule.proof.status !== "proved") return;
   const theorems = rule.proof.theorems ?? [];
-  const lean = leanSources(root);
-  for (const theorem of theorems)
-    if (!new RegExp(`\\b(?:theorem|lemma)\\s+${theorem}\\b`).test(lean))
+  const lean = stripLeanComments(leanSources(root));
+  for (const theorem of theorems) {
+    if (!THEOREM_NAME.test(theorem))
+      report({
+        problem: `rule ${rule.id}: proof ${theorem} is not a theorem name`,
+        remedy: "Name an existing theorem.",
+      });
+    else if (
+      !new RegExp(
+        `(?:^|[\\s;])(?:theorem|lemma)\\s+${theorem.replaceAll(".", "\\.")}(?![A-Za-z0-9_.'])`,
+        "m",
+      ).test(lean)
+    )
       report({
         problem: `rule ${rule.id}: proof ${theorem} is not declared under formal/`,
         remedy: "Name an existing theorem.",
       });
+  }
   if (theorems.length === 0)
     report({
       problem: `rule ${rule.id}: a proved rule lists no theorem`,
@@ -209,26 +304,46 @@ function checkProof(root: string, rule: Rule, report: Report): void {
     });
 }
 
+const isFile = (path: string): boolean => {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+
 function checkReplay(root: string, rule: Rule, report: Report): void {
   if (rule.replay.status !== "ready") return;
-  for (const path of [rule.replay.adapter, ...(rule.replay.tests ?? [])])
-    if (path === undefined || !existsSync(join(root, path)))
+  const tests = rule.replay.tests ?? [];
+  if (tests.length === 0)
+    report({
+      problem: `rule ${rule.id}: a ready replay lists no test`,
+      remedy: "Name the tests that replay the traces.",
+    });
+  for (const path of [rule.replay.adapter, ...tests])
+    if (path === undefined || !isFile(join(root, path)))
       report({
-        problem: `rule ${rule.id}: replay reference ${path ?? "(adapter)"} does not exist`,
+        problem: `rule ${rule.id}: replay reference ${path ?? "(adapter)"} is not a file`,
         remedy: "Name the adapter and tests that replay the traces.",
       });
 }
 
 function checkObligations(root: string, rule: Rule, report: Report): void {
-  for (const [name, obligation] of [
-    ["proof", rule.proof],
-    ["replay", rule.replay],
-  ] as const)
+  for (const [name, obligation, settled] of [
+    ["proof", rule.proof, "proved"],
+    ["replay", rule.replay, "ready"],
+  ] as const) {
+    if (obligation.status !== "planned" && obligation.status !== settled)
+      report({
+        problem: `rule ${rule.id}: ${name} status ${obligation.status} is not planned or ${settled}`,
+        remedy: `A ${name} is planned or ${settled}.`,
+      });
     if (obligation.status === "planned" && !ISSUE.test(obligation.issue ?? ""))
       report({
         problem: `rule ${rule.id}: planned ${name} names no issue`,
         remedy: "Name the issue that delivers it, as #NNNN.",
       });
+  }
   checkProof(root, rule, report);
   checkReplay(root, rule, report);
 }
@@ -251,25 +366,30 @@ function leanSources(root: string): string {
 function checkRule(root: string, rule: Rule, report: Report): void {
   const text = checkModelFile(root, rule, report);
   if (text !== undefined) {
-    const source = readQuintSource(text);
+    const source = readQuintSource(text, rule.model.module);
     checkTransitions(rule, source.actions, report);
     checkProperties(rule, source, report);
   }
   checkObligations(root, rule, report);
 }
 
-function checkOperationEntry(
+function checkAgainstCatalog(
   entry: OperationEntry,
   catalog: CatalogOperation,
   risk: string | undefined,
-  rules: ReadonlyMap<string, Rule>,
   report: Report,
 ): void {
   const where = `operation ${entry.id}`;
+  const review = `Review the models, then ${HOW_TO_REGENERATE}`;
   if (entry.version !== catalog.version)
     report({
       problem: `${where}: index records version ${entry.version}, catalog has ${catalog.version}`,
-      remedy: `Review the models, then ${HOW_TO_REGENERATE}`,
+      remedy: review,
+    });
+  if (entry.kind !== catalog.kind)
+    report({
+      problem: `${where}: index records kind ${entry.kind}, catalog has ${catalog.kind}`,
+      remedy: review,
     });
   if (entry.spec !== catalog.spec)
     report({
@@ -287,6 +407,17 @@ function checkOperationEntry(
       problem: `${where}: index risk ${entry.risk} differs from the verification matrix (${risk})`,
       remedy: "Use the matrix's class.",
     });
+}
+
+function checkOperationEntry(
+  entry: OperationEntry,
+  catalog: CatalogOperation,
+  risk: string | undefined,
+  rules: ReadonlyMap<string, Rule>,
+  report: Report,
+): void {
+  const where = `operation ${entry.id}`;
+  checkAgainstCatalog(entry, catalog, risk, report);
   for (const id of entry.rules) {
     const rule = rules.get(id);
     if (rule === undefined)
@@ -294,7 +425,11 @@ function checkOperationEntry(
         problem: `${where}: names unknown rule ${id}`,
         remedy: "Name an indexed rule.",
       });
-    else if (!rule.transitions.some((t) => t.operations.includes(entry.id)))
+    else if (
+      !rule.transitions.some(
+        (t) => t.kind === "transition" && t.operations.includes(entry.id),
+      )
+    )
       report({
         problem: `${where}: rule ${id} has no transition that models it`,
         remedy:
@@ -377,7 +512,7 @@ function checkTransitionOperations(
 ): void {
   for (const rule of index.rules)
     for (const t of rule.transitions)
-      for (const id of t.operations)
+      for (const id of t.kind === "transition" ? t.operations : [])
         if (!indexed.get(id)?.rules.includes(rule.id))
           report({
             problem: `rule ${rule.id}: transition ${t.action} models ${id}, which does not list the rule`,
@@ -391,15 +526,33 @@ function checkOperations(
   report: Report,
 ): void {
   const catalog = new Map(readCatalogOperations(root).map((op) => [op.id, op]));
-  const risks = matrixRisks(root);
+  const { risks, duplicates } = matrixRiskRows(root);
+  for (const id of duplicates)
+    report({
+      problem: `the verification matrix lists ${id} more than once`,
+      remedy: "Keep one row per operation.",
+    });
+  for (const problem of inventoryProblems(root))
+    report({
+      problem,
+      remedy:
+        "Make the catalog headings and the machine-checked registry list the same operations and kinds.",
+    });
   const rules = new Map(index.rules.map((r) => [r.id, r]));
   const indexed = indexOperations(index, report);
-  for (const op of catalog.values())
+  for (const op of catalog.values()) {
     if (!indexed.has(op.id))
       report({
         problem: `catalog operation ${op.id} (${op.kind}) is not classified`,
         remedy: "Add it as modeled, not-modeled or deferred.",
       });
+    if (!/^[A-D]$/.test(risks.get(op.id) ?? ""))
+      report({
+        problem: `catalog operation ${op.id} has no valid risk class (A to D) in the verification matrix`,
+        remedy:
+          "Give the operation exactly one matrix row with a class from A to D.",
+      });
+  }
   for (const entry of indexed.values()) {
     const op = catalog.get(entry.id);
     if (op === undefined)

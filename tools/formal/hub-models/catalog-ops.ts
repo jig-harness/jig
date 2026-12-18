@@ -51,3 +51,69 @@ export function readCatalogOperations(root: string): CatalogOperation[] {
   }
   return operations.sort((a, b) => a.id.localeCompare(b.id));
 }
+
+const REGISTRY = `${PROTOCOL_DIR}/schemas/registry.json`;
+const ANY_OP_HEADING = /^#{2,4}\s+`?OP-[A-Z]+-\d+/gm;
+
+function headingProblems(root: string): string[] {
+  const problems: string[] = [];
+  let headings = 0;
+  for (const name of catalogFiles(root)) {
+    const text = readFileSync(join(root, PROTOCOL_DIR, name), "utf8");
+    headings += [...text.matchAll(ANY_OP_HEADING)].length;
+  }
+  const operations = readCatalogOperations(root);
+  if (headings !== operations.length)
+    problems.push(
+      `${headings - operations.length} operation heading(s) in the catalog files do not match the heading form the checker reads, so they are outside the inventory`,
+    );
+  const seen = new Set<string>();
+  for (const op of operations) {
+    if (seen.has(op.id))
+      problems.push(`the catalog specifies ${op.id} more than once`);
+    seen.add(op.id);
+  }
+  return problems;
+}
+
+/** The registry's operations by id with their kind, or why it cannot be read. */
+function registryKinds(root: string): Map<string, string> | string {
+  let registry: unknown;
+  try {
+    registry = JSON.parse(readFileSync(join(root, REGISTRY), "utf8"));
+  } catch {
+    return `${REGISTRY} cannot be read as the operation inventory`;
+  }
+  const listed = (registry as { operations?: unknown }).operations;
+  if (!Array.isArray(listed)) return `${REGISTRY} lists no operations array`;
+  const kinds = new Map<string, string>();
+  for (const entry of listed as { opId?: unknown; kind?: unknown }[])
+    if (typeof entry.opId === "string" && typeof entry.kind === "string")
+      kinds.set(entry.opId, entry.kind);
+  return kinds;
+}
+
+/** Where the catalog's headings and the machine-checked registry (the
+    operation inventory) disagree: a heading the reader misses, a repeated
+    operation, an operation only one of them lists, or a different kind. */
+export function inventoryProblems(root: string): string[] {
+  const problems = headingProblems(root);
+  const registered = registryKinds(root);
+  if (typeof registered === "string") return [...problems, registered];
+  const catalog = new Map(
+    readCatalogOperations(root).map((op) => [op.id, op.kind]),
+  );
+  for (const [id, kind] of catalog) {
+    const other = registered.get(id);
+    if (other === undefined)
+      problems.push(`${id} is in the catalog but not in ${REGISTRY}`);
+    else if (other !== kind)
+      problems.push(
+        `${id} is "${kind}" in the catalog but "${other}" in ${REGISTRY}`,
+      );
+  }
+  for (const id of registered.keys())
+    if (!catalog.has(id))
+      problems.push(`${id} is in ${REGISTRY} but not in the catalog`);
+  return problems;
+}

@@ -915,7 +915,13 @@ areas:
   formal:
     title: "Lean 4 formal protocol models and conformance vectors"
     category: tooling
-    paths: ["formal/**", "tools/formal/**"]
+    # The hosted Hub's model checker also reads the verification chapter and
+    # the protocol catalogs and matrix, so a change to those runs it.
+    paths:
+      - "formal/**"
+      - "tools/formal/**"
+      - "design/hub-verification.md"
+      - "design/hub-protocol/**"
     workspace: []
     impliedBy: [dispatch, drive-pr, toolchain]
     deployTier: none

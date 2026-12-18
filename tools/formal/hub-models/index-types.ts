@@ -98,6 +98,16 @@ export interface HubModelIndex {
 }
 
 const str = (v: unknown): v is string => typeof v === "string" && v !== "";
+
+/** An identifier that is safe as one file name component: it names trace and
+    work files, so it never holds a separator, a dot segment or a space. */
+export const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const safeId = (v: unknown): boolean => str(v) && SAFE_ID.test(v);
+const boundedSteps = (v: unknown): boolean =>
+  Number.isInteger(v) && (v as number) > 0 && (v as number) <= MAX_STEPS;
+
+/** The most steps one check may ask Apalache for. */
+export const MAX_STEPS = 64;
 const strs = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string");
 
@@ -166,8 +176,18 @@ const checkTransition = object((v, at, p) => {
 });
 
 const checkFault = object((v, at, p) => {
-  for (const name of ["id", "fault", "step", "invariant"])
+  for (const name of ["fault", "step", "invariant"])
     field(v, name, at, p, str, "a non-empty string");
+  field(v, "id", at, p, safeId, "a safe identifier (letters, digits, - and _)");
+  if (v.maxSteps !== undefined)
+    field(
+      v,
+      "maxSteps",
+      at,
+      p,
+      boundedSteps,
+      `an integer from 1 to ${MAX_STEPS}`,
+    );
 });
 
 const checkAssumption = object((v, at, p) => {
@@ -176,15 +196,9 @@ const checkAssumption = object((v, at, p) => {
 });
 
 const checkRule = object((v, at, p) => {
-  for (const name of [
-    "id",
-    "boundary",
-    "origin",
-    "statement",
-    "owner",
-    "witness",
-  ])
+  for (const name of ["boundary", "origin", "statement", "owner", "witness"])
     field(v, name, at, p, str, "a non-empty string");
+  field(v, "id", at, p, safeId, "a safe identifier (letters, digits, - and _)");
   field(
     v,
     "safety",
@@ -206,8 +220,8 @@ const checkRule = object((v, at, p) => {
       "maxSteps",
       `${at}.bounds`,
       p,
-      (x) => Number.isInteger(x) && (x as number) > 0,
-      "a positive integer",
+      boundedSteps,
+      `an integer from 1 to ${MAX_STEPS}`,
     );
     field(bounds, "actors", `${at}.bounds`, p, str, "a non-empty string");
     field(bounds, "values", `${at}.bounds`, p, str, "a non-empty string");

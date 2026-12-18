@@ -28,6 +28,7 @@ export function scratchRoot(): string {
     "design/hub-protocol/catalog-host-and-worker.md",
     "design/hub-protocol/catalog-effects-and-extensions.md",
     "design/hub-protocol/verification-matrix.md",
+    "design/hub-protocol/schemas/registry.json",
     "design/hub-verification.md",
   ])
     copy(path);

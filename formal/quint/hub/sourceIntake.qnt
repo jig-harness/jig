@@ -12,6 +12,9 @@ module hubSourceIntake {
     crashed: bool,
     admitted: Set[int], // revisions at which a claim admitted work
     staleAdmission: bool,
+    crashedOnce: bool,        // the hub crashed after taking a change
+    replayedAfterCrash: bool, // the obligation was replayed after that crash
+    claimedAfterReplay: bool, // a claim admitted work after that replay
   }
 
   var s: State
@@ -19,6 +22,7 @@ module hubSourceIntake {
   action init = s' = {
     watermark: 0, seen: 0, obligation: false, acked: false, crashed: false,
     admitted: Set(), staleAdmission: false,
+    crashedOnce: false, replayedAfterCrash: false, claimedAfterReplay: false,
   }
 
   // The safe commit writes watermark and obligation together. The faulty
@@ -36,7 +40,7 @@ module hubSourceIntake {
 
   action crash = all {
     s.watermark > 0, not(s.crashed),
-    s' = { ...s, crashed: true },
+    s' = { ...s, crashed: true, crashedOnce: true },
   }
 
   action restart = all {
@@ -48,7 +52,12 @@ module hubSourceIntake {
   // watermark; replaying it twice changes nothing.
   action replayObligation = all {
     not(s.crashed), s.obligation,
-    s' = { ...s, obligation: false, seen: s.watermark },
+    s' = {
+      ...s,
+      obligation: false,
+      seen: s.watermark,
+      replayedAfterCrash: s.replayedAfterCrash or s.crashedOnce,
+    },
   }
 
   // A claim admits work on the eligibility the work partition holds. The safe
@@ -60,6 +69,7 @@ module hubSourceIntake {
       ...s,
       admitted: s.admitted.union(Set(s.seen)),
       staleAdmission: s.staleAdmission or s.seen < s.watermark,
+      claimedAfterReplay: s.claimedAfterReplay or s.replayedAfterCrash,
     },
   }
 
@@ -78,6 +88,7 @@ module hubSourceIntake {
 
   // Useful completion: a change arrived, the hub crashed, recovery replayed the
   // obligation and a claim admitted work at the new revision.
-  val completed = s.admitted.contains(1) and s.watermark == 1 and s.seen == 1
+  val completed =
+    s.claimedAfterReplay and s.admitted.contains(1) and s.watermark == 1 and s.seen == 1
   val notCompleted = not(completed)
 }

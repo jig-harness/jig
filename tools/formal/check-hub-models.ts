@@ -91,6 +91,22 @@ function printResult(result: CheckResult): void {
   }
 }
 
+/** True, after saying why, when the refreshed index still fails the static
+    check: refreshing keeps an entry whose model or operation went missing, so
+    a regeneration that succeeds must also pass `--index`. */
+function refreshedIndexFails(
+  root: string,
+  index: NonNullable<ReturnType<typeof loadIndex>["index"]>,
+): boolean {
+  const findings = staticFindings(root, index);
+  if (findings.length === 0) return false;
+  reportFindings(findings);
+  console.error(
+    `${RULE}: not written; the refreshed index still fails the static check`,
+  );
+  return true;
+}
+
 function writeMode(
   root: string,
   unchanged: ReadonlyMap<string, string>,
@@ -99,11 +115,10 @@ function writeMode(
   if (loaded.index === undefined)
     return couldNotCheck(RULE, loaded.problems.join("; "));
   const refreshed = refreshIndex(root, loaded.index, unchanged);
-  if (refreshed.refusals.length > 0) {
-    for (const refusal of refreshed.refusals)
-      console.error(`${RULE}: ${refusal}`);
-    return 1;
-  }
+  for (const refusal of refreshed.refusals)
+    console.error(`${RULE}: ${refusal}`);
+  if (refreshed.refusals.length > 0) return 1;
+  if (refreshedIndexFails(root, refreshed.index)) return 1;
   writeIndex(root, refreshed.index);
   console.log(`${RULE}: refreshed digests in formal/hub/index.json`);
   return 0;

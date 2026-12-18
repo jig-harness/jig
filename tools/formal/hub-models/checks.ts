@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
+import { isRecord } from "../../../lib/record.ts";
 import { currentMs } from "../../../plugin/shared/time.ts";
 import { runRooted } from "../../packages/child.ts";
 import { sha256 } from "./catalog-ops.ts";
@@ -14,6 +15,8 @@ export interface CheckSpec {
   readonly id: string;
   readonly kind: CheckKind;
   readonly model: string;
+  /** The indexed module, named to Quint so no other module stands in for it. */
+  readonly module: string;
   readonly modelSha256: string;
   readonly step: string;
   readonly invariant: string;
@@ -42,6 +45,7 @@ export function planRule(rule: Rule): CheckSpec[] {
   const base = {
     rule: rule.id,
     model: rule.model.path,
+    module: rule.model.module,
     modelSha256: rule.model.sha256,
   };
   const checks: CheckSpec[] = rule.safety.map((property) => ({
@@ -107,6 +111,7 @@ export function quintCommand(
     "quint",
     "verify",
     join(ctx.root, spec.model),
+    `--main=${spec.module}`,
     "--backend=apalache",
     `--apalache-version=${ctx.index.tools.apalache}`,
     `--max-steps=${spec.maxSteps}`,
@@ -120,18 +125,37 @@ export function quintCommand(
   ];
 }
 
+const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/** One shell word: left as is when it holds only safe characters, otherwise
+    single-quoted. */
+export function shellQuote(word: string): string {
+  return PLAIN_WORD.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
 /** The Quint command a developer runs to reproduce a check by hand, with the
-    trace written beside it. */
+    trace written beside it. Every value that comes from the index is quoted. */
 export function reproduceCommand(
   spec: CheckSpec,
   index: HubModelIndex,
 ): string {
   return [
-    `bunx --package @informalsystems/quint@${index.tools.quint} quint verify ${spec.model}`,
-    `--backend=apalache --apalache-version=${index.tools.apalache}`,
-    `--max-steps=${spec.maxSteps} --invariant=${spec.invariant} --step=${spec.step}`,
+    "bunx",
+    "--package",
+    `@informalsystems/quint@${index.tools.quint}`,
+    "quint",
+    "verify",
+    spec.model,
+    `--main=${spec.module}`,
+    "--backend=apalache",
+    `--apalache-version=${index.tools.apalache}`,
+    `--max-steps=${spec.maxSteps}`,
+    `--invariant=${spec.invariant}`,
+    `--step=${spec.step}`,
     `--out-itf=${spec.rule}-${spec.id}.itf.json`,
-  ].join(" ");
+  ]
+    .map(shellQuote)
+    .join(" ");
 }
 
 interface Verdict {
@@ -139,21 +163,38 @@ interface Verdict {
   readonly reason: string;
 }
 
-/** A trace is usable when it parses as ITF and holds at least an initial and one more state. */
+/** A trace is usable when it parses as ITF: the format marker, the variables
+    it names, and at least an initial and one more state that each carry a
+    value for every variable. */
 export function traceProblem(path: string): string | undefined {
   if (!existsSync(path) || statSync(path).size === 0)
     return "the checker reported a violation but wrote no counterexample trace";
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    const states =
-      typeof parsed === "object" && parsed !== null && "states" in parsed
-        ? (parsed as { states: unknown }).states
-        : undefined;
-    if (!Array.isArray(states) || states.length < 2)
-      return "the counterexample trace holds fewer than two states";
+    parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     return "the counterexample trace is not JSON";
   }
+  if (!isRecord(parsed)) return "the counterexample trace is not an ITF object";
+  const meta = parsed["#meta"];
+  if (!isRecord(meta) || meta.format !== "ITF")
+    return "the counterexample trace does not carry the ITF format marker";
+  const vars = parsed.vars;
+  if (
+    !Array.isArray(vars) ||
+    vars.length === 0 ||
+    !vars.every((name) => typeof name === "string" && name !== "")
+  )
+    return "the counterexample trace names no state variables";
+  const states = parsed.states;
+  if (!Array.isArray(states) || states.length < 2)
+    return "the counterexample trace holds fewer than two states";
+  const bare = states.findIndex(
+    (state) =>
+      !isRecord(state) || vars.some((name) => !(String(name) in state)),
+  );
+  if (bare !== -1)
+    return `state ${bare} of the counterexample trace lacks a value for a declared variable`;
   return undefined;
 }
 
@@ -179,6 +220,22 @@ function inconclusive(run: Run, timeoutMs: number): Verdict | undefined {
       "the model reached a deadlock within the bound, so the run is inconclusive",
     );
   return undefined;
+}
+
+/** The exit status Quint documents for a verification that found a violation. */
+const VIOLATION_EXIT = 1;
+
+/** The run names exactly this property as violated, not a longer name that
+    begins with it. */
+function reportsProperty(output: string, property: string): boolean {
+  const marker = `❌ ${property}`;
+  let at = output.indexOf(marker);
+  while (at !== -1) {
+    const next = output[at + marker.length];
+    if (next === undefined || !/[A-Za-z0-9_]/.test(next)) return true;
+    at = output.indexOf(marker, at + 1);
+  }
+  return false;
 }
 
 function judgeHolds(spec: CheckSpec, run: Run, violated: boolean): Verdict {
@@ -229,11 +286,21 @@ export function judge(
   const unclear = inconclusive(run, timeoutMs);
   if (unclear !== undefined) return unclear;
   const violated =
+    run.code === VIOLATION_EXIT &&
     /found a counterexample/.test(run.output) &&
-    run.output.includes(`❌ ${spec.invariant}`);
+    reportsProperty(run.output, spec.invariant);
   return spec.expect === "holds"
     ? judgeHolds(spec, run, violated)
     : judgeViolation(spec, run, violated, trace);
+}
+
+/** Every path this check creates or deletes lies strictly inside the directory
+    the run owns. */
+function assertOwned(owned: string, paths: readonly string[]): void {
+  const root = resolve(owned) + sep;
+  for (const path of paths)
+    if (!resolve(path).startsWith(root))
+      throw new Error(`${path} lies outside the run's output directory`);
 }
 
 /** Run one check. The trace lands under `outDir/traces`. */
@@ -245,6 +312,7 @@ export async function runCheck(
   const traceRel = `${ctx.outDir}/traces/${spec.rule}-${spec.id}.itf.json`;
   const trace = join(ctx.root, traceRel);
   const work = join(ctx.root, ctx.outDir, "work", `${spec.rule}-${spec.id}`);
+  assertOwned(join(ctx.root, ctx.outDir), [trace, work]);
   mkdirSync(dirname(trace), { recursive: true });
   mkdirSync(work, { recursive: true });
   rmSync(trace, { force: true });
@@ -253,7 +321,7 @@ export async function runCheck(
   const run = await runRooted(command, {
     cwd: work,
     env: ctx.env,
-    timeoutSec: Math.ceil(timeoutMs / 1000),
+    timeoutSec: timeoutMs / 1000,
   });
   const ms = currentMs() - started;
   rmSync(work, { recursive: true, force: true });

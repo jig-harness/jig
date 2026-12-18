@@ -17,12 +17,12 @@
       "model": {
         "path": "formal/quint/hub/instanceBoundary.qnt",
         "module": "hubInstanceBoundary",
-        "sha256": "ac51f18dfa26864048735ba837f6dbc1d3b1959a40b287f4f674334acd647468"
+        "sha256": "5a12a2fcc61ab13c0c2f3f521da89f66463ff7a58c43f8fba207c51a4265e0c9"
       },
       "bounds": {
         "maxSteps": 8,
         "actors": "two isolated instances (a, b) with identical local caller and work identifiers",
-        "values": "one cached answer per instance; one grant flag per instance"
+        "values": "one cached answer per instance; one grant flag per instance; one representative effect per instance"
       },
       "assumptions": [
         {
@@ -63,7 +63,13 @@
             "OP-HOST-20",
             "OP-ID-01"
           ],
-          "note": "An instance reads an answer through its own key and the delivery records which instance computed it."
+          "note": "An instance reads an answer through its own key under its current grant; the delivery records which instance computed it and whether the grant was current."
+        },
+        {
+          "action": "effect",
+          "kind": "transition",
+          "operations": ["OP-EFF-02"],
+          "note": "A representative effect lands only in the authenticated instance and only under its current grant."
         },
         {
           "action": "revoke",
@@ -75,13 +81,31 @@
           "action": "step",
           "kind": "driver",
           "operations": [],
-          "note": "The safe driver: instance-scoped keys."
+          "note": "The safe driver: instance-scoped keys, grant-checked reads and effects."
         },
         {
           "action": "sharedCache",
           "kind": "driver",
           "operations": [],
           "note": "The faulty driver: an answer cache keyed only by caller and work identifier."
+        },
+        {
+          "action": "readAfterRevoke",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: a read that skips the grant check, so a revoked instance is served its cached answer."
+        },
+        {
+          "action": "effectOutsideInstance",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an effect whose target instance is not the authenticated one."
+        },
+        {
+          "action": "effectAfterRevoke",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: an effect that skips the grant check."
         }
       ],
       "safety": ["noCrossInstance"],
@@ -91,6 +115,24 @@
           "id": "shared-cache",
           "fault": "Share an answer cache across hubs keyed only by caller and work ID.",
           "step": "sharedCache",
+          "invariant": "noCrossInstance"
+        },
+        {
+          "id": "read-after-revoke",
+          "fault": "Serve a cached answer to an instance whose grant was revoked.",
+          "step": "readAfterRevoke",
+          "invariant": "noCrossInstance"
+        },
+        {
+          "id": "effect-outside-instance",
+          "fault": "Apply an effect to an instance other than the authenticated one.",
+          "step": "effectOutsideInstance",
+          "invariant": "noCrossInstance"
+        },
+        {
+          "id": "effect-after-revoke",
+          "fault": "Apply an effect for an instance whose grant was revoked.",
+          "step": "effectAfterRevoke",
           "invariant": "noCrossInstance"
         }
       ],
@@ -114,7 +156,7 @@
       "model": {
         "path": "formal/quint/hub/access.qnt",
         "module": "hubAccess",
-        "sha256": "87947d42e77eb3e8434300abac78b776ccaadc36055578b72e8d105e5f5ba6bd"
+        "sha256": "b31cd98ac7d54f01ec7d7fed6a7f1579e35efde82949b81d8f0cbf07fac8ef09"
       },
       "bounds": {
         "maxSteps": 12,
@@ -250,7 +292,7 @@
       "model": {
         "path": "formal/quint/hub/scheduling.qnt",
         "module": "hubScheduling",
-        "sha256": "5c8aaad8643de7c51f15b7e31a33a631545df2de292fa976e819b77151e733c1"
+        "sha256": "112223143aa51f6a210e942858fc1946ac163361225402613cea03e2ff2870da"
       },
       "bounds": {
         "maxSteps": 10,
@@ -559,7 +601,7 @@
       "model": {
         "path": "formal/quint/hub/recovery.qnt",
         "module": "hubRecovery",
-        "sha256": "ca19e4bcf159bfd6188b6c2d031ba5baeb67ae48abf771d2a59ebf7b8af7b1a9"
+        "sha256": "f1e21ddc9822db88647426f9d0bc8b3a1cb0fa51f9560df8938f8bbdbf1e6a15"
       },
       "bounds": {
         "maxSteps": 14,
@@ -628,7 +670,7 @@
           "action": "landDelayedAppend",
           "kind": "transition",
           "operations": ["OP-HOST-07"],
-          "note": "The delayed append reaches the log anchor."
+          "note": "The delayed append reaches the log anchor: the current coordinator's lands with its commit, a fenced coordinator's is refused."
         },
         {
           "action": "newAttempt",
@@ -640,7 +682,7 @@
           "action": "lateResult",
           "kind": "transition",
           "operations": ["OP-HOST-07"],
-          "note": "A result of an earlier attempt arrives."
+          "note": "A result of an earlier attempt arrives and is refused; the faulty form lets it settle the later attempt."
         },
         {
           "action": "settleCurrent",
@@ -721,7 +763,7 @@
       "model": {
         "path": "formal/quint/hub/dependencyRecovery.qnt",
         "module": "hubDependencyRecovery",
-        "sha256": "2b49b805d54b529dfd1d05f99a362e38c3d16aa7cf25319d4dd4b826c484681d"
+        "sha256": "ec3695f975c0b6134420a98f3b03100f9ba1ccd348c85c85cdc1c05cbeaefcad"
       },
       "bounds": {
         "maxSteps": 10,
@@ -766,13 +808,13 @@
           "kind": "environment",
           "operations": [],
           "assumption": "A-probe-clock",
-          "note": "A restart or restore opens a new recovery epoch."
+          "note": "A restart or restore opens a new recovery epoch; a restored database may still show the lease as live."
         },
         {
           "action": "probeSucceeds",
           "kind": "transition",
           "operations": ["OP-SRC-03", "OP-SRC-04"],
-          "note": "The probe sees the dependency healthy under its lease and epoch."
+          "note": "The probe sees the dependency healthy under its live lease and epoch and captures both in the success."
         },
         {
           "action": "deliver",
@@ -793,10 +835,22 @@
           "note": "The safe driver."
         },
         {
-          "action": "oldSuccess",
+          "action": "replacedLease",
           "kind": "driver",
           "operations": [],
-          "note": "The faulty driver: any delivered success clears the hold."
+          "note": "The faulty driver: delivery that skips the lease identity check, so a success of a replaced lease clears the hold."
+        },
+        {
+          "action": "expiredLease",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: delivery that skips the expiry check, so a success of an expired lease clears the hold."
+        },
+        {
+          "action": "oldEpoch",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: delivery that skips the epoch check, so a success from before a restart or restore clears the hold."
         }
       ],
       "safety": ["noStaleClear"],
@@ -805,7 +859,19 @@
         {
           "id": "old-success",
           "fault": "Deliver an old success after a restart, restore or replacement lease.",
-          "step": "oldSuccess",
+          "step": "oldEpoch",
+          "invariant": "noStaleClear"
+        },
+        {
+          "id": "replaced-lease",
+          "fault": "Deliver a success of a replaced probe lease.",
+          "step": "replacedLease",
+          "invariant": "noStaleClear"
+        },
+        {
+          "id": "expired-lease",
+          "fault": "Deliver a success of an expired probe lease.",
+          "step": "expiredLease",
           "invariant": "noStaleClear"
         }
       ],
@@ -829,7 +895,7 @@
       "model": {
         "path": "formal/quint/hub/decisions.qnt",
         "module": "hubDecisions",
-        "sha256": "fdcd875f7a1e879788e9ecb0faee6469a1147447b41cdbdf258ad8742ae16667"
+        "sha256": "9df03acf11c1e416233934a63472d750c1295ce2aeb98f079d50c1f4a9bc0ae8"
       },
       "bounds": {
         "maxSteps": 10,
@@ -873,7 +939,7 @@
           "action": "lateAnswer",
           "kind": "transition",
           "operations": ["OP-SRC-01"],
-          "note": "An answer that raced expiry is processed after the occurrence closed."
+          "note": "An answer that raced expiry is processed after the occurrence closed; the safe form refuses it, the faulty form writes a second terminal outcome."
         },
         {
           "action": "ask",
@@ -942,7 +1008,7 @@
       "model": {
         "path": "formal/quint/hub/sourceIntake.qnt",
         "module": "hubSourceIntake",
-        "sha256": "24e6ddeed8234932266e1239aafe8f0e92fd4ac2555e49d6c1560934a6e837b1"
+        "sha256": "20507abe38e4e32d192bb308a572a42b74d390a44bedd723b1fe16d503ef2c22"
       },
       "bounds": {
         "maxSteps": 10,
@@ -1222,7 +1288,13 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "572cabbb439080a5e833ebac92e31c7729899d105fb79066ceb704fd23107afa",
       "disposition": "modeled",
-      "rules": ["access", "publication", "source-intake", "review-pages"]
+      "rules": [
+        "access",
+        "instance-boundary",
+        "publication",
+        "review-pages",
+        "source-intake"
+      ]
     },
     {
       "id": "OP-EFF-03",
@@ -1304,7 +1376,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-EXT-02",
@@ -1523,7 +1595,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-HOST-03",
@@ -1737,7 +1809,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-ID-03",
@@ -1749,7 +1821,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-ID-04",
@@ -1761,7 +1833,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-ID-05",
@@ -1773,7 +1845,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-ID-06",
@@ -1835,7 +1907,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-ID-12",
@@ -1857,7 +1929,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-ID-14",
@@ -1869,7 +1941,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-SRC-01",
@@ -2071,7 +2143,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-VIEW-13",
@@ -2103,7 +2175,7 @@
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3516"
+      "issue": "#3690"
     },
     {
       "id": "OP-WORK-01",

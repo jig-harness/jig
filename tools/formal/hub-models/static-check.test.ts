@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { renameSync, rmSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadIndex, refreshIndex } from "./index-file.ts";
 import { staticFindings } from "./static-check.ts";
@@ -234,7 +234,208 @@ describe("a broken index fails", () => {
       "proof no_such_theorem is not declared under formal/",
     );
     expect(found).toContain(
-      "replay reference tools/formal/missing.ts does not exist",
+      "replay reference tools/formal/missing.ts is not a file",
+    );
+    expect(found).toContain("a ready replay lists no test");
+  });
+
+  test("a replay whose adapter is a directory", () => {
+    const root = fresh();
+    mkdirSync(join(root, "tools/formal/adapter"), { recursive: true });
+    writeFileSync(join(root, "tools/formal/adapter.test.ts"), "x\n");
+    editIndex(root, (i) => {
+      ruleOf(i, "instance-boundary").replay = {
+        status: "ready",
+        obligation: "x",
+        adapter: "tools/formal/adapter",
+        tests: ["tools/formal/adapter.test.ts"],
+      };
+    });
+    expect(problems(root).join("\n")).toContain(
+      "replay reference tools/formal/adapter is not a file",
+    );
+  });
+
+  test("a proof marked ready and a replay marked proved", () => {
+    const root = fresh();
+    editIndex(root, (i) => {
+      const rule = ruleOf(i, "instance-boundary");
+      rule.proof = { status: "ready", obligation: "x" };
+      rule.replay = { status: "proved", obligation: "x" };
+    });
+    const found = problems(root).join("\n");
+    expect(found).toContain("proof status ready is not planned or proved");
+    expect(found).toContain("replay status proved is not planned or ready");
+  });
+
+  test("a theorem named only in a comment is not declared", () => {
+    const root = fresh();
+    mkdirSync(join(root, "formal/Fake"), { recursive: true });
+    writeFileSync(
+      join(root, "formal/Fake/T.lean"),
+      "-- theorem only_in_comment : True := trivial\n/- theorem in_block : True := trivial -/\ntheorem real_one : True := trivial\n",
+    );
+    editIndex(root, (i) => {
+      ruleOf(i, "instance-boundary").proof = {
+        status: "proved",
+        obligation: "x",
+        theorems: ["only_in_comment", "in_block", "real_one", "real.*"],
+      };
+    });
+    const found = problems(root).filter((p) => p.includes("proof "));
+    expect(found.join("\n")).toContain("only_in_comment is not declared");
+    expect(found.join("\n")).toContain("in_block is not declared");
+    expect(found.join("\n")).toContain("real.* is not a theorem name");
+    expect(found.join("\n")).not.toContain("real_one");
+  });
+
+  test("a placeholder issue number", () => {
+    const root = fresh();
+    editIndex(root, (i) => {
+      const rule = ruleOf(i, "instance-boundary");
+      rule.proof = { status: "planned", obligation: "x", issue: "#0" };
+      opOf(i, "OP-HOST-02").issue = "#0";
+    });
+    const found = problems(root).join("\n");
+    expect(found).toContain("planned proof names no issue");
+    expect(found).toContain("OP-HOST-02: authority or ordering risk");
+  });
+
+  test("an unsafe identifier or an unbounded step count", () => {
+    const root = fresh();
+    editIndex(root, (i) => {
+      const rule = ruleOf(i, "access");
+      const fault = rule.faults[0];
+      if (fault === undefined) throw new Error("access has a fault");
+      fault.id = "../../escape";
+      Reflect.set(fault, "maxSteps", "8");
+    });
+    const loaded = loadIndex(root);
+    expect(loaded.problems.join("\n")).toContain("safe identifier");
+    expect(loaded.problems.join("\n")).toContain("maxSteps must be an integer");
+    editIndex(root, (i) => {
+      ruleOf(i, "access").id = "a/b";
+      for (const fault of ruleOf(i, "decisions").faults) fault.maxSteps = 0;
+      ruleOf(i, "recovery").bounds.maxSteps = 100000;
+    });
+    expect(loadIndex(root).problems.join("\n")).toContain(
+      "rules[1].id must be a safe identifier",
+    );
+  });
+
+  test("an action listed twice, and operations credited to a driver", () => {
+    const root = fresh();
+    editIndex(root, (i) => {
+      const rule = ruleOf(i, "access");
+      const first = rule.transitions[0];
+      if (first === undefined) throw new Error("access has transitions");
+      rule.transitions.push({ ...first });
+      transitionOf(rule, "step").operations = ["OP-EFF-07"];
+    });
+    const found = problems(root).join("\n");
+    expect(found).toContain("has more than one entry in transitions");
+    expect(found).toContain("driver step lists operations");
+  });
+
+  test("a rule that models an operation only through a driver", () => {
+    const root = fresh();
+    editIndex(root, (i) => {
+      const rule = ruleOf(i, "access");
+      const op = rule.transitions.find((t) => t.kind === "transition");
+      if (op === undefined) throw new Error("access has a transition");
+      const moved = [...op.operations];
+      op.operations = [];
+      op.kind = "driver";
+      transitionOf(rule, "step").operations = moved;
+    });
+    expect(problems(root).join("\n")).toContain(
+      "has no transition that models it",
+    );
+  });
+
+  test("a catalog operation without one valid matrix risk row", () => {
+    const root = fresh();
+    editFile(root, "design/hub-protocol/verification-matrix.md", (text) =>
+      text
+        .replace(
+          "| `OP-HOST-02` `host.ack` | B |",
+          "| `OP-HOST-02` `host.ack` | Z |",
+        )
+        .replace(
+          "| `OP-ID-01` `epoch.fetch` | A |",
+          "| `OP-ID-01` `epoch.fetch` | A |\n| `OP-ID-01` `epoch.fetch` | A |",
+        ),
+    );
+    const found = problems(root).join("\n");
+    expect(found).toContain("OP-HOST-02 has no valid risk class");
+    expect(found).toContain("lists OP-ID-01 more than once");
+  });
+
+  test("a catalog heading the reader misses, and a kind that differs from the registry", () => {
+    const root = fresh();
+    editFile(
+      root,
+      "design/hub-protocol/catalog-host-and-worker.md",
+      (text) => `${text}\n### \`OP-HOST-99\` - \`host.extra\` (v: 1)\n`,
+    );
+    expect(problems(root).join("\n")).toContain("outside the inventory");
+    const other = fresh();
+    editFile(other, "design/hub-protocol/schemas/registry.json", (text) =>
+      text.replace('"kind": "host.ack"', '"kind": "host.acknowledge"'),
+    );
+    const found = problems(other).join("\n");
+    expect(found).toContain('OP-HOST-02 is "host.ack" in the catalog');
+  });
+
+  test("an index kind that differs from the catalog's", () => {
+    const root = fresh();
+    editIndex(root, (i) => {
+      opOf(i, "OP-HOST-02").kind = "host.renamed";
+    });
+    expect(problems(root).join("\n")).toContain(
+      "index records kind host.renamed",
+    );
+  });
+
+  test("a required-rules table that lost its heading or a link", () => {
+    const root = fresh();
+    editFile(root, "design/hub-verification.md", (text) =>
+      text.replace("## Which rules to prove", "## Which rules to check"),
+    );
+    expect(problems(root).join("\n")).toContain(
+      'has no "Which rules to prove" section',
+    );
+    const linkless = fresh();
+    editFile(linkless, "design/hub-verification.md", (text) =>
+      text.replace(
+        "| [Scheduling](hosted-hub.md#what-makes-work-eligible) |",
+        "| Scheduling |",
+      ),
+    );
+    expect(problems(linkless).join("\n")).toContain(
+      "a row of the required-rules table has no linked boundary",
+    );
+  });
+
+  test("a property another module declares does not stand in for this one's", () => {
+    const root = fresh();
+    editFile(
+      root,
+      "formal/quint/hub/access.qnt",
+      (text) =>
+        `${text.replace("val noStaleLaunch", "val noStaleLaunchRenamed")}\nmodule other {\n  val noStaleLaunch = true\n}\n`,
+    );
+    const found = problems(root).join("\n");
+    expect(found).toContain("property noStaleLaunch is not defined");
+  });
+
+  test("an action declared on the same line as another declaration is still counted", () => {
+    const root = fresh();
+    editFile(root, "formal/quint/hub/access.qnt", (text) =>
+      text.replace("action regrant", "action sneaky = true; action regrant"),
+    );
+    expect(problems(root).join("\n")).toContain(
+      "model action sneaky has no entry in transitions",
     );
   });
 

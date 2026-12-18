@@ -7,6 +7,7 @@ import {
   judge,
   planIndex,
   reproduceCommand,
+  shellQuote,
   traceProblem,
 } from "./checks.ts";
 import { loadIndex } from "./index-file.ts";
@@ -23,6 +24,7 @@ const base: CheckSpec = {
   id: "c",
   kind: "safety",
   model: "formal/quint/hub/x.qnt",
+  module: "x",
   modelSha256: "0",
   step: "step",
   invariant: "inv",
@@ -41,7 +43,17 @@ function trace(contents: string): string {
   writeFileSync(path, contents);
   return path;
 }
-const good = () => trace(JSON.stringify({ states: [{}, {}] }));
+/** An ITF trace as Apalache writes one, with `count` states. */
+const itf = (count: number, vars = ["s"]) =>
+  JSON.stringify({
+    "#meta": { format: "ITF" },
+    vars,
+    states: Array.from({ length: count }, (_, index) => ({
+      "#meta": { index },
+      ...Object.fromEntries(vars.map((name) => [name, { n: index }])),
+    })),
+  });
+const good = () => trace(itf(2));
 const NONE = join(tmpdir(), "jig-no-such-trace.json");
 
 describe("the verdict of one run", () => {
@@ -129,6 +141,28 @@ describe("the verdict of one run", () => {
     ).toBe("fail");
   });
 
+  test("a longer property name that begins with the expected one is not the seeded one", () => {
+    const fault: CheckSpec = { ...base, kind: "fault", expect: "violation" };
+    const longer =
+      "[violation] Found an issue\n  ❌ inv2\nerror: found a counterexample\n";
+    expect(
+      judge(fault, { ...ran, code: 1, output: longer }, good(), 1000).outcome,
+    ).toBe("fail");
+    const exact =
+      "[violation] Found an issue\n  ❌ inv2\n  ❌ inv\nerror: found a counterexample\n";
+    expect(
+      judge(fault, { ...ran, code: 1, output: exact }, good(), 1000).outcome,
+    ).toBe("pass");
+  });
+
+  test("a violation report under any exit status but the documented one is inconclusive", () => {
+    const fault: CheckSpec = { ...base, kind: "fault", expect: "violation" };
+    for (const code of [2, 99])
+      expect(
+        judge(fault, { ...ran, code, output: VIOLATED }, good(), 1000).outcome,
+      ).toBe("fail");
+  });
+
   test("a deadlock is inconclusive for every kind of check", () => {
     for (const expect_ of ["holds", "violation"] as const) {
       const verdict = judge(
@@ -152,10 +186,49 @@ describe("the verdict of one run", () => {
   test("an empty or malformed trace is not evidence", () => {
     expect(traceProblem(trace(""))).toContain("wrote no counterexample trace");
     expect(traceProblem(trace("not json"))).toContain("not JSON");
-    expect(traceProblem(trace(JSON.stringify({ states: [{}] })))).toContain(
-      "fewer than two states",
-    );
+    expect(traceProblem(trace(itf(1)))).toContain("fewer than two states");
     expect(traceProblem(good())).toBeUndefined();
+  });
+
+  test("two empty states are not a counterexample", () => {
+    const marker = { "#meta": { format: "ITF" } };
+    expect(traceProblem(trace(JSON.stringify({ states: [{}, {}] })))).toContain(
+      "ITF format marker",
+    );
+    expect(
+      traceProblem(trace(JSON.stringify({ ...marker, states: [{}, {}] }))),
+    ).toContain("names no state variables");
+    expect(
+      traceProblem(
+        trace(JSON.stringify({ ...marker, vars: ["s"], states: [{}, {}] })),
+      ),
+    ).toContain("lacks a value for a declared variable");
+    expect(
+      traceProblem(
+        trace(
+          JSON.stringify({ ...marker, vars: ["s"], states: [{ s: 1 }, null] }),
+        ),
+      ),
+    ).toContain("state 1");
+  });
+});
+
+describe("the reproduction command", () => {
+  test("quotes every value the index supplies", () => {
+    const index = loadIndex(REPO).index;
+    if (index === undefined) throw new Error("the committed index must load");
+    const hostile: CheckSpec = {
+      ...base,
+      model: "formal/quint/hub/a b; touch pwned.qnt",
+      module: "$(id)",
+      invariant: "it's",
+    };
+    const command = reproduceCommand(hostile, index);
+    expect(command).toContain("'formal/quint/hub/a b; touch pwned.qnt'");
+    expect(command).toContain("'--main=$(id)'");
+    expect(command).toContain(`'--invariant=it'\\''s'`);
+    expect(shellQuote("plain-word_1.2/x")).toBe("plain-word_1.2/x");
+    expect(shellQuote("")).toBe("''");
   });
 });
 

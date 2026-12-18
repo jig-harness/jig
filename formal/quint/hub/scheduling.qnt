@@ -10,19 +10,25 @@ module hubScheduling {
     first: int,        // generation read by the first evaluator, 0 = idle
     second: int,       // generation read by the second evaluator, 0 = idle
     stalePublished: bool,
+    overlapped: bool,  // a change arrived while an evaluation was running
   }
 
   var s: State
 
   action init = s' = {
     generation: 1, pending: true, published: 0, first: 0, second: 0,
-    stalePublished: false,
+    stalePublished: false, overlapped: false,
   }
 
   // A source change arrives: the generation moves and evaluation is owed.
   action change = all {
     s.generation < 3,
-    s' = { ...s, generation: s.generation + 1, pending: true },
+    s' = {
+      ...s,
+      generation: s.generation + 1,
+      pending: true,
+      overlapped: s.overlapped or s.first != 0 or s.second != 0,
+    },
   }
 
   action startFirst = all {
@@ -75,6 +81,6 @@ module hubScheduling {
 
   // Useful completion: a change arrived during an evaluation and the current
   // generation became visible and settled.
-  val completed = s.generation == 2 and s.published == 2 and not(s.pending)
+  val completed = s.overlapped and s.generation == 2 and s.published == 2 and not(s.pending)
   val notCompleted = not(completed)
 }
