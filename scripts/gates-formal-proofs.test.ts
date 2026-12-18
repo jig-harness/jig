@@ -52,3 +52,17 @@ test("a selected formal proof job must pass, and cannot skip its Lean requiremen
   expect(status?.run).toContain("formal-proofs($FORMAL)");
   expect(status?.env?.FORMAL_SELECTED).toContain('"formal"');
 });
+
+test("a selected formal proof job runs the bounded Hub models and cannot skip their Java requirement", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const steps = formal?.steps ?? [];
+  const models = steps.find((step) =>
+    step.run?.includes("bun tools/formal/check-hub-models.ts"),
+  );
+  expect(models?.env?.JIG_REQUIRE_APALACHE).toBe("1");
+  expect(models?.run).toContain("JAVA_HOME_21_X64");
+  const tests = steps.find((step) =>
+    step.run?.includes("bun run test tools/formal/hub-models/run.test.ts"),
+  );
+  expect(tests?.env?.JIG_REQUIRE_APALACHE).toBe("1");
+});

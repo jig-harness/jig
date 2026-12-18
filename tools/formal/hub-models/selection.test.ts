@@ -1,0 +1,112 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  spawnSync,
+  withoutLeakyGitEnv,
+} from "../../../plugin/shared/guarded-git-spawn.ts";
+import { loadIndex } from "./index-file.ts";
+import { editFile, scratchRoot } from "./fixture.test-helper.ts";
+import { affectedRules } from "./selection.ts";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0))
+    rmSync(root, { recursive: true, force: true });
+});
+
+function git(root: string, ...args: string[]): void {
+  const result = spawnSync(
+    "git",
+    ["-c", "user.name=t", "-c", "user.email=t@example.test", ...args],
+    {
+      cwd: root,
+      env: withoutLeakyGitEnv(),
+      encoding: "utf8",
+    },
+  );
+  if (result.status !== 0)
+    throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+}
+
+function committedRoot(): string {
+  const root = scratchRoot();
+  roots.push(root);
+  git(root, "init", "-q", "-b", "main");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "base");
+  return root;
+}
+
+function selected(root: string, base = "HEAD") {
+  const index = loadIndex(root).index;
+  if (index === undefined) throw new Error("index");
+  return affectedRules(root, index, base);
+}
+
+describe("selecting the rules a change affects", () => {
+  test("an edit to one model selects its rule and no other", () => {
+    const root = committedRoot();
+    editFile(
+      root,
+      "formal/quint/hub/recovery.qnt",
+      (text) => `${text}\n// edit\n`,
+    );
+    const result = selected(root);
+    expect(result.mode).toBe("affected");
+    expect([...(result.rules ?? [])]).toEqual(["recovery"]);
+  });
+
+  test("an edit to an operation's specification selects the rules that model it", () => {
+    const root = committedRoot();
+    editFile(
+      root,
+      "design/hub-protocol/catalog-effects-and-extensions.md",
+      (text) => `${text}\n`,
+    );
+    const result = selected(root);
+    expect(result.mode).toBe("affected");
+    expect(result.rules?.has("publication")).toBe(true);
+    expect(result.rules?.has("instance-boundary")).toBe(false);
+  });
+
+  test("an edit to the index or the checker selects everything", () => {
+    const indexRoot = committedRoot();
+    editFile(indexRoot, "formal/hub/index.json", (text) => `${text}\n`);
+    expect(selected(indexRoot).mode).toBe("all");
+    const checkerRoot = committedRoot();
+    mkdirSync(join(checkerRoot, "tools/formal/hub-models"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(checkerRoot, "tools/formal/hub-models/checks.ts"),
+      "changed\n",
+    );
+    expect(selected(checkerRoot).mode).toBe("all");
+  });
+
+  test("a model file the index does not know selects everything", () => {
+    const root = committedRoot();
+    writeFileSync(
+      join(root, "formal/quint/hub/extra.qnt"),
+      "module extra {}\n",
+    );
+    expect(selected(root).mode).toBe("all");
+  });
+
+  test("an unreadable base selects everything", () => {
+    const root = committedRoot();
+    const result = selected(root, "no-such-ref");
+    expect(result.mode).toBe("all");
+    expect(result.reason).toContain("running everything");
+  });
+
+  test("a change that touches no obligation selects nothing", () => {
+    const root = committedRoot();
+    mkdirSync(join(root, "docs"), { recursive: true });
+    writeFileSync(join(root, "docs/unrelated.md"), "x\n");
+    const result = selected(root);
+    expect(result.mode).toBe("affected");
+    expect(result.rules?.size).toBe(0);
+  });
+});

@@ -57,6 +57,17 @@ integration tests cover those better.
   test or record the precondition in [README.md](README.md) and the protocol's
   design doc.
 
+## Hosted Hub models
+
+Models under `quint/hub/` are registered in [hub/index.json](hub/index.json) and
+checked by `tools/formal/check-hub-models.ts`. Keep each model independent of
+production code, give every action an index entry, keep a safe driver named
+`step` plus one faulty driver per seeded fault, and declare bounds that reach
+both the fault and a witness run. Never edit digests by hand: run
+`bun tools/formal/check-hub-models.ts --write`. Run `--index` before pushing;
+the Apalache checks need Java 21 (`JIG_REQUIRE_APALACHE=1` makes a missing
+runtime fail).
+
 ## Commands
 
 Run conformance tests without Lean installed:

@@ -423,6 +423,33 @@ jobs:
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: formal proofs (linux)
         run: bun run test tools/formal/check-formal.test.ts
+      # The bounded models need Java 21 (the runner's preinstalled Temurin) and
+      # fetch the pinned Quint and Apalache. JIG_REQUIRE_APALACHE makes a
+      # missing runtime fail the job instead of skipping the checks.
+      - name: Check the hosted Hub's bounded models
+        env:
+          JIG_REQUIRE_APALACHE: "1"
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bun tools/formal/check-hub-models.ts
+      - name: Test the bounded-model checker against real faults
+        env:
+          JIG_REQUIRE_APALACHE: "1"
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bun run test tools/formal/hub-models/run.test.ts
+      # The run record, its tool and model digests, bounds and counterexample
+      # traces let another developer reproduce a failing check.
+      - name: Upload the model run record and traces
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-model-run-record
+          path: .context/hub-models
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

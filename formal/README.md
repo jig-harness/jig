@@ -111,3 +111,50 @@ bash tools/formal/check-quint.sh
 
 The [Bun tests](../tools/formal/delegated-merge-traces.test.ts) also replay
 the same scenarios during `bun test ./tools/formal/` without Java or Quint.
+
+## Checking the hosted Hub's protocol rules in Quint
+
+A hosted [hub](../design/hosted-hub.md) must keep a few ordering rules
+whatever order requests, restarts and lost replies arrive in. Each rule from
+[the verification chapter](../design/hub-verification.md#which-rules-to-prove)
+has its own [Quint](../GLOSSARY.md#quint) model under
+[quint/hub/](quint/hub/), written without reference to production code so a
+shared bug cannot make both agree. A checked
+[index](hub/index.json) ties every rule to:
+
+- the catalog operations each model action stands for (every action needs an
+  entry, and an environment event names the assumption it stands for);
+- the bounds the search uses (actors, values and step count);
+- the safety properties that must hold, the deliberate faults that must break
+  one, and a witness run that completes useful work;
+- the proof and replay still owed, with the issue that delivers each.
+
+Every catalog operation is classified as modeled, not modeled (with a reason)
+or deferred (with an issue); an authority or ordering operation cannot be left
+unmodeled without one.
+
+```sh
+bun tools/formal/check-hub-models.ts --index   # index only, no Java
+bun tools/formal/check-hub-models.ts           # index, then every model
+bun tools/formal/check-hub-models.ts --rule access --rule decisions
+bun tools/formal/check-hub-models.ts --base origin/hub-1.0   # affected rules only
+```
+
+The full check needs Java 21 and fetches the pinned Quint and
+[Apalache](../GLOSSARY.md#apalache). It starts one Apalache server for all
+checks and runs several at once. It fails on a missing mapping, a model or
+operation that moved or changed since the index recorded it, a timeout, a
+deadlock, an inconclusive run, a fault the bound does not reach, a witness
+that never completes, and a reported violation with no usable trace. A run
+writes `.context/hub-models/run-record.json`: the revision, tool versions,
+model digests, bounds, wall time, time to the first failure, the slowest
+check, and each check's outcome, reproduction command and counterexample
+trace (an Informal Trace Format file in `traces/`).
+
+After changing a model or an operation's catalog section, review the index
+entries, then run `bun tools/formal/check-hub-models.ts --write`. A changed
+catalog section whose models stay as they are needs a recorded reason:
+`--write --unchanged OP-HOST-04="why the model still holds"`.
+
+The Quint check for [delegated merge](#checking-the-delegated-merge-protocol-in-quint)
+stays separate.
