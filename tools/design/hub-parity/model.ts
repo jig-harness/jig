@@ -6,6 +6,14 @@
  * same case and must produce the same outcome; the comparator
  * (compare.ts) holds both against the released plugin's recorded baseline.
  */
+import {
+  pastCount,
+  refusalKey,
+  RELEASE_TASK,
+  type RerunFaults,
+  rerunKey,
+  rerunRefusal,
+} from "./release-rerun.ts";
 
 /** Tasks the hub offers when work becomes eligible (design/hub-protocol/catalog.md). */
 export const TASKS = [
@@ -22,6 +30,7 @@ export const TASKS = [
   "duty.progress-review",
   "duty.conflict-rate-refresh",
   "duty.notice",
+  RELEASE_TASK,
 ] as const;
 export type Task = (typeof TASKS)[number];
 
@@ -45,6 +54,10 @@ export interface Observe extends Tagged {
   hold?: boolean;
   question?: string;
   answer?: string;
+  /** For a release-tag duty: the counted authorizations to re-run its failed checks. */
+  authorized?: number;
+  /** For a release-tag duty: the repository's re-run budget (`changelog.release.rerun_failed_gates`). */
+  rerunBudget?: number;
 }
 
 /** A workflow exercised outside the hub, asserting its documented outcome. */
@@ -74,12 +87,22 @@ export type Event =
         | { type: "hub"; at: number; state: "up" | "down" }
         | { type: "lose-reply"; at: number; effect: string }
         | { type: "crash"; at: number }
+        | { type: "owner"; at: number; target: string; generation: number }
+        | {
+            type: "rerun";
+            at: number;
+            target: string;
+            item: string;
+            attempt: number;
+            ownerGeneration: number;
+          }
         | {
             type: "expect";
             at: number;
             paused?: string[];
             visible?: string[];
             effects?: string[];
+            refused?: string[];
           }
       ));
 
@@ -135,7 +158,7 @@ export interface ModelInput {
  * Guards a test can break one at a time, to show the cases catch a candidate
  * that lacks them (design/hub-verification.md § How to replay a failure).
  */
-export interface Faults {
+export interface Faults extends RerunFaults {
   ignorePause?: boolean;
   ignoreRevision?: boolean;
   forgetOnCrash?: boolean;
@@ -164,6 +187,10 @@ class Hub {
   readonly uncertain = new Map<string, string>();
   /** The prior writer's unsettled effects, which pause their whole target. */
   readonly inherited = new Set<string>();
+  /** Each target's owner lease generation; a target starts at the first. */
+  readonly owners = new Map<string, number>();
+  /** Refused re-run requests, in order, each named by its re-run and reason. */
+  readonly refused: string[] = [];
   grants: Record<string, Set<string>>;
   fleet: "running" | "stopped" = "running";
   up = true;
@@ -259,6 +286,7 @@ class Hub {
       .map((other) => `blocked-by:${other}`);
     if (item.hold || this.carriedHolds.has(item.work)) reasons.push("hold");
     if (pending(item)) reasons.push("decision");
+    if (pastCount(item, this.faults)) reasons.push("past-count");
     return reasons;
   }
 
@@ -314,6 +342,32 @@ class Hub {
     const resend =
       prior === "possibly-sent" && this.faults.resendPossiblySent === true;
     if (prior === undefined || resend) this.deliver(effect, item.target);
+  }
+
+  /** Admit one re-run per counted authorization under the target's current owner generation, refusing the rest. */
+  rerun(event: Extract<Event, { type: "rerun" }>): void {
+    if (!this.enrolled(event.target)) return;
+    const work = `${event.target}#${event.item}`;
+    const key = rerunKey(work, event.attempt);
+    const release = this.items.get(work);
+    const reason = rerunRefusal(
+      event,
+      {
+        release,
+        ownerGeneration: this.owners.get(event.target) ?? 1,
+        consumed: this.sent.has(key),
+        blocked:
+          release === undefined
+            ? []
+            : [
+                ...this.authorityBlockers(release),
+                ...this.availabilityBlockers(release),
+              ],
+      },
+      this.faults,
+    );
+    if (reason === null) this.deliver(key, event.target);
+    else this.refused.push(refusalKey(key, reason));
   }
 
   ask(item: Item): void {
@@ -373,8 +427,9 @@ class Hub {
       effects: this.deliveries
         .map((d) => d.effect)
         .sort((a, b) => a.localeCompare(b)),
+      refused: [...this.refused].sort((a, b) => a.localeCompare(b)),
     };
-    for (const key of ["paused", "visible", "effects"] as const) {
+    for (const key of ["paused", "visible", "effects", "refused"] as const) {
       const want = event[key];
       if (want === undefined) continue;
       const sorted = [...want].sort((a, b) => a.localeCompare(b));
@@ -413,7 +468,10 @@ class Hub {
           id: `${item.work}?${item.question}`,
           state: item.answer ? "answered" : "pending",
         })),
-      receipts: [...this.sent].map(([id, outcome]) => ({ id, outcome })),
+      receipts: [
+        ...[...this.sent].map(([id, outcome]) => ({ id, outcome })),
+        ...this.refused.map((id) => ({ id, outcome: "refused" })),
+      ],
       effects: this.deliveries.map((d) => ({
         id: d.effect,
         receiver: d.receiver,
@@ -454,6 +512,10 @@ const HANDLERS: {
     hub.lostReplies.add(event.effect);
   },
   crash: (hub) => hub.crash(),
+  owner: (hub, event) => {
+    hub.owners.set(event.target, event.generation);
+  },
+  rerun: (hub, event) => hub.rerun(event),
   exercise: () => {
     // Exercise assertions are case evidence checked by the inventory, not hub state.
   },

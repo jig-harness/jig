@@ -1,0 +1,189 @@
+{
+  "id": "release-rerun",
+  "title": "A release's failed checks re-run once per counted authorization under the owner lease; a repeat, a re-run past the count and a stale owner generation are refused",
+  "kind": "replay",
+  "clock": "2026-12-01T09:00:00Z",
+  "enrollment": {
+    "targets": [
+      {
+        "id": "sandbox/app",
+        "receiver": "sandbox://app"
+      }
+    ],
+    "grants": {
+      "coordinator": ["sandbox/app"],
+      "viewer": ["sandbox/app"]
+    }
+  },
+  "events": [
+    {
+      "type": "observe",
+      "at": 0,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "revision": 1,
+      "attempt": 1,
+      "task": "duty.release-tag",
+      "state": "ready",
+      "authorized": 1,
+      "rerunBudget": 1,
+      "via": ["dispatcher:release-tag"]
+    },
+    {
+      "type": "expect",
+      "at": 0,
+      "effects": ["duty.release-tag:sandbox/app#release-3@1"],
+      "refused": []
+    },
+    {
+      "type": "owner",
+      "at": 5,
+      "target": "sandbox/app",
+      "generation": 2
+    },
+    {
+      "type": "rerun",
+      "at": 10,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "attempt": 1,
+      "ownerGeneration": 1
+    },
+    {
+      "type": "rerun",
+      "at": 11,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "attempt": 1,
+      "ownerGeneration": 2
+    },
+    {
+      "type": "rerun",
+      "at": 12,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "attempt": 1,
+      "ownerGeneration": 2
+    },
+    {
+      "type": "expect",
+      "at": 12,
+      "effects": [
+        "duty.release-tag:sandbox/app#release-3@1",
+        "forge.rerun-checks:sandbox/app#release-3@1"
+      ],
+      "refused": [
+        "forge.rerun-checks:sandbox/app#release-3@1!already-consumed",
+        "forge.rerun-checks:sandbox/app#release-3@1!stale-generation"
+      ]
+    },
+    {
+      "type": "observe",
+      "at": 100,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "revision": 2,
+      "attempt": 2,
+      "task": "duty.release-tag",
+      "state": "ready",
+      "authorized": 2,
+      "rerunBudget": 1
+    },
+    {
+      "type": "rerun",
+      "at": 110,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "attempt": 2,
+      "ownerGeneration": 2
+    },
+    {
+      "type": "expect",
+      "at": 110,
+      "effects": [
+        "duty.release-tag:sandbox/app#release-3@1",
+        "forge.rerun-checks:sandbox/app#release-3@1"
+      ],
+      "refused": [
+        "forge.rerun-checks:sandbox/app#release-3@1!already-consumed",
+        "forge.rerun-checks:sandbox/app#release-3@1!stale-generation",
+        "forge.rerun-checks:sandbox/app#release-3@2!past-count"
+      ]
+    },
+    {
+      "type": "exercise",
+      "at": 111,
+      "workflow": "dispatcher:release-tag",
+      "duty": "duty",
+      "outcome": "ok",
+      "result": "re-run the release's failed checks once per counted authorization"
+    },
+    {
+      "type": "exercise",
+      "at": 112,
+      "workflow": "dispatcher:release-tag",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a re-run past the authorized count"
+    },
+    {
+      "type": "exercise",
+      "at": 113,
+      "workflow": "dispatcher:release-tag",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "a re-run from a stale owner generation"
+    }
+  ],
+  "baseline": {
+    "work": [
+      {
+        "id": "sandbox/app#release-3",
+        "status": "blocked"
+      }
+    ],
+    "blockers": [
+      {
+        "id": "sandbox/app#release-3/past-count",
+        "work": "sandbox/app#release-3",
+        "reason": "past-count"
+      }
+    ],
+    "decisions": [],
+    "receipts": [
+      {
+        "id": "duty.release-tag:sandbox/app#release-3@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3@1",
+        "outcome": "applied"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3@1!stale-generation",
+        "outcome": "refused"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3@1!already-consumed",
+        "outcome": "refused"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3@2!past-count",
+        "outcome": "refused"
+      }
+    ],
+    "effects": [
+      {
+        "id": "duty.release-tag:sandbox/app#release-3@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#release-3"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3@1",
+        "receiver": "sandbox://app",
+        "work": "sandbox/app#release-3"
+      }
+    ]
+  },
+  "differences": []
+}

@@ -171,7 +171,7 @@ and model-check the following cross-operation invariants before cutover:
 | `OP-HOST-13` `duty.steward` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced steward checks & steward-record submit path |
 | `OP-HOST-14` `duty.reflection` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced reflection routing |
 | `OP-HOST-15` `duty.epic-accept` | B | Catalog contract + `dutyOfferedEvent` | Owner-lease fenced epic acceptance checks |
-| `OP-HOST-16` `duty.maintenance` | B | Catalog contract + `dutyOfferedEvent` | Check follow-up settlement, red-base and release-tag observations, evaluation generations and admission for any host effect |
+| `OP-HOST-16` `duty.maintenance` | B | Catalog contract + `dutyOfferedEvent` | Check follow-up settlement, red-base and release-tag observations, the counted release re-run (one `rerun-checks` per authorized `attempt`; refusal past the count and on a stale owner generation, parity case `release-rerun`), evaluation generations and admission for any host effect |
 | `OP-HOST-17` `host.gc.candidates` | C | Schema + fixtures | Safe prune timestamps never include branches with active leases or held effects |
 | `OP-HOST-18` `legacy.retired` | C | Catalog retirement entry | At cutover, verify retired routes, discovery ticks and offline `OwnerReleaseProof` are absent |
 | `OP-HOST-19` `host.resync` | B | Schema + fixtures | Paged `host.resync` returns `completionCursor` only on `complete: true`; replaces expired feed cursor |

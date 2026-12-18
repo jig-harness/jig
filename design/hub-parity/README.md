@@ -72,8 +72,16 @@ target with no overlap starts at once.
 The replay cases cover a lost reply (one possibly-sent effect, no second
 send, even across a crash), source events delivered out of order, a
 narrowed grant, a stopped fleet whose authorized source inventory stays
-visible, a hub outage, and recovery of the hub's own pending decision
-after a crash. The workflow cases cover pickup with blockers, holds and
+visible, a hub outage, recovery of the hub's own pending decision
+after a crash, and [a release's counted re-run](cases/release-rerun.json).
+In that case a `rerun` event is the owner host's request to re-run a
+release's failed checks under one counted authorization (the duty's
+`attempt`), an `owner` event moves the target's owner lease to a new
+generation, and the release's observation carries its counted
+authorizations and the repository's re-run budget. The hub sends one
+re-run per authorization up to the budget and refuses a repeat, a re-run
+past the count and one from a stale owner generation; an `expect` event's
+`refused` list asserts those refusals. The workflow cases cover pickup with blockers, holds and
 batches; drive rounds; follow-up and release settling; owner duties; and
 work a person runs outside the line. A local skill's case is its
 person's own pull request, which the hub shows and leaves alone; a host
@@ -84,9 +92,10 @@ local behaviour stays covered by their own suites in the plugin.
 
 The [reference model](../../tools/design/hub-parity/model.ts) replays a
 case's events one at a time and reports, by identity, the work and its
-status, the blockers, the decisions, the receipts and the intended
-effects, with every delivery the receivers saw. `expect` events in a case
-assert what is paused, visible and sent at that moment, and the
+status, the blockers, the decisions, the receipts (a refused re-run is a
+`refused` receipt) and the intended effects, with every delivery the
+receivers saw. `expect` events in a case assert what is paused, visible,
+sent and refused at that moment, and the
 conditions each replay case requires must be shown by a matching
 assertion on that work or decision, not by the input event alone. A
 candidate implementation replays the same case and reports the same

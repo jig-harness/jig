@@ -347,6 +347,8 @@ describe("cases catch a candidate missing a guard", () => {
     ["narrower-grant", { ignoreGrant: true }],
     ["pending-decision-recovery", { forgetOnCrash: true }],
     ["lost-reply", { resendPossiblySent: true }],
+    ["release-rerun", { ignoreOwnerGeneration: true }],
+    ["release-rerun", { ignoreRerunCount: true }],
   ];
   for (const [id, faults] of faulted) {
     test(`${id} fails with ${Object.keys(faults).join(", ")}`, () => {
@@ -524,6 +526,15 @@ describe("replay conditions require matching assertions", () => {
     for (const e of c.events)
       if (e.type === "observe" && e.answer !== undefined) e.item = "5";
     expect(features(c).has("pending-decision-recovery")).toBe(false);
+  });
+
+  test("a counted release re-run needs its refusals asserted beside the sent re-run", () => {
+    const c = caseOf("release-rerun");
+    expect(features(c).has("counted-release-rerun")).toBe(true);
+    for (const e of c.events)
+      if (e.type === "expect" && e.refused)
+        e.refused = e.refused.filter((r) => !r.endsWith("!stale-generation"));
+    expect(features(c).has("counted-release-rerun")).toBe(false);
   });
 
   test("overlap pause must cover every overlapping writer target", () => {
