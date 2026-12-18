@@ -1260,7 +1260,6 @@ areas:
       - "biome.json"
       - ".fallowrc.jsonc"
       - "renovate.json5"
-      - ".sonarcloud.properties"
       - ".gitattributes"
       - ".gitignore"
       - ".github/**"
@@ -1320,7 +1319,7 @@ areas:
   scanner-policy:
     title: "What the code scanners analyse and skip"
     category: infra
-    paths: [".sonarcloud.properties", ".github/codeql/**"]
+    paths: [".github/codeql/**"]
     workspace: []
     impliedBy: []
     deployTier: none

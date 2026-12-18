@@ -27,6 +27,7 @@ import {
   TASKS,
   workOf,
 } from "./model.ts";
+import { RERUN_EFFECT, type RerunRefusal } from "./release-rerun.ts";
 
 export const CASE_KINDS = [
   "workflow",
@@ -79,8 +80,12 @@ const EVENT_KEYS: Record<string, string[]> = {
   hub: ["state"],
   "lose-reply": ["effect"],
   crash: [],
+  owner: ["target", "generation"],
+  authorize: ["target", "item", "runId", "runAttempt"],
+  run: ["target", "item", "runId", "runAttempt"],
+  rerun: ["target", "item", "runId", "runAttempt", "ownerGeneration"],
   exercise: ["workflow", "duty", "outcome", "result"],
-  expect: ["paused", "visible", "effects"],
+  expect: ["paused", "visible", "effects", "refused"],
 };
 const PART_KEYS: [string, (c: Case) => object[], string[]][] = [
   ["enrollment", (c) => [c.enrollment], ["targets", "grants"]],
@@ -185,23 +190,45 @@ function shapeEventIssues(event: Event, allowed: string[]): string[] {
   return found;
 }
 
+/** A count field that must be an integer of at least `least`; an optional one may be absent. */
+function countIssue(
+  event: Event,
+  field: string,
+  value: number | undefined,
+  least: number,
+  optional = false,
+): string[] {
+  if (value === undefined)
+    return optional ? [] : [`${event.type} at ${event.at}s has no ${field}`];
+  return Number.isInteger(value) && value >= least
+    ? []
+    : [`${event.type} at ${event.at}s has an invalid ${field} ${value}`];
+}
+
 function eventTypeIssues(event: Event): string[] {
+  if (event.type === "owner")
+    return countIssue(event, "generation", event.generation, 1);
+  if (event.type === "authorize" || event.type === "run")
+    return [
+      ...countIssue(event, "runId", event.runId, 1),
+      ...countIssue(event, "runAttempt", event.runAttempt, 1),
+    ];
+  if (event.type === "rerun")
+    return [
+      ...countIssue(event, "runId", event.runId, 1),
+      ...countIssue(event, "runAttempt", event.runAttempt, 1),
+      ...countIssue(event, "ownerGeneration", event.ownerGeneration, 1),
+    ];
   if (event.type !== "observe") return [];
   const found: string[] = [];
   if (!known(TASKS, event.task)) found.push(`unknown task ${event.task}`);
-  if (
-    event.attempt !== undefined &&
-    (!Number.isInteger(event.attempt) || event.attempt < 1)
-  )
-    found.push(
-      `observe at ${event.at}s has an invalid attempt ${event.attempt}`,
-    );
+  found.push(...countIssue(event, "attempt", event.attempt, 1, true));
   return found;
 }
 
 const EXERCISE_DUTIES = ["result", "duty", "failure"] as const;
 const EXERCISE_OUTCOMES = ["ok", "failed"] as const;
-const EXPECT_ASSERTIONS = ["paused", "visible", "effects"] as const;
+const EXPECT_ASSERTIONS = ["paused", "visible", "effects", "refused"] as const;
 
 function eventIssuesOfExercise(event: Event): string[] {
   if (event.type !== "exercise") return [];
@@ -500,6 +527,7 @@ export const REQUIRED_FEATURES = [
   "hub-outage",
   "pending-decision-recovery",
   "inventory-without-dispatchers",
+  "counted-release-rerun",
 ] as const;
 
 const pausedBy = (e: Event): string[] | null =>
@@ -776,6 +804,36 @@ function hubOutage(c: Case): boolean {
   );
 }
 
+/**
+ * A counted re-run: one assertion shows a sent re-run refused when reserved
+ * again for the same run and attempt, and the same release refused a re-run
+ * past its authorized re-runs, one naming an attempt its run has moved past
+ * and one from a stale owner generation.
+ */
+function countsReleaseReruns(c: Case): boolean {
+  return c.events.some((e) => {
+    if (e.type !== "expect" || !e.refused || !e.effects) return false;
+    const refused = e.refused;
+    return e.effects
+      .filter((effect) => effect.startsWith(`${RERUN_EFFECT}:`))
+      .some((sent) => {
+        const work = workOf(sent);
+        const ofWork = (reason: RerunRefusal) =>
+          refused.some(
+            (r) =>
+              r.endsWith(`!${reason}`) &&
+              workOf(r.split("!")[0] ?? "") === work,
+          );
+        return (
+          refused.includes(`${sent}!exclusivity-held`) &&
+          ofWork("budget-exhausted") &&
+          ofWork("stale-attempt") &&
+          ofWork("stale-generation")
+        );
+      });
+  });
+}
+
 /** How to tell each replay condition from a case's events and assertions. */
 const FEATURE_CHECKS: [string, (c: Case) => boolean][] = [
   ["clean-startup", cleanStartup],
@@ -790,6 +848,7 @@ const FEATURE_CHECKS: [string, (c: Case) => boolean][] = [
   ["inventory-without-dispatchers", visibleWhileStopped],
   ["hub-outage", hubOutage],
   ["pending-decision-recovery", recoversDecision],
+  ["counted-release-rerun", countsReleaseReruns],
 ];
 
 /** The replay conditions one case exercises. */
