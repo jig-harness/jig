@@ -41,6 +41,10 @@ import {
   settle,
   withoutNightlyEnv,
 } from "./nightly/invocation.ts";
+import {
+  recordTestFailures,
+  withoutSelectionAuditEnv,
+} from "./selection-audit/records.ts";
 
 /** A caller's argument this run cannot accept. */
 class InputError extends Error {}
@@ -192,7 +196,7 @@ export function lockEnv(
   return {
     // Scrub before Bun starts: its implicit child environment retains
     // startup values even after a test preload deletes process.env keys.
-    ...withoutLeakyGitEnv(withoutNightlyEnv(env)),
+    ...withoutSelectionAuditEnv(withoutLeakyGitEnv(withoutNightlyEnv(env))),
     LOCK_TIMEOUT: env.LOCK_TIMEOUT || DEFAULT_LOCK_TIMEOUT,
     LOCK_RUN_COST:
       env.LOCK_RUN_COST || String(effectiveWorkers(extra, platform)),
@@ -228,6 +232,7 @@ if (import.meta.main)
         lockEnv(process.env, process.platform, extra),
       );
       const status = nightly ? settle(ran, { report, tail }) : ran;
+      if (!nightly && status !== 0) recordTestFailures(report, process.env);
       // A failed suite or lock admission must keep its own status. A suite
       // that exits successfully still has to show that it executed a test.
       return status || checkTestsExecuted([report]);

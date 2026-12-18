@@ -19,7 +19,9 @@
 # run when their area is affected (the website's takes in what the site reads,
 # through `site-sources`), when a test of theirs depends on the change, and
 # whenever the whole suite runs. A push to main runs everything, and so does
-# the nightly run.
+# the nightly run; after the full run on main, `selection-audit` compares any
+# test or package task failure against what the merged pull request's own
+# narrowed selection ran and opens or updates a tracking issue on a miss.
 #
 # The CI hold (modules/M13-pipeline-economy/README.md#7-hold): while a pull
 # request carries the `ci:hold` label (`ci.hold_label` in .config/jig.yaml),
@@ -268,6 +270,8 @@ jobs:
           # The checks leg fetches Claude Code above, so its plugin check
           # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"
+          # On push to main, record failing tests and package tasks for the selection audit.
+          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
         run: bun run gates
       # The website steps run after a failed gate set too, so one run reports
       # both. The build renders the live audit example with the audit skill's
@@ -285,11 +289,21 @@ jobs:
       # they need the website's dependencies installed above.
       - name: Test the document parsers
         if: ${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}
+        env:
+          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
         run: bun run test ./website/
       - name: Build the site and check its links
         if: ${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}
         working-directory: website
         run: bun run build
+      - name: Upload selection-audit failure records
+        if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selection-audit-results-gate-set-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/selection-audit-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   drive-pr-suite:
     name: drive-pr suite (linux, ${{ matrix.shard }}/4)
@@ -321,7 +335,17 @@ jobs:
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Run this shard of the drive-pr suite
+        env:
+          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
         run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
+      - name: Upload selection-audit failure records
+        if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selection-audit-results-drive-pr-${{ matrix.shard }}
+          path: ${{ runner.temp }}/selection-audit-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   formal-proofs:
     name: formal proofs (linux)
@@ -373,7 +397,16 @@ jobs:
       - name: Test the proof-dependency checks
         env:
           JIG_REQUIRE_LEAN: "1"
+          JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
         run: bun run test tools/formal/check-formal.test.ts
+      - name: Upload selection-audit failure records
+        if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selection-audit-results-formal-proofs
+          path: ${{ runner.temp }}/selection-audit-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Branch protection requires a check named `gates`; this job reports it,
   # passing only when the areas resolved, the gate set passed, and the
@@ -502,3 +535,36 @@ jobs:
             echo "::error::required jobs did not pass:$failed"
             exit 1
           fi
+
+  # On every push to main (which runs the whole suite), compute what the
+  # merged pull request's narrowed selection ran (change areas, test reach,
+  # separate suites and package evidence selection) and compare it with any
+  # test or package task failures observed in the full run. Reports only;
+  # never weakens or blocks `gates`.
+  selection-audit:
+    name: selection audit
+    needs: [areas, gate-set, drive-pr-suite, formal-proofs]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Download failure records from failed jobs
+        if: ${{ needs.gate-set.result == 'failure' || needs.drive-pr-suite.result == 'failure' || needs.formal-proofs.result == 'failure' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: selection-audit-results-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/selection-audit-results
+      - name: Audit narrowed selection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/selection-audit/audit.ts --mode main --results "$RUNNER_TEMP/selection-audit-results"

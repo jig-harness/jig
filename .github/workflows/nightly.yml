@@ -30,7 +30,11 @@
 # and what each test step found, and keeps one tracking issue
 # (scripts/nightly/report.ts): a failing run opens it, or comments on it with
 # the run link, the jobs that failed and their new failures; the next passing
-# run comments and closes it. workflow_dispatch runs it on demand, against
+# run comments and closes it. It also audits narrowed CI selection against any
+# unrecorded test or package task failure (and once a week replays recent
+# merged pull requests against their full runs on main), opening or updating
+# the selection-audit tracking issue on a miss (scripts/selection-audit/).
+# workflow_dispatch runs it on demand, against
 # any branch, before merging a change that is likely to break on one of these
 # platforms; a run on another branch leaves the issue alone.
 name: nightly
@@ -122,6 +126,7 @@ jobs:
         env:
           JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
           JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
+          JIG_SELECTION_AUDIT_RESULTS: ${{ runner.temp }}/nightly-results/selection-audit
         run: bun run gates
       - name: Keep this job's test results for the report
         if: always()
@@ -288,6 +293,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 50
           persist-credentials: false
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       # The reporter's tests load the baseline check's parser.
@@ -309,3 +315,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JIG_NIGHTLY_DOWNLOAD: ${{ steps.download.outcome }}
         run: bun scripts/nightly/report.ts --results "$RUNNER_TEMP/nightly-results"
+      - name: Audit narrowed selection and replay recent PRs weekly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/selection-audit/audit.ts --mode nightly --nightly-results "$RUNNER_TEMP/nightly-results"

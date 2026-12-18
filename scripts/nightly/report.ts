@@ -141,7 +141,7 @@ export function readResults(dir: string): {
 const NAME_LIMIT = 300;
 
 /** Text as one Markdown code span, whatever it holds: one line, at most NAME_LIMIT characters, fenced by more backticks than any run in it. */
-function code(text: string): string {
+export function code(text: string): string {
   const all = text.replace(/\s+/g, " ").trim();
   const flat = all.length > NAME_LIMIT ? `${all.slice(0, NAME_LIMIT)}...` : all;
   const longest = Math.max(
