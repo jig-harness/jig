@@ -11,14 +11,19 @@ import {
   FILES_PER_SHARD,
   fullMatrix,
   jigValidation,
+  MAX_REACHED_TESTS_LENGTH,
   MAX_SHARDS,
+  MAX_TEST_COMMAND_LENGTH,
   MAX_TEST_PATHS_LENGTH,
   ownTestsProblems,
   runsWholeSuite,
   separateSuites,
   TEST_PATH,
   untestedFiles,
+  withoutSuites,
 } from "./area-validation.ts";
+import { POSIX_ONLY_SUITES } from "./gates.ts";
+import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 import {
   CATALOG,
   catalogProblems,
@@ -27,7 +32,12 @@ import {
   readCatalog,
   validDocument,
 } from "./change-areas.ts";
-import { fileReader, NO_REACH, type TestReach } from "./test-reach.ts";
+import {
+  fileReader,
+  NO_REACH,
+  type TestReach,
+  testReach,
+} from "./test-reach.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -75,19 +85,26 @@ const fixture: SharedCatalog = {
   },
 };
 
-function plan(files: string[], catalog = fixture) {
-  return jigValidation({
-    changedFiles: files,
-    catalog,
-    seed: new Set(
-      Object.keys(catalog.areas).filter((id) =>
-        files.some((f) =>
-          catalog.areas[id]?.paths.some((g) => new Bun.Glob(g).match(f)),
+function plan(
+  files: string[],
+  catalog = fixture,
+  reach: TestReach | (() => TestReach) = NO_REACH,
+) {
+  return jigValidation(
+    {
+      changedFiles: files,
+      catalog,
+      seed: new Set(
+        Object.keys(catalog.areas).filter((id) =>
+          files.some((f) =>
+            catalog.areas[id]?.paths.some((g) => new Bun.Glob(g).match(f)),
+          ),
         ),
       ),
-    ),
-    resolved: new Set(),
-  });
+      resolved: new Set(),
+    },
+    reach,
+  );
 }
 
 test("own tests take one shape CI can route, and a separate suite names its tests", () => {
@@ -142,6 +159,108 @@ test("a file only an area without own tests holds is untested, and deepens the p
       localChecks: ["all"],
       verificationChecks: ["all"],
     });
+});
+
+test("a local plan runs the reached tests no seed area's own tests hold, and deepens when it cannot pass them", () => {
+  const reach: TestReach = {
+    tests: ["app/x.test.ts", "misc/uses-lib.test.ts", "long/y.test.ts"],
+    everyRun: [],
+  };
+  const run =
+    "bun run test ./app/x.test.ts ./misc/uses-lib.test.ts ./long/y.test.ts";
+  expect(plan(["lib/x.ts"], fixture, reach)).toMatchObject({
+    profiles: ["area"],
+    localChecks: ["quick", "bun run test ./lib/", run],
+    verificationChecks: ["quick", "slow", "bun run test ./lib/", run],
+  });
+  // A reached test the seed area's own tests already hold adds nothing.
+  expect(
+    plan(["lib/x.ts"], fixture, { tests: ["lib/x.test.ts"], everyRun: [] }),
+  ).toMatchObject({ localChecks: ["quick", "bun run test ./lib/"] });
+  const deep = { localChecks: ["all"], verificationChecks: ["all"] };
+  // A list too long for one run is split into several, each a command
+  // cmd.exe can hold, together naming every reached test.
+  const many = Array.from({ length: 600 }, (_, i) => `misc/t${i}.test.ts`);
+  const split = plan(["lib/x.ts"], fixture, { tests: many, everyRun: [] });
+  const runs = split.localChecks.filter((check) =>
+    check.startsWith("bun run test ./misc/"),
+  );
+  expect(runs.length).toBeGreaterThan(1);
+  for (const run of runs)
+    expect(run.length).toBeLessThanOrEqual(MAX_TEST_COMMAND_LENGTH);
+  expect(MAX_TEST_COMMAND_LENGTH).toBeLessThan(8191);
+  expect(runs.flatMap((run) => run.split(" ").slice(3))).toEqual(
+    many.map((file) => `./${file}`),
+  );
+  expect(split.verificationChecks).toEqual(expect.arrayContaining(runs));
+  expect(split.localChecks).not.toContain("all");
+  // A reach whose runs together outgrow the bound runs it all, so the
+  // printed plan stays within a repository command's output.
+  const most = Array.from({ length: 2_000 }, (_, i) => `misc/t${i}.test.ts`);
+  const fits = (n: number) =>
+    plan(["lib/x.ts"], fixture, { tests: most.slice(0, n), everyRun: [] });
+  let longest = 0;
+  while (
+    longest < most.length &&
+    !fits(longest + 1).localChecks.includes("all")
+  )
+    longest += 1;
+  expect(longest).toBeGreaterThan(runs.length);
+  const widest = fits(longest);
+  const listed = widest.localChecks
+    .filter((check) => check.startsWith("bun run test ./misc/"))
+    .reduce((sum, run) => sum + run.length, 0);
+  expect(listed).toBeLessThanOrEqual(MAX_REACHED_TESTS_LENGTH);
+  expect(listed).toBeGreaterThan(MAX_REACHED_TESTS_LENGTH - 64);
+  expect(Buffer.byteLength(JSON.stringify(widest))).toBeLessThan(
+    REPO_COMMAND_MAX_OUTPUT_BYTES,
+  );
+  expect(fits(most.length)).toMatchObject(deep);
+  // A path that cannot be passed safely, or a changed file every run loads,
+  // runs it all.
+  expect(
+    plan(["lib/x.ts"], fixture, { tests: ["odd dir/a.test.ts"], everyRun: [] }),
+  ).toMatchObject(deep);
+  expect(
+    plan(["lib/x.ts"], fixture, { tests: [], everyRun: ["lib/x.ts"] }),
+  ).toMatchObject(deep);
+});
+
+test("a plan the catalog already sends to the whole gate set never walks the reach", () => {
+  let walks = 0;
+  const walk = (): TestReach => {
+    walks += 1;
+    return { tests: ["misc/uses-lib.test.ts"], everyRun: [] };
+  };
+  // misc has no own tests, so the catalog alone selects the deepest profile.
+  expect(plan(["misc/x.ts"], fixture, walk)).toMatchObject({
+    localChecks: ["all"],
+  });
+  expect(walks).toBe(0);
+  expect(plan(["lib/x.ts"], fixture, walk)).toMatchObject({
+    localChecks: [
+      "quick",
+      "bun run test ./lib/",
+      "bun run test ./misc/uses-lib.test.ts",
+    ],
+  });
+  expect(walks).toBe(1);
+});
+
+test("a local plan leaves out the reached tests in the suites its platform's gates skip", () => {
+  const reach: TestReach = {
+    tests: [
+      "tools/launcher/a.test.ts",
+      "scripts/gates-mirror.test.ts",
+      "misc/b.test.ts",
+    ],
+    everyRun: ["bunfig.toml"],
+  };
+  expect(withoutSuites(reach, POSIX_ONLY_SUITES)).toEqual({
+    tests: ["misc/b.test.ts"],
+    everyRun: ["bunfig.toml"],
+  });
+  expect(withoutSuites(reach, [])).toEqual(reach);
 });
 
 test("CI tests what the changed files' tested areas reach, never the separate suites, and outermost directories once", () => {
@@ -549,6 +668,54 @@ test("on Jig's catalog a test preload runs every shard and every separate suite"
   expect(testsOf(matrix)).toEqual(wholeSuite);
   expect(areas).toEqual(
     expect.arrayContaining(["drive-pr", "dashboard-browser", "website"]),
+  );
+});
+
+test("on Jig's catalog a change to plugin/shared/outbound/budget.ts selects the tests that reach it, not the whole suite", () => {
+  const target = "plugin/shared/outbound/budget.ts";
+  const reach = testReach([target], tracked, cachedReader);
+  expect(reach.everyRun).toEqual([]);
+  const plan = planOf(target);
+  expect(runsWholeSuite(plan.matrix)).toBe(false);
+  const legs = testsOf(plan.matrix);
+  expect(legs.length).toBeGreaterThan(0);
+  for (const leg of legs) {
+    expect(leg.paths).toBeDefined();
+    expect(leg.paths?.split(" ")).toContain("./plugin/shared/__tests__/");
+  }
+  // The planned paths are the reached areas' own-test directories plus
+  // every reached test outside them (other than the separate suites), not
+  // the own-test directories alone.
+  const planned = new Set(legs.flatMap((leg) => leg.paths?.split(" ") ?? []));
+  const ownDirs = [...planned]
+    .filter((path) => path.endsWith("/"))
+    .map((path) => path.slice(2));
+  const separateDirs = separateSuites(jig).map((pattern) =>
+    pattern.slice(0, -2),
+  );
+  const outside = reach.tests.filter(
+    (file) =>
+      !ownDirs.some((dir) => file.startsWith(dir)) &&
+      !separateDirs.some((dir) => file.startsWith(dir)),
+  );
+  expect(outside.length).toBeGreaterThan(0);
+  expect(
+    new Set(
+      [...planned]
+        .filter((path) => !path.endsWith("/"))
+        .map((path) => path.slice(2)),
+    ),
+  ).toEqual(new Set(outside));
+  for (const leg of legs) {
+    const paths = new Set(leg.paths?.split(" ") ?? []);
+    for (const file of outside) expect(paths.has(`./${file}`)).toBe(true);
+  }
+  const preload = planOf("lib/test-tmpdir-bun-preload.ts");
+  expect(runsWholeSuite(preload.matrix)).toBe(true);
+  // Every leg is the whole suite's, every shard included.
+  expect(testsOf(preload.matrix)).toEqual(wholeSuite);
+  expect(preload.areas).toEqual(
+    expect.arrayContaining(["drive-pr", "website"]),
   );
 });
 

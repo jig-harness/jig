@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 import { readCatalog } from "./change-areas.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -69,9 +76,11 @@ test("a change to one skill runs that skill's own tests beside the quick gates",
   const plan = jigPlan("plugin/skills/explain/scripts/sheet.ts");
   expect(plan.profiles).toEqual(["area"]);
   // The quick gates hold the typecheck and every generated-file check.
+  // The tests naming its files elsewhere run too, as CI's legs select them.
   expect(plan.localChecks).toEqual([
     "bun run gates --fast",
     "bun run test ./plugin/skills/explain/ ./plugin/shared/__tests__/",
+    "bun run test ./scripts/area-validation.test.ts ./scripts/validation-plan.test.ts",
   ]);
   expect(plan.verificationChecks).not.toContain("bun run gates");
   expect(plan.verificationChecks).toContain(
@@ -91,6 +100,96 @@ test("a file no area matches, or code no area's own tests cover, runs the full g
     expect(plan.profiles).toContain("deep");
     expect(plan.localChecks).toEqual(["bun run gates"]);
     expect(plan.verificationChecks).toEqual(["bun run gates"]);
+  }
+});
+
+test("a change to a shared test preload runs the full gates through the configured command", () => {
+  for (const file of [
+    "lib/test-tmpdir-bun-preload.ts",
+    "lib/test-reap-children-bun-preload.ts",
+  ]) {
+    const plan = jigPlan(file);
+    expect(plan.profiles).toContain("deep");
+    expect(plan.localChecks).toEqual(["bun run gates"]);
+    expect(plan.verificationChecks).toEqual(["bun run gates"]);
+  }
+});
+
+test("a change to a shared module names the tests that reach it outside its own tests", () => {
+  // plugin/shared/evidence-record.ts is exercised by a tools/ test its own
+  // tests do not hold; the plan must name that test, since a dispatched
+  // gates run may narrow its own selection and leave the rest to CI.
+  const plan = jigPlan("plugin/shared/evidence-record.ts");
+  for (const checks of [plan.localChecks, plan.verificationChecks])
+    expect(
+      checks.some(
+        (check) =>
+          check.startsWith("bun run test ") &&
+          check.split(" ").includes("./tools/packages/build.test.ts"),
+      ),
+    ).toBe(true);
+});
+
+test("a shared module reached by more tests than a printed plan can name runs the full gates within a repository command's output", () => {
+  // plugin/shared/outbound/budget.ts reaches well over a thousand tests:
+  // named twice, they would outgrow what a plan reader accepts.
+  const result = run(root, "plugin/shared/outbound/budget.ts\n");
+  expectSpawnExit(result, 0);
+  expect(result.stdout.byteLength).toBeLessThan(REPO_COMMAND_MAX_OUTPUT_BYTES);
+  const plan = JSON.parse(result.stdout.toString()).validation;
+  expect(plan.localChecks).toEqual(["bun run gates"]);
+  expect(plan.verificationChecks).toEqual(["bun run gates"]);
+});
+
+test("a preload whose link target the change deleted runs the full gates through the configured command", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-startup-plan-"));
+  try {
+    mkdirSync(join(dir, ".config"));
+    mkdirSync(join(dir, "lib"));
+    writeFileSync(
+      join(dir, ".config/change-areas.yaml"),
+      `profiles:
+  area: {localChecks: [make quick], verificationChecks: [make quick]}
+  deep: {localChecks: [make all], verificationChecks: [make all]}
+areas:
+  lib:
+    title: Library
+    category: library
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    paths: ['lib/**', 'bunfig.toml']
+    validation: {profile: area, ownTests: "bun run test ./lib/"}
+`,
+    );
+    writeFileSync(
+      join(dir, "bunfig.toml"),
+      '[test]\npreload = ["./lib/preload.ts"]\n',
+    );
+    writeFileSync(join(dir, "lib/target.ts"), "export const x = 1;\n");
+    symlinkSync("target.ts", join(dir, "lib/preload.ts"));
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-A"],
+      [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "seed",
+      ],
+    ])
+      expectSpawnExit(Bun.spawnSync(["git", ...args], { cwd: dir }), 0);
+    rmSync(join(dir, "lib/target.ts"));
+    const result = run(dir, "lib/target.ts\n");
+    expectSpawnExit(result, 0);
+    const plan = JSON.parse(result.stdout.toString()).validation;
+    expect(plan.profiles).toContain("deep");
+    expect(plan.localChecks).toEqual(["make all"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
