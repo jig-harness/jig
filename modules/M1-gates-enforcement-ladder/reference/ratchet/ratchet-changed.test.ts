@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   expectApproved,
   gate,
@@ -115,7 +116,12 @@ test("changed-only matches the full ratchet on suppression growth, cross-file mo
   expect(runChanged(r.dir).code).toBe(0);
   expect(r.ratchet().code).toBe(0);
 
-  // Deleting a.ts while adding a suppression in b.ts also balances to 0 net growth.
+  // Deleting a.ts, which carried the suppression, while adding one in b.ts
+  // balances to 0 net growth.
+  r.write("a.ts", `// ${BIOME_SUPPRESS} lint: carried\nexport const a = 1;\n`);
+  r.write("b.ts", "export const b = 1;\n");
+  expect(runChanged(r.dir).code).toBe(0);
+  r.write("b.ts", `// ${BIOME_SUPPRESS} lint: moved\nexport const b = 1;\n`);
   rmSync(join(r.dir, "a.ts"));
   expect(runChanged(r.dir).code).toBe(0);
   expect(r.ratchet().code).toBe(0);
@@ -141,20 +147,48 @@ test("changed-only enforces per-file limits even when another file shrinks", () 
 test("changed-only reads multi-byte UTF-8 base files accurately from git", () => {
   const r = repo(
     {
-      "utf8.ts": `// —→ café 日本語 TODO\nexport const s = "🚀";\n`,
+      "utf8.ts": `// —→ café 日本語\nexport const s = "🚀";\n`,
       "second.ts": `// —→ second file\nexport const t = "✨";\n`,
     },
     wiring,
   );
-  r.write("utf8.ts", `// —→ café 日本語 TODO\nexport const s = "🚀";\n`);
+  // Both files change, so one `git cat-file --batch` returns two multi-byte
+  // blobs; git lists second.ts first, so utf8.ts is read at the byte offset
+  // the first blob's size leaves.
+  r.write("utf8.ts", `// —→ café 日本語 changed\nexport const s = "🚀";\n`);
   r.write("second.ts", `// —→ second file changed\nexport const t = "✨";\n`);
   expect(runChanged(r.dir).code).toBe(0);
 
-  r.write("second.ts", `// —→ second file TODO\nexport const t = "✨";\n`);
+  r.write("utf8.ts", `// —→ café 日本語 TODO\nexport const s = "🚀";\n`);
   const failed = runChanged(r.dir);
   expect(failed.code).toBe(1);
   expect(failed.out).toContain("todo todo: 0 → 1");
+  expect(failed.out).toContain("utf8.ts (0 → 1)");
 });
+
+test.skipIf(skipsOnWindows("file-system", "makes symbolic links"))(
+  "changed-only reads a base file through a symlink in the base tree",
+  () => {
+    const r = repo(
+      { "real.ts": "// TODO: kept\nexport const real = 1;\n" },
+      wiring,
+    );
+    const git = (...args: string[]) => {
+      const res = sh(r.dir, "git", args);
+      expect(res.code).toBe(0);
+    };
+    // The base points link.ts at real.ts; changing the link's spelling makes
+    // link.ts the changed file, so its base text comes through the symlink.
+    git("checkout", "-q", "main");
+    symlinkSync("real.ts", join(r.dir, "link.ts"));
+    git("add", "-A");
+    git("commit", "-q", "--amend", "--no-edit");
+    git("checkout", "-q", "-B", "work");
+    rmSync(join(r.dir, "link.ts"));
+    symlinkSync("./real.ts", join(r.dir, "link.ts"));
+    expect(runChanged(r.dir).code).toBe(0);
+  },
+);
 
 test("changed-only rejects local counter wiring loosenings unless approved with Ratchet-Loosen", () => {
   const r = repo(

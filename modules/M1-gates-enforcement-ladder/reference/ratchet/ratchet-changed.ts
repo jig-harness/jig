@@ -6,7 +6,9 @@
 // out for both total-sum and per-file comparisons. Reading base blobs directly
 // from git avoids checking out a second worktree, keeping local dispatched
 // checks to tens of milliseconds while rejecting every growth the full ratchet
-// would reject.
+// would reject. The non-local counters (`biome-json`, `tsc` and `json`),
+// `configs[]` and `support[]` loosenings, promotion hints and the empty-scope
+// configuration error stay with the full ratchet, which CI runs.
 import { posix } from "node:path";
 import {
   cleanEnv,
@@ -50,7 +52,7 @@ export function parseRatchetOptions(args: string[]): RatchetOptions {
   }
   if (!out.configPath)
     throw new ChangedRatchetError(
-      "usage: ratchet.ts --config <file> [--base <ref>]",
+      "usage: ratchet.ts --config <file> [--base <ref>] [--report | --changed-only]",
     );
   if (out.report && out.changedOnly)
     throw new ChangedRatchetError(
@@ -262,7 +264,9 @@ function measureLocal(
   for (const c of counters) {
     if (c.format === "file-lines") {
       // A changed-file slice may touch no file in a counter's scope (e.g. no
-      // SKILL.md changed); empty-scope validation belongs to the full ratchet.
+      // SKILL.md changed), so it is measured as a historical tree: the
+      // empty-scope configuration error belongs to the full ratchet, and a
+      // mistyped files expression passes this mode.
       out.set(c.name, fileLineCounts(root, files, c, true, read));
     } else {
       out.set(

@@ -46,6 +46,10 @@ const DISPATCHED_DRIVE = {
   JIG_HOME: process.env.JIG_HOME,
 };
 const UNDER_5S_MS = 5_000;
+// The five-second budget is a developer-machine measure; a shared CI runner
+// carries other jobs' load, so its bound is looser and only checks that a
+// stage completes rather than waiting on something.
+const STAGE_BUDGET_MS = process.env.CI ? 30_000 : UNDER_5S_MS;
 
 const scratchDirs: string[] = [];
 afterAll(() => {
@@ -284,6 +288,7 @@ describe.skipIf(
     >;
     doc.obligations = [];
     writeFileSync(mapPath, `${JSON.stringify(doc, null, 2)}\n`);
+    commitAll(ws, "drop a replay obligation");
 
     const sel = dispatchSelection(ws);
     expect(sel.packages).toBe(true);
@@ -298,7 +303,7 @@ describe.skipIf(
     const res = runStageCaptured(pkgStage);
     expectSpawnExit(res.spawn, 1, "dropped replay obligation");
     expect(res.text).toContain("[obligation-removed]");
-    expect(res.elapsedMs).toBeLessThan(UNDER_5S_MS);
+    expect(res.elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
   });
 
   test("dispatched run on a package change fails on an illegal cross-boundary import into plugin code in under 5 s", async () => {
@@ -309,6 +314,7 @@ describe.skipIf(
       displayPath,
       `import "../../../plugin/shared/errors.ts";\n${original}`,
     );
+    commitAll(ws, "add an illegal cross-boundary import");
 
     const run = gateRun(false, undefined, ws, LAUNCH);
     const pkgStage = run.stages.find((s) => s.name === "bun run packages");
@@ -321,7 +327,7 @@ describe.skipIf(
     expect(res.text).toContain("packages: selected @jig/app");
     expect(res.text).toContain("plugin/shared/errors.ts");
     expect(res.text).not.toContain("[obligation-removed]");
-    expect(res.elapsedMs).toBeLessThan(UNDER_5S_MS);
+    expect(res.elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
   });
 
   test("dispatched run fails locally on a source-size breach in under 5 s (#3545, #3366)", async () => {
@@ -332,6 +338,7 @@ describe.skipIf(
       "\n",
     );
     writeFileSync(displayPath, `${original}\n${padding}\n`);
+    commitAll(ws, "grow display.ts past the source-size limit");
 
     const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
     expect(run.dispatch).toBe(true);
@@ -346,7 +353,7 @@ describe.skipIf(
     expectSpawnExit(res.spawn, 1, "source-size breach");
     expect(res.text).toContain("source-size excess-lines");
     expect(res.text).toContain("packages/app/src/display.ts");
-    expect(res.elapsedMs).toBeLessThan(UNDER_5S_MS);
+    expect(res.elapsedMs).toBeLessThan(STAGE_BUDGET_MS);
   });
 
   test("dispatched drive round fails locally on an audit finding (#3366)", async () => {
@@ -360,6 +367,7 @@ describe.skipIf(
       displayPath,
       `${readFileSync(displayPath, "utf8")}\nexport function complexDisplay(value: number): string {\n${branches}\nreturn "";\n}\n`,
     );
+    commitAll(ws, "add a complex display function");
 
     const run = gateRun(false, undefined, ws, DISPATCHED_DRIVE);
     expect(run.dispatch).toBe(true);

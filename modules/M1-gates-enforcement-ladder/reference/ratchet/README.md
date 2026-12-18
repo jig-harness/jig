@@ -118,8 +118,13 @@ current counts without comparing. `--changed-only` measures only the local
 per-file counters (`file-lines` and `grep`) on files changed since the merge
 base by reading base blobs directly from Git instead of checking out a second
 worktree; it still checks local counter loosenings in the ratchet wiring and
-honors `Ratchet-Loosen` trailers. Exit 0 passes, 1 means a count grew or a rule
-was loosened, 2 is a usage or configuration error.
+honors `Ratchet-Loosen` trailers. It does not run the non-local counters
+(`biome-json`, `tsc` and `json`), does not check `configs[]` or `support[]`
+loosenings, reports no promotion hints, and does not raise the empty-scope
+configuration error (a scope that matches no changed file measures nothing),
+so a mistyped `files` expression passes this mode. The full gate stays
+authoritative in CI, which runs it. Exit 0 passes, 1 means a count grew or a
+rule was loosened, 2 is a usage or configuration error.
 
 The configuration file (JSON, comments allowed) wires the commands:
 
