@@ -20,8 +20,8 @@ import {
   producerEvidenceGaps,
   readAuditFailures,
   recordPackageFailures,
-  recordTestFailures,
 } from "./records.ts";
+import { recordTestFailures } from "./failure-record.ts";
 import { githubFullRunFetcher, replayCommits } from "./replay.ts";
 import {
   githubSelectionTracking,

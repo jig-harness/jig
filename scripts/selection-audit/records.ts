@@ -1,8 +1,7 @@
 // Scope: failure records written by full test and package runs when
 // JIG_SELECTION_AUDIT_RESULTS is set, and read back by the selection audit.
 // Writing runs only when a test or package check actually failed, so passing
-// runs pay zero overhead and produce no artifacts. The test-record writer a
-// test run loads lives in test-records.ts.
+// runs pay zero overhead and produce no artifacts.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../lib/record.ts";
@@ -17,18 +16,17 @@ import {
 import { keyId } from "../../tools/packages/select.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import {
-  parseRunJobList,
-  readResults as readNightlyResults,
-} from "../nightly/results.ts";
-import {
   DOWNLOAD_ENV,
   FAILED_JOBS_ENV,
   normalizePath,
-  recordTestFailures,
   type SelectionAuditRecord,
   type TestFailure,
   withoutSelectionAuditEnv,
-} from "./test-records.ts";
+} from "./failure-record.ts";
+import {
+  parseRunJobList,
+  readResults as readNightlyResults,
+} from "../nightly/results.ts";
 
 export {
   AUDIT_PRODUCER_ENV,
@@ -39,7 +37,6 @@ export {
   normalizePath,
   type PackageTaskFailure,
   recordPackageFailures,
-  recordTestFailures,
   type SelectionAuditRecord,
   type TestFailure,
   withoutSelectionAuditEnv,

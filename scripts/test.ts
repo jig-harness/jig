@@ -51,11 +51,11 @@ import {
   withoutNightlyEnv,
 } from "./nightly/invocation.ts";
 import { readSummary } from "./nightly/classify.ts";
+import { AUDIT_RESULTS_ENV } from "../tools/packages/audit-env.ts";
 import {
-  RESULTS_ENV,
   recordTestFailures,
   withoutSelectionAuditEnv,
-} from "./selection-audit/test-records.ts";
+} from "./selection-audit/failure-record.ts";
 import {
   checkTestDurations,
   shouldCheckDurations,
@@ -441,7 +441,8 @@ if (import.meta.main)
       );
       // The audit reads bun's closing summary too: a file that fails to load
       // is counted there and never appears in the JUnit report.
-      const audited = !nightly && Boolean(process.env[RESULTS_ENV]?.trim());
+      const audited =
+        !nightly && Boolean(process.env[AUDIT_RESULTS_ENV]?.trim());
       const ran = await withResourceLock(
         nightly || audited ? capturedCommand(command, tail) : command,
         lockEnv(process.env, process.platform, extra),
