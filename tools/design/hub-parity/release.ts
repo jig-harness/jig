@@ -55,6 +55,10 @@ const HIDDEN = new Set(["--help"]);
 export const sha256 = (text: string | Uint8Array): string =>
   createHash("sha256").update(text).digest("hex");
 
+/** Orders strings by UTF-16 code unit, the same on every host and locale. */
+export const byCodeUnit = (a: string, b: string): number =>
+  Number(a > b) - Number(a < b);
+
 /** The commands a help output lists. */
 function listedCommands(stdout: string): string[] {
   return stdout
@@ -547,7 +551,7 @@ export function filesIn(dir: string): string[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
     .filter((path) => statSync(join(dir, path)).isFile())
     .map((path) => path.split("\\").join("/"))
-    .sort();
+    .sort(byCodeUnit);
 }
 
 /** A digest of a directory's files, their paths and executable bits: independent of archive format and timestamps. */

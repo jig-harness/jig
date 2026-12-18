@@ -35,6 +35,7 @@ import {
 } from "./baseline.ts";
 import {
   type BatchJigRunner,
+  byCodeUnit,
   type CommandResult,
   filesIn,
   observeInstalledWorkflows,
@@ -93,7 +94,7 @@ function install(repo: string, tag: string): { root: string; commit: string } {
   try {
     expected = shippedEntries(repo, commit)
       .map((entry) => entry.path)
-      .sort();
+      .sort(byCodeUnit);
   } catch (error) {
     rmSync(root, { recursive: true, force: true });
     throw new ReleaseCaptureError(
