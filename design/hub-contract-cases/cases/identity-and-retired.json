@@ -1,0 +1,149 @@
+{
+  "$comment": "Independent contract cases for epoch.fetch (OP-ID-01) and the retired legacy paths (OP-HOST-18), written by hand from design/hub-protocol/catalog-identity-and-sources.md and the explicit cutover retirements in design/hub-protocol/catalog.md.",
+  "given": {
+    "instance": {
+      "hub": {
+        "instanceId": "hub-test-1",
+        "recoveryEpoch": 3,
+        "quarantineActive": true,
+        "quarantineEndsAtMs": 1765901360000
+      }
+    },
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "incarnation": "inc-1",
+        "authorityGeneration": 7,
+        "grantRevision": 5,
+        "scope": ["sandbox/app"]
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "epoch-current",
+      "title": "An unauthenticated epoch request returns the instance's recovery epoch and quarantine and echoes its challenge without changing anything",
+      "operation": {
+        "opId": "OP-ID-01",
+        "kind": "epoch.fetch",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": [],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-01--epochfetch-v-1",
+      "catches": ["field-type"],
+      "clockMs": 1765901000000,
+      "given": {},
+      "caller": {},
+      "request": {
+        "body": {
+          "kind": "epoch.fetch",
+          "v": 1,
+          "id": "ep-1",
+          "payload": {
+            "challenge": "Y2hhbGxlbmdlX2Vwb2NoXzAx",
+            "expectedInstanceId": "hub-test-1"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "epoch.current",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "ep-1",
+          "payload": {
+            "instanceId": "hub-test-1",
+            "recoveryEpoch": 3,
+            "quarantineActive": true,
+            "quarantineEndsAtMs": 1765901360000,
+            "issuedAtMs": 1765901000000,
+            "challenge": "Y2hhbGxlbmdlX2Vwb2NoXzAx"
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append"]
+      }
+    },
+    {
+      "id": "epoch-other-instance",
+      "title": "An epoch request expecting another hub instance is refused and discloses no epoch",
+      "operation": {
+        "opId": "OP-ID-01",
+        "kind": "epoch.fetch",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": [],
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-id-01--epochfetch-v-1",
+      "catches": [],
+      "clockMs": 1765901000000,
+      "given": {},
+      "caller": {},
+      "request": {
+        "body": {
+          "kind": "epoch.fetch",
+          "v": 1,
+          "id": "ep-2",
+          "payload": {
+            "challenge": "Y2hhbGxlbmdlX2Vwb2NoXzAy",
+            "expectedInstanceId": "hub-test-2"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "ep-2",
+          "payload": {
+            "code": "instance-mismatch",
+            "reason": { "$type": "string" }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append"]
+      }
+    },
+    {
+      "id": "retired-claim-route",
+      "title": "A legacy target claim on the removed /v1/claim route finds no route, claims nothing and starts nothing",
+      "operation": {
+        "opId": "OP-HOST-18",
+        "kind": "legacy.retired",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": [],
+      "source": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "catches": [],
+      "clockMs": 1765901000000,
+      "given": {},
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "route": "POST /v1/claim",
+        "body": { "repo": "sandbox/app", "item": "7" }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "payload": { "code": "not-found", "reason": { "$type": "string" } }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    }
+  ]
+}

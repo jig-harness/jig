@@ -1,0 +1,254 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  anchors,
+  type ContractCase,
+  FAULTS,
+  type Fault,
+  loadCases,
+  loadProtocol,
+  mappingIssues,
+  parseCase,
+} from "./hub-contract/cases.ts";
+import { changes, judge, match } from "./hub-contract/judge.ts";
+import { standIn } from "./hub-contract/stand-in.ts";
+import {
+  CASES_DIR,
+  runCase,
+  verifyHubContractCases,
+} from "./verify-hub-contract-cases.ts";
+
+const ROOT = resolve(import.meta.dir, "..", "..");
+const SCRIPT = join(ROOT, "tools/design/verify-hub-contract-cases.ts");
+const temps: string[] = [];
+
+afterEach(() => {
+  for (const dir of temps.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+const loaded = loadCases(join(ROOT, CASES_DIR));
+const protocol = loadProtocol(ROOT);
+
+function caseNamed(id: string): ContractCase {
+  const found = loaded.cases.find((c) => c.id === id);
+  if (!found) throw new Error(`no case ${id}`);
+  return found;
+}
+
+/** A copy of the inputs the verifier reads, to change without touching the tree. */
+function copyRoot(): string {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-contract-"));
+  temps.push(dir);
+  for (const path of [
+    "design/hub-contract-cases",
+    "design/hub-protocol",
+    "design/hub-parity/workflows.json",
+    "design/hub-verification.md",
+  ]) {
+    mkdirSync(join(dir, path, ".."), { recursive: true });
+    cpSync(join(ROOT, path), join(dir, path), { recursive: true });
+  }
+  return dir;
+}
+
+describe("the independent contract cases", () => {
+  test("load cleanly and map to the registry, the workflows and their sources", () => {
+    expect(loaded.issues).toEqual([]);
+    expect(protocol.issues).toEqual([]);
+    expect(loaded.cases.length).toBeGreaterThan(0);
+    for (const c of loaded.cases)
+      expect({ id: c.id, issues: mappingIssues(c, protocol, ROOT) }).toEqual({
+        id: c.id,
+        issues: [],
+      });
+  });
+
+  test("pass against the stand-in, and every deliberate fault fails the cases that name it", () => {
+    const summary = verifyHubContractCases({ root: ROOT });
+    expect(summary.failures).toEqual([]);
+    expect(summary.firstFailureMs).toBeNull();
+    for (const fault of FAULTS) {
+      const named = loaded.cases.filter((c) => c.catches.includes(fault));
+      expect(named.length).toBeGreaterThan(0);
+      for (const c of named) expect(summary.faults[fault]).toContain(c.id);
+    }
+  });
+
+  const fails: Record<Fault, [string, RegExp]> = {
+    grant: ["claim-superseded-grant", /status: expected 403, got 200/u],
+    "field-type": [
+      "claim-granted",
+      /payload\.attempt: expected integer 3, got string "3"/u,
+    ],
+    refusal: ["consume-replayed", /status: expected 409, got 200/u],
+    transaction: ["claim-stale-revision", /forbidden recovery-log\.append/u],
+  };
+  for (const fault of FAULTS) {
+    test(`a changed ${fault} fails its matching case`, () => {
+      const [id, why] = fails[fault];
+      const c = caseNamed(id);
+      expect(runCase(c, standIn(), protocol)).toEqual([]);
+      const issues = runCase(c, standIn([fault]), protocol);
+      expect(issues.join("\n")).toMatch(why);
+    });
+  }
+
+  test("a refused transaction that kept its writes is named in the state change", () => {
+    const issues = runCase(
+      caseNamed("consume-stale-revision"),
+      standIn(["transaction"]),
+      protocol,
+    );
+    expect(issues).toContainEqual(
+      expect.stringContaining(
+        "state reservations/2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001: unexpected change",
+      ),
+    );
+  });
+
+  test("a subject that ignores the faults leaves each fault's cases passing, and the verifier says so", () => {
+    const summary = verifyHubContractCases({
+      root: ROOT,
+      subject: () => standIn(),
+    });
+    for (const fault of FAULTS) expect(summary.faults[fault]).toEqual([]);
+    expect(summary.failures).toContain(
+      "fault grant: case claim-superseded-grant still passes",
+    );
+    expect(summary.firstFailureMs).not.toBeNull();
+  });
+
+  test("a contract change to a field's type fails the case that sends it", () => {
+    const dir = copyRoot();
+    const path = join(dir, "design/hub-protocol/schemas/host.schema.json");
+    const schema = JSON.parse(readFileSync(path, "utf8"));
+    schema.$defs.workClaimRequest.properties.payload.properties.grantRevision =
+      {
+        type: "string",
+      };
+    writeFileSync(path, JSON.stringify(schema));
+    const summary = verifyHubContractCases({ root: dir });
+    expect(summary.failures).toContainEqual(
+      expect.stringMatching(
+        /^claim-granted: request breaks host\.schema\.json#\/\$defs\/workClaimRequest/u,
+      ),
+    );
+    expect(summary.failures).toContainEqual(
+      expect.stringMatching(
+        /^claim-coerced-revision: request meant to be invalid passes/u,
+      ),
+    );
+  });
+
+  test("a case mapped to the wrong version or audience is refused", () => {
+    const c = caseNamed("claim-granted");
+    const wrong = {
+      ...c,
+      operation: { ...c.operation, version: 2, audience: "feed" },
+    };
+    expect(mappingIssues(wrong, protocol, ROOT)).toEqual([
+      "claim-granted: OP-HOST-04 version is 1 in the registry, 2 in the case",
+      "claim-granted: OP-HOST-04 audience is host in the registry, feed in the case",
+    ]);
+    const unanchored = {
+      ...c,
+      source: "design/hub-verification.md#no-such-heading",
+    };
+    expect(mappingIssues(unanchored, protocol, ROOT)).toEqual([
+      "claim-granted: source design/hub-verification.md has no heading #no-such-heading",
+    ]);
+  });
+
+  test("a case with an unknown field or fault is refused", () => {
+    const c = caseNamed("claim-granted");
+    expect(parseCase({ ...c, extra: true }, "x")).toEqual([
+      "x: unknown field extra",
+    ]);
+    expect(parseCase({ ...c, catches: ["timing"] }, "x")).toEqual([
+      "x: catches must list faults from grant, field-type, refusal, transaction",
+    ]);
+  });
+});
+
+describe("the judge", () => {
+  test("refuses an extra field, a coerced type and an unmatched pattern", () => {
+    expect(match({ a: 1 }, { a: 1, b: 2 }, "r")).toEqual([
+      "r.b: unexpected field 2",
+    ]);
+    expect(match({ a: 1 }, { a: "1" }, "r")).toEqual([
+      'r.a: expected integer 1, got string "1"',
+    ]);
+    expect(match({ $pattern: "^[0-9a-f]{4}$" }, "XYZW", "r")).toEqual([
+      'r: "XYZW" does not match ^[0-9a-f]{4}$',
+    ]);
+    expect(match({ $type: "string" }, null, "r")).toEqual([
+      "r: expected a string, got null",
+    ]);
+  });
+
+  test("names unexpected and missing state changes and forbidden effects", () => {
+    const before = { t: { a: { n: 1 } } };
+    const after = { t: { a: { n: 2 }, b: { n: 1 } } };
+    expect([...changes(before, after).keys()]).toEqual(["t/a", "t/b"]);
+    const issues = judge(
+      {
+        status: 200,
+        reply: {},
+        state: { "t/a": { n: 2 }, "t/c": null },
+        effects: [],
+        forbidden: ["launch"],
+      },
+      before,
+      { status: 200, reply: {}, state: after, effects: [{ kind: "launch" }] },
+    );
+    expect(issues).toEqual([
+      'state t/b: unexpected change to {"n":1}',
+      "state t/c: expected a change to null, found none",
+      'effects: forbidden launch {"kind":"launch"}',
+      "effects: expected 0 items, got 1",
+    ]);
+  });
+
+  test("reads GitHub heading anchors", () => {
+    expect(anchors("## `OP-HOST-04` — `work.claim` (`v: 1`)\n")).toEqual(
+      new Set(["op-host-04--workclaim-v-1"]),
+    );
+  });
+});
+
+describe("the command", () => {
+  test("exits 0 on the tree and 1 on a broken copy", () => {
+    const ok = Bun.spawnSync(["bun", SCRIPT], {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(ok, 0);
+    expect(ok.stdout.toString()).toContain("OK");
+    const dir = copyRoot();
+    const path = join(dir, CASES_DIR, "host-claim.json");
+    const record = JSON.parse(readFileSync(path, "utf8"));
+    record.cases[0].expect.reply.payload.attempt = 4;
+    writeFileSync(path, JSON.stringify(record));
+    const broken = Bun.spawnSync(["bun", SCRIPT, "--root", dir], {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(broken, 1);
+    expect(broken.stdout.toString()).toContain(
+      "FAIL claim-granted: reply.payload.attempt: expected 4, got 3",
+    );
+  });
+});

@@ -1,0 +1,433 @@
+{
+  "$comment": "Independent contract cases for effect.consume (OP-EFF-02), written by hand from design/hub-protocol/catalog-effects-and-extensions.md and the receipt rule in design/hub-protocol/ordering-and-recovery.md. Every case starts from the shared state below: attempt 3 of w7 holds a live lease, a durable patch proposal and a git.push reservation.",
+  "given": {
+    "instance": {
+      "hub": {
+        "instanceId": "hub-test-1",
+        "recoveryEpoch": 3,
+        "quarantineActive": false
+      }
+    },
+    "hosts": {
+      "11111111111111111111111111111111": {
+        "incarnation": "inc-1",
+        "authorityGeneration": 7,
+        "grantRevision": 5,
+        "scope": ["sandbox/app"]
+      }
+    },
+    "work": {
+      "w7": {
+        "repo": "sandbox/app",
+        "evidenceRevision": 81,
+        "evaluationGeneration": 12,
+        "attempts": 3,
+        "hold": null,
+        "target": {
+          "targetKind": "pr-branch",
+          "prNumber": 7,
+          "branch": "jig/feat-7",
+          "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    },
+    "leases": {
+      "w7": {
+        "workId": "w7",
+        "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1",
+        "attempt": 3,
+        "expiresAtMs": 1765900200000
+      }
+    },
+    "proposals": {
+      "w7/3": {
+        "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      }
+    },
+    "reservations": {
+      "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001": {
+        "workId": "w7",
+        "attempt": 3,
+        "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+        "hostId": "11111111111111111111111111111111",
+        "effectKind": "git.push",
+        "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "state": "reserved",
+        "expiresAtMs": 1765900060000
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "consume-admits-once",
+      "title": "Consuming a live reservation admits one push, records it as possibly sent and signs a receipt that ends with the lease",
+      "operation": {
+        "opId": "OP-EFF-02",
+        "kind": "effect.consume",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-02--effectconsume-v-1",
+      "catches": ["field-type"],
+      "clockMs": 1765900000000,
+      "given": {},
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "effect.consume",
+          "v": 1,
+          "id": "ec-1",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "grantRevision": 5,
+            "expectedEvidenceRevision": 81,
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+            "journalTipSeq": 41,
+            "journalTipDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "reply": {
+          "kind": "effect.admitted",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "ec-1",
+          "payload": {
+            "instanceId": "hub-test-1",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+            "effectKind": "git.push",
+            "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "hostId": "11111111111111111111111111111111",
+            "incarnation": "inc-1",
+            "authorityGeneration": 7,
+            "grantRevision": 5,
+            "admittedAtMs": 1765900000000,
+            "receiptExpiresAtMs": 1765900200000,
+            "evidenceDeadlineAtMs": 1765900300000
+          }
+        },
+        "state": {
+          "reservations/2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "hostId": "11111111111111111111111111111111",
+            "effectKind": "git.push",
+            "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "state": "possibly-sent",
+            "expiresAtMs": 1765900060000,
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+            "consumedAtMs": 1765900000000
+          }
+        },
+        "effects": [
+          {
+            "kind": "recovery-log.append",
+            "entry": "effect-consumed",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001"
+          }
+        ],
+        "forbidden": ["git.push"]
+      }
+    },
+    {
+      "id": "consume-replayed",
+      "title": "Consuming an already consumed reservation again under a fresh invocation is refused and admits nothing",
+      "operation": {
+        "opId": "OP-EFF-02",
+        "kind": "effect.consume",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-02--effectconsume-v-1",
+      "catches": ["refusal"],
+      "clockMs": 1765900010000,
+      "given": {
+        "reservations": {
+          "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "hostId": "11111111111111111111111111111111",
+            "effectKind": "git.push",
+            "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "state": "possibly-sent",
+            "expiresAtMs": 1765900060000,
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+            "consumedAtMs": 1765900000000
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "effect.consume",
+          "v": 1,
+          "id": "ec-2",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "grantRevision": 5,
+            "expectedEvidenceRevision": 81,
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0002",
+            "journalTipSeq": 42,
+            "journalTipDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "effect.refused",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "ec-2",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "expectedEvidenceRevision": 81,
+            "currentEvidenceRevision": 81,
+            "code": "already-consumed",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001"
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "git.push"]
+      }
+    },
+    {
+      "id": "consume-stale-revision",
+      "title": "Consuming after the work advanced is refused and leaves the reservation reserved with nothing logged",
+      "operation": {
+        "opId": "OP-EFF-02",
+        "kind": "effect.consume",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-02--effectconsume-v-1",
+      "catches": ["transaction"],
+      "clockMs": 1765900000000,
+      "given": {
+        "work": {
+          "w7": {
+            "repo": "sandbox/app",
+            "evidenceRevision": 82,
+            "evaluationGeneration": 12,
+            "attempts": 3,
+            "hold": null,
+            "target": {
+              "targetKind": "pr-branch",
+              "prNumber": 7,
+              "branch": "jig/feat-7",
+              "headSha": "cccccccccccccccccccccccccccccccccccccccc",
+              "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "effect.consume",
+          "v": 1,
+          "id": "ec-3",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "grantRevision": 5,
+            "expectedEvidenceRevision": 81,
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0003",
+            "journalTipSeq": 41,
+            "journalTipDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "effect.refused",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "ec-3",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "expectedEvidenceRevision": 81,
+            "currentEvidenceRevision": 82,
+            "code": "stale-revision",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001"
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "git.push"]
+      }
+    },
+    {
+      "id": "consume-superseded-grant",
+      "title": "Consuming under grant revision 5 after the host was granted revision 6 is refused and admits nothing",
+      "operation": {
+        "opId": "OP-EFF-02",
+        "kind": "effect.consume",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-verification.md#how-to-replay-a-failure",
+      "catches": ["grant"],
+      "clockMs": 1765900000000,
+      "given": {
+        "hosts": {
+          "11111111111111111111111111111111": {
+            "incarnation": "inc-1",
+            "authorityGeneration": 7,
+            "grantRevision": 6,
+            "scope": ["sandbox/app"]
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "effect.consume",
+          "v": 1,
+          "id": "ec-4",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "grantRevision": 5,
+            "expectedEvidenceRevision": 81,
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0004",
+            "journalTipSeq": 41,
+            "journalTipDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "effect.refused",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "ec-4",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "expectedEvidenceRevision": 81,
+            "currentEvidenceRevision": 81,
+            "code": "grant-stale",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001"
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "git.push"]
+      }
+    },
+    {
+      "id": "consume-without-proposal",
+      "title": "Consuming a push whose patch matches no durable proposal is refused and admits nothing",
+      "operation": {
+        "opId": "OP-EFF-02",
+        "kind": "effect.consume",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-02--effectconsume-v-1",
+      "catches": [],
+      "clockMs": 1765900000000,
+      "given": {
+        "proposals": {
+          "w7/3": {
+            "patchDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "effect.consume",
+          "v": 1,
+          "id": "ec-5",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "grantRevision": 5,
+            "expectedEvidenceRevision": 81,
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0005",
+            "journalTipSeq": 41,
+            "journalTipDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "effect.refused",
+          "v": 1,
+          "id": { "$type": "string" },
+          "replyTo": "ec-5",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "expectedEvidenceRevision": 81,
+            "currentEvidenceRevision": 81,
+            "code": "proposal-mismatch",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001"
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "git.push"]
+      }
+    }
+  ]
+}

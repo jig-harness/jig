@@ -1,0 +1,369 @@
+/**
+ * Load the hosted Hub's independent contract cases
+ * (design/hub-contract-cases/cases/*.json), check each one's shape, and
+ * check its mapping to the protocol: its operation, version and audience
+ * against the operation registry, its workflows against the parity
+ * inventory, its source document, and its request against the operation's
+ * request schema.
+ *
+ * The expectations themselves come from nothing generated: the request
+ * schema check runs the handwritten request through the contract, so a
+ * contract change that breaks a case fails here.
+ */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import Ajv2020 from "ajv/dist/2020";
+import { isRecord } from "../../../lib/record.ts";
+import { registerSchemas } from "../verify-hub-protocol.ts";
+import { type Expectation, type HubState, matcherIssues } from "./judge.ts";
+
+/** The deliberate faults every case suite must catch. */
+export const FAULTS = [
+  "grant",
+  "field-type",
+  "refusal",
+  "transaction",
+] as const;
+export type Fault = (typeof FAULTS)[number];
+
+export interface Operation {
+  readonly opId: string;
+  readonly kind: string;
+  readonly version: number;
+  readonly audience: string;
+}
+
+/** The caller's authenticated identity (Layer 1 headers, session or token). */
+export type Caller = Readonly<Record<string, unknown>>;
+
+export interface ContractRequest {
+  /** The route, when the case calls one the registry does not list. */
+  readonly route?: string;
+  readonly body: unknown;
+}
+
+export interface ContractCase {
+  readonly id: string;
+  readonly title: string;
+  readonly operation: Operation;
+  readonly workflows: readonly string[];
+  /** The document (and anchor) the expectation was written from. */
+  readonly source: string;
+  /** The deliberate faults this case must catch. */
+  readonly catches: readonly Fault[];
+  readonly clockMs: number;
+  readonly given: HubState;
+  readonly caller: Caller;
+  readonly request: ContractRequest;
+  readonly expect: Expectation;
+}
+
+const CASE_KEYS = [
+  "id",
+  "title",
+  "operation",
+  "workflows",
+  "source",
+  "catches",
+  "clockMs",
+  "given",
+  "caller",
+  "request",
+  "expect",
+];
+const EXPECT_KEYS = ["status", "reply", "state", "effects", "forbidden"];
+const OPERATION_KEYS = ["opId", "kind", "version", "audience"];
+
+function keyIssues(
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+  required: readonly string[],
+  where: string,
+): string[] {
+  return [
+    ...Object.keys(value)
+      .filter((k) => !allowed.includes(k))
+      .map((k) => `${where}: unknown field ${k}`),
+    ...required
+      .filter((k) => !(k in value))
+      .map((k) => `${where}: missing ${k}`),
+  ];
+}
+
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+function isTables(value: unknown): value is HubState {
+  return isRecord(value) && Object.values(value).every(isRecord);
+}
+
+function expectIssues(value: unknown, where: string): string[] {
+  if (!isRecord(value)) return [`${where}: expect must be an object`];
+  return [
+    ...keyIssues(value, EXPECT_KEYS, EXPECT_KEYS, where),
+    ...(Number.isSafeInteger(value.status)
+      ? []
+      : [`${where}: status must be an integer`]),
+    ...(isRecord(value.state) ? [] : [`${where}: state must be an object`]),
+    ...(Array.isArray(value.effects)
+      ? []
+      : [`${where}: effects must be a list`]),
+    ...(isStrings(value.forbidden)
+      ? []
+      : [`${where}: forbidden must list effect kinds`]),
+    ...matcherIssues(value.reply, `${where}.reply`),
+    ...matcherIssues(value.state, `${where}.state`),
+    ...matcherIssues(value.effects, `${where}.effects`),
+  ];
+}
+
+function fieldIssues(value: Record<string, unknown>, where: string): string[] {
+  const op = value.operation;
+  const request = value.request;
+  return [
+    ...(typeof value.id === "string" && /^[a-z0-9-]+$/u.test(value.id)
+      ? []
+      : [`${where}: id must be lowercase words joined by hyphens`]),
+    ...(typeof value.title === "string" && value.title.length > 0
+      ? []
+      : [`${where}: title must be a sentence`]),
+    ...(isRecord(op)
+      ? keyIssues(op, OPERATION_KEYS, OPERATION_KEYS, `${where}.operation`)
+      : [`${where}: operation must be an object`]),
+    ...(isStrings(value.workflows)
+      ? []
+      : [`${where}: workflows must be a list`]),
+    ...(typeof value.source === "string"
+      ? []
+      : [`${where}: source must name a document`]),
+    ...(isStrings(value.catches) &&
+    value.catches.every((f) => (FAULTS as readonly string[]).includes(f))
+      ? []
+      : [`${where}: catches must list faults from ${FAULTS.join(", ")}`]),
+    ...(Number.isSafeInteger(value.clockMs)
+      ? []
+      : [`${where}: clockMs must be an integer`]),
+    ...(isTables(value.given) ? [] : [`${where}: given must hold tables`]),
+    ...(isRecord(value.caller) ? [] : [`${where}: caller must be an object`]),
+    ...(isRecord(request) && "body" in request
+      ? keyIssues(request, ["route", "body"], ["body"], `${where}.request`)
+      : [`${where}: request must carry a body`]),
+    ...expectIssues(value.expect, `${where}.expect`),
+  ];
+}
+
+/** Parse one case, or name what is wrong with it. */
+export function parseCase(
+  value: unknown,
+  where: string,
+): ContractCase | string[] {
+  if (!isRecord(value)) return [`${where}: a case must be an object`];
+  const issues = [
+    ...keyIssues(value, CASE_KEYS, CASE_KEYS, where),
+    ...fieldIssues(value, where),
+  ];
+  return issues.length > 0 ? issues : (value as unknown as ContractCase);
+}
+
+export interface Loaded {
+  readonly cases: ContractCase[];
+  readonly issues: string[];
+}
+
+/** A case's state: the file's shared tables with the case's records over them. */
+function merge(shared: HubState, own: HubState): HubState {
+  const tables = new Set([...Object.keys(shared), ...Object.keys(own)]);
+  return Object.fromEntries(
+    [...tables].map((t) => [t, { ...(shared[t] ?? {}), ...(own[t] ?? {}) }]),
+  );
+}
+
+function fileCases(file: string, record: unknown): Loaded {
+  if (!isRecord(record))
+    return { cases: [], issues: [`${file}: expected an object`] };
+  const issues = keyIssues(
+    record,
+    ["$comment", "given", "cases"],
+    ["cases"],
+    file,
+  );
+  const shared = record.given ?? {};
+  if (!isTables(shared)) issues.push(`${file}: given must hold tables`);
+  const list = record.cases;
+  if (!Array.isArray(list) || list.length === 0)
+    return {
+      cases: [],
+      issues: [...issues, `${file}: expected a non-empty "cases" list`],
+    };
+  const cases: ContractCase[] = [];
+  list.forEach((item, i) => {
+    const parsed = parseCase(item, `${file}#${i}`);
+    if (Array.isArray(parsed)) issues.push(...parsed);
+    else if (isTables(shared))
+      cases.push({ ...parsed, given: merge(shared, parsed.given) });
+  });
+  return { cases, issues };
+}
+
+/**
+ * Every case file under `dir`, each holding `{ "given": {...}, "cases": [...] }`:
+ * the optional `given` tables are the state every case in the file starts
+ * from, beneath the case's own records.
+ */
+export function loadCases(dir: string): Loaded {
+  const cases: ContractCase[] = [];
+  const issues: string[] = [];
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith(".json"))
+    .sort();
+  if (files.length === 0) issues.push(`${dir}: no case files`);
+  for (const file of files) {
+    const loaded = fileCases(
+      file,
+      JSON.parse(readFileSync(join(dir, file), "utf8")),
+    );
+    cases.push(...loaded.cases);
+    issues.push(...loaded.issues);
+  }
+  const seen = new Set<string>();
+  for (const c of cases) {
+    if (seen.has(c.id)) issues.push(`${c.id}: duplicate case id`);
+    seen.add(c.id);
+  }
+  return { cases, issues };
+}
+
+/** One registry entry, as `design/hub-protocol/schemas/registry.json` lists it. */
+export interface RegistryEntry {
+  readonly opId: string;
+  readonly kind: string;
+  readonly version: number;
+  readonly audience: string;
+  readonly route: string;
+  readonly scope: string;
+  readonly requestSchemaRef?: string;
+  readonly replyKind?: string;
+  readonly replySchemaRef?: string;
+}
+
+export interface Protocol {
+  readonly registry: ReadonlyMap<string, RegistryEntry>;
+  readonly workflows: ReadonlySet<string>;
+  readonly validate: (ref: string, body: unknown) => string[] | undefined;
+  /** What could not be loaded. */
+  readonly issues: readonly string[];
+}
+
+function isEntry(value: unknown): value is RegistryEntry {
+  return (
+    isRecord(value) &&
+    typeof value.opId === "string" &&
+    typeof value.kind === "string" &&
+    Number.isSafeInteger(value.version) &&
+    typeof value.audience === "string" &&
+    typeof value.route === "string"
+  );
+}
+
+/** The items of a JSON file's top-level list, or nothing. */
+function listIn(path: string, key: string): unknown[] {
+  const record: unknown = JSON.parse(readFileSync(path, "utf8"));
+  const list = isRecord(record) ? record[key] : undefined;
+  return Array.isArray(list) ? list : [];
+}
+
+/** The registry, schemas and workflow inventory under `root`. */
+export function loadProtocol(root: string): Protocol {
+  const schemas = join(root, "design/hub-protocol/schemas");
+  const operations = listIn(join(schemas, "registry.json"), "operations");
+  const workflows = listIn(
+    join(root, "design/hub-parity/workflows.json"),
+    "workflows",
+  );
+  const ajv = new Ajv2020({ strict: true, allErrors: true });
+  const issues: string[] = [];
+  const { schemaIdByFile } = registerSchemas(schemas, ajv, issues);
+  const entries = operations.filter(isEntry);
+  if (entries.length === 0 || entries.length !== operations.length)
+    issues.push("registry.json: every operation needs its identity");
+  const validate = (ref: string, body: unknown): string[] | undefined => {
+    const [file, pointer] = ref.split("#");
+    const id = schemaIdByFile.get(file ?? "");
+    const check = id ? ajv.getSchema(`${id}#${pointer ?? ""}`) : undefined;
+    if (!check) return undefined;
+    return check(body) ? [] : [ajv.errorsText(check.errors)];
+  };
+  return {
+    registry: new Map(entries.map((op) => [op.opId, op])),
+    workflows: new Set(
+      workflows.flatMap((w) =>
+        isRecord(w) && typeof w.id === "string" ? [w.id] : [],
+      ),
+    ),
+    validate,
+    issues,
+  };
+}
+
+/** The anchors GitHub gives a Markdown document's headings. */
+export function anchors(markdown: string): Set<string> {
+  const found = new Set<string>();
+  for (const [, text] of markdown.matchAll(/^#{1,6} +(.+)$/gmu))
+    found.add(
+      (text ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N} _-]/gu, "")
+        .replace(/ /gu, "-"),
+    );
+  return found;
+}
+
+function sourceIssues(c: ContractCase, root: string): string[] {
+  const [file = "", anchor] = c.source.split("#");
+  const path = join(root, file);
+  if (!existsSync(path)) return [`${c.id}: source ${file} does not exist`];
+  if (anchor === undefined) return [];
+  return anchors(readFileSync(path, "utf8")).has(anchor)
+    ? []
+    : [`${c.id}: source ${file} has no heading #${anchor}`];
+}
+
+/** How a case's mapping to the protocol and workflows fails, if it does. */
+export function mappingIssues(
+  c: ContractCase,
+  protocol: Protocol,
+  root: string,
+): string[] {
+  const entry = protocol.registry.get(c.operation.opId);
+  if (!entry) return [`${c.id}: ${c.operation.opId} is not in the registry`];
+  const issues: string[] = [];
+  for (const key of ["kind", "version", "audience"] as const)
+    if (entry[key] !== c.operation[key])
+      issues.push(
+        `${c.id}: ${c.operation.opId} ${key} is ${String(entry[key])} in the registry, ${String(c.operation[key])} in the case`,
+      );
+  for (const workflow of c.workflows)
+    if (!protocol.workflows.has(workflow))
+      issues.push(`${c.id}: workflow ${workflow} is not in the inventory`);
+  issues.push(...sourceIssues(c, root));
+  if (entry.requestSchemaRef) {
+    const ref = entry.requestSchemaRef;
+    const errors = protocol.validate(ref, c.request.body);
+    const hostile = expectedCode(c) === "invalid-request";
+    if (errors === undefined) issues.push(`${c.id}: no schema ${ref}`);
+    else if (errors.length > 0 && !hostile)
+      issues.push(`${c.id}: request breaks ${ref}: ${errors.join("; ")}`);
+    else if (errors.length === 0 && hostile)
+      issues.push(`${c.id}: request meant to be invalid passes ${ref}`);
+  }
+  return issues;
+}
+
+/** The coded failure a case expects, if it expects one. */
+export function expectedCode(c: ContractCase): string | undefined {
+  const reply = c.expect.reply;
+  const payload = isRecord(reply) ? reply.payload : undefined;
+  const code = isRecord(payload) ? payload.code : undefined;
+  return typeof code === "string" ? code : undefined;
+}
