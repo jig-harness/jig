@@ -32,7 +32,7 @@ import {
 } from "../../shared/liveness.ts";
 import { errnoCode, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { LoadKind } from "./dashboard-contract.ts";
 import { LOAD_KINDS } from "./load-config.ts";
 

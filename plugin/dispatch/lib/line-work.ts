@@ -27,7 +27,7 @@ import type { RepoEvidence } from "./repo-evidence.ts";
 import type { DrivenPr } from "./types.ts";
 import { CONVERGED_CI_PHASE } from "../../skills/drive-pr/scripts/lib/state/ledger-values.ts";
 import { foldIntervals } from "./work-intervals.ts";
-import type { WorkLinks } from "./work-links.ts";
+import type { WorkLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 
 /** The most pieces of work one repository lists; the ones in motion come first. */
 const MAX_WORK = 200;

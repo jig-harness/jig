@@ -61,7 +61,7 @@ import {
   pullRequestLabels,
   unresolvedThreadCount,
 } from "./forge.ts";
-import { workLinks } from "./work-links.ts";
+import { workLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   carriesSet,

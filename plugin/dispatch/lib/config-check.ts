@@ -35,9 +35,10 @@ import {
   sectionRefusal,
   trackerRefusal,
 } from "./configuration-refusals.ts";
-import { readSection, trackerConfigOf } from "./section.ts";
+import { readSection } from "./section.ts";
+import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { configuredCatalog, repositoryPath } from "./sources/contention.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 
 /** One reading the tick would refuse: which part, and the tick's sentence. */
 export interface ConfigFinding {

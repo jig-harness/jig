@@ -28,7 +28,7 @@ import { randomUUID } from "node:crypto";
 import { Defect } from "../../shared/outcome.ts";
 import { log } from "../../shared/log.ts";
 import { currentMs } from "../../shared/time.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { Lock } from "../receipts.ts";
 import { slotsOf, type Slots } from "./accounts.ts";
 import { sharesAnySlot, shiftHeld, shiftRecordHeld } from "./slot-holds.ts";
