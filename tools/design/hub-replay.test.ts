@@ -11,6 +11,11 @@ const decisions = readFileSync(
 ).split("\n");
 const week = 7 * 24 * 60 * 60 * 1000;
 
+// event_record's primary key is (p, family, entity, revision). A retention
+// trim names the whole key so a sibling partition or revision keeps its row.
+const eventKey = (family: string) =>
+  `p = $p AND family='${family}' AND entity = $entity AND revision = $revision`;
+
 function keyed(db: Database, operation: string) {
   db.exec(
     "INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL),('directory','directory',0,NULL,NULL)",
@@ -35,20 +40,29 @@ function keyed(db: Database, operation: string) {
 
 function delivery(db: Database, operation: string) {
   const receive = db.prepare(`INSERT INTO event_record VALUES
-    ('source','delivery',?,1,'target',0,?) ON CONFLICT DO NOTHING`);
-  const admit = (entity: string, hint: string) =>
-    receive.run(entity, JSON.stringify({ providerDeliveryId: hint })).changes;
-  const trim = db.prepare(`DELETE FROM event_record WHERE family='delivery'
-    AND entity = $entity AND occurred_ms + $week <= $now
+    (?, 'delivery', ?, ?, 'target', 0, ?) ON CONFLICT DO NOTHING`);
+  const admit = (p: string, entity: string, revision: number, hint: string) =>
+    receive.run(
+      p,
+      entity,
+      revision,
+      JSON.stringify({ providerDeliveryId: hint }),
+    ).changes;
+  const trim = db.prepare(`DELETE FROM event_record
+    WHERE ${eventKey("delivery")} AND occurred_ms + $week <= $now
     AND $pending = 0 AND $obligation = 0`);
   const first = `${operation}/first`;
   const second = `${operation}/second`;
-  expect(admit(first, "first")).toBe(1);
-  expect(admit(second, "second")).toBe(1);
-  expect(admit(first, "different unsigned hint")).toBe(0);
+  expect(admit("repo:r", first, 1, "first")).toBe(1);
+  expect(admit("repo:r", second, 1, "second")).toBe(1);
+  expect(admit("repo:s", first, 1, "other partition")).toBe(1);
+  expect(admit("repo:r", first, 2, "later revision")).toBe(1);
+  expect(admit("repo:r", first, 1, "different unsigned hint")).toBe(0);
   expect(
     trim.run({
+      $p: "repo:r",
       $entity: first,
+      $revision: 1,
       $week: week,
       $now: week - 1,
       $pending: 0,
@@ -57,7 +71,9 @@ function delivery(db: Database, operation: string) {
   ).toBe(0);
   expect(
     trim.run({
+      $p: "repo:r",
       $entity: first,
+      $revision: 1,
       $week: week,
       $now: week,
       $pending: 1,
@@ -66,7 +82,9 @@ function delivery(db: Database, operation: string) {
   ).toBe(0);
   expect(
     trim.run({
+      $p: "repo:r",
       $entity: first,
+      $revision: 1,
       $week: week,
       $now: week + 1,
       $pending: 0,
@@ -75,28 +93,56 @@ function delivery(db: Database, operation: string) {
   ).toBe(0);
   expect(
     trim.run({
+      $p: "repo:r",
       $entity: first,
+      $revision: 1,
       $week: week,
       $now: week + 1,
       $pending: 0,
       $obligation: 0,
     }).changes,
   ).toBe(1);
-  // Clearing one delivery's obligations leaves the other admitted delivery.
+  // The sibling partition, later revision and other delivery keep their rows.
   expect(
     db
-      .query("SELECT entity FROM event_record WHERE family='delivery'")
+      .query(
+        "SELECT p, entity, revision FROM event_record WHERE family='delivery' ORDER BY p, entity, revision",
+      )
       .values(),
-  ).toEqual([[second]]);
+  ).toEqual([
+    ["repo:r", first, 2],
+    ["repo:r", second, 1],
+    ["repo:s", first, 1],
+  ]);
   expect(
     trim.run({
+      $p: "repo:r",
       $entity: second,
+      $revision: 1,
       $week: week,
       $now: week + 1,
       $pending: 0,
       $obligation: 0,
     }).changes,
   ).toBe(1);
+  expect(
+    trim.run({
+      $p: "repo:r",
+      $entity: first,
+      $revision: 2,
+      $week: week,
+      $now: week + 1,
+      $pending: 0,
+      $obligation: 0,
+    }).changes,
+  ).toBe(1);
+  expect(
+    db
+      .query(
+        "SELECT p, entity, revision FROM event_record WHERE family='delivery' ORDER BY p, entity, revision",
+      )
+      .values(),
+  ).toEqual([["repo:s", first, 1]]);
 }
 
 // A disposable journal models the caller's independent local store.
@@ -183,32 +229,75 @@ const probes = {
     "A",
     (db: Database, operation: string) => {
       const spend = db.prepare(
-        "INSERT INTO event_record VALUES ('work','audit',?,1,'attempt',0,'spent') ON CONFLICT DO NOTHING",
+        "INSERT INTO event_record VALUES (?, 'audit', ?, ?, 'attempt', 0, 'spent') ON CONFLICT DO NOTHING",
       );
       const trim = db.prepare(
-        "DELETE FROM event_record WHERE family='audit' AND entity = $entity AND $risk=0 AND $restore=0",
+        `DELETE FROM event_record WHERE ${eventKey("audit")} AND $risk=0 AND $restore=0`,
       );
       const second = `${operation}/second`;
-      expect(spend.run(operation).changes).toBe(1);
-      expect(spend.run(second).changes).toBe(1);
+      expect(spend.run("directory", operation, 1).changes).toBe(1);
+      expect(spend.run("directory", second, 1).changes).toBe(1);
+      expect(spend.run("repo:r", operation, 1).changes).toBe(1);
+      expect(spend.run("directory", operation, 2).changes).toBe(1);
       expect(
-        trim.run({ $entity: operation, $risk: 1, $restore: 0 }).changes,
+        trim.run({
+          $p: "directory",
+          $entity: operation,
+          $revision: 1,
+          $risk: 1,
+          $restore: 0,
+        }).changes,
       ).toBe(0);
       expect(
-        trim.run({ $entity: operation, $risk: 0, $restore: 1 }).changes,
+        trim.run({
+          $p: "directory",
+          $entity: operation,
+          $revision: 1,
+          $risk: 0,
+          $restore: 1,
+        }).changes,
       ).toBe(0);
-      expect(spend.run(operation).changes).toBe(0);
+      expect(spend.run("directory", operation, 1).changes).toBe(0);
       expect(
-        trim.run({ $entity: operation, $risk: 0, $restore: 0 }).changes,
+        trim.run({
+          $p: "directory",
+          $entity: operation,
+          $revision: 1,
+          $risk: 0,
+          $restore: 0,
+        }).changes,
+      ).toBe(1);
+      // The sibling partition, later revision and other event keep their rows.
+      expect(
+        db
+          .query(
+            "SELECT p, entity, revision FROM event_record WHERE family='audit' ORDER BY p, entity, revision",
+          )
+          .values(),
+      ).toEqual([
+        ["directory", operation, 2],
+        ["directory", second, 1],
+        ["repo:r", operation, 1],
+      ]);
+      expect(
+        trim.run({
+          $p: "directory",
+          $entity: second,
+          $revision: 1,
+          $risk: 0,
+          $restore: 0,
+        }).changes,
       ).toBe(1);
       expect(
         db
-          .query("SELECT entity FROM event_record WHERE family='audit'")
+          .query(
+            "SELECT p, entity, revision FROM event_record WHERE family='audit' ORDER BY p, entity, revision",
+          )
           .values(),
-      ).toEqual([[second]]);
-      expect(trim.run({ $entity: second, $risk: 0, $restore: 0 }).changes).toBe(
-        1,
-      );
+      ).toEqual([
+        ["directory", operation, 2],
+        ["repo:r", operation, 1],
+      ]);
     },
   ],
   "local-one-use-handoff": ["L", handoff],
