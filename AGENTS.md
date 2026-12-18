@@ -79,7 +79,9 @@ Read in order when starting a session:
 
 Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- **One cohesive pull request per piece of work**, against `main`, with
+- **One cohesive pull request per piece of work**, against `main` (hosted
+  hub program work: `hub-1.0`,
+  [ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)), with
   Conventional Commits and—when a Jig user would notice (always for
   `plugin/`)—a [change note](changes/README.md). Never edit `CHANGELOG.md`'s
   open sections or bump the plugin version by hand; the post-merge release

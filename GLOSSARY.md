@@ -902,6 +902,18 @@ make, use the entry's term instead.
   branches afterwards, often by automation. In the *boundary map* the term
   means something else: a group of workspace packages that release together
   under one tag prefix (`hub-v`).
+- **Program branch** — a long-lived branch that one program of work lands on
+  instead of the *integration branch*, so the program's changes reach
+  installations only when the branch is merged back. A program may also
+  freeze the integration branch meanwhile, as Jig's hosted hub program does
+  by choice
+  ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+- **Replace in place** — building a replacement by moving or rewriting the
+  old code directly and deleting what it supersedes in the same change,
+  instead of building the new code beside the old and deleting the old in
+  one change at the end. Code with no place in the target architecture is
+  deleted even sooner, once kept code no longer imports it. Behaviour is compared with a captured *release
+  baseline*, not with old code kept in the tree.
 - **Pull-request policy** — a repository's declared rules for how pull
   requests are shaped: whether they may stack, which base an item's pull
   request targets (the *integration branch*, or a *release line* its labels
