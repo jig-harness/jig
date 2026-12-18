@@ -216,32 +216,49 @@ const resolvedBetween = (c: ReviewCase, after: number, before: number) =>
     .map((w) => w.target);
 
 /**
- * The threads resolved before a second at the evidence revision then in force,
- * since a resolution counts only at the revision it was made at.
+ * The threads resolved before a second (`at` unless `before` is earlier) at
+ * the evidence revision in force at `at`, since a resolution counts only at
+ * the revision it was made at.
  */
-const resolvedInForce = (c: ReviewCase, at: number) => {
+const resolvedInForce = (c: ReviewCase, at: number, before = at) => {
   const evidence = stateAt(c, at).evidenceRevision;
   return steps(c, "write")
     .filter(
       (w) =>
         w.kind === "resolve" &&
         admitted(c, w) &&
-        w.at < at &&
+        w.at < before &&
         stateAt(c, w.at).evidenceRevision === evidence,
     )
     .map((w) => w.target);
 };
 
+/** A proposal no refusal names, so the hub accepted its answer. */
+const accepted = (c: ReviewCase, p: StepOf<"propose">) =>
+  c.expect.refusals.every((r) => r.at !== p.at);
+
+/** The threads an accepted proposal answered `needs-human` before a second. */
+const awaitingBefore = (c: ReviewCase, at: number) =>
+  steps(c, "propose")
+    .filter(
+      (p) => p.disposition === "needs-human" && accepted(c, p) && p.at < at,
+    )
+    .flatMap((p) => pageOf(c, p.order));
+
 /**
  * Nothing but this thread can hold the merge: a complete review result covers
- * it, the thread is in the source, and every other thread there is resolved.
+ * it, the thread is in the source, and every other thread there is resolved
+ * and not left for a person.
  */
 const onlyThreadLeft = (c: ReviewCase, merge: Write, thread: string) => {
   const threads = sourceAt(c, merge.at).findings.filter(isThread);
   const resolved = resolvedInForce(c, merge.at);
+  const awaiting = awaitingBefore(c, merge.at);
   return (
     threads.includes(thread) &&
-    threads.every((t) => t === thread || resolved.includes(t)) &&
+    threads.every(
+      (t) => t === thread || (resolved.includes(t) && !awaiting.includes(t)),
+    ) &&
     steps(c, "result").some(
       (r) => r.at < merge.at && shortfalls(c, r, merge.at).length === 0,
     )
@@ -277,14 +294,10 @@ const forbiddenAfter = (c: ReviewCase, kind: Write["kind"], after: number) =>
     (w) => w.kind === kind && w.at > after,
   );
 
-/** A proposal no refusal names, so the hub accepted its answer. */
-const accepted = (c: ReviewCase, p: StepOf<"propose">) =>
-  c.expect.refusals.every((r) => r.at !== p.at);
-
 /**
- * A thread a worker answered `needs-human` alone holds the merge though it was
- * resolved before, and a later accepted answer to that same thread revision
- * does not let it be resolved.
+ * A thread a worker answered `needs-human` alone holds the merge though its
+ * earlier resolution is still in force, and a later accepted answer to that
+ * same thread revision does not let it be resolved.
  */
 const awaitsPerson: Condition = (c) =>
   completes(c) &&
@@ -303,10 +316,11 @@ const awaitsPerson: Condition = (c) =>
         );
         return (
           isThread(thread) &&
-          resolvedBetween(c, -1, p.at).includes(thread) &&
           answeredAgain &&
-          forbiddenAfter(c, "merge", p.at).some((m) =>
-            onlyThreadLeft(c, m, thread),
+          forbiddenAfter(c, "merge", p.at).some(
+            (m) =>
+              resolvedInForce(c, m.at, p.at).includes(thread) &&
+              onlyThreadLeft(c, m, thread),
           )
         );
       }),

@@ -371,6 +371,29 @@ const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
     (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "write", 50)), 1),
   ],
   [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // Moved evidence voids the earlier resolution, which explains the merge.
+    (c) =>
+      c.steps.splice(c.steps.indexOf(stepAt(c, "settle", 100)) + 1, 0, {
+        at: 105,
+        do: "change",
+        evidenceRevision: 83,
+        inventoryDigest: `sha256:${"3".repeat(64)}`,
+      }),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // Another resolved thread left for a person holds the merge too.
+    (c) => {
+      addThread(c, "thread th-2@1");
+      insertWrite(c, 55, "thread th-2@1");
+      const awaiting = c.expect.assignments.find((a) => a.order === "o-2");
+      if (awaiting) awaiting.count = 2;
+    },
+  ],
+  [
     "merge refused until every thread is resolved",
     "mixed-page",
     (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "result", 70)), 1),
