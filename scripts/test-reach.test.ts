@@ -201,6 +201,18 @@ test("a document a verifier reads leads to the test that imports the verifier", 
     expect(reach(files, input).tests).toEqual(["tools/design/verify.test.ts"]);
 });
 
+test("a source outside the verifier directory naming a document does not lead to the tests importing it", () => {
+  const files = {
+    "design/hub-storage/operations.md": "# Operations\n",
+    "design/hub-storage/nested/check.ts": 'const f = ["operations.md"];\nf;\n',
+    "tools/design/other.ts": 'const f = ["operations.md"];\nf;\n',
+    "tools/design/other.test.ts": 'import "./other.ts";\n',
+    "tools/design/nested.test.ts":
+      'import "../../design/hub-storage/nested/check.ts";\n',
+  };
+  expect(reach(files, "design/hub-storage/operations.md").tests).toEqual([]);
+});
+
 test("a name does not lead on from a test to the tests that mention it", () => {
   const files = {
     "src/a.ts": "export {};\n",

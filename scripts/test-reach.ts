@@ -5,7 +5,9 @@
 // and gives no edge) and, since tests also start scripts and read data files
 // by path, each file of the test code that names its file name. A Markdown file
 // gives no such edge unless it is a fixture (under a `fixtures/` directory),
-// so a change to prose alone reaches no test. CI's test legs run the test files the walk reaches (scripts/area-validation.ts).
+// so a change to prose alone reaches no test, except the documents the hub
+// storage verifiers parse (design/hub-storage), which lead to the tests that
+// import those verifiers. CI's test legs run the test files the walk reaches (scripts/area-validation.ts).
 //
 // Every doubt falls toward running more: a code file that cannot be read or
 // scanned may import anything, so it counts as reached by every change. The
