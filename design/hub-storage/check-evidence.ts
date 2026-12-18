@@ -1,49 +1,52 @@
 import type { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import failed from "../hub-protocol/fixtures/accepted/delivery-check.json";
-import landed from "../hub-protocol/fixtures/accepted/delivery-merge.json";
 import retry from "../hub-protocol/fixtures/accepted/delivery-retry.json";
-import scope from "../hub-protocol/fixtures/accepted/delivery-scope.json";
+import { CHARGE_FOLD } from "./fold-delivery.ts";
 
-function checkCharges(db: Database) {
-  const [first] = failed.payload.runEvidence.charges;
-  const [second] = retry.payload.runEvidence.charges;
+const [first, second] = [
+  failed.payload.runEvidence.charges[0],
+  retry.payload.runEvidence.charges[0],
+];
+type Bill = NonNullable<typeof first>;
+
+interface Ledger {
+  first: Bill;
+  second: Bill;
+  report(bill: Bill, binding?: string, workId?: string): number;
+  subtotal(): unknown;
+}
+
+function ledgerOf(db: Database): Ledger {
   assert(first && second);
   // Only fold after authenticating the billing account and work binding.
-  const fold = db.prepare(`INSERT INTO charge
-    (p,provider,account_id,charge_id,revision,binding,work_id,occurred_ms,amount_micro,currency)
-    VALUES ('work',?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(p,provider,account_id,charge_id) DO UPDATE SET
-      conflicted=CASE WHEN excluded.revision>charge.revision AND excluded.binding=charge.binding
-          AND excluded.work_id=charge.work_id AND excluded.currency=charge.currency
-        THEN 0 ELSE 1 END,
-      revision=excluded.revision, amount_micro=excluded.amount_micro, occurred_ms=excluded.occurred_ms
-    WHERE excluded.revision>charge.revision OR
-      (excluded.revision=charge.revision AND charge.conflicted=0 AND
-        (excluded.amount_micro<>charge.amount_micro OR excluded.occurred_ms<>charge.occurred_ms OR
-         excluded.binding<>charge.binding OR excluded.work_id<>charge.work_id OR excluded.currency<>charge.currency))`);
-  const report = (bill: typeof first, binding = "scope", workId = "item") =>
-    fold.run(
-      bill.provider,
-      bill.accountId,
-      bill.chargeId,
-      bill.revision,
-      binding,
-      workId,
-      bill.occurredAtMs,
-      bill.amountMicros,
-      bill.currency,
-    ).changes;
-  const subtotal = () =>
-    db
-      .query(
-        "SELECT CASE WHEN max(conflicted)=0 THEN sum(amount_micro) END FROM charge WHERE binding='scope' AND work_id='item' AND currency='USD'",
-      )
-      .values()[0]?.[0];
-  assert.equal(report(first), 1);
-  assert.equal(report(first), 0);
-  assert.equal(report(second), 1);
-  assert.equal(subtotal(), 3_000_000);
+  const fold = db.prepare(CHARGE_FOLD);
+  return {
+    first,
+    second,
+    report: (bill, binding = "scope", workId = "item") =>
+      fold.run(
+        bill.provider,
+        bill.accountId,
+        bill.chargeId,
+        bill.revision,
+        binding,
+        workId,
+        bill.occurredAtMs,
+        bill.amountMicros,
+        bill.currency,
+      ).changes,
+    subtotal: () =>
+      db
+        .query(
+          "SELECT CASE WHEN max(conflicted)=0 THEN sum(amount_micro) END FROM charge WHERE binding='scope' AND work_id='item' AND currency='USD'",
+        )
+        .values()[0]?.[0],
+  };
+}
+
+/** The cost total, given only when every expected run is verified and complete. */
+function costGate({ subtotal }: Ledger) {
   // The trusted launch ledger supplies the expected set independently.
   const expected = [
     "earlier",
@@ -61,6 +64,12 @@ function checkCharges(db: Database) {
     expected.every((id) => verified.has(id) && reports.get(id) === "complete")
       ? subtotal()
       : null;
+  return { verified, completeCost };
+}
+
+function checkCompleteness(ledger: Ledger) {
+  const { first, second, report } = ledger;
+  const { verified, completeCost } = costGate(ledger);
   const reports = new Map([
     [failed.payload.runEvidence.runId, failed.payload.runEvidence.coverage],
     [retry.payload.runEvidence.runId, retry.payload.runEvidence.coverage],
@@ -97,7 +106,12 @@ function checkCharges(db: Database) {
     1,
   );
   assert.equal(completeCost(reports), 3_000_000);
-  // A contradictory verified report cannot silently move the charge.
+  return () => completeCost(reports);
+}
+
+/** A contradictory verified report cannot silently move the charge. */
+function checkConflicts(db: Database, ledger: Ledger, cost: () => unknown) {
+  const { first, second, report, subtotal } = ledger;
   assert.equal(report({ ...first, revision: 2, currency: "EUR" }), 1);
   assert.equal(subtotal(), null);
   assert.equal(report({ ...first, revision: 3 }, "other"), 1);
@@ -116,7 +130,7 @@ function checkCharges(db: Database) {
   assert.equal(subtotal(), 3_000_000);
   assert.equal(report({ ...first, revision: 5, amountMicros: 5 }), 1);
   assert.equal(report(first), 0);
-  assert.equal(completeCost(reports), null);
+  assert.equal(cost(), null);
   const correction = { ...first, revision: 6, amountMicros: 1_500_000 };
   assert.equal(report(correction), 1);
   assert.equal(report(first), 0);
@@ -130,67 +144,14 @@ function checkCharges(db: Database) {
   );
 }
 
-function checkCommitment() {
-  const [issue] = scope.payload.observations;
-  const [pull] = landed.payload.observations;
-  assert(issue);
-  assert(pull);
-  const [start, original, latest] = issue.deliveryHistory.events;
-  assert(start);
-  assert(original?.requiredPulls);
-  assert(latest?.requiredPulls);
-  assert.equal(start.state, "Todo");
-  assert.deepEqual(original.requiredPulls, [
-    {
-      forgeId: pull.sourceInstanceId,
-      repo: pull.repo,
-      prNumber: pull.prNumber,
-    },
-  ]);
-  assert.equal(latest.requiredPulls.length, 2);
-  assert.equal(pull.landed.occurredAtMs - start.occurredAtMs, 3_600_000);
-  assert.notEqual(pull.landed.afterSha, pull.headSha);
-}
-
+// Charge conflicts on the shared fold. Scope, merges, check receipts and
+// retries replay in check-delivery.ts.
 export function checkEvidence(db: Database): void {
-  checkCharges(db);
-  checkCommitment();
-  const receipt = db.prepare(`INSERT INTO observation
-    (p,source,event_id,revision,binding,observed_ms,coverage,work_id,attempt_no,host_id,run_id,details)
-    VALUES ('work','host',?,?,'scope',?,?,?,?,'h',?,?)`);
-  function record({ payload }: typeof failed) {
-    const run = payload.runEvidence;
-    const [check] = run.verification;
-    assert(check);
-    const key = JSON.stringify([
-      payload.workId,
-      payload.attempt,
-      run.runId,
-      check.checkId,
-      check.attempt,
-    ]);
-    receipt.run(
-      key,
-      check.revision,
-      check.observedAtMs,
-      run.coverage,
-      payload.workId,
-      payload.attempt,
-      run.runId,
-      JSON.stringify(check),
-    );
-  }
-  record(failed);
-  assert.throws(() => record(failed), /UNIQUE constraint/);
-  record(retry);
-  assert.deepEqual(
-    db
-      .query(`SELECT coverage,occurred_ms,json_extract(details,'$.outcome')
-    FROM observation WHERE p='work' ORDER BY attempt_no`)
-      .values(),
-    [
-      ["partial", null, "failed"],
-      ["complete", null, "passed"],
-    ],
-  );
+  const ledger = ledgerOf(db);
+  const { first, second, report, subtotal } = ledger;
+  assert.equal(report(first), 1);
+  assert.equal(report(first), 0);
+  assert.equal(report(second), 1);
+  assert.equal(subtotal(), 3_000_000);
+  checkConflicts(db, ledger, checkCompleteness(ledger));
 }

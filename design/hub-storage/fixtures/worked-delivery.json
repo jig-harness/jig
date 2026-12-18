@@ -1,0 +1,976 @@
+{
+  "$comment": "Arrival stream for the worked delivery in design/hosted-hub.md#worked-delivery, replayed by design/hub-storage/check-delivery.ts. Minute n is 1000 + 60000n ms. `at` is the hub's receipt time; payloads keep source occurrence and observation times.",
+  "epochMs": 1000,
+  "epic": "item",
+  "names": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "A",
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "B",
+    "cccccccccccccccccccccccccccccccccccccccc": "C",
+    "dddddddddddddddddddddddddddddddddddddddd": "D",
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": "E",
+    "ffffffffffffffffffffffffffffffffffffffff": "F"
+  },
+  "stateMapping": {
+    "revision": 1,
+    "committed": [
+      "Todo"
+    ],
+    "done": [
+      "Done"
+    ]
+  },
+  "ledger": {
+    "work": [
+      {
+        "workId": "review-a",
+        "kind": "review"
+      },
+      {
+        "workId": "item",
+        "kind": "review"
+      },
+      {
+        "workId": "orchestrate",
+        "kind": "orchestrate"
+      },
+      {
+        "workId": "accept",
+        "kind": "accept"
+      }
+    ],
+    "attempts": [
+      {
+        "workId": "review-a",
+        "attempt": 1,
+        "host": "h1",
+        "leaseId": "55555555555555555555555555555555",
+        "generation": 1
+      },
+      {
+        "workId": "item",
+        "attempt": 1,
+        "host": "h1",
+        "leaseId": "11111111111111111111111111111111",
+        "generation": 1
+      },
+      {
+        "workId": "item",
+        "attempt": 2,
+        "host": "h1",
+        "leaseId": "22222222222222222222222222222222",
+        "generation": 2
+      },
+      {
+        "workId": "orchestrate",
+        "attempt": 1,
+        "host": "h2",
+        "leaseId": "44444444444444444444444444444444",
+        "generation": 1
+      },
+      {
+        "workId": "accept",
+        "attempt": 1,
+        "host": "h1",
+        "leaseId": "66666666666666666666666666666666",
+        "generation": 1
+      }
+    ],
+    "offers": [
+      {
+        "workId": "accept",
+        "evidenceRevision": 5,
+        "scope": "scope-1",
+        "scopeRevision": 1,
+        "atMs": 601000
+      },
+      {
+        "workId": "accept",
+        "evidenceRevision": 9,
+        "scope": "scope-2",
+        "scopeRevision": 1,
+        "atMs": 5101000
+      }
+    ],
+    "verifiedCharges": [
+      {
+        "provider": "engine",
+        "accountId": "bill",
+        "chargeId": "charge1",
+        "workId": "item"
+      },
+      {
+        "provider": "engine",
+        "accountId": "bill",
+        "chargeId": "charge2",
+        "workId": "item"
+      }
+    ]
+  },
+  "stream": [
+    {
+      "label": "scope",
+      "at": 1203000,
+      "caller": "connector",
+      "fixture": "delivery-scope.json"
+    },
+    {
+      "label": "review-a-posted",
+      "at": 1803000,
+      "caller": "connector",
+      "message": {
+        "kind": "forge.observed",
+        "v": 1,
+        "id": "review-a-posted",
+        "payload": {
+          "idempotencyKey": "review-a-posted",
+          "observations": [
+            {
+              "sourceInstanceId": "forge",
+              "repo": "sample/app",
+              "prNumber": 1,
+              "sourceRevision": 4,
+              "observedAtMs": 1802000,
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+              "mergeableState": "unknown",
+              "unresolvedThreadCount": 1,
+              "state": "open",
+              "approvalEvidence": {
+                "baseRef": "main",
+                "forgeDecision": "changes-requested",
+                "coverage": "partial",
+                "events": [
+                  {
+                    "eventId": "review-a",
+                    "revision": 1,
+                    "occurredAtMs": 1801000,
+                    "action": "changes-requested",
+                    "reviewId": "ra",
+                    "actorId": "reviewer",
+                    "actorKind": "bot",
+                    "reviewerId": "reviewer",
+                    "reviewerKind": "bot",
+                    "reviewedHeadSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "head-b",
+      "at": 2103000,
+      "caller": "connector",
+      "message": {
+        "kind": "forge.observed",
+        "v": 1,
+        "id": "head-b",
+        "payload": {
+          "idempotencyKey": "head-b",
+          "observations": [
+            {
+              "sourceInstanceId": "forge",
+              "repo": "sample/app",
+              "prNumber": 1,
+              "sourceRevision": 5,
+              "observedAtMs": 2102000,
+              "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+              "mergeableState": "unknown",
+              "unresolvedThreadCount": 0,
+              "state": "open"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "check-b-failed",
+      "at": 2403000,
+      "caller": "h1",
+      "fixture": "delivery-check.json"
+    },
+    {
+      "label": "check-b-redelivered",
+      "at": 2404000,
+      "caller": "h1",
+      "fixture": "delivery-check.json"
+    },
+    {
+      "label": "retry-b-passed",
+      "at": 3003000,
+      "caller": "h1",
+      "fixture": "delivery-retry.json"
+    },
+    {
+      "label": "late-review-a",
+      "at": 3004000,
+      "caller": "h1",
+      "message": {
+        "kind": "work.result",
+        "v": 1,
+        "id": "review-a-result",
+        "payload": {
+          "idempotencyKey": "review-a-result",
+          "workId": "review-a",
+          "attempt": 1,
+          "leaseId": "55555555555555555555555555555555",
+          "resultKind": "terminal",
+          "outcome": "completed",
+          "evidenceRevision": 6,
+          "completedAtMs": 1861000,
+          "runEvidence": {
+            "runId": "earlier",
+            "stage": "review",
+            "coverage": "partial",
+            "billingClass": "metered",
+            "includesChildren": false,
+            "verification": [
+              {
+                "checkId": "review",
+                "definitionDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "baseSha": "cccccccccccccccccccccccccccccccccccccccc",
+                "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "treeDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "policyDigest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "attempt": 1,
+                "revision": 1,
+                "outcome": "passed",
+                "artifactDigest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                "observedAtMs": 1861000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "label": "ci-pr1",
+      "at": 3303000,
+      "caller": "connector",
+      "message": {
+        "kind": "ci.observed",
+        "v": 1,
+        "id": "ci-pr1",
+        "payload": {
+          "idempotencyKey": "ci-pr1",
+          "observations": [
+            {
+              "sourceInstanceId": "ci",
+              "repo": "sample/app",
+              "provider": "github-actions",
+              "runId": "ci-1",
+              "runAttempt": 1,
+              "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "checkName": "test",
+              "sourceRevision": 1,
+              "observedAtMs": 3302000,
+              "status": "passed"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "merge-pr1",
+      "at": 3604000,
+      "caller": "connector",
+      "fixture": "delivery-merge.json"
+    },
+    {
+      "label": "ci-pr2",
+      "at": 4503000,
+      "caller": "connector",
+      "message": {
+        "kind": "ci.observed",
+        "v": 1,
+        "id": "ci-pr2",
+        "payload": {
+          "idempotencyKey": "ci-pr2",
+          "observations": [
+            {
+              "sourceInstanceId": "ci",
+              "repo": "sample/app",
+              "provider": "github-actions",
+              "runId": "ci-2",
+              "runAttempt": 1,
+              "headSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "checkName": "test",
+              "sourceRevision": 1,
+              "observedAtMs": 4502000,
+              "status": "passed"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "merge-pr2",
+      "at": 4803000,
+      "caller": "connector",
+      "message": {
+        "kind": "forge.observed",
+        "v": 1,
+        "id": "merge-pr2",
+        "payload": {
+          "idempotencyKey": "merge-pr2",
+          "observations": [
+            {
+              "sourceInstanceId": "forge",
+              "repo": "sample/app",
+              "prNumber": 2,
+              "sourceRevision": 6,
+              "observedAtMs": 4802000,
+              "headSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "baseSha": "dddddddddddddddddddddddddddddddddddddddd",
+              "mergeableState": "unknown",
+              "unresolvedThreadCount": 0,
+              "landed": {
+                "eventId": "merge",
+                "revision": 1,
+                "occurredAtMs": 4801000,
+                "beforeSha": "dddddddddddddddddddddddddddddddddddddddd",
+                "afterSha": "ffffffffffffffffffffffffffffffffffffffff"
+              },
+              "state": "merged"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "charge2-time-correction",
+      "at": 5103000,
+      "caller": "h1",
+      "fixture": "delivery-retry.json",
+      "set": {
+        "id": "retry-correction",
+        "payload.idempotencyKey": "retry-correction",
+        "payload.runEvidence.charges": [
+          {
+            "provider": "engine",
+            "accountId": "bill",
+            "chargeId": "charge2",
+            "revision": 2,
+            "amountMicros": 2000000,
+            "currency": "USD",
+            "occurredAtMs": 2941000
+          }
+        ]
+      }
+    },
+    {
+      "label": "parent-report",
+      "at": 5163000,
+      "caller": "h2",
+      "message": {
+        "kind": "work.result",
+        "v": 1,
+        "id": "parent",
+        "payload": {
+          "idempotencyKey": "parent",
+          "workId": "orchestrate",
+          "attempt": 1,
+          "leaseId": "44444444444444444444444444444444",
+          "resultKind": "terminal",
+          "outcome": "completed",
+          "evidenceRevision": 7,
+          "completedAtMs": 5101000,
+          "runEvidence": {
+            "runId": "parent",
+            "stage": "orchestrate",
+            "coverage": "complete",
+            "billingClass": "metered",
+            "includesChildren": true,
+            "charges": [
+              {
+                "provider": "engine",
+                "accountId": "bill",
+                "chargeId": "charge1",
+                "revision": 1,
+                "amountMicros": 1000000,
+                "currency": "USD",
+                "occurredAtMs": 2401000
+              },
+              {
+                "provider": "engine",
+                "accountId": "bill",
+                "chargeId": "charge2",
+                "revision": 1,
+                "amountMicros": 2500000,
+                "currency": "USD",
+                "occurredAtMs": 3001000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "label": "accept",
+      "at": 5403000,
+      "caller": "h1",
+      "message": {
+        "kind": "work.result",
+        "v": 1,
+        "id": "accept",
+        "payload": {
+          "idempotencyKey": "accept",
+          "workId": "accept",
+          "attempt": 1,
+          "leaseId": "66666666666666666666666666666666",
+          "resultKind": "terminal",
+          "outcome": "completed",
+          "evidenceRevision": 9,
+          "completedAtMs": 5401000
+        }
+      }
+    },
+    {
+      "label": "done",
+      "at": 5404000,
+      "caller": "connector",
+      "message": {
+        "kind": "tracker.observed",
+        "v": 1,
+        "id": "done",
+        "payload": {
+          "idempotencyKey": "done",
+          "observations": [
+            {
+              "sourceInstanceId": "tracker",
+              "itemId": "item",
+              "sourceRevision": 5,
+              "observedAtMs": 5402000,
+              "state": "Done",
+              "deliveryHistory": {
+                "coverage": "partial",
+                "events": [
+                  {
+                    "eventId": "done",
+                    "revision": 1,
+                    "occurredAtMs": 5401000,
+                    "eventKind": "workflow",
+                    "state": "Done"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expected": {
+    "trackerState": "Done",
+    "scope": {
+      "current": "scope-2",
+      "revisions": [
+        {
+          "event": "scope-1",
+          "effectiveMinute": 0,
+          "required": [
+            "sample/app#1"
+          ]
+        },
+        {
+          "event": "scope-2",
+          "effectiveMinute": 20,
+          "required": [
+            "sample/app#1",
+            "sample/app#2"
+          ]
+        }
+      ]
+    },
+    "reviews": {
+      "history": [
+        "check item/1 at B: failed",
+        "check item/2 at B: passed",
+        "check review-a/1 at A: passed",
+        "forge review-a at A: changes-requested"
+      ],
+      "coveringCurrentHead": [
+        "item/2"
+      ]
+    },
+    "reviewAttempts": {
+      "A": {
+        "attempts": 1,
+        "confirmedMicros": null
+      },
+      "B": {
+        "attempts": 2,
+        "confirmedMicros": 3000000
+      }
+    },
+    "charges": {
+      "charge1": {
+        "revision": 1,
+        "minute": 40,
+        "micros": 1000000,
+        "reports": 2
+      },
+      "charge2": {
+        "revision": 2,
+        "minute": 49,
+        "micros": 2000000,
+        "reports": 3
+      }
+    },
+    "cost": {
+      "confirmedSubtotalMicros": 3000000,
+      "reportedUnconfirmedMicros": 0,
+      "incompleteReports": [
+        "item/1",
+        "review-a/1"
+      ],
+      "totalMicros": null,
+      "perDeliveredUnitMicros": null
+    },
+    "merges": [
+      {
+        "pull": "sample/app#1",
+        "minute": 60,
+        "before": "C",
+        "after": "D"
+      },
+      {
+        "pull": "sample/app#2",
+        "minute": 80,
+        "before": "D",
+        "after": "F"
+      }
+    ],
+    "checksAtMerge": {
+      "sample/app#1": "passed",
+      "sample/app#2": "passed"
+    },
+    "acceptance": {
+      "coversCurrentScope": true,
+      "minute": 90
+    },
+    "deliveredUnits": 1,
+    "commitmentToAcceptanceMinutes": 90,
+    "refused": [],
+    "disputed": []
+  },
+  "cases": [
+    {
+      "name": "first Todo transition missing",
+      "drop": [
+        "scope"
+      ],
+      "add": [
+        {
+          "label": "scope-partial",
+          "at": 1203000,
+          "caller": "connector",
+          "fixture": "delivery-scope.json",
+          "set": {
+            "id": "scope-partial",
+            "payload.idempotencyKey": "scope-partial",
+            "payload.observations.0.deliveryHistory": {
+              "coverage": "partial",
+              "events": [
+                {
+                  "eventId": "scope-1",
+                  "revision": 1,
+                  "occurredAtMs": 1001,
+                  "eventKind": "scope",
+                  "criteriaDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "actor": "planner",
+                  "reason": "initial delivery scope",
+                  "requiredPulls": [
+                    {
+                      "forgeId": "forge",
+                      "repo": "sample/app",
+                      "prNumber": 1
+                    }
+                  ]
+                },
+                {
+                  "eventId": "scope-2",
+                  "revision": 1,
+                  "occurredAtMs": 1201000,
+                  "eventKind": "scope",
+                  "criteriaDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "actor": "planner",
+                  "reason": "added required change",
+                  "requiredPulls": [
+                    {
+                      "forgeId": "forge",
+                      "repo": "sample/app",
+                      "prNumber": 1
+                    },
+                    {
+                      "forgeId": "forge",
+                      "repo": "sample/app",
+                      "prNumber": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expect": {
+        "trackerState": "Done",
+        "acceptance": {
+          "coversCurrentScope": true,
+          "minute": 90
+        },
+        "commitmentToAcceptanceMinutes": null
+      }
+    },
+    {
+      "name": "bill for A reported but unverified",
+      "drop": [
+        "late-review-a"
+      ],
+      "add": [
+        {
+          "label": "late-review-a-billed",
+          "at": 3004000,
+          "caller": "h1",
+          "from": "late-review-a",
+          "set": {
+            "payload.runEvidence.coverage": "complete",
+            "payload.runEvidence.charges": [
+              {
+                "provider": "engine",
+                "accountId": "bill",
+                "chargeId": "charge0",
+                "revision": 1,
+                "amountMicros": 500000,
+                "currency": "USD",
+                "occurredAtMs": 1861000
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "cost": {
+          "confirmedSubtotalMicros": 3000000,
+          "reportedUnconfirmedMicros": 500000,
+          "incompleteReports": [
+            "item/1"
+          ],
+          "totalMicros": null,
+          "perDeliveredUnitMicros": null
+        }
+      }
+    },
+    {
+      "name": "every bill complete and confirmed",
+      "drop": [
+        "late-review-a",
+        "check-b-failed",
+        "check-b-redelivered"
+      ],
+      "add": [
+        {
+          "label": "late-review-a-billed",
+          "at": 3004000,
+          "caller": "h1",
+          "from": "late-review-a",
+          "set": {
+            "payload.runEvidence.coverage": "complete",
+            "payload.runEvidence.charges": [
+              {
+                "provider": "engine",
+                "accountId": "bill",
+                "chargeId": "charge0",
+                "revision": 1,
+                "amountMicros": 500000,
+                "currency": "USD",
+                "occurredAtMs": 1861000
+              }
+            ]
+          }
+        },
+        {
+          "label": "check-b-complete",
+          "at": 2403000,
+          "caller": "h1",
+          "fixture": "delivery-check.json",
+          "set": {
+            "payload.runEvidence.coverage": "complete"
+          }
+        }
+      ],
+      "verify": [
+        {
+          "provider": "engine",
+          "accountId": "bill",
+          "chargeId": "charge0",
+          "workId": "review-a"
+        }
+      ],
+      "expect": {
+        "cost": {
+          "confirmedSubtotalMicros": 3500000,
+          "reportedUnconfirmedMicros": 0,
+          "incompleteReports": [],
+          "totalMicros": 3500000,
+          "perDeliveredUnitMicros": 3500000
+        },
+        "reviewAttempts": {
+          "A": {
+            "attempts": 1,
+            "confirmedMicros": 500000
+          },
+          "B": {
+            "attempts": 2,
+            "confirmedMicros": 3000000
+          }
+        },
+        "charges": {
+          "charge0": {
+            "revision": 1,
+            "minute": 31,
+            "micros": 500000,
+            "reports": 1
+          },
+          "charge1": {
+            "revision": 1,
+            "minute": 40,
+            "micros": 1000000,
+            "reports": 2
+          },
+          "charge2": {
+            "revision": 2,
+            "minute": 49,
+            "micros": 2000000,
+            "reports": 3
+          }
+        }
+      }
+    },
+    {
+      "name": "late amount correction after the merges",
+      "add": [
+        {
+          "label": "charge1-correction",
+          "at": 5521000,
+          "caller": "h1",
+          "fixture": "delivery-check.json",
+          "set": {
+            "id": "evidence-correction",
+            "payload.idempotencyKey": "evidence-correction",
+            "payload.runEvidence.charges": [
+              {
+                "provider": "engine",
+                "accountId": "bill",
+                "chargeId": "charge1",
+                "revision": 2,
+                "amountMicros": 1500000,
+                "currency": "USD",
+                "occurredAtMs": 2401000
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "charges": {
+          "charge1": {
+            "revision": 2,
+            "minute": 40,
+            "micros": 1500000,
+            "reports": 3
+          },
+          "charge2": {
+            "revision": 2,
+            "minute": 49,
+            "micros": 2000000,
+            "reports": 3
+          }
+        },
+        "reviewAttempts": {
+          "A": {
+            "attempts": 1,
+            "confirmedMicros": null
+          },
+          "B": {
+            "attempts": 2,
+            "confirmedMicros": 3500000
+          }
+        },
+        "cost": {
+          "confirmedSubtotalMicros": 3500000,
+          "reportedUnconfirmedMicros": 0,
+          "incompleteReports": [
+            "item/1",
+            "review-a/1"
+          ],
+          "totalMicros": null,
+          "perDeliveredUnitMicros": null
+        }
+      }
+    },
+    {
+      "name": "late check correction",
+      "add": [
+        {
+          "label": "check-b-corrected",
+          "at": 5221000,
+          "caller": "h1",
+          "fixture": "delivery-check.json",
+          "set": {
+            "id": "evidence-check-correction",
+            "payload.idempotencyKey": "evidence-check-correction",
+            "payload.runEvidence.verification.0.revision": 2,
+            "payload.runEvidence.verification.0.outcome": "cancelled"
+          }
+        }
+      ],
+      "expect": {
+        "reviews": {
+          "history": [
+            "check item/1 at B: cancelled",
+            "check item/2 at B: passed",
+            "check review-a/1 at A: passed",
+            "forge review-a at A: changes-requested"
+          ],
+          "coveringCurrentHead": [
+            "item/2"
+          ]
+        }
+      }
+    },
+    {
+      "name": "second merge record missing",
+      "drop": [
+        "merge-pr2"
+      ],
+      "expect": {
+        "merges": [
+          {
+            "pull": "sample/app#1",
+            "minute": 60,
+            "before": "C",
+            "after": "D"
+          }
+        ],
+        "deliveredUnits": null,
+        "commitmentToAcceptanceMinutes": 90,
+        "checksAtMerge": {
+          "sample/app#1": "passed",
+          "sample/app#2": null
+        }
+      }
+    },
+    {
+      "name": "acceptance record missing",
+      "drop": [
+        "accept"
+      ],
+      "expect": {
+        "acceptance": null,
+        "deliveredUnits": null,
+        "commitmentToAcceptanceMinutes": null
+      }
+    },
+    {
+      "name": "acceptance of the original scope",
+      "drop": [
+        "accept"
+      ],
+      "add": [
+        {
+          "label": "accept-stale",
+          "at": 5403000,
+          "caller": "h1",
+          "from": "accept",
+          "set": {
+            "id": "accept-stale",
+            "payload.idempotencyKey": "accept-stale",
+            "payload.evidenceRevision": 5
+          }
+        }
+      ],
+      "expect": {
+        "acceptance": {
+          "coversCurrentScope": false,
+          "minute": 90
+        },
+        "deliveredUnits": null,
+        "commitmentToAcceptanceMinutes": null
+      }
+    },
+    {
+      "name": "check observation missing",
+      "drop": [
+        "ci-pr2"
+      ],
+      "expect": {
+        "checksAtMerge": {
+          "sample/app#1": "passed",
+          "sample/app#2": null
+        }
+      }
+    },
+    {
+      "name": "retry without a granted lease",
+      "add": [
+        {
+          "label": "retry-unleased",
+          "at": 3121000,
+          "caller": "h1",
+          "fixture": "delivery-retry.json",
+          "set": {
+            "id": "retry-unleased",
+            "payload.idempotencyKey": "retry-unleased",
+            "payload.attempt": 3,
+            "payload.leaseId": "77777777777777777777777777777777",
+            "payload.runEvidence.runId": "third",
+            "payload.runEvidence.charges": [
+              {
+                "provider": "engine",
+                "accountId": "bill",
+                "chargeId": "charge3",
+                "revision": 1,
+                "amountMicros": 2000000,
+                "currency": "USD",
+                "occurredAtMs": 3121000
+              }
+            ],
+            "payload.completedAtMs": 3121000,
+            "payload.runEvidence.verification.0.attempt": 3,
+            "payload.runEvidence.verification.0.observedAtMs": 3121000
+          }
+        }
+      ],
+      "expect": {
+        "refused": [
+          "retry-unleased"
+        ]
+      }
+    },
+    {
+      "name": "divergent redelivery",
+      "ordered": true,
+      "add": [
+        {
+          "label": "check-b-divergent",
+          "at": 2405000,
+          "caller": "h1",
+          "fixture": "delivery-check.json",
+          "set": {
+            "payload.evidenceRevision": 8
+          }
+        }
+      ],
+      "expect": {
+        "refused": [
+          "check-b-divergent"
+        ]
+      }
+    }
+  ]
+}
