@@ -302,12 +302,6 @@ function actorFromMatch(m: RegExpMatchArray): Actor {
       note: "starts the repository's follow-up command",
       href: "/adopt/plugin/#the-dispatcher",
     };
-  if (m[0] === "[launcher]")
-    return {
-      kind: "tool",
-      name: "launcher",
-      note: "the “open in coding agent” button in Linear",
-    };
   const name = m[1] ?? m[3] ?? "";
   const agent = m[2] === "agents" || name === "review-arbiter";
   return {
@@ -323,7 +317,7 @@ const actorKey = (a: Actor) =>
 /** The actors a "Run by" cell names, in order, each once. */
 function actorsOf(cell: string): Actor[] {
   const re =
-    /\[`([a-z-]+)`\]\(plugin\/(skills|agents)\/|`([a-z-]+)`('\s*deferral)?|\ba person\b|\[launcher\]|The repository's follow-up command|\[dispatcher\]/g;
+    /\[`([a-z-]+)`\]\(plugin\/(skills|agents)\/|`([a-z-]+)`('\s*deferral)?|\ba person\b|The repository's follow-up command|\[dispatcher\]/g;
   const all = [...cell.matchAll(re)].map(actorFromMatch);
   return all.filter(
     (a, i) => all.findIndex((b) => actorKey(b) === actorKey(a)) === i,
