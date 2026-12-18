@@ -190,12 +190,13 @@ flags:
     apply_when:
       - the item is hard enough that its pickup should run on the complex tier, whatever its type and size
     do_not_apply_when:
-      - the item touches a sensitivity; apply that sensitivity's flag instead (`security` already routes complex), not this one beside it
+      - a sensitivity flag already routes the item as complex (`security` does); always apply any required sensitivity flags
     notes: >-
       routing only: `routing.complex_flags` lists it, so the pickup derives
-      the complex tier and its strongest implementer model, and the route
-      record names it as the reason. It fires no review, gate or promotion
-      block
+      the complex tier and the model configured for that tier, and the route
+      record names it as the reason where it is the first matching entry in
+      `routing.complex_flags`. It stays out of any effort-raise rule and
+      fires no review, gate or promotion block
 
   - id: regression
     scope: shipping-item
