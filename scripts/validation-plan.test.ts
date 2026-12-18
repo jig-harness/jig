@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 import { readCatalog } from "./change-areas.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -115,18 +116,29 @@ test("a change to a shared test preload runs the full gates through the configur
 });
 
 test("a change to a shared module names the tests that reach it outside its own tests", () => {
-  // plugin/shared/outbound/budget.ts is exercised by a lib/ test its own
+  // plugin/shared/evidence-record.ts is exercised by a tools/ test its own
   // tests do not hold; the plan must name that test, since a dispatched
   // gates run may narrow its own selection and leave the rest to CI.
-  const plan = jigPlan("plugin/shared/outbound/budget.ts");
+  const plan = jigPlan("plugin/shared/evidence-record.ts");
   for (const checks of [plan.localChecks, plan.verificationChecks])
     expect(
       checks.some(
         (check) =>
           check.startsWith("bun run test ") &&
-          check.split(" ").includes("./lib/test-tmpdir-bun-preload.test.ts"),
+          check.split(" ").includes("./tools/packages/build.test.ts"),
       ),
     ).toBe(true);
+});
+
+test("a shared module reached by more tests than a printed plan can name runs the full gates within a repository command's output", () => {
+  // plugin/shared/outbound/budget.ts reaches well over a thousand tests:
+  // named twice, they would outgrow what a plan reader accepts.
+  const result = run(root, "plugin/shared/outbound/budget.ts\n");
+  expectSpawnExit(result, 0);
+  expect(result.stdout.byteLength).toBeLessThan(REPO_COMMAND_MAX_OUTPUT_BYTES);
+  const plan = JSON.parse(result.stdout.toString()).validation;
+  expect(plan.localChecks).toEqual(["bun run gates"]);
+  expect(plan.verificationChecks).toEqual(["bun run gates"]);
 });
 
 test("a preload whose link target the change deleted runs the full gates through the configured command", () => {
