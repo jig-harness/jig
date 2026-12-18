@@ -3,15 +3,18 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  generationProblem,
+  generatorPackages,
   junitCounts,
   junitReport,
   listedInputs,
   ownFiles,
   posixPath,
+  replayCommand,
   samePath,
 } from "./task.ts";
-import { digestFiles, inputDigest } from "./evidence.ts";
-import { runArguments, turboEnv } from "./turbo.ts";
+import { digestFiles, type Evidence, inputDigest } from "./evidence.ts";
+import { parseCache, runArguments, turboEnv } from "./turbo.ts";
 
 const REPORT = `<?xml version="1.0"?>
 <testsuites>
@@ -164,4 +167,119 @@ test("the run continues past a failing task and filters by package", () => {
   expect(runArguments(["@jig/app"])).toEqual(
     expect.arrayContaining(["--continue", "--filter=@jig/app"]),
   );
+});
+
+test("parseCache reads task statuses even when Turborepo emits ANSI color codes", () => {
+  const colored = [
+    "\x1b[32m@jig/protocol:generate: \x1b[0mcache hit, replaying logs abc123",
+    "\x1b[35m@jig/app:build: \x1b[0mcache miss, executing def456",
+    "\x1b[33m@jig/dispatcher:replay: \x1b[0mcache bypass, force executing 7890ab",
+  ].join("\n");
+  expect(parseCache(colored)).toEqual({
+    "@jig/protocol#generate": "HIT",
+    "@jig/app#build": "MISS",
+    "@jig/dispatcher#replay": "BYPASS",
+  });
+});
+
+test("generatorPackages orders transitive workspace generators dependencies-first", () => {
+  const packages = [
+    {
+      name: "@jig/protocol",
+      dir: "packages/protocol",
+      deps: [],
+      npmDeps: [],
+      tasks: ["generate", "typecheck"] as ("generate" | "typecheck")[],
+      scripts: ["generate", "typecheck"],
+    },
+    {
+      name: "@jig/app",
+      dir: "packages/app",
+      deps: ["@jig/protocol"],
+      npmDeps: [],
+      tasks: ["typecheck", "build"] as ("typecheck" | "build")[],
+      scripts: ["typecheck", "build"],
+    },
+  ];
+  expect(generatorPackages(packages, "@jig/app").map((p) => p.name)).toEqual([
+    "@jig/protocol",
+  ]);
+  expect(
+    generatorPackages(packages, "@jig/protocol").map((p) => p.name),
+  ).toEqual(["@jig/protocol"]);
+});
+
+test("a generator's evidence must show it ran on the current inputs", () => {
+  const record = (over: Partial<Evidence> = {}): Evidence => ({
+    package: "@jig/protocol",
+    task: "generate",
+    inputDigest: "now",
+    status: "passed",
+    cases: 1,
+    skipped: 0,
+    ...over,
+  });
+  expect(generationProblem([record()], "@jig/protocol", "now")).toBeUndefined();
+  expect(generationProblem([], "@jig/protocol", "now")).toContain(
+    "no evidence record",
+  );
+  expect(
+    generationProblem(
+      [record({ package: "@jig/app" })],
+      "@jig/protocol",
+      "now",
+    ),
+  ).toContain("no evidence record");
+  expect(
+    generationProblem([record({ task: "typecheck" })], "@jig/protocol", "now"),
+  ).toContain("no evidence record");
+  expect(
+    generationProblem([record({ status: "failed" })], "@jig/protocol", "now"),
+  ).toContain("failed");
+  expect(
+    generationProblem(
+      [record({ inputDigest: "other" })],
+      "@jig/protocol",
+      "now",
+    ),
+  ).toContain("other inputs");
+});
+
+test("replayCommand uses packages/bunfig.toml, parallel workers, and --no-isolate", () => {
+  const linux = replayCommand(
+    "/repo",
+    ["a.test.ts", "b.test.ts", "c.test.ts"],
+    "/repo/out.xml",
+    "linux",
+    8,
+  );
+  expect(linux).toEqual([
+    process.execPath,
+    "--no-env-file",
+    `--config=${join("/repo", "packages", "bunfig.toml")}`,
+    "test",
+    "--parallel=3",
+    "--no-isolate",
+    join("replay", "a.test.ts"),
+    join("replay", "b.test.ts"),
+    join("replay", "c.test.ts"),
+    "--reporter=junit",
+    "--reporter-outfile=/repo/out.xml",
+  ]);
+  const capped = replayCommand(
+    "/repo",
+    ["a.test.ts", "b.test.ts", "c.test.ts", "d.test.ts", "e.test.ts"],
+    "/repo/out.xml",
+    "linux",
+    16,
+  );
+  expect(capped).toContain("--parallel=4");
+  const win = replayCommand(
+    "/repo",
+    ["a.test.ts", "b.test.ts"],
+    "/repo/out.xml",
+    "win32",
+    8,
+  );
+  expect(win).toContain("--parallel=1");
 });

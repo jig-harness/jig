@@ -9,10 +9,13 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
+  realpathSync,
   symlinkSync,
   appendFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { git } from "../plugin/artifact.ts";
 
@@ -103,6 +106,35 @@ export function copyWorkspace(
   if (options.links !== false)
     appendFileSync(join(dest, ".git", "info", "exclude"), "/lib\n/plugin\n");
   return commitAll(dest, "workspace");
+}
+
+/** A scratch workspace copy for a test file's suite: the scratch directory, the copy and its branch helper. */
+export interface ScratchCopy {
+  /** The scratch directory holding the copy and any side files. */
+  scratch: string;
+  /** The workspace copy. */
+  ws: string;
+  /** Put the workspace copy on a fresh branch off `main`. */
+  branch: (name: string) => void;
+}
+
+/** Copy `checkout` into a fresh scratch directory for a test file's suite. */
+export function scratchWorkspace(
+  checkout: string,
+  prefix: string,
+): ScratchCopy {
+  const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
+  const ws = join(scratch, "ws");
+  mkdirSync(ws);
+  copyWorkspace(checkout, ws);
+  return {
+    scratch,
+    ws,
+    branch: (name) => {
+      git(ws, ["checkout", "-q", "main"]);
+      git(ws, ["checkout", "-q", "-B", name]);
+    },
+  };
 }
 
 /** Commit every change in `repo`; returns the commit. */
