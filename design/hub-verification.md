@@ -22,15 +22,26 @@ finite history of one work partition, over `OP-EFF-01`, `OP-EFF-02`,
 `OP-EFF-04`, `OP-EFF-07`, `OP-EFF-08`, `OP-EFF-09`, `OP-HOST-04`,
 `OP-HOST-05`, `OP-HOST-06` and `OP-ID-06`: single-use admission under the
 reservation's own lease, one handoff per receipt, revocation and
-incarnation fencing, one exclusivity holder across competing attempts and
-settlement only from typed evidence. A host-route absent settlement there
-means the invocation never made its runtime or transport call; a
-handed-off write reaches absence only with a verified destination
-exclusion. Its [typed examples](../formal/vectors/hub-admission.json)
-wait for a hub implementation to replay against; until then Bun checks
-each recorded step against the same rules. Source invalidation,
+incarnation fencing, lease- and host-bound renewals and releases, one
+exclusivity holder across competing attempts, launch start and exit kept
+separate, invocation-bound and effect-kind-specific evidence, and
+settlement only from typed evidence. A launch runs from `possibly-sent`
+to `running` on its call and settles on `launch-exited` evidence, never
+directly from its call; an external write settles as applied from
+`possibly-sent`. A runtime fence settles an absent launch only before its
+call, and a handed-off external write reaches absence only with a
+verified destination exclusion and authoritative invocation outcome
+evidence. Reopening the restore fence requires every allocated
+reservation to be settled, abandoned or escalated. Its
+[typed examples](../formal/vectors/hub-admission.json)
+wait for a hub implementation to replay against; until then Bun rebuilds
+the authority facts and reservations from each recorded event, compares
+every decision and state summary with the transition they imply, and
+checks the same rules over each step. Source invalidation,
 `work.result` proposals, the burn attestation's hash chain, the
-coordinator fence token and client recovery epochs remain outside it.
+coordinator fence token, client recovery epochs, the other restore-open
+conditions and idempotent retries remain outside it; invocation
+identifiers are assumed fresh and each recorded step is a first attempt.
 The [Linux job](../.github/workflows/gates.yml) checks
 proofs and fresh examples when the formal area is selected. The
 [Quint](../GLOSSARY.md#quint) check for delegated merge can already
@@ -142,8 +153,10 @@ stale launch in six steps.
 6. Resume the launch with revision 1. The faulty check accepts it.
 
 Comparing revisions prevented that failure through eight steps in this
-model. It covered neither crashes nor message delivery. The hub still
-needs its own model and replay. Run the same sequence against the real
+model. It covered neither crashes nor message delivery. The hub
+admission model above now covers the same stale-revision race, crashes
+and message delivery, and its examples record the refusal. What remains
+is implementation replay: run the same sequence against the real
 partition transaction. Expect refusal and zero launches, then show that
 a fresh request under revision 2 can succeed.
 
