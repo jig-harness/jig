@@ -72,7 +72,6 @@ const EVENT_KEYS: Record<string, string[]> = {
     "hold",
     "question",
     "answer",
-    "authorizedReruns",
   ],
   grant: ["actor", "targets"],
   fence: ["writer"],
@@ -82,6 +81,7 @@ const EVENT_KEYS: Record<string, string[]> = {
   "lose-reply": ["effect"],
   crash: [],
   owner: ["target", "generation"],
+  authorize: ["target", "item", "runId", "runAttempt"],
   rerun: ["target", "item", "runId", "runAttempt", "ownerGeneration"],
   exercise: ["workflow", "duty", "outcome", "result"],
   expect: ["paused", "visible", "effects", "refused"],
@@ -204,6 +204,11 @@ function countIssue(
 function eventTypeIssues(event: Event): string[] {
   if (event.type === "owner")
     return countIssue(event, "generation", event.generation, 1);
+  if (event.type === "authorize")
+    return [
+      ...countIssue(event, "runId", event.runId, 1),
+      ...countIssue(event, "runAttempt", event.runAttempt, 1),
+    ];
   if (event.type === "rerun")
     return [
       ...countIssue(event, "runId", event.runId, 1),
@@ -213,10 +218,7 @@ function eventTypeIssues(event: Event): string[] {
   if (event.type !== "observe") return [];
   const found: string[] = [];
   if (!known(TASKS, event.task)) found.push(`unknown task ${event.task}`);
-  found.push(
-    ...countIssue(event, "attempt", event.attempt, 1),
-    ...countIssue(event, "authorizedReruns", event.authorizedReruns, 0),
-  );
+  found.push(...countIssue(event, "attempt", event.attempt, 1));
   return found;
 }
 

@@ -1,12 +1,12 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
   "version": 1,
-  "aggregateDigest": "1373de96d0952dd2d4bc075b3e9526cc350d0b0405e7417b92e752eb7157019a",
+  "aggregateDigest": "9e28aa163ee7e77c71f2de24acfdb68e40254e27c00d88804fcbbd8763e2a44c",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
       "role": "parity cases",
-      "sha256": "d0dcea213916ffca466197eefe6251712796029ada2ea313507e7cf1dfe9f3e7"
+      "sha256": "0faec57947a1f965941c895c2d2939765e1ba0e88f475952fa4635c6954c414f"
     },
     {
       "path": "design/hub-parity/review-cases",
@@ -16,7 +16,7 @@
     {
       "path": "design/hub-parity/workflows.json",
       "role": "parity workflows",
-      "sha256": "cc60a0cf33e61fc9346704d42d77a07f5bd814f73849e5eada7fc0f0b92afa35"
+      "sha256": "a47983d8c066d54b9c7d88fee93eee91599a29b08957484bf5eb20cb5a86b8fa"
     },
     {
       "path": "design/hub-protocol/README.md",
@@ -31,7 +31,7 @@
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
       "role": "catalog",
-      "sha256": "dde92c881a9ba26141d16511205dc6d2b48f3a5a1ad101cebf8b77f182d63b09"
+      "sha256": "8afa79df197878a2b78ea98267b7b0c5c7cfb7260058114dfcdfccca1c606ba5"
     },
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
@@ -41,7 +41,7 @@
     {
       "path": "design/hub-protocol/catalog.md",
       "role": "catalog",
-      "sha256": "0c3f683d9391e017b7d567782e249ed08b4f91d517d1b24fd189ff2f3b9d6ab7"
+      "sha256": "b176dc15a42ab50a410f02fc18be8e29cbd71d85e693739bb17d6237e4eae8b5"
     },
     {
       "path": "design/hub-protocol/dashboard-ux-inputs.md",
@@ -81,7 +81,7 @@
     {
       "path": "design/hub-protocol/verification-matrix.md",
       "role": "verification matrix",
-      "sha256": "defac4a9bb9bcf20b0224deafb784b60359a2349c05acb2106d92ee42e383739"
+      "sha256": "ef71d6cc6f7d28c6b73f0d52320192d2af59aa33bbba1c2eef78f6543a2e6f32"
     },
     {
       "path": "design/hub-storage/README.md",

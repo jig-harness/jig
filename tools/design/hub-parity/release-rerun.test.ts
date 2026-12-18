@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  authorizedReruns,
+  pinnedReruns,
   type ReleaseFacts,
   type RerunRequest,
   rerunKey,
@@ -11,12 +11,12 @@ import {
 const release = (facts: Partial<ReleaseFacts> = {}): ReleaseFacts => ({
   task: "duty.release-tag",
   state: "ready",
-  authorizedReruns: 1,
   ...facts,
 });
 
 const view = (facts: Partial<RerunView> = {}): RerunView => ({
   release: release(),
+  authorizedReruns: 1,
   ownerGeneration: 1,
   held: false,
   blocked: [],
@@ -30,43 +30,49 @@ const request = (facts: Partial<RerunRequest> = {}): RerunRequest => ({
   ...facts,
 });
 
+/** The view of a run whose authorization was counted at `observed`. */
+const pinnedAt = (observed: number, facts: Partial<RerunView> = {}) =>
+  view({ authorizedReruns: pinnedReruns(observed), ...facts });
+
 describe("counted release re-runs", () => {
-  test("a failed run's first attempt is re-run under the default policy", () => {
-    expect(rerunRefusal(request(), view())).toBe(null);
+  test("an authorization pins the run's authorized re-runs to its observed attempt", () => {
+    for (const observed of [1, 2, 3, 7])
+      expect(pinnedReruns(observed)).toBe(observed);
+  });
+
+  test("each authorization admits exactly one more re-run, whatever attempts the run used", () => {
+    // 1: a failed run's first attempt; 2: a cancelled check after its retry;
+    // 3: a failed check after the workflow's two automatic retries.
+    for (const observed of [1, 2, 3]) {
+      expect(
+        rerunRefusal(request({ runAttempt: observed }), pinnedAt(observed)),
+      ).toBe(null);
+      expect(
+        rerunRefusal(request({ runAttempt: observed + 1 }), pinnedAt(observed)),
+      ).toBe("budget-exhausted");
+    }
+  });
+
+  test("a second authorization on the same run admits one more re-run", () => {
+    expect(rerunRefusal(request({ runAttempt: 2 }), pinnedAt(1))).toBe(
+      "budget-exhausted",
+    );
+    expect(rerunRefusal(request({ runAttempt: 2 }), pinnedAt(2))).toBe(null);
+    expect(rerunRefusal(request({ runAttempt: 3 }), pinnedAt(2))).toBe(
+      "budget-exhausted",
+    );
+  });
+
+  test("a run with no counted authorization is not re-run", () => {
+    expect(rerunRefusal(request(), view({ authorizedReruns: undefined }))).toBe(
+      "not-authorized",
+    );
   });
 
   test("a second reservation for the same run and attempt is refused", () => {
     expect(rerunRefusal(request(), view({ held: true }))).toBe(
       "exclusivity-held",
     );
-  });
-
-  test("a run past the release policy's authorized re-runs is refused", () => {
-    expect(rerunRefusal(request({ runAttempt: 2 }), view())).toBe(
-      "budget-exhausted",
-    );
-  });
-
-  test("a policy of more re-runs admits each attempt up to it", () => {
-    const wider = view({ release: release({ authorizedReruns: 2 }) });
-    expect(rerunRefusal(request({ runAttempt: 2 }), wider)).toBe(null);
-    expect(rerunRefusal(request({ runAttempt: 3 }), wider)).toBe(
-      "budget-exhausted",
-    );
-  });
-
-  test("an unset policy is one re-run of each failed run", () => {
-    const { authorizedReruns: _unset, ...facts } = release();
-    expect(authorizedReruns(facts)).toBe(1);
-  });
-
-  test("a repository that disables re-runs is offered none", () => {
-    expect(
-      rerunRefusal(
-        request(),
-        view({ release: release({ authorizedReruns: 0 }) }),
-      ),
-    ).toBe("not-offered");
   });
 
   test("a re-run from a stale owner generation is refused before its budget", () => {

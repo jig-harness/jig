@@ -75,21 +75,27 @@ narrowed grant, a stopped fleet whose authorized source inventory stays
 visible, a hub outage, recovery of the hub's own pending decision
 after a crash, and [a release's counted re-run](cases/release-rerun.json).
 
-In the release re-run case, a `rerun` event is the owner host's
-reservation of a re-run of one failed run of a release (`runId`, the run's
+In the release re-run case, an `authorize` event is a counted re-run
+authorization (a person's `gates` answer or a steward record) observed
+while one failed run of a release is at `runAttempt`; the owner host pins
+that run's `authorizedReruns` to the observed attempt. A `rerun` event is
+the owner host's reservation of a re-run of that run (`runId`, its
 observed `runAttempt`, `1` before any re-run, and the host's owner
-generation), an `owner` event moves the target's owner lease to a new
-generation, and the release's observation carries the release policy's
-`authorizedReruns` (`changelog.release.rerun_failed_gates`, `1` when
-unset). The hub sends a re-run while `runAttempt <= authorizedReruns`, none
-when the policy is `0`, and refuses a second reservation of the same run
-and attempt (`exclusivity-held`), a re-run past the policy
-(`budget-exhausted`) and one from a stale owner generation
-(`stale-generation`); an `expect` event's `refused` list asserts those
-refusals. In a baseline, a refused row records that the released station
-sent nothing for that request: its tag plan re-runs a failed run only while
-the run's attempt is within `changelog.release.rerun_failed_gates`, and only
-the owner host writes.
+generation), and an `owner` event moves the target's owner lease to a new
+generation. The hub sends a re-run while `runAttempt <= authorizedReruns`:
+with the pin at the observed attempt `N`, the reservation at `N` is sent
+and one at `N + 1` is refused, so each authorization admits exactly one
+more re-run whether the run failed on its first attempt, after a cancelled
+check's retry or after the release workflow's spent automatic retries. The
+case refuses a run with no authorization (`not-authorized`), a second
+reservation of the same run and attempt (`exclusivity-held`), a re-run
+past its authorization, a second authorization counted at the same attempt
+included (`budget-exhausted`), and one from a stale owner generation
+(`stale-generation`), and sends one more after a second authorization on
+the same run; an `expect` event's `refused` list asserts those refusals.
+In a baseline, a refused row records that the released station sent
+nothing for that request: its release decision offers one re-run of the
+failed gates, and only the owner host writes.
 
 The workflow cases cover pickup with blockers, holds and
 batches; drive rounds; follow-up and release settling; owner duties; and

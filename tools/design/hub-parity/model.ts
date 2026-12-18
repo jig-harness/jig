@@ -7,11 +7,13 @@
  * (compare.ts) holds both against the released plugin's recorded baseline.
  */
 import {
+  pinnedReruns,
   refusalKey,
   RELEASE_TASK,
   type RerunFaults,
   rerunKey,
   rerunRefusal,
+  runOf,
 } from "./release-rerun.ts";
 
 /** Tasks the hub offers when work becomes eligible (design/hub-protocol/catalog.md). */
@@ -53,8 +55,6 @@ export interface Observe extends Tagged {
   hold?: boolean;
   question?: string;
   answer?: string;
-  /** For a release-tag duty: the release policy's re-runs of each failed run (`changelog.release.rerun_failed_gates`, `1` when unset); `0` offers none. */
-  authorizedReruns?: number;
 }
 
 /** A workflow exercised outside the hub, asserting its documented outcome. */
@@ -85,6 +85,15 @@ export type Event =
         | { type: "lose-reply"; at: number; effect: string }
         | { type: "crash"; at: number }
         | { type: "owner"; at: number; target: string; generation: number }
+        | {
+            /** A counted re-run authorization (a `gates` answer or a steward record) observed while the run is at `runAttempt`. */
+            type: "authorize";
+            at: number;
+            target: string;
+            item: string;
+            runId: number;
+            runAttempt: number;
+          }
         | {
             type: "rerun";
             at: number;
@@ -187,6 +196,8 @@ class Hub {
   readonly inherited = new Set<string>();
   /** Each target's owner lease generation; a target starts at the first. */
   readonly owners = new Map<string, number>();
+  /** Each failed run's `authorizedReruns`, pinned by its latest counted authorization (release-rerun.ts). */
+  readonly pins = new Map<string, number>();
   /** Refused re-run requests, in order, each named once by its re-run and reason. */
   readonly refused = new Set<string>();
   grants: Record<string, Set<string>>;
@@ -341,7 +352,14 @@ class Hub {
     if (prior === undefined || resend) this.deliver(effect, item.target);
   }
 
-  /** Admit a re-run of one failed run while its attempt is within the release policy, under the target's current owner generation, refusing the rest. */
+  /** Pin a failed run's `authorizedReruns` to the attempt observed when an authorization is counted. */
+  authorize(event: Extract<Event, { type: "authorize" }>): void {
+    if (!this.enrolled(event.target)) return;
+    const run = runOf(`${event.target}#${event.item}`, event.runId);
+    this.pins.set(run, pinnedReruns(event.runAttempt));
+  }
+
+  /** Admit a re-run of one failed run while its attempt is within its pinned authorization, under the target's current owner generation, refusing the rest. */
   rerun(event: Extract<Event, { type: "rerun" }>): void {
     if (!this.enrolled(event.target)) return;
     const work = `${event.target}#${event.item}`;
@@ -351,6 +369,7 @@ class Hub {
       event,
       {
         release,
+        authorizedReruns: this.pins.get(runOf(work, event.runId)),
         ownerGeneration: this.owners.get(event.target) ?? 1,
         held: this.sent.has(key),
         blocked:
@@ -513,6 +532,7 @@ const HANDLERS: {
   owner: (hub, event) => {
     hub.owners.set(event.target, event.generation);
   },
+  authorize: (hub, event) => hub.authorize(event),
   rerun: (hub, event) => hub.rerun(event),
   exercise: () => {
     // Exercise assertions are case evidence checked by the inventory, not hub state.

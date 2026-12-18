@@ -94,6 +94,14 @@ describe("counted release re-runs in the model", () => {
     state: "ready" as const,
     ...facts,
   });
+  const authorize = (runId: number, runAttempt: number) => ({
+    type: "authorize" as const,
+    at: 1,
+    target: "sandbox/app",
+    item: "release-3",
+    runId,
+    runAttempt,
+  });
   const rerun = (runId: number, runAttempt: number) => ({
     type: "rerun" as const,
     at: 1,
@@ -107,13 +115,27 @@ describe("counted release re-runs in the model", () => {
   test("each failed run of a release gets its own re-run", () => {
     const run = runModel({
       enrollment,
-      events: [observe(), rerun(101, 1), rerun(102, 1)],
+      events: [
+        observe(),
+        authorize(101, 1),
+        authorize(102, 1),
+        rerun(101, 1),
+        rerun(102, 1),
+      ],
     });
     expect(run.deliveries.map((d) => d.effect)).toEqual([
       "duty.release-tag:sandbox/app#release-3@1",
       "forge.rerun-checks:sandbox/app#release-3/run-101@1",
       "forge.rerun-checks:sandbox/app#release-3/run-102@1",
     ]);
+  });
+
+  test("a run with no counted authorization sends no re-run", () => {
+    const run = runModel({ enrollment, events: [observe(), rerun(101, 1)] });
+    expect(run.outcome.receipts).toContainEqual({
+      id: "forge.rerun-checks:sandbox/app#release-3/run-101@1!not-authorized",
+      outcome: "refused",
+    });
   });
 
   test("a re-run counts against the release's work", () => {
@@ -125,7 +147,7 @@ describe("counted release re-runs in the model", () => {
   test("a held release sends no re-run", () => {
     const run = runModel({
       enrollment,
-      events: [observe({ hold: true }), rerun(101, 1)],
+      events: [observe({ hold: true }), authorize(101, 1), rerun(101, 1)],
     });
     expect(run.deliveries).toEqual([]);
     expect(run.outcome.receipts).toContainEqual({
