@@ -1,0 +1,38 @@
+// Part of the provisional framework rules (README.md, "Framework rules"): it
+// goes with the framework choice. Flags a client's import of the route
+// declarations that is not type-only. The declarations Eden Treaty reads are
+// the ones emitted from the actual routes into a `types/` directory
+// (`./types/viewer`, `./types/viewer/dashboard`, `./types/viewer.d.ts`): any
+// module path with a `types/` directory in it. An import is type-only when its
+// clause opens with the `type` modifier (`import type { A }`,
+// `import type * as ns`, `import type A`); `import type from "./types/x"` is a
+// value import of a default named `type`, and `import { type x }` is flagged
+// too, since it leaves the module imported when a bundler keeps imports with
+// no value in them. The runtime edges are read the same way: an `export … from`
+// (type-only only as `export type { … } from` or `export type * from`), a
+// dynamic `import()`, a `require()` and an `import x = require()`.
+or {
+  JsImport(import_clause = $clause) as $site where {
+    $site <: contains JsModuleSource() as $source,
+    $clause <: or {
+      r"^type\s+from\s*[\"'][\s\S]*",
+      not r"^type(?:\s*[{*]|\s+[A-Za-z_$])[\s\S]*"
+    }
+  },
+  JsExport() as $site where {
+    $site <: contains JsModuleSource() as $source,
+    $site <: not r"^export\s+type\s*[{*][\s\S]*"
+  },
+  or { `import($source)`, `require($source)` } as $site,
+  TsImportEqualsDeclaration() as $site where {
+    $site <: contains JsModuleSource() as $source,
+    $site <: not r"^import\s+type\s[\s\S]*"
+  }
+} where {
+  $source <: r"[\"'](?:.*/)?types/[^\"']+[\"']",
+  register_diagnostic(
+    span = $site,
+    message = "jig/hub-route-import-type: import the route declarations with `import type` only. design/hub-interfaces.md, HTTP and reconnects: “Emit only those route declarations for the client and import them with `import type` for Eden Treaty.”",
+    severity = "error"
+  )
+}
