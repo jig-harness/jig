@@ -632,6 +632,7 @@ describe("the reading skills", () => {
       "drive.codex_pass_args": DEFAULT_CODEX_PASS_ARGS,
       "do_item.arm_drive": DEFAULT_ARM_DRIVE,
       "do_item.post_merge_state": DEFAULT_POST_MERGE.state,
+      "gates.single_file_test_cap": "fail",
       "issue_tracker.adapter": DEFAULT_ADAPTER,
       "issue_tracker.github.states_from": DEFAULT_STATES_FROM,
       "issue_tracker.github.status_field": DEFAULT_STATUS_FIELD,

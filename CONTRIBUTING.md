@@ -576,6 +576,54 @@ Required CI jobs still run the full checks and suites.
 
 Turn the setting off to return dispatched passes to the full local gates.
 
+### Integration branches start light
+
+A long programme can run on an integration branch cut from main (the hosted
+hub's is `hub-1.0`), with its configuration on that branch. Its first-wave
+rules are lighter than main's and each later tightening has to show it costs
+little:
+
+- `gates` is the only required check; the AI review stays advisory and is not
+  in the branch's ruleset. `gates.yml` lists the branch under `push`, so each
+  pushed tip that lands on it runs the checks (a push of several commits at
+  once is checked at its tip). Pull requests into the branch are reviewed by
+  the same reviewer as any other, and the instructions, reviewer
+  configuration, workflows and audit scoring that
+  [`.config/ai-review.yaml`](.config/ai-review.yaml) protects get their
+  independent review on the merge into main, whose ruleset keeps the AI-review
+  check.
+- `drive.max_total_rounds` is 12, the pull request's round ceiling across
+  every launch, re-arm and takeover (the default is 8). Each drive keeps
+  main's budget of 12 rounds (`drive.max_rounds`), its structural-churn brake
+  (`drive.churn_rounds`, default 4) and its divergence and stall stops; there
+  is no lighter per-drive round cap.
+- The decline ladder in `.config/review-triage.yaml` fixes every finding the
+  triage rubric accepts in rounds 1 and 2. From round 3 it keeps only `high`
+  and `blocker` findings, regressions the pull request's own fixes caused,
+  and security and data-integrity findings; every other finding is declined,
+  `deferred` to a follow-up issue when the work is owed
+  ([ADR-0025](docs/adr/ADR-0025-deferred-findings-stay-outside-epic-scope.md))
+  and `wont-fix` otherwise.
+- `gates.single_file_test_cap: warn` makes a test file over the 90 s
+  single-file cap a warning (`scripts/test-durations.ts`); main leaves the
+  field unset, which fails the run. The slow-tests baseline's own rules
+  (`scripts/check-slow-tests-baseline.ts`) are unchanged.
+- The branch's ruleset should require `gates` and resolved review threads, and
+  block deletion and force-push. It is a repository setting a person applies,
+  from the JSON the setup issue records; until it is applied and checked, these
+  are the setup's requirements, not enforced settings.
+
+Merging a branch does not restore main's values, so the merge-back pull request
+has to: it removes `drive.max_total_rounds` and
+`gates.single_file_test_cap` from `.config/jig.yaml`, keeps main's
+`drive.max_rounds: 12` there, restores main's bands in
+`.config/review-triage.yaml` with their test
+(`scripts/review-triage-config.test.ts`), and it drops the branch
+from the `push` list of `gates.yml` and from `PR_TRIGGERS` in
+`scripts/gates-workflow-contract.ts` (the contract tests follow that
+constant). Retiring the branch also removes the `pull_requests.base_rules`
+route that sends the programme's items to it.
+
 ### Known failures on the nightly run
 
 The nightly run holds its tests against a *known-failure baseline*

@@ -1,8 +1,10 @@
-// Scope: the stand-in protocol's generate step. It reads schema/messages.json
-// and writes generated/messages.ts: one TypeScript type per
-// message, the message names and the schema version. The file is derived and
-// git-ignored; every consumer's typecheck and build needs it first. A write
-// that would not change the file is skipped, so concurrent runs agree.
+// Scope: the protocol package's generate step. It reads schema/messages.json
+// and writes generated/messages.ts (the stand-in messages: one TypeScript type
+// per message, the message names and the schema version), and generates the
+// hosted hub contract from src/contract into generated/contract/ (see
+// scripts/contract/outputs.ts). The files are derived and git-ignored; every
+// consumer's typecheck and build needs them first. A write that would not
+// change a file is skipped, so concurrent runs agree.
 import {
   existsSync,
   mkdirSync,
@@ -12,7 +14,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { DOCUMENTS, registry } from "../src/contract/index.ts";
+import { formatted } from "./contract/format.ts";
+import { contractOutputs } from "./contract/outputs.ts";
 
 interface Schema {
   version: number;
@@ -151,13 +156,24 @@ const problem =
 if (problem !== undefined) throw new SchemaError(problem);
 const schema = parsed as Schema;
 const dir = join(root, "generated");
-const outputs: Record<string, string> = { "messages.ts": render(schema) };
+const outputs: Record<string, string> = {
+  "messages.ts": render(schema),
+  ...Object.fromEntries(contractOutputs(DOCUMENTS, registry)),
+};
 // The package check lets a task read only the generated files listed here.
 outputs["outputs.json"] = `${JSON.stringify(Object.keys(outputs))}\n`;
+// One formatter process per file, run side by side: each start costs far more
+// than the formatting.
+await Promise.all(
+  Object.entries(outputs).map(async ([name, text]) => {
+    outputs[name] = await formatted(root, name, text);
+  }),
+);
 mkdirSync(dir, { recursive: true });
 for (const [name, text] of Object.entries(outputs)) {
   const out = join(dir, name);
   if (existsSync(out) && readFileSync(out, "utf8") === text) continue;
+  mkdirSync(dirname(out), { recursive: true });
   // Written beside the file and renamed over it, so a reader never sees half.
   const partial = `${out}.${process.pid}.tmp`;
   writeFileSync(partial, text);
@@ -166,6 +182,17 @@ for (const [name, text] of Object.entries(outputs)) {
 // Anything else here is left from an output that is no longer generated: a
 // renamed file must not hide behind its predecessor. Another run's
 // half-written `.tmp` file is not ours to remove.
-for (const entry of readdirSync(dir))
-  if (!(entry in outputs) && !entry.endsWith(".tmp"))
-    rmSync(join(dir, entry), { recursive: true, force: true });
+function prune(at: string): void {
+  for (const entry of readdirSync(at, { withFileTypes: true })) {
+    const path = join(at, entry.name);
+    const name = relative(dir, path).replaceAll("\\", "/");
+    if (
+      entry.isDirectory() &&
+      Object.keys(outputs).some((o) => o.startsWith(`${name}/`))
+    )
+      prune(path);
+    else if (!(name in outputs) && !entry.name.endsWith(".tmp"))
+      rmSync(path, { recursive: true, force: true });
+  }
+}
+prune(dir);
