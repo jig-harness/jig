@@ -391,7 +391,9 @@ condition holds:
 1. A launch without `reviewAssignment` is admitted only when the attempt has
    no consumed launch. A `review.respond` launch without one also needs a
    current inventory the Hub served for the work, holding no summary finding
-   and served as a single page; with no current inventory, it is refused.
+   and served as a single page. It is refused as `stale-revision` when the
+   inventory the Hub served for the work has expired, and as
+   `effect-forbidden` when the Hub served none.
    Every later launch in the attempt names a review page.
 2. `inventoryDigest` names an inventory the Hub retains for this work,
    whose binding is still current. `total` equals its size, and `offset`

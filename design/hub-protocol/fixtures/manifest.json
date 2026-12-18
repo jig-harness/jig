@@ -481,6 +481,17 @@
       "expectedInstancePath": "/payload/target/workflow"
     },
     {
+      "path": "rejected/effect-reconcile-review-page-missing-result.json",
+      "schemaRef": "effects.schema.json#/$defs/effectReconcileRequest",
+      "expect": "reject",
+      "description": "A review page result names the page assignment and the result digest both",
+      "expectedKeywords": [
+        "required",
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload/appliedProof/reviewPageResult"
+    },
+    {
       "path": "rejected/reserve-push-missing-target-fields.json",
       "schemaRef": "effects.schema.json#/$defs/effectReserveRequest",
       "expect": "reject",

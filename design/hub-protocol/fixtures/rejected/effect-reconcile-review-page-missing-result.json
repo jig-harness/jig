@@ -1,0 +1,21 @@
+{
+  "kind": "effect.reconcile",
+  "v": 1,
+  "id": "bad-review-page-missing-result",
+  "payload": {
+    "idempotencyKey": "rec:bad:page-result",
+    "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+    "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0001",
+    "resolution": "confirmed-applied",
+    "appliedProof": {
+      "kind": "launch-exited",
+      "workerRunId": "run-w7-a3-01",
+      "exitCode": 0,
+      "zeroLiveProcesses": true,
+      "exitedAtMs": 1765900052800,
+      "reviewPageResult": {
+        "assignmentDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+      }
+    }
+  }
+}
