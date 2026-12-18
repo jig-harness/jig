@@ -15,6 +15,8 @@ Run it with `bun run packages` (`bun tools/packages/check.ts [--base <ref>]
 `bun run gates`; in pull-request, `main` and `hub-1.0` CI (`.github/workflows/gates.yml`)
 it runs in its own `packages` job with a cached `node_modules/.cache/turbo`
 directory, selected by the `packages` change area and on every push to `main` or `hub-1.0`.
+A push checks everything (`--all`); a pull request compares with the tip of its
+own base branch (`--base origin/<base>`).
 It exits 0 when it passes, 1 on a violation and 2 when it could not check (the
 pinned [Turborepo](../../GLOSSARY.md#turborepo) missing, an unreadable
 configuration), as the gates do.

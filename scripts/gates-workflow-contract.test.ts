@@ -90,10 +90,7 @@ test("a nightly matrix job names each platform with its matching runner and no o
     expect(nightlyMatrixPlatforms(job(include))).toEqual([]);
 });
 
-test("the gates workflow runs on pushes to main and to the program branch hub-1.0, and only gates", () => {
-  expect(workflowOn("gates.yml").push).toEqual({
-    branches: ["main", "hub-1.0"],
-  });
+test("the gates workflow's push trigger is the contract's: main and the program branch hub-1.0", () => {
   expect(workflowOn("gates.yml").push).toEqual(PR_TRIGGERS.push);
 });
 
@@ -102,8 +99,9 @@ test("release, channels and website start for main alone, so a gates run on hub-
   // keeps a hub-1.0 run from planning a tag.
   const release = workflowOn("release.yml");
   expect(release.push).toEqual({ branches: ["main"] });
-  expect(release.workflow_run).toMatchObject({
+  expect(release.workflow_run).toEqual({
     workflows: ["gates"],
+    types: ["completed"],
     branches: ["main"],
   });
   expect(workflowOn("website.yml").push).toEqual({ branches: ["main"] });

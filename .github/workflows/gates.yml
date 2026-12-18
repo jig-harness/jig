@@ -22,9 +22,10 @@
 # website's takes in what the site reads, through `site-sources`), when a test
 # of theirs depends on the change, and whenever the whole suite runs. A push to
 # main or to hub-1.0 runs everything, and so does the nightly run. Only main
-# releases, tags, deploys the site or moves a channel: those workflows
-# (release.yml, channels.yml, website.yml) name main alone, so a gates run on
-# hub-1.0 starts none of them.
+# releases, tags, deploys the site or moves a channel: a push to hub-1.0 starts
+# no release, website or channel workflow (release.yml and website.yml filter
+# pushes and the finished gates run to main; channels.yml has no push trigger),
+# and the scheduled and manually started runs are independent of pushes.
 #
 # The CI hold (modules/M13-pipeline-economy/README.md#7-hold): while a pull
 # request carries the `ci:hold` label (`ci.hold_label` in .config/jig.yaml),
@@ -82,10 +83,11 @@ permissions:
 # A pull request's newer push cancels its older run, and so does a change of the
 # hold label. A mirror run covers nothing a real run checks, so it is keyed by
 # its own run and cancels nothing. A push run, on main or hub-1.0, is keyed by
-# its commit, so it is never cancelled, nor replaced while it waits, and every
-# commit on either branch gets its checks: the release workflow (release.yml)
-# tags a release commit only once its own `gates` check passed, and the merges
-# into hub-1.0 reach main tested whole.
+# the pushed tip commit, so a later push never cancels or replaces it, and each
+# pushed tip gets its checks (a push that lands several commits at once is
+# checked at its tip): the release workflow (release.yml) tags a release commit
+# only once its own `gates` check passed, and the merges into hub-1.0 reach
+# main tested whole.
 concurrency:
   group: gates-${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('mirror-{0}', github.run_id) || github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -397,8 +399,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The package check compares obligations against the merge base with
-          # main, which a shallow checkout does not have.
+          # The package check compares obligations against the base branch's
+          # history (a pull request's own base, main's for a push), which a
+          # shallow checkout does not have.
           fetch-depth: 0
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       - name: Cache Bun packages
@@ -421,8 +424,19 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-${{ hashFiles('packages/**') }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-
+      # A push checks everything (--all); a pull request compares with the
+      # tip of its own base branch, which is main's for a change to main and
+      # hub-1.0's for a change to the program branch.
       - name: Run package boundary checks
-        run: bun run packages
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            bun run packages --base "origin/$BASE_REF"
+          else
+            bun run packages --all
+          fi
 
   # Branch protection requires a check named `gates`; this job reports it,
   # passing only when the areas resolved, the gate set passed, and the

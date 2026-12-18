@@ -329,16 +329,30 @@ describe("the single-file cap's action", () => {
     expectSpawnExit(runCli([report], env, dir), 1, "configured fail");
   });
 
-  test("the environment layer sets the action", () => {
+  test("the environment layer overrides the repository's action", () => {
     const dir = scratch();
     const report = join(dir, "over.xml");
     writeFileSync(report, junitXml(over));
-    expectSpawnExit(
-      runCli([report], { [CAP_ENV]: "warn" }, dir),
-      0,
-      "environment warn",
+    mkdirSync(join(dir, ".config"));
+    const configure = (action: string): void =>
+      writeFileSync(
+        join(dir, ".config/jig.yaml"),
+        `gates:\n  single_file_test_cap: ${action}\n`,
+      );
+    const base = { JIG_OVERLAY: undefined, GITHUB_ACTIONS: "true" };
+
+    configure("fail");
+    const warned = runCli([report], { ...base, [CAP_ENV]: "warn" }, dir);
+    expectSpawnExit(warned, 0, "environment warn over repository fail");
+    expect(warned.stdout.toString()).toContain(
+      "::warning file=suite/too-slow-91s.test.ts,title=slow test file::",
     );
-    expectSpawnExit(runCli([report], { [CAP_ENV]: "fail" }, dir), 1, "fail");
+    expect(warned.stdout.toString()).not.toContain("::error");
+
+    configure("warn");
+    const failed = runCli([report], { ...base, [CAP_ENV]: "fail" }, dir);
+    expectSpawnExit(failed, 1, "environment fail over repository warn");
+    expect(failed.stdout.toString()).toContain("::error");
   });
 
   test("an unrecognized value cannot be checked", () => {

@@ -562,21 +562,32 @@ rules are lighter than main's and each later tightening has to show it costs
 little:
 
 - `gates` is the only required check; the AI review stays advisory and is not
-  in the branch's ruleset. `gates.yml` lists the branch under `push`, so every
-  commit that lands on it runs the checks.
+  in the branch's ruleset. `gates.yml` lists the branch under `push`, so each
+  pushed tip that lands on it runs the checks (a push of several commits at
+  once is checked at its tip). Pull requests into the branch are reviewed by
+  the same reviewer as any other, and the instructions, reviewer
+  configuration, workflows and audit scoring that
+  [`.config/ai-review.yaml`](.config/ai-review.yaml) protects get their
+  independent review on the merge into main, whose ruleset keeps the AI-review
+  check.
 - `drive.max_rounds` is 4: a drive stops after four rounds and a person
   finishes the rest.
 - `gates.single_file_test_cap: warn` makes a test file over the 90 s
   single-file cap a warning (`scripts/test-durations.ts`); main leaves the
   field unset, which fails the run. The slow-tests baseline still only
   shrinks.
-- The branch's ruleset requires `gates` and resolved review threads, and
-  blocks deletion and force-push. It is a repository setting a person
-  applies, from the JSON the setup issue records.
+- The branch's ruleset should require `gates` and resolved review threads, and
+  block deletion and force-push. It is a repository setting a person applies,
+  from the JSON the setup issue records; until it is applied and checked, these
+  are the setup's requirements, not enforced settings.
 
-When the branch merges into main, these values do not travel with it: the
-merge restores main's `drive.max_rounds`, drops `gates.single_file_test_cap`
-and the extra `push` branch.
+Merging a branch does not restore main's values, so the merge-back pull request
+has to: it restores main's `drive.max_rounds` and removes
+`gates.single_file_test_cap` from `.config/jig.yaml`, and it drops the branch
+from the `push` list of `gates.yml` and from `PR_TRIGGERS` in
+`scripts/gates-workflow-contract.ts` (the contract tests follow that
+constant). Retiring the branch also removes the `pull_requests.base_rules`
+route that sends the programme's items to it.
 
 ### Known failures on the nightly run
 

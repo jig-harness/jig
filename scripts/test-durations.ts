@@ -43,6 +43,7 @@ export const CAP_ACTION_FIELD = "gates.single_file_test_cap";
 /** What a test file over the single-file cap does to the run. */
 export type CapAction = "fail" | "warn";
 export const CAP_ACTIONS: readonly CapAction[] = ["fail", "warn"];
+export const DEFAULT_CAP_ACTION: CapAction = "fail";
 
 export const DURATION_CHECK_ENV = "JIG_TEST_DURATION_CHECK";
 export const DURATION_BASELINE_ENV = "JIG_TEST_DURATION_BASELINE";
@@ -382,7 +383,7 @@ function printDurationOverCap(
   fail: number,
 ): void {
   for (const item of overCap) {
-    const message = `${item.file} took ${item.seconds.toFixed(1)}s (> ${fail}s single-file cap; ${CAP_ACTION_FIELD} is warn on this branch, so the cap warns here and fails on the default branch)`;
+    const message = `${item.file} took ${item.seconds.toFixed(1)}s (> ${fail}s single-file cap; ${CAP_ACTION_FIELD} resolves to warn here, so the run passes; with it unset or fail this file fails the run)`;
     console.error(`test-durations: warning: ${oneLine(message)}`);
     if (actions) console.log(warningAnnotation(item.file, message));
   }
@@ -458,11 +459,10 @@ export interface CheckDurationsOptions {
 
 /**
  * The directory whose `.config/jig.yaml` chooses the cap's action for `cwd`:
- * `cwd` itself when it holds one, else the repository this script is in when
- * `cwd` is inside it, else `cwd`.
+ * this repository's root when `cwd` is inside it (the same root the baseline
+ * and the report paths use), else `cwd`.
  */
 function configRoot(cwd: string): string {
-  if (existsSync(join(cwd, ".config", "jig.yaml"))) return cwd;
   return cwd === REPO_ROOT || cwd.startsWith(`${REPO_ROOT}${sep}`)
     ? REPO_ROOT
     : cwd;
@@ -484,7 +484,7 @@ export function readCapAction(
       error: `could not read ${CAP_ACTION_FIELD}: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  if (value === undefined) return { action: "fail" };
+  if (value === undefined) return { action: DEFAULT_CAP_ACTION };
   const action = CAP_ACTIONS.find((candidate) => candidate === value);
   return action
     ? { action }
