@@ -8,6 +8,6 @@
   },
   "scripts": {
     "generate": "bun scripts/generate.ts && bun ../../tools/packages/task.ts generate",
-    "typecheck": "bun run generate && bun ../../tools/packages/task.ts typecheck"
+    "typecheck": "bun ../../tools/packages/task.ts typecheck"
   }
 }

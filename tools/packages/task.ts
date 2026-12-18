@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
 } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { cli } from "../../lib/cli.ts";
 import { walk } from "../../lib/files.ts";
@@ -40,6 +41,73 @@ import {
 } from "./evidence.ts";
 
 const TASKS = ["generate", "typecheck", "build", "install-test", "replay"];
+const NEEDS_GENERATED = new Set(["typecheck", "build", "replay"]);
+
+/** Workspace packages in `name`'s dependency closure that define `generate`, dependencies first. */
+export function generatorPackages(
+  packages: PackageInfo[],
+  name: string,
+): PackageInfo[] {
+  const byName = new Map(packages.map((p) => [p.name, p]));
+  const seen = new Set<string>();
+  const ordered: PackageInfo[] = [];
+  const visit = (pkgName: string): void => {
+    if (seen.has(pkgName)) return;
+    seen.add(pkgName);
+    const pkg = byName.get(pkgName);
+    if (!pkg) return;
+    for (const dep of pkg.deps) visit(dep);
+    if (pkg.tasks.includes("generate")) ordered.push(pkg);
+  };
+  visit(name);
+  return ordered;
+}
+
+/**
+ * Ensure generated files exist when a package script runs on its own outside
+ * Turborepo. Under Turborepo (`TURBO_HASH` set), `dependsOn: ["generate", "^generate"]`
+ * has already run each generator once.
+ */
+async function ensureGenerated(
+  root: string,
+  pkg: PackageInfo,
+  packages: PackageInfo[],
+  env: Record<string, string | undefined> = process.env,
+): Promise<string | undefined> {
+  if (env.TURBO_HASH) return undefined;
+  for (const gen of generatorPackages(packages, pkg.name)) {
+    const done = await run(
+      [process.execPath, "run", "generate"],
+      join(root, gen.dir),
+      `${gen.name}#generate`,
+    );
+    if (done.problem) return `${done.problem}: ${done.output.trim()}`.trim();
+  }
+  return undefined;
+}
+
+/** The `bun test` invocation for package replays: parallel, process-sharing, and free of root preloads. */
+export function replayCommand(
+  root: string,
+  tests: string[],
+  report: string,
+  platform = process.platform,
+  cpus = availableParallelism(),
+): string[] {
+  const workers =
+    platform === "win32" ? 1 : Math.max(1, Math.min(4, tests.length, cpus));
+  return [
+    process.execPath,
+    "--no-env-file",
+    `--config=${join(root, "packages", "bunfig.toml")}`,
+    "test",
+    `--parallel=${workers}`,
+    "--no-isolate",
+    ...tests.map((f) => join("replay", f)),
+    "--reporter=junit",
+    `--reporter-outfile=${report}`,
+  ];
+}
 
 /** What a task counted, and what it left out or covered. */
 interface Outcome {
@@ -411,17 +479,7 @@ async function replay(
   const report = join(cwd, EVIDENCE_DIR, "replay.junit.xml");
   const tests = replayTests(cwd).filter((f) => REPLAY_TEST.test(f));
   const done = tests.length
-    ? await run(
-        [
-          process.execPath,
-          "test",
-          ...tests.map((f) => join("replay", f)),
-          "--reporter=junit",
-          `--reporter-outfile=${report}`,
-        ],
-        cwd,
-        "the replay",
-      )
+    ? await run(replayCommand(root, tests, report), cwd, "the replay")
     : { problem: undefined, output: "" };
   let details: ReturnType<typeof junitReport>;
   try {
@@ -524,7 +582,12 @@ async function main(task: string): Promise<number> {
     throw new EvidenceError(`${cwd} is not a workspace package of ${root}`);
   // The digest is taken before the task runs, from the inputs it reads.
   const digest = inputDigest(root, pkg.name, packages);
-  const outcome = await runTask(task, root, cwd, pkg);
+  const generatedProblem = NEEDS_GENERATED.has(task)
+    ? await ensureGenerated(root, pkg, packages)
+    : undefined;
+  const outcome: Outcome = generatedProblem
+    ? { cases: 0, problems: [generatedProblem] }
+    : await runTask(task, root, cwd, pkg);
   writeEvidence(root, pkg.dir, toEvidence(task, pkg, digest, outcome));
   for (const line of outcome.problems ?? [])
     console.error(`${pkg.name}#${task}: ${line}`);

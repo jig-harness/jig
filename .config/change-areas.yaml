@@ -869,7 +869,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./packages/dispatcher/ ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/"
 
   package-integration:
     title: "Stand-in integration runtime package"
@@ -888,10 +888,22 @@ areas:
     paths:
       - "packages/README.md"
       - "packages/boundaries.json"
+      - "packages/bunfig.toml"
       - "packages/tsconfig.base.json"
       - "packages/turbo.json"
     workspace: []
     impliedBy: []
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/packages/"
+
+  packages:
+    title: "Workspace packages and their boundary check"
+    category: tooling
+    paths: ["packages/**", "tools/packages/**"]
+    workspace: []
+    impliedBy: [toolchain, shared-lib]
     deployTier: none
     validation:
       profile: area

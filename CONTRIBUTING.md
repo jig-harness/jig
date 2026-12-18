@@ -407,10 +407,12 @@ their deadlines when several workspaces run checks on one machine.
 
 CI selects its own scope on Linux for every pull request
 (`.github/workflows/gates.yml`) as parallel legs, one for every stage but the
-tests and several that split the test files between them
-(`JIG_GATES_PART` and `JIG_GATES_TEST_SHARD`, scripts/gates.ts), so a format or
-lint failure reports in minutes, not after the suite; the catalog decides which
-of its jobs and steps a pull request needs. macOS and Windows run once a day against `main`
+tests and the workspace packages, several that split the test files between
+them (`JIG_GATES_PART` and `JIG_GATES_TEST_SHARD`, scripts/gates.ts), and a
+dedicated `packages` job with a Turborepo cache for the workspace packages, so
+a format or lint failure reports in minutes, not after the suite; the catalog
+decides which of its jobs and steps a pull request needs. macOS and Windows run
+once a day against `main`
 (`.github/workflows/nightly.yml`), and on demand from the Actions tab for a
 branch likely to break on one of them; their known failures are recorded as
 described in [Known failures on the nightly run](#known-failures-on-the-nightly-run).

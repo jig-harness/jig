@@ -1,0 +1,4 @@
+# Package tests share a process safely (an injected clock, no global state)
+# and run without the root test suite's legacy preloads.
+[test]
+preload = []
