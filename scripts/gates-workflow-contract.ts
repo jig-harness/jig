@@ -23,7 +23,10 @@ export type SuiteContract = {
  * even after a cache eviction. A failed pin makes every suite leg skip the
  * download and fall back to the default split together, so all legs of a run
  * always compute the same shard assignments and checks still run; a failed
- * upload fails the pin job, so re-running failed jobs reruns it. The pin job
+ * upload fails the pin job. The first attempt's decision is kept on every
+ * attempt: a retry after a successful pin keeps the artifact it published
+ * and uploads nothing, while a retry after a failed pin fails the pin job
+ * again, so no attempt can change the split a leg already ran. The pin job
  * looks up the latest shared map through `TIMINGS_RESTORE_PREFIX` under
  * `TIMINGS_PIN_KEY` (a key no job saves), and the refresh job merges onto
  * the latest shared map at refresh time under `TIMINGS_REFRESH_LOOKUP_KEY`,
@@ -38,6 +41,8 @@ export const TIMINGS_RESTORE_PREFIX = `test-timings-v1-\${{ runner.os }}-`;
 export const PIN_JOB = "pin-timings";
 export const TIMINGS_UPLOAD_STEP =
   "Upload shard timings for main cache refresh";
+/** The pin job step that keeps an earlier attempt's timing decision. */
+export const PIN_DECISION_STEP = "Keep an earlier attempt's timing decision";
 
 /** The pin job result a suite leg requires before it reads the pinned snapshot. */
 export const PIN_READY = `needs.${PIN_JOB}.result == 'success'`;

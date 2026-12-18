@@ -124,16 +124,53 @@ jobs:
   # an explicit empty map, so every leg falls back to the default split
   # together. A cache restore failure pins an empty map and an upload failure
   # fails this job, so every test leg sees this job's result and falls back to
-  # the default split together while checks still run; re-running the failed
-  # jobs reruns this pin to repair the artifact.
+  # the default split together while checks still run.
+  #
+  # The first attempt's decision is kept on every attempt: a retry after a
+  # successful pin keeps the artifact it published and uploads nothing, while
+  # a retry after a failed pin fails this job again, so the legs of a retry
+  # use the same default split as the legs that already passed. The pin
+  # artifact is never replaced, so no attempt can change a run's split.
   pin-timings:
     name: pin test timings (linux)
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # The run's job listing says how an earlier attempt's pin job ended.
+      actions: read
     steps:
+      # Keep the split the first attempt chose instead of re-deciding from a
+      # newer cache map, so every shard of every attempt uses the same map.
+      - name: Keep an earlier attempt's timing decision
+        if: ${{ github.run_attempt != 1 }}
+        id: decision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          PIN_NAME: pin test timings (linux)
+        run: |
+          set -euo pipefail
+          matches=$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | select(.name == env.PIN_NAME and (.run_attempt | tonumber) < (env.ATTEMPT | tonumber)) | "\(.run_attempt) \(.conclusion // "none")"')
+          earlier=none
+          if [ -n "$matches" ]; then
+            earlier=$(printf '%s\n' "$matches" | sort -n | tail -n 1)
+            earlier=${earlier#* }
+          fi
+          if [ "$earlier" = success ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::an earlier attempt pinned this run's test timings; keeping that snapshot for every retry"
+          elif [ "$earlier" != none ]; then
+            echo "::error::an earlier attempt's pin job ended $earlier, so this run's suite legs ran the default split together; re-run all jobs or push a new commit to balance them"
+            exit 1
+          fi
       - name: Restore the latest timing snapshot
         id: restore
+        if: ${{ steps.decision.outputs.published != 'true' }}
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -142,7 +179,7 @@ jobs:
           restore-keys: |
             test-timings-v1-${{ runner.os }}-
       - name: Write an empty snapshot when none exists
-        if: steps.restore.outputs.cache-hit != 'true'
+        if: ${{ steps.decision.outputs.published != 'true' && steps.restore.outputs.cache-hit != 'true' }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/test-timings"
@@ -150,18 +187,17 @@ jobs:
             printf '{"version":1,"files":{}}\n' > "$RUNNER_TEMP/test-timings/timings.json"
           fi
       # Not best-effort: a failed upload fails this job, so every leg reads
-      # the failed result and falls back together, and re-running the failed
-      # jobs reruns this pin to repair the artifact.
+      # the failed result and falls back together. No retry replaces the
+      # artifact, so a retry keeps the first attempt's split and cannot mix
+      # assignments with a leg that already passed.
       - name: Upload this run's pinned test timings
+        if: ${{ steps.decision.outputs.published != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-pin-${{ runner.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/test-timings/timings.json
           if-no-files-found: error
           retention-days: 1
-          # A re-run of this job replaces the run's pin; a failed replacement
-          # fails this job, so every test leg falls back together.
-          overwrite: true
 
   gate-set:
     name: gates (linux, ${{ matrix.part }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})

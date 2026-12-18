@@ -9,11 +9,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../lib/test-helpers/fake-program.ts";
 import {
   nightlyEnvAllowed,
+  PIN_DECISION_STEP,
   PIN_DOWNLOAD_IF,
   PIN_JOB,
   PIN_READY,
@@ -309,6 +311,7 @@ type WorkflowJob = {
   if?: string;
   needs?: string | string[];
   env?: Record<string, string>;
+  permissions?: Record<string, unknown>;
   steps?: WorkflowStep[];
 };
 type WorkflowDoc = { jobs: Record<string, WorkflowJob> };
@@ -359,14 +362,46 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
   // downloads once the pin job succeeded, so a rerun recovers the pinned
   // snapshot after a cache eviction. The pin upload is not best-effort: a
   // failed upload fails the pin job, so every leg reads the failed result and
-  // falls back together while checks still run, and re-running the failed jobs
-  // reruns the pin to repair the artifact. The refresh job restores the
-  // latest shared map at refresh time and publishes the refreshed map for
-  // later runs under an attempt-specific key.
+  // falls back together while checks still run. Every retry keeps the first
+  // attempt's decision: an earlier success keeps the published artifact and
+  // uploads nothing, while an earlier failure fails the pin job again, so a
+  // retry keeps the default split an already-passed leg ran instead of
+  // changing shard assignments. The refresh job restores the latest shared
+  // map at refresh time and publishes the refreshed map for later runs under
+  // an attempt-specific key.
   for (const [name, wf] of WORKFLOWS) {
     const pin = wf.jobs[PIN_JOB];
     if (pin === undefined) throw new Error(`${name} has no ${PIN_JOB} job`);
+    expect(pin.permissions, `${name} pin permissions`).toEqual({
+      contents: "read",
+      actions: "read",
+    });
+    const steps = pin.steps ?? [];
+    const decision = steps.find((step) => step.name === PIN_DECISION_STEP);
+    if (decision === undefined)
+      throw new Error(`${name} pin has no decision step`);
+    expect(decision.id, `${name} pin decision`).toBe("decision");
+    expect(decision.if, `${name} pin decision`).toBe(
+      `\${{ github.run_attempt != 1 }}`,
+    );
+    expect(decision.env, `${name} pin decision`).toEqual({
+      GH_TOKEN: `\${{ github.token }}`,
+      RUN_ID: `\${{ github.run_id }}`,
+      ATTEMPT: `\${{ github.run_attempt }}`,
+      PIN_NAME:
+        name === "gates.yml"
+          ? "pin test timings (linux)"
+          : `pin test timings (\${{ matrix.os }})`,
+    });
+    expect(decision.run, `${name} pin decision`).toContain("filter=all");
+    expect(decision.run, `${name} pin decision`).toContain(".conclusion");
+    expect(decision.run, `${name} pin decision`).toContain(
+      'echo "published=true" >> "$GITHUB_OUTPUT"',
+    );
     expect(restoreSteps(pin), `${name} pin restore`).toHaveLength(1);
+    expect(restoreSteps(pin)[0]?.if, `${name} pin restore`).toBe(
+      `\${{ steps.decision.outputs.published != 'true' }}`,
+    );
     expect(restoreSteps(pin)[0]?.with, `${name} pin restore`).toEqual({
       path: `\${{ runner.temp }}/test-timings`,
       key: TIMINGS_PIN_KEY,
@@ -376,6 +411,15 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
       restoreSteps(pin)[0]?.["continue-on-error"],
       `${name} pin restore`,
     ).toBe(true);
+    expect(steps.indexOf(decision), `${name} pin decision order`).toBeLessThan(
+      steps.indexOf(restoreSteps(pin)[0] as WorkflowStep),
+    );
+    const empty = steps.find(
+      (step) => step.name === "Write an empty snapshot when none exists",
+    );
+    expect(empty?.if, `${name} pin empty`).toBe(
+      `\${{ steps.decision.outputs.published != 'true' && steps.restore.outputs.cache-hit != 'true' }}`,
+    );
     expect(saveSteps(pin), `${name} pin save`).toHaveLength(0);
     const pinUploads = uploadSteps(pin);
     expect(pinUploads, `${name} pin upload`).toHaveLength(1);
@@ -383,12 +427,14 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
       pinUploads[0]?.["continue-on-error"],
       `${name} pin upload must fail the job`,
     ).toBeUndefined();
+    expect(pinUploads[0]?.if, `${name} pin upload`).toBe(
+      `\${{ steps.decision.outputs.published != 'true' }}`,
+    );
     expect(pinUploads[0]?.with, `${name} pin upload`).toEqual({
       name: TIMINGS_PIN_ARTIFACT,
       path: `\${{ runner.temp }}/test-timings/timings.json`,
       "if-no-files-found": "error",
       "retention-days": 1,
-      overwrite: true,
     });
 
     const refresh = wf.jobs["refresh-timings"];
@@ -453,6 +499,119 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
       restoreSteps(job).length,
       `${key} restores no cache snapshot itself`,
     ).toBe(0);
+  }
+});
+
+test("the pin decision step keeps the first attempt's split across retries", () => {
+  const job = (
+    pinName: string,
+    attempt: number,
+    conclusion: string | null,
+  ) => ({ name: pinName, run_attempt: attempt, conclusion });
+  const runStep = (
+    workflow: string,
+    pinName: string,
+    answer: { pages: object[] } | "FAIL",
+  ) => {
+    const step = workflowDoc(workflow).jobs[PIN_JOB]?.steps?.find(
+      (candidate) => candidate.name === PIN_DECISION_STEP,
+    );
+    if (!step?.run) throw new Error(`${workflow} has no pin decision step`);
+    const dir = temp();
+    const bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const answers = join(dir, "answers.json");
+    writeFileSync(answers, JSON.stringify(answer));
+    writeFakeProgram(
+      join(bin, "gh"),
+      `#!/usr/bin/env bun
+import { readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const answer = JSON.parse(readFileSync(${JSON.stringify(answers)}, "utf8"));
+if (answer === "FAIL" || !args.includes("--paginate") || !args.includes("--jq")) {
+  console.error("gh: HTTP 502");
+  process.exit(1);
+}
+const filter = args[args.indexOf("--jq") + 1];
+for (const page of answer.pages) {
+  const jq = Bun.spawnSync(["jq", "-r", filter], {
+    stdin: new TextEncoder().encode(JSON.stringify(page)),
+    env: process.env,
+  });
+  process.stdout.write(jq.stdout);
+  process.stderr.write(jq.stderr);
+  if (jq.exitCode !== 0) process.exit(jq.exitCode ?? 1);
+}
+`,
+    );
+    const script = join(dir, "step.sh");
+    writeFileSync(script, step.run);
+    const output = join(dir, "output");
+    writeFileSync(output, "");
+    const result = Bun.spawnSync(["bash", "-e", script], {
+      env: {
+        ...process.env,
+        PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+        GITHUB_OUTPUT: output,
+        GITHUB_REPOSITORY: "owner/repo",
+        RUN_ID: "42",
+        ATTEMPT: "3",
+        PIN_NAME: pinName,
+        GH_TOKEN: "token",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return {
+      result,
+      published: readFileSync(output, "utf8").includes("published=true"),
+    };
+  };
+  for (const [workflow, pinName] of [
+    ["gates.yml", "pin test timings (linux)"],
+    ["nightly.yml", "pin test timings (macos)"],
+  ] as const) {
+    const success = runStep(workflow, pinName, {
+      pages: [
+        {
+          jobs: [
+            job(pinName, 1, "failure"),
+            job(pinName, 2, "success"),
+            job(pinName, 3, null),
+          ],
+        },
+      ],
+    });
+    expectSpawnExit(success.result, 0, `${workflow} earlier success`);
+    expect(success.published, `${workflow} earlier success`).toBe(true);
+
+    const paged = runStep(workflow, pinName, {
+      pages: [
+        { jobs: [job(pinName, 1, "failure")] },
+        { jobs: [job(pinName, 2, "success")] },
+      ],
+    });
+    expectSpawnExit(paged.result, 0, `${workflow} paged success`);
+    expect(paged.published, `${workflow} paged success`).toBe(true);
+
+    const failed = runStep(workflow, pinName, {
+      pages: [{ jobs: [job(pinName, 1, "failure")] }],
+    });
+    expectSpawnExit(failed.result, 1, `${workflow} earlier failure`);
+    expect(failed.published, `${workflow} earlier failure`).toBe(false);
+    expect(
+      failed.result.stdout.toString(),
+      `${workflow} earlier failure`,
+    ).toContain("default split");
+
+    const fresh = runStep(workflow, pinName, {
+      pages: [{ jobs: [job(pinName, 3, "success")] }],
+    });
+    expectSpawnExit(fresh.result, 0, `${workflow} no earlier attempt`);
+    expect(fresh.published, `${workflow} no earlier attempt`).toBe(false);
+
+    const unreadable = runStep(workflow, pinName, "FAIL");
+    expectSpawnExit(unreadable.result, 1, `${workflow} unreadable listing`);
   }
 });
 
