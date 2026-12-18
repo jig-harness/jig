@@ -169,3 +169,34 @@ test("a local branch spelled like the tracking ref cannot answer for it", () => 
   expect(oid(base)).toBe(tracked);
   expect(oid("origin/trunk")).not.toBe(tracked);
 });
+
+test("an explicit null repository.base_branch is refused, not read as unset", () => {
+  const root = repository("repository:\n  base_branch: null\n", "hub-1.0");
+  expect(() => resolveBaseRef(root, environment())).toThrow(
+    "repository.base_branch must be a nonempty string",
+  );
+});
+
+test("a remote HEAD git cannot read or that names no branch of the remote is refused", () => {
+  const corrupt = repository(undefined, "hub-1.0");
+  writeFileSync(join(corrupt, ".git/refs/remotes/origin/HEAD"), "ref: \n");
+  expect(() => resolveBaseRef(corrupt, environment())).toThrow(
+    "git could not read refs/remotes/origin/HEAD",
+  );
+  const elsewhere = repository(undefined, "hub-1.0");
+  writeFileSync(
+    join(elsewhere, ".git/refs/remotes/origin/HEAD"),
+    "ref: refs/heads/main\n",
+  );
+  expect(() => resolveBaseRef(elsewhere, environment())).toThrow(
+    "is not a branch of origin",
+  );
+  const dangling = repository(undefined, "hub-1.0");
+  writeFileSync(
+    join(dangling, ".git/refs/remotes/origin/HEAD"),
+    "ref: refs/remotes/origin/not-fetched\n",
+  );
+  expect(resolveBaseRef(dangling, environment())).toBe(
+    "refs/remotes/origin/not-fetched",
+  );
+});

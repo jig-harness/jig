@@ -25,8 +25,14 @@ export const FALLBACK_BASE_REF = trackingRef("origin", "main");
 
 type Env = Record<string, string | undefined>;
 
+/**
+ * A configured string, or `undefined` when the field is absent. A field that is
+ * present must be a nonempty string: an explicit `null` overrides a lower
+ * layer's value, so reading it as absent would switch the comparison baseline
+ * without anyone asking.
+ */
 function setting(value: unknown, source: string): string | undefined {
-  if (value === undefined || value === null) return undefined;
+  if (value === undefined) return undefined;
   if (typeof value !== "string" || value.trim() === "")
     throw new JigError("config-invalid", `${source} must be a nonempty string`);
   return value.trim();
@@ -59,23 +65,38 @@ function branchName(name: string, source: string): string {
   return name;
 }
 
-/** The remote's default branch from the clone's `<remote>/HEAD`, if it has one. */
+/**
+ * The remote's default branch from the clone's `<remote>/HEAD`. Only the
+ * answers git gives for "this clone has no such symbolic ref" (exit 1 under
+ * `--quiet`) mean absent; any other failure, or a ref that does not name a
+ * branch of the remote, is refused so the comparison baseline is never chosen
+ * from an unreadable repository.
+ */
 function remoteHeadBranch(root: string, remote: string): string | undefined {
-  const child = spawnSync(
-    "git",
-    ["-C", root, "symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`],
-    { stdio: ["ignore", "pipe", "pipe"], env: withoutLeakyGitEnv() },
-  );
+  const ref = `refs/remotes/${remote}/HEAD`;
+  const child = spawnSync("git", ["-C", root, "symbolic-ref", "--quiet", ref], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: withoutLeakyGitEnv(),
+  });
   if (child.error)
     throw new JigError(
       "config-invalid",
       `could not run git to read ${remote}/HEAD: ${child.error.message}`,
     );
+  if (child.status === 1) return undefined;
   const target = (child.stdout ?? "").trim();
   const prefix = remotePrefix(remote);
-  return child.status === 0 && target.startsWith(prefix)
-    ? target.slice(prefix.length)
-    : undefined;
+  if (child.status !== 0)
+    throw new JigError(
+      "config-invalid",
+      `git could not read ${ref} (exit ${child.status ?? "none"})${(child.stderr ?? "").trim() ? `: ${child.stderr.trim()}` : ""}`,
+    );
+  if (!target.startsWith(prefix))
+    throw new JigError(
+      "config-invalid",
+      `${ref} points at ${JSON.stringify(target)}, which is not a branch of ${remote}`,
+    );
+  return branchName(target.slice(prefix.length), ref);
 }
 
 /**
@@ -102,7 +123,6 @@ export function resolveBaseRef(root: string, env: Env = process.env): string {
       branchName(configured, "repository.base_branch"),
     );
   const derived = remoteHeadBranch(root, remote);
-  if (derived !== undefined && branchProblem(derived) === undefined)
-    return trackingRef(remote, derived);
+  if (derived !== undefined) return trackingRef(remote, derived);
   return FALLBACK_BASE_REF;
 }
