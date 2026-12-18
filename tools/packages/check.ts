@@ -64,6 +64,7 @@ import {
   selectEvidence,
 } from "./select.ts";
 import { plannedTasks, runTasks, turboCommand } from "./turbo.ts";
+import { recordPackageFailures } from "./audit-record.ts";
 
 const USAGE = "usage: bun tools/packages/check.ts [--base <ref>] [--all]";
 const NAME = "tools/packages/check.ts";
@@ -398,6 +399,7 @@ function judge(
   scope: Scope & { candidate: Snapshot },
   selection: Selection,
   ran: { selected: EvidenceKey[]; status: number },
+  env: Record<string, string | undefined>,
 ): Finding[] {
   const found = readEvidence(root);
   const packages = listPackages(root);
@@ -416,6 +418,16 @@ function judge(
       problem: `turbo exited ${ran.status}: at least one task failed`,
       remedy: "read the task output above, fix it and rerun",
     });
+  if (findings.length > 0 || ran.status !== 0)
+    recordPackageFailures(
+      {
+        findings,
+        evidence: found.evidence,
+        required: selection.required,
+        ranStatus: ran.status,
+      },
+      env,
+    );
   return findings;
 }
 
@@ -454,7 +466,7 @@ export async function checkPackages(
         error instanceof Error ? error.message : String(error),
       );
     }
-    const findings = judge(root, { ...scope, candidate }, selection, ran);
+    const findings = judge(root, { ...scope, candidate }, selection, ran, env);
     if (!findings.length) {
       console.log(
         `packages: ${selection.required.length} required task(s) complete and current`,
