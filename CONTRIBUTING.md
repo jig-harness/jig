@@ -589,9 +589,10 @@ little:
   independent review on the merge into main, whose ruleset keeps the AI-review
   check.
 - `drive.max_total_rounds` is 12, the pull request's round ceiling across
-  every launch, re-arm and takeover (the default is 8). A drive keeps
-  drive-pr's default round budget, its structural-churn brake
-  (`drive.churn_rounds`, default 4) and its divergence and stall stops.
+  every launch, re-arm and takeover (the default is 8). Each drive keeps
+  main's budget of 12 rounds (`drive.max_rounds`), its structural-churn brake
+  (`drive.churn_rounds`, default 4) and its divergence and stall stops; there
+  is no lighter per-drive round cap.
 - The decline ladder in `.config/review-triage.yaml` fixes every finding the
   triage rubric accepts in rounds 1 and 2. From round 3 it keeps only `high`
   and `blocker` findings, regressions the pull request's own fixes caused,
@@ -610,7 +611,8 @@ little:
 
 Merging a branch does not restore main's values, so the merge-back pull request
 has to: it removes `drive.max_total_rounds` and
-`gates.single_file_test_cap` from `.config/jig.yaml`, restores main's bands in
+`gates.single_file_test_cap` from `.config/jig.yaml`, keeps main's
+`drive.max_rounds: 12` there, restores main's bands in
 `.config/review-triage.yaml` with their test
 (`scripts/review-triage-config.test.ts`), and it drops the branch
 from the `push` list of `gates.yml` and from `PR_TRIGGERS` in

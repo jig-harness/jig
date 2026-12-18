@@ -201,12 +201,16 @@ pull_requests:
   # One pull request per change against main; a person merges.
   stacking: none
 drive:
+  # Rounds a drive may spend before it stops unconverged. Late rounds on
+  # Jig's pull requests mostly rework wording and prose; the structural-churn
+  # brake (drive.churn_rounds, default 4) and the decline ladder in
+  # .config/review-triage.yaml park or decline that churn, so a budget of 12
+  # hands a drive that still has not converged to a person sooner.
+  max_rounds: 12
   # The pull request's round ceiling across every launch, re-arm and takeover.
-  # The hub-1.0 integration branch raises it from the default 8 so a drive's
-  # own default budget is not cut short; each drive keeps drive-pr's default
-  # round budget, the structural-churn brake (drive.churn_rounds, default 4)
-  # and its divergence and stall stops, and the decline ladder in
-  # .config/review-triage.yaml declines late-round churn.
+  # The hub-1.0 integration branch raises it from the default 8 so it does not
+  # cut a drive's budget of 12 short; drives keep their divergence and stall
+  # stops.
   max_total_rounds: 12
   # The same catalog selects CI jobs (.github/workflows/gates.yml).
   change_areas_catalog: .config/change-areas.yaml

@@ -364,6 +364,29 @@ describe("the single-file cap's action", () => {
     expect(result.stderr.toString()).toContain(CAP_ACTION_FIELD);
   });
 
+  test("a gates section that is not a mapping cannot be checked; a null one takes the default", () => {
+    const dir = scratch();
+    const report = join(dir, "fast.xml");
+    writeFileSync(report, junitXml([{ file: "suite/fast.test.ts", time: 1 }]));
+    mkdirSync(join(dir, ".config"));
+    const env = {
+      [CAP_ENV]: undefined,
+      JIG_OVERLAY: undefined,
+      GITHUB_ACTIONS: "true",
+    };
+
+    writeFileSync(join(dir, ".config/jig.yaml"), "gates: [warn]\n");
+    const listed = runCli([report], env, dir);
+    expectSpawnExit(listed, 2, "gates as a list");
+    expect(listed.stderr.toString()).toContain(CAP_ACTION_FIELD);
+
+    writeFileSync(join(dir, ".config/jig.yaml"), "gates: warn\n");
+    expectSpawnExit(runCli([report], env, dir), 2, "gates as a scalar");
+
+    writeFileSync(join(dir, ".config/jig.yaml"), "gates:\n");
+    expectSpawnExit(runCli([report], env, dir), 0, "gates left null");
+  });
+
   test("evaluation keeps an over-cap file out of the failures only when the cap warns", () => {
     const files = [{ file: "c.test.ts", seconds: 90.1, executed: 1 }];
     const warned = evaluateFileDurations(files, [], { onCap: "warn" });

@@ -25,7 +25,11 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import { isRecord } from "../lib/record.ts";
-import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
+import {
+  isMapping,
+  loadLayeredConfig,
+  valueAt,
+} from "../plugin/shared/config-layers.ts";
 import { load as loadYaml } from "../plugin/shared/yaml.ts";
 import {
   type JunitReport,
@@ -39,6 +43,7 @@ export const FAIL_THRESHOLD_SECONDS = 90;
 
 /** The `.config/jig.yaml` field that chooses what a file over the cap does. */
 export const CAP_ACTION_FIELD = "gates.single_file_test_cap";
+const CAP_ACTION_SECTION = "gates";
 
 /** What a test file over the single-file cap does to the run. */
 export type CapAction = "fail" | "warn";
@@ -473,17 +478,23 @@ export function readCapAction(
   cwd: string,
   env: Env,
 ): { action: CapAction } | { error: string } {
-  let value: unknown;
+  let values: Record<string, unknown>;
   try {
-    value = valueAt(
-      loadLayeredConfig(configRoot(cwd), env).values,
-      CAP_ACTION_FIELD,
-    );
+    values = loadLayeredConfig(configRoot(cwd), env).values;
   } catch (error) {
     return {
       error: `could not read ${CAP_ACTION_FIELD}: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+  // An absent or null section leaves the field unset, as the audit treats
+  // it; any other non-mapping section cannot hold the field.
+  const section = values[CAP_ACTION_SECTION];
+  if (section !== undefined && section !== null && !isMapping(section)) {
+    return {
+      error: `${CAP_ACTION_SECTION} must be a mapping to read ${CAP_ACTION_FIELD} (found ${JSON.stringify(section)})`,
+    };
+  }
+  const value = valueAt(values, CAP_ACTION_FIELD);
   if (value === undefined) return { action: DEFAULT_CAP_ACTION };
   const action = CAP_ACTIONS.find((candidate) => candidate === value);
   return action
