@@ -16,7 +16,9 @@ the repository, and a contributor can skip them.
 ## Commits and pull requests
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
-  with pull requests against `main`.
+  with pull requests against `main`. Hosted hub program work targets the
+  `hub-1.0` program branch instead, and `main` stays frozen meanwhile
+  ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 - **One cohesive pull request per piece of work.** Related changes, such as
   the accepted recommendations of one audit or a round of documentation
   fixes, go in one pull request. Split only where a part needs its own

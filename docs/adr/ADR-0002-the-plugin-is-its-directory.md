@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "Agent tools install plugin/ from tagged releases. At the hosted hub cutover only agent extensions ship through these channels."
 lifecycle: permanent
-version: "1.7"
-last_updated: 2026-12-16
+version: "1.8"
+last_updated: 2026-12-18
 owner: maintainers
 decision_date: 2026-10-09
 supersedes: ~
@@ -229,3 +229,32 @@ neither selects the smaller layout. An enrolled installation follows only the
 immutable successor artifacts in its trusted release-manifest sequence, as
 the release rule defines. That sequence verifies a compatible harness before
 activation and keeps the current verified set when an update is interrupted.
+
+### 2026-12-18 — The hosted hub replaces the plugin's code in place (v1.8)
+
+Touches the 2026-12-16 amendment's second paragraph: "Build the new
+packages outside `plugin/` while the full plugin still ships", "Limit
+migration changes in the shipped plugin to a narrow adapter" and "After
+parity, delete the replaced code, duplicate tests and temporary adapter in
+the cutover change".
+
+The program that builds the hosted hub lands on its own
+[program branch](../../GLOSSARY.md), `hub-1.0`, while `main` stays frozen
+and is still where every release comes from
+([ADR-0033](ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+The full plugin keeps shipping as `main`'s frozen release, and no
+installation follows `hub-1.0`. So on `hub-1.0` the new packages replace
+the code under `plugin/` in place rather than growing beside it: each change
+moves or rewrites the old code and deletes what it supersedes, with its
+tests, and carries their verified coverage into the new homes. Parity is
+measured against `main`'s frozen release, installed outside the checkout,
+not against old code kept in the tree. There is no cutover change that
+deletes the replaced code at the end. Keep every module the gates, the test
+runner and the design and protocol checks import until its replacement
+lands, and keep the local harness, so a person can still run the skills on
+unmanaged work.
+
+The rest of the 2026-12-16 amendment holds: the plugin is limited to agent
+extensions at the cutover, the harness and services install separately,
+the old installation is drained before the smaller plugin is published, and
+`latest` and `stable` remain full-plugin channels until then.

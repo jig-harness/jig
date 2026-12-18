@@ -454,24 +454,36 @@ reproducible cases, the check that every workflow stays mapped and the
 [release baseline](hub-parity/README.md#the-release-baseline) that holds
 the inventory against each installed full release.
 
-Keep the released plugin authoritative while the new packages mature.
-Build replacements alongside it with no production credentials, writable
-production paths or delivery routes. Reuse shared logic through a single
-build input or implement the new boundary independently. Where a port
-needs a temporary copy, confine it to a non-shipping workspace. Record
-its source revision and owner, bring the tests across immediately
-and replay intervening fixes. Keep the existing suite running.
-There must never be two live writers.
+Build the new packages on the [program branch](../GLOSSARY.md) `hub-1.0`
+while `main` stays frozen ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+Hosts keep running `main`'s frozen release, the last full release, which
+stays the only production writer until activation. There must never be two
+live writers. Code on `hub-1.0` runs with no production credentials,
+writable production paths or delivery routes.
 
-Limit changes to the old runtime to a small invocation adapter where
-needed. Run it only against isolated test leases. It grants no production
-authority. For example, ask the harness to propose one conflict repair for
+[Replace the old code in place](../GLOSSARY.md). Each change moves or
+rewrites the code it replaces and deletes what it supersedes, with its
+tests, and carries their verified coverage into the new homes. Reuse shared
+logic through a single build input or implement the new boundary
+independently. Keep every module that the gates, the test runner,
+change-area resolution, the validation plan, the hub design verifiers and
+the protocol chapter generators import working until its replacement lands.
+Keep the local harness, so a person can still run the skills on unmanaged
+work.
+
+Compare against the captured release, not against old code kept in the
+tree. Install it outside the checkout as the
+[release baseline](hub-parity/README.md#the-release-baseline) does. Where
+a comparison has to invoke it, use a small invocation adapter. Run it only
+against isolated test leases. It grants no production authority. For
+example, ask the captured harness to propose one conflict repair for
 work `w7`, attempt 2, revision 42, head H and base C. Validate that exact
 live lease and snapshot at the dispatcher/harness boundary before invocation
 (never passing `leaseId` to the worker). Return a proposed patch and
 evidence or a typed refusal. A mismatch launches nothing.
 
-Replay the same sanitized histories and clocks through both systems.
+Replay the same sanitized histories and clocks through the captured
+release and the replacements.
 Compare eligible work, blockers, decisions, receipts and intended
 effects by identity. Run real launches in disposable workspaces against
 test accounts and isolated receivers. Include missed events, revoked
@@ -484,12 +496,13 @@ Require every supported duty and failure case to have a checked outcome,
 zero unexplained differences, zero production effects and no duplicate
 sandbox effects. Explicitly expect earlier visibility without host
 reports, targeted work instead of discovery ticks and a pause in
-automation during outages. Once proven, remove the old implementations,
-comparison adapter and duplicate tests in one change, retaining the
-[verified coverage](hub-verification.md#which-tests-can-go) and path
-protections in their new homes. Preserve the final full release for
-the drained switch and recovery. Install the actual replacement packages
-outside the checkout. Before activation repeat the comparison against
+automation during outages. No final change removes the old
+implementations: each replacement has already deleted what it superseded,
+keeping the [verified coverage](hub-verification.md#which-tests-can-go)
+and path protections in their new homes. Once proven, remove the
+comparison adapter. Preserve the final full release, `main`'s frozen
+release, for the drained switch and recovery. Install the actual
+replacement packages outside the checkout. Before activation repeat the comparison against
 the captured baseline. Record the tested digests and deploy those bytes.
 
 ### Changing mode and recovering authority
