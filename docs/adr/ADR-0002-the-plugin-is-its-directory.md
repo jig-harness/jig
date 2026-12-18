@@ -244,15 +244,18 @@ and is still where every release comes from
 ([ADR-0033](ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 The full plugin keeps shipping as `main`'s frozen release, and no
 installation follows `hub-1.0`. So on `hub-1.0` the new packages replace
-the code under `plugin/` in place rather than growing beside it: each change
-moves or rewrites the old code and deletes what it supersedes, with its
-tests, and carries their verified coverage into the new homes. Parity is
+the code under `plugin/` rather than growing beside it. Code with no place
+in the target architecture (dispatch, the hub service, send, ask, worker and
+runtime code, and the dashboard) is deleted as soon as kept code no longer
+imports it, one pull request per area after untangling pull requests, and
+rebuilt parts read `main` for reference. Code with a replacement is moved or
+rewritten in place with its tests, and verified coverage moves to the new homes. Parity is
 measured against `main`'s frozen release, installed outside the checkout,
 not against old code kept in the tree. There is no cutover change that
 deletes the replaced code at the end. Keep every module the gates, the test
 runner and the design and protocol checks import until its replacement
-lands, and keep the local harness, so a person can still run the skills on
-unmanaged work.
+lands, and keep a thin local scheduler, so a person can still run the skills
+on unmanaged work.
 
 The rest of the 2026-12-16 amendment holds: the plugin is limited to agent
 extensions at the cutover, the harness and services install separately,

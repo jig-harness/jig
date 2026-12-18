@@ -2,7 +2,7 @@
 title: "ADR-0033: The hosted hub replaces code in place on a program branch"
 type: adr
 status: approved
-description: "The hosted hub program lands on its own long-lived branch, hub-1.0, while main stays frozen and hosts keep running main's last release; each change there replaces the old code it supersedes and parity is measured against that captured release"
+description: "The hosted hub program lands on its own long-lived branch, hub-1.0, while main stays frozen and hosts keep running main's last release; code with no place in the target architecture is deleted there first, replacements are built reading main, parity is measured against the captured release, and local work keeps a thin local scheduler"
 lifecycle: permanent
 version: "1.0"
 last_updated: 2026-12-18
@@ -54,6 +54,10 @@ The forces:
   copies and makes every wave conflict with the old code it is about to
   replace. It also defers all deletion to one large change at the end, the
   hardest change to review.
+- **Most old code has no consumer on the branch.** Nothing runs `hub-1.0`
+  but its gates, tests and CI. The dispatcher, hub service, send, ask, worker
+  and runtime code and the dashboard account for about 46% of CI test minutes
+  (one full run, 2026-12-18), and `main` keeps them for reference.
 - **Parity does not need the old code in the tree.** The
   [parity cases](../../design/hub-parity/README.md) compare against a
   [release baseline](../../GLOSSARY.md#release-baseline): a release
@@ -103,34 +107,67 @@ The forces:
   must show that it costs little, so the branch's strictness grows with the
   code's maturity.
 
-### Replace in place
+### Delete first, replace in place
 
-**On `hub-1.0`, each change [replaces in place](../../GLOSSARY.md): it moves
-or rewrites the old code directly and deletes what it supersedes, with its
-tests, in the same change.**
+**On `hub-1.0`, code with no place in the target architecture is deleted as
+soon as kept code no longer imports it, without waiting for its replacement.
+Code that has a replacement is [replaced in place](../../GLOSSARY.md): the
+change moves or rewrites it and deletes what it supersedes, with its tests.**
 
+- **Untangle first.** Where kept code still imports a module slated for
+  deletion, a separate untangling pull request comes first. It moves the
+  shared modules into kept code or an internal package, cuts the gates'
+  and tests' imports of telemetry and workflow-contract code, re-points the
+  skills, tools, garbage collection and budget code, and points the parity
+  inventory at the captured release.
+- **Then one deletion pull request per area.** The areas are dispatch, the
+  hub service, the send, ask, worker and runtime code, and the dashboard
+  (after the pull request that moves its browser tests merges). Each
+  deletion carries its tests and verified coverage
+  ([which tests can go](../../design/hub-verification.md#which-tests-can-go)).
+  These areas are most of the CI test minutes, and nothing runs `hub-1.0`
+  but its own gates, tests and CI, so they cost time and protect nothing.
+- **Replacements read `main` for reference.** A wave that rebuilds a
+  deleted part builds it against the protocols and reads `main`, which keeps
+  the old code, for how it behaved. It does not restore the old code.
 - **Parity is measured against the captured release.** The reference is
   `main`'s frozen release, installed outside the checkout as a release
   baseline, not old code kept in the tree. That release is the last full
   release: preserve it for the drained switch and for recovery.
-- **No final deletion change.** Since each replacement already removed what
-  it superseded, there is no single cutover change that deletes the old
+- **No final deletion change.** Deletion happens area by area as the
+  branch goes, so there is no single cutover change that removes the old
   implementations, comparison adapter and duplicate tests together.
 - **Coverage moves with the code.** A change that deletes old code carries
-  its verified coverage and path protections into their new homes
-  ([which tests can go](../../design/hub-verification.md#which-tests-can-go)).
-- **Delivery tooling stays until its replacement lands.** Keep working every
-  module that the tooling each `hub-1.0` pull request runs on imports: the
-  gates and their dispatch check, the test runner and its resource lock and
-  guarded Git spawn, the test preload, change-area resolution, the validation
-  plan, the hub design verifiers and the protocol chapter generators. A change
-  that removes one of them lands its replacement first, or in the same change.
-- **The local harness stays.** Replacing the plugin's runtime keeps a person
-  able to run the skills directly on unmanaged work (ADR-0016).
+  the coverage and path protections it verified into their new homes.
+- **Delivery tooling works at every step.** Keep working every module that
+  the tooling each `hub-1.0` pull request runs on imports: the gates and
+  their dispatch check, the test runner and its resource lock and guarded
+  Git spawn, the test preload, change-area resolution, the validation plan,
+  the hub design verifiers and the protocol chapter generators. A change that
+  removes one of them lands its replacement first, or in the same change.
+- **Local mode keeps what it needs.** A person can still run the skills
+  (`do-item`, `drive-pr` and the others) on unmanaged work without a hub
+  ([ADR-0016](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+  A deletion keeps the modules that path imports, or moves them first.
 - **Production authority is unchanged.** `main`'s frozen release stays the
   only production writer until activation. Code on `hub-1.0` runs with no
   production credentials, writable production paths or delivery routes, and
   there must never be two live writers.
+
+### Local work keeps a thin local scheduler
+
+**Work with no dispatcher and no hub stays supported, as a small local loop
+that runs the same round tasks the hub would dispatch: review comments, CI
+repair and conflict repair.** The three ways to run work are the local loop
+(no dispatcher, no hub, the local harness of ADR-0016), the dispatcher with a
+private hub, and the hosted hub.
+
+- **Local records stay.** The local loop keeps its mailbox, ledger and
+  lease.
+- **No dependency on the dispatch library.** The loop is rebuilt so that
+  deleting the dispatcher does not break it.
+- **One round implementation serves all three.** Only the scheduler that
+  starts a round differs.
 
 ## Alternatives considered
 
@@ -142,6 +179,12 @@ tests, in the same change.**
   while they still land on `main`. Rejected: it keeps the per-merge releases
   and the hosts' updates tied to the program's churn, and `main` gains nothing
   from the partial work.
+- **Replace each part only when its replacement lands.** Rejected: old code
+  that nothing on the branch runs would keep costing CI minutes and
+  conflicts until then, and `main` already keeps it for reference.
+- **Drop the local loop with the dispatcher.** Rejected: a person must still
+  run work by hand without a hub (ADR-0016), and one round implementation
+  under three schedulers costs less than two.
 - **Replace in place, but on `main`.** Rejected: hosts would install each
   half-replaced runtime, so replacing in place is safe only on a branch no
   installation follows.
@@ -156,8 +199,8 @@ tests, in the same change.**
 
 ### Benefits
 
-- Each wave changes the code it replaces and leaves no second copy, so there
-  is less code to test, fewer conflicts and no large deletion at the end.
+- Dead areas leave the branch early, so CI runs less, waves conflict with
+  less old code and there is no large deletion at the end.
 - Installations see no half-built behaviour, and the hosts building the
   program keep a stable release.
 - Parity has one reference, a release captured outside the checkout, that
@@ -166,6 +209,10 @@ tests, in the same change.**
 
 ### Costs
 
+- Untangling pull requests come before the deletions and touch many files
+  that kept code imports.
+- A rebuilt part is written from the protocols and `main`'s code, not
+  edited from code still on the branch.
 - `hub-1.0` may break behaviour that `main`'s release still provides. Until
   activation the only working full system is `main`'s frozen release.
 - Fixes to the frozen release's own tools, such as the drive and pickup
@@ -187,6 +234,6 @@ Partly checkable. The routing rule is configuration
 rules. The parity check already fails when the inventory and a captured
 release disagree. The delivery-tooling rule is enforced by the gates
 themselves: a change that removes a module they import fails its own run.
-That each change deletes what it supersedes is a review judgment, not a text
+That each change deletes code once kept code no longer imports it is a review judgment, not a text
 pattern, and the repository has no decision-rules catalog, so no rule checks
 it.

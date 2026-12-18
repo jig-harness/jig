@@ -17,7 +17,9 @@ the repository, and a contributor can skip them.
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
   with pull requests against `main`. Hosted hub program work targets the
-  `hub-1.0` program branch instead, and `main` stays frozen meanwhile
+  `hub-1.0` program branch instead, and `main` stays frozen meanwhile. There, code with no place in the target architecture is
+  deleted once kept code no longer imports it, and the delivery tooling keeps
+  working at every step
   ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 - **One cohesive pull request per piece of work.** Related changes, such as
   the accepted recommendations of one audit or a round of documentation

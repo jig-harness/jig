@@ -252,7 +252,8 @@ also create and address the repository-scoped duties formerly reached by the
 dispatcher tick: steward and `jig send` work, epic acceptance, notices and
 board writes each have a durable target, identity and authorization check.
 Those duties survive retirement of timer-based discovery. Local
-unmanaged work keeps its existing direct path.
+unmanaged work keeps a thin local scheduler
+([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 
 | One task | Stable identity within its source |
 | --- | --- |
@@ -461,15 +462,30 @@ stays the only production writer until activation. There must never be two
 live writers. Code on `hub-1.0` runs with no production credentials,
 writable production paths or delivery routes.
 
-[Replace the old code in place](../GLOSSARY.md). Each change moves or
-rewrites the code it replaces and deletes what it supersedes, with its
-tests, and carries their verified coverage into the new homes. Reuse shared
+Delete first. Code with no place in the target architecture leaves
+`hub-1.0` as soon as kept code no longer imports it, without waiting for its
+replacement. First untangling pull requests move the shared modules into
+kept code or an internal package, cut the gates' imports of telemetry and
+workflow-contract code, re-point the skills, tools and garbage collection
+and budget code, and point the parity inventory at the captured release.
+Then one deletion pull request per area removes dispatch, the hub service,
+send, ask, worker and runtime code, and the dashboard. Waves that rebuild
+those parts build against the protocols and read `main`, which keeps the old
+code, for reference. Where code has a replacement, [replace it in
+place](../GLOSSARY.md): move or rewrite it and delete what it supersedes, with
+its tests, carrying their verified coverage into the new homes. Reuse shared
 logic through a single build input or implement the new boundary
-independently. Keep every module that the gates, the test runner,
-change-area resolution, the validation plan, the hub design verifiers and
-the protocol chapter generators import working until its replacement lands.
-Keep the local harness, so a person can still run the skills on unmanaged
-work.
+independently. Keep the delivery tooling working at every step: the gates,
+the test runner, change-area resolution, the validation plan, the hub design
+verifiers and the protocol chapter generators.
+
+Local unmanaged work stays supported. Keep the local harness, so a person
+can still run the skills with no dispatcher and no hub. Rebuild it as a
+small local loop that runs the same round tasks the hub would dispatch
+(review comments, CI repair and conflict repair), with local records
+(mailbox, ledger and lease) and no dependency on the dispatch library. One
+round implementation serves the local loop, the dispatcher with a private hub
+and the hosted hub, and only the scheduler differs.
 
 Compare against the captured release, not against old code kept in the
 tree. Install it outside the checkout as the

@@ -911,7 +911,8 @@ make, use the entry's term instead.
 - **Replace in place** — building a replacement by moving or rewriting the
   old code directly and deleting what it supersedes in the same change,
   instead of building the new code beside the old and deleting the old in
-  one change at the end. Behaviour is compared with a captured *release
+  one change at the end. Code with no place in the target architecture is
+  deleted even sooner, once kept code no longer imports it. Behaviour is compared with a captured *release
   baseline*, not with old code kept in the tree.
 - **Pull-request policy** — a repository's declared rules for how pull
   requests are shaped: whether they may stack, which base an item's pull
