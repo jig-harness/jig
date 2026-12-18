@@ -161,11 +161,12 @@ export function recordPackageFailures(
       env.JIG_NIGHTLY_JOB ||
       env.GITHUB_JOB ||
       undefined;
+    const step = env.GITHUB_ACTION || undefined;
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `package-failures-${crypto.randomUUID()}.json`);
     writeFileSync(
       file,
-      `${JSON.stringify({ kind: "package-failures", ...(job ? { job } : {}), packages }, null, 2)}\n`,
+      `${JSON.stringify({ kind: "package-failures", ...(job ? { job } : {}), ...(step ? { step } : {}), packages }, null, 2)}\n`,
     );
   } catch (error) {
     swallow(error, "selection-audit: could not record package failures");

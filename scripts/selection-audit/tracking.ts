@@ -1,7 +1,8 @@
 // Scope: the selection audit's one high-priority tracking issue. A selection
 // miss opens it (labelled `area:gates`, best-effort native `Bug` type and
 // `High` priority), or comments on it when it is already open, so repeated
-// misses accumulate in one place rather than opening duplicates. Passing runs
+// misses accumulate in one place rather than opening duplicates; when two runs
+// race to open it, later misses go to the oldest open one. Passing runs
 // leave an open issue alone: a later unrelated commit passing does not prove
 // an earlier selection gap was fixed.
 //
@@ -77,6 +78,21 @@ function runBounded<T>(
 }
 
 /**
+ * The open issue carrying the marker with the lowest number. Main-branch gates
+ * runs and the nightly report reconcile in separate concurrency groups, so two
+ * first misses can each list no issue and each open one; every later audit
+ * then reports on the oldest, and a person closes the newer duplicate.
+ */
+function oldestTrackingIssue(
+  listed: readonly TrackerIssue[],
+): TrackerIssue | undefined {
+  const matching = listed.filter((item) =>
+    item.body.split(/\r?\n/).includes(SELECTION_AUDIT_MARKER),
+  );
+  return matching.toSorted((a, b) => Number(a.id) - Number(b.id))[0];
+}
+
+/**
  * Open or update the selection-audit tracking issue when a miss occurred.
  * When `hasMiss` is false, makes no tracker calls and returns `unchanged`.
  */
@@ -89,16 +105,7 @@ export async function reconcileSelectionMissIssue(
   const listed = await runBounded(deadlineMs, "listing", (signal) =>
     port.listOpen(signal),
   );
-  const matching = listed.filter((item) =>
-    item.body.split(/\r?\n/).includes(SELECTION_AUDIT_MARKER),
-  );
-  if (matching.length > 1) {
-    const ids = matching.map((item) => `#${item.id}`).join(", ");
-    throw new SelectionTrackingError(
-      `issues ${ids} all track selection-audit misses; close all but one`,
-    );
-  }
-  const existing = matching[0];
+  const existing = oldestTrackingIssue(listed);
   if (existing) {
     await runBounded(deadlineMs, "comment", (signal) =>
       port.comment(existing.id, input.report, signal),

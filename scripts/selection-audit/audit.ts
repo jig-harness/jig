@@ -33,6 +33,7 @@ import {
   failedProducersFromRun,
   MAIN_PRODUCER_STEP,
   NIGHTLY_PRODUCER_STEP,
+  producerEvidenceGaps,
   readAuditFailures,
 } from "./records.ts";
 import {
@@ -422,14 +423,7 @@ function evidenceGaps(
   failed: FailedProducers,
   env: Record<string, string | undefined>,
 ): string[] {
-  const gaps: string[] = [];
-  if (!failed.complete)
-    gaps.push(
-      `the run's failed jobs could not be determined: ${failed.reason ?? "unavailable"}`,
-    );
-  for (const name of failed.names)
-    if (!failures.producers.includes(name))
-      gaps.push(`failed job ${name} produced no failure records`);
+  const gaps = producerEvidenceGaps(failures, failed, "the run's ");
   const download = env[DOWNLOAD_ENV]?.trim();
   if (download && download !== "success" && download !== "skipped")
     gaps.push(`the failure-record download ended ${download}`);

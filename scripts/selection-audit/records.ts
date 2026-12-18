@@ -53,6 +53,8 @@ export interface TestFailure {
 export interface SelectionAuditRecord {
   kind: "test-failures" | "package-failures";
   job?: string;
+  /** The workflow step that wrote the record (`GITHUB_ACTION`), when known. */
+  step?: string;
   tests?: TestFailure[];
   packages?: PackageTaskFailure[];
 }
@@ -64,6 +66,11 @@ export interface AuditFailures {
   unreadable: string[];
   /** Job names that supplied at least one readable failure record. */
   producers: string[];
+  /**
+   * For each producer whose records name their step, how many distinct steps
+   * of that job wrote one; a producer without step-named records is absent.
+   */
+  producerSteps?: Record<string, number>;
 }
 
 type Env = Record<string, string | undefined>;
@@ -126,9 +133,11 @@ export function recordTestFailures(
       tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
     }
     if (!tests.length) return;
+    const step = env.GITHUB_ACTION || undefined;
     writeRecord(dir, "test-failures", {
       kind: "test-failures",
       ...(job ? { job } : {}),
+      ...(step ? { step } : {}),
       tests,
     });
   } catch (error) {
@@ -151,6 +160,7 @@ const isPackageFailure = (value: unknown): value is PackageTaskFailure =>
 
 function isAuditRecord(value: unknown): value is SelectionAuditRecord {
   if (!isRecord(value)) return false;
+  if (value.step !== undefined && typeof value.step !== "string") return false;
   if (value.kind === "test-failures")
     return Array.isArray(value.tests) && value.tests.every(isTestFailure);
   if (value.kind === "package-failures")
@@ -160,20 +170,35 @@ function isAuditRecord(value: unknown): value is SelectionAuditRecord {
   return false;
 }
 
-function addProducer(producers: Set<string>, job: string | undefined): void {
-  if (job) producers.add(job);
+/** Producer jobs seen in readable records, and the steps of each that wrote one. */
+interface Producers {
+  jobs: Set<string>;
+  steps: Map<string, Set<string>>;
+}
+
+function addProducer(
+  producers: Producers,
+  job: string | undefined,
+  step?: string,
+): void {
+  if (!job) return;
+  producers.jobs.add(job);
+  if (!step) return;
+  const steps = producers.steps.get(job) ?? new Set<string>();
+  steps.add(step);
+  producers.steps.set(job, steps);
 }
 
 function mergeTests(
   parsed: SelectionAuditRecord,
   testsByKey: Map<string, TestFailure>,
-  producers: Set<string>,
+  producers: Producers,
 ): void {
   for (const test of parsed.tests ?? []) {
     const file = normalizePath(test.file);
     const key = `${file}\0${test.name}`;
     const job = test.job ?? parsed.job;
-    addProducer(producers, job);
+    addProducer(producers, job, parsed.step);
     if (testsByKey.has(key)) continue;
     testsByKey.set(key, { file, name: test.name, ...(job ? { job } : {}) });
   }
@@ -193,12 +218,12 @@ function mergeAuditRecord(
   parsed: SelectionAuditRecord,
   testsByKey: Map<string, TestFailure>,
   pkgsByKey: Map<string, PackageTaskFailure>,
-  producers: Set<string>,
+  producers: Producers,
 ): void {
   const hasTests = (parsed.tests?.length ?? 0) > 0;
   const hasPackages = (parsed.packages?.length ?? 0) > 0;
   if (!hasTests && !hasPackages) return;
-  if (hasPackages) addProducer(producers, parsed.job);
+  if (hasPackages) addProducer(producers, parsed.job, parsed.step);
   mergeTests(parsed, testsByKey, producers);
   mergePackages(parsed, pkgsByKey);
 }
@@ -208,7 +233,7 @@ function readAuditDir(
   testsByKey: Map<string, TestFailure>,
   pkgsByKey: Map<string, PackageTaskFailure>,
   unreadable: string[],
-  producers: Set<string>,
+  producers: Producers,
 ): void {
   if (!existsSync(dir)) return;
   const files = readdirSync(dir)
@@ -236,12 +261,12 @@ function readNightlyFailures(
   testsByKey: Map<string, TestFailure>,
   pkgsByKey: Map<string, PackageTaskFailure>,
   unreadable: string[],
-  producers: Set<string>,
+  producers: Producers,
 ): void {
   const nightly = readNightlyResults(dir);
   unreadable.push(...nightly.unreadable);
   for (const result of nightly.results) {
-    if (result.newFailures.length > 0) producers.add(result.job);
+    if (result.newFailures.length > 0) addProducer(producers, result.job);
     for (const failure of result.newFailures) {
       const file = normalizePath(failure.file);
       const key = `${file}\0${failure.name}`;
@@ -261,7 +286,7 @@ export function readAuditFailures(dirs: {
   const testsByKey = new Map<string, TestFailure>();
   const pkgsByKey = new Map<string, PackageTaskFailure>();
   const unreadable: string[] = [];
-  const producers = new Set<string>();
+  const producers: Producers = { jobs: new Set(), steps: new Map() };
 
   if (dirs.auditDir)
     readAuditDir(dirs.auditDir, testsByKey, pkgsByKey, unreadable, producers);
@@ -282,7 +307,10 @@ export function readAuditFailures(dirs: {
       compareText(keyId(a), keyId(b)),
     ),
     unreadable,
-    producers: [...producers].sort(compareText),
+    producers: [...producers.jobs].sort(compareText),
+    producerSteps: Object.fromEntries(
+      [...producers.steps].map(([job, steps]) => [job, steps.size]),
+    ),
   };
 }
 
@@ -292,6 +320,11 @@ export interface FailedProducers {
   /** False when the run's failed jobs could not be determined; `names` is then empty. */
   complete: boolean;
   reason?: string;
+  /**
+   * For each failed producer whose steps the listing gave, how many of its
+   * steps ended unsuccessfully: each must have left its own failure record.
+   */
+  failedSteps?: Record<string, number>;
 }
 
 const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
@@ -309,6 +342,17 @@ function isProducerJob(
 ): boolean {
   if (!Array.isArray(job.steps)) return true;
   return job.steps.some((step) => isRecord(step) && step.name === producerStep);
+}
+
+/** How many of a listed job's steps ended unsuccessfully, when it lists them. */
+function unsuccessfulSteps(job: Record<string, unknown>): number | undefined {
+  if (!Array.isArray(job.steps)) return undefined;
+  return job.steps.filter(
+    (step) =>
+      isRecord(step) &&
+      typeof step.conclusion === "string" &&
+      !PASSING_CONCLUSIONS.has(step.conclusion),
+  ).length;
 }
 
 /**
@@ -339,14 +383,58 @@ export function failedProducersFromRun(
   const listed = parseRunJobList(res.stdout);
   if (!listed.ok) return { names: [], complete: false, reason: listed.reason };
   const names = new Set<string>();
+  const failedSteps: Record<string, number> = {};
   for (const job of listed.jobs) {
     if (
       job.status === "completed" &&
       typeof job.conclusion === "string" &&
       !PASSING_CONCLUSIONS.has(job.conclusion) &&
       (producerStep === undefined || isProducerJob(job, producerStep))
-    )
-      names.add(job.name as string);
+    ) {
+      const name = job.name as string;
+      names.add(name);
+      const steps = unsuccessfulSteps(job);
+      if (steps !== undefined) failedSteps[name] = steps;
+    }
   }
-  return { names: [...names].sort(compareText), complete: true };
+  return {
+    names: [...names].sort(compareText),
+    complete: true,
+    ...(Object.keys(failedSteps).length ? { failedSteps } : {}),
+  };
+}
+
+/**
+ * Why a run's failure records do not cover its failed producers: a failed job
+ * with no readable record, or one that ran more than one recording step (the
+ * checks leg runs the gate set and the website's tests) whose failed steps
+ * outnumber the steps that left a record. Empty when the evidence is complete.
+ */
+export function producerEvidenceGaps(
+  failures: AuditFailures,
+  failed: FailedProducers,
+  context = "",
+): string[] {
+  if (!failed.complete)
+    return [
+      `${context}failed jobs could not be determined: ${failed.reason ?? "unavailable"}`,
+    ];
+  const gaps: string[] = [];
+  for (const name of failed.names) {
+    if (!failures.producers.includes(name)) {
+      gaps.push(`failed job ${name} produced no failure records`);
+      continue;
+    }
+    const recorded = failures.producerSteps?.[name];
+    const failedSteps = failed.failedSteps?.[name];
+    if (
+      recorded !== undefined &&
+      failedSteps !== undefined &&
+      failedSteps > recorded
+    )
+      gaps.push(
+        `failed job ${name} had ${failedSteps} failed step(s) but failure records from ${recorded}`,
+      );
+  }
+  return gaps;
 }

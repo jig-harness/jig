@@ -177,10 +177,16 @@ function reportHeadline(
   hasMiss: boolean,
   unverified: boolean,
   emptyWindow: boolean | undefined,
+  replayUnverified: number,
 ): string {
   if (hasMiss) return "**SELECTION MISS DETECTED**";
   if (unverified) return "**UNVERIFIED** (the full-run evidence is incomplete)";
-  return emptyWindow ? "no intervening commits" : "no selection miss";
+  const daily = emptyWindow ? "no intervening commits" : "no selection miss";
+  // An unverifiable weekly replay leaves the daily verdict and exit status
+  // alone, but the headline says the replay proved nothing.
+  return replayUnverified > 0
+    ? `${daily}; the weekly replay could not verify ${replayUnverified} commit(s)`
+    : daily;
 }
 
 function observedLines(
@@ -233,7 +239,12 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
     input.comparison.missedPackages.length;
   const incomplete = input.incomplete ?? [];
   const unverified = incomplete.length > 0 || input.unreadable.length > 0;
-  const headline = reportHeadline(hasMiss, unverified, input.emptyWindow);
+  const headline = reportHeadline(
+    hasMiss,
+    unverified,
+    input.emptyWindow,
+    input.weeklyReplay?.unverified.length ?? 0,
+  );
 
   const out: string[] = [
     `## Selection audit (${input.mode}): ${headline}`,

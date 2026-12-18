@@ -20,6 +20,7 @@ import {
   failedProducersFromRun,
   MAIN_PRODUCER_STEP,
   type PackageTaskFailure,
+  producerEvidenceGaps,
   readAuditFailures,
   type TestFailure,
 } from "./records.ts";
@@ -361,14 +362,9 @@ export function githubFullRunFetcher(
       API_DEADLINE_MS,
       MAIN_PRODUCER_STEP,
     );
-    if (!failed.complete)
-      gaps.push(
-        `the full run's failed jobs could not be determined: ${failed.reason ?? "unavailable"}`,
-      );
-    else
-      for (const name of failed.names)
-        if (!downloaded.failures.producers.includes(name))
-          gaps.push(`failed job ${name} produced no failure records`);
+    gaps.push(
+      ...producerEvidenceGaps(downloaded.failures, failed, "the full run's "),
+    );
     return {
       status: "failed",
       ...urlPart,

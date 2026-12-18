@@ -13,6 +13,7 @@ import {
   extractPackageFailures,
   failedProducersFromRun,
   MAIN_PRODUCER_STEP,
+  producerEvidenceGaps,
   readAuditFailures,
   recordPackageFailures,
 } from "./records.ts";
@@ -106,6 +107,30 @@ describe("GitHub tracking transport & helpers", () => {
     });
     expect(third.action).toBe("unchanged");
     expect(calls.length).toBe(beforeCount);
+  });
+
+  test("two open tracking issues from a raced first miss: later misses comment on the oldest", async () => {
+    const commented: string[] = [];
+    const marked = (id: string) => ({
+      id,
+      title: "Narrowed CI selection missed a failure on main",
+      body: `<!-- jig:selection-audit-tracking-issue -->\n\nreport ${id}`,
+    });
+    const port: SelectionTrackingPort = {
+      listOpen: () => Promise.resolve([marked("12"), marked("9")]),
+      create: () => Promise.reject(new Error("must not create")),
+      comment: (id) => {
+        commented.push(id);
+        return Promise.resolve();
+      },
+    };
+    const result = await reconcileSelectionMissIssue(port, {
+      hasMiss: true,
+      report: "miss report",
+    });
+    expect(result.action).toBe("commented");
+    expect(result.issue?.id).toBe("9");
+    expect(commented).toEqual(["9"]);
   });
 
   test("extractPackageFailures and recordPackageFailures capture task failures cleanly", () => {
@@ -516,7 +541,74 @@ describe("GitHub tracking transport & helpers", () => {
     ).toEqual({
       names: ["gates (linux, tests 1)", "gates (linux, tests 2)"],
       complete: true,
+      failedSteps: { "gates (linux, tests 1)": 0, "gates (linux, tests 2)": 0 },
     });
+  });
+
+  test("a job with two failed recording steps is complete only when both left a record", () => {
+    const checks = "gates (linux, checks)";
+    const api: GhTransport = () => ({
+      ok: true,
+      stdout: JSON.stringify({
+        total_count: 1,
+        jobs: [
+          {
+            name: checks,
+            status: "completed",
+            conclusion: "failure",
+            steps: [
+              { name: "Run the gate set", conclusion: "failure" },
+              { name: "Test the document parsers", conclusion: "failure" },
+              { name: MAIN_PRODUCER_STEP, conclusion: "success" },
+            ],
+          },
+        ],
+      }),
+      stderr: "",
+    });
+    const failed = failedProducersFromRun(
+      "example/repo",
+      "9",
+      "1",
+      api,
+      30_000,
+      MAIN_PRODUCER_STEP,
+    );
+    expect(failed.failedSteps).toEqual({ [checks]: 2 });
+
+    const dir = tempDir("jig-steps-");
+    const package_ = {
+      findings: [],
+      evidence: [
+        {
+          package: "@jig/protocol",
+          task: "typecheck",
+          inputDigest: "abc",
+          status: "failed" as const,
+          cases: 1,
+          skipped: 0,
+        },
+      ],
+      required: [{ package: "@jig/protocol", task: "typecheck" }],
+      ranStatus: 1,
+    };
+    const env = (step: string) => ({
+      JIG_SELECTION_AUDIT_RESULTS: dir,
+      JIG_SELECTION_AUDIT_PRODUCER: checks,
+      GITHUB_ACTION: step,
+    });
+    // The gate set wrote two records from one step; the parsers' step none.
+    recordPackageFailures(package_, env("__run_3"));
+    recordPackageFailures(package_, env("__run_3"));
+    const one = readAuditFailures({ auditDir: dir });
+    expect(one.producerSteps).toEqual({ [checks]: 1 });
+    expect(producerEvidenceGaps(one, failed)).toEqual([
+      `failed job ${checks} had 2 failed step(s) but failure records from 1`,
+    ]);
+
+    recordPackageFailures(package_, env("__run_5"));
+    const both = readAuditFailures({ auditDir: dir });
+    expect(producerEvidenceGaps(both, failed)).toEqual([]);
   });
 
   test("a completed job with no conclusion makes the job listing malformed", () => {
@@ -679,6 +771,10 @@ describe("GitHub tracking transport & helpers", () => {
     expect(result.unverified).toBeUndefined();
     expect(result.status).toBe(0);
     expect(result.reportText).toContain("Weekly replay could not be verified");
+    // The headline does not read as a clean replay when it proved nothing.
+    expect(result.reportText).toContain(
+      "the weekly replay could not verify 1 commit(s)",
+    );
   });
 
   test("weekly replay reports commits whose full-run evidence is missing or expired", () => {
