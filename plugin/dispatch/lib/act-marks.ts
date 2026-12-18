@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 
 function markFile(root: string, slug: string): string {
   const digest = createHash("sha256").update(slug).digest("hex");

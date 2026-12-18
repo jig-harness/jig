@@ -46,7 +46,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { issueFileName } from "../launcher/cache.ts";
 import { errnoCode, swallow } from "../../plugin/shared/errors.ts";
 import { CLAIM_WAIT_MS } from "../../plugin/shared/orca-workspace/limits.ts";
 import { AGENT_NAME } from "./agent.ts";
@@ -65,6 +64,11 @@ import { currentMs } from "../../plugin/shared/time.ts";
 /** What a kickoff key may look like: it names files. */
 export const KICKOFF_KEY = /^(?:#[1-9][0-9]*|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
 export { CLAIM_WAIT_MS };
+
+/** A key safe to use as a file name; tracker keys stay intact in content. */
+export function issueFileName(key: string): string {
+  return /^#[1-9][0-9]*$/.test(key) ? `issue-${key.slice(1)}` : key;
+}
 /** The bound on submitting the prompt. */
 export const PROMPT_TIMEOUT_MS = 45_000;
 /** Lines of the agent's output searched for an earlier kickoff. */

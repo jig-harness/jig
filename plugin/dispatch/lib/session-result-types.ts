@@ -1,7 +1,7 @@
 import { parseMs } from "../../shared/time.ts";
 import { readFramedResult } from "./framed-result.ts";
 import type { LaunchRow } from "./launches.ts";
-import { readWaitFor } from "./wait-for.ts";
+import { readWaitFor } from "../../shared/pickup-wait-for.ts";
 
 /** A pickup's or follow-up's stored answer, before a reader interprets it. */
 export type RecordedResult = "done" | "failed" | "waits";

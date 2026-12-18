@@ -17,7 +17,7 @@ import type { ServedView, ServedViews, HeldIssue } from "./served-reads.ts";
 
 import { isRateLimited } from "../../../shared/outbound/budget.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { nativeFacts } from "./native-facts.ts";
 import { ended, within } from "./bounded.ts";
 import type { FacetBound } from "./tracker-facets.ts";

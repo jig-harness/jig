@@ -26,7 +26,7 @@ import {
 import { isRateLimited } from "../../../shared/outbound/budget.ts";
 import { holding } from "../holding.ts";
 import type { SessionsReport } from "../runtime/port.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import type { PrOpenMove, RepoReport } from "../types.ts";
 
 /** The tracker operations a move uses. */

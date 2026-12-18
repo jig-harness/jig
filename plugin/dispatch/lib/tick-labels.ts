@@ -26,7 +26,7 @@ import {
   type LabelSpec,
 } from "./labels.ts";
 import { forgeReread, ledgerStillCurrent } from "./label-freshness.ts";
-import { manualOpsLabel } from "./owed-steps.ts";
+import { manualOpsLabel } from "../../shared/owed-steps.ts";
 import { markerSet } from "./pr-markers.ts";
 import { AUTOMATION_SPEC } from "./automation.ts";
 import { unobservedTarget } from "./notices.ts";

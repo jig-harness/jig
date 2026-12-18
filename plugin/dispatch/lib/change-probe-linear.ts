@@ -68,7 +68,7 @@ import {
 import type { MachineConfig } from "./machine-config.ts";
 import { linearProbeMs } from "./probe-config.ts";
 import { floorSeconds, linearSpends } from "./probe-floor.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import { readProbeFile, writeProbeFile } from "./probe-file.ts";
 
 /** What the probe keeps of one scope. */
