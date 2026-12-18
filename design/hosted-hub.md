@@ -325,10 +325,13 @@ and by facts it reads from the tracker before it claims:
 - the [complexity tier](../GLOSSARY.md#complexity-tier), from the
   item's type, size and flags under the
   [routing rules](../docs/adr/ADR-0009-routes-are-derived-by-rules-as-data.md);
-- whether the item is on its epic's critical path, read as its priority
-  equalling the epic's, which the
+- whether the item is on its epic's [critical path](../GLOSSARY.md#critical-path),
+  read from the epic's rendered plan, which records the path and its
+  rationale. Priority equal to the epic's is only a cheap approximation: a
+  reasoned override, blocker propagation or the Low floor under the
   [priority rule](../plugin/skills/plan-epic/SKILL.md#the-priority-rule)
-  of `/jig:plan-epic` gives critical-path children;
+  of `/jig:plan-epic` can give an off-path child the epic's priority or a
+  path child another one, so a host that needs the answer reads the plan;
 - program membership, from the program label
   ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 
@@ -337,13 +340,20 @@ and effort that run the work stay host-local policy: the host chooses
 accounts, keeps execution credentials and enforces local policy
 ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
 
-Revisit this when hosts with different account classes decline the same
-work repeatedly (re-offer eligibility after a decline is
-[#3698](https://github.com/jig-harness/jig/issues/3698)), or when finding
-the item behind a pull request costs measurable tracker or forge calls.
-Before release, the remedy is an optional `itemIds[]` field on the
-`pr-branch` target. After release, it is host-declared serving classes,
-because adding any field to a closed message then requires
+Revisit this when either of two things happens, each with its own remedy:
+
+- Hosts with different account classes decline the same work repeatedly
+  (re-offer eligibility after a decline is
+  [#3698](https://github.com/jig-harness/jig/issues/3698)). The remedy is a
+  routing hint on the offer, such as the class of work a host declares it
+  serves.
+- Finding the item behind a pull request costs measurable tracker or forge
+  calls, because a `pr-branch` target carries the pull request and branch but
+  no item identifiers. The remedy is an optional `itemIds[]` field on that
+  target.
+
+Before release either remedy is an optional field. After release each is a
+field added to a closed message, so it needs
 [version negotiation](hub-protocol/README.md#common-schema-and-wire-rules).
 
 ### Who may publish
