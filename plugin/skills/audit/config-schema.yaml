@@ -634,6 +634,13 @@ fields:
     repository_only: true
     since: 0.277.2
 
+  gates.single_file_test_cap:
+    type: enum
+    values: [fail, warn]
+    read_by: [jig-gates]
+    repository_only: true
+    since: next
+
   review.bots:
     type: list
     items:

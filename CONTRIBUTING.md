@@ -554,6 +554,30 @@ Required CI jobs still run the full checks and suites.
 
 Turn the setting off to return dispatched passes to the full local gates.
 
+### Integration branches start light
+
+A long programme can run on an integration branch cut from main (the hosted
+hub's is `hub-1.0`), with its configuration on that branch. Its first-wave
+rules are lighter than main's and each later tightening has to show it costs
+little:
+
+- `gates` is the only required check; the AI review stays advisory and is not
+  in the branch's ruleset. `gates.yml` lists the branch under `push`, so every
+  commit that lands on it runs the checks.
+- `drive.max_rounds` is 4: a drive stops after four rounds and a person
+  finishes the rest.
+- `gates.single_file_test_cap: warn` makes a test file over the 90 s
+  single-file cap a warning (`scripts/test-durations.ts`); main leaves the
+  field unset, which fails the run. The slow-tests baseline still only
+  shrinks.
+- The branch's ruleset requires `gates` and resolved review threads, and
+  blocks deletion and force-push. It is a repository setting a person
+  applies, from the JSON the setup issue records.
+
+When the branch merges into main, these values do not travel with it: the
+merge restores main's `drive.max_rounds`, drops `gates.single_file_test_cap`
+and the extra `push` branch.
+
 ### Known failures on the nightly run
 
 The nightly run holds its tests against a *known-failure baseline*
