@@ -105,18 +105,21 @@ export function selectReplayCommits(
   return selected;
 }
 
+/** Why a full run's status leaves nothing to compare, when it does. */
+function statusReason(fullRun: FullRunOutcome): string | undefined {
+  if (fullRun.status === "missing")
+    return "no completed gates.yml push run on main was found";
+  if (fullRun.status === "error")
+    return `the full run could not be looked up: ${fullRun.error ?? "no detail"}`;
+  if (fullRun.status === "failed" && !fullRun.failures)
+    return "the full run failed with no failure records (artifacts missing or expired after 7 days)";
+  return undefined;
+}
+
 function unverifiedReasons(fullRun: FullRunOutcome): string[] {
   const reasons: string[] = [...(fullRun.evidenceGaps ?? [])];
-  if (fullRun.status === "missing")
-    reasons.unshift("no completed gates.yml push run on main was found");
-  if (fullRun.status === "error")
-    reasons.unshift(
-      `the full run could not be looked up: ${fullRun.error ?? "no detail"}`,
-    );
-  if (fullRun.status === "failed" && !fullRun.failures)
-    reasons.unshift(
-      "the full run failed with no failure records (artifacts missing or expired after 7 days)",
-    );
+  const status = statusReason(fullRun);
+  if (status) reasons.unshift(status);
   if (fullRun.failures) {
     for (const name of fullRun.failures.unreadable)
       reasons.push(`failure record ${name} could not be read`);
@@ -233,6 +236,20 @@ function apiError(what: string, stderr: string): string {
   return `${what} failed: ${stderr.trim() || "no detail"}`;
 }
 
+/** The array a listing response holds under `key`, or why the call gave none. */
+function listing(
+  what: string,
+  res: ReturnType<GhTransport>,
+  key: string,
+): Lookup<unknown[]> {
+  if (!res.ok) return { ok: false, error: apiError(what, res.stderr) };
+  const value = parseJsonSafe(res.stdout);
+  const items = isRecord(value) ? value[key] : undefined;
+  if (!Array.isArray(items))
+    return { ok: false, error: `${what} returned an unreadable response` };
+  return { ok: true, value: items };
+}
+
 function latestCompletedRun(
   repository: string,
   sha: string,
@@ -245,11 +262,9 @@ function latestCompletedRun(
     ],
     API_DEADLINE_MS,
   );
-  if (!res.ok) return { ok: false, error: apiError(what, res.stderr) };
-  const value = parseJsonSafe(res.stdout);
-  if (!isRecord(value) || !Array.isArray(value.workflow_runs))
-    return { ok: false, error: `${what} returned an unreadable response` };
-  const runs = value.workflow_runs.filter(
+  const list = listing(what, res, "workflow_runs");
+  if (!list.ok) return list;
+  const runs = list.value.filter(
     (r): r is WorkflowRunSummary =>
       isRecord(r) &&
       typeof r.id === "number" &&
@@ -275,13 +290,11 @@ function listAuditArtifacts(
     [`repos/${repository}/actions/runs/${runId}/artifacts?per_page=100`],
     API_DEADLINE_MS,
   );
-  if (!res.ok) return { ok: false, error: apiError(what, res.stderr) };
-  const value = parseJsonSafe(res.stdout);
-  if (!isRecord(value) || !Array.isArray(value.artifacts))
-    return { ok: false, error: `${what} returned an unreadable response` };
+  const list = listing(what, res, "artifacts");
+  if (!list.ok) return list;
   return {
     ok: true,
-    value: value.artifacts.filter(
+    value: list.value.filter(
       (a): a is ArtifactSummary =>
         isRecord(a) &&
         typeof a.id === "number" &&

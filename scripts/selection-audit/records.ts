@@ -138,6 +138,24 @@ function testRunGaps(
   return gaps;
 }
 
+/** The distinct failing tests of a parsed JUnit report, each attributed to `job`. */
+function failedTests(
+  report: ReturnType<typeof parseJunitReport>,
+  job: string | undefined,
+): TestFailure[] {
+  const seen = new Set<string>();
+  const tests: TestFailure[] = [];
+  for (const outcome of outcomes(report)) {
+    if (outcome.result !== "failed") continue;
+    const file = normalizePath(outcome.file);
+    const key = `${file}\0${outcome.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
+  }
+  return tests;
+}
+
 /**
  * Extract failing tests from a JUnit XML report and write them for the
  * selection audit. No-op when `JIG_SELECTION_AUDIT_RESULTS` is unset or empty.
@@ -157,16 +175,7 @@ export function recordTestFailures(
       env.JIG_NIGHTLY_JOB ||
       env.GITHUB_JOB ||
       undefined;
-    const seen = new Set<string>();
-    const tests: TestFailure[] = [];
-    for (const outcome of outcomes(report)) {
-      if (outcome.result !== "failed") continue;
-      const file = normalizePath(outcome.file);
-      const key = `${file}\0${outcome.name}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
-    }
+    const tests = failedTests(report, job);
     const gaps = testRunGaps(tests.length, summary);
     if (!tests.length && !gaps.length) return;
     const step = env.GITHUB_ACTION || undefined;
@@ -195,17 +204,13 @@ const isPackageFailure = (value: unknown): value is PackageTaskFailure =>
   typeof value.rule === "string" &&
   typeof value.problem === "string";
 
+const isTextList = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
 function isAuditRecord(value: unknown): value is SelectionAuditRecord {
   if (!isRecord(value)) return false;
   if (value.step !== undefined && typeof value.step !== "string") return false;
-  if (
-    value.gaps !== undefined &&
-    !(
-      Array.isArray(value.gaps) &&
-      value.gaps.every((gap) => typeof gap === "string")
-    )
-  )
-    return false;
+  if (value.gaps !== undefined && !isTextList(value.gaps)) return false;
   if (value.kind === "test-failures")
     return Array.isArray(value.tests) && value.tests.every(isTestFailure);
   if (value.kind === "package-failures")
@@ -259,6 +264,18 @@ function mergePackages(
   }
 }
 
+/** A record's unnameable failures, credited to the job that wrote them. */
+function mergeGaps(
+  parsed: SelectionAuditRecord,
+  producers: Producers,
+  recordedGaps: Set<string>,
+): void {
+  if (!parsed.gaps?.length) return;
+  addProducer(producers, parsed.job, parsed.step);
+  for (const gap of parsed.gaps)
+    recordedGaps.add(parsed.job ? `${parsed.job}: ${gap}` : gap);
+}
+
 function mergeAuditRecord(
   parsed: SelectionAuditRecord,
   testsByKey: Map<string, TestFailure>,
@@ -266,11 +283,7 @@ function mergeAuditRecord(
   producers: Producers,
   recordedGaps: Set<string>,
 ): void {
-  if (parsed.gaps?.length) {
-    addProducer(producers, parsed.job, parsed.step);
-    for (const gap of parsed.gaps)
-      recordedGaps.add(parsed.job ? `${parsed.job}: ${gap}` : gap);
-  }
+  mergeGaps(parsed, producers, recordedGaps);
   // A record's kind decides which list it carries: a test record's stray
   // `packages` (or the reverse) would credit the envelope job as a producer
   // beside the job each test names.

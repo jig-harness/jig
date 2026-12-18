@@ -177,6 +177,58 @@ const SET_PRIORITY = `mutation SelectionAuditPriority($id: ID!, $field: String!,
   updateIssue(input: {id: $id, issueFieldUpdates: [{fieldName: $field, operation: SET, value: $value}]}) { issue { id } }
 }`;
 
+type Call = (args: string[]) => ReturnType<GhTransport>;
+
+/** What went wrong setting the native issue type, as warnings. */
+function setType(
+  call: Call,
+  endpoint: string,
+  id: string,
+  type: string | undefined,
+): string[] {
+  if (!type) return [];
+  const typed = call([
+    `${endpoint}/${id}`,
+    "--method",
+    "PATCH",
+    "-f",
+    `type=${type}`,
+  ]);
+  return typed.ok
+    ? []
+    : [
+        `setting the issue type to ${type} failed: ${typed.stderr.trim() || "no detail"}`,
+      ];
+}
+
+/** What went wrong setting the native Priority field, as warnings. */
+function setPriority(
+  call: Call,
+  nodeId: string | undefined,
+  priority: string | undefined,
+): string[] {
+  if (!priority) return [];
+  if (!nodeId)
+    return ["setting the priority failed: the created issue has no node id"];
+  const set = call([
+    "graphql",
+    "-f",
+    `query=${SET_PRIORITY}`,
+    "-f",
+    `id=${nodeId}`,
+    "-f",
+    `field=${PRIORITY_FIELD}`,
+    "-f",
+    `value=${priority}`,
+  ]);
+  // GraphQL answers a rejected mutation with an `errors` body and a success status.
+  return set.ok && !/"errors"\s*:/.test(set.stdout)
+    ? []
+    : [
+        `setting the ${PRIORITY_FIELD} field to ${priority} failed: ${set.stderr.trim() || set.stdout.trim() || "no detail"}`,
+      ];
+}
+
 /**
  * GitHub implementation of `SelectionTrackingPort`. Reuses `githubTracking`
  * for listing and commenting, and creates new issues with configured labels,
@@ -218,43 +270,10 @@ export function githubSelectionTracking(
           `GitHub issue create failed: ${created.stderr}`,
         );
       const { nodeId, ...issue } = parseCreatedIssue(created.stdout);
-      const warnings: string[] = [];
-      if (content.type) {
-        const typed = call([
-          `${endpoint}/${issue.id}`,
-          "--method",
-          "PATCH",
-          "-f",
-          `type=${content.type}`,
-        ]);
-        if (!typed.ok)
-          warnings.push(
-            `setting the issue type to ${content.type} failed: ${typed.stderr.trim() || "no detail"}`,
-          );
-      }
-      if (content.priority) {
-        const prioritised = nodeId
-          ? call([
-              "graphql",
-              "-f",
-              `query=${SET_PRIORITY}`,
-              "-f",
-              `id=${nodeId}`,
-              "-f",
-              `field=${PRIORITY_FIELD}`,
-              "-f",
-              `value=${content.priority}`,
-            ])
-          : undefined;
-        if (!prioritised)
-          warnings.push(
-            "setting the priority failed: the created issue has no node id",
-          );
-        else if (!prioritised.ok || /"errors"\s*:/.test(prioritised.stdout))
-          warnings.push(
-            `setting the ${PRIORITY_FIELD} field to ${content.priority} failed: ${prioritised.stderr.trim() || prioritised.stdout.trim() || "no detail"}`,
-          );
-      }
+      const warnings = [
+        ...setType(call, endpoint, issue.id, content.type),
+        ...setPriority(call, nodeId, content.priority),
+      ];
       return { ...issue, ...(warnings.length ? { warnings } : {}) };
     },
   };
