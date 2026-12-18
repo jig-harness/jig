@@ -20,7 +20,7 @@ import {
   commitSubject,
   compareSelection,
   compareText,
-  fileAtRevision,
+  pathExistsAtRevision,
   REPO_ROOT,
   resolveCommit,
   selectionForCommit,
@@ -141,42 +141,23 @@ export interface NightlyCheckpoint {
  */
 type AuditStepState = "verified" | "unverified" | "predates" | "error";
 
-/** The workflow file that carries the nightly audit step. */
-const NIGHTLY_WORKFLOW_PATH = ".github/workflows/nightly.yml";
-
-/** The command that runs the audit, whatever the step is called. */
-const NIGHTLY_AUDIT_COMMAND = "selection-audit/audit.ts";
+/** The audit's own script: a run whose revision lacks it cannot have audited. */
+const AUDIT_SCRIPT_PATH = "scripts/selection-audit/audit.ts";
 
 /**
- * Whether the nightly workflow at `sha` has no audit command, so the run
- * began before the audit existed. A revision that cannot be read, or one the
- * read could not finish within `timeoutMs`, is never taken for one: the walk
- * then keeps looking, and no unaudited range is left out.
+ * Whether the audit script does not exist at `sha`, so the run began before
+ * the audit did, however a workflow would invoke it. A revision that cannot
+ * be read, or one the read could not finish within `timeoutMs`, is never
+ * taken for one: the walk then keeps looking, and no unaudited range is left
+ * out.
  */
 export type PredatesAudit = (sha: string, timeoutMs: number) => boolean;
-
-/** The workflow text without its comment lines, which run nothing. */
-const withoutComments = (workflow: string): string =>
-  workflow
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("#"))
-    .join("\n");
 
 /** The check against the history of `root`, the checkout the audit window reads. */
 export const gitPredatesAudit =
   (root: string): PredatesAudit =>
-  (sha, timeoutMs) => {
-    const workflow = fileAtRevision(
-      root,
-      sha,
-      NIGHTLY_WORKFLOW_PATH,
-      timeoutMs,
-    );
-    return (
-      workflow !== undefined &&
-      !withoutComments(workflow).includes(NIGHTLY_AUDIT_COMMAND)
-    );
-  };
+  (sha, timeoutMs) =>
+    pathExistsAtRevision(root, sha, AUDIT_SCRIPT_PATH, timeoutMs) === false;
 
 /**
  * Whether a job lists the audit step. Anything that is not a well-formed step
@@ -221,7 +202,7 @@ function runAuditVerified(
     return "verified";
   // A run with no audit step listed is either one that never reached its
   // report job (cancelled) or one from before the audit existed; only the
-  // workflow at its head tells them apart.
+  // history at its head tells them apart.
   const listings = listed.jobs.map(auditStepListing);
   if (listings.includes("unreadable")) return "error";
   if (listings.includes("present")) return "unverified";

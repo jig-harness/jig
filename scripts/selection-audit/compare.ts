@@ -446,22 +446,31 @@ export function resolveCommit(root: string, ref: string): string | undefined {
 }
 
 /**
- * A file's text at `rev`, or `undefined` when the revision or file cannot be
- * read, or the read outlived `timeoutMs`.
+ * Whether `path` exists at `rev`: `undefined` when that cannot be told, which
+ * is a revision that cannot be read or a read that outlived `timeoutMs`.
  */
-export function fileAtRevision(
+export function pathExistsAtRevision(
   root: string,
   rev: string,
   path: string,
   timeoutMs?: number,
-): string | undefined {
-  const proc = Bun.spawnSync(["git", "-C", root, "show", `${rev}:${path}`], {
+): boolean | undefined {
+  const options = {
     env: gitEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
+    stdout: "pipe" as const,
+    stderr: "pipe" as const,
     ...(timeoutMs !== undefined ? { timeout: Math.max(1, timeoutMs) } : {}),
-  });
-  return proc.exitCode === 0 ? proc.stdout.toString() : undefined;
+  };
+  const commit = Bun.spawnSync(
+    ["git", "-C", root, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`],
+    options,
+  );
+  if (commit.exitCode !== 0) return undefined;
+  const proc = Bun.spawnSync(
+    ["git", "-C", root, "cat-file", "-e", `${rev}:${path}`],
+    options,
+  );
+  return proc.exitCode === 0 ? true : proc.exitCode === 128 ? false : undefined;
 }
 
 /** Commit subject line for `rev`. */

@@ -10,7 +10,7 @@ import {
   tempDir,
   writeFiles,
 } from "./audit-fixtures.ts";
-import { fileAtRevision, REPO_ROOT } from "./compare.ts";
+import { pathExistsAtRevision, REPO_ROOT } from "./compare.ts";
 
 afterAll(cleanupTemporary);
 
@@ -209,56 +209,50 @@ describe("nightly checkpoint bootstrap", () => {
 });
 
 describe("the default pre-audit check", () => {
-  const workflow = (body: string) =>
-    `name: Nightly\njobs:\n  report:\n    steps:\n${body}`;
-  const withAudit = (label: string) =>
-    workflow(
-      `      - name: ${label}\n        run: bun scripts/selection-audit/audit.ts --mode nightly\n`,
-    );
-
-  /** A repository whose nightly workflow changes per commit; returns the shas. */
+  /** A repository whose audit script appears in its second commit; returns the shas. */
   function history(root: string): {
     legacy: string;
     audited: string;
-    renamed: string;
+    invoked: string;
   } {
     gitRun(root, ["init", "-q", "-b", "main"]);
-    const commit = (name: string, body: string) => {
-      writeFiles(root, { ".github/workflows/nightly.yml": body });
+    const commit = (name: string, files: Record<string, string>) => {
+      writeFiles(root, files);
       gitRun(root, ["add", "-A"]);
       gitRun(root, ["commit", "-q", "-m", name]);
       return gitRun(root, ["rev-parse", "HEAD"]);
     };
+    const script = "scripts/selection-audit/audit.ts";
     return {
-      // A comment naming the command is not an audit step.
-      legacy: commit(
-        "legacy",
-        workflow(
-          "      # run bun scripts/selection-audit/audit.ts later\n      - run: echo report\n",
-        ),
-      ),
-      audited: commit("audited", withAudit("Audit narrowed selection")),
-      // The same command under another display name still audits.
-      renamed: commit("renamed", withAudit("Selection audit")),
+      // A workflow comment naming the script is not the script.
+      legacy: commit("legacy", {
+        ".github/workflows/nightly.yml": `# bun ${script}\njobs: {}\n`,
+      }),
+      audited: commit("audited", { [script]: "export {};\n" }),
+      // A workflow that reaches the script through a package script, a form
+      // no text search for the path would recognise, still has the script.
+      invoked: commit("invoked", {
+        ".github/workflows/nightly.yml": "run: bun run audit:nightly\n",
+      }),
     };
   }
 
-  test("pre-rollout and post-rollout runs are told apart in the checkout the window reads", () => {
+  test("pre-audit and later runs are told apart in the checkout the window reads", () => {
     const root = tempDir("jig-checkpoint-repo-");
     const sha = history(root);
     const reads: number[] = [];
     const api = makeApi(
       [completed(30), completed(20), completed(10)].map((run, i) => ({
         ...run,
-        head_sha: [sha.renamed, sha.audited, sha.legacy][i],
+        head_sha: [sha.invoked, sha.audited, sha.legacy][i],
       })),
       () => noJobs,
       reads,
     );
-    // Runs 30 and 20 listed no audit step but their workflows run the audit
-    // command, so they are unverified; run 10 predates it, and its head is
-    // the boundary. An unreadable first entry would end the walk wrongly if
-    // the check said yes to anything.
+    // Runs 30 and 20 listed no audit step but the script exists at their
+    // heads, so they are unverified; run 10 predates the script, and its head
+    // is the boundary. A classifier that answered yes to anything would stop
+    // at run 30, and one that answered no would find no boundary at all.
     expect(
       previousNightlyHead(
         "example/repo",
@@ -270,7 +264,7 @@ describe("the default pre-audit check", () => {
     ).toEqual({ head: sha.legacy, complete: true });
     expect(reads).toEqual([30, 20, 10]);
 
-    // The jig checkout has no such revisions, so the same walk finds no
+    // Another checkout has none of these revisions, so the same walk finds no
     // pre-audit run and never takes an unreadable revision for one.
     reads.length = 0;
     expect(
@@ -285,12 +279,20 @@ describe("the default pre-audit check", () => {
     expect(reads).toEqual([30, 20, 10]);
   });
 
-  test("the nightly workflow in this repository runs the audit command", () => {
-    expect(fileAtRevision(REPO_ROOT, "not-a-revision", "package.json")).toBe(
-      undefined,
+  test("a revision or path that cannot be read is unknown, not absent", () => {
+    expect(
+      pathExistsAtRevision(REPO_ROOT, "not-a-revision", "package.json"),
+    ).toBe(undefined);
+    expect(pathExistsAtRevision(REPO_ROOT, "HEAD", "package.json")).toBe(true);
+    expect(pathExistsAtRevision(REPO_ROOT, "HEAD", "no/such/file.ts")).toBe(
+      false,
     );
     expect(
-      fileAtRevision(REPO_ROOT, "HEAD", ".github/workflows/nightly.yml"),
-    ).toContain("selection-audit/audit.ts");
+      pathExistsAtRevision(
+        REPO_ROOT,
+        "HEAD",
+        "scripts/selection-audit/audit.ts",
+      ),
+    ).toBe(true);
   });
 });
