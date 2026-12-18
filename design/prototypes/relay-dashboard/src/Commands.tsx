@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Search, X } from "lucide-react";
 import { items } from "./model";
+import { queueItems } from "./Queue";
 import { destinations, shortcut } from "./shortcuts";
 
 const pages = Object.entries(destinations).map(([key, title]) => ({
@@ -15,6 +16,12 @@ const commands = [
     title,
     hash: "#work/" + issue,
     context: repo + " · Issue #" + issue + (pr ? " · PR #" + pr : ""),
+    hint: "",
+  })),
+  ...queueItems.map(([issue, repo, , , , , title]) => ({
+    title,
+    hash: "#queue/" + issue,
+    context: repo + " · Issue #" + issue + " · Queue",
     hint: "",
   })),
 ];
@@ -82,7 +89,9 @@ export default function Commands() {
   }
   function choose(hash: string) {
     dialog.current?.close();
-    location.hash = hash;
+    if (location.hash === hash)
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    else location.hash = hash;
   }
 
   useEffect(() => {
@@ -98,7 +107,11 @@ export default function Commands() {
       const action = shortcut(event, pending);
       const cancelling = pending;
       clear();
-      if (!action || action === "open") return;
+      if (!action) return;
+      if (action === "open") {
+        (document.activeElement as HTMLElement | null)?.click();
+        return;
+      }
       if (action === "escape") {
         if (!cancelling) handleEscape(event);
         return;

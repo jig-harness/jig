@@ -221,7 +221,7 @@ export default function Activity({ scope }: { scope: Scope }) {
                     Core #79 must finish before #96 can migrate team roles.
                   </li>
                   <li>
-                    Core #96 must finish before #99 can verify migrated
+                    Core #83 must finish before #99 can verify migrated
                     permissions.
                   </li>
                 </>

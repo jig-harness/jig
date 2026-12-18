@@ -48,12 +48,12 @@ export function shortcut(e: Key, pendingG = false) {
   const target = e.target as HTMLElement | null;
   if (ignored(e, target)) return null;
   const key = e.key.toLowerCase();
+  if (e.metaKey || e.ctrlKey || key === "escape") return modified(e, key);
   if (target?.closest?.('input, select, textarea, [role="textbox"]')) {
     return target.matches?.('main input[aria-label^="Search"]')
       ? modified(e, key)
       : null;
   }
-  if (e.metaKey || e.ctrlKey || key === "escape") return modified(e, key);
   return pendingG ? destination(key) : singleKey(key, target);
 }
 

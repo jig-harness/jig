@@ -1,5 +1,5 @@
 import Commands from "./Commands";
-import Queue from "./Queue";
+import Queue, { queueItems } from "./Queue";
 import { ThemeSelector } from "./theme";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
@@ -106,6 +106,13 @@ function App() {
             ? "All"
             : old,
         );
+      if (next.selected && next.page === "queue")
+        setScope((old) =>
+          old !== "All" &&
+          queueItems.find(([issue]) => issue === next.selected)?.[2] !== old
+            ? "All"
+            : old,
+        );
       window.scrollTo(0, 0);
     }
     window.addEventListener("hashchange", update);
@@ -116,7 +123,7 @@ function App() {
     work: <Work {...props} status={status} open={open} />,
     merge: <Merge {...props} />,
     inbox: <Inbox {...props} />,
-    queue: <Queue scope={scope} />,
+    queue: <Queue scope={scope} selected={selected} />,
     health: <Health {...props} />,
   };
   return (

@@ -59,3 +59,16 @@ test("page searches allow Escape and palette while retaining typing", () => {
   expect(shortcut({ key: "k", ctrlKey: true, target })).toBe("palette");
   expect(shortcut({ key: "k", target })).toBeNull();
 });
+
+test("the palette shortcut works from selects and palette controls", () => {
+  const target = (tag: string) =>
+    Object.assign(new EventTarget(), {
+      closest: (selector: string) => selector.includes(tag),
+    });
+  expect(shortcut({ key: "k", ctrlKey: true, target: target("select") })).toBe(
+    "palette",
+  );
+  expect(shortcut({ key: "k", metaKey: true, target: target("input") })).toBe(
+    "palette",
+  );
+});

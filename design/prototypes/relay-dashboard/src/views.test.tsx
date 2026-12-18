@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Queue from "./Queue";
 import Work from "./Work";
 import { items, route, visible } from "./model";
+import { queueItems } from "./Queue";
 
 test("the queue route offers only rows in the selected scope for keyboard navigation", () => {
   expect(route("#queue").page).toBe("queue");
@@ -11,6 +12,13 @@ test("the queue route offers only rows in the selected scope for keyboard naviga
   expect(queue).toContain("Resume contact imports");
   expect(queue).not.toContain("Unclaimed");
   expect(queue).not.toContain("Pine");
+});
+
+test("queue records are available to command destinations", () => {
+  expect(queueItems.find(([issue]) => issue === 483)?.[6]).toBe(
+    "Resume contact imports from the last successful batch",
+  );
+  expect(route("#queue/483")).toEqual({ page: "queue", selected: 483 });
 });
 
 test("each visible Work row and its open detail include a sample activity report", () => {

@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { Scope } from "./shared";
 
-const rows = [
+export const queueItems = [
   [
     481,
     "core",
@@ -84,10 +84,16 @@ const rows = [
     "Remember collapsed groups in the workspace sidebar",
   ],
 ] as const;
-type Row = (typeof rows)[number];
+type Row = (typeof queueItems)[number];
 
-export default function Queue({ scope }: { scope: Scope }) {
-  return <QueueView key={scope} scope={scope} />;
+export default function Queue({
+  scope,
+  selected,
+}: {
+  scope: Scope;
+  selected?: number;
+}) {
+  return <QueueView key={scope} scope={scope} selected={selected} />;
 }
 
 function Dependency({ dep }: { dep: number | null }) {
@@ -114,7 +120,7 @@ function queueRows(
   facet: string,
   sort: string,
 ) {
-  const base = rows.filter(
+  const base = queueItems.filter(
     ([id, r, h, , , , title]) =>
       (scope === "All" || h === scope) &&
       (!repo || r === repo) &&
@@ -136,7 +142,7 @@ function queueRows(
   return { base, facets, filtered };
 }
 
-function QueueView({ scope }: { scope: Scope }) {
+function QueueView({ scope, selected }: { scope: Scope; selected?: number }) {
   const [query, search] = useState("");
   const [repo, filter] = useState("");
   const [sort, sortBy] = useState("Priority");
@@ -269,8 +275,6 @@ function QueueView({ scope }: { scope: Scope }) {
         </div>
         {list.map(([id, r, h, priority, age, dep, title], i) => (
           <article
-            data-command-row
-            tabIndex={-1}
             key={id}
             className="rq-line"
             data-over={i === over}
@@ -302,10 +306,16 @@ function QueueView({ scope }: { scope: Scope }) {
               {priority}
             </span>
             <div className="rq-issue">
-              <code>
-                {r} #{id}
-              </code>
-              <h3>{title}</h3>
+              <a
+                data-command-row
+                aria-current={id === selected ? "page" : undefined}
+                href={`#queue/${id}`}
+              >
+                <code>
+                  {r} #{id}
+                </code>
+                <h3>{title}</h3>
+              </a>
             </div>
             <Dependency dep={dep} />
             <span>
@@ -321,7 +331,10 @@ function QueueView({ scope }: { scope: Scope }) {
                     key={d}
                     aria-label={`Move #${id}${d < 0 ? " up" : " down"}`}
                     aria-disabled={i + d < 0 || i + d >= list.length}
-                    onClick={() => move(i, i + d)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      move(i, i + d);
+                    }}
                   >
                     {d < 0 ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
                   </button>
