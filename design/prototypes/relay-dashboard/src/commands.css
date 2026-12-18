@@ -1,0 +1,189 @@
+.cmd-trigger,
+.cmd-input,
+.cmd-go,
+.cmd-panel footer,
+.cmd-panel label,
+#cmd-list [role="option"] {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.cmd-trigger,
+.cmd-input button {
+	color: var(--muted);
+	justify-content: center;
+	min-height: 44px;
+	min-width: 44px;
+	border-radius: 8px;
+}
+.cmd-trigger:hover,
+.cmd-input button:hover,
+#cmd-list [role="option"]:hover {
+	background: var(--panel2);
+	color: var(--mint);
+}
+.cmd-trigger kbd,
+.cmd-go kbd,
+.cmd-panel kbd {
+	font: 12px var(--mono);
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	padding: 3px 6px;
+	white-space: nowrap;
+}
+.cmd-panel,
+.cmd-go {
+	background: var(--panel);
+	color: var(--text);
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	box-shadow: 0 12px 60px #0004;
+	white-space: normal;
+}
+.cmd-go {
+	position: fixed;
+	z-index: 110;
+	bottom: 90px;
+	left: 50%;
+	transform: translateX(-50%);
+	flex-wrap: wrap;
+	width: max-content;
+	max-width: 92vw;
+	padding: 16px;
+}
+.cmd-go kbd,
+.cmd-input svg {
+	color: var(--mint);
+}
+.cmd-panel[open] {
+	display: flex;
+	flex-direction: column;
+	width: min(560px, 94vw);
+	padding: 0;
+	max-height: 85dvh;
+	margin: 8dvh auto auto;
+}
+.cmd-panel::backdrop {
+	background: #020a14a8;
+	backdrop-filter: blur(4px);
+}
+.cmd-input {
+	padding: 10px 8px 10px 18px;
+	border-bottom: 1px solid var(--line);
+}
+.cmd-input input {
+	flex: 1;
+	min-width: 0;
+	font-size: 16px;
+	padding: 8px 0;
+	border: none;
+	outline: none;
+}
+.cmd-input button {
+	display: grid;
+	place-items: center;
+}
+#cmd-list {
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding: 7px;
+}
+#cmd-list [role="option"] {
+	width: 100%;
+	min-height: 44px;
+	justify-content: space-between;
+	padding: 10px 12px;
+	border-radius: 9px;
+	cursor: pointer;
+	font-weight: 625;
+	overflow-wrap: anywhere;
+}
+#cmd-list [aria-selected="true"] {
+	background: color-mix(in srgb, var(--mint) 12%, var(--panel));
+	color: var(--mint);
+	box-shadow: inset 3px 0 var(--mint);
+}
+#cmd-list small {
+	display: block;
+	color: var(--muted);
+	font: 12px var(--mono);
+	margin-bottom: 3px;
+}
+#cmd-list svg {
+	flex: none;
+}
+.cmd-panel p {
+	padding: 20px;
+}
+.cmd-panel footer {
+	flex-wrap: wrap;
+	justify-content: space-between;
+	border-top: 1px solid var(--line);
+	padding: 14px 18px;
+	font-size: 12px;
+	color: var(--muted);
+}
+.cmd-panel label {
+	cursor: pointer;
+	gap: 4px;
+}
+.cmd-panel label input {
+	accent-color: var(--mint);
+}
+[data-command-row] {
+	scroll-margin-block: 14px 86px;
+}
+[data-command-row]:focus-visible {
+	outline: 2px solid var(--mint);
+	outline-offset: 1px;
+}
+@media (max-width: 1360px) {
+	.app-badge {
+		display: none;
+	}
+	.app-controls {
+		gap: 6px;
+	}
+}
+@media (max-width: 1200px) {
+	.cmd-trigger kbd {
+		display: none;
+	}
+	.app-strip {
+		gap: 12px;
+	}
+	.app-tabs {
+		gap: 12px;
+	}
+}
+@media (max-width: 980px) {
+	.app-tabs a > svg {
+		display: none;
+	}
+	.app-tabs {
+		gap: 8px;
+	}
+}
+@media (max-width: 920px) {
+	.app-tabs a > svg {
+		display: block;
+	}
+	.app-tabs,
+	.app-controls {
+		gap: 0;
+	}
+	.app-strip {
+		gap: 4px;
+	}
+}
+@media (max-width: 355px) {
+	.app-menu svg:first-child {
+		display: none;
+	}
+	.app-menu select {
+		padding-left: 4px;
+	}
+	.cmd-input input {
+		font-size: 14px;
+	}
+}

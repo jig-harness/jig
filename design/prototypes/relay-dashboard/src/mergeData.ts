@@ -40,7 +40,8 @@ export const ready: WorkItem[] = [
     pr: 201,
     repo: "core",
     host: "Cedar",
-    title: "Migrate permissions",
+    title:
+      "Migrate project permissions without dropping custom roles or changing inherited access for existing team members",
     revision: "b3af109",
     priority: "Urgent",
     areas: ["Access control", "API schema", "Storage", "Tests"],
@@ -84,7 +85,8 @@ export const ready: WorkItem[] = [
     pr: 168,
     repo: "core",
     host: "Cedar",
-    title: "Export as CSV",
+    title:
+      "Export filtered results as CSV with stable column headers across all supported languages",
     revision: "5ce81a4",
     priority: "Medium",
     areas: ["Contacts", "Export", "Tests"],

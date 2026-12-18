@@ -324,6 +324,7 @@ export default function Merge({
                 <span className="mg-rank">{i + 1}</span>
                 <div className="mg-change">
                   <a
+                    data-command-row
                     href={`#merge/${r.issue}`}
                     onClick={() => setPreview(undefined)}
                     className="mg-target"

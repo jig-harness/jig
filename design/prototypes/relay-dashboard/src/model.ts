@@ -73,7 +73,9 @@ export function time(m: number) {
 export function route(hash: string) {
   const [page, id] = hash.replace(/^#/, "").split("/");
   return {
-    page: ["work", "merge", "inbox", "health", "issue", "pr"].includes(page)
+    page: ["work", "merge", "inbox", "queue", "health", "issue", "pr"].includes(
+      page,
+    )
       ? page
       : "work",
     selected: id && /^\d+$/.test(id) ? Number(id) : undefined,

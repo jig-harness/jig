@@ -335,6 +335,7 @@ export default function Inbox({ items, scope, selected }: PageProps) {
               )}
               {rows.map((q) => (
                 <a
+                  data-command-row
                   href={`#inbox/${q.issue}`}
                   key={q.id}
                   aria-current={current === q ? "true" : undefined}
