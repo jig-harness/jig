@@ -10,7 +10,7 @@ import type {
 } from "../lib/launches.ts";
 import { planPickups } from "../lib/plan-pickups.ts";
 import { pruneLaunches } from "../lib/launches.ts";
-import { readRefusal } from "../lib/pickup-refusal.ts";
+import { readRefusal } from "../../shared/pickup-refusal.ts";
 import { pickupPassArgv } from "../lib/session.ts";
 import type { DispatchSection, WantedItem } from "../lib/types.ts";
 

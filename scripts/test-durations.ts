@@ -3,8 +3,10 @@
 //
 // Every test file's duration is reported (slowest first). A file over 45 s
 // emits a warning; a file over 90 s fails the run unless it is listed in
-// `.config/slow-tests-baseline.yaml` with its owning issue. The baseline can
-// only shrink (enforced by `scripts/check-slow-tests-baseline.ts`).
+// `.config/slow-tests-baseline.yaml` with its owning issue. The baseline gains
+// no entry for a file it did not already list, unless git recognises the file
+// as a baselined one moved or a person's trailer accepts it (enforced by
+// `scripts/check-slow-tests-baseline.ts`).
 //
 // In CI on Linux (non-nightly runs), `scripts/test.ts` runs this check
 // automatically against the repository's `.config/slow-tests-baseline.yaml`.

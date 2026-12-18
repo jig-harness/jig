@@ -1,5 +1,5 @@
 import { isMapping } from "../../shared/config-layers.ts";
-import { duration } from "./duration.ts";
+import { duration } from "../../shared/duration.ts";
 import { ok } from "../../shared/outcome.ts";
 import { type Checked, flag, invalid, only } from "./machine-values.ts";
 import {

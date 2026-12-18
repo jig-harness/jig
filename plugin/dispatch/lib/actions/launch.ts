@@ -54,7 +54,7 @@ import { holderRefusal } from "../holder-notices.ts";
 import { PICKUP_SKILL } from "../session.ts";
 import { retryable } from "../stuck-launches.ts";
 import { personPickupBlock } from "../person-pickup-holds.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { Defect } from "../../../shared/outcome.ts";
 import type {
   Action,

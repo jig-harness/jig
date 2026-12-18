@@ -49,7 +49,7 @@ import {
   type LaunchRecord,
   readEnded,
 } from "./lib/launches.ts";
-import { failureText } from "./lib/text.ts";
+import { failureText } from "../shared/failure-text.ts";
 import { readRoundSessions } from "./lib/round-sessions.ts";
 import { identities, membersOf } from "./lib/runtime/process.ts";
 import { existingStateDb } from "./lib/state.ts";

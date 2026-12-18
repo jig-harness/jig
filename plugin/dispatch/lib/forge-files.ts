@@ -5,7 +5,8 @@ import {
   outboundOf,
 } from "../../shared/outbound/failure.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
-import { field, ghJson } from "./forge.ts";
+import { field } from "./forge.ts";
+import { ghJson } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import {
   ended,
   passedRead,

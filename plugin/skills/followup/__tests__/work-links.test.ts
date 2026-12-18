@@ -8,14 +8,14 @@ import { describe, expect, it } from "bun:test";
 import {
   numberKeys,
   teamKeys,
-} from "../../skills/do-item/scripts/lib/tracker/keys.ts";
+} from "../../do-item/scripts/lib/tracker/keys.ts";
 import {
   closingKeys,
   mergeItemKeys,
   type LinkRules,
   type PrLinkText,
   workLinks,
-} from "../lib/work-links.ts";
+} from "../scripts/lib/work-links.ts";
 
 const REPO = "example-org/web";
 const PATTERN = "{key_lower}-{slug}";

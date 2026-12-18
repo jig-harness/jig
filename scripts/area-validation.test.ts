@@ -250,7 +250,7 @@ test("a plan the catalog already sends to the whole gate set never walks the rea
 test("a local plan leaves out the reached tests in the suites its platform's gates skip", () => {
   const reach: TestReach = {
     tests: [
-      "tools/launcher/a.test.ts",
+      "tools/herdr/a.test.ts",
       "scripts/gates-mirror.test.ts",
       "misc/b.test.ts",
     ],

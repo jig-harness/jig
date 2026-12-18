@@ -59,7 +59,7 @@ import {
   type ProbeCredential,
   SIGNED_IN_ACCOUNT,
 } from "./change-probe-credentials.ts";
-import { repoTarget } from "./forge.ts";
+import { repoTarget } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import { failedBy } from "../../shared/outbound/failure.ts";
 import { type GhRun, ghRunFailure } from "../../shared/outbound/github.ts";
 import { parseMs } from "../../shared/time.ts";

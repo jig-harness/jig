@@ -27,8 +27,8 @@ import { isoFromMs } from "../../../../shared/time.ts";
 import {
   type OutOfTreeSection,
   outOfTreeSteps,
-} from "../../../../dispatch/lib/owed-steps.ts";
-import { branchPattern } from "../../../../dispatch/lib/section.ts";
+} from "../../../../shared/owed-steps.ts";
+import { branchPattern } from "../../../do-item/scripts/lib/dispatch-section.ts";
 import {
   closingKeys,
   mentionedKeys,
@@ -36,8 +36,8 @@ import {
   qualifiedClosingKeys,
   referencedKeys,
   referencingKeys,
-} from "../../../../dispatch/lib/work-links.ts";
-import { markdownVisibleTextLines } from "../../../../dispatch/lib/owed-steps.ts";
+} from "./work-links.ts";
+import { markdownVisibleTextLines } from "../../../../shared/owed-steps.ts";
 import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
 import {
   type IssueKeys,

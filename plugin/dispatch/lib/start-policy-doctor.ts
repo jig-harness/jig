@@ -1,10 +1,13 @@
 import type { DoctorCheck } from "../../runtime/component.ts";
 import { readStartPolicy } from "../../shared/priorities/start-policy.ts";
-import { defaultBranchConfig, repoTarget } from "./forge.ts";
+import {
+  defaultBranchConfig,
+  repoTarget,
+} from "../../skills/drive-pr/scripts/lib/default-branch.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { readSection } from "./section.ts";
 import { startPolicySummary } from "./start-policy-summary.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 
 export async function startPolicyChecks(
   machine: MachineConfig | null,
