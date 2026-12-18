@@ -925,11 +925,11 @@ test("runs pure JS past the capture interval without polling ps", async () => {
       captureCalls: number;
       reapCalls: number;
     };
-    // No idle polling, and exactly the one teardown read every worker makes.
+    // No idle polling and no teardown process-table read when nothing was started.
     expect(stats).toMatchObject({
       hasSpawned: false,
       captureCalls: 0,
-      reapCalls: 1,
+      reapCalls: 0,
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

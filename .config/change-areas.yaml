@@ -657,7 +657,8 @@ areas:
     impliedBy: [shared-lib, toolchain]
     deployTier: plugin
     validation:
-      profile: deep
+      profile: area
+      ownTests: "bun run test ./plugin/shared/__tests__/"
     generated:
       - outputs:
           - "plugin/shared/vendor/js-yaml.mjs"
@@ -758,12 +759,13 @@ areas:
   shared-lib:
     title: "Shared library and test preloads"
     category: library
-    paths: ["lib/**", "plugin/shared/**"]
+    paths: ["lib/**"]
     workspace: []
     impliedBy: []
     deployTier: none
     validation:
-      profile: deep
+      profile: area
+      ownTests: "bun run test ./lib/"
     generated:
       - outputs: ["lib/vendor/js-yaml.mjs", "lib/vendor/js-yaml.LICENSE"]
         source: ["package.json", "bun.lock", ".config/vendored-sources.yaml", "scripts/vendored-sources.ts"]

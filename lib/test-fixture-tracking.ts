@@ -1,7 +1,11 @@
 /** Fixture launch interception. Only recursively participating Bun programs close their launch edges. */
 import { isAbsolute } from "node:path";
 import { fixtureProgram, type LaunchOptions } from "./test-fixture-program.ts";
-import { fixtureObserverActive } from "../plugin/shared/fixture-observer.ts";
+import {
+  fixtureObserverActive,
+  type ShellCallable,
+  wrapShellTemplate,
+} from "../plugin/shared/fixture-observer.ts";
 import { JigError } from "../plugin/shared/errors.ts";
 import {
   FIXTURE_NODE_ENV,
@@ -147,31 +151,15 @@ function opaqueLaunch(): void {
   if (state.current && !fixtureObserverActive())
     ensureOpaqueEdge(state.current, "native");
 }
-type Callable = (...args: unknown[]) => unknown;
-function opaqueShell(shell: Callable): Callable {
-  return new Proxy(shell, {
-    apply(target, receiver, args) {
-      opaqueLaunch();
-      return Reflect.apply(target, receiver, args);
-    },
-    get(target, property) {
-      const value: unknown = Reflect.get(target, property, target);
-      if (typeof value !== "function") return value;
-      return (...args: unknown[]) => {
-        const configured: unknown = Reflect.apply(value, target, args);
-        return typeof configured === "function"
-          ? opaqueShell(configured as Callable)
-          : configured;
-      };
-    },
-  });
-}
 function install(): void {
   if (state.installed) return;
   state.installed = true;
   const nativeSpawn = Bun.spawn.bind(Bun);
   const nativeSync = Bun.spawnSync.bind(Bun);
-  Bun.$ = opaqueShell(Bun.$ as unknown as Callable) as typeof Bun.$;
+  Bun.$ = wrapShellTemplate(
+    Bun.$ as unknown as ShellCallable,
+    opaqueLaunch,
+  ) as typeof Bun.$;
   globalThis.Worker = new Proxy(globalThis.Worker, {
     construct(target, args, newTarget) {
       opaqueLaunch();
