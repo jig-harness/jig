@@ -1,0 +1,14 @@
+// Flags a command-line flag written as a string literal that is not
+// lowercase words joined by hyphens (`--expected-revision`, with an optional
+// `=value`). A literal is a flag when it opens with two hyphens and a letter,
+// so a bare `--` and a rule of dashes are not flags; a flag built from parts
+// is not followed.
+JsStringLiteralExpression() as $flag where {
+  $flag <: r"[\"']--[A-Za-z].*",
+  $flag <: not r"^[\"']--[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:=.*)?[\"']$",
+  register_diagnostic(
+    span = $flag,
+    message = "jig/hub-cli-flag: write a command-line flag as lowercase words joined by hyphens (--expected-revision). design/hub-interfaces.md, Field names and operation names: “Use lowercase words joined by hyphens for error codes (`rate-limited`) and CLI flags (`--expected-revision`).”",
+    severity = "error"
+  )
+}
