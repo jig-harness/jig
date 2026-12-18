@@ -934,8 +934,10 @@ areas:
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
-          Compiled from the Lean 4 models under formal/ by Lake and replayed
-          against the TypeScript implementation by tools/formal/. Skips
+          Compiled from the Lean 4 models under formal/ by Lake. Only the
+          drive lease vectors are replayed against the TypeScript
+          implementation (by tools/formal/); the delegated-merge vectors are
+          checked for freshness alone. Skips
           with a warning locally when lake is absent; CI enforces freshness
           with JIG_REQUIRE_LEAN=1 in the formal-proofs job.
 
@@ -1031,7 +1033,7 @@ areas:
           - "biome.json"
           - "package.json"
           - "bun.lock"
-          - "plugin/send/lib/verb-values.ts"
+          - "plugin/shared/send-verb-values.ts"
           - "plugin/shared/address.ts"
           - "plugin/shared/autonomy-values.ts"
           - "lib/findings.ts"
@@ -1059,8 +1061,8 @@ areas:
           - "plugin/dispatch/lib/log-ended.ts"
           - "plugin/dispatch/lib/labels.ts"
           - "plugin/dispatch/lib/contention.ts"
-          - "plugin/dispatch/lib/steward-record-shapes.ts"
-          - "plugin/dispatch/lib/steward-record-values.ts"
+          - "plugin/shared/records/steward-record-shapes.ts"
+          - "plugin/shared/records/steward-record-values.ts"
           - "plugin/shared/acts.ts"
           - "plugin/shared/forge-logins.ts"
           - "plugin/ask/lib/drive.ts"

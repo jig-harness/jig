@@ -9,7 +9,7 @@
  * could say something about are ranked by a digest nobody can steer, and the
  * first of them are the ordinary sample.
  */
-import { byCodeUnit } from "../../../plugin/dispatch/lib/progress-review-digest.ts";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
 import { sha256 } from "../canonical.ts";
 import type { StudyCase } from "../store/records.ts";

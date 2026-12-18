@@ -9,13 +9,13 @@
  * waiting, never as stalled. The epics-in-flight finding is a measure and
  * a recommendation, never a limit.
  */
+import { byCodeUnit } from "../../shared/code-unit-order.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { hashOf } from "../../shared/priorities/hash.ts";
 import { isoFromMs } from "../../shared/time.ts";
 import type { ReviewPolicy } from "./progress-review-config.ts";
 import {
-  byCodeUnit,
   type DigestItem,
   type ReviewDigest,
   sourcesComplete,

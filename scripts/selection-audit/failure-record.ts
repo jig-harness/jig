@@ -1,24 +1,17 @@
-// Scope: the half of the selection audit's failure records that every test
-// run loads (scripts/test.ts): the environment it strips from nested runs and
-// the writer of a failed run's test records. Reading them back, and the
-// package records, stay in records.ts, so a test run's startup does not load
-// the package tool or the nightly results reader.
+// Scope: the writer of a full test run's failure records for the selection
+// audit, with the names and shapes it shares with the audit's reader in
+// ./records.ts. scripts/test.ts loads this at startup, so it imports nothing
+// of the package selection. Writing runs only when a test actually failed.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { parseJunitReport } from "../../plugin/shared/junit-report.ts";
+import {
+  AUDIT_PRODUCER_ENV,
+  AUDIT_RESULTS_ENV,
+} from "../../tools/packages/audit-env.ts";
 import type { PackageTaskFailure } from "../../tools/packages/audit-record.ts";
 import { outcomes } from "../nightly/classify.ts";
-
-/**
- * Directory where full runs record failures. The package tool declares the
- * same name (tools/packages/audit-record.ts), which stays independent of
- * scripts/; records.ts re-exports that one and a test keeps them equal.
- */
-export const RESULTS_ENV = "JIG_SELECTION_AUDIT_RESULTS";
-
-/** The producer a record is attributed to; the package tool declares it too. */
-export const PRODUCER_ENV = "JIG_SELECTION_AUDIT_PRODUCER";
 
 /** Explicit override listing failed producer (job) names, for local runs. */
 export const FAILED_JOBS_ENV = "JIG_SELECTION_AUDIT_FAILED_JOBS";
@@ -43,15 +36,15 @@ export interface SelectionAuditRecord {
   packages?: PackageTaskFailure[];
 }
 
-type Env = Record<string, string | undefined>;
+export type Env = Record<string, string | undefined>;
 
 /** Strip the audit-results directory and failed-job names so nested test subprocesses never write into CI's folder or read CI's jobs. */
 export function withoutSelectionAuditEnv<T extends Env>(env: T): T {
   const clean = { ...env };
-  delete clean[RESULTS_ENV];
+  delete clean[AUDIT_RESULTS_ENV];
   delete clean[FAILED_JOBS_ENV];
   delete clean[DOWNLOAD_ENV];
-  delete clean[PRODUCER_ENV];
+  delete clean[AUDIT_PRODUCER_ENV];
   return clean;
 }
 
@@ -79,12 +72,15 @@ export function recordTestFailures(
   junitPath: string,
   env: Env = process.env,
 ): void {
-  const dir = env[RESULTS_ENV]?.trim();
+  const dir = env[AUDIT_RESULTS_ENV]?.trim();
   if (!dir) return;
   try {
     const report = parseJunitReport(readFileSync(junitPath, "utf8"));
     const job =
-      env[PRODUCER_ENV] || env.JIG_NIGHTLY_JOB || env.GITHUB_JOB || undefined;
+      env[AUDIT_PRODUCER_ENV] ||
+      env.JIG_NIGHTLY_JOB ||
+      env.GITHUB_JOB ||
+      undefined;
     const seen = new Set<string>();
     const tests: TestFailure[] = [];
     for (const outcome of outcomes(report)) {

@@ -25,7 +25,7 @@ import {
   recordBelongsToDigest,
   type StewardDigest,
 } from "../lib/steward.ts";
-import type { StewardRecord } from "../lib/steward-record-shapes.ts";
+import type { StewardRecord } from "../../shared/records/steward-record-shapes.ts";
 import { judgedMembers } from "../lib/steward-backlog.ts";
 
 const DAY = 86_400_000;

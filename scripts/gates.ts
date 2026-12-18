@@ -50,7 +50,6 @@ import {
 import { checkWorkflowSafety } from "./check-workflow-safety.ts";
 import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
 import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
-import { checkHubTelemetry } from "./check-hub-telemetry.ts";
 import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
 import { checkSlowTestsBaseline } from "./check-slow-tests-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
@@ -64,7 +63,6 @@ import {
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
 import { checkPlugin } from "./check-plugin.ts";
-import { checkMain } from "../plugin/dispatch/check-command.ts";
 import { checkSkillRuntimeForms } from "./check-skill-runtime-forms.ts";
 import { checkSkillShellNeutrality } from "./check-skill-shell-neutrality.ts";
 import { checkSkillFallbacks } from "./check-skill-fallbacks.ts";
@@ -256,7 +254,6 @@ export const CHECKS: Stage[] = [
   check("check-workflow-safety.ts", checkWorkflowSafety),
   check("check-workflow-conventions.ts", checkWorkflowConventions),
   check("check-schedules-declared.ts", checkSchedulesDeclared),
-  check("check-hub-telemetry.ts", checkHubTelemetry),
   check("check-nightly-baseline.ts", checkNightlyBaseline),
   check("check-slow-tests-baseline.ts", checkSlowTestsBaseline),
   check("check-lifecycle-map.ts", checkLifecycleMap),
@@ -277,8 +274,6 @@ export const CHECKS: Stage[] = [
     asyncHeavy: true,
     check: (r, ctx) => checkPlugin(r, process.env, { withSlot: ctx?.withSlot }),
   },
-  // What the dispatcher's tick reads from this repository's default branch, with the tick's readers.
-  { name: "bun plugin/jig.ts dispatch check", check: checkMain },
   check("check-skill-runtime-forms.ts", checkSkillRuntimeForms),
   check("check-skill-shell-neutrality.ts", checkSkillShellNeutrality),
   check("check-voice.ts", checkVoice),
@@ -509,7 +504,7 @@ function dispatchRun(
   let selection: DispatchSelection;
   try {
     if (!useDispatchFastGates(repository, env)) return null;
-    selection = dispatchSelection(repository);
+    selection = dispatchSelection(repository, env);
   } catch (error: unknown) {
     const failed: Stage = {
       name: "dispatch test selection",

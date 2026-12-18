@@ -576,9 +576,9 @@ needs a monitor account, which is a person's decision, so the watcher and its
 dead-man's switch are described and tested here but not yet switched on for
 Jig itself. Jig's [hub](../../plugin/hub/README.md#observing-it) declares
 its events, metrics and job cadences in
-[`plugin/hub/telemetry/`](../../plugin/hub/telemetry/), and the gates run
-the event-schema lint, the no-dark-instruments check and the cadence check
-over them (`scripts/check-hub-telemetry.ts`).
+[`plugin/hub/telemetry/`](../../plugin/hub/telemetry/), and
+`scripts/check-hub-telemetry.ts` runs the event-schema lint, the
+no-dark-instruments check and the cadence check over them.
 
 Each reference gate is a standalone Bun script with a self-test and fixtures.
 The parity and precision computation is not repeated here: it is
