@@ -1,0 +1,383 @@
+// Scope: the audience bindings the contract generates. Each binding takes the
+// registry routes its declaration admits (src/contract/bindings.ts), merges
+// the endpoints of one call, and is written as its own module that imports
+// only the validators its routes name, so one client's bundle never holds
+// another's routes. The generator refuses a binding that reaches a listener
+// it must not, a declaration naming an unknown operation, a route two
+// bindings' rules leave uncovered and two routes sharing a name.
+import {
+  BINDINGS,
+  type BindingDeclaration,
+  REQUIRED_CAPABILITIES,
+} from "../../src/contract/bindings.ts";
+import type { ContractDocument, Registry } from "../../src/contract/index.ts";
+import type { OperationEntry } from "../../src/contract/registry/entry.ts";
+import { pascal } from "./json.ts";
+
+/** A message by kind and the definition it refers to. */
+interface Ref {
+  kind: string;
+  schemaRef: string;
+}
+
+interface Endpoint {
+  method: string;
+  path: string;
+  listener: string;
+  direction: string;
+  mcpTool?: string;
+}
+
+/** One route of one binding, as the generator writes it. */
+export interface PlannedRoute {
+  name: string;
+  opIds: string[];
+  endpoints: Endpoint[];
+  version: number;
+  idempotencyClass: string;
+  capability?: string;
+  request?: Ref;
+  replies: Ref[];
+  deliveries: Ref[];
+}
+
+export interface PlannedBinding {
+  declaration: BindingDeclaration;
+  routes: PlannedRoute[];
+}
+
+/** One registry route on one listener, before any binding takes it. */
+interface Candidate extends Omit<PlannedRoute, "endpoints" | "opIds"> {
+  opId: string;
+  direction: string;
+  endpoint: Endpoint;
+}
+
+/** Listeners a client reaches; a message-bearing route on one must be in some binding. */
+const CLIENT_LISTENERS = new Set(["feed", "auth", "host", "local"]);
+
+/** `POST /v1/epoch` → method and path; `stdio` and `admin-cli` are local channels. */
+function endpointOf(
+  route: string,
+  listener: string,
+  direction: string,
+  mcpTool?: string,
+): Endpoint {
+  const [method, ...rest] = route.split(" ");
+  const endpoint =
+    rest.length > 0 && /^[A-Z]+$/.test(method ?? "")
+      ? { method: method as string, path: rest.join(" "), listener, direction }
+      : { method: route, path: "", listener, direction };
+  return mcpTool === undefined ? endpoint : { ...endpoint, mcpTool };
+}
+
+type Messages = Pick<
+  OperationEntry,
+  "requestKind" | "requestSchemaRef" | "replyKind" | "replySchemaRef"
+>;
+
+const ref = (kind?: string, schemaRef?: string): Ref[] =>
+  kind !== undefined && schemaRef !== undefined ? [{ kind, schemaRef }] : [];
+
+/** The messages one registry entry carries, with a delivery's message moved to `deliveries`. */
+function messagesOf(
+  entry: Messages,
+  direction: string,
+  extra: { alternates: Ref[]; events: Ref[] },
+): Pick<PlannedRoute, "request" | "replies" | "deliveries"> {
+  const request = ref(entry.requestKind, entry.requestSchemaRef);
+  const reply = ref(entry.replyKind, entry.replySchemaRef);
+  if (direction === "hub-to-client")
+    return { replies: [], deliveries: [...request, ...reply, ...extra.events] };
+  const out = {
+    replies: [...reply, ...extra.alternates],
+    deliveries: extra.events,
+  };
+  return request[0] === undefined ? out : { ...out, request: request[0] };
+}
+
+function candidatesOf(op: OperationEntry): Candidate[] {
+  const out: Candidate[] = [];
+  const add = (
+    entry: Messages & {
+      route: string;
+      audience: string;
+      direction: string;
+      idempotencyClass: string;
+      bindings?: OperationEntry["bindings"];
+    },
+    extra: { alternates: Ref[]; events: Ref[] },
+  ) => {
+    const endpoints = entry.bindings ?? [
+      {
+        route: entry.route,
+        audience: entry.audience,
+        direction: entry.direction,
+      },
+    ];
+    for (const b of endpoints)
+      out.push({
+        opId: op.opId,
+        name: entry.requestKind ?? op.kind,
+        direction: b.direction,
+        endpoint: endpointOf(
+          b.route,
+          b.audience,
+          b.direction,
+          "mcpTool" in b ? b.mcpTool : undefined,
+        ),
+        version: op.version,
+        idempotencyClass: entry.idempotencyClass,
+        ...messagesOf(entry, b.direction, extra),
+      });
+  };
+  add(op, {
+    alternates: (op.alternateReplies ?? []).map((r) => ({ ...r })),
+    events: (op.feedEvents ?? []).map((r) => ({ ...r })),
+  });
+  for (const sub of op.subOperations ?? [])
+    add(sub, { alternates: [], events: [] });
+  return out;
+}
+
+const carriesMessages = (c: Candidate): boolean =>
+  c.request !== undefined || c.replies.length + c.deliveries.length > 0;
+
+function admits(decl: BindingDeclaration, c: Candidate): boolean {
+  if (!decl.listeners.includes(c.endpoint.listener)) return false;
+  if (!decl.directions.includes(c.direction)) return false;
+  if ((decl.mcp === "only") !== (c.endpoint.mcpTool !== undefined))
+    return false;
+  if (decl.operations && !decl.operations.includes(c.opId)) return false;
+  return !decl.exclude?.includes(c.opId);
+}
+
+/** The part of a route that two endpoints of one call must share. */
+const shape = (r: Omit<PlannedRoute, "endpoints" | "opIds">): string =>
+  JSON.stringify([
+    r.version,
+    r.idempotencyClass,
+    r.capability ?? null,
+    r.request ?? null,
+    r.replies,
+    r.deliveries,
+  ]);
+
+function merged(
+  decl: BindingDeclaration,
+  taken: Candidate[],
+  errorFrame: Ref,
+  problems: string[],
+): PlannedRoute[] {
+  const byName = new Map<string, PlannedRoute>();
+  for (const { opId, endpoint, direction: _, ...c } of taken) {
+    const capability = REQUIRED_CAPABILITIES[opId];
+    const replies =
+      c.request === undefined ? c.replies : [...c.replies, errorFrame];
+    const route: PlannedRoute = {
+      ...c,
+      ...(capability === undefined ? {} : { capability }),
+      replies,
+      opIds: [opId],
+      endpoints: [endpoint],
+    };
+    const known = byName.get(c.name);
+    if (known === undefined) {
+      byName.set(c.name, route);
+      continue;
+    }
+    if (shape(known) !== shape(route)) {
+      problems.push(
+        `binding ${decl.name}: ${known.opIds.join(", ")} and ${opId} both name the route ${c.name} with different messages`,
+      );
+      continue;
+    }
+    if (!known.opIds.includes(opId)) known.opIds.push(opId);
+    if (
+      !known.endpoints.some(
+        (e) => JSON.stringify(e) === JSON.stringify(endpoint),
+      )
+    )
+      known.endpoints.push(endpoint);
+  }
+  return [...byName.values()].sort((a, b) =>
+    a.name.localeCompare(b.name, "en"),
+  );
+}
+
+function declarationProblems(
+  decls: readonly BindingDeclaration[],
+  opIds: Set<string>,
+  capabilities: ReadonlySet<string>,
+): string[] {
+  const problems: string[] = [];
+  const names = new Set<string>();
+  for (const decl of decls) {
+    if (names.has(decl.name))
+      problems.push(`binding ${decl.name} is declared twice`);
+    names.add(decl.name);
+    for (const id of [...(decl.operations ?? []), ...(decl.exclude ?? [])])
+      if (!opIds.has(id))
+        problems.push(
+          `binding ${decl.name} names ${id}, which the registry does not hold`,
+        );
+    for (const listener of decl.listeners)
+      if (decl.forbiddenListeners.includes(listener))
+        problems.push(
+          `binding ${decl.name} admits the ${listener} listener it must never reach`,
+        );
+  }
+  for (const [id, capability] of Object.entries(REQUIRED_CAPABILITIES)) {
+    if (!opIds.has(id))
+      problems.push(
+        `a capability is required for ${id}, which the registry does not hold`,
+      );
+    if (!capabilities.has(capability))
+      problems.push(
+        `${id} requires ${capability}, which is not a viewer capability`,
+      );
+  }
+  return problems;
+}
+
+/** The values the common schema's `viewerCapability` enumerates. */
+function viewerCapabilities(
+  documents: readonly ContractDocument[],
+): Set<string> {
+  for (const doc of documents) {
+    const schema = doc.definitions.viewerCapability as
+      | { enum?: unknown }
+      | undefined;
+    if (Array.isArray(schema?.enum)) return new Set(schema.enum.map(String));
+  }
+  return new Set();
+}
+
+/** Every binding's routes, and every reason the declarations cannot be generated. */
+export function bindingPlan(
+  documents: readonly ContractDocument[],
+  registry: Registry,
+  decls: readonly BindingDeclaration[] = BINDINGS,
+): { bindings: PlannedBinding[]; problems: string[] } {
+  const opIds = new Set(registry.operations.map((op) => op.opId));
+  const problems = declarationProblems(
+    decls,
+    opIds,
+    viewerCapabilities(documents),
+  );
+  const error = registry.sharedFrames.find((f) => f.name === "error");
+  if (error?.kind === undefined) {
+    problems.push("the registry has no `error` shared frame with a kind");
+    return { bindings: [], problems };
+  }
+  const errorFrame = { kind: error.kind, schemaRef: error.schemaRef };
+  const candidates = registry.operations
+    .flatMap(candidatesOf)
+    .filter(carriesMessages);
+  const covered = new Set<Candidate>();
+  const bindings = decls.map((declaration) => {
+    const taken = candidates.filter((c) => admits(declaration, c));
+    for (const c of taken) {
+      covered.add(c);
+      if (declaration.forbiddenListeners.includes(c.endpoint.listener))
+        problems.push(
+          `binding ${declaration.name} reaches ${c.opId} on the ${c.endpoint.listener} listener`,
+        );
+    }
+    const routes = merged(declaration, taken, errorFrame, problems);
+    if (routes.length === 0)
+      problems.push(`binding ${declaration.name} holds no route`);
+    return { declaration, routes };
+  });
+  for (const c of candidates)
+    if (!covered.has(c) && CLIENT_LISTENERS.has(c.endpoint.listener))
+      problems.push(
+        `${c.opId} ${c.name} (${c.endpoint.method} ${c.endpoint.path} on ${c.endpoint.listener}, ${c.direction}) carries messages but no binding admits it`,
+      );
+  return { bindings, problems };
+}
+
+const HEADER =
+  "// Generated by packages/protocol/scripts/generate.ts from src/contract.\n// Do not edit.\n";
+
+const definitionOf = (schemaRef: string): { doc: string; name: string } => {
+  const [file = "", pointer = ""] = schemaRef.split("#/$defs/");
+  return { doc: file.replace(".schema.json", ""), name: pointer };
+};
+
+const checkName = (schemaRef: string): string =>
+  `check${pascal(definitionOf(schemaRef).name)}`;
+
+const typeName = (schemaRef: string): string =>
+  `T.${pascal(definitionOf(schemaRef).name)}`;
+
+const messageText = (r: Ref): string =>
+  `{ kind: ${JSON.stringify(r.kind)}, check: ${checkName(r.schemaRef)} }`;
+
+function routeText(route: PlannedRoute): string {
+  const lines = [
+    `  ${JSON.stringify(route.name)}: {`,
+    `    name: ${JSON.stringify(route.name)},`,
+    `    opIds: ${JSON.stringify(route.opIds)},`,
+    `    endpoints: ${JSON.stringify(route.endpoints)},`,
+    `    version: ${route.version},`,
+    `    idempotencyClass: ${JSON.stringify(route.idempotencyClass)},`,
+  ];
+  if (route.capability !== undefined)
+    lines.push(`    capability: ${JSON.stringify(route.capability)},`);
+  if (route.request !== undefined)
+    lines.push(`    request: ${messageText(route.request)},`);
+  lines.push(
+    `    replies: [${route.replies.map(messageText).join(", ")}],`,
+    `    deliveries: [${route.deliveries.map(messageText).join(", ")}],`,
+    "  },",
+  );
+  return lines.join("\n");
+}
+
+/** One binding's module: its calls' types, and its routes with the validators they name. */
+export function bindingModule(binding: PlannedBinding): string {
+  const { name } = binding.declaration;
+  const refs = binding.routes.flatMap((r) => [
+    ...(r.request ? [r.request] : []),
+    ...r.replies,
+    ...r.deliveries,
+  ]);
+  const imports = [...new Set(refs.map((r) => r.schemaRef))]
+    .sort()
+    .map((schemaRef) => {
+      const def = definitionOf(schemaRef);
+      return `import { Check as ${checkName(schemaRef)} } from "../validators/${def.doc}/${def.name}.js";`;
+    });
+  const calls = binding.routes
+    .filter((r) => r.request !== undefined)
+    .map((r) => {
+      const reply = [
+        ...new Set(r.replies.map((m) => typeName(m.schemaRef))),
+      ].join(" | ");
+      return `  ${JSON.stringify(r.name)}: { request: ${typeName((r.request as Ref).schemaRef)}; reply: ${reply} };`;
+    });
+  const callsType = `${pascal(name)}Calls`;
+  return [
+    HEADER,
+    `// ${binding.declaration.client}`,
+    'import type { AudienceBinding } from "../../../src/contract/binding-runtime.ts";',
+    'import type * as T from "../types.ts";',
+    ...imports,
+    "",
+    `/** The calls the ${name} binding may make, with their request and reply types. */`,
+    // A type alias, not an interface, so it meets `CallMap`'s index signature.
+    `export type ${callsType} = {`,
+    ...calls,
+    "};",
+    "",
+    `/** The routes the ${name} binding holds; no other route can be written or read through it. */`,
+    `export const ${name}: AudienceBinding<${callsType}> = {`,
+    `  name: ${JSON.stringify(name)},`,
+    "  routes: {",
+    ...binding.routes.map((r) => routeText(r).replace(/^/gm, "  ")),
+    "  },",
+    "};",
+    "",
+  ].join("\n");
+}

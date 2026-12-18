@@ -5,7 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./contract": "./src/contract/entry.ts"
+    "./contract": "./src/contract/entry.ts",
+    "./bindings/browser": "./src/bindings/browser.ts",
+    "./bindings/host": "./src/bindings/host.ts",
+    "./bindings/integration": "./src/bindings/integration.ts",
+    "./bindings/cli": "./src/bindings/cli.ts",
+    "./bindings/mcp": "./src/bindings/mcp.ts",
+    "./bindings/worker": "./src/bindings/worker.ts"
   },
   "scripts": {
     "generate": "bun scripts/generate.ts && bun ../../tools/packages/task.ts generate",

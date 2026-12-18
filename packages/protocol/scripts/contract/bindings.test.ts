@@ -1,0 +1,296 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { browser } from "../../src/bindings/browser.ts";
+import {
+  type AudienceBinding,
+  createClient,
+  type Peer,
+  readDelivery,
+  readReply,
+  readRequest,
+  type Wire,
+  writeReply,
+  writeRequest,
+} from "../../src/contract/binding-runtime.ts";
+import {
+  BINDINGS,
+  type BindingDeclaration,
+} from "../../src/contract/bindings.ts";
+import { DOCUMENTS, registry } from "../../src/contract/index.ts";
+import { bindingPlan } from "./bindings.ts";
+
+const GENERATED = join(import.meta.dir, "..", "..", "generated", "contract");
+const PEER: Peer = { versions: [1], capabilities: ["work.read"] };
+
+const plan = (decls: readonly BindingDeclaration[] = BINDINGS) =>
+  bindingPlan(DOCUMENTS, registry, decls);
+
+const declared = (
+  name: string,
+  change: Partial<BindingDeclaration>,
+): BindingDeclaration[] =>
+  BINDINGS.map((d) => (d.name === name ? { ...d, ...change } : d));
+
+test("the declarations give six bindings and no problem", () => {
+  const { bindings, problems } = plan();
+  expect(problems).toEqual([]);
+  expect(bindings.map((b) => b.declaration.name)).toEqual([
+    "browser",
+    "host",
+    "integration",
+    "cli",
+    "mcp",
+    "worker",
+  ]);
+  for (const b of bindings) expect(b.routes.length).toBeGreaterThan(0);
+});
+
+test("the browser binding holds no host, local or webhook route", () => {
+  const routes = plan().bindings.find(
+    (b) => b.declaration.name === "browser",
+  )?.routes;
+  const listeners = new Set(
+    routes?.flatMap((r) => r.endpoints.map((e) => e.listener)),
+  );
+  expect([...listeners].sort()).toEqual(["auth", "feed"]);
+  for (const route of routes ?? [])
+    for (const e of route.endpoints) expect(e.path).not.toStartWith("/v1/");
+});
+
+describe("the generator refuses", () => {
+  test("a browser binding that admits the host listener", () => {
+    const { problems } = plan(
+      declared("browser", { listeners: ["feed", "auth", "host"] }),
+    );
+    expect(problems.join("\n")).toContain(
+      "binding browser admits the host listener it must never reach",
+    );
+  });
+
+  test("a binding naming an operation the registry does not hold", () => {
+    const { problems } = plan(declared("host", { exclude: ["OP-HOST-99"] }));
+    expect(problems.join("\n")).toContain(
+      "binding host names OP-HOST-99, which the registry does not hold",
+    );
+  });
+
+  test("a message-bearing route no binding admits", () => {
+    const { problems } = plan(BINDINGS.filter((d) => d.name !== "worker"));
+    expect(problems.join("\n")).toContain(
+      "OP-WORK-02 pickup.execute (stdio  on local, dispatcher-to-worker) carries messages but no binding admits it",
+    );
+  });
+
+  test("two routes of one binding sharing a name with different messages", () => {
+    const merged = declared("host", { exclude: [] });
+    const reg = {
+      ...registry,
+      operations: registry.operations.map((op) =>
+        op.opId === "OP-SRC-05" ? { ...op, requestKind: "host.status" } : op,
+      ),
+    };
+    const { problems } = bindingPlan(DOCUMENTS, reg, merged);
+    expect(problems.join("\n")).toContain(
+      "both name the route host.status with different messages",
+    );
+  });
+});
+
+test("each binding module imports only the validators its routes name", () => {
+  for (const { declaration, routes } of plan().bindings) {
+    const text = readFileSync(
+      join(GENERATED, "bindings", `${declaration.name}.ts`),
+      "utf8",
+    );
+    const runtime = [
+      ...text.matchAll(/^import (?!type )[^;]* from "([^"]+)";/gm),
+    ]
+      .map((m) => m[1] as string)
+      .sort();
+    const named = [
+      ...new Set(
+        routes.flatMap((r) =>
+          [
+            ...(r.request ? [r.request] : []),
+            ...r.replies,
+            ...r.deliveries,
+          ].map((m) => {
+            const [file = "", def = ""] = m.schemaRef.split("#/$defs/");
+            return `../validators/${file.replace(".schema.json", "")}/${def}.js`;
+          }),
+        ),
+      ),
+    ].sort();
+    expect(runtime).toEqual(named);
+  }
+});
+
+/** A binding with one call and one delivery whose checks accept any message of their kind. */
+const toy: AudienceBinding<{
+  "toy.call": {
+    request: { kind: string; v: number; n: number };
+    reply: unknown;
+  };
+}> = {
+  name: "toy",
+  routes: {
+    "toy.call": {
+      name: "toy.call",
+      opIds: ["OP-TOY-01"],
+      endpoints: [
+        {
+          method: "POST",
+          path: "/toy",
+          listener: "feed",
+          direction: "client-to-hub",
+        },
+      ],
+      version: 1,
+      idempotencyClass: "read-idempotent",
+      capability: "work.read",
+      request: {
+        kind: "toy.call",
+        check: (v) => (v as { n?: unknown }).n === 1,
+      },
+      replies: [{ kind: "toy.done", check: () => true }],
+      deliveries: [],
+    },
+    "toy.event": {
+      name: "toy.event",
+      opIds: ["OP-TOY-02"],
+      endpoints: [
+        {
+          method: "POST",
+          path: "/toy",
+          listener: "feed",
+          direction: "hub-to-client",
+        },
+      ],
+      version: 1,
+      idempotencyClass: "read-idempotent",
+      replies: [],
+      deliveries: [{ kind: "toy.event", check: () => true }],
+    },
+  },
+};
+
+const good = { kind: "toy.call", v: 1, n: 1 };
+
+describe("a client refuses before calling its transport", () => {
+  const calls: Wire[] = [];
+  const transport = async (wire: Wire) => {
+    calls.push(wire);
+    return JSON.stringify({ kind: "toy.done", v: 1 });
+  };
+
+  test("a route of another audience", async () => {
+    calls.length = 0;
+    const client = createClient(browser, PEER, transport);
+    // @ts-expect-error the browser binding has no host route
+    const out = await client.call("work.claim", { kind: "work.claim", v: 1 });
+    expect(out).toMatchObject({ ok: false, code: "not-found" });
+    expect(calls).toEqual([]);
+  });
+
+  test("a version the peer does not accept", async () => {
+    calls.length = 0;
+    const client = createClient(toy, { ...PEER, versions: [2] }, transport);
+    expect(await client.call("toy.call", good)).toMatchObject({
+      ok: false,
+      code: "version-incompatible",
+    });
+    expect(
+      await createClient(toy, PEER, transport).call("toy.call", {
+        ...good,
+        v: 2,
+      }),
+    ).toMatchObject({ ok: false, code: "version-incompatible" });
+    expect(calls).toEqual([]);
+  });
+
+  test("a capability the caller was not granted", async () => {
+    calls.length = 0;
+    const client = createClient(toy, { versions: [1] }, transport);
+    expect(await client.call("toy.call", good)).toMatchObject({
+      ok: false,
+      code: "outside-scope",
+    });
+    const hold = await createClient(browser, PEER, transport).call(
+      "work.hold",
+      { kind: "work.hold", v: 1 } as never,
+    );
+    expect(hold).toMatchObject({ ok: false, code: "outside-scope" });
+    expect(calls).toEqual([]);
+  });
+
+  test("a request that fails its schema, and a listener the route is not on", async () => {
+    calls.length = 0;
+    const client = createClient(toy, PEER, transport);
+    expect(await client.call("toy.call", { ...good, n: 2 })).toMatchObject({
+      ok: false,
+      code: "invalid-request",
+    });
+    expect(
+      await createClient(toy, PEER, transport, "host").call("toy.call", good),
+    ).toMatchObject({ ok: false, code: "not-found" });
+    expect(calls).toEqual([]);
+  });
+
+  test("and sends a request it admits", async () => {
+    calls.length = 0;
+    const out = await createClient(toy, PEER, transport).call("toy.call", good);
+    expect(out).toMatchObject({ ok: true, name: "toy.call" });
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("a responder", () => {
+  const wire = (body: unknown, path = "/toy"): Wire => ({
+    method: "POST",
+    path,
+    listener: "feed",
+    direction: "client-to-hub",
+    body: JSON.stringify(body),
+  });
+
+  test("reads an admitted request and refuses everything else", () => {
+    expect(readRequest(toy, wire(good), PEER)).toMatchObject({
+      ok: true,
+      name: "toy.call",
+    });
+    expect(readRequest(toy, wire(good, "/v1/work/claim"), PEER)).toMatchObject({
+      ok: false,
+      code: "not-found",
+    });
+    expect(readRequest(toy, { ...wire(good), body: "{" }, PEER)).toMatchObject({
+      ok: false,
+      code: "invalid-request",
+    });
+    expect(readRequest(toy, wire(good), { versions: [1] })).toMatchObject({
+      ok: false,
+      code: "outside-scope",
+    });
+  });
+
+  test("writes only a reply or delivery its route declares", () => {
+    expect(writeReply(toy, "toy.call", { kind: "toy.done" })).toMatchObject({
+      ok: true,
+    });
+    expect(writeReply(toy, "toy.call", { kind: "toy.event" })).toMatchObject({
+      ok: false,
+      code: "invalid-reply",
+    });
+    expect(readReply(toy, "toy.call", "not json")).toMatchObject({
+      ok: false,
+      code: "invalid-reply",
+    });
+    expect(
+      readDelivery(toy, "toy.event", JSON.stringify({ kind: "toy.event" })),
+    ).toMatchObject({ ok: true });
+    expect(writeRequest(toy, "toy.event", good, PEER)).toMatchObject({
+      ok: false,
+      code: "not-found",
+    });
+  });
+});

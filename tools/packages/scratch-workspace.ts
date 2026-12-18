@@ -4,19 +4,23 @@
 // `plugin/` are links to the checkout's, and `node_modules` is a directory of
 // links to the checkout's installed packages with its own `@jig` links and its
 // own empty cache, so a build in the copy never writes to the checkout and
-// never shares its cache.
+// never shares its cache. A registry package a workspace package depends on is
+// copied, not linked: the bundler follows a link to the checkout for the
+// package's own relative imports, and the build would read outside the copy.
 import {
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   symlinkSync,
   appendFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isRecord } from "../../lib/record.ts";
 import { git } from "../plugin/artifact.ts";
 
 /** Root files a build reads. */
@@ -56,9 +60,24 @@ function linkShared(checkout: string, dest: string): void {
     symlinkSync(join(checkout, shared), join(dest, shared), "dir");
 }
 
+/** The registry packages the copy's workspace packages list as dependencies. */
+function workspaceDependencies(dest: string): Set<string> {
+  const names = new Set<string>();
+  for (const pkg of readdirSync(join(dest, "packages"))) {
+    const manifest = join(dest, "packages", pkg, "package.json");
+    if (!existsSync(manifest)) continue;
+    const parsed: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+    const deps = isRecord(parsed) ? parsed.dependencies : undefined;
+    for (const [name, version] of Object.entries(isRecord(deps) ? deps : {}))
+      if (!String(version).startsWith("workspace:")) names.add(name);
+  }
+  return names;
+}
+
 function linkModules(checkout: string, dest: string): void {
   const modules = join(dest, "node_modules");
   mkdirSync(join(modules, "@jig"), { recursive: true });
+  const copied = workspaceDependencies(dest);
   for (const entry of readdirSync(join(checkout, "node_modules"))) {
     if (
       entry === "@jig" ||
@@ -66,7 +85,13 @@ function linkModules(checkout: string, dest: string): void {
       entry.startsWith(".old_modules")
     )
       continue;
-    symlinkSync(join(checkout, "node_modules", entry), join(modules, entry));
+    const from = join(checkout, "node_modules", entry);
+    if (copied.has(entry))
+      cpSync(from, join(modules, entry), {
+        recursive: true,
+        dereference: true,
+      });
+    else symlinkSync(from, join(modules, entry));
   }
   for (const pkg of readdirSync(join(dest, "packages"), {
     withFileTypes: true,

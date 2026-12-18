@@ -982,6 +982,14 @@ make, use the entry's term instead.
   current and every required fact reaches its reader, every stored record
   kind is registered, no conflict is open and the regression cases hold.
   See [`verify-hub-freeze.ts`](tools/design/verify-hub-freeze.ts).
+- <a id="audience-binding"></a>**Audience binding** — the generated part of
+  a shared contract that one kind of client builds in: only the routes its
+  boundary allows (the browser's viewer routes, an enrolled host's routes,
+  a local worker's channel), the validators those routes name, and a
+  runtime that refuses another audience's route, an incompatible version or
+  a missing capability before anything is sent. A client built from one
+  binding cannot issue another's calls. See
+  [the packages' audience bindings](packages/README.md#audience-bindings).
 - <a id="workload-mix"></a>**Workload mix** — how much of each kind of work
   (features, documentation, fixes) a window holds. A window with more of a
   kind that always conflicts more shows a higher share without any change in

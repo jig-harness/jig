@@ -784,6 +784,45 @@ export async function verifyHubContract(
   return report;
 }
 
+/**
+ * Valid samples for each named definition, from the fixtures and traces or
+ * built from its schema: what another check sends through the generated
+ * bindings. Expects the generated validators to be in place.
+ */
+export async function definitionSamples(
+  root: string,
+  names: readonly string[],
+  failures: string[],
+): Promise<Map<string, unknown[]>> {
+  const j = await judges(root, DOCUMENTS, failures);
+  const harvested = new Map<string, unknown[]>();
+  fixtures(root, j, harvested, failures);
+  traces(root, j, harvested, failures);
+  const report: ContractReport = {
+    failures,
+    counts: {
+      definitions: 0,
+      fixtures: 0,
+      valid: 0,
+      hostile: 0,
+      opaque: 0,
+      synthesized: 0,
+    },
+    timings: {},
+  };
+  return new Map(
+    names.map((name) => {
+      const schema = j.defs.get(name);
+      return [
+        name,
+        schema === undefined
+          ? []
+          : samplesFor(name, schema, j, harvested, report),
+      ];
+    }),
+  );
+}
+
 /** Runs the check and prints its report; the exit code, which is 1 on any failure. */
 async function main(): Promise<number> {
   const root = resolve(import.meta.dir, "..", "..");

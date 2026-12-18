@@ -860,7 +860,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   package-hub:
     title: "Stand-in hub server package"
@@ -871,7 +871,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   package-app:
     title: "Stand-in hub app package"
@@ -882,7 +882,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   package-dispatcher:
     title: "Stand-in dispatcher package and its replay"
@@ -893,7 +893,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   package-integration:
     title: "Stand-in integration runtime package"
@@ -904,7 +904,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/"
 
   packages-shared:
     title: "The stand-in packages' shared files: boundary map, base config, README"
