@@ -52,8 +52,9 @@ const SHOWN = 20;
 /**
  * Runs `run` again under the bounded runner the original used (its deadline,
  * its process-tree cleanup) and says why the repeat cannot stand in for the
- * first run, if it cannot: it timed out, was cut off or could not start, or
- * ended with a different exit than the first run's trace shows.
+ * first run, if it cannot: it timed out, was killed or left processes
+ * running, was cut off or could not start, or ended with a different exit
+ * than the first run's trace shows.
  */
 async function repeatTraced(
   run: TracedCommand,
@@ -71,6 +72,9 @@ async function repeatTraced(
   if (result.timedOut) return "timed out";
   if (result.cannotParse) return "could not be parsed by the shell";
   if (result.incomplete) return "had its output cut off before it ended";
+  // The runner reports -1 for a command it killed or whose process tree it
+  // could not clean up, even when the first process ended with its own code.
+  if (result.exitCode === -1) return "was killed or left processes running";
   const after = exitNow();
   if (after === undefined) return "left a trace that does not show it ending";
   if (after !== before) return `exited ${after}, not the first run's ${before}`;
