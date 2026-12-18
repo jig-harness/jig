@@ -161,7 +161,7 @@ the replay, live checks, release verification, signing and publication are
 `cache: false`. The key holds the lockfile, the tool versions (`mise.toml`),
 the shared configuration, the build scripts and the platform with the Bun version
 that runs the tasks (`JIG_PACKAGES_PLATFORM`, for example
-`linux-x64-bun1.5.0`). The cache is local, in `node_modules/.cache/turbo`
+`linux-x64-bun<version>`). The cache is local, in `node_modules/.cache/turbo`
 (a worktree never shares the main checkout's), with no remote cache, no
 telemetry, no update notice and no daemon. `cache-policy.ts` fails a never-cached
 task that is cacheable, a package script with no declared task, and a cached
