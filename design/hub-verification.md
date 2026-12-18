@@ -14,15 +14,15 @@ same rule. The evidence travels with the change.
 ## What a change must show
 
 Today [Jig's models](../formal/README.md) include [Lean 4](../GLOSSARY.md#lean)
-proofs for delegated merge and drive leases. Their generated examples
-run against real [TypeScript](../GLOSSARY.md). The dashboard settlement proofs have no
+proofs for delegated merge and drive leases. The drive lease examples
+run against real [TypeScript](../GLOSSARY.md); the delegated-merge examples
+have no replay on `hub-1.0`, where the code they ran against leaves the tree. The dashboard settlement proofs have no
 such replay yet. The [Linux job](../.github/workflows/gates.yml) checks
 proofs and fresh examples when the formal area is selected. The
-[Quint](../GLOSSARY.md#quint) check for delegated merge can already
-[replay a crash](../tools/formal/delegated-merge-traces.test.ts) across
-processes. Running [the checker](../tools/formal/check-quint.sh) itself
-is a separate step outside that job. Contributors can replay the examples
-with `bun test ./tools/formal/` without installing the proof tools.
+[Quint](../GLOSSARY.md#quint) check for delegated merge runs through
+[the checker script](../tools/formal/check-quint.sh), a separate step outside
+that job. Contributors can replay the drive lease examples with
+`bun test ./tools/formal/` without installing the proof tools.
 
 Keep the [existing gates](../CONTRIBUTING.md#quality-gates). In continuous
 integration ([CI](../GLOSSARY.md)), require every applicable row below on
