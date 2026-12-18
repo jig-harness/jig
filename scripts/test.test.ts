@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -94,6 +100,75 @@ test("the run cost ignores passthrough arguments and option values", () => {
   expect(cost(["--bail=2", "--parallel=16"])).toBe("16");
   expect(cost(["--parallel=2", "-t", "x"])).toBe("2");
   expect(cost(["--timings", "--parallel=2"])).toBe("4");
+});
+
+test("a short run takes a smaller lock share that grows with its file count, while a full suite keeps its full share", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-lock-cost-"));
+  try {
+    const files: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const file = join(root, `suite-${i}.test.ts`);
+      writeFileSync(file, "");
+      files.push(file);
+    }
+    const fullLinux = Number(lockEnv({}, "linux", [], root).LOCK_RUN_COST);
+    const fullWin = Number(lockEnv({}, "win32", [], root).LOCK_RUN_COST);
+    expect(fullLinux).toBe(4);
+    expect(fullWin).toBe(1);
+
+    const oneLinux = Number(
+      lockEnv({}, "linux", files.slice(0, 1), root).LOCK_RUN_COST,
+    );
+    const fiveLinux = Number(
+      lockEnv({}, "linux", files.slice(0, 5), root).LOCK_RUN_COST,
+    );
+    const eightLinux = Number(
+      lockEnv({}, "linux", files.slice(0, 8), root).LOCK_RUN_COST,
+    );
+    const sixteenLinux = Number(
+      lockEnv({}, "linux", files.slice(0, 16), root).LOCK_RUN_COST,
+    );
+    expect(oneLinux).toBeGreaterThan(0);
+    expect(oneLinux).toBeLessThan(fiveLinux);
+    expect(fiveLinux).toBeLessThan(eightLinux);
+    expect(eightLinux).toBeLessThan(sixteenLinux);
+    expect(fiveLinux).toBeLessThan(fullLinux);
+    expect(sixteenLinux).toBe(fullLinux);
+
+    const fiveWin = Number(
+      lockEnv({}, "win32", files.slice(0, 5), root).LOCK_RUN_COST,
+    );
+    expect(fiveWin).toBeGreaterThan(0);
+    expect(fiveWin).toBeLessThan(fullWin);
+
+    // A scoped directory of 5 files scales down too; sharding scales by per-shard count.
+    const smallDir = join(root, "small");
+    mkdirSync(smallDir);
+    for (let i = 0; i < 5; i++) {
+      writeFileSync(join(smallDir, `t-${i}.test.ts`), "");
+    }
+    expect(Number(lockEnv({}, "linux", [smallDir], root).LOCK_RUN_COST)).toBe(
+      fiveLinux,
+    );
+    expect(
+      Number(lockEnv({}, "linux", ["--shard=1/4", root], root).LOCK_RUN_COST),
+    ).toBeLessThan(fullLinux);
+    expect(
+      Number(lockEnv({}, "linux", ["--shard=1/4"], root).LOCK_RUN_COST),
+    ).toBe(fullLinux);
+
+    // Non-path substring patterns fall back conservatively to the full worker cost,
+    // and explicit LOCK_RUN_COST always overrides.
+    expect(
+      Number(lockEnv({}, "linux", ["nonexistent-filter"], root).LOCK_RUN_COST),
+    ).toBe(fullLinux);
+    expect(
+      lockEnv({ LOCK_RUN_COST: "2" }, "linux", files.slice(0, 5), root)
+        .LOCK_RUN_COST,
+    ).toBe("2");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("JIG_TEST_TIMINGS and JIG_TEST_UPDATE_TIMINGS add --timings flags unless caller already set them", () => {

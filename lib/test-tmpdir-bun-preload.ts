@@ -38,9 +38,18 @@
 import { afterAll } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setDefaultLedgerPath } from "../plugin/shared/outbound/ledger.ts";
-import { closeDatabase } from "../plugin/shared/records/db.ts";
 import { scopeTestTmpdir } from "./test-tmpdir.ts";
+
+// Shared global keys read by `plugin/shared/outbound/ledger.ts` and registered
+// by `plugin/shared/records/db.ts` when loaded, so test startup does not import
+// either module (or SQLite) into every test process.
+const DEFAULT_LEDGER_PATH_KEY = Symbol.for("jig.outbound-ledger.default-path");
+const CLOSE_DATABASE_KEY = Symbol.for("jig.records.close-database");
+
+type PreloadGlobals = typeof globalThis & {
+  [DEFAULT_LEDGER_PATH_KEY]?: string;
+  [CLOSE_DATABASE_KEY]?: Set<(path: string) => void>;
+};
 
 process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ??= join(
   homedir(),
@@ -52,9 +61,11 @@ process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ??= join(
 const scope = scopeTestTmpdir({ fixtureStartup: true });
 // Fake transport calls still exercise SQLite, within this test cycle's scope.
 const ledgerPath = join(scope.root, "outbound-budget.sqlite");
-setDefaultLedgerPath(ledgerPath);
+const globals = globalThis as PreloadGlobals;
+globals[DEFAULT_LEDGER_PATH_KEY] = ledgerPath;
 afterAll(() => {
-  closeDatabase(ledgerPath);
-  setDefaultLedgerPath(null);
+  for (const close of globals[CLOSE_DATABASE_KEY] ?? []) close(ledgerPath);
+  if (globals[DEFAULT_LEDGER_PATH_KEY] === ledgerPath)
+    delete globals[DEFAULT_LEDGER_PATH_KEY];
   scope.release();
 });

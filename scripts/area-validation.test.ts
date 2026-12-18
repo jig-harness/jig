@@ -14,6 +14,7 @@ import {
   MAX_SHARDS,
   MAX_TEST_PATHS_LENGTH,
   ownTestsProblems,
+  runsWholeSuite,
   separateSuites,
   TEST_PATH,
   untestedFiles,
@@ -26,7 +27,12 @@ import {
   readCatalog,
   validDocument,
 } from "./change-areas.ts";
-import { fileReader, NO_REACH, type TestReach } from "./test-reach.ts";
+import {
+  fileReader,
+  NO_REACH,
+  type TestReach,
+  testReach,
+} from "./test-reach.ts";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -483,6 +489,25 @@ test("on Jig's catalog a test preload runs every shard and every separate suite"
   );
   expect(testsOf(matrix)).toEqual(wholeSuite);
   expect(areas).toEqual(expect.arrayContaining(["drive-pr", "website"]));
+});
+
+test("on Jig's catalog a change to plugin/shared/outbound/budget.ts selects the tests that reach it, not the whole suite", () => {
+  const target = "plugin/shared/outbound/budget.ts";
+  const reach = testReach([target], tracked, cachedReader);
+  expect(reach.everyRun).toEqual([]);
+  const plan = planOf(target);
+  expect(runsWholeSuite(plan.matrix)).toBe(false);
+  const legs = testsOf(plan.matrix);
+  expect(legs.length).toBeGreaterThan(0);
+  for (const leg of legs) {
+    expect(leg.paths).toBeDefined();
+    expect(leg.paths?.split(" ")).toContain("./plugin/shared/__tests__/");
+  }
+  const preload = planOf("lib/test-tmpdir-bun-preload.ts");
+  expect(runsWholeSuite(preload.matrix)).toBe(true);
+  expect(preload.areas).toEqual(
+    expect.arrayContaining(["drive-pr", "website"]),
+  );
 });
 
 test("Jig's catalog is refused when an own-tests command takes another shape", () => {

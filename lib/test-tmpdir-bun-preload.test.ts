@@ -301,4 +301,8 @@ test("ledger isolation", () => {
     stderr: "pipe",
   });
   expectSpawnExit(child, 0);
+  expect(child.stderr.toString()).not.toContain(
+    "[test-tmpdir] could not remove",
+  );
+  expect(readdirSync(systemTmp)).toEqual([]);
 });

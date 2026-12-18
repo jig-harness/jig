@@ -831,6 +831,17 @@ export function closeDatabase(path: string): void {
   connections.delete(path);
 }
 
+// Allow a test harness preload to close cached SQLite connections in this realm
+// at teardown without importing this module at startup.
+const closeDatabaseKey = Symbol.for("jig.records.close-database");
+const closeDatabaseGlobals = globalThis as typeof globalThis & {
+  [closeDatabaseKey]?: Set<(path: string) => void>;
+};
+const closeDatabaseClosers =
+  closeDatabaseGlobals[closeDatabaseKey] ?? new Set();
+closeDatabaseClosers.add(closeDatabase);
+closeDatabaseGlobals[closeDatabaseKey] = closeDatabaseClosers;
+
 /** The schema version of the database at `path`, read without migrating it; `null` when it cannot be read. */
 export function schemaVersion(path: string): number | null {
   if (sourceDatabaseRefusal(path) !== null) return null;
