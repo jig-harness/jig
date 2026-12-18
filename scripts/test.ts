@@ -452,6 +452,7 @@ if (import.meta.main)
           report,
           process.env,
           audited ? (readSummary(readTail(tail)) ?? null) : undefined,
+          status,
         );
       return suiteStatus(status, report, nightly);
     } finally {

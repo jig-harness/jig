@@ -95,29 +95,67 @@ function failedTests(
 }
 
 /**
- * What bun's closing summary counts beyond the failing cases the JUnit report
- * lists: errors outside any test, and failures the report left out, both of
- * which a test file that failed to load produces. A caller that captured the
+ * What the run's status, bun's closing summary and the JUnit report leave
+ * unexplained: an exit other than bun's status for failing tests, errors
+ * outside any test, and failures the report left out, which a test file that
+ * failed to load produces. `failedCases` counts the report's failed cases as
+ * bun counts them, duplicates of one name included. A caller that captured the
  * output passes the summary, or null when none was found, which cannot be shown
  * complete either; one that did not capture it passes nothing.
  */
 function testRunGaps(
-  listed: number,
+  failedCases: number,
   summary: Summary | null | undefined,
+  status: number | undefined,
 ): string[] {
-  if (summary === undefined) return [];
-  if (summary === null)
-    return ["bun's closing summary is missing from its output"];
   const gaps: string[] = [];
+  if (status !== undefined && status !== TEST_FAILURE_STATUS)
+    gaps.push(
+      `the suite exited ${status}, not ${TEST_FAILURE_STATUS}, the status of failing tests: it was stopped or crashed`,
+    );
+  else if (status !== undefined && failedCases === 0)
+    gaps.push(
+      `the suite exited ${status} but its report records no failing test`,
+    );
+  if (summary === undefined) return gaps;
+  if (summary === null)
+    return [...gaps, "bun's closing summary is missing from its output"];
   if (summary.error > 0)
     gaps.push(
       `bun reported ${summary.error} error(s) outside any test, such as a test file that failed to load`,
     );
-  if (summary.fail > listed)
+  if (summary.fail > failedCases)
     gaps.push(
-      `bun counted ${summary.fail} failure(s) but the report lists ${listed}`,
+      `bun counted ${summary.fail} failure(s) but the report lists ${failedCases}`,
     );
   return gaps;
+}
+
+/** The status bun exits with when tests fail; any other exit is never explained by the report's tests. */
+const TEST_FAILURE_STATUS = 1;
+
+/** The report's failed cases with the gaps its content leaves, or the gap of its being unreadable. */
+function readReport(
+  junitPath: string,
+  job: string | undefined,
+): { tests: TestFailure[]; failedCases: number; gaps: string[] } {
+  try {
+    const report = parseJunitReport(readFileSync(junitPath, "utf8"));
+    return {
+      tests: failedTests(report, job),
+      failedCases: outcomes(report).filter((o) => o.result === "failed").length,
+      gaps: [],
+    };
+  } catch (error) {
+    swallow(error, "selection-audit: could not read the test report");
+    return {
+      tests: [],
+      failedCases: 0,
+      gaps: [
+        `the test report could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      ],
+    };
+  }
 }
 
 /**
@@ -129,22 +167,25 @@ export function recordTestFailures(
   junitPath: string,
   env: Env = process.env,
   summary?: Summary | null,
+  status?: number,
 ): void {
   const dir = env[RESULTS_ENV]?.trim();
   if (!dir) return;
   try {
-    const report = parseJunitReport(readFileSync(junitPath, "utf8"));
     const job =
       env[PRODUCER_ENV] || env.JIG_NIGHTLY_JOB || env.GITHUB_JOB || undefined;
-    const tests = failedTests(report, job);
-    const gaps = testRunGaps(tests.length, summary);
-    if (!tests.length && !gaps.length) return;
+    const read = readReport(junitPath, job);
+    const gaps = [
+      ...read.gaps,
+      ...testRunGaps(read.failedCases, summary, status),
+    ];
+    if (!read.tests.length && !gaps.length) return;
     const step = env.GITHUB_ACTION || undefined;
     writeRecord(dir, "test-failures", {
       kind: "test-failures",
       ...(job ? { job } : {}),
       ...(step ? { step } : {}),
-      tests,
+      tests: read.tests,
       ...(gaps.length ? { gaps } : {}),
     });
   } catch (error) {

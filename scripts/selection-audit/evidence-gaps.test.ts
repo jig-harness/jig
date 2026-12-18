@@ -4,7 +4,12 @@
 // fields were not set, and a replay lookup that failed.
 import { afterAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  spawnSync,
+  withoutLeakyGitEnv,
+} from "../../plugin/shared/guarded-git-spawn.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { extractPackageRun } from "../../tools/packages/audit-record.ts";
 import type { ComputedSelection } from "./compare.ts";
@@ -150,28 +155,110 @@ describe("package failures", () => {
       ranStatus: 0,
     });
 
+  const handlerFinding = (pkg: string, id = "ob-1", handler = "handler.ts") =>
+    `the replay suite of obligation ${id} in ${pkg} does not import ${handler}`;
+
   test("a package whose name prefixes another does not collide", () => {
-    expect(
-      run("the replay suite of ob-1 in @jig/hub-tunnel lacks handler.ts"),
-    ).toEqual({
+    expect(run(handlerFinding("@jig/hub-tunnel"))).toEqual({
       packages: [
         expect.objectContaining({ package: "@jig/hub-tunnel", task: "replay" }),
       ],
       unparsed: [],
     });
-    expect(
-      run("the replay suite of ob-1 in @jig/hub lacks handler.ts.").packages,
-    ).toEqual([expect.objectContaining({ package: "@jig/hub" })]);
+    expect(run(handlerFinding("@jig/hub")).packages).toEqual([
+      expect.objectContaining({ package: "@jig/hub" }),
+    ]);
   });
 
-  test("a failure naming two packages, or none, is recorded as unparsed", () => {
-    const both = run("ob-1 in @jig/hub and @jig/hub-tunnel lacks handler.ts");
-    expect(both.packages).toEqual([]);
-    expect(both.unparsed).toHaveLength(1);
+  test("a key-shaped fragment in the obligation or handler never names the task", () => {
+    const run2 = run(
+      handlerFinding(
+        "@jig/hub",
+        "@jig/hub-tunnel#replay",
+        "a/@jig/hub-tunnel#replay.ts",
+      ),
+    );
+    expect(run2.packages).toEqual([
+      expect.objectContaining({ package: "@jig/hub", task: "replay" }),
+    ]);
+    const leading = extractPackageRun({
+      findings: [
+        {
+          rule: "evidence-failed",
+          problem:
+            "@jig/hub#replay reported failed; see @jig/hub-tunnel#replay",
+          remedy: "fix",
+        },
+      ],
+      evidence: [],
+      required,
+      ranStatus: 0,
+    });
+    expect(leading.packages).toEqual([
+      expect.objectContaining({ package: "@jig/hub", task: "replay" }),
+    ]);
+  });
+
+  test("a failure naming no required package, or an unknown task, is recorded as unparsed", () => {
     const none = run("a handler nobody named lacks handler.ts");
     expect(none.packages).toEqual([]);
     expect(none.unparsed).toEqual([
       "obligation-handler-not-reached: a handler nobody named lacks handler.ts",
+    ]);
+    expect(run(handlerFinding("@jig/other")).unparsed).toHaveLength(1);
+    const unknown = extractPackageRun({
+      findings: [
+        {
+          rule: "evidence-failed",
+          problem: "@jig/x#nope reported failed",
+          remedy: "",
+        },
+      ],
+      evidence: [],
+      required,
+      ranStatus: 0,
+    });
+    expect(unknown.packages).toEqual([]);
+    expect(unknown.unparsed).toHaveLength(1);
+  });
+
+  test("an unreadable evidence file is a gap beside the task failures", () => {
+    const result = extractPackageRun({
+      findings: [
+        {
+          rule: "evidence-unreadable",
+          problem: "an evidence file cannot be read as evidence: x.json",
+          remedy: "rerun",
+        },
+        {
+          rule: "evidence-failed",
+          problem: "@jig/hub#replay reported failed",
+          remedy: "fix",
+        },
+      ],
+      evidence: [],
+      required,
+      ranStatus: 0,
+    });
+    expect(result.packages).toHaveLength(1);
+    expect(result.unparsed).toEqual([
+      "evidence-unreadable: an evidence file cannot be read as evidence: x.json",
+    ]);
+  });
+
+  test("a finding's words are written as literal code, never as a live link", () => {
+    const dir = tempDir("jig-literal-");
+    recordPackageFailures(
+      {
+        findings: [finding("see [x](https://example.invalid) @someone `tick`")],
+        evidence: [],
+        required,
+        ranStatus: 0,
+      },
+      { JIG_SELECTION_AUDIT_RESULTS: dir },
+    );
+    expect(readAuditFailures({ auditDir: dir }).recordedGaps).toEqual([
+      "package task failure not recognised: `` obligation-handler-not-reached: see [x](https://example.invalid) @someone `tick` ``",
     ]);
   });
 
@@ -189,7 +276,7 @@ describe("package failures", () => {
     const failures = readAuditFailures({ auditDir: dir });
     expect(failures.packages).toEqual([]);
     expect(failures.recordedGaps).toEqual([
-      "leg: package task failure not recognised: obligation-handler-not-reached: a handler nobody named lacks handler.ts",
+      "leg: package task failure not recognised: `obligation-handler-not-reached: a handler nobody named lacks handler.ts`",
     ]);
   });
 });
@@ -199,6 +286,7 @@ describe("the tracking issue's native fields", () => {
   const transport = (
     failures: { type?: boolean; priority?: boolean },
     calls: string[][],
+    response?: ReturnType<GhTransport>,
   ): GhTransport => {
     return (args) => {
       calls.push(args);
@@ -211,23 +299,41 @@ describe("the tracking issue's native fields", () => {
         return failures.type
           ? { ok: false, stdout: "", stderr: "type not enabled" }
           : { ok: true, stdout: "{}", stderr: "" };
-      if (endpoint === "graphql")
+      if (endpoint === "graphql") {
+        const query = args.find((a) => a.startsWith("query=")) ?? "";
+        // Only the issue-field mutation is answered as a success, so a query
+        // that drops the update or sets another operation cannot pass.
+        if (
+          !/updateIssue\(/.test(query) ||
+          !/issueFieldUpdates: \[\{fieldName: \$field, operation: SET, value: \$value\}\]/.test(
+            query,
+          )
+        )
+          return { ok: false, stdout: "", stderr: "not the field mutation" };
         return failures.priority
           ? {
               ok: true,
               stdout: '{"errors":[{"message":"no field"}]}',
               stderr: "",
             }
-          : { ok: true, stdout: '{"data":{}}', stderr: "" };
+          : (response ?? {
+              ok: true,
+              stdout: '{"data":{"updateIssue":{"issue":{"id":"I_node"}}}}',
+              stderr: "",
+            });
+      }
       return { ok: false, stdout: "", stderr: `unexpected ${args.join(" ")}` };
     };
   };
-  const create = (failures: { type?: boolean; priority?: boolean }) => {
+  const create = (
+    failures: { type?: boolean; priority?: boolean },
+    response?: ReturnType<GhTransport>,
+  ) => {
     const calls: string[][] = [];
     const port = githubSelectionTracking(
       "example/repo",
       "github-actions[bot]",
-      transport(failures, calls),
+      transport(failures, calls, response),
     );
     return reconcileSelectionMissIssue(port, {
       hasMiss: true,
@@ -240,8 +346,41 @@ describe("the tracking issue's native fields", () => {
     expect(result.warnings).toBeUndefined();
     const graphql = calls.find((c) => c[0] === "graphql");
     expect(graphql).toContain("id=I_node");
-    expect(graphql).toContain(`field=${PRIORITY_FIELD}`);
+    expect(PRIORITY_FIELD).toBe("Priority");
+    expect(graphql).toContain("field=Priority");
     expect(graphql).toContain("value=High");
+  });
+
+  test("an empty, foreign or unreadable mutation answer is a warning", async () => {
+    for (const stdout of [
+      "",
+      "not json",
+      '{"data":{}}',
+      '{"data":{"updateIssue":{"issue":{"id":"other"}}}}',
+    ]) {
+      const { result } = await create({}, { ok: true, stdout, stderr: "" });
+      expect(result.action).toBe("created");
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings?.[0]).toContain("Priority field to High failed");
+    }
+  });
+
+  test("a field update that outlasts its budget leaves the created issue and its report", async () => {
+    const issue = { id: "7", title: "t", body: "b" };
+    const result = await reconcileSelectionMissIssue(
+      {
+        listOpen: async () => [],
+        create: async () => ({ ...issue, nodeId: "I_node" }),
+        comment: async () => undefined,
+        setFields: async () => {
+          throw new Error("deadline spent");
+        },
+      },
+      { hasMiss: true, report: "miss" },
+    );
+    expect(result.action).toBe("created");
+    expect(result.issue).toEqual(issue);
+    expect(result.warnings?.[0]).toContain("deadline spent");
   });
 
   test("a failed type update and a failed priority update are reported", async () => {
@@ -303,6 +442,7 @@ describe("a replay lookup that failed", () => {
         : {
             ok: true,
             stdout: JSON.stringify({
+              total_count: 1,
               workflow_runs: [
                 { id: 5, status: "completed", conclusion: "failure" },
               ],
@@ -318,11 +458,267 @@ describe("a replay lookup that failed", () => {
   test("a run that does not exist is still missing", () => {
     const api: GhTransport = () => ({
       ok: true,
-      stdout: JSON.stringify({ workflow_runs: [] }),
+      stdout: JSON.stringify({ total_count: 0, workflow_runs: [] }),
       stderr: "",
     });
     expect(githubFullRunFetcher("example/repo", api, "token")(sha).status).toBe(
       "missing",
     );
+  });
+});
+
+describe("what a test run's record owes beyond its named failures", () => {
+  const record = (
+    junit: string | undefined,
+    summary: Parameters<typeof recordTestFailures>[2],
+    status: number | undefined,
+  ) => {
+    const dir = tempDir("jig-owed-");
+    const report = join(dir, "junit.xml");
+    if (junit !== undefined) writeFileSync(report, junit);
+    recordTestFailures(
+      report,
+      { JIG_SELECTION_AUDIT_RESULTS: dir, JIG_SELECTION_AUDIT_PRODUCER: "leg" },
+      summary,
+      status,
+    );
+    return readAuditFailures({ auditDir: dir });
+  };
+
+  test("a missing or truncated report is recorded, not dropped", () => {
+    for (const junit of [undefined, "<testsuites><testsuite"]) {
+      const failures = record(junit, { fail: 1, error: 0 }, 1);
+      expect(failures.tests).toEqual([]);
+      expect(failures.producers).toEqual(["leg"]);
+      expect(failures.recordedGaps.join("\n")).toContain(
+        "leg: the test report could not be read",
+      );
+    }
+  });
+
+  test("two failed cases with one name are one failure, and not a gap", () => {
+    const twice = REPORT.replace(
+      '<testcase name="passes" classname="" file="lib/a.test.ts" />',
+      '<testcase name="fails" classname="" file="lib/a.test.ts"><failure type="Error" message="no">no</failure></testcase>',
+    );
+    const failures = record(twice, { fail: 2, error: 0 }, 1);
+    expect(failures.tests.map((t) => t.name)).toEqual(["fails"]);
+    expect(failures.recordedGaps).toEqual([]);
+  });
+
+  test("an abnormal exit is never explained by the tests the report lists", () => {
+    const failures = record(REPORT, { fail: 1, error: 0 }, 137);
+    expect(failures.tests.map((t) => t.name)).toEqual(["fails"]);
+    expect(failures.recordedGaps).toEqual([
+      "leg: the suite exited 137, not 1, the status of failing tests: it was stopped or crashed",
+    ]);
+    expect(record(REPORT, { fail: 1, error: 0 }, 1).recordedGaps).toEqual([]);
+  });
+});
+
+describe("a nightly result the classifier could not explain", () => {
+  test("its unexplained detail is evidence beyond the failures it names", () => {
+    const dir = tempDir("jig-nightly-detail-");
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        job: "nightly (linux)",
+        platform: "linux",
+        status: 1,
+        verdict: "new",
+        newFailures: [{ file: "lib/a.test.ts", name: "fails" }],
+        knownFailures: [],
+        stale: [],
+        detail: "bun reported 1 error(s) outside any test",
+      }),
+    );
+    const failures = readAuditFailures({ nightlyDir: dir });
+    expect(failures.tests.map((t) => t.name)).toEqual(["fails"]);
+    expect(failures.recordedGaps).toEqual([
+      "nightly (linux): bun reported 1 error(s) outside any test",
+    ]);
+  });
+});
+
+describe("a replay that is fed through any fetcher", () => {
+  const sha = "c".repeat(40);
+  const candidate = { sha, parent: "d".repeat(40), subject: "feat: y" };
+  const selection: ComputedSelection = {
+    changedFiles: [],
+    areas: [],
+    wholeTestSuite: false,
+    testDirs: [],
+    testFiles: [],
+    separateSuiteDirs: [],
+    selectedSeparateSuiteDirs: [],
+    allPackages: false,
+    packages: [],
+    packageTasks: [],
+  };
+  const replayed = (api: GhTransport) =>
+    replayCommits(
+      ".",
+      [candidate],
+      githubFullRunFetcher("example/repo", api, "token"),
+      new Map([[sha, selection]]),
+    ).unverified[0]?.reason;
+
+  test("a recorded gap beside a named failure keeps the comparison unverified, once", () => {
+    const failures = {
+      tests: [{ file: "lib/a.test.ts", name: "fails", job: "leg" }],
+      packages: [],
+      unreadable: ["bad.json"],
+      producers: ["leg"],
+      recordedGaps: ["leg: bun counted 2 failure(s) but the report lists 1"],
+    };
+    const result = replayCommits(
+      ".",
+      [candidate],
+      () => ({ status: "failed", failures }),
+      new Map([[sha, selection]]),
+    );
+    const reason = result.unverified[0]?.reason ?? "";
+    expect(reason).toContain("bad.json could not be read");
+    expect(reason.match(/bun counted 2 failure/g)).toHaveLength(1);
+    expect(reason).not.toContain("held no failure records");
+  });
+
+  test("a gap-only record is not also reported as no records", () => {
+    const result = replayCommits(
+      ".",
+      [candidate],
+      () => ({
+        status: "failed",
+        failures: {
+          tests: [],
+          packages: [],
+          unreadable: [],
+          producers: ["leg"],
+          recordedGaps: ["leg: a gap"],
+        },
+      }),
+      new Map([[sha, selection]]),
+    );
+    expect(result.unverified[0]?.reason).not.toContain("no failure records");
+    expect(result.unverified[0]?.reason).toContain("leg: a gap");
+  });
+
+  test("a malformed or incomplete listing never reads as a verdict", () => {
+    const runs =
+      (body: unknown): GhTransport =>
+      () => ({
+        ok: true,
+        stdout: JSON.stringify(body),
+        stderr: "",
+      });
+    const ok = { id: 4, status: "completed", conclusion: "success" };
+    expect(
+      replayed(runs({ total_count: 2, workflow_runs: [ok, { id: "x" }] })),
+    ).toContain("malformed or incomplete");
+    expect(replayed(runs({ total_count: 5, workflow_runs: [ok] }))).toContain(
+      "malformed or incomplete",
+    );
+    expect(replayed(runs({ workflow_runs: [ok] }))).toContain(
+      "malformed or incomplete",
+    );
+    const artifacts =
+      (list: unknown[], total: number): GhTransport =>
+      (args) =>
+        (args[0] ?? "").includes("/artifacts")
+          ? {
+              ok: true,
+              stdout: JSON.stringify({ total_count: total, artifacts: list }),
+              stderr: "",
+            }
+          : {
+              ok: true,
+              stdout: JSON.stringify({
+                total_count: 1,
+                workflow_runs: [
+                  { id: 5, status: "completed", conclusion: "failure" },
+                ],
+              }),
+              stderr: "",
+            };
+    expect(replayed(artifacts([{ id: 1 }], 1))).toContain(
+      "malformed or incomplete",
+    );
+    expect(replayed(artifacts([], 3))).toContain("malformed or incomplete");
+  });
+});
+
+describe("a failed job that never started", () => {
+  test("a record under its name from an earlier attempt does not cover it", () => {
+    const dir = tempDir("jig-attempt-");
+    writeFileSync(
+      join(dir, "test-failures-1.json"),
+      JSON.stringify({
+        kind: "test-failures",
+        job: "leg",
+        tests: [{ file: "lib/a.test.ts", name: "fails", job: "leg" }],
+      }),
+    );
+    const failed = failedProducersFromRun(
+      "example/repo",
+      "9",
+      "2",
+      jobs([
+        { name: "leg", status: "completed", conclusion: "failure", steps: [] },
+      ]),
+      30_000,
+      MAIN_PRODUCER_STEP,
+    );
+    expect(
+      producerEvidenceGaps(readAuditFailures({ auditDir: dir }), failed),
+    ).toEqual([
+      "failed job leg never started in this attempt, so a failure record under its name is from an earlier one",
+    ]);
+  });
+});
+
+describe("scripts/test.ts with a test file that fails to load", () => {
+  const root = resolve(import.meta.dir, "..", "..");
+  const run = (files: Record<string, string>) => {
+    const work = tempDir("jig-load-cli-");
+    const out = join(work, "out");
+    const paths = Object.entries(files).map(([name, body]) => {
+      const path = join(work, name);
+      writeFileSync(path, body);
+      return path;
+    });
+    const ran = spawnSync(
+      process.execPath,
+      [join(root, "scripts/test.ts"), ...paths],
+      {
+        cwd: root,
+        env: {
+          ...withoutLeakyGitEnv(process.env),
+          RESOURCE_LOCK_BYPASS: "1",
+          JIG_SELECTION_AUDIT_RESULTS: out,
+          JIG_SELECTION_AUDIT_PRODUCER: "leg",
+        },
+      },
+    );
+    expectSpawnExit({ ...ran, exitCode: ran.status }, 1);
+    return readAuditFailures({ auditDir: out });
+  };
+  const failing =
+    'import { expect, test } from "bun:test";\ntest("ordinary failure", () => expect(1).toBe(2));\n';
+  const unloadable = 'import "./does-not-exist.ts";\n';
+
+  test("the named failure and the load error are both recorded", () => {
+    const failures = run({
+      "a-fail.test.ts": failing,
+      "b-load.test.ts": unloadable,
+    });
+    expect(failures.tests.map((t) => t.name)).toEqual(["ordinary failure"]);
+    expect(failures.recordedGaps.length).toBeGreaterThan(0);
+  });
+
+  test("a load error alone still leaves a record that names no test", () => {
+    const failures = run({ "b-load.test.ts": unloadable });
+    expect(failures.tests).toEqual([]);
+    expect(failures.producers).toEqual(["leg"]);
+    expect(failures.recordedGaps.length).toBeGreaterThan(0);
   });
 });

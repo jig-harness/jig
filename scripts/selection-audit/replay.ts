@@ -116,15 +116,34 @@ function statusReason(fullRun: FullRunOutcome): string | undefined {
   return undefined;
 }
 
+/**
+ * Why the evidence of a full run is incomplete, from what its records hold:
+ * the one place that describes record contents, so a fetcher reports only
+ * what its transport could not get.
+ */
+function recordReasons(failures: AuditFailures): string[] {
+  const reasons = failures.unreadable.map(
+    (name) => `failure record ${name} could not be read`,
+  );
+  for (const gap of failures.recordedGaps)
+    reasons.push(`failure the records could not name: ${gap}`);
+  if (
+    failures.tests.length +
+      failures.packages.length +
+      failures.recordedGaps.length ===
+    0
+  )
+    reasons.push("the full run's artifacts held no failure records");
+  return reasons;
+}
+
 function unverifiedReasons(fullRun: FullRunOutcome): string[] {
   const reasons: string[] = [...(fullRun.evidenceGaps ?? [])];
   const status = statusReason(fullRun);
   if (status) reasons.unshift(status);
   if (fullRun.failures) {
-    for (const name of fullRun.failures.unreadable)
-      reasons.push(`failure record ${name} could not be read`);
-    if (fullRun.failures.tests.length + fullRun.failures.packages.length === 0)
-      reasons.push("the full run's artifacts held no failure records");
+    for (const reason of recordReasons(fullRun.failures))
+      if (!reasons.includes(reason)) reasons.push(reason);
   }
   return reasons;
 }
@@ -236,19 +255,43 @@ function apiError(what: string, stderr: string): string {
   return `${what} failed: ${stderr.trim() || "no detail"}`;
 }
 
-/** The array a listing response holds under `key`, or why the call gave none. */
-function listing(
+/**
+ * The array a listing response holds under `key`, or why the call gave none.
+ * Every entry must be well formed and the listing complete (`total_count`
+ * equal to what came back): a malformed or missing entry could hide the very
+ * run or artifact the verdict depends on.
+ */
+function listing<T>(
   what: string,
   res: ReturnType<GhTransport>,
   key: string,
-): Lookup<unknown[]> {
+  isEntry: (item: unknown) => item is T,
+): Lookup<T[]> {
   if (!res.ok) return { ok: false, error: apiError(what, res.stderr) };
   const value = parseJsonSafe(res.stdout);
   const items = isRecord(value) ? value[key] : undefined;
-  if (!Array.isArray(items))
+  if (!isRecord(value) || !Array.isArray(items))
     return { ok: false, error: `${what} returned an unreadable response` };
+  if (value.total_count !== items.length || !items.every(isEntry))
+    return {
+      ok: false,
+      error: `${what} returned a malformed or incomplete listing`,
+    };
   return { ok: true, value: items };
 }
+
+const isRunSummary = (r: unknown): r is WorkflowRunSummary =>
+  isRecord(r) &&
+  typeof r.id === "number" &&
+  typeof r.status === "string" &&
+  (r.conclusion === null || typeof r.conclusion === "string") &&
+  (r.run_attempt === undefined || typeof r.run_attempt === "number");
+
+const isArtifactSummary = (a: unknown): a is ArtifactSummary =>
+  isRecord(a) &&
+  typeof a.id === "number" &&
+  typeof a.name === "string" &&
+  (a.expired === undefined || typeof a.expired === "boolean");
 
 function latestCompletedRun(
   repository: string,
@@ -258,23 +301,15 @@ function latestCompletedRun(
   const what = `listing the gates.yml push runs for ${sha.slice(0, 12)}`;
   const res = api(
     [
-      `repos/${repository}/actions/workflows/gates.yml/runs?head_sha=${encodeURIComponent(sha)}&event=push&branch=main&per_page=10`,
+      `repos/${repository}/actions/workflows/gates.yml/runs?head_sha=${encodeURIComponent(sha)}&event=push&branch=main&per_page=100`,
     ],
     API_DEADLINE_MS,
   );
-  const list = listing(what, res, "workflow_runs");
+  const list = listing(what, res, "workflow_runs", isRunSummary);
   if (!list.ok) return list;
-  const runs = list.value.filter(
-    (r): r is WorkflowRunSummary =>
-      isRecord(r) &&
-      typeof r.id === "number" &&
-      typeof r.status === "string" &&
-      (r.conclusion === null || typeof r.conclusion === "string") &&
-      (r.run_attempt === undefined || typeof r.run_attempt === "number"),
-  );
   return {
     ok: true,
-    value: runs
+    value: list.value
       .filter((r) => r.status === "completed")
       .sort((a, b) => b.id - a.id)[0],
   };
@@ -290,17 +325,13 @@ function listAuditArtifacts(
     [`repos/${repository}/actions/runs/${runId}/artifacts?per_page=100`],
     API_DEADLINE_MS,
   );
-  const list = listing(what, res, "artifacts");
+  const list = listing(what, res, "artifacts", isArtifactSummary);
   if (!list.ok) return list;
   return {
     ok: true,
     value: list.value.filter(
-      (a): a is ArtifactSummary =>
-        isRecord(a) &&
-        typeof a.id === "number" &&
-        typeof a.name === "string" &&
-        a.name.startsWith("selection-audit-results-") &&
-        a.expired !== true,
+      (a) =>
+        a.name.startsWith("selection-audit-results-") && a.expired !== true,
     ),
   };
 }
@@ -367,12 +398,7 @@ function downloadRunFailures(
         },
         gaps,
       };
-    const failures = readAuditFailures({ auditDir: work });
-    for (const name of failures.unreadable)
-      gaps.push(`failure record ${name} could not be read`);
-    if (failures.tests.length + failures.packages.length === 0)
-      gaps.push("the full run's artifacts held no failure records");
-    return { failures, gaps };
+    return { failures: readAuditFailures({ auditDir: work }), gaps };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -410,8 +436,14 @@ export function githubFullRunFetcher(
       API_DEADLINE_MS,
       MAIN_PRODUCER_STEP,
     );
+    // The comparison describes what the records hold; this lists what the
+    // job listing adds.
     gaps.push(
-      ...producerEvidenceGaps(downloaded.failures, failed, "the full run's "),
+      ...producerEvidenceGaps(
+        { ...downloaded.failures, recordedGaps: [] },
+        failed,
+        "the full run's ",
+      ),
     );
     return {
       status: "failed",

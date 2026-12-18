@@ -44,9 +44,11 @@ export interface SelectionIssueContent {
 /**
  * A created issue, with what could not be set on it: the issue exists and the
  * miss is reported either way, so a failed type or priority update is carried
- * back rather than thrown.
+ * back rather than thrown. `nodeId` is the issue's GraphQL id, for
+ * `setFields`.
  */
 export interface CreatedSelectionIssue extends TrackerIssue {
+  nodeId?: string;
   warnings?: string[];
 }
 
@@ -57,6 +59,16 @@ export interface SelectionTrackingPort {
     signal?: AbortSignal,
   ): Promise<CreatedSelectionIssue>;
   comment(id: string, body: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * Set the native fields (type, priority) of a created issue, as its own
+   * bounded step after the create: the issue exists whatever this does, so
+   * what it could not set comes back as warnings.
+   */
+  setFields?(
+    issue: CreatedSelectionIssue,
+    content: SelectionIssueContent,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
 }
 
 export interface SelectionTrackingInput {
@@ -74,6 +86,9 @@ export interface SelectionTrackingResult {
   /** Native type or priority updates that failed on a created issue. */
   warnings?: string[];
 }
+
+/** What the native field updates of a created issue may take, apart from the create. */
+const FIELD_UPDATE_DEADLINE_MS = 30_000;
 
 function runBounded<T>(
   deadlineMs: number,
@@ -123,24 +138,51 @@ export async function reconcileSelectionMissIssue(
     );
     return { action: "commented", issue: existing };
   }
+  const content: SelectionIssueContent = {
+    title: input.title ?? SELECTION_AUDIT_TITLE,
+    body: `${SELECTION_AUDIT_MARKER}\n\n${input.report}`,
+    labels: input.labels ?? SELECTION_AUDIT_LABELS,
+    type: input.type ?? "Bug",
+    priority: input.priority ?? "High",
+  };
   const created = await runBounded(deadlineMs, "create", (signal) =>
-    port.create(
-      {
-        title: input.title ?? SELECTION_AUDIT_TITLE,
-        body: `${SELECTION_AUDIT_MARKER}\n\n${input.report}`,
-        labels: input.labels ?? SELECTION_AUDIT_LABELS,
-        type: input.type ?? "Bug",
-        priority: input.priority ?? "High",
-      },
-      signal,
-    ),
+    port.create(content, signal),
   );
-  const { warnings, ...issue } = created;
+  const { warnings: createWarnings = [], nodeId, ...issue } = created;
+  const warnings = [
+    ...createWarnings,
+    ...(await setCreatedFields(
+      port,
+      { ...issue, ...(nodeId ? { nodeId } : {}) },
+      content,
+    )),
+  ];
   return {
     action: "created",
     issue,
-    ...(warnings?.length ? { warnings } : {}),
+    ...(warnings.length ? { warnings } : {}),
   };
+}
+
+/** The field updates of a created issue, each failure (a spent budget too) a warning. */
+async function setCreatedFields(
+  port: SelectionTrackingPort,
+  issue: CreatedSelectionIssue,
+  content: SelectionIssueContent,
+): Promise<string[]> {
+  if (!port.setFields) return [];
+  try {
+    return await runBounded(
+      FIELD_UPDATE_DEADLINE_MS,
+      "field update",
+      (signal) =>
+        port.setFields?.(issue, content, signal) ?? Promise.resolve([]),
+    );
+  } catch (error) {
+    return [
+      `setting the native fields failed: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
 }
 
 function parseCreatedIssue(stdout: string): TrackerIssue & { nodeId?: string } {
@@ -221,12 +263,43 @@ function setPriority(
     "-f",
     `value=${priority}`,
   ]);
-  // GraphQL answers a rejected mutation with an `errors` body and a success status.
-  return set.ok && !/"errors"\s*:/.test(set.stdout)
-    ? []
-    : [
-        `setting the ${PRIORITY_FIELD} field to ${priority} failed: ${set.stderr.trim() || set.stdout.trim() || "no detail"}`,
-      ];
+  const failure = set.ok
+    ? priorityResponseProblem(set.stdout, nodeId)
+    : set.stderr.trim() || set.stdout.trim() || "no detail";
+  return failure
+    ? [`setting the ${PRIORITY_FIELD} field to ${priority} failed: ${failure}`]
+    : [];
+}
+
+/**
+ * Why a mutation answer does not show the priority set on the requested issue,
+ * if it does not: GraphQL answers a rejected mutation with an `errors` body and
+ * a success status, and a success status with an empty or foreign body proves
+ * nothing.
+ */
+function priorityResponseProblem(
+  stdout: string,
+  nodeId: string,
+): string | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    return "the response was not JSON";
+  }
+  if (!isRecord(value)) return "the response was not an object";
+  if (Array.isArray(value.errors) && value.errors.length) return stdout.trim();
+  return updatedIssueId(value) === nodeId
+    ? undefined
+    : "the response did not name the updated issue";
+}
+
+/** The id `data.updateIssue.issue.id` holds in a mutation answer, if it holds one. */
+function updatedIssueId(answer: Record<string, unknown>): unknown {
+  let at: unknown = answer;
+  for (const key of ["data", "updateIssue", "issue", "id"])
+    at = isRecord(at) ? at[key] : undefined;
+  return at;
 }
 
 /**
@@ -269,12 +342,18 @@ export function githubSelectionTracking(
         throw new SelectionTrackingError(
           `GitHub issue create failed: ${created.stderr}`,
         );
-      const { nodeId, ...issue } = parseCreatedIssue(created.stdout);
-      const warnings = [
+      return parseCreatedIssue(created.stdout);
+    },
+    async setFields(issue, content, signal) {
+      const call = withinDeadline(
+        api,
+        signal,
+        (message) => new SelectionTrackingError(message),
+      );
+      return [
         ...setType(call, endpoint, issue.id, content.type),
-        ...setPriority(call, nodeId, content.priority),
+        ...setPriority(call, issue.nodeId, content.priority),
       ];
-      return { ...issue, ...(warnings.length ? { warnings } : {}) };
     },
   };
 }

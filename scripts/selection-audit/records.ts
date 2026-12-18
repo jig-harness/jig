@@ -80,17 +80,23 @@ const isPackageFailure = (value: unknown): value is PackageTaskFailure =>
 const isTextList = (value: unknown): boolean =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
+const isEnvelope = (value: Record<string, unknown>): boolean =>
+  (value.step === undefined || typeof value.step === "string") &&
+  (value.gaps === undefined || isTextList(value.gaps));
+
+const isListOf = (
+  list: unknown,
+  isEntry: (item: unknown) => boolean,
+): boolean => Array.isArray(list) && list.every(isEntry);
+
 function isAuditRecord(value: unknown): value is SelectionAuditRecord {
-  if (!isRecord(value)) return false;
-  if (value.step !== undefined && typeof value.step !== "string") return false;
-  if (value.gaps !== undefined && !isTextList(value.gaps)) return false;
+  if (!isRecord(value) || !isEnvelope(value)) return false;
   if (value.kind === "test-failures")
-    return Array.isArray(value.tests) && value.tests.every(isTestFailure);
-  if (value.kind === "package-failures")
-    return (
-      Array.isArray(value.packages) && value.packages.every(isPackageFailure)
-    );
-  return false;
+    return isListOf(value.tests, isTestFailure);
+  return (
+    value.kind === "package-failures" &&
+    isListOf(value.packages, isPackageFailure)
+  );
 }
 
 /** Producer jobs seen in readable records, and the steps of each that wrote one. */
@@ -217,6 +223,13 @@ function readNightlyFailures(
   unreadable.push(...nightly.unreadable);
   for (const result of nightly.results) {
     if (result.newFailures.length > 0) addProducer(producers, result.job);
+    // A failure the nightly classifier could not explain (a test file that
+    // failed to load, an abnormal exit) is evidence beyond the failures it
+    // names: the named ones never account for the whole run.
+    if (result.detail) {
+      addProducer(producers, result.job);
+      recordedGaps.add(`${result.job}: ${result.detail}`);
+    }
     for (const failure of result.newFailures) {
       const file = normalizePath(failure.file);
       const key = `${file}\0${failure.name}`;
@@ -292,6 +305,11 @@ export interface FailedProducers {
    * steps ended unsuccessfully: each must have left its own failure record.
    */
   failedSteps?: Record<string, number>;
+  /**
+   * Failed producers whose listing holds no steps in the attempt read: they
+   * never started, so no record of theirs can come from that attempt.
+   */
+  neverStarted?: string[];
 }
 
 const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
@@ -325,6 +343,19 @@ function unsuccessfulSteps(job: Record<string, unknown>): number | undefined {
   ).length;
 }
 
+/** Whether a listed job completed unsuccessfully and, where the workflow names one, runs its record step. */
+function isFailedProducer(
+  job: Record<string, unknown>,
+  producerStep: string | undefined,
+): boolean {
+  return (
+    job.status === "completed" &&
+    typeof job.conclusion === "string" &&
+    !PASSING_CONCLUSIONS.has(job.conclusion) &&
+    (producerStep === undefined || isProducerJob(job, producerStep))
+  );
+}
+
 /**
  * Read the failed producer jobs of a workflow run from its job listing. Every
  * failed matrix leg is its own producer named by its job name, so a lost
@@ -354,23 +385,24 @@ export function failedProducersFromRun(
   if (!listed.ok) return { names: [], complete: false, reason: listed.reason };
   const names = new Set<string>();
   const failedSteps: Record<string, number> = {};
-  for (const job of listed.jobs) {
-    if (
-      job.status === "completed" &&
-      typeof job.conclusion === "string" &&
-      !PASSING_CONCLUSIONS.has(job.conclusion) &&
-      (producerStep === undefined || isProducerJob(job, producerStep))
-    ) {
-      const name = job.name as string;
-      names.add(name);
-      const steps = unsuccessfulSteps(job);
-      if (steps !== undefined) failedSteps[name] = steps;
-    }
+  const neverStarted = new Set<string>();
+  for (const job of listed.jobs.filter((j) =>
+    isFailedProducer(j, producerStep),
+  )) {
+    const name = job.name as string;
+    names.add(name);
+    const steps = unsuccessfulSteps(job);
+    if (steps !== undefined) failedSteps[name] = steps;
+    if (Array.isArray(job.steps) && job.steps.length === 0)
+      neverStarted.add(name);
   }
   return {
     names: [...names].sort(compareText),
     complete: true,
     ...(Object.keys(failedSteps).length ? { failedSteps } : {}),
+    ...(neverStarted.size
+      ? { neverStarted: [...neverStarted].sort(compareText) }
+      : {}),
   };
 }
 
@@ -397,6 +429,12 @@ export function producerEvidenceGaps(
   for (const name of failed.names) {
     if (!failures.producers.includes(name)) {
       gaps.push(`failed job ${name} produced no failure records`);
+      continue;
+    }
+    if (failed.neverStarted?.includes(name)) {
+      gaps.push(
+        `failed job ${name} never started in this attempt, so a failure record under its name is from an earlier one`,
+      );
       continue;
     }
     const recorded = failures.producerSteps?.[name];

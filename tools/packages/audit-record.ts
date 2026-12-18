@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Finding } from "../../lib/findings.ts";
+import { inlineCode } from "../../lib/inline-code.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import type { Evidence } from "./evidence.ts";
 import { type EvidenceKey, keyId } from "./select.ts";
@@ -24,6 +25,9 @@ export interface PackageTaskFailure {
 }
 
 /** Rules from reconcile.ts that identify a specific `<pkg>#<task>` failure. */
+/** An evidence file that could not be read: no task is named, and the run's evidence is incomplete. */
+const UNREADABLE_RULE = "evidence-unreadable";
+
 const TASK_FAILURE_RULES = new Set([
   "evidence-missing",
   "evidence-stale",
@@ -35,8 +39,13 @@ const TASK_FAILURE_RULES = new Set([
   "build-output-changed",
 ]);
 
-const TASK_KEY_PATTERN =
-  /(?:^|[\s(`"'])(@?[a-z0-9._-]+(?:\/[a-z0-9._-]+)?)#([a-z0-9:._-]+)(?=$|[\s.,;:)`"'])/;
+/** Where reconcile.ts puts the failed task's key: first, then a space. */
+const LEADING_TASK_KEY =
+  /^(@?[a-z0-9._-]+(?:\/[a-z0-9._-]+)?)#([a-z0-9:._-]+)(?= )/;
+
+/** The package a handler-not-reached finding names, after the obligation and before the handler. */
+const HANDLER_NOT_REACHED_PACKAGE =
+  /^the replay suite of obligation .+ in (\S+) does not import \S+$/;
 
 type AddFailure = (entry: PackageTaskFailure) => void;
 
@@ -63,41 +72,44 @@ function collectEvidenceFailures(
   }
 }
 
-/** Whether `problem` names `pkg` as a whole package name, never as the start of a longer one. */
-function mentionsPackage(problem: string, pkg: string): boolean {
-  const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![\\w@./-])${escaped}(?![\\w@/-]|\\.[\\w-])`).test(
-    problem,
-  );
-}
-
 /** A package finding as a failed task, or as text no task could be read from. */
 type Parsed = PackageTaskFailure | { unparsed: string } | undefined;
+
+/**
+ * The task a finding is about, read from the position its rule puts it in and
+ * confirmed against the required tasks: a key-shaped fragment elsewhere in the
+ * message (an obligation id, a handler path) never names the task.
+ */
+function findingKey(
+  finding: Finding,
+  required: readonly EvidenceKey[],
+): EvidenceKey | undefined {
+  const isRequired = (pkg: string, task: string) =>
+    required.some((k) => k.package === pkg && k.task === task);
+  if (finding.rule === "obligation-handler-not-reached") {
+    const pkg = HANDLER_NOT_REACHED_PACKAGE.exec(finding.problem)?.[1];
+    return pkg && isRequired(pkg, "replay")
+      ? { package: pkg, task: "replay" }
+      : undefined;
+  }
+  const matched = LEADING_TASK_KEY.exec(finding.problem);
+  return matched?.[1] && matched[2] && isRequired(matched[1], matched[2])
+    ? { package: matched[1], task: matched[2] }
+    : undefined;
+}
 
 function findingToFailure(
   finding: Finding,
   required: readonly EvidenceKey[],
 ): Parsed {
+  if (finding.rule === UNREADABLE_RULE)
+    return { unparsed: `${finding.rule}: ${finding.problem}` };
   if (!TASK_FAILURE_RULES.has(finding.rule)) return undefined;
-  const matched = TASK_KEY_PATTERN.exec(finding.problem);
-  if (matched?.[1] && matched[2]) {
-    return {
-      package: matched[1],
-      task: matched[2],
-      rule: finding.rule,
-      problem: finding.problem,
-    };
-  }
-  const unparsed = { unparsed: `${finding.rule}: ${finding.problem}` };
-  if (finding.rule !== "obligation-handler-not-reached") return unparsed;
-  const named = required.filter(
-    (k) => k.task === "replay" && mentionsPackage(finding.problem, k.package),
-  );
-  const [pkg] = named;
-  if (!pkg || named.length > 1) return unparsed;
+  const key = findingKey(finding, required);
+  if (!key) return { unparsed: `${finding.rule}: ${finding.problem}` };
   return {
-    package: pkg.package,
-    task: pkg.task,
+    package: key.package,
+    task: key.task,
     rule: finding.rule,
     problem: finding.problem,
   };
@@ -169,7 +181,7 @@ export function extractPackageRun(input: PackageRun): {
   collectUnpassedRequired(input.evidence, input.required, input.ranStatus, add);
   return {
     packages: [...byKey.values()].sort((a, b) =>
-      keyId(a).localeCompare(keyId(b)),
+      keyId(a) < keyId(b) ? -1 : keyId(a) > keyId(b) ? 1 : 0,
     ),
     unparsed: [...unparsed].sort(),
   };
@@ -189,7 +201,7 @@ export function recordPackageFailures(
     const { packages, unparsed } = extractPackageRun(input);
     if (!packages.length && !unparsed.length) return;
     const gaps = unparsed.map(
-      (text) => `package task failure not recognised: ${text}`,
+      (text) => `package task failure not recognised: ${inlineCode(text)}`,
     );
     const job =
       env[AUDIT_PRODUCER_ENV] ||
