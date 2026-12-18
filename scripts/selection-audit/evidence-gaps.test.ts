@@ -205,6 +205,22 @@ describe("package failures", () => {
     ]);
   });
 
+  test("a handler path that repeats the package marker is ambiguous and recorded as unparsed", () => {
+    const spaced = run(handlerFinding("@jig/hub", "ob-1", "src/my handler.ts"));
+    expect(spaced.packages).toEqual([
+      expect.objectContaining({ package: "@jig/hub", task: "replay" }),
+    ]);
+    const ambiguous = run(
+      handlerFinding(
+        "@jig/hub",
+        "ob-1",
+        "in @jig/hub-tunnel does not import some file.ts",
+      ),
+    );
+    expect(ambiguous.packages).toEqual([]);
+    expect(ambiguous.unparsed).toHaveLength(1);
+  });
+
   test("a failure naming no required package, or an unknown task, is recorded as unparsed", () => {
     const none = run("a handler nobody named lacks handler.ts");
     expect(none.packages).toEqual([]);

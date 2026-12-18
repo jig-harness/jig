@@ -43,9 +43,20 @@ const TASK_FAILURE_RULES = new Set([
 const LEADING_TASK_KEY =
   /^(@?[a-z0-9._-]+(?:\/[a-z0-9._-]+)?)#([a-z0-9:._-]+)(?= )/;
 
-/** The package a handler-not-reached finding names, after the obligation and before the handler. */
-const HANDLER_NOT_REACHED_PACKAGE =
-  /^the replay suite of obligation .+ in (\S+) does not import .+$/;
+/** The prefix and the package marker of a handler-not-reached finding, which names its package between the obligation id and the handler. */
+const HANDLER_NOT_REACHED_PREFIX = "the replay suite of obligation ";
+const HANDLER_NOT_REACHED_MARKER = / in (\S+) does not import(?= )/g;
+
+/**
+ * The package a handler-not-reached finding names. The obligation id and the
+ * handler are free text, so a message in which the marker occurs more than once
+ * could be split two ways and names no package.
+ */
+function handlerNotReachedPackage(problem: string): string | undefined {
+  if (!problem.startsWith(HANDLER_NOT_REACHED_PREFIX)) return undefined;
+  const markers = [...problem.matchAll(HANDLER_NOT_REACHED_MARKER)];
+  return markers.length === 1 ? markers[0]?.[1] : undefined;
+}
 
 type AddFailure = (entry: PackageTaskFailure) => void;
 
@@ -87,7 +98,7 @@ function findingKey(
   const isRequired = (pkg: string, task: string) =>
     required.some((k) => k.package === pkg && k.task === task);
   if (finding.rule === "obligation-handler-not-reached") {
-    const pkg = HANDLER_NOT_REACHED_PACKAGE.exec(finding.problem)?.[1];
+    const pkg = handlerNotReachedPackage(finding.problem);
     return pkg && isRequired(pkg, "replay")
       ? { package: pkg, task: "replay" }
       : undefined;
