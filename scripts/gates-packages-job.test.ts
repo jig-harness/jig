@@ -140,9 +140,9 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
   );
   expect(packagesStep).toBeDefined();
   const stepEnv = isRecord(packagesStep?.env) ? packagesStep.env : {};
-  expect(String(stepEnv.EVENT_NAME)).toContain("github.event_name");
-  expect(String(stepEnv.BASE_REF)).toContain("github.base_ref");
-  expect(String(stepEnv.BEFORE_SHA)).toContain("github.event.before");
+  expect(stepEnv.EVENT_NAME).toBe("$" + "{{ github.event_name }}");
+  expect(stepEnv.BASE_REF).toBe("$" + "{{ github.base_ref }}");
+  expect(stepEnv.BEFORE_SHA).toBe("$" + "{{ github.event.before }}");
 
   const gatesJob = wf.jobs.gates;
   expect(gatesJob?.needs).toContain("packages");
@@ -159,7 +159,10 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
 // The step's script runs for real against a scratch repository, with `bun`
 // replaced by a recorder, so each arm is checked by what it does: the
 // arguments `bun run packages` receives, and whether a previous tip that cannot
-// be compared with fails the step before anything runs.
+// be compared with fails the step before anything runs. The script is bash and
+// the recorder a bash file, so these tests run where bash is the shell, not on
+// the Windows nightly.
+const posixOnly = test.skipIf(process.platform === "win32");
 function packagesStepRun(): string {
   const wf = load(
     readFileSync(join(ROOT, ".github/workflows/gates.yml"), "utf8"),
@@ -181,6 +184,7 @@ function runPackagesStep(
   stdout: string;
   stderr: string;
   bunCalls: string[];
+  tips: Tips;
 } {
   const dir = mkdtempSync(join(tmpdir(), "jig-packages-step-"));
   try {
@@ -191,19 +195,23 @@ function runPackagesStep(
     mkdirSync(bin);
     writeFileSync(
       join(bin, "bun"),
-      `#!/usr/bin/env bash\necho "$*" >> "${log}"\n`,
+      '#!/usr/bin/env bash\necho "$*" >> "$BUN_LOG"\n',
       { mode: 0o755 },
     );
+    // Global and system configuration (signing, hooks) must not reach the
+    // scratch repository's commits.
     const scratch = {
       ...process.env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
       GIT_AUTHOR_NAME: "t",
       GIT_AUTHOR_EMAIL: "t@example.invalid",
       GIT_COMMITTER_NAME: "t",
       GIT_COMMITTER_EMAIL: "t@example.invalid",
     };
-    const git = (...args: string[]): string => {
+    const gitIn = (cwd: string, ...args: string[]): string => {
       const result = Bun.spawnSync(["git", ...args], {
-        cwd: repo,
+        cwd,
         env: scratch,
         stdout: "pipe",
         stderr: "pipe",
@@ -211,6 +219,7 @@ function runPackagesStep(
       expectSpawnExit(result, 0, `git ${args.join(" ")}`);
       return result.stdout.toString().trim();
     };
+    const git = (...args: string[]): string => gitIn(repo, ...args);
     git("init", "-q", "-b", "main");
     git("commit", "-q", "--allow-empty", "-m", "first");
     const first = git("rev-parse", "HEAD");
@@ -225,6 +234,7 @@ function runPackagesStep(
       env: {
         ...scratch,
         PATH: `${bin}:${process.env.PATH ?? ""}`,
+        BUN_LOG: log,
         ...env,
         ...(beforeSha
           ? { BEFORE_SHA: beforeSha({ first, head, rewritten }) }
@@ -241,6 +251,7 @@ function runPackagesStep(
       stdout: result.stdout.toString(),
       stderr: result.stderr.toString(),
       bunCalls: calls,
+      tips: { first, head, rewritten },
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -249,17 +260,20 @@ function runPackagesStep(
 
 const NO_TIP = "0000000000000000000000000000000000000000";
 
-test("the packages step compares a pull request with its own base branch", () => {
-  const run = runPackagesStep({
-    EVENT_NAME: "pull_request",
-    BASE_REF: "hub-1.0",
-    BEFORE_SHA: "",
-  });
-  expectSpawnExit(run, 0);
-  expect(run.bunCalls).toEqual(["run packages --base origin/hub-1.0"]);
-});
+posixOnly(
+  "the packages step compares a pull request with its own base branch",
+  () => {
+    const run = runPackagesStep({
+      EVENT_NAME: "pull_request",
+      BASE_REF: "hub-1.0",
+      BEFORE_SHA: "",
+    });
+    expectSpawnExit(run, 0);
+    expect(run.bunCalls).toEqual(["run packages --base origin/hub-1.0"]);
+  },
+);
 
-test("the packages step takes main's base only for a new branch", () => {
+posixOnly("the packages step takes main's base only for a new branch", () => {
   for (const before of ["", NO_TIP]) {
     const run = runPackagesStep({
       EVENT_NAME: "push",
@@ -271,34 +285,41 @@ test("the packages step takes main's base only for a new branch", () => {
   }
 });
 
-test("the packages step compares a push with the tip the branch had before it", () => {
-  const run = runPackagesStep(
-    { EVENT_NAME: "push", BASE_REF: "" },
-    (tips) => tips.first,
-  );
-  expectSpawnExit(run, 0);
-  expect(run.bunCalls).toHaveLength(1);
-  expect(run.bunCalls[0]).toMatch(/^run packages --all --base [0-9a-f]{40}$/);
-});
+posixOnly(
+  "the packages step compares a push with the tip the branch had before it",
+  () => {
+    const run = runPackagesStep(
+      { EVENT_NAME: "push", BASE_REF: "" },
+      (tips) => tips.first,
+    );
+    expectSpawnExit(run, 0);
+    expect(run.bunCalls).toEqual([
+      `run packages --all --base ${run.tips.first}`,
+    ]);
+  },
+);
 
-test("the packages step fails when the previous tip cannot be compared with", () => {
-  const unloadable = runPackagesStep({
-    EVENT_NAME: "push",
-    BASE_REF: "",
-    BEFORE_SHA: "1234567890abcdef1234567890abcdef12345678",
-  });
-  expectSpawnExit(unloadable, 1);
-  expect(unloadable.stdout).toContain("cannot be loaded");
-  expect(unloadable.bunCalls).toEqual([]);
+posixOnly(
+  "the packages step fails when the previous tip cannot be compared with",
+  () => {
+    const unloadable = runPackagesStep({
+      EVENT_NAME: "push",
+      BASE_REF: "",
+      BEFORE_SHA: "1234567890abcdef1234567890abcdef12345678",
+    });
+    expectSpawnExit(unloadable, 1);
+    expect(unloadable.stdout).toContain("cannot be loaded");
+    expect(unloadable.bunCalls).toEqual([]);
 
-  const rewritten = runPackagesStep(
-    { EVENT_NAME: "push", BASE_REF: "" },
-    (tips) => tips.rewritten,
-  );
-  expectSpawnExit(rewritten, 1);
-  expect(rewritten.stdout).toContain("not an ancestor");
-  expect(rewritten.bunCalls).toEqual([]);
-});
+    const rewritten = runPackagesStep(
+      { EVENT_NAME: "push", BASE_REF: "" },
+      (tips) => tips.rewritten,
+    );
+    expectSpawnExit(rewritten, 1);
+    expect(rewritten.stdout).toContain("not an ancestor");
+    expect(rewritten.bunCalls).toEqual([]);
+  },
+);
 
 test("JIG_GATES_SKIP_PACKAGES omits only the packages stage when set to 1", () => {
   const skipped = gateRun(false, "checks", ROOT, {
