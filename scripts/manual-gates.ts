@@ -1,5 +1,7 @@
 // Manual gates use the same local area plan as review and drive. Execute
 // only built-in stages, never shell commands read from a branch's catalog.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { repoFiles } from "../lib/files.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import { deepestProfile } from "../plugin/skills/change-areas/scripts/lib/catalog.ts";
@@ -17,8 +19,8 @@ import {
 import { manualPlanChange, validDocument } from "./change-areas.ts";
 import {
   fileReader,
-  runnableTests,
   TEST_FILE,
+  testReach,
   testStartupFiles,
 } from "./test-reach.ts";
 
@@ -80,7 +82,6 @@ function manualSelection(
   // Include separate suites locally. CI runs them in their own jobs.
   const areas = validation.sourceAreas;
   const dirs = outermost(areas.flatMap((id) => ownTestDirs(doc.areas[id])));
-  const changed = new Set(files);
   const tracked = repoFiles(root);
   const read = fileReader(root);
   // Startup detection sees the complete change set. A deleted startup
@@ -88,8 +89,11 @@ function manualSelection(
   const startup = testStartupFiles([...new Set([...tracked, ...files])], read);
   if (startup === undefined || files.some((file) => startup.includes(file)))
     return { full: true, reason: "the change affects test startup" };
-  const extra = runnableTests(tracked, read).filter(
-    (path) => changed.has(path) && !dirs.some((dir) => path.startsWith(dir)),
+  // The tests the change reaches outside those directories, by the same
+  // reverse-dependency walk CI's test legs use, a changed test among them.
+  const present = tracked.filter((path) => existsSync(join(root, path)));
+  const extra = testReach(files, present, read).tests.filter(
+    (path) => !dirs.some((dir) => path.startsWith(dir)),
   );
   const ignore = skipped.map((pattern) => new Bun.Glob(pattern));
   const paths = [...dirs, ...extra]

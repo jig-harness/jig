@@ -37,7 +37,8 @@ import {
   matchesGlob,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
 import { dirsOverlap } from "./gates-narrow.ts";
-import { TEST_FILE, type TestReach } from "./test-reach.ts";
+import { NO_REACH, TEST_FILE, type TestReach } from "./test-reach.ts";
+import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
 
 /** One directory step of a path inside the repository: never `.` or `..`. */
 const STEP = String.raw`(?!\.{1,2}/)[A-Za-z0-9._-]+/`;
@@ -74,8 +75,30 @@ export const MAX_NARROW_SEPARATE_TESTS = 20;
  */
 export const MAX_TEST_PATHS_LENGTH = 64 * 1024;
 
-/** A conservative Windows-safe bound for test arguments. */
+/**
+ * A conservative Windows-safe bound for test arguments passed straight to a
+ * spawned process, below the 32,767 characters a Windows command line holds.
+ */
 export const MAX_TEST_COMMAND_PATHS_LENGTH = 24 * 1024;
+
+/**
+ * The longest test command a local plan emits as a shell command. Windows
+ * runs a plan's checks through `cmd.exe /c` (plugin/shared/repo-command.ts),
+ * whose command line holds at most 8191 characters; the bound leaves a
+ * margin below that.
+ */
+export const MAX_TEST_COMMAND_LENGTH = 8000;
+
+/**
+ * The longest the reached test runs of a local plan may be together. The
+ * validation-plan command prints the plan, both check lists carrying the
+ * runs, and a repository command's output holds at most
+ * REPO_COMMAND_MAX_OUTPUT_BYTES; the bound leaves half of it for the rest of
+ * the plan. A longer reach runs the whole gate set instead.
+ */
+export const MAX_REACHED_TESTS_LENGTH = REPO_COMMAND_MAX_OUTPUT_BYTES / 4;
+
+const TEST_COMMAND = "bun run test";
 
 type Area = SharedCatalog["areas"][string];
 
@@ -255,12 +278,79 @@ export function untestedFiles(
 }
 
 /**
- * Jig's validation plan: the generic plan, deepened when a changed file no
- * own test covers, with only the generators the change touches. A plan that selects the deepest profile runs that
- * profile's checks alone, since they hold every narrower check and every
- * suite; the seed areas' generators still come first.
+ * The test runs a local plan owes for the reached tests no seed area's own
+ * tests hold, as `bun run test ./path ...` commands each within
+ * MAX_TEST_COMMAND_LENGTH; `[]` when none is owed, and
+ * `undefined` when a path cannot be passed safely or the runs together
+ * outgrow MAX_REACHED_TESTS_LENGTH.
  */
-export function jigValidation(whole: ResolutionContext): ValidationPlan {
+function reachedTestRuns(
+  plan: ValidationPlan,
+  catalog: SharedCatalog,
+  tests: readonly string[],
+): string[] | undefined {
+  const dirs = outermost(
+    plan.sourceAreas.flatMap((id) => ownTestDirs(catalog.areas[id])),
+  );
+  const paths = tests
+    .filter((file) => !dirs.some((dir) => file.startsWith(dir)))
+    .map((file) => `./${file}`);
+  if (paths.some((path) => !TEST_PATH.test(path))) return undefined;
+  const batches: string[][] = [];
+  let length = 0;
+  for (const path of paths) {
+    const last = batches.at(-1);
+    if (
+      last === undefined ||
+      length + 1 + path.length > MAX_TEST_COMMAND_LENGTH
+    ) {
+      batches.push([path]);
+      length = TEST_COMMAND.length + 1 + path.length;
+    } else {
+      last.push(path);
+      length += 1 + path.length;
+    }
+  }
+  const runs = batches.map((batch) => `${TEST_COMMAND} ${batch.join(" ")}`);
+  const total = runs.reduce((sum, run) => sum + run.length, 0);
+  return total > MAX_REACHED_TESTS_LENGTH ? undefined : runs;
+}
+
+/**
+ * The reach with the tests in `skipped` suites (glob patterns, the suites
+ * the gates' test stage leaves out on this platform) dropped, so a local plan
+ * never runs a test file its gates would not.
+ */
+export function withoutSuites(
+  reach: TestReach,
+  skipped: readonly string[],
+): TestReach {
+  return {
+    ...reach,
+    tests: reach.tests.filter(
+      (file) => !skipped.some((glob) => matchesGlob(file, glob)),
+    ),
+  };
+}
+
+/**
+ * Jig's validation plan: the generic plan, deepened when a changed file no
+ * own test covers or every test run loads a changed file (`reach.everyRun`),
+ * with only the generators the change touches. The test files the change
+ * reaches outside the seed areas' own tests (`reach.tests`, the walk CI's
+ * legs use) join both check lists as test runs, split where one run would
+ * grow too long, so a local plan runs what CI would select; a
+ * path that cannot be passed safely, or a reach too long for the printed
+ * plan to hold, deepens the plan instead. A plan that selects the deepest profile runs that profile's checks alone,
+ * since they hold every narrower check and every suite; the seed areas'
+ * generators still come first. `reach` may be a function: it is called only
+ * when the catalog alone leaves the plan short of the deepest profile, so a
+ * plan that needs the whole gate set anyway skips the walk.
+ */
+export function jigValidation(
+  whole: ResolutionContext,
+  reach: TestReach | (() => TestReach) = NO_REACH,
+): ValidationPlan {
   const ctx = touchedGenerators(whole);
   const plan = defaultValidation(ctx);
   const deepest = deepestProfile(ctx.catalog);
@@ -268,7 +358,18 @@ export function jigValidation(whole: ResolutionContext): ValidationPlan {
   const profiles = new Set(plan.profiles);
   if (untestedFiles(ctx.changedFiles, ctx.catalog).length > 0)
     profiles.add(deepest);
-  if (!profiles.has(deepest)) return plan;
+  if (!profiles.has(deepest)) {
+    const { tests, everyRun } = typeof reach === "function" ? reach() : reach;
+    const reached = reachedTestRuns(plan, ctx.catalog, tests);
+    if (everyRun.length > 0 || reached === undefined) profiles.add(deepest);
+    else if (reached.length === 0) return plan;
+    else
+      return {
+        ...plan,
+        localChecks: [...plan.localChecks, ...reached],
+        verificationChecks: [...plan.verificationChecks, ...reached],
+      };
+  }
   const definition = ctx.catalog.profiles?.[deepest];
   const lists: CheckLists = foldGenerated(
     {

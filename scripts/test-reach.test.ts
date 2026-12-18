@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { fileReader, runnableTests, testReach } from "./test-reach.ts";
+import { resolve } from "node:path";
+import { repoFiles } from "../lib/files.ts";
+import {
+  fileReader,
+  runnableTests,
+  testReach,
+  testStartupFiles,
+} from "./test-reach.ts";
 
 const BUNFIG = `[test]
 pathIgnorePatterns = ["**/fixtures/**"]
@@ -379,4 +386,18 @@ test("bare or under-qualified file names do not cross the workspace-package boun
     pkg("hub/src/reverse-full.test.ts"),
     pkg("hub/src/reverse-import.test.ts"),
   ]);
+});
+
+test("Jig's test startup excludes outbound and records modules and stays within its file ceiling", () => {
+  const root = resolve(import.meta.dir, "..");
+  const startup = testStartupFiles(repoFiles(root), fileReader(root));
+  expect(startup).toBeDefined();
+  expect(
+    startup?.filter(
+      (file) =>
+        file.startsWith("plugin/shared/outbound/") ||
+        file.startsWith("plugin/shared/records/"),
+    ),
+  ).toEqual([]);
+  expect(startup?.length).toBeLessThanOrEqual(50);
 });
