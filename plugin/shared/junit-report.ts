@@ -421,10 +421,13 @@ function declaredTests(element: Element): number | undefined {
   return value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
 }
 
-/** A `time="S"` attribute in seconds; absent or not a non-negative finite number gives undefined. */
+/** A decimal number, as `time="S"` must spell it; `Number` would also read hex, binary and octal. */
+const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** A `time="S"` attribute in seconds; absent or not a decimal non-negative finite number gives undefined. */
 function declaredTime(element: Element): number | undefined {
-  const value = element.attributes.get("time");
-  if (value === undefined || !value.trim()) return undefined;
+  const value = element.attributes.get("time")?.trim();
+  if (value === undefined || !DECIMAL.test(value)) return undefined;
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < 0) return undefined;
   return parsed === 0 ? 0 : parsed;

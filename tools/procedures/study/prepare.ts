@@ -11,6 +11,7 @@ import { dirname } from "node:path";
 import { jigHome } from "../../../plugin/shared/config-layers.ts";
 import {
   attempt,
+  Defect,
   failed,
   ok,
   type Outcome,
@@ -286,49 +287,79 @@ function authorityOrBlocker(
 /** How many procedures are frozen concurrently so nested case freezing stays bounded. */
 const PROCEDURE_CONCURRENCY = 2;
 
-/** Freeze the cases of each procedure and prepare its runs, preserving procedure order. */
-async function freezeProcedures(
-  procedures: readonly ResolvedProcedure[],
-  study: Study,
-  token: string,
-  policy: SanitizePolicy,
-  archive: unknown,
-  runner: CheckRunner,
-  host: StudyHost,
-  wanted: readonly Selection[],
-  signal?: AbortSignal,
-): Promise<Outcome<{ runs: PreparedRun[]; blockers: Blocker[] }, "stopped">> {
+type ProcedureOutcome = Awaited<ReturnType<typeof readyRun>>;
+type Prepared = Outcome<
+  { runs: PreparedRun[]; blockers: Blocker[] },
+  "stopped"
+>;
+
+interface FreezeInputs {
+  procedures: readonly ResolvedProcedure[];
+  study: Study;
+  token: string;
+  policy: SanitizePolicy;
+  archive: unknown;
+  runner: CheckRunner;
+  host: StudyHost;
+  wanted: readonly Selection[];
+  signal?: AbortSignal;
+}
+
+/** Freeze and prepare procedure `index`, unless the study was stopped before it. */
+async function readyProcedure(
+  {
+    procedures,
+    study,
+    token,
+    policy,
+    archive,
+    runner,
+    host,
+    wanted,
+    signal,
+  }: FreezeInputs,
+  index: number,
+): Promise<ProcedureOutcome> {
+  const one = procedures[index];
+  if (one === undefined) throw new Defect("procedure index out of range");
   if (signal?.aborted)
     return failed(
       "stopped",
       "the study was stopped before every case was frozen",
     );
-  const outcomes = new Array<{
-    one: ResolvedProcedure;
-    run: Awaited<ReturnType<typeof readyRun>>;
-  }>(procedures.length);
-  let next = 0;
-  await runWorkers(PROCEDURE_CONCURRENCY, procedures.length, async () => {
-    for (;;) {
-      const index = next++;
-      const one = procedures[index];
-      if (one === undefined) return;
-      const checked = heldRunner(runner, one, host);
-      const freezer: Freezer = {
-        study,
-        token,
-        readers: studyReaders(checked, archive),
-        policy,
-      };
-      outcomes[index] = {
-        one,
-        run: await readyRun(one, freezer, runner, host, wanted, signal),
-      };
-    }
-  });
+  const checked = heldRunner(runner, one, host);
+  const freezer: Freezer = {
+    study,
+    token,
+    readers: studyReaders(checked, archive),
+    policy,
+  };
+  return readyRun(one, freezer, runner, host, wanted, signal);
+}
+
+/** Whether a procedure's outcome stops the pool from claiming more. */
+function stopProcedure(
+  outcome: PromiseSettledResult<ProcedureOutcome>,
+): boolean {
+  return (
+    outcome.status === "rejected" ||
+    (!outcome.value.ok && outcome.value.failure.code === "stopped")
+  );
+}
+
+/** Prepare the runs and blockers from each procedure's indexed outcome. */
+function collectProcedures(
+  procedures: readonly ResolvedProcedure[],
+  outcomes: readonly (PromiseSettledResult<ProcedureOutcome> | undefined)[],
+): Prepared {
   const runs: PreparedRun[] = [];
   const blockers: Blocker[] = [];
-  for (const { one, run } of outcomes) {
+  for (const [index, outcome] of outcomes.entries()) {
+    if (outcome === undefined) continue;
+    if (outcome.status === "rejected") throw outcome.reason;
+    const one = procedures[index];
+    if (one === undefined) continue;
+    const run = outcome.value;
     if (!run.ok) {
       if (run.failure.code === "stopped")
         return failed("stopped", run.failure.reason, run.failure);
@@ -340,6 +371,43 @@ async function freezeProcedures(
     } else if (run.value !== null) runs.push(run.value);
   }
   return ok({ runs, blockers });
+}
+
+/** Freeze the cases of each procedure and prepare its runs, preserving procedure order. */
+async function freezeProcedures(
+  procedures: readonly ResolvedProcedure[],
+  study: Study,
+  token: string,
+  policy: SanitizePolicy,
+  archive: unknown,
+  runner: CheckRunner,
+  host: StudyHost,
+  wanted: readonly Selection[],
+  signal?: AbortSignal,
+): Promise<Prepared> {
+  if (signal?.aborted)
+    return failed(
+      "stopped",
+      "the study was stopped before every case was frozen",
+    );
+  const inputs: FreezeInputs = {
+    procedures,
+    study,
+    token,
+    policy,
+    archive,
+    runner,
+    host,
+    wanted,
+    ...(signal === undefined ? {} : { signal }),
+  };
+  const outcomes = await runWorkers(
+    PROCEDURE_CONCURRENCY,
+    procedures.length,
+    (index) => readyProcedure(inputs, index),
+    stopProcedure,
+  );
+  return collectProcedures(procedures, outcomes);
 }
 
 /**

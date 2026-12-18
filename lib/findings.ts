@@ -29,9 +29,22 @@ export function location(finding: Finding): string {
   return finding.line ? `${finding.file}:${finding.line}` : finding.file;
 }
 
+/** Text on one visible log line: report-derived values may hold control characters. */
+export function oneLine(text: string): string {
+  let out = "";
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    out +=
+      code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029
+        ? `\\u${code.toString(16).padStart(4, "0")}`
+        : char;
+  }
+  return out;
+}
+
 /** The finding as two log lines: place, rule and problem; then the remedy. */
 export function formatFinding(finding: Finding): string {
-  return `${location(finding)}: [${finding.rule}] ${finding.problem}\n  fix: ${finding.remedy}`;
+  return `${oneLine(location(finding))}: [${oneLine(finding.rule)}] ${oneLine(finding.problem)}\n  fix: ${oneLine(finding.remedy)}`;
 }
 
 /** Workflow-command message escaping: `%`, carriage return, line feed. */
@@ -86,7 +99,7 @@ export function couldNotCheck(
   reason: string,
   env: Env = process.env,
 ): number {
-  console.error(`${gate}: could not check: ${reason}`);
+  console.error(`${gate}: could not check: ${oneLine(reason)}`);
   if (inGithubActions(env))
     console.log(
       `::error title=${escapeProperty(`${gate}: could not check`)}::${escapeData(reason)}`,

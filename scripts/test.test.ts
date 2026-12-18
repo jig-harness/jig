@@ -234,7 +234,9 @@ test("scrubbed", () => {
       },
     );
     expectSpawnExit(result, 0, "duration check via scripts/test.ts");
-    expect(result.stdout.toString()).toContain("check-env.test.ts");
+    expect(result.stdout.toString()).toMatch(
+      /test-durations: 1 test file\(s\)\n\s+\d+\.\d{2}s {2}check-env\.test\.ts/,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

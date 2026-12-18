@@ -1,5 +1,6 @@
 /** Freezes the chosen cases of one procedure: the evidence its readers find in each, with what a manifest says of it. */
 import {
+  Defect,
   type Failure,
   failed,
   ok,
@@ -160,20 +161,39 @@ async function freezeCase(
 /** How many independent cases are frozen concurrently. */
 const FREEZE_CONCURRENCY = 4;
 
-/** Run `limit` worker loops concurrently, awaiting every worker before rethrowing any rejection. */
-export async function runWorkers(
+/**
+ * Run `worker` for each index from 0 to `total - 1`, `limit` at a time. Every
+ * started worker is awaited; outcomes and thrown errors stay at the item's
+ * index, and the first outcome `stop` accepts stops further launches.
+ */
+export async function runWorkers<T>(
   limit: number,
   total: number,
-  worker: () => Promise<void>,
-): Promise<void> {
+  worker: (index: number) => Promise<T>,
+  stop: (outcome: PromiseSettledResult<T>) => boolean = () => false,
+): Promise<(PromiseSettledResult<T> | undefined)[]> {
   const count = Math.min(limit, total);
-  const settled = await Promise.allSettled(
-    Array.from({ length: count }, worker),
+  const outcomes = new Array<PromiseSettledResult<T> | undefined>(total);
+  let next = 0;
+  let stopped = false;
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      for (;;) {
+        if (stopped) return;
+        const index = next++;
+        if (index >= total) return;
+        let outcome: PromiseSettledResult<T>;
+        try {
+          outcome = { status: "fulfilled", value: await worker(index) };
+        } catch (error) {
+          outcome = { status: "rejected", reason: error };
+        }
+        outcomes[index] = outcome;
+        if (stop(outcome)) stopped = true;
+      }
+    }),
   );
-  const rejected = settled.find(
-    (entry): entry is PromiseRejectedResult => entry.status === "rejected",
-  );
-  if (rejected !== undefined) throw rejected.reason;
+  return outcomes;
 }
 
 /** Freeze `cases` concurrently, preserving their order and returning the first failure in that order. */
@@ -191,40 +211,31 @@ export async function freezeCases(
       "stopped",
       "the study was stopped before every case was frozen",
     );
-  const results = new Array<
-    Outcome<FrozenCase, "evidence" | "inference" | "isolation" | "stopped">
-  >(cases.length);
-  let next = 0;
-  let stopLaunching = false;
-  await runWorkers(FREEZE_CONCURRENCY, cases.length, async () => {
-    try {
-      for (;;) {
-        if (stopLaunching) return;
-        const index = next++;
-        const one = cases[index];
-        if (one === undefined) return;
-        if (signal?.aborted) {
-          results[index] = failed(
+  const outcomes = await runWorkers(
+    FREEZE_CONCURRENCY,
+    cases.length,
+    (index) => {
+      const one = cases[index];
+      if (one === undefined) throw new Defect("case index out of range");
+      if (signal?.aborted)
+        return Promise.resolve(
+          failed(
             "stopped",
             "the study was stopped before every case was frozen",
-          );
-          stopLaunching = true;
-          return;
-        }
-        const made = await freezeCase(freezer, subject, one, signal);
-        results[index] = made;
-        if (!made.ok) stopLaunching = true;
-      }
-    } catch (error) {
-      stopLaunching = true;
-      throw error;
-    }
-  });
+          ),
+        );
+      return freezeCase(freezer, subject, one, signal);
+    },
+    (outcome) =>
+      outcome.status === "rejected" ||
+      (outcome.status === "fulfilled" && !outcome.value.ok),
+  );
   const frozen: FrozenCase[] = [];
-  for (const made of results) {
-    if (made === undefined) continue;
-    if (!made.ok) return made;
-    frozen.push(made.value);
+  for (const outcome of outcomes) {
+    if (outcome === undefined) continue;
+    if (outcome.status === "rejected") throw outcome.reason;
+    if (!outcome.value.ok) return outcome.value;
+    frozen.push(outcome.value.value);
   }
   if (frozen.length !== cases.length)
     return failed(

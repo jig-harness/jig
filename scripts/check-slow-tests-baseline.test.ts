@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
@@ -27,6 +33,17 @@ function git(cwd: string, args: string[]): void {
     stderr: "pipe",
   });
   expectSpawnExit(result, 0, `git ${args.join(" ")}`);
+}
+
+function gitOutput(root: string, args: string[]): string {
+  const result = Bun.spawnSync(["git", ...args], {
+    cwd: root,
+    env: withoutLeakyGitEnv(process.env),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 0, `git ${args.join(" ")}`);
+  return result.stdout.toString().trim();
 }
 
 function write(root: string, rel: string, content: string): void {
@@ -175,5 +192,102 @@ files:
     const root = initRepo("version: 1\nfiles: []\n");
     const result = runCheck(root, ["--base", "nonexistent-ref"]);
     expectSpawnExit(result, 2, "unreadable explicit base");
+  });
+
+  test("an untracked, symlinked or non-test entry fails", () => {
+    const root = initRepo("version: 1\nfiles: []\n");
+    write(root, "tests/untracked.test.ts", "export {};\n");
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/untracked.test.ts
+    issue: "#100"
+    reason: "Not committed."
+`,
+    );
+    const untracked = runCheck(root);
+    expectSpawnExit(untracked, 1, "untracked test file");
+    expect(untracked.stderr.toString()).toContain(
+      "tests/untracked.test.ts is not tracked by git",
+    );
+
+    rmSync(join(root, "tests/b.test.ts"));
+    symlinkSync("a.test.ts", join(root, "tests/b.test.ts"));
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/b.test.ts
+    issue: "#100"
+    reason: "A symlink."
+`,
+    );
+    const linked = runCheck(root);
+    expectSpawnExit(linked, 1, "symlinked test file");
+    expect(linked.stderr.toString()).toContain("tests/b.test.ts is a symlink");
+
+    write(root, "README.md", "not a test\n");
+    git(root, ["add", "README.md"]);
+    git(root, ["commit", "-m", "readme"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: README.md
+    issue: "#100"
+    reason: "Not a test."
+`,
+    );
+    const nonTest = runCheck(root);
+    expectSpawnExit(nonTest, 1, "non-test file");
+    expect(nonTest.stderr.toString()).toContain("README.md is not a test file");
+  });
+
+  test("compares against the immutable event base commit", () => {
+    const root = initRepo(`version: 1
+files: []
+`);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/b.test.ts
+    issue: "#101"
+    reason: "Newly added slow file."
+`,
+    );
+    const base = gitOutput(root, ["rev-parse", "HEAD"]);
+    const event = join(root, "event.json");
+    writeFileSync(
+      event,
+      JSON.stringify({ pull_request: { base: { sha: base } } }),
+    );
+    const pull = runCheck(root, [], {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_EVENT_PATH: event,
+    });
+    expectSpawnExit(pull, 1, "pull request base commit");
+    expect(pull.stderr.toString()).toContain("tests/b.test.ts");
+
+    writeFileSync(event, JSON.stringify({ before: base }));
+    const push = runCheck(root, [], {
+      GITHUB_EVENT_NAME: "push",
+      GITHUB_EVENT_PATH: event,
+    });
+    expectSpawnExit(push, 1, "push pre-push tip");
+    expect(push.stderr.toString()).toContain("tests/b.test.ts");
+
+    writeFileSync(event, JSON.stringify({ before: "0".repeat(40) }));
+    const initialized = runCheck(root, [], {
+      GITHUB_EVENT_NAME: "push",
+      GITHUB_EVENT_PATH: event,
+    });
+    expectSpawnExit(initialized, 0, "initial push is stated");
+    expect(initialized.stdout.toString()).toContain("created its branch");
   });
 });

@@ -3,9 +3,10 @@
 // tree, and enforces that the baseline can only shrink compared to the merge
 // base (adding any new file entry fails). Exit 1 on a finding, 2 when the
 // baseline or required base commit cannot be read.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
+import { isRecord } from "../lib/record.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -44,26 +45,128 @@ function gitOutput(
   };
 }
 
-/** Resolve the merge-base commit to compare `.config/slow-tests-baseline.yaml` against. */
-function resolveMergeBase(
+const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const ZERO_SHA = /^0+$/;
+
+/** The event payload at `GITHUB_EVENT_PATH`, when this is a push or pull request event. */
+function eventPayload(
+  env: Env,
+):
+  | { name: "pull_request" | "push"; payload: unknown }
+  | { error: string }
+  | null {
+  const name = env.GITHUB_EVENT_NAME;
+  if (name !== "pull_request" && name !== "push") return null;
+  const path = env.GITHUB_EVENT_PATH;
+  if (!path)
+    return {
+      error: `could not read the ${name} event payload: $GITHUB_EVENT_PATH is not set`,
+    };
+  let payload: unknown;
+  try {
+    payload = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    return {
+      error: `could not read the ${name} event payload ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  return { name, payload };
+}
+
+/** The commit SHA in `value`, or why the event lacks one. */
+function eventSha(
+  value: unknown,
+  what: string,
+): { sha: string } | { error: string } {
+  if (typeof value !== "string" || !COMMIT_SHA.test(value))
+    return {
+      error: `${what} (found ${JSON.stringify(value) ?? "nothing"})`,
+    };
+  return { sha: value };
+}
+
+/** The pull request event's immutable base commit. */
+function pullRequestCommit(
+  payload: Record<string, unknown>,
+): { sha: string } | { error: string } {
+  const pullRequest = payload.pull_request;
+  const base = isRecord(pullRequest) ? pullRequest.base : undefined;
+  const sha = isRecord(base) ? base.sha : undefined;
+  return eventSha(sha, "the pull_request event payload has no base commit SHA");
+}
+
+/** The push event's trusted pre-push tip, or the branch-creation initialization. */
+function pushCommit(
+  payload: Record<string, unknown>,
+): { sha: string } | { skipped: string } | { error: string } {
+  const before = payload.before;
+  if (typeof before !== "string" || !COMMIT_SHA.test(before))
+    return {
+      error: `the push event payload has no pre-push commit SHA (found ${JSON.stringify(before) ?? "nothing"})`,
+    };
+  return ZERO_SHA.test(before)
+    ? {
+        skipped: "the push created its branch, so there is no previous commit",
+      }
+    : { sha: before };
+}
+
+/**
+ * The immutable commit a CI event compares against: the pull request's
+ * base commit, or a push's pre-push tip. A push that created its branch
+ * has no previous commit, which is an initialization to state plainly.
+ */
+function eventCommit(
+  env: Env,
+): { sha: string } | { skipped: string } | { error: string } | null {
+  const event = eventPayload(env);
+  if (event === null || "error" in event) return event;
+  if (!isRecord(event.payload))
+    return { error: `the ${event.name} event payload is not an object` };
+  return event.name === "pull_request"
+    ? pullRequestCommit(event.payload)
+    : pushCommit(event.payload);
+}
+
+/** The merge base of `ref` against HEAD, or why it could not be read. */
+function mergedWith(
+  root: string,
+  ref: string,
+  strict: boolean,
+  env: Env,
+): { sha: string } | { skipped: string } | { error: string } {
+  const mergeBase = gitOutput(root, ["merge-base", ref, "HEAD"], env);
+  if (!mergeBase.ok) {
+    const why = `could not resolve merge-base with ${ref}: ${mergeBase.stderr || `git exited ${mergeBase.code}`}`;
+    return strict ? { error: why } : { skipped: why };
+  }
+  const sha = mergeBase.stdout.trim();
+  return sha ? { sha } : { error: `empty merge-base with ${ref}` };
+}
+
+/** The merge base of a branch or explicit base ref against HEAD. */
+function mergeBaseFor(
   root: string,
   explicit: string | null,
   env: Env,
 ): { sha: string } | { skipped: string } | { error: string } {
-  const ci = env.CI === "true" || env.CI === "1";
+  const strict = explicit !== null || env.CI === "true" || env.CI === "1";
   const ref = explicit || checkBase(root, null, env);
   if (!ref) {
     const why = "could not determine base branch for slow-tests baseline check";
-    return ci || explicit ? { error: why } : { skipped: why };
+    return strict ? { error: why } : { skipped: why };
   }
-  const mergeBase = gitOutput(root, ["merge-base", ref, "HEAD"], env);
-  if (!mergeBase.ok) {
-    const why = `could not resolve merge-base with ${ref}: ${mergeBase.stderr || `git exited ${mergeBase.code}`}`;
-    return ci || explicit ? { error: why } : { skipped: why };
-  }
-  const sha = mergeBase.stdout.trim();
-  if (!sha) return { error: `empty merge-base with ${ref}` };
-  return { sha };
+  return mergedWith(root, ref, strict, env);
+}
+
+/** Resolve the immutable comparison commit to check `.config/slow-tests-baseline.yaml` against. */
+function resolveBaseCommit(
+  root: string,
+  explicit: string | null,
+  env: Env,
+): { sha: string } | { skipped: string } | { error: string } {
+  if (explicit) return mergeBaseFor(root, explicit, env);
+  return eventCommit(env) ?? mergeBaseFor(root, null, env);
 }
 
 /** Read `.config/slow-tests-baseline.yaml` at `sha`: text when present, null when absent at base. */
@@ -96,23 +199,68 @@ function readAtBase(
   return { text: shown.stdout };
 }
 
-/** Findings for entries whose file no longer exists in `root`. */
+const TEST_FILE = /\.test\.tsx?$/;
+
+/** Why `path` is not a regular file reached inside `root` without a symlink, or null when it is. */
+function pathProblem(root: string, path: string): string | null {
+  const parts = path.split("/");
+  let at = root;
+  for (const part of parts) {
+    at = join(at, part);
+    const stat = lstatSync(at, { throwIfNoEntry: false });
+    if (stat === undefined) return `${path} does not exist`;
+    if (stat.isSymbolicLink()) return `${path} is a symlink`;
+    if (part === parts.at(-1) && !stat.isFile())
+      return `${path} is not a regular file`;
+  }
+  return null;
+}
+
+/** Why `path` is not a tracked regular file in git, or null when it is. */
+function trackedProblem(root: string, path: string, env: Env): string | null {
+  const listed = gitOutput(root, ["ls-files", "-s", "-z", "--", path], env);
+  if (!listed.ok)
+    return `could not check whether ${path} is tracked: ${listed.stderr || `git exited ${listed.code}`}`;
+  const tracked = listed.stdout
+    .split("\0")
+    .find((line) => line.endsWith(`\t${path}`));
+  if (tracked === undefined) return `${path} is not tracked by git`;
+  const mode = tracked.slice(0, 6);
+  return mode === "100644" || mode === "100755"
+    ? null
+    : `${path} is not a regular file in git`;
+}
+
+/** Why `entry.path` is not a current test file inside `root`, or null when it is. */
+function fileProblem(root: string, path: string, env: Env): string | null {
+  const present = pathProblem(root, path);
+  if (present !== null) return present;
+  if (!TEST_FILE.test(path)) return `${path} is not a test file`;
+  return trackedProblem(root, path, env);
+}
+
+/** Findings for entries that do not name a tracked test file inside `root`. */
 function missingFileFindings(
   root: string,
   entries: readonly SlowTestEntry[],
-): Finding[] {
+  env: Env,
+): { findings: Finding[]; errors: string[] } {
   const findings: Finding[] = [];
+  const errors: string[] = [];
   for (const entry of entries) {
-    const full = join(root, entry.path);
-    if (existsSync(full) && statSync(full).isFile()) continue;
-    findings.push({
-      rule: RULE,
-      file: SLOW_TESTS_BASELINE_FILE,
-      problem: `${entry.path} does not exist`,
-      remedy: `remove ${entry.path} from ${SLOW_TESTS_BASELINE_FILE}`,
-    });
+    const problem = fileProblem(root, entry.path, env);
+    if (problem === null) continue;
+    const remedy = `remove ${entry.path} from ${SLOW_TESTS_BASELINE_FILE}`;
+    if (problem.startsWith("could not check whether ")) errors.push(problem);
+    else
+      findings.push({
+        rule: RULE,
+        file: SLOW_TESTS_BASELINE_FILE,
+        problem,
+        remedy,
+      });
   }
-  return findings;
+  return { findings, errors };
 }
 
 /** Findings for entries added compared to the merge base's baseline. */
@@ -142,7 +290,7 @@ function compareWithMergeBase(
   explicit: string | null,
   env: Env,
 ): BaseComparison {
-  const base = resolveMergeBase(root, explicit, env);
+  const base = resolveBaseCommit(root, explicit, env);
   if ("error" in base) return base;
   if ("skipped" in base)
     return {
@@ -167,6 +315,27 @@ function compareWithMergeBase(
   };
 }
 
+/** Report each finding and unchecked entry, and answer the gate's exit status. */
+function reportBaseline(
+  compared: BaseComparison,
+  findings: readonly Finding[],
+  errors: readonly string[],
+  env: Env,
+): number {
+  const reported =
+    "findings" in compared
+      ? [...findings, ...compared.findings]
+      : [...findings];
+  if (reported.length) reportFindings(reported, env);
+  for (const error of errors) couldNotCheck(RULE, error, env);
+  if ("error" in compared) {
+    couldNotCheck(RULE, compared.error, env);
+    return reported.length ? 1 : 2;
+  }
+  if (reported.length) return 1;
+  return errors.length ? 2 : 0;
+}
+
 export function checkSlowTestsBaseline(
   root = ".",
   options: { base?: string | null; env?: Env } = {},
@@ -189,21 +358,12 @@ export function checkSlowTestsBaseline(
     problem: `${where}: ${problem}`,
     remedy: `follow the format ${SLOW_TESTS_BASELINE_FILE}'s header describes`,
   }));
-  findings.push(...missingFileFindings(root, entries));
-
+  const checkedFiles = missingFileFindings(root, entries, env);
+  findings.push(...checkedFiles.findings);
   const explicit = options.base ?? (env[BASE_ENV]?.trim() || null);
   const compared = compareWithMergeBase(root, entries, explicit, env);
-  if ("error" in compared) {
-    if (findings.length) reportFindings(findings, env);
-    couldNotCheck(RULE, compared.error, env);
-    return findings.length ? 1 : 2;
-  }
-  findings.push(...compared.findings);
-
-  if (findings.length) {
-    reportFindings(findings, env);
-    return 1;
-  }
+  const status = reportBaseline(compared, findings, checkedFiles.errors, env);
+  if (status !== 0 || "error" in compared) return status;
   console.log(
     `${RULE}: OK — ${entries.length} baselined slow test file(s), each exists and no entries were added${compared.note}`,
   );

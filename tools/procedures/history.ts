@@ -95,10 +95,10 @@ export interface History {
     >
   >;
   /**
-   * The whole content of each of `paths`, read through one git command. Every
-   * path has an answer: a file over `most.each` bytes is `too-large`, and the
-   * rest is as `readFile` has it. Nothing is read when they are over
-   * `most.together`.
+   * The whole content of each of `paths`, read through targeted lookups and
+   * one command for their contents. Every path has an answer: a file over
+   * `most.each` bytes is `too-large`, and the rest is as `readFile` has it.
+   * Nothing is read when they are over `most.together`.
    */
   readFiles(
     revision: "base" | "head",
@@ -250,14 +250,41 @@ const canBeInTree = (path: string): boolean =>
   path.split("/").every((part) => !["", ".", ".."].includes(part));
 
 /** What a tree holds at a path. */
-type Entry = { kind: "file"; id: string } | { kind: "submodule" | "other" };
+type Entry =
+  | { kind: "file"; id: string; size: number | null }
+  | { kind: "submodule" | "other" };
+
+/** One record of a `ls-tree -l -z` listing, without its terminating NUL. */
+function entryRecord(listed: string): { path: string; entry: Entry } | null {
+  const cut = listed.indexOf("\t");
+  if (cut < 0) return null;
+  const prefix = listed.slice(0, cut);
+  const path = listed.slice(cut + 1);
+  const found = /^(\d{6}) (blob|commit|tree) ([0-9a-f]+)\s+(\d+|-|BAD)$/.exec(
+    prefix,
+  );
+  if (found === null) return null;
+  const [, mode = "", kind = "", id = "", size = ""] = found;
+  if (kind === "blob" && mode.startsWith("100"))
+    return {
+      path,
+      entry: {
+        kind: "file",
+        id,
+        size: /^\d+$/.test(size) ? Number(size) : null,
+      },
+    };
+  return {
+    path,
+    entry: { kind: mode === "160000" ? "submodule" : "other" },
+  };
+}
 
 /** The entry git lists at `path`; null when it lists none. */
 function entryIn(listed: string, path: string): Entry | null {
   if (!listed.endsWith(`\t${path}\0`)) return null;
-  const id = /^100\d{3} blob ([0-9a-f]+)\t/.exec(listed)?.[1];
-  if (id !== undefined) return { kind: "file", id };
-  return { kind: listed.startsWith("160000 ") ? "submodule" : "other" };
+  const parsed = entryRecord(listed.slice(0, -1));
+  return parsed !== null && parsed.path === path ? parsed.entry : null;
 }
 
 /** How git states a commit: its identifier and size, then the raw object, whose parents are in order. */
@@ -322,20 +349,21 @@ async function changedPaths(
 const treeOf = ({ trees }: Source, revision: "base" | "head"): string =>
   revision === "head" ? trees.head : trees.base;
 
-/** What the tree of `revision` holds at `path`. */
-async function entryAt(
+/** The text git lists for `paths` at `revision`, or why it could not be read. */
+async function listedAt(
   source: Source,
   revision: "base" | "head",
-  path: string,
-): Promise<Outcome<Entry | null, "unreadable">> {
+  paths: readonly string[],
+): Promise<Outcome<string, "unreadable">> {
   const { git, unreadable, gitFailed } = source;
   const listed = await git([
     "--literal-pathspecs",
     "ls-tree",
     "-z",
+    "-l",
     treeOf(source, revision),
     "--",
-    path,
+    ...paths,
   ]);
   if (!listed.ok)
     return gitFailed(
@@ -348,17 +376,25 @@ async function entryAt(
   const text = exactText(listed.value.bytes);
   return text === null
     ? unreadable(`the entry of a path at the ${revision} is not valid UTF-8`)
-    : ok(entryIn(text, path));
+    : ok(text);
 }
 
-/** What the tree holds at `path`, or a submodule when the path leads into one: its closest parent that is there decides. */
-async function entryOrSubmodule(
+/** What the tree of `revision` holds at `path`. */
+async function entryAt(
+  source: Source,
+  revision: "base" | "head",
+  path: string,
+): Promise<Outcome<Entry | null, "unreadable">> {
+  const listed = await listedAt(source, revision, [path]);
+  return listed.ok ? ok(entryIn(listed.value, path)) : listed;
+}
+
+/** The closest parent of a path that is there, when it is a submodule whose path leads into it. */
+async function parentEntry(
   source: Source,
   revision: "base" | "head",
   path: string,
 ): ReturnType<typeof entryAt> {
-  const own = await entryAt(source, revision, path);
-  if (!own.ok || own.value !== null) return own;
   for (
     let end = path.lastIndexOf("/");
     end > 0;
@@ -369,7 +405,41 @@ async function entryOrSubmodule(
     if (parent.value !== null)
       return ok(parent.value.kind === "submodule" ? parent.value : null);
   }
-  return own;
+  return ok(null);
+}
+
+/** What the tree holds at `path`, or a submodule when the path leads into one: its closest parent that is there decides. */
+async function entryOrSubmodule(
+  source: Source,
+  revision: "base" | "head",
+  path: string,
+): ReturnType<typeof entryAt> {
+  const own = await entryAt(source, revision, path);
+  if (!own.ok || own.value !== null) return own;
+  return parentEntry(source, revision, path);
+}
+
+/** How many paths one targeted `ls-tree` lookup carries in its arguments. */
+const LOOKUP_BATCH = 64;
+
+/** The entries git lists at `paths`, in as few targeted lookups as arguments allow. */
+async function entriesAt(
+  source: Source,
+  revision: "base" | "head",
+  paths: readonly string[],
+): Promise<Outcome<Map<string, Entry>, "unreadable">> {
+  const unique = [...new Set(paths)];
+  const entries = new Map<string, Entry>();
+  for (let at = 0; at < unique.length; at += LOOKUP_BATCH) {
+    const some = unique.slice(at, at + LOOKUP_BATCH);
+    const listed = await listedAt(source, revision, some);
+    if (!listed.ok) return listed;
+    for (const record of listed.value.split("\0").slice(0, -1)) {
+      const parsed = entryRecord(record);
+      if (parsed !== null) entries.set(parsed.path, parsed.entry);
+    }
+  }
+  return ok(entries);
 }
 
 async function readFile(
@@ -453,15 +523,6 @@ async function listFiles(
     : entries;
 }
 
-/** Whether the tree holds something at `path` that is no regular file: a link, a submodule or what is inside one, or a directory. */
-const isNoFile = (path: string, entries: readonly TreeEntry[]): boolean =>
-  entries.some(
-    (entry) =>
-      entry.path === path ||
-      entry.path.startsWith(`${path}/`) ||
-      (entry.kind === "submodule" && path.startsWith(`${entry.path}/`)),
-  );
-
 /** The contents git wrote for `files`, in their order, by identifier; null when it wrote anything else. */
 function parseContents(
   written: Uint8Array,
@@ -510,35 +571,104 @@ async function readContents(
 const wholeBytes = (most: number): boolean =>
   Number.isSafeInteger(most) && most >= 0;
 
-/** What a read of many files says of a path it has no content for. */
-function withoutContent(
-  path: string,
-  entries: readonly TreeEntry[],
-  { unreadable }: Source,
+type Looked =
+  | { kind: "file"; id: string; size: number }
+  | { kind: "too-large" }
+  | { kind: "not-found" }
+  | { kind: "no-file" };
+
+/** What the tree holds at `path`, as a file read's lookup sees it. */
+async function lookedAt(
+  source: Source,
   revision: "base" | "head",
-): FileContent {
-  return isNoFile(path, entries)
-    ? unreadable(`a path at the ${revision} is no regular file`)
-    : failed("not-found", `no such file at the ${revision}`);
+  path: string,
+  found: ReadonlyMap<string, Entry>,
+  mostEach: number,
+): Promise<Outcome<Looked, "unreadable">> {
+  const own = found.get(path);
+  const entry =
+    own === undefined
+      ? await entryOrSubmodule(source, revision, path)
+      : ok(own);
+  if (!entry.ok) return entry;
+  if (entry.value === null) return ok({ kind: "not-found" });
+  if (entry.value.kind !== "file") return ok({ kind: "no-file" });
+  if (entry.value.size === null)
+    return source.gitFailed(`a file at the ${revision} could not be read`);
+  return ok(
+    entry.value.size > mostEach
+      ? { kind: "too-large" }
+      : { kind: "file", id: entry.value.id, size: entry.value.size },
+  );
 }
 
-/** The contents to read for `files`, sizes by identifier: those small enough, which have to fit together. */
-function sizesOf(
-  files: readonly TreeEntry[],
-  most: MostBytes,
-  { gitFailed, unreadable }: Source,
+/** The unique blobs to read and their sizes, or the first lookup failure in path order. */
+function sizesWithin(
+  looked: readonly Outcome<Looked, "unreadable">[],
+  mostTogether: number,
+  source: Source,
   revision: "base" | "head",
 ): Outcome<Map<string, number>, "unreadable"> {
-  const sizes = new Map<string, number>();
-  for (const { id, size } of files) {
-    if (size === null)
-      return gitFailed(`a file at the ${revision} could not be read`);
-    if (size <= most.each) sizes.set(id, size);
+  const files = new Map<string, number>();
+  let together = 0;
+  for (const result of looked) {
+    if (!result.ok) return result;
+    const value = result.value;
+    if (value.kind !== "file" || files.has(value.id)) continue;
+    together += value.size;
+    if (together > mostTogether)
+      return source.unreadable(
+        `the files asked for at the ${revision} are too large`,
+      );
+    files.set(value.id, value.size);
   }
-  const together = [...sizes.values()].reduce((sum, size) => sum + size, 0);
-  return together <= most.together
-    ? ok(sizes)
-    : unreadable(`the files asked for at the ${revision} are too large`);
+  return ok(files);
+}
+
+/** One path's answer from its lookup and the contents read for the wave. */
+function fileContent(
+  result: Looked,
+  contents: ReadonlyMap<string, Uint8Array>,
+  source: Source,
+  revision: "base" | "head",
+): FileContent {
+  switch (result.kind) {
+    case "not-found":
+      return failed("not-found", `no such file at the ${revision}`);
+    case "no-file":
+      return source.unreadable(`a path at the ${revision} is no regular file`);
+    case "too-large":
+      return failed("too-large", `a file at the ${revision} is too large`);
+    case "file": {
+      const bytes = contents.get(result.id);
+      return bytes === undefined
+        ? failed("too-large", `a file at the ${revision} is too large`)
+        : ok(bytes);
+    }
+  }
+}
+
+/** Answers by path, in the order asked for. */
+function contentsByPath(
+  paths: readonly string[],
+  looked: readonly Outcome<Looked, "unreadable">[],
+  contents: ReadonlyMap<string, Uint8Array>,
+  source: Source,
+  revision: "base" | "head",
+): Map<string, FileContent> {
+  const answerByPath = new Map<string, FileContent>();
+  for (let at = 0; at < paths.length; at++) {
+    const path = paths[at];
+    const result = looked[at];
+    if (path === undefined || result === undefined) continue;
+    answerByPath.set(
+      path,
+      result.ok
+        ? fileContent(result.value, contents, source, revision)
+        : result,
+    );
+  }
+  return answerByPath;
 }
 
 async function readFiles(
@@ -549,29 +679,20 @@ async function readFiles(
 ): ReturnType<History["readFiles"]> {
   if (!wholeBytes(most.each) || !wholeBytes(most.together))
     throw new Defect("files are read up to a whole number of bytes");
-  const listed = await treeEntries(source, revision);
-  if (!listed.ok) return listed;
-  const entries = listed.value;
-  const files = new Map(
-    entries
-      .filter(({ kind }) => kind === "file")
-      .map((entry) => [entry.path, entry]),
+  // Look up only the paths asked for: a large repository or an unrelated
+  // non-UTF-8 name elsewhere in the tree is no reason to refuse the read.
+  const found = await entriesAt(source, revision, paths);
+  if (!found.ok) return found;
+  const looked = await Promise.all(
+    paths.map((path) =>
+      lookedAt(source, revision, path, found.value, most.each),
+    ),
   );
-  const wanted = paths.flatMap((path) => files.get(path) ?? []);
-  const sizes = sizesOf(wanted, most, source, revision);
-  if (!sizes.ok) return sizes;
-  const contents = await readContents(source, revision, sizes.value);
+  const files = sizesWithin(looked, most.together, source, revision);
+  if (!files.ok) return files;
+  const contents = await readContents(source, revision, files.value);
   if (!contents.ok) return contents;
-  const answer = (path: string): FileContent => {
-    const file = files.get(path);
-    if (file === undefined)
-      return withoutContent(path, entries, source, revision);
-    const bytes = contents.value.get(file.id);
-    return bytes === undefined
-      ? failed("too-large", `a file at the ${revision} is too large`)
-      : ok(bytes);
-  };
-  return ok(new Map(paths.map((path) => [path, answer(path)])));
+  return ok(contentsByPath(paths, looked, contents.value, source, revision));
 }
 
 /** Whether the two identifiers can name a commit and its parent at all; says what is wrong when not. */

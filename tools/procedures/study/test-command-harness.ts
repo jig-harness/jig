@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { swallow } from "../../../plugin/shared/errors.ts";
 import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import { stored } from "../store/facts.ts";
 import { type Provider, provider } from "../test-judge.ts";
@@ -64,14 +65,29 @@ export function gradesFor(
 export function studyCommandHarness(): StudyCommandHarness {
   let server: Provider;
   let bed: StudyBed;
+  let started = false;
 
   beforeAll(async () => {
     server = provider();
-    bed = await studyBed(server.url);
+    started = true;
+    try {
+      bed = await studyBed(server.url);
+    } catch (error) {
+      try {
+        await server.stop();
+      } catch (stopError) {
+        swallow(stopError, "the provider could not be stopped");
+      }
+      started = false;
+      throw error;
+    }
   });
   afterAll(async () => {
-    bed.host.cleanup();
-    await server.stop();
+    try {
+      bed.host.cleanup();
+    } finally {
+      if (started) await server.stop();
+    }
   });
 
   const replay = (...args: string[]) => start(bed.host, "replay.ts", args).said;

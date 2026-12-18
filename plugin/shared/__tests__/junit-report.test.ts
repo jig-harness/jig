@@ -41,9 +41,14 @@ describe("a JUnit report's failure messages", () => {
     <testcase name="one" time="1.5" />
     <testcase name="bad" time="-1" />
     <testcase name="nan" time="abc" />
+    <testcase name="hex" time="0x10" />
+    <testcase name="binary" time="0b10" />
+    <testcase name="octal" time="0o10" />
+    <testcase name="blank" time="  " />
   </testsuite>
   <testsuite name="b.test.ts" time="Infinity">
     <testcase name="two" time="0" />
+    <testcase name="exponent" time="1e1" />
   </testsuite>
 </testsuites>
 `);
@@ -57,7 +62,12 @@ describe("a JUnit report's failure messages", () => {
       { name: "one", time: 1.5 },
       { name: "bad", time: undefined },
       { name: "nan", time: undefined },
+      { name: "hex", time: undefined },
+      { name: "binary", time: undefined },
+      { name: "octal", time: undefined },
+      { name: "blank", time: undefined },
       { name: "two", time: 0 },
+      { name: "exponent", time: 10 },
     ]);
   });
 });

@@ -116,14 +116,22 @@ function moduleFromBatch(
   return parseModule(path, entry.value);
 }
 
+/** A wave's modules and the bytes they hold. */
+interface Wave {
+  modules: Module[];
+  bytes: number;
+}
+
 /** Read a wave through `history.readFiles` in chunks bounded by `MOST_BYTES`. */
 async function modulesBatched(
   readFiles: NonNullable<Files["readFiles"]>,
   paths: readonly string[],
-): Promise<Outcome<Module[], "unavailable">> {
+  mostBytes: number,
+): Promise<Outcome<Wave, "unavailable">> {
   const modules: Module[] = [];
+  let bytes = 0;
   // `AT_ONCE * MOST_FILE_BYTES === MOST_BYTES`, so `readFiles` never fails on
-  // the aggregate limit and `modulesFor` checks the total in exact file order.
+  // the aggregate limit; the closure budget is checked as each module arrives.
   for (let at = 0; at < paths.length; at += AT_ONCE) {
     const some = paths.slice(at, at + AT_ONCE);
     const batch = await readFiles("head", some, {
@@ -134,29 +142,37 @@ async function modulesBatched(
     for (const path of some) {
       const parsed = moduleFromBatch(path, batch.value.get(path));
       if (!parsed.ok) return parsed;
+      bytes += parsed.value.bytes.length;
+      if (bytes > mostBytes)
+        return unavailable(`its code is over ${MOST_BYTES} bytes`);
       modules.push(parsed.value);
     }
   }
-  return ok(modules);
+  return ok({ modules, bytes });
 }
 
-/** The modules at `paths`, or the first failure in their order. */
+/** The modules at `paths`, or the first failure in their order, within `mostBytes`. */
 async function modulesAt(
   history: Files,
   paths: readonly string[],
-): Promise<Outcome<Module[], "unavailable">> {
+  mostBytes: number,
+): Promise<Outcome<Wave, "unavailable">> {
   if (history.readFiles !== undefined)
-    return modulesBatched(history.readFiles, paths);
+    return modulesBatched(history.readFiles, paths, mostBytes);
   const modules: Module[] = [];
+  let bytes = 0;
   for (let at = 0; at < paths.length; at += AT_ONCE) {
     const some = paths.slice(at, at + AT_ONCE);
     const read = await Promise.all(some.map((path) => moduleAt(history, path)));
     for (const one of read) {
       if (!one.ok) return one;
+      bytes += one.value.bytes.length;
+      if (bytes > mostBytes)
+        return unavailable(`its code is over ${MOST_BYTES} bytes`);
       modules.push(one.value);
     }
   }
-  return ok(modules);
+  return ok({ modules, bytes });
 }
 
 /** Every module that `entries` need to load at the head, themselves included. */
@@ -171,17 +187,17 @@ export async function modulesFor(
   while (next.length > 0) {
     if (files.size + next.length > MOST_FILES)
       return unavailable(`its code needs over ${MOST_FILES} modules`);
-    const read = await modulesAt(history, next);
+    const read = await modulesAt(history, next, MOST_BYTES - total);
     if (!read.ok) return read;
-    for (const { path, bytes } of read.value) {
+    total += read.value.bytes;
+    for (const { path, bytes } of read.value.modules) {
       const reason = asked.has(path) ? byPlace(path, bytes) : null;
       if (reason !== null) return unavailable(reason);
       files.set(path, bytes);
-      total += bytes.length;
     }
-    if (total > MOST_BYTES)
-      return unavailable(`its code is over ${MOST_BYTES} bytes`);
-    const wanted = new Set(read.value.flatMap((module) => module.imports));
+    const wanted = new Set(
+      read.value.modules.flatMap((module) => module.imports),
+    );
     next = [...wanted].filter((path) => !files.has(path)).sort(byCodeUnit);
   }
   return ok(new Map([...files].sort(([a], [b]) => (a < b ? -1 : 1))));

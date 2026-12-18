@@ -85,7 +85,7 @@ export async function examineHost(
         staged.failure.cause,
       ),
     };
-  const runtimeMounts = staged?.ok ? staged.value.mounts : undefined;
+  const runtime = staged?.ok ? staged.value : undefined;
   const release = () => {
     if (staged?.ok) staged.value.remove();
   };
@@ -95,12 +95,12 @@ export async function examineHost(
     // is a change the runner notices.
     const runner = checkRunner(
       profile.value,
-      runtimeMounts === undefined ? {} : { runtimeMounts },
+      runtime === undefined ? {} : { runtime },
     );
     if (!runner.ok) return { probes: [], runner };
     const probes = await runProbes(
       profile.value,
-      runtimeMounts === undefined ? options : { ...options, runtimeMounts },
+      runtime === undefined ? options : { ...options, runtime },
     );
     if (!probes.ok) return { probes: [], runner: probes };
     const open = probes.value.filter(({ denied }) => !denied);

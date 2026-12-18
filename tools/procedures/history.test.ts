@@ -554,6 +554,28 @@ describe("readFiles", () => {
     history.close();
   });
 
+  it("reads a requested file when an unrelated name is not UTF-8", async () => {
+    const repo = scratchRepo();
+    repo.write("a.txt", "a\n");
+    const bad = Buffer.concat([
+      Buffer.from(`${repo.dir}/`),
+      Buffer.from([0x66, 0xff, 0x2e, 0x74]),
+    ]);
+    writeFileSync(bad, "bad\n");
+    const base = repo.commit("one");
+    const head = repo.commit("two");
+    const history = await open(repo.gitDir, { base, head });
+    const got = await history.readFiles("head", ["a.txt"], {
+      each: 10,
+      together: 10,
+    });
+    expect(got.ok && got.value.get("a.txt")).toEqual({
+      ok: true,
+      value: Buffer.from("a\n"),
+    });
+    history.close();
+  });
+
   it("is git's own failure where a partial clone lacks a file", async () => {
     const { repo, base, head } = comparison();
     repo.git("config", "uploadpack.allowFilter", "true");

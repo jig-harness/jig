@@ -28,7 +28,7 @@
 // environment, the report is also classified against that baseline, and a run
 // that failed on recorded tests alone passes (scripts/nightly/invocation.ts).
 import { availableParallelism } from "node:os";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
@@ -204,6 +204,39 @@ export function lockEnv(
   };
 }
 
+/** `extra` split into options before `--` and passthrough arguments from it on. */
+function splitArgs(extra: readonly string[]): {
+  options: readonly string[];
+  passthrough: readonly string[];
+} {
+  const split = extra.indexOf("--");
+  return split < 0
+    ? { options: extra, passthrough: [] }
+    : { options: extra.slice(0, split), passthrough: extra.slice(split) };
+}
+
+/**
+ * The run's exit status: a failed suite or lock admission keeps its own
+ * status, and a successful one still shows that it executed a test and, in
+ * Linux CI, that no unbaselined file exceeded the duration cap.
+ */
+function suiteStatus(status: number, report: string, nightly: boolean): number {
+  const durations = shouldCheckDurations(
+    process.env,
+    process.platform,
+    nightly,
+  );
+  if (status) {
+    if (durations && existsSync(report))
+      checkTestDurations({ reportPath: report });
+    return status;
+  }
+  return (
+    checkTestsExecuted([report]) ||
+    (durations ? checkTestDurations({ reportPath: report }) : 0)
+  );
+}
+
 if (import.meta.main)
   cli(async () => {
     const extra = process.argv.slice(2);
@@ -214,9 +247,7 @@ if (import.meta.main)
     const tail = join(work, "output-tail.txt");
     const nightly = Boolean(process.env[BASELINE_ENV]);
     try {
-      const split = extra.indexOf("--");
-      const options = split < 0 ? extra : extra.slice(0, split);
-      const passthrough = split < 0 ? [] : extra.slice(split);
+      const { options, passthrough } = splitArgs(extra);
       const command = testCommand(
         [
           ...options,
@@ -233,16 +264,7 @@ if (import.meta.main)
         lockEnv(process.env, process.platform, extra),
       );
       const status = nightly ? settle(ran, { report, tail }) : ran;
-      // A failed suite or lock admission must keep its own status. A suite
-      // that exits successfully still has to show that it executed a test,
-      // and in Linux CI no unbaselined file may exceed the duration cap.
-      return (
-        status ||
-        checkTestsExecuted([report]) ||
-        (shouldCheckDurations(process.env, process.platform, nightly)
-          ? checkTestDurations({ reportPath: report })
-          : 0)
-      );
+      return suiteStatus(status, report, nightly);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

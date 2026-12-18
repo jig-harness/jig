@@ -18,12 +18,14 @@ import { cli } from "../lib/cli.ts";
 import {
   couldNotCheck,
   type Finding,
+  oneLine,
   reportFindings,
 } from "../lib/findings.ts";
 import { isRecord } from "../lib/record.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import {
   type JunitReport,
+  type JunitSuite,
   parseJunitReport,
 } from "../plugin/shared/junit-report.ts";
 
@@ -83,13 +85,48 @@ function validRepoPath(path: string): boolean {
     .some((part) => part === "" || part === "." || part === "..");
 }
 
-/** Normalize a JUnit file or suite path to a repo-relative forward-slash path. */
+/** Normalize a JUnit file or suite path to a root-relative forward-slash path. */
 export function normalizeTestPath(raw: string, cwd?: string): string {
   const clean = raw.replaceAll("\\", "/").replace(/^\.\//, "");
   if (!cwd) return clean;
   const resolvedCwd = resolve(cwd);
-  if (!resolvedCwd.startsWith(`${REPO_ROOT}${sep}`)) return clean;
-  return relative(REPO_ROOT, resolve(resolvedCwd, clean)).replaceAll("\\", "/");
+  const insideRepo =
+    resolvedCwd === REPO_ROOT || resolvedCwd.startsWith(`${REPO_ROOT}${sep}`);
+  const root = insideRepo ? REPO_ROOT : resolvedCwd;
+  return relative(root, resolve(resolvedCwd, clean)).replaceAll("\\", "/");
+}
+
+const validPathField = (value: unknown): value is string =>
+  typeof value === "string" && validRepoPath(value);
+
+const validIssueField = (value: unknown): value is string =>
+  typeof value === "string" && /^#[1-9][0-9]*$/.test(value);
+
+const validReasonField = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
+/** Every problem with one baseline entry's fields, in field order. */
+function entryProblems(
+  item: Record<string, unknown>,
+  where: string,
+): SlowTestProblem[] {
+  const problems: SlowTestProblem[] = [];
+  for (const key of Object.keys(item))
+    if (!ENTRY_KEYS.has(key))
+      problems.push({ where, problem: `unknown field ${JSON.stringify(key)}` });
+  if (!validPathField(item.path))
+    problems.push({
+      where,
+      problem: "path must be a repo-relative path with forward slashes",
+    });
+  if (!validIssueField(item.issue))
+    problems.push({
+      where,
+      problem: 'issue must be the owning issue as "#<number>"',
+    });
+  if (!validReasonField(item.reason))
+    problems.push({ where, problem: "reason must say why the file is slow" });
+  return problems;
 }
 
 function parseEntry(
@@ -99,22 +136,7 @@ function parseEntry(
 ): { entry?: SlowTestEntry; problems: SlowTestProblem[] } {
   if (!isRecord(item))
     return { problems: [{ where, problem: "each entry must be a mapping" }] };
-  const problems: SlowTestProblem[] = [];
-  for (const key of Object.keys(item))
-    if (!ENTRY_KEYS.has(key))
-      problems.push({ where, problem: `unknown field ${JSON.stringify(key)}` });
-  if (typeof item.path !== "string" || !validRepoPath(item.path))
-    problems.push({
-      where,
-      problem: "path must be a repo-relative path with forward slashes",
-    });
-  if (typeof item.issue !== "string" || !/^#[1-9][0-9]*$/.test(item.issue))
-    problems.push({
-      where,
-      problem: 'issue must be the owning issue as "#<number>"',
-    });
-  if (typeof item.reason !== "string" || !item.reason.trim())
-    problems.push({ where, problem: "reason must say why the file is slow" });
+  const problems = entryProblems(item, where);
   if (problems.length) return { problems };
   const path = item.path as string;
   if (seen.has(path))
@@ -205,23 +227,41 @@ export function extractFileDurations(
   cwd?: string,
 ): { files: FileDuration[] } | { problem: string } {
   const files: FileDuration[] = [];
-  for (let index = 0; index < report.suites.length; index++) {
-    const suite = report.suites[index];
-    if (suite?.depth !== 0) continue;
-    const file = normalizeTestPath(suite.file || suite.name, cwd);
-    let seconds = suite.time;
-    if (seconds === undefined) {
-      const ownCases = report.cases.filter((c) => c.suites[0] === index);
-      if (ownCases.length > 0 && ownCases.every((c) => c.time !== undefined)) {
-        seconds = ownCases.reduce((sum, c) => sum + (c.time ?? 0), 0);
-      } else {
+  const seen = new Set<string>();
+  let current: JunitSuite | undefined;
+  for (const suite of report.suites) {
+    if (suite.depth !== 0) {
+      // A nested suite is a describe block inside the file suite that holds it.
+      if (
+        suite.file !== undefined &&
+        current?.file !== undefined &&
+        normalizeTestPath(suite.file, cwd) !==
+          normalizeTestPath(current.file, cwd)
+      )
         return {
-          problem: `suite ${file} has no duration attribute in the JUnit report`,
+          problem: `nested suite ${suite.name} names file ${suite.file}, not ${current.file}`,
         };
-      }
+      continue;
     }
-    files.push({ file, seconds, executed: suite.executed });
+    current = suite;
+    if (suite.file === undefined)
+      return {
+        problem: `suite ${suite.name} has no file attribute in the JUnit report`,
+      };
+    const file = normalizeTestPath(suite.file, cwd);
+    if (seen.has(file))
+      return {
+        problem: `suite ${file} appears more than once in the JUnit report`,
+      };
+    seen.add(file);
+    if (suite.time === undefined)
+      return {
+        problem: `suite ${file} has no duration attribute in the JUnit report`,
+      };
+    files.push({ file, seconds: suite.time, executed: suite.executed });
   }
+  if (files.length === 0)
+    return { problem: "the JUnit report holds no test file suites" };
   return { files };
 }
 
@@ -252,7 +292,8 @@ export function evaluateFileDurations(
   const fail = thresholds.fail ?? FAIL_THRESHOLD_SECONDS;
   const byPath = new Map(baseline.map((entry) => [entry.path, entry]));
   const sorted = [...files].sort(
-    (a, b) => b.seconds - a.seconds || a.file.localeCompare(b.file),
+    (a, b) =>
+      b.seconds - a.seconds || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0),
   );
   const warned: FileDuration[] = [];
   const baselined: { file: FileDuration; entry: SlowTestEntry }[] = [];
@@ -277,15 +318,76 @@ export function evaluateFileDurations(
 
 function warningAnnotation(file: string, message: string): string {
   const esc = (s: string) =>
-    s.replace(
-      /[%:\r\n,]/g,
+    oneLine(s).replace(
+      /[%:,]/g,
       (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
     );
-  const msg = message
-    .replaceAll("%", "%25")
-    .replaceAll("\r", "%0D")
-    .replaceAll("\n", "%0A");
+  const msg = oneLine(message).replaceAll("%", "%25");
   return `::warning file=${esc(file)},title=slow test file::${msg}`;
+}
+
+/** Print every file's duration, slowest first, in the report group. */
+function printDurationGroup(
+  sorted: readonly FileDuration[],
+  actions: boolean,
+): void {
+  console.log(
+    actions
+      ? `::group::test file durations (${sorted.length} files)`
+      : `test-durations: ${sorted.length} test file(s)`,
+  );
+  for (const item of sorted)
+    console.log(
+      `  ${item.seconds.toFixed(2).padStart(7)}s  ${oneLine(item.file)}`,
+    );
+  if (actions) console.log("::endgroup::");
+}
+
+/** Print each warning, and its Actions annotation when the job reads them. */
+function printDurationWarnings(
+  warned: readonly FileDuration[],
+  actions: boolean,
+  warn: number,
+  fail: number,
+): void {
+  for (const item of warned) {
+    const message = `${item.file} took ${item.seconds.toFixed(1)}s (> ${warn}s warning threshold; cap is ${fail}s)`;
+    console.error(`test-durations: warning: ${oneLine(message)}`);
+    if (actions) console.log(warningAnnotation(item.file, message));
+  }
+}
+
+/** Print each baselined file's note. */
+function printDurationBaselined(
+  baselined: DurationEvaluation["baselined"],
+  fail: number,
+): void {
+  for (const { file, entry } of baselined)
+    console.log(
+      `test-durations: baselined: ${oneLine(file.file)} took ${file.seconds.toFixed(1)}s (> ${fail}s cap; tracked in ${entry.issue})`,
+    );
+}
+
+/** Report each file over the cap and the closing summary. */
+function printDurationFailures(
+  failedFiles: readonly FileDuration[],
+  warned: number,
+  baselined: number,
+  env: Env,
+  warn: number,
+  fail: number,
+): void {
+  if (!failedFiles.length) return;
+  const findings: Finding[] = failedFiles.map((item) => ({
+    rule: RULE,
+    file: oneLine(item.file),
+    problem: `took ${item.seconds.toFixed(1)}s, exceeding the ${fail}s single-file cap`,
+    remedy: `split ${oneLine(item.file)} into smaller files that each finish in ${warn}s or less`,
+  }));
+  reportFindings(findings, env);
+  console.error(
+    `${RULE}: ${failedFiles.length} test file(s) exceeded the ${fail}s cap (${warned} warning(s), ${baselined} baselined)`,
+  );
 }
 
 /** Format and emit duration report, warnings, baselined notes, and failure findings. */
@@ -298,37 +400,16 @@ export function printDurationReport(
   const fail = thresholds.fail ?? FAIL_THRESHOLD_SECONDS;
   const actions = env.GITHUB_ACTIONS === "true";
   const { sorted, warned, baselined, failed: failedFiles } = evaluation;
-
-  console.log(
-    actions
-      ? `::group::test file durations (${sorted.length} files)`
-      : `test-durations: ${sorted.length} test file(s)`,
-  );
-  for (const item of sorted)
-    console.log(`  ${item.seconds.toFixed(2).padStart(7)}s  ${item.file}`);
-  if (actions) console.log("::endgroup::");
-
-  for (const item of warned) {
-    const message = `${item.file} took ${item.seconds.toFixed(1)}s (> ${warn}s warning threshold; cap is ${fail}s)`;
-    console.error(`test-durations: warning: ${message}`);
-    if (actions) console.log(warningAnnotation(item.file, message));
-  }
-
-  for (const { file, entry } of baselined)
-    console.log(
-      `test-durations: baselined: ${file.file} took ${file.seconds.toFixed(1)}s (> ${fail}s cap; tracked in ${entry.issue})`,
-    );
-
-  if (!failedFiles.length) return;
-  const findings: Finding[] = failedFiles.map((item) => ({
-    rule: RULE,
-    file: item.file,
-    problem: `took ${item.seconds.toFixed(1)}s, exceeding the ${fail}s single-file cap`,
-    remedy: `split ${item.file} into smaller files that each finish in ${warn}s or less`,
-  }));
-  reportFindings(findings, env);
-  console.error(
-    `${RULE}: ${failedFiles.length} test file(s) exceeded the ${fail}s cap (${warned.length} warning(s), ${baselined.length} baselined)`,
+  printDurationGroup(sorted, actions);
+  printDurationWarnings(warned, actions, warn, fail);
+  printDurationBaselined(baselined, fail);
+  printDurationFailures(
+    failedFiles,
+    warned.length,
+    baselined.length,
+    env,
+    warn,
+    fail,
   );
 }
 
@@ -412,10 +493,11 @@ function loadBaselineForCheck(
  */
 export function checkTestDurations(options: CheckDurationsOptions): number {
   const env = options.env ?? process.env;
-  const loaded = readReportDurations(options.reportPath, options.cwd);
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const loaded = readReportDurations(options.reportPath, cwd);
   if ("error" in loaded) return couldNotCheck(RULE, loaded.error, env);
 
-  const baseline = loadBaselineForCheck(options);
+  const baseline = loadBaselineForCheck({ ...options, cwd });
   if ("error" in baseline) return couldNotCheck(RULE, baseline.error, env);
   if ("findings" in baseline) {
     reportFindings(baseline.findings, env);

@@ -1,16 +1,19 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
   DURATION_BASELINE_ENV,
   DURATION_CHECK_ENV,
   evaluateFileDurations,
+  extractFileDurations,
+  normalizeTestPath,
   readSlowTestsBaseline,
   shouldCheckDurations,
   withoutDurationEnv,
 } from "./test-durations.ts";
+import { parseJunitReport } from "../plugin/shared/junit-report.ts";
 
 const SCRIPT = join(import.meta.dir, "test-durations.ts");
 const roots: string[] = [];
@@ -75,13 +78,22 @@ files:
     issue: "#11"
     reason: "duplicate"
 `);
-    expect(bad.problems.length).toBeGreaterThanOrEqual(4);
-    expect(bad.problems.map((p) => p.problem).join("\n")).toContain(
-      "unknown field",
-    );
-    expect(bad.problems.map((p) => p.problem).join("\n")).toContain(
-      "listed twice",
-    );
+    expect(bad.problems).toEqual([
+      { where: "files[0]", problem: 'unknown field "extra"' },
+      {
+        where: "files[0]",
+        problem: "path must be a repo-relative path with forward slashes",
+      },
+      {
+        where: "files[0]",
+        problem: 'issue must be the owning issue as "#<number>"',
+      },
+      { where: "files[0]", problem: "reason must say why the file is slow" },
+      { where: "files[2]", problem: '"ok/a.test.ts" is listed twice' },
+    ]);
+    expect(bad.entries).toEqual([
+      { path: "ok/a.test.ts", issue: "#10", reason: "first" },
+    ]);
   });
 });
 
@@ -142,9 +154,10 @@ files:
     expect(warned.stdout.toString()).toContain(
       "::warning file=suite/warn-46s.test.ts,title=slow test file::",
     );
-    // Every test file's duration is reported in the group.
-    expect(warned.stdout.toString()).toContain("suite/fast.test.ts");
-    expect(warned.stdout.toString()).toContain("suite/warn-46s.test.ts");
+    // Every test file's duration is reported in the group, slowest first.
+    expect(warned.stdout.toString()).toMatch(
+      /::group::test file durations \(2 files\)\n\s+46\.00s {2}suite\/warn-46s\.test\.ts\n\s+2\.50s {2}suite\/fast\.test\.ts\n::endgroup::/,
+    );
 
     // 2. Seeded 91 s unbaselined file: fails with exit 1 and reports finding.
     const failReport = join(dir, "fail.xml");
@@ -180,15 +193,70 @@ files:
     const noTime = join(dir, "no-time.xml");
     writeFileSync(
       noTime,
-      `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite name="a.test.ts"><testcase name="x" /></testsuite></testsuites>\n`,
+      `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite name="a.test.ts" file="a.test.ts"><testcase name="x" /></testsuite></testsuites>\n`,
     );
-    expectSpawnExit(runCli([noTime]), 2, "missing time");
+    expectSpawnExit(runCli([noTime]), 2, "missing suite time");
+
+    const caseTimes = join(dir, "case-times.xml");
+    writeFileSync(
+      caseTimes,
+      `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite name="a.test.ts" file="a.test.ts"><testcase name="x" time="91" /></testsuite></testsuites>\n`,
+    );
+    expectSpawnExit(
+      runCli([caseTimes]),
+      2,
+      "case times do not replace file time",
+    );
+
+    const empty = join(dir, "empty.xml");
+    writeFileSync(empty, `<?xml version="1.0"?><testsuites/>`);
+    expectSpawnExit(runCli([empty]), 2, "empty report");
+
+    const noFile = join(dir, "no-file.xml");
+    writeFileSync(
+      noFile,
+      `<?xml version="1.0"?><testsuites><testsuite name="a.test.ts" time="1"><testsuite name="slow" file="slow.test.ts" time="91"/></testsuite></testsuites>`,
+    );
+    expectSpawnExit(runCli([noFile]), 2, "suite without a file attribute");
+
+    const nested = join(dir, "nested.xml");
+    writeFileSync(
+      nested,
+      `<?xml version="1.0"?><testsuites><testsuite name="a.test.ts" file="a.test.ts" time="1"><testsuite name="slow" file="slow.test.ts" time="91"/></testsuite></testsuites>`,
+    );
+    expectSpawnExit(runCli([nested]), 2, "nested suite naming another file");
+
+    const duplicate = join(dir, "duplicate.xml");
+    writeFileSync(
+      duplicate,
+      junitXml([
+        { file: "suite/same.test.ts", time: 50 },
+        { file: "suite/same.test.ts", time: 50 },
+      ]),
+    );
+    expectSpawnExit(runCli([duplicate]), 2, "duplicate file suites");
 
     const goodReport = join(dir, "good.xml");
     writeFileSync(goodReport, junitXml([{ file: "a.test.ts", time: 1 }]));
     const badBaseline = join(dir, "bad.yaml");
     writeFileSync(badBaseline, "version: 2\nfiles: []\n");
     expectSpawnExit(runCli([goodReport, badBaseline]), 1, "malformed baseline");
+  });
+
+  test("normalizes report paths against the same root as the baseline", () => {
+    const root = resolve(import.meta.dir, "..");
+    expect(normalizeTestPath(`${root}/suite/a.test.ts`, root)).toBe(
+      "suite/a.test.ts",
+    );
+    expect(normalizeTestPath("a.test.ts", join(root, "scripts"))).toBe(
+      "scripts/a.test.ts",
+    );
+    const report = parseJunitReport(
+      junitXml([{ file: `${root}/suite/a.test.ts`, time: 2 }]),
+    );
+    expect(extractFileDurations(report, root)).toEqual({
+      files: [{ file: "suite/a.test.ts", seconds: 2, executed: 1 }],
+    });
   });
 
   test("boundary values: 45.0s is ok, 90.0s warns only, >90.0s fails", () => {
