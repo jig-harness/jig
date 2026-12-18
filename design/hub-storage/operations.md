@@ -6,7 +6,7 @@ once and L hands off locally once. Each row gives the deciding reads
 and the state committed together in the named partition. Arrows between
 stores mean successive durable steps with resumable progress. “Event”
 uses `event_record` with the named family, stable entity, revision,
-binding and closed body from the [catalog](../hub-protocol/catalog.md).
+binding and closed body of its [registered family](README.md#event-record-families).
 The registry controls scope. Only Slack among the extensions ships at
 cutover.
 
@@ -23,21 +23,21 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | Registry ID | Operation or suboperation | Class | Read or guard | Result or atomic change |
 | --- | --- | --- | --- | --- |
 | `OP-ID-01` | `epoch.fetch` | R | External coordinator by instance | Return current epoch for challenge |
-| `OP-ID-02` | `join.start` | A | Join attempts and key fingerprints | Directory join with hashed poll token, challenge and expiry |
-| `OP-ID-03` | `join.approve` | S | Join code, keys, expiry, cap and approved scope | Directory approval, one redemption challenge and audit |
+| `OP-ID-02` | `join.start` | A | Join attempts and key fingerprints | Directory join with `join` family event, hashed poll token, challenge and expiry |
+| `OP-ID-03` | `join.approve` | S | Join code, keys, expiry, cap and approved scope | Directory approval, one redemption challenge and `audit` family event |
 | `OP-ID-04` | `join.status` | R | Join by poll hash and challenge | Return current approval status |
-| `OP-ID-05` | `join.redeem` | A | Approved unused challenge, keys and fresh boot | Directory consume, enrollment, profile, hashed credential, boot and grant propagation |
+| `OP-ID-05` | `join.redeem` | A | Approved unused challenge, keys and fresh boot | Directory consume, `enrollment` family event, profile, hashed credential, boot and grant propagation |
 | `OP-ID-06` | `host.hello` | S | Active or matching previous boot and package set | Directory retire prior boot and enqueue advance → local access and anchor genesis |
 | `OP-ID-07` | `credential.refresh` | K | Active credential, boot, grace and grant | Directory stage one hashed replacement and sealed outcome, retire predecessor on use |
-| `OP-ID-08` | `host.leave` | S | Signing identity and prior revocation | Directory leave tombstone, audit and propagation |
-| `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, block, invalidate tokens and propagate |
+| `OP-ID-08` | `host.leave` | S | Signing identity and prior revocation | Directory leave tombstone, `revocation` and `audit` family events and propagation |
+| `OP-ID-09` | `admin.revoke` | S | Admin and host, viewer or token grant | Directory revoke, `revocation` and `audit` family events, block, invalidate tokens and propagate |
 | `OP-ID-10` | `policy.sync` | K | Current owner lease, boot and repository policy | Repository policy event, evidence and invalidation under owner fence |
 | `OP-ID-11` | `mode.verify` | R | Protected external mode registry | Verify pinned instance and generation before action |
 | `OP-ID-12` | `health.check` | R | Scoped job, breaker, quarantine and freshness state | Return scrubbed health including held scopes and recovery |
 | `OP-ID-12` | `POST /v1/health` | R | Host grant and signature | Return scoped health under the host reply signature |
 | `OP-ID-13` | `viewer.token.manage` | A | Issuer scope, cap, token and grace | Directory issue token and store hash, return raw secret once |
 | `OP-ID-13` | `viewer.token.refresh @ POST /feed/tokens/refresh` | A | Unexpired token, live scope and grace | Directory rotate once, preserve bounded predecessor grace, never replay a raw secret |
-| `OP-ID-13` | `viewer.token.revoke @ POST /feed/tokens/revoke` | S | Token identity and authority | Directory revoke, audit and propagate, preserve first revocation time |
+| `OP-ID-13` | `viewer.token.revoke @ POST /feed/tokens/revoke` | S | Token identity and authority | Directory revoke, `audit` family event and propagate, preserve first revocation time |
 | `OP-ID-13` | `viewer.token.list @ POST /feed/tokens/list` | R | Owner and live scope | Page own metadata to locate orphaned tokens, omit secrets |
 | `OP-ID-14` | `admin.stop-release` | K | Local admin, directory and work locks | Work stop, invalidate offers and emit host events |
 | `OP-ID-14` | `admin.release @ admin-cli` | K | Matching stop, scope and administrator | Work release under directory and work locks, invalidate offers and emit change once |
