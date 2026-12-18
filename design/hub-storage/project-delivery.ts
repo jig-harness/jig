@@ -88,8 +88,11 @@ function latest(db: Database, prefix: string, off: ReadonlySet<string>) {
     });
 }
 
+// Code-unit order, never the runtime locale: replay output must be identical everywhere.
+export const byCodeUnit = (a: string, b: string) =>
+  a < b ? -1 : a > b ? 1 : 0;
 const sorted = (values: Iterable<string>) =>
-  [...new Set(values)].sort((a, b) => a.localeCompare(b));
+  [...new Set(values)].sort(byCodeUnit);
 const byOccurrence = (a: Observed, b: Observed) =>
   Number(a.occurred_ms) - Number(b.occurred_ms);
 const attemptOf = (row: Observed) => `${row.work_id}/${row.attempt_no}`;

@@ -13,7 +13,7 @@ import { checkSharedRuntimeSemantics } from "../../tools/design/hub-protocol-sem
 import registry from "../hub-protocol/schemas/registry.json";
 import fixture from "./fixtures/worked-delivery.json";
 import type { ChargeKey } from "./fold-delivery.ts";
-import { type Projection, project } from "./project-delivery.ts";
+import { byCodeUnit, type Projection, project } from "./project-delivery.ts";
 import {
   type Arrival,
   type Ledger,
@@ -229,8 +229,8 @@ function expectAll(worked: WorkedDelivery, e: Expectation): number {
   for (const [order, list] of orders) {
     const actual = replay(worked, list, e.verified, e.verdicts);
     assert.deepEqual(
-      Object.keys(actual).sort((a, b) => a.localeCompare(b)),
-      Object.keys(e.expected).sort((a, b) => a.localeCompare(b)),
+      Object.keys(actual).sort(byCodeUnit),
+      Object.keys(e.expected).sort(byCodeUnit),
     );
     // Name the variation, order and each differing measure.
     const differ = (Object.keys(e.expected) as (keyof Projection)[])
