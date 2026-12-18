@@ -117,38 +117,50 @@ function expectIssues(value: unknown, where: string): string[] {
   ];
 }
 
-function fieldIssues(value: Record<string, unknown>, where: string): string[] {
+const isFaults = (value: unknown): boolean =>
+  isStrings(value) &&
+  value.every((f) => (FAULTS as readonly string[]).includes(f));
+
+/** Each simple field's test and what it must be. */
+const FIELD_RULES: readonly [string, (value: unknown) => boolean, string][] = [
+  [
+    "id",
+    (v) => typeof v === "string" && /^[a-z0-9-]+$/u.test(v),
+    "id must be lowercase words joined by hyphens",
+  ],
+  [
+    "title",
+    (v) => typeof v === "string" && v.length > 0,
+    "title must be a sentence",
+  ],
+  ["workflows", isStrings, "workflows must be a list"],
+  ["source", (v) => typeof v === "string", "source must name a document"],
+  ["catches", isFaults, `catches must list faults from ${FAULTS.join(", ")}`],
+  ["clockMs", Number.isSafeInteger, "clockMs must be an integer"],
+  ["given", isTables, "given must hold tables"],
+  ["caller", isRecord, "caller must be an object"],
+];
+
+function nestedIssues(value: Record<string, unknown>, where: string): string[] {
   const op = value.operation;
   const request = value.request;
   return [
-    ...(typeof value.id === "string" && /^[a-z0-9-]+$/u.test(value.id)
-      ? []
-      : [`${where}: id must be lowercase words joined by hyphens`]),
-    ...(typeof value.title === "string" && value.title.length > 0
-      ? []
-      : [`${where}: title must be a sentence`]),
     ...(isRecord(op)
       ? keyIssues(op, OPERATION_KEYS, OPERATION_KEYS, `${where}.operation`)
       : [`${where}: operation must be an object`]),
-    ...(isStrings(value.workflows)
-      ? []
-      : [`${where}: workflows must be a list`]),
-    ...(typeof value.source === "string"
-      ? []
-      : [`${where}: source must name a document`]),
-    ...(isStrings(value.catches) &&
-    value.catches.every((f) => (FAULTS as readonly string[]).includes(f))
-      ? []
-      : [`${where}: catches must list faults from ${FAULTS.join(", ")}`]),
-    ...(Number.isSafeInteger(value.clockMs)
-      ? []
-      : [`${where}: clockMs must be an integer`]),
-    ...(isTables(value.given) ? [] : [`${where}: given must hold tables`]),
-    ...(isRecord(value.caller) ? [] : [`${where}: caller must be an object`]),
     ...(isRecord(request) && "body" in request
       ? keyIssues(request, ["route", "body"], ["body"], `${where}.request`)
       : [`${where}: request must carry a body`]),
     ...expectIssues(value.expect, `${where}.expect`),
+  ];
+}
+
+function fieldIssues(value: Record<string, unknown>, where: string): string[] {
+  return [
+    ...FIELD_RULES.filter(([key, holds]) => !holds(value[key])).map(
+      ([, , rule]) => `${where}: ${rule}`,
+    ),
+    ...nestedIssues(value, where),
   ];
 }
 
