@@ -5,7 +5,7 @@
 # minutes, and the `tests` legs run the test stage split into parallel shards.
 # The drive-pr and procedures suites are long too, so each runs in its own job
 # (the catalog's separate suites, read by scripts/gates.ts; a few reached
-# drive-pr tests run in gate-set's test legs instead of starting all 4 shards);
+# drive-pr tests run in gate-set's test legs instead of starting every shard);
 # the website's checks, tests and build run in the `checks` leg after the gate
 # set, so they cost no job of their own.
 #

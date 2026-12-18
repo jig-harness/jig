@@ -294,12 +294,21 @@ test("the file reader reads under its root and refuses what is not a file", () =
   expect(() => read("../scripts")).toThrow();
 });
 
+// Built in parts so this test file does not name the repository's own package
+// files and add itself to their reach.
+const pkg = (rel: string) => `${"packages"}/${rel}`;
+const schema = `plugin/hub/storage/${"schema"}.ts`;
+
 test("bare or under-qualified file names do not cross the workspace-package boundary, while full paths and imports do", () => {
+  const hubMain = pkg("hub/src/main.ts");
+  const protocolIndex = pkg("protocol/src/index.ts");
+  // Imports carry no extension, so only import resolution can make the edge:
+  // the text matcher needs a file name with one.
   const files = {
-    "packages/protocol/src/index.ts": "export const v = 1;\n",
-    "packages/hub/src/main.ts": "export const h = 1;\n",
-    "packages/hub/src/unique-pkg.ts": "export const u = 1;\n",
-    "plugin/hub/storage/schema.ts": "export const s = 1;\n",
+    [protocolIndex]: "export const v = 1;\n",
+    [hubMain]: "export const h = 1;\n",
+    [pkg("hub/src/unique-pkg.ts")]: "export const u = 1;\n",
+    [schema]: "export const s = 1;\n",
     "plugin/skills/drive-pr/__tests__/bare-main.test.ts":
       'const p = "main.ts";\np;\n',
     "plugin/skills/drive-pr/__tests__/src-index.test.ts":
@@ -308,29 +317,25 @@ test("bare or under-qualified file names do not cross the workspace-package boun
       'const p = "unique-pkg.ts";\np;\n',
     "website/worker/index.test.ts": 'import "./index.ts";\n',
     "website/worker/index.ts": "export {};\n",
-    "tools/packages/full-path.test.ts":
-      'const p = "packages/hub/src/main.ts";\np;\n',
-    "plugin/skills/drive-pr/__tests__/static-import.test.ts":
-      'import "../../../packages/hub/src/main.ts";\n',
-    "plugin/skills/drive-pr/__tests__/dynamic-import.test.ts":
-      'await import("../../../packages/protocol/src/index.ts");\n',
-    "packages/hub/src/reverse-bare.test.ts":
+    "tools/packages/full-path.test.ts": `const p = "${hubMain}";\np;\n`,
+    "plugin/skills/drive-pr/__tests__/static-import.test.ts": `import "../../../../${pkg("hub/src/main")}";\n`,
+    "plugin/skills/drive-pr/__tests__/dynamic-import.test.ts": `await import("../../../../${pkg("protocol/src/index")}");\n`,
+    [pkg("hub/src/reverse-bare.test.ts")]:
       'const p = "storage/schema.ts";\np;\n',
-    "packages/hub/src/reverse-full.test.ts":
-      'const p = "plugin/hub/storage/schema.ts";\np;\n',
-    "packages/hub/src/reverse-import.test.ts":
-      'import "../../../plugin/hub/storage/schema.ts";\n',
+    [pkg("hub/src/reverse-full.test.ts")]: `const p = "${schema}";\np;\n`,
+    [pkg("hub/src/reverse-import.test.ts")]:
+      `import "../../../${schema.replace(/\.ts$/, "")}";\n`,
   };
-  expect(reach(files, "packages/hub/src/main.ts").tests).toEqual([
+  expect(reach(files, hubMain).tests).toEqual([
     "plugin/skills/drive-pr/__tests__/static-import.test.ts",
     "tools/packages/full-path.test.ts",
   ]);
-  expect(reach(files, "packages/protocol/src/index.ts").tests).toEqual([
+  expect(reach(files, protocolIndex).tests).toEqual([
     "plugin/skills/drive-pr/__tests__/dynamic-import.test.ts",
   ]);
-  expect(reach(files, "packages/hub/src/unique-pkg.ts").tests).toEqual([]);
-  expect(reach(files, "plugin/hub/storage/schema.ts").tests).toEqual([
-    "packages/hub/src/reverse-full.test.ts",
-    "packages/hub/src/reverse-import.test.ts",
+  expect(reach(files, pkg("hub/src/unique-pkg.ts")).tests).toEqual([]);
+  expect(reach(files, schema).tests).toEqual([
+    pkg("hub/src/reverse-full.test.ts"),
+    pkg("hub/src/reverse-import.test.ts"),
   ]);
 });

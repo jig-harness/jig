@@ -799,6 +799,7 @@ areas:
       - "scripts/test-reach.ts"
       - "scripts/area-validation.ts"
       - "scripts/change-areas.ts"
+      - "scripts/gates-narrow.ts"
     workspace: []
     impliedBy: []
     deployTier: none
@@ -841,7 +842,14 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/"
+      # Each tool directory's tests, not ./tools/: the design, packages and
+      # procedures tools are areas of their own.
+      ownTests: >-
+        bun run test ./tools/blind-reading/ ./tools/factory-atoms/
+        ./tools/herdr/ ./tools/hub/ ./tools/launcher/ ./tools/orca/
+        ./tools/outcome-check/ ./tools/plugin/ ./tools/pre-pr-simplification/
+        ./tools/quality/ ./tools/recurring-rework/ ./tools/review-capacity/
+        ./tools/review-finding-cost/
 
   tools-procedures:
     title: "Offline study and procedure replay harness"

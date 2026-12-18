@@ -11,8 +11,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { CATALOG } from "./change-areas.ts";
+import { ownTestDirs } from "./area-validation.ts";
+import { CATALOG, validDocument } from "./change-areas.ts";
 import { gateRun, plan, testStage } from "./gates.ts";
+
+// The residual tools area's own test directories, read from the catalog.
+const TOOLS_TESTS = ownTestDirs(
+  validDocument(join(import.meta.dir, "..")).areas.tools,
+).map((dir) => `./${dir}`);
 
 const roots: string[] = [];
 afterAll(() => {
@@ -139,7 +145,9 @@ test("manual gates include branch commits, staged deletions, edits and untracked
   const tests = testNames(run);
   expect(tests).toHaveLength(1);
   expect(tests).toEqual([
-    "bun run test ./plugin/skills/drive-pr/ ./scripts/ ./tools/",
+    ["bun run test ./plugin/skills/drive-pr/ ./scripts/", ...TOOLS_TESTS].join(
+      " ",
+    ),
   ]);
 });
 
@@ -166,6 +174,18 @@ test("manual gates retain a staged path hidden by a later worktree edit", () => 
 
 test("the touched area's suites run once, even with nested directories", () => {
   const root = fixture();
+  // The tools area's own tests reach over tools/formal/, the formal area's.
+  const path = join(root, CATALOG);
+  const text = readFileSync(path, "utf8");
+  const tools =
+    /^ {6}ownTests: >-\n {8}bun run test \.\/tools\/blind-reading\/[\s\S]*?\n(?=\n)/m;
+  expect(text).toMatch(tools);
+  writeFileSync(
+    path,
+    text.replace(tools, '      ownTests: "bun run test ./tools/"\n'),
+  );
+  git(root, "commit", "-qam", "nest the tools tests");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
   put(root, "tools/launcher/new.ts");
   put(root, "tools/formal/new.ts");
   const tests = testNames(gateRun(false, undefined, root, {}));
@@ -232,7 +252,7 @@ test("a tested area whose profile is the shallowest still runs its own suite", (
   const root = fixture(undefined, "area");
   put(root, "tools/launcher/added.ts");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
-    "bun run test ./tools/",
+    ["bun run test", ...TOOLS_TESTS].join(" "),
   ]);
 });
 

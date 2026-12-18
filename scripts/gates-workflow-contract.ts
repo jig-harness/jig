@@ -6,6 +6,8 @@ export type SuiteContract = {
   stepIf?: string;
   /** Additional step env variables allowed (and required to match) beyond nightly baseline env. */
   stepEnv?: Record<string, RegExp>;
+  /** The runner the job must name, where the suite needs one platform. */
+  runsOn?: string;
   /** Whether the suite may set the nightly's baseline environment: only a nightly contract does. */
   nightly?: boolean;
 };
@@ -28,6 +30,7 @@ const PR_PROCEDURES_SUITE: SuiteContract = {
   needs: "areas",
   if: `\${{ ${PROCEDURES_AREA} && ${NOT_HELD} && ${NOT_A_MIRROR} }}`,
   stepEnv: { JIG_REQUIRE_CONFINEMENT: /^1$/ },
+  runsOn: "ubuntu-latest",
 };
 // The gate-set job's legs are the matrix the change-area resolution writes
 // (scripts/area-validation.ts), which always holds the checks leg.
@@ -40,6 +43,14 @@ const PR_WEBSITE_SUITE: SuiteContract = {
 };
 
 export type WorkflowContract = SuiteContract & { on: unknown };
+
+/** Whether `job` runs on the runner `contract` requires, where it names one. */
+export function runnerAllowed(
+  job: Record<string, unknown>,
+  contract: SuiteContract,
+): boolean {
+  return contract.runsOn === undefined || job["runs-on"] === contract.runsOn;
+}
 
 /**
  * The job that runs a separate suite and the contract it runs it under. On
@@ -58,7 +69,7 @@ export function suiteRunner(
   if (suite === "tools/procedures/**")
     return workflow === "gates.yml"
       ? ["procedures-suite", { ...PR_PROCEDURES_SUITE, on }]
-      : ["procedures-suite", { on, nightly: true }];
+      : ["procedures-suite", { on, nightly: true, runsOn: "macos-latest" }];
   return workflow === "gates.yml"
     ? ["drive-pr-suite", { ...PR_SUITE, on }]
     : ["drive-pr-suite", { on, nightly: true }];

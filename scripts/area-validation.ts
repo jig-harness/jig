@@ -145,6 +145,22 @@ export function separateSuites(catalog: SharedCatalog): string[] {
 }
 
 /**
+ * The separate suites whose reached test files can run in a gate-set test leg
+ * (`validation.narrowReach`), as the same ignore patterns `separateSuites`
+ * names.
+ */
+export function narrowSuites(catalog: SharedCatalog): string[] {
+  const suites = new Set<string>();
+  for (const area of Object.values(catalog.areas))
+    if (
+      area.validation?.separateSuite === true &&
+      area.validation?.narrowReach === true
+    )
+      for (const dir of ownTestDirs(area)) suites.add(`${dir}**`);
+  return [...suites];
+}
+
+/**
  * The areas whose `paths` hold `file`. A generator's source seeds its area
  * for the generator's sake, and the generator's check covers it, so it does
  * not make the file the area's to test.
@@ -371,29 +387,33 @@ function matrixTestPaths(matrix: Matrix): Set<string> {
  * except when the suite is `narrowReach`, was not itself resolved, and holds
  * at most `MAX_NARROW_SEPARATE_TESTS` reached tests, which run in the test
  * legs instead. A list of paths a leg cannot carry runs every shard.
- * `countTests` counts the test files under the directories.
+ * `countTests` counts the test files under the directories outside the
+ * skipped separate suites' directories, which the leg leaves out.
  */
 export function ciMatrix(
   plan: ValidationPlan,
   files: string[],
   catalog: SharedCatalog,
-  countTests: (dirs: string[]) => number,
+  countTests: (dirs: string[], skipped: string[]) => number,
   reach: TestReach,
 ): Matrix {
   if (owesWholeSuite(plan, catalog, reach)) return fullMatrix();
   const dirs = ciTestDirs(files, catalog);
   const resolved = resolvedAreaIds(files, catalog);
   const narrowed = narrowedSeparateAreas(resolved, catalog, reach);
-  const separate = Object.entries(catalog.areas)
-    .filter(
-      ([id, area]) =>
-        area.validation?.separateSuite === true && !narrowed.has(id),
-    )
+  const suites = Object.entries(catalog.areas).filter(
+    ([, area]) => area.validation?.separateSuite === true,
+  );
+  const separate = suites
+    .filter(([id]) => !narrowed.has(id))
     .flatMap(([, area]) => ownTestDirs(area));
   const dependents = reach.tests.filter(
     (file) => !isUnder(file, dirs) && !isUnder(file, separate),
   );
-  const count = (dirs.length ? countTests(dirs) : 0) + dependents.length;
+  // The leg skips every separate suite under its directories.
+  const skippedDirs = suites.flatMap(([, area]) => ownTestDirs(area));
+  const count =
+    (dirs.length ? countTests(dirs, skippedDirs) : 0) + dependents.length;
   if (count === 0) return { include: [CHECKS] };
   const listed = [...dirs, ...dependents].map((path) => `./${path}`);
   const paths = listed.join(" ");
@@ -451,9 +471,19 @@ export function ciAreas(
   return Object.keys(catalog.areas).filter((id) => owed.has(id));
 }
 
-/** The test files among `files` under `dirs`: the count CI's legs split. */
-export function countTestFiles(files: string[], dirs: string[]): number {
+/**
+ * The test files among `files` under `dirs` and outside `skipped`: the count
+ * CI's legs split.
+ */
+export function countTestFiles(
+  files: string[],
+  dirs: string[],
+  skipped: string[] = [],
+): number {
   return files.filter(
-    (file) => TEST_FILE.test(file) && dirs.some((dir) => file.startsWith(dir)),
+    (file) =>
+      TEST_FILE.test(file) &&
+      dirs.some((dir) => file.startsWith(dir)) &&
+      !skipped.some((dir) => file.startsWith(dir)),
   ).length;
 }

@@ -279,7 +279,9 @@ const isPackage = (file: string) => file.startsWith("packages/");
  * Whether `by` spelling `path` can name `file`. Across the workspace-package
  * boundary (`packages/` vs the rest of the repository), only a path spelling
  * `file` itself counts; bare names and generic suffixes such as `src/index.ts`
- * never cross it. Imports (static and dynamic) always add edges separately.
+ * never cross it. Relative imports (static and dynamic) add edges separately.
+ * A workspace package specifier such as `@jig/protocol` resolves to no file
+ * here, so the catalog's `impliedBy` edges select that package's consumers.
  */
 function namesFile(
   file: string,
@@ -329,7 +331,7 @@ function walkBack(
  * preloads and what they import), which no selection of tests can narrow. A file name several
  * files share leads on only where the text spells enough of the path to tell
  * which is meant; a bare or under-qualified name never crosses the `packages/`
- * boundary, while imports always count.
+ * boundary, while relative imports always count.
  */
 export function testReach(
   changed: string[],

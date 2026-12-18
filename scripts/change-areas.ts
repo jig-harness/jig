@@ -206,7 +206,7 @@ export function planChange(
     validation,
     ctx.changedFiles,
     doc,
-    (dirs) => countTestFiles(testFiles, dirs),
+    (dirs, skipped) => countTestFiles(testFiles, dirs, skipped),
     reach,
   );
   const areas = ciAreas(resolution.areas, validation, doc, reach, matrix);

@@ -37,7 +37,8 @@ import { checkLicences } from "./check-licences.ts";
 import { checkChangelog } from "./check-changelog.ts";
 import { checkAuditFit } from "./check-audit-fit.ts";
 import { checkChangeAreas, validDocument } from "./change-areas.ts";
-import { separateSuites, TEST_PATH } from "./area-validation.ts";
+import { narrowSuites, separateSuites, TEST_PATH } from "./area-validation.ts";
+import { effectiveSkipped } from "./gates-narrow.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
 import { checkWorkflowSafety } from "./check-workflow-safety.ts";
 import { checkWorkflowConventions } from "./check-workflow-conventions.ts";
@@ -266,32 +267,6 @@ export const CHECKS: Stage[] = [
 ];
 
 /**
- * Drop a separate-suite ignore pattern when `part` explicitly names a test
- * file inside it and no directory in `part` would pull in the whole suite.
- * Never drops a pattern outside `separate` (such as `POSIX_ONLY_SUITES`).
- */
-export function effectiveSkipped(
-  skipped: string[],
-  separate: string[],
-  part: string[],
-): string[] {
-  if (!skipped.length || !separate.length || !part.length) return skipped;
-  const paths = part.filter((arg) => arg.startsWith("./"));
-  if (!paths.length) return skipped;
-  const dirs = paths.filter((p) => p.endsWith("/")).map((p) => p.slice(2));
-  const files = paths.filter((p) => !p.endsWith("/")).map((p) => p.slice(2));
-  if (!files.length) return skipped;
-  const separateSet = new Set(separate);
-  return skipped.filter((pattern) => {
-    if (!separateSet.has(pattern)) return true;
-    const glob = new Bun.Glob(pattern);
-    if (!files.some((file) => glob.match(file))) return true;
-    const suiteDir = pattern.replace(/\*\*$/, "");
-    return dirs.some((dir) => suiteDir.startsWith(dir));
-  });
-}
-
-/**
  * The test stage. The configured ignore patterns are read only when suites
  * are skipped; a read that fails, or a malformed shard, becomes this stage's
  * could-not-check when the stage runs, so it never stops the stages before
@@ -301,14 +276,14 @@ export function testStage(
   skipped: string[],
   ignores: () => string[],
   shard: () => string[] = () => [],
-  separate: string[] = [],
+  narrowable: string[] = [],
 ): Stage {
   let configured: string[] = [];
   let part: string[];
   let effective = skipped;
   try {
     part = shard();
-    effective = effectiveSkipped(skipped, separate, part);
+    effective = effectiveSkipped(skipped, narrowable, part);
     if (effective.length) configured = ignores();
   } catch (error: unknown) {
     return {
@@ -569,6 +544,34 @@ function isManual(env: Record<string, string | undefined>): boolean {
   );
 }
 
+/**
+ * What the test step leaves out, as the command it builds does: a narrowable
+ * suite whose listed test files run is named apart from the skipped ones. A
+ * malformed path list leaves the notice as configured; the test stage
+ * reports it.
+ */
+export function skipNotes(
+  skipped: string[],
+  narrowable: string[],
+  env: Record<string, string | undefined>,
+): string[] {
+  let effective = skipped;
+  try {
+    effective = effectiveSkipped(skipped, narrowable, testPaths(env));
+  } catch {
+    // The test stage turns the malformed list into its own failure.
+  }
+  const notes = effective.length
+    ? [`test step skips (see scripts/gates.ts): ${effective.join(" ")}`]
+    : [];
+  const listed = skipped.filter((p) => !effective.includes(p));
+  if (listed.length)
+    notes.push(
+      `test step runs only the listed test files of: ${listed.join(" ")}`,
+    );
+  return notes;
+}
+
 /** The run these arguments and this environment ask for. */
 export function gateRun(
   fast: boolean,
@@ -584,25 +587,22 @@ export function gateRun(
   // stage could not check (the change-areas stage reports why), and every
   // other stage still runs.
   let unreadable: unknown;
-  let separate: string[] = [];
+  let narrowable: string[] = [];
   const skipped = fast
     ? []
     : skippedSuites(process.platform, env, () => {
         try {
-          separate = separateSuitesOf(repository);
-          return separate;
+          const doc = validDocument(repository);
+          narrowable = narrowSuites(doc);
+          return separateSuites(doc);
         } catch (error: unknown) {
           unreadable = error;
           return [];
         }
       });
-  const narrowableSeparate =
-    process.platform === "win32"
-      ? separate.filter((p) => !POSIX_ONLY_SUITES.includes(p))
-      : separate;
-  const notes = skipped.length
-    ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
-    : [];
+  if (process.platform === "win32")
+    narrowable = narrowable.filter((p) => !POSIX_ONLY_SUITES.includes(p));
+  const notes = skipNotes(skipped, narrowable, env);
   if (automatic && unreadable === undefined && isManual(env)) {
     const manual = manualRun(repository, skipped, notes, env);
     if (manual) return manual;
@@ -613,7 +613,7 @@ export function gateRun(
           skipped,
           configuredIgnores,
           () => [...shardArgs(env), ...testPaths(env)],
-          narrowableSeparate,
+          narrowable,
         )
       : {
           name: command("run", "test").name,

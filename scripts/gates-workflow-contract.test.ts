@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { nightlyEnvAllowed } from "./gates-workflow-contract.ts";
+import {
+  NIGHTLY_TRIGGERS,
+  nightlyEnvAllowed,
+  PR_TRIGGERS,
+  runnerAllowed,
+  suiteRunner,
+} from "./gates-workflow-contract.ts";
 
 const RESULTS = `\${{ runner.temp }}/nightly-results`;
 
@@ -42,4 +48,36 @@ test("a contract that is not the nightly's takes no nightly variable", () => {
     ],
   ] as const)
     expect(nightlyEnvAllowed(env, scope, false)).toBe(false);
+});
+
+test("the POSIX-only procedures suite must run on Linux per change and on macOS nightly", () => {
+  for (const [workflow, gateJob, on, runner, other] of [
+    ["gates.yml", "gate-set", PR_TRIGGERS, "ubuntu-latest", "macos-latest"],
+    [
+      "nightly.yml",
+      "platform-gates",
+      NIGHTLY_TRIGGERS,
+      "macos-latest",
+      "ubuntu-latest",
+    ],
+  ] as const) {
+    const [job, contract] = suiteRunner(
+      workflow,
+      gateJob,
+      "tools/procedures/**",
+      on,
+    );
+    expect(job).toBe("procedures-suite");
+    expect(runnerAllowed({ "runs-on": runner }, contract)).toBe(true);
+    expect(runnerAllowed({ "runs-on": other }, contract)).toBe(false);
+    expect(runnerAllowed({}, contract)).toBe(false);
+  }
+  // A suite that runs on any platform names no runner.
+  const [, drive] = suiteRunner(
+    "nightly.yml",
+    "platform-gates",
+    "plugin/skills/drive-pr/**",
+    NIGHTLY_TRIGGERS,
+  );
+  expect(runnerAllowed({ "runs-on": "windows-latest" }, drive)).toBe(true);
 });

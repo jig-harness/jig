@@ -27,6 +27,7 @@ import {
   PR_SUITE,
   PR_TRIGGERS,
   nightlyEnvAllowed,
+  runnerAllowed,
   runsEveryShard,
   type SuiteContract,
   suiteRunner,
@@ -1218,7 +1219,8 @@ const onlyKeys = (value: object, allowed: Set<string>) =>
 function suiteJobShapeAllowed(job: SuiteJob, contract: SuiteContract) {
   if (
     !onlyKeys(job, SUITE_JOB_KEYS) ||
-    !nightlyEnvAllowed(job.env, "job", contract.nightly)
+    !nightlyEnvAllowed(job.env, "job", contract.nightly) ||
+    !runnerAllowed(job, contract)
   )
     return false;
   if (job.if !== contract.if || job.needs !== contract.needs) return false;

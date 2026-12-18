@@ -14,6 +14,7 @@ import {
   MAX_NARROW_SEPARATE_TESTS,
   MAX_SHARDS,
   MAX_TEST_PATHS_LENGTH,
+  narrowSuites,
   ownTestsProblems,
   separateSuites,
   TEST_PATH,
@@ -136,6 +137,14 @@ test("the separate suites are the own tests of the areas the catalog marks, and 
     "tools/procedures/**",
     "website/**",
   ]);
+  // Only a narrowReach suite's ignore can be lifted for listed test files.
+  expect(narrowSuites(fixture)).toEqual([]);
+  const narrow = structuredClone(fixture);
+  (narrow.areas.long?.validation as Record<string, unknown>).narrowReach = true;
+  expect(narrowSuites(narrow)).toEqual(["long/**"]);
+  expect(narrowSuites(validDocument(root))).toEqual([
+    "plugin/skills/drive-pr/**",
+  ]);
 });
 
 test("a file only an area without own tests holds is untested, and deepens the plan", () => {
@@ -234,6 +243,14 @@ test("CI counts every Bun test-file form when sizing shards", () => {
       ["scripts/"],
     ),
   ).toBe(0);
+  // A skipped separate suite's files under a listed directory never run there.
+  expect(
+    countTestFiles(
+      ["tools/a.test.ts", "tools/procedures/b.test.ts"],
+      ["tools/"],
+      ["tools/procedures/"],
+    ),
+  ).toBe(1);
 });
 
 const reachOf = (...tests: string[]): TestReach => ({ tests, everyRun: [] });
@@ -291,6 +308,19 @@ test("a dependent test in a separate suite selects that suite's job instead of a
     );
   expect(areas(reach)).toEqual(["app", "long"]);
   expect(areas(NO_REACH)).toEqual(["app"]);
+  // The legs are sized without the separate suites they skip.
+  const seen: string[][] = [];
+  ciMatrix(
+    plan(files),
+    files,
+    fixture,
+    (_dirs, skipped) => {
+      seen.push(skipped);
+      return 3;
+    },
+    reach,
+  );
+  expect(seen).toEqual([["long/"]]);
 });
 
 test("a narrowReach separate suite runs a few reached tests in the gate-set leg, and runs its own job when resolved or over the threshold", () => {
@@ -312,6 +342,46 @@ test("a narrowReach separate suite runs a few reached tests in the gate-set leg,
   expect(ciAreas(["app"], plan(files, narrow), narrow, few, fewMatrix)).toEqual(
     ["app"],
   );
+  // Exactly at the threshold, every reached test still runs in the leg.
+  const atLimit = reachOf(
+    ...Array.from(
+      { length: MAX_NARROW_SEPARATE_TESTS },
+      (_, i) => `long/t${i}.test.ts`,
+    ),
+  );
+  const atLimitMatrix = ciMatrix(
+    plan(files, narrow),
+    files,
+    narrow,
+    () => 3,
+    atLimit,
+  );
+  expect(testsOf(atLimitMatrix)[0]?.paths?.split(" ")).toEqual([
+    "./app/",
+    ...atLimit.tests.map((t) => `./${t}`),
+  ]);
+  expect(
+    ciAreas(["app"], plan(files, narrow), narrow, atLimit, atLimitMatrix),
+  ).toEqual(["app"]);
+  // A change the suite's area is implied by (lib, through impliedBy) resolves
+  // to the suite, so its own job runs even for a few reached tests.
+  const implied = ["lib/x.ts"];
+  const impliedMatrix = ciMatrix(
+    plan(implied, narrow),
+    implied,
+    narrow,
+    () => 3,
+    few,
+  );
+  expect(impliedMatrix).toEqual({
+    include: [
+      { part: "checks" },
+      { part: "tests", shard: "1/1", paths: "./app/ ./lib/" },
+    ],
+  });
+  expect(
+    ciAreas(["lib", "app"], plan(implied, narrow), narrow, few, impliedMatrix),
+  ).toEqual(["lib", "app", "long"]);
   // Over the threshold, the separate suite's own job runs instead.
   const many = reachOf(
     ...Array.from(
@@ -481,12 +551,21 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
     "./plugin/dispatch/",
   ]);
   // A few reached drive-pr tests run directly in the gate-set leg instead of
-  // starting the full 4-shard drive-pr-suite job.
+  // starting every shard of the drive-pr-suite job: exactly the reached
+  // files, never the suite's directory.
   const drivePaths = paths.filter((p) =>
     p.startsWith("./plugin/skills/drive-pr/"),
   );
-  expect(drivePaths.length).toBeGreaterThan(0);
-  expect(drivePaths.length).toBeLessThanOrEqual(MAX_NARROW_SEPARATE_TESTS);
+  const reachedDrive = testReach(
+    ["plugin/dispatch/lib/station-answers.ts"],
+    tracked,
+    cachedReader,
+  )
+    .tests.filter((t) => t.startsWith("plugin/skills/drive-pr/"))
+    .map((t) => `./${t}`);
+  expect(reachedDrive.length).toBeGreaterThan(0);
+  expect(reachedDrive.length).toBeLessThanOrEqual(MAX_NARROW_SEPARATE_TESTS);
+  expect(drivePaths).toEqual(reachedDrive);
   expect(areas).not.toContain("drive-pr");
   expect(seedAreas).not.toContain("drive-pr");
   // A change directly under plugin/skills/drive-pr/ still runs all drive-pr shards.
@@ -520,7 +599,12 @@ test.each([
     expect(plan.areas).not.toContain("drive-pr");
     expect(plan.areas).not.toContain("website");
     expect(plan.areas).not.toContain("tools-procedures");
-    expect(testsOf(plan.matrix)).not.toEqual(wholeSuite);
+    // Every test leg is narrowed to the packages' own tests.
+    const legs = testsOf(plan.matrix);
+    expect(legs.length).toBeGreaterThan(0);
+    for (const leg of legs)
+      for (const path of leg.paths?.split(" ") ?? [undefined])
+        expect(path).toMatch(/^\.\/(?:tools\/)?packages\//);
   },
 );
 
@@ -549,7 +633,11 @@ test("on Jig's catalog negative controls still select real importers, drive-pr s
   const hubMain = pkgFile("hub", "src/main.ts");
   const injected = "plugin/skills/drive-pr/__tests__/injected-boundary.test.ts";
   const injectedReach = testReach([hubMain], [...tracked, injected], (file) =>
-    file === injected ? `import "../../../${hubMain}";\n` : cachedReader(file),
+    // Rooted from the test's directory, without the extension, so only import
+    // resolution (not the text matcher) can reach it.
+    file === injected
+      ? `import "../../../../${hubMain.replace(/\.ts$/, "")}";\n`
+      : cachedReader(file),
   );
   expect(injectedReach.tests).toContain(injected);
   // 4. Real importers of plugin/hub/storage/schema.ts.
@@ -570,19 +658,33 @@ test("on Jig's catalog tools/design, tools/packages and tools/procedures route t
   expect(testsOf(design.matrix)).toEqual([
     { part: "tests", shard: "1/1", paths: "./tools/design/" },
   ]);
+  // A path overlaps a directory when either one holds the other.
+  const overlaps = (path: string | undefined, dir: string) =>
+    path === undefined || path.startsWith(dir) || dir.startsWith(path);
   const procedures = planOf(`tools/procedures/${"canonical"}.ts`);
   expect(procedures.areas).toContain("tools-procedures");
-  expect(
-    testsOf(procedures.matrix)
-      .flatMap((l) => l.paths?.split(" ") ?? [])
-      .some((p) => p.startsWith("./tools/procedures/")),
-  ).toBe(false);
+  const procedureLegs = testsOf(procedures.matrix);
+  expect(procedureLegs).not.toEqual(wholeSuite);
+  for (const leg of procedureLegs)
+    for (const path of leg.paths?.split(" ") ?? [undefined])
+      expect(overlaps(path, "./tools/procedures/")).toBe(false);
   const packagesTool = planOf(`tools/packages/${"check"}.ts`);
   expect(packagesTool.areas).toContain("tools-packages");
   expect(packagesTool.areas).not.toContain("tools");
   const pkgPaths = testsOf(packagesTool.matrix)[0]?.paths?.split(" ") ?? [];
   expect(pkgPaths).toContain("./tools/packages/");
   expect(pkgPaths).not.toContain("./tools/");
+  // The remaining tools run their own directories, not the split-off ones.
+  const launcher = planOf(`tools/launcher/${"branch"}.ts`);
+  expect(launcher.areas).toEqual(["tools"]);
+  const launcherPaths = testsOf(launcher.matrix)[0]?.paths?.split(" ") ?? [];
+  expect(launcherPaths).toContain("./tools/launcher/");
+  for (const dir of [
+    "./tools/design/",
+    "./tools/packages/",
+    "./tools/procedures/",
+  ])
+    expect(launcherPaths.some((path) => overlaps(path, dir))).toBe(false);
 });
 
 test("on Jig's catalog changes to the catalog or test-selection code run the full suite and every separate suite", () => {
@@ -591,6 +693,7 @@ test("on Jig's catalog changes to the catalog or test-selection code run the ful
     "scripts/test-reach.ts",
     "scripts/area-validation.ts",
     "scripts/change-areas.ts",
+    "scripts/gates-narrow.ts",
   ]) {
     const plan = planOf(file);
     expect(testsOf(plan.matrix)).toEqual(wholeSuite);
