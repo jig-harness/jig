@@ -21,7 +21,7 @@ test("the browser's foreign strings are the host listener's paths and kinds", ()
 test("every binding round-trips between installed programs and refuses other audiences", async () => {
   const report = await verifyHubBindings(ROOT);
   expect(report.failures).toEqual([]);
-  expect(report.counts.bindings).toBe(6);
+  expect(report.counts.bindings).toBe(7);
   expect(report.counts.requests).toBeGreaterThan(0);
   expect(report.counts.replies).toBeGreaterThan(report.counts.requests);
   expect(report.counts.deliveries).toBeGreaterThan(0);

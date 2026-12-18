@@ -32,7 +32,7 @@ const declared = (
 ): BindingDeclaration[] =>
   BINDINGS.map((d) => (d.name === name ? { ...d, ...change } : d));
 
-test("the declarations give six bindings and no problem", () => {
+test("the declarations give each audience its binding and no problem", () => {
   const { bindings, problems } = plan();
   expect(problems).toEqual([]);
   expect(bindings.map((b) => b.declaration.name)).toEqual([
@@ -42,20 +42,32 @@ test("the declarations give six bindings and no problem", () => {
     "cli",
     "mcp",
     "worker",
+    "admin",
   ]);
   for (const b of bindings) expect(b.routes.length).toBeGreaterThan(0);
 });
+
+const listenersOf = (name: string) =>
+  [
+    ...new Set(
+      plan()
+        .bindings.find((b) => b.declaration.name === name)
+        ?.routes.flatMap((r) => r.endpoints.map((e) => e.listener)),
+    ),
+  ].sort();
 
 test("the browser binding holds no host, local or webhook route", () => {
   const routes = plan().bindings.find(
     (b) => b.declaration.name === "browser",
   )?.routes;
-  const listeners = new Set(
-    routes?.flatMap((r) => r.endpoints.map((e) => e.listener)),
-  );
-  expect([...listeners].sort()).toEqual(["auth", "feed"]);
+  expect(listenersOf("browser")).toEqual(["auth", "feed"]);
   for (const route of routes ?? [])
     for (const e of route.endpoints) expect(e.path).not.toStartWith("/v1/");
+});
+
+test("the CLI reads the feed and leaves the operator commands to the admin binding", () => {
+  expect(listenersOf("cli")).toEqual(["feed"]);
+  expect(listenersOf("admin")).toEqual(["local"]);
 });
 
 describe("the generator refuses", () => {
@@ -80,6 +92,22 @@ describe("the generator refuses", () => {
     expect(problems.join("\n")).toContain(
       "OP-WORK-02 pickup.execute (stdio  on local, dispatcher-to-worker) carries messages but no binding admits it",
     );
+  });
+
+  test("a message without a kind on a client listener that is not listed as unbound", () => {
+    const reg = {
+      ...registry,
+      operations: registry.operations.map((op) => {
+        if (op.opId !== "OP-VIEW-02") return op;
+        const { requestKind: _, ...rest } = op;
+        return rest;
+      }),
+    };
+    const { problems } = bindingPlan(DOCUMENTS, reg, BINDINGS);
+    expect(problems.join("\n")).toContain(
+      "OP-VIEW-02 names viewer.schema.json#/$defs/",
+    );
+    expect(problems.join("\n")).toContain("without a message kind");
   });
 
   test("two routes of one binding sharing a name with different messages", () => {
@@ -132,6 +160,7 @@ const toy: AudienceBinding<{
     request: { kind: string; v: number; n: number };
     reply: unknown;
   };
+  "toy.note": { request: { kind: string; v: number }; reply: undefined };
 }> = {
   name: "toy",
   routes: {
@@ -148,7 +177,7 @@ const toy: AudienceBinding<{
       ],
       version: 1,
       idempotencyClass: "read-idempotent",
-      capability: "work.read",
+      capabilities: ["work.read"],
       request: {
         kind: "toy.call",
         check: (v) => (v as { n?: unknown }).n === 1,
@@ -171,6 +200,23 @@ const toy: AudienceBinding<{
       idempotencyClass: "read-idempotent",
       replies: [],
       deliveries: [{ kind: "toy.event", check: () => true }],
+    },
+    "toy.note": {
+      name: "toy.note",
+      opIds: ["OP-TOY-03"],
+      endpoints: [
+        {
+          method: "POST",
+          path: "/toy/note",
+          listener: "feed",
+          direction: "client-to-hub",
+        },
+      ],
+      version: 1,
+      idempotencyClass: "read-idempotent",
+      request: { kind: "toy.note", check: () => true },
+      replies: [],
+      deliveries: [],
     },
   },
 };
@@ -242,7 +288,10 @@ describe("a client refuses before calling its transport", () => {
       code: "invalid-request",
     });
     expect(
-      await createClient(toy, PEER, transport, "host").call("toy.call", good),
+      await createClient(toy, PEER, transport, { listener: "host" }).call(
+        "toy.call",
+        good,
+      ),
     ).toMatchObject({ ok: false, code: "not-found" });
     expect(calls).toEqual([]);
   });
@@ -252,6 +301,45 @@ describe("a client refuses before calling its transport", () => {
     const out = await createClient(toy, PEER, transport).call("toy.call", good);
     expect(out).toMatchObject({ ok: true, name: "toy.call" });
     expect(calls).toHaveLength(1);
+  });
+
+  test("and reads nothing back from a notice", async () => {
+    calls.length = 0;
+    const out = await createClient(toy, PEER, transport).call("toy.note", {
+      kind: "toy.note",
+      v: 1,
+    });
+    expect(out).toEqual({ ok: true, name: "toy.note", message: undefined });
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("a body-less call", () => {
+  const health = { versions: [1], capabilities: ["health.read"] };
+
+  test("is written with an empty body and read by its endpoint", () => {
+    const written = writeRequest(browser, "health.check", undefined, health);
+    expect(written).toMatchObject({ ok: true, wire: { body: "" } });
+    if (!written.ok) return;
+    expect(readRequest(browser, written.wire, health)).toEqual({
+      ok: true,
+      name: "health.check",
+      message: undefined,
+    });
+  });
+
+  test("is refused without its capability, on both sides", () => {
+    expect(
+      writeRequest(browser, "health.check", undefined, { versions: [1] }),
+    ).toMatchObject({ ok: false, code: "outside-scope" });
+    const written = writeRequest(browser, "health.check", undefined, health);
+    if (!written.ok) throw new Error(written.reason);
+    expect(readRequest(browser, written.wire, { versions: [1] })).toMatchObject(
+      { ok: false, code: "outside-scope" },
+    );
+    expect(
+      readRequest(browser, { ...written.wire, path: "/elsewhere" }, health),
+    ).toMatchObject({ ok: false, code: "not-found" });
   });
 });
 

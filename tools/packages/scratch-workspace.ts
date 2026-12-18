@@ -5,8 +5,9 @@
 // links to the checkout's installed packages with its own `@jig` links and its
 // own empty cache, so a build in the copy never writes to the checkout and
 // never shares its cache. A registry package a workspace package depends on is
-// copied, not linked: the bundler follows a link to the checkout for the
-// package's own relative imports, and the build would read outside the copy.
+// copied, not linked (inside a scope, only that member): the bundler follows a
+// link to the checkout for the package's own relative imports, and the build
+// would read outside the copy.
 import {
   cpSync,
   existsSync,
@@ -74,6 +75,37 @@ function workspaceDependencies(dest: string): Set<string> {
   return names;
 }
 
+/** Copies an installed package the copy's packages depend on, and links any other. */
+function borrow(from: string, to: string, copy: boolean): void {
+  if (copy) cpSync(from, to, { recursive: true, dereference: true });
+  else symlinkSync(from, to);
+}
+
+/**
+ * Borrows a scope directory (`@scope`) member by member when a workspace
+ * package depends on one of its packages, and whole otherwise.
+ */
+function borrowEntry(
+  checkout: string,
+  modules: string,
+  entry: string,
+  copied: Set<string>,
+): void {
+  const from = join(checkout, "node_modules", entry);
+  const scoped = [...copied].some((name) => name.startsWith(`${entry}/`));
+  if (!entry.startsWith("@") || !scoped) {
+    borrow(from, join(modules, entry), copied.has(entry));
+    return;
+  }
+  mkdirSync(join(modules, entry));
+  for (const member of readdirSync(from))
+    borrow(
+      join(from, member),
+      join(modules, entry, member),
+      copied.has(`${entry}/${member}`),
+    );
+}
+
 function linkModules(checkout: string, dest: string): void {
   const modules = join(dest, "node_modules");
   mkdirSync(join(modules, "@jig"), { recursive: true });
@@ -85,13 +117,7 @@ function linkModules(checkout: string, dest: string): void {
       entry.startsWith(".old_modules")
     )
       continue;
-    const from = join(checkout, "node_modules", entry);
-    if (copied.has(entry))
-      cpSync(from, join(modules, entry), {
-        recursive: true,
-        dereference: true,
-      });
-    else symlinkSync(from, join(modules, entry));
+    borrowEntry(checkout, modules, entry, copied);
   }
   for (const pkg of readdirSync(join(dest, "packages"), {
     withFileTypes: true,

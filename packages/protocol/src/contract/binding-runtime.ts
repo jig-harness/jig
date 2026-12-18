@@ -27,11 +27,13 @@ export interface RouteBinding {
   readonly endpoints: readonly Endpoint[];
   readonly version: number;
   readonly idempotencyClass: string;
-  /** The viewer capability the caller must hold. */
-  readonly capability?: string;
-  /** What the route's initiator writes; absent on a delivery. */
+  /** The viewer capabilities that admit the call: the caller must hold one. */
+  readonly capabilities?: readonly string[];
+  /** A call that sends no body; its route has replies but no request. */
+  readonly bodiless?: boolean;
+  /** What the route's initiator writes; absent on a delivery and a body-less call. */
   readonly request?: MessageBinding;
-  /** What the responder may answer, the error envelope included. */
+  /** What the responder may answer, the error envelope included; empty for a notice, which nothing answers. */
   readonly replies: readonly MessageBinding[];
   /** What the hub delivers on this route without a request of its own. */
   readonly deliveries: readonly MessageBinding[];
@@ -65,7 +67,7 @@ export interface Refusal {
 export interface Peer {
   /** The message versions it accepts. */
   readonly versions: readonly number[];
-  /** The viewer capabilities the caller holds. */
+  /** The viewer capabilities the caller holds (from the hub's hello). */
   readonly capabilities?: readonly string[];
 }
 
@@ -114,18 +116,16 @@ function admitted(
       `${route.name} is version ${route.version}; the peer accepts ${peer.versions.join(", ") || "none"}`,
     );
   const v = field(message, "v");
-  if (v !== route.version)
+  if (route.request !== undefined && v !== route.version)
     return refuse(
       "version-incompatible",
       `${route.name} is version ${route.version}; the message says ${String(v)}`,
     );
-  if (
-    route.capability !== undefined &&
-    !(peer.capabilities ?? []).includes(route.capability)
-  )
+  const held = peer.capabilities ?? [];
+  if (route.capabilities && !route.capabilities.some((c) => held.includes(c)))
     return refuse(
       "outside-scope",
-      `${binding.name} ${route.name} needs ${route.capability}`,
+      `${binding.name} ${route.name} needs one of ${route.capabilities.join(", ")}`,
     );
   return undefined;
 }
@@ -138,28 +138,40 @@ function checked(
   return candidates.find((m) => m.kind === kind && m.check(message));
 }
 
+/** Which of a route's endpoints to write to: the first that matches. */
+export interface EndpointChoice {
+  readonly listener?: string;
+  readonly path?: string;
+}
+
+const chosen = (e: Endpoint, at: EndpointChoice | undefined): boolean =>
+  (at?.listener === undefined || e.listener === at.listener) &&
+  (at?.path === undefined || e.path === at.path);
+
 /** Writes a request on one of the binding's routes, or refuses before anything is sent. */
 export function writeRequest(
   binding: AudienceBinding,
   name: string,
   message: unknown,
   peer: Peer,
-  listener?: string,
+  at?: EndpointChoice,
 ): Written {
   const route = routeOf(binding, name);
   if ("ok" in route) return route;
-  if (route.request === undefined)
+  if (route.request === undefined && !route.bodiless)
     return refuse("not-found", `${name} is delivered by the hub, not sent`);
-  const endpoint = route.endpoints.find(
-    (e) => listener === undefined || e.listener === listener,
-  );
+  const endpoint = route.endpoints.find((e) => chosen(e, at));
   if (endpoint === undefined)
-    return refuse("not-found", `${name} is not served on ${listener}`);
+    return refuse(
+      "not-found",
+      `${name} is not served at ${at?.path ?? "any path"} on ${at?.listener ?? "any listener"}`,
+    );
   const refusal = admitted(binding, route, message, peer);
   if (refusal) return refusal;
-  if (checked([route.request], message) === undefined)
+  if (route.request && checked([route.request], message) === undefined)
     return refuse("invalid-request", `${name}: the request fails its schema`);
-  return { ok: true, wire: { ...endpoint, body: JSON.stringify(message) } };
+  const body = route.request ? JSON.stringify(message) : "";
+  return { ok: true, wire: { ...endpoint, body } };
 }
 
 /** The parsed body, or why it is not JSON. */
@@ -177,12 +189,27 @@ const sameEndpoint = (a: Endpoint, b: Endpoint): boolean =>
   a.listener === b.listener &&
   a.mcpTool === b.mcpTool;
 
+/** Reads a call that sends no body, found by its endpoint alone. */
+function readBodiless(binding: AudienceBinding, wire: Wire, peer: Peer): Read {
+  const route = Object.values(binding.routes).find(
+    (r) => r.bodiless && r.endpoints.some((e) => sameEndpoint(e, wire)),
+  );
+  if (route === undefined)
+    return refuse(
+      "not-found",
+      `${binding.name} serves no body-less call at ${wire.method} ${wire.path} on ${wire.listener}`,
+    );
+  const refusal = admitted(binding, route, undefined, peer);
+  return refusal ?? { ok: true, name: route.name, message: undefined };
+}
+
 /** Reads a request the binding's responder received, or refuses it before any handler runs. */
 export function readRequest(
   binding: AudienceBinding,
   wire: Wire,
   peer: Peer,
 ): Read {
+  if (wire.body === "") return readBodiless(binding, wire, peer);
   const body = parsed(wire.body);
   if ("error" in body)
     return refuse("invalid-request", `the request is not JSON: ${body.error}`);
@@ -229,7 +256,12 @@ function readOne(
   const route = routeOf(binding, name);
   if ("ok" in route) return route;
   const value = parsed(body);
-  if ("error" in value || checked(pick(route), value.value) === undefined)
+  if ("error" in value)
+    return refuse(
+      "invalid-reply",
+      `${name}: the message is not JSON: ${value.error}`,
+    );
+  if (checked(pick(route), value.value) === undefined)
     return refuse(
       "invalid-reply",
       `${name}: the message is none of its replies`,
@@ -275,15 +307,21 @@ export function createClient<C extends CallMap>(
   binding: AudienceBinding<C>,
   peer: Peer,
   transport: Transport,
-  listener?: string,
+  at?: EndpointChoice,
 ): Client<C> {
   return {
     async call(name, message) {
-      const written = writeRequest(binding, name, message, peer, listener);
+      const written = writeRequest(binding, name, message, peer, at);
       if (!written.ok) return written;
-      return readReply(binding, name, await transport(written.wire)) as Read<
-        C[typeof name]["reply"]
-      >;
+      const answer = await transport(written.wire);
+      // A notice declares no reply: nothing is read back.
+      if (binding.routes[name]?.replies.length === 0)
+        return {
+          ok: true,
+          name,
+          message: undefined as C[typeof name]["reply"],
+        };
+      return readReply(binding, name, answer) as Read<C[typeof name]["reply"]>;
     },
   };
 }
@@ -294,9 +332,9 @@ export type Step =
       binding: string;
       op: "write-request";
       name: string;
-      message: unknown;
+      message?: unknown;
       peer: Peer;
-      listener?: string;
+      at?: EndpointChoice;
     }
   | { binding: string; op: "read-request"; wire: Wire; peer: Peer }
   | {
@@ -315,13 +353,7 @@ export type Step =
 function runStep(binding: AudienceBinding, step: Step): unknown {
   switch (step.op) {
     case "write-request":
-      return writeRequest(
-        binding,
-        step.name,
-        step.message,
-        step.peer,
-        step.listener,
-      );
+      return writeRequest(binding, step.name, step.message, step.peer, step.at);
     case "read-request":
       return readRequest(binding, step.wire, step.peer);
     case "write-reply":

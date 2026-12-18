@@ -11,7 +11,8 @@ export type BindingName =
   | "integration"
   | "cli"
   | "mcp"
-  | "worker";
+  | "worker"
+  | "admin";
 
 /** Which registry routes one binding may use. */
 export interface BindingDeclaration {
@@ -79,12 +80,11 @@ export const BINDINGS: readonly BindingDeclaration[] = [
   },
   {
     name: "cli",
-    client:
-      "The command line: `jig hub` on the viewer listener, and the hub server's own administration commands.",
-    listeners: ["feed", "local"],
-    directions: ["client-to-hub", "hub-to-client", "admin-cli-to-hub"],
+    client: "The `jig hub` command line, on the viewer listener.",
+    listeners: ["feed"],
+    directions: ["client-to-hub", "hub-to-client"],
     mcp: "never",
-    forbiddenListeners: ["host", "auth", "webhooks", "internal"],
+    forbiddenListeners: PRIVILEGED,
   },
   {
     name: "mcp",
@@ -103,16 +103,51 @@ export const BINDINGS: readonly BindingDeclaration[] = [
     mcp: "never",
     forbiddenListeners: ["host", "feed", "auth", "webhooks", "internal"],
   },
+  {
+    name: "admin",
+    client:
+      "The hub server's own administration commands, run by its operator on the server's local administration channel.",
+    listeners: ["local"],
+    directions: ["admin-cli-to-hub"],
+    mcp: "never",
+    forbiddenListeners: ["host", "feed", "auth", "webhooks", "internal"],
+  },
 ];
 
+/** The listeners a viewer's capabilities apply on. */
+export const VIEWER_LISTENERS: readonly string[] = ["feed", "auth"];
+
 /**
- * The viewer capability a route needs (`viewerCapability` in the common
- * schema): the operator mutations need `work.operate`. A binding refuses the
- * call before sending when the hub's hello did not grant it.
+ * The viewer capabilities a route needs on a viewer listener, any one of
+ * them (`viewerCapability` in the common schema), as the catalog's
+ * permissions state them. A binding refuses the call before sending when the
+ * hub's hello granted none of them. An enrolled host's call to the same
+ * operation (`health.check` on `host`) needs none.
  */
-export const REQUIRED_CAPABILITIES: Readonly<Record<string, string>> = {
-  "OP-VIEW-09": "work.operate",
-  "OP-VIEW-10": "work.operate",
-  "OP-VIEW-11": "work.operate",
-  "OP-VIEW-12": "work.operate",
+export const REQUIRED_CAPABILITIES: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "OP-ID-12": ["health.read"],
+  "OP-VIEW-02": ["work.read"],
+  "OP-VIEW-03": ["work.read"],
+  "OP-VIEW-04": ["work.read"],
+  "OP-VIEW-05": ["work.read"],
+  "OP-VIEW-07": ["fleet.read"],
+  "OP-VIEW-08": ["work.read"],
+  "OP-VIEW-09": ["work.operate"],
+  "OP-VIEW-10": ["work.operate"],
+  "OP-VIEW-11": ["work.operate"],
+  "OP-VIEW-12": ["work.operate"],
+  "OP-VIEW-13": ["work.read"],
+  "OP-VIEW-15": ["health.read", "fleet.read"],
+};
+
+/**
+ * Operations that name a schema without a message kind, and why no binding
+ * carries it. The generator refuses any other such schema on a client's
+ * listener, so a message is never left out unnoticed.
+ */
+export const UNBOUND: Readonly<Record<string, string>> = {
+  "OP-VIEW-06":
+    "`watchRecord` is the line `jig hub watch` prints to its own output, not a message on the wire; the command reads the feed through `viewer.snapshot` and `viewer.changes`.",
 };

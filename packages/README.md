@@ -134,22 +134,31 @@ per kind of client, from the registry, under `generated/contract/bindings/`:
 | `browser` | The dashboard | Viewer and sign-in listeners (`feed`, `auth`) | `app` |
 | `host` | A dispatcher on an enrolled host | The `host` listener, without the integration intake | `dispatcher` |
 | `integration` | The integration runtime | Its enrollment on `host` and the source intake | `integration` |
-| `cli` | `jig hub` and the server's administration commands | `feed`, and the local administration channel | `harness` |
+| `cli` | `jig hub`, the viewer's command line | `feed` | `harness` |
 | `mcp` | A private Model Context Protocol tool client | The `/mcp` tools | `harness` |
 | `worker` | The dispatcher and the local worker it launches | The worker's standard input and output | `dispatcher`, `harness` |
+| `admin` | The hub server's own administration commands | The local administration channel | `hub` |
 
 `src/contract/bindings.ts` says which listeners, directions and operations
-each binding admits, and which viewer capability a route needs (the operator
-mutations need `work.operate`). The registry does not record who sends a
-route, so this is the one place that says it. `generate` refuses, before
+each binding admits, and which viewer capabilities admit a route on a viewer
+listener, any one of them sufficing (reads need `work.read`, `fleet.read` or
+`health.read`, the operator mutations `work.operate`). The registry does not
+record who sends a route, so this is the one place that says it. A schema the
+registry names without a message kind cannot be bound; `UNBOUND` lists each
+such operation with the reason (the line `jig hub watch` prints is its own
+output, not a message on the wire). `generate` refuses, before
 writing anything, a binding that admits a listener it must never reach (the
 browser and MCP bindings never reach `host`, `local` or `webhooks`), a
 declaration naming an operation the registry does not hold, a route that
 carries messages on a client's listener but that no binding admits, and two
-routes of one binding sharing a name with different messages. A route with
-several endpoints (the same call on `feed` and `auth`, or on two paths) is
-one route with each endpoint listed. Every call route also accepts the
-error envelope as a reply.
+routes of one binding sharing a name with different messages, and a schema
+without a kind on a client's listener that `UNBOUND` does not list. A route
+with several endpoints (the same call on `feed` and `auth`, or on two paths)
+is one route with each endpoint listed, and a caller may choose the endpoint
+by listener and path. A call that sends no body (`GET /health`) has replies
+and no request, and is read by its endpoint alone. Every call route with a
+reply also accepts the error envelope as one; a notice (`worker.cancel`)
+declares no reply, and its client reads nothing back.
 
 Each binding's module lists its routes and its calls' request and reply
 types, and imports only the validators its routes name, so a client's bundle
@@ -176,11 +185,15 @@ route's messages between the installed programs: each request from its
 writer to its reader, each reply (the error envelope and alternate replies
 included) back, and each delivery from the hub to its client, with valid
 samples from the [fixtures](../design/hub-protocol/fixtures/), the traces or
-the definition's schema. It asks each installed client to write every route
-it does not hold, at an unsupported version and without a required
-capability, and expects each refusal. It fails when a client's artifact
-holds the path or request kind of a route only other bindings hold, or
-imports anything but the allowed built-in modules.
+the definition's schema. Requests are sent on every endpoint of a route, and the check fails when a
+request route, reply or delivery was not exercised. It asks each installed
+client to write every route it does not hold, at an unsupported version and
+without a required capability, and each reader to read a request at an
+unsupported version, without a capability and through a binding that does not
+serve its endpoint, and expects each refusal. It fails when a client's
+artifact holds the path or request kind of a route only other bindings hold,
+when another artifact does not hold that string (so the scan could not see
+it), or when an artifact imports anything but the allowed built-in modules.
 
 ## The boundary map
 

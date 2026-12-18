@@ -1,12 +1,16 @@
 // Scope: the installed check of the hosted hub contract's audience bindings
 // (packages/README.md § Audience bindings). It builds each stand-in client and
 // the hub into their own artifacts, installs each outside the checkout, and
-// sends every route's messages from the program that writes them to the one
-// that reads them: requests and their replies, the error envelope and every
-// alternate reply, and the hub's deliveries. It also asks each installed
-// client to write routes it must not reach (another audience, an
-// incompatible version, a capability it lacks) and expects a refusal, and
-// inspects each client artifact for another audience's routes.
+// sends every route's messages, on each of its endpoints, from the program
+// that writes them to the one that reads them: requests (body-less calls
+// included) and their replies, the error envelope and every alternate reply,
+// and the hub's deliveries; it fails when any of them was not exercised. It
+// asks each installed client to write routes it must not reach (another
+// audience, an incompatible version, a capability it lacks) and each reader
+// to admit what it must not (the same, and an endpoint its binding does not
+// serve), and expects a refusal. It inspects each client artifact for
+// another audience's routes, and checks that another artifact holds each of
+// those strings, so the scan is shown able to see them.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -37,10 +41,12 @@ export const PROGRAMS: Readonly<Record<string, readonly string[]>> = {
   "packages/dispatcher": ["host", "worker"],
   "packages/integration": ["integration"],
   "packages/harness": ["cli", "mcp", "worker"],
-  "packages/hub": ["browser", "cli", "host", "integration", "mcp"],
+  "packages/hub": ["admin", "browser", "cli", "host", "integration", "mcp"],
 };
 const HUB = "packages/hub";
+/** The program that calls the hub on each binding; the admin commands ship with the hub. */
 const CLIENT: Readonly<Record<string, string>> = {
+  admin: HUB,
   browser: "packages/app",
   host: "packages/dispatcher",
   integration: "packages/integration",
@@ -124,8 +130,11 @@ class Stage {
       else results.set(program, printed);
     }
     for (const { program, at, check } of this.checks) {
-      const outcome = results.get(program)?.[at];
+      const printed = results.get(program);
+      const outcome = printed?.[at];
       if (outcome !== undefined) check(outcome);
+      else if (printed !== undefined)
+        failures.push(`${program}: the installed program gave no result ${at}`);
     }
   }
 }
@@ -148,59 +157,86 @@ function printedResults(stdout: string): Outcome[] | string {
 }
 
 interface Context {
+  plan: PlannedBinding[];
   samples: Map<string, unknown[]>;
   report: BindingsReport;
+  /** What a successful read exercised: each request route, reply kind and delivery kind. */
+  covered: Set<string>;
   first: Stage;
   second: Stage;
   third: Stage;
 }
 
-/** One request per listener, read by its reader, each reply sent back to the writer. */
-function requestCases(b: string, route: PlannedRoute, ctx: Context): void {
-  const { report, samples } = ctx;
+type PlannedEndpoint = PlannedRoute["endpoints"][number];
+
+/** A route's endpoints, one per listener and path. */
+const endpointsOf = (route: PlannedRoute): PlannedEndpoint[] =>
+  route.endpoints.filter(
+    (e, i, all) =>
+      all.findIndex((x) => x.listener === e.listener && x.path === e.path) ===
+      i,
+  );
+
+const sameEndpoint = (a: PlannedEndpoint, b: PlannedEndpoint): boolean =>
+  a.method === b.method &&
+  a.path === b.path &&
+  a.listener === b.listener &&
+  a.mcpTool === b.mcpTool;
+
+/** The request a route's writer sends: a sample, nothing for a body-less call, or undefined when the route sends none. */
+function requestSample(
+  b: string,
+  route: PlannedRoute,
+  ctx: Context,
+): { message: unknown } | undefined {
   const request = route.request;
-  if (request === undefined) return;
-  const message = samples.get(definition(request.schemaRef))?.[0];
-  if (message === undefined) {
-    report.failures.push(
-      `${b} ${route.name}: no valid ${definition(request.schemaRef)} sample`,
-    );
-    return;
-  }
-  for (const endpoint of route.endpoints.filter(
-    (e, i, all) => all.findIndex((x) => x.listener === e.listener) === i,
-  )) {
+  if (request === undefined)
+    return route.bodiless ? { message: undefined } : undefined;
+  const message = ctx.samples.get(definition(request.schemaRef))?.[0];
+  if (message !== undefined) return { message };
+  ctx.report.failures.push(
+    `${b} ${route.name}: no valid ${definition(request.schemaRef)} sample`,
+  );
+  return undefined;
+}
+
+/** Every endpoint's request written by its writer and read by its reader, each reply sent back to the writer. */
+function requestCases(b: string, route: PlannedRoute, ctx: Context): void {
+  const { report } = ctx;
+  const sample = requestSample(b, route, ctx);
+  if (sample === undefined) return;
+  for (const endpoint of endpointsOf(route)) {
     const { writer, reader } = sides(b, endpoint.direction);
-    const at = `${b} ${route.name} on ${endpoint.listener}`;
-    ctx.first.add(
-      writer,
-      {
-        binding: b,
-        op: "write-request",
-        name: route.name,
-        message,
-        peer: ALL,
-        listener: endpoint.listener,
-      },
-      (written) => {
-        if (!written.ok || written.wire === undefined)
-          return void report.failures.push(
-            `${at}: ${writer} did not write the request (${written.code})`,
-          );
-        report.counts.requests++;
-        ctx.second.add(
-          reader,
-          { binding: b, op: "read-request", wire: written.wire, peer: ALL },
-          (read) => {
-            if (!read.ok || read.name !== route.name)
-              report.failures.push(
-                `${at}: ${reader} did not read the request (${read.code ?? read.name})`,
-              );
-          },
+    const at = `${b} ${route.name} at ${endpoint.path || endpoint.mcpTool} on ${endpoint.listener}`;
+    const where = { listener: endpoint.listener, path: endpoint.path };
+    const step: Step = {
+      binding: b,
+      op: "write-request",
+      name: route.name,
+      message: sample.message,
+      peer: ALL,
+      at: where,
+    };
+    ctx.first.add(writer, step, (written) => {
+      if (!written.ok || written.wire === undefined)
+        return void report.failures.push(
+          `${at}: ${writer} did not write the request (${written.code})`,
         );
-        replyCases(b, route, { writer, reader, at }, ctx);
-      },
-    );
+      ctx.second.add(
+        reader,
+        { binding: b, op: "read-request", wire: written.wire, peer: ALL },
+        (read) => {
+          if (!read.ok || read.name !== route.name)
+            return void report.failures.push(
+              `${at}: ${reader} did not read the request (${read.code ?? read.name})`,
+            );
+          report.counts.requests++;
+          ctx.covered.add(`${b} ${route.name} request`);
+        },
+      );
+      replyCases(b, route, { writer, reader, at }, ctx);
+    });
+    readerRefusals(ctx, b, route, endpoint, sample.message);
   }
 }
 
@@ -235,11 +271,12 @@ function replyCases(
             body: written.body,
           },
           (read) => {
-            if (read.ok) ctx.report.counts.replies++;
-            else
-              ctx.report.failures.push(
+            if (!read.ok)
+              return void ctx.report.failures.push(
                 `${side.at}: ${side.writer} did not read ${reply.kind}`,
               );
+            ctx.report.counts.replies++;
+            ctx.covered.add(`${b} ${route.name} reply ${reply.kind}`);
           },
         );
       },
@@ -274,16 +311,30 @@ function deliveryCases(b: string, route: PlannedRoute, ctx: Context): void {
             body: written.body,
           },
           (read) => {
-            if (read.ok) ctx.report.counts.deliveries++;
-            else
-              ctx.report.failures.push(
+            if (!read.ok)
+              return void ctx.report.failures.push(
                 `${b} ${route.name}: ${reader} did not read ${delivery.kind}`,
               );
+            ctx.report.counts.deliveries++;
+            ctx.covered.add(`${b} ${route.name} delivery ${delivery.kind}`);
           },
         );
       },
     );
   }
+}
+
+/** Everything a successful read must have exercised. */
+function expectedCoverage(plan: PlannedBinding[]): string[] {
+  return plan.flatMap(({ declaration: { name: b }, routes }) =>
+    routes.flatMap((r) => [
+      ...(r.request !== undefined || r.bodiless
+        ? [`${b} ${r.name} request`]
+        : []),
+      ...r.replies.map((m) => `${b} ${r.name} reply ${m.kind}`),
+      ...r.deliveries.map((m) => `${b} ${r.name} delivery ${m.kind}`),
+    ]),
+  );
 }
 
 /** Expects the step to be refused with `code`, and counts it. */
@@ -292,8 +343,8 @@ function expectRefusal(
   program: string,
   step: Step,
   code: string,
+  what: string,
 ): void {
-  const what = `${step.binding} ${"name" in step ? step.name : step.op}`;
   ctx.first.add(program, step, (o) => {
     if (!o.ok && o.code === code) ctx.report.counts.refusals++;
     else
@@ -301,6 +352,62 @@ function expectRefusal(
         `${program} ${what}: expected ${code}, got ${o.ok ? "ok" : o.code}`,
       );
   });
+}
+
+/** Another binding the reader holds that serves nothing at this endpoint. */
+const otherBinding = (
+  plan: PlannedBinding[],
+  reader: string,
+  b: string,
+  endpoint: PlannedEndpoint,
+): string | undefined =>
+  plan.find(
+    (p) =>
+      p.declaration.name !== b &&
+      (PROGRAMS[reader] ?? []).includes(p.declaration.name) &&
+      !p.routes.some((r) => r.endpoints.some((e) => sameEndpoint(e, endpoint))),
+  )?.declaration.name;
+
+/** The reader refuses a request at a version it does not accept, without a capability, or through a binding that does not serve the endpoint. */
+function readerRefusals(
+  ctx: Context,
+  b: string,
+  route: PlannedRoute,
+  endpoint: PlannedEndpoint,
+  message: unknown,
+): void {
+  const { reader } = sides(b, endpoint.direction);
+  const body = message === undefined ? "" : JSON.stringify(message);
+  const wire: Wire = { ...endpoint, body };
+  const read = (w: Wire, peer: Peer, through = b): Step => ({
+    binding: through,
+    op: "read-request",
+    wire: w,
+    peer,
+  });
+  const what = `reading ${b} ${route.name} on ${endpoint.listener}`;
+  const refused = (step: Step, code: string, why: string) =>
+    expectRefusal(ctx, reader, step, code, `${what} ${why}`);
+  refused(
+    read(wire, { ...ALL, versions: [2] }),
+    "version-incompatible",
+    "from a version 2 peer",
+  );
+  if (isRecord(message))
+    refused(
+      read({ ...wire, body: JSON.stringify({ ...message, v: 2 }) }, ALL),
+      "version-incompatible",
+      "at version 2",
+    );
+  if (route.capabilities !== undefined)
+    refused(
+      read(wire, { versions: [1] }),
+      "outside-scope",
+      "without a capability",
+    );
+  const other = otherBinding(ctx.plan, reader, b, endpoint);
+  if (other !== undefined)
+    refused(read(wire, ALL, other), "not-found", `through ${other}`);
 }
 
 /** Whether none of the program's bindings holds a route of this name. */
@@ -336,6 +443,7 @@ function wrongAudience(
         peer: ALL,
       },
       "not-found",
+      `${binding} ${route.name} through ${through}`,
     );
 }
 
@@ -353,44 +461,48 @@ function ownRefusals(
     name: route.name,
     message,
   };
+  const what = `${binding} ${route.name}`;
   expectRefusal(
     ctx,
     program,
     { ...step, peer: { ...ALL, versions: [2] } },
     "version-incompatible",
+    what,
   );
-  if (route.capability !== undefined)
+  if (route.capabilities !== undefined)
     expectRefusal(
       ctx,
       program,
       { ...step, peer: { versions: [1] } },
       "outside-scope",
+      what,
     );
 }
 
 /** One route's refusals for one installed client. */
 function routeRefusals(
   ctx: Context,
-  plan: PlannedBinding[],
   program: string,
   binding: string,
   route: PlannedRoute,
 ): void {
-  if (route.request === undefined) return;
+  if (route.request === undefined && !route.bodiless) return;
   const held = PROGRAMS[program] ?? [];
-  const message = ctx.samples.get(definition(route.request.schemaRef))?.[0];
+  const message = route.request
+    ? ctx.samples.get(definition(route.request.schemaRef))?.[0]
+    : undefined;
   if (held.includes(binding))
     ownRefusals(ctx, program, binding, route, message);
-  else if (foreignTo(plan, held, route.name))
+  else if (foreignTo(ctx.plan, held, route.name))
     wrongAudience(ctx, program, binding, route, message);
 }
 
 /** Each installed client asked for what it must not do. */
-function refusalCases(plan: PlannedBinding[], ctx: Context): void {
+function refusalCases(ctx: Context): void {
   for (const program of Object.keys(PROGRAMS).filter((p) => p !== HUB))
-    for (const { declaration, routes } of plan)
+    for (const { declaration, routes } of ctx.plan)
       for (const route of routes)
-        routeRefusals(ctx, plan, program, declaration.name, route);
+        routeRefusals(ctx, program, declaration.name, route);
 }
 
 const messagesOf = (r: PlannedRoute) =>
@@ -422,26 +534,51 @@ export function foreignStrings(
   ].sort();
 }
 
+/**
+ * A client artifact's foreign strings: none may be in it, and each must be in
+ * another artifact, which shows the scan would see it if it leaked.
+ */
+function foreignProblems(
+  plan: PlannedBinding[],
+  program: string,
+  texts: Map<string, string>,
+): string[] {
+  const foreign = foreignStrings(plan, PROGRAMS[program] ?? []);
+  const text = texts.get(program) ?? "";
+  const others = [...texts].filter(([p]) => p !== program).map(([, t]) => t);
+  const found = foreign.filter((s) => text.includes(s));
+  const unseen = foreign.filter((s) => !others.some((t) => t.includes(s)));
+  return [
+    ...(found.length > 0
+      ? [
+          `${program}: the artifact holds another audience's routes: ${found.join(", ")}`,
+        ]
+      : []),
+    ...(unseen.length > 0
+      ? [
+          `${program}: no other artifact holds ${unseen.join(", ")}, so the scan cannot see them`,
+        ]
+      : []),
+  ];
+}
+
 function inspect(
   plan: PlannedBinding[],
   dists: Map<string, string>,
   root: string,
   failures: string[],
 ): void {
-  for (const [program, held] of Object.entries(PROGRAMS)) {
-    const dist = dists.get(program) as string;
+  const texts = new Map(
+    [...dists].map(([p, d]) => [p, readFileSync(join(d, "main.js"), "utf8")]),
+  );
+  for (const [program, dist] of dists) {
     failures.push(
       ...artifactProblems(dist, { forbiddenPaths: [root] }).map(
         (p) => `${program}: ${p}`,
       ),
     );
-    if (program === HUB) continue;
-    const text = readFileSync(join(dist, "main.js"), "utf8");
-    const found = foreignStrings(plan, held).filter((s) => text.includes(s));
-    if (found.length > 0)
-      failures.push(
-        `${program}: the artifact holds another audience's routes: ${found.join(", ")}`,
-      );
+    if (program !== HUB)
+      failures.push(...foreignProblems(plan, program, texts));
   }
 }
 
@@ -503,7 +640,9 @@ export async function verifyHubBindings(root: string): Promise<BindingsReport> {
     });
     await timed(timings, "inspect", () => inspect(plan, dists, root, failures));
     const ctx: Context = {
+      plan,
       samples,
+      covered: new Set(),
       report,
       first: new Stage(),
       second: new Stage(),
@@ -514,7 +653,7 @@ export async function verifyHubBindings(root: string): Promise<BindingsReport> {
         requestCases(declaration.name, route, ctx);
         deliveryCases(declaration.name, route, ctx);
       }
-    refusalCases(plan, ctx);
+    refusalCases(ctx);
     await timed(timings, "write", () => ctx.first.run(dists, root, failures));
     await timed(timings, "read and answer", () =>
       ctx.second.run(dists, root, failures),
@@ -522,6 +661,9 @@ export async function verifyHubBindings(root: string): Promise<BindingsReport> {
     await timed(timings, "read answers", () =>
       ctx.third.run(dists, root, failures),
     );
+    const missed = expectedCoverage(plan).filter((c) => !ctx.covered.has(c));
+    if (missed.length > 0)
+      failures.push(`never exercised end to end: ${missed.join("; ")}`);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -544,7 +686,7 @@ async function main(): Promise<number> {
   }
   const c = report.counts;
   console.log(
-    `hub bindings: OK — ${c.bindings} bindings, ${c.routes} routes; installed programs wrote and read ${c.requests} requests, ${c.replies} replies and ${c.deliveries} deliveries, and refused ${c.refusals} calls outside their audience (${phases}; total ${total} ms)`,
+    `hub bindings: OK — ${c.bindings} bindings, ${c.routes} routes; installed programs wrote and read ${c.requests} requests, ${c.replies} replies and ${c.deliveries} deliveries, and refused ${c.refusals} calls they must not make or admit (${phases}; total ${total} ms)`,
   );
   return 0;
 }

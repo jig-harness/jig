@@ -3,12 +3,15 @@
 // the endpoints of one call, and is written as its own module that imports
 // only the validators its routes name, so one client's bundle never holds
 // another's routes. The generator refuses a binding that reaches a listener
-// it must not, a declaration naming an unknown operation, a route two
-// bindings' rules leave uncovered and two routes sharing a name.
+// it must not, a declaration naming an unknown operation, a route no
+// binding's rules admit, a schema without a message kind that is not listed
+// as unbound, and two routes of one binding sharing a name.
 import {
   BINDINGS,
   type BindingDeclaration,
   REQUIRED_CAPABILITIES,
+  UNBOUND,
+  VIEWER_LISTENERS,
 } from "../../src/contract/bindings.ts";
 import type { ContractDocument, Registry } from "../../src/contract/index.ts";
 import type { OperationEntry } from "../../src/contract/registry/entry.ts";
@@ -35,7 +38,10 @@ export interface PlannedRoute {
   endpoints: Endpoint[];
   version: number;
   idempotencyClass: string;
-  capability?: string;
+  /** Any one of these viewer capabilities admits the call. */
+  capabilities?: string[];
+  /** A call that sends no body (`GET /health`): its route has replies but no request. */
+  bodiless?: true;
   request?: Ref;
   replies: Ref[];
   deliveries: Ref[];
@@ -51,6 +57,8 @@ interface Candidate extends Omit<PlannedRoute, "endpoints" | "opIds"> {
   opId: string;
   direction: string;
   endpoint: Endpoint;
+  /** Schemas the entry names without a message kind. */
+  unkinded: string[];
 }
 
 /** Listeners a client reaches; a message-bearing route on one must be in some binding. */
@@ -96,6 +104,16 @@ function messagesOf(
   return request[0] === undefined ? out : { ...out, request: request[0] };
 }
 
+/** The schemas an entry names without the message kind that would carry them. */
+const unkinded = (entry: Messages): string[] => [
+  ...(entry.requestKind === undefined && entry.requestSchemaRef
+    ? [entry.requestSchemaRef]
+    : []),
+  ...(entry.replyKind === undefined && entry.replySchemaRef
+    ? [entry.replySchemaRef]
+    : []),
+];
+
 function candidatesOf(op: OperationEntry): Candidate[] {
   const out: Candidate[] = [];
   const add = (
@@ -128,6 +146,7 @@ function candidatesOf(op: OperationEntry): Candidate[] {
         ),
         version: op.version,
         idempotencyClass: entry.idempotencyClass,
+        unkinded: unkinded(entry),
         ...messagesOf(entry, b.direction, extra),
       });
   };
@@ -157,11 +176,37 @@ const shape = (r: Omit<PlannedRoute, "endpoints" | "opIds">): string =>
   JSON.stringify([
     r.version,
     r.idempotencyClass,
-    r.capability ?? null,
+    r.capabilities ?? null,
+    r.bodiless ?? false,
     r.request ?? null,
     r.replies,
     r.deliveries,
   ]);
+
+/**
+ * One candidate as a route: a call that declares a reply may also be answered
+ * with the error envelope; a notice (a request with no reply) is answered by
+ * nothing; a viewer listener's capabilities apply only there.
+ */
+function plannedRoute(
+  c: Omit<Candidate, "opId" | "endpoint" | "direction" | "unkinded">,
+  opId: string,
+  endpoint: Endpoint,
+  errorFrame: Ref,
+): PlannedRoute {
+  const capabilities = VIEWER_LISTENERS.includes(endpoint.listener)
+    ? REQUIRED_CAPABILITIES[opId]
+    : undefined;
+  const bodiless = c.request === undefined && c.replies.length > 0;
+  return {
+    ...c,
+    ...(capabilities === undefined ? {} : { capabilities: [...capabilities] }),
+    ...(bodiless ? { bodiless: true as const } : {}),
+    replies: c.replies.length > 0 ? [...c.replies, errorFrame] : [],
+    opIds: [opId],
+    endpoints: [endpoint],
+  };
+}
 
 function merged(
   decl: BindingDeclaration,
@@ -170,17 +215,8 @@ function merged(
   problems: string[],
 ): PlannedRoute[] {
   const byName = new Map<string, PlannedRoute>();
-  for (const { opId, endpoint, direction: _, ...c } of taken) {
-    const capability = REQUIRED_CAPABILITIES[opId];
-    const replies =
-      c.request === undefined ? c.replies : [...c.replies, errorFrame];
-    const route: PlannedRoute = {
-      ...c,
-      ...(capability === undefined ? {} : { capability }),
-      replies,
-      opIds: [opId],
-      endpoints: [endpoint],
-    };
+  for (const { opId, endpoint, direction: _, unkinded: __, ...c } of taken) {
+    const route = plannedRoute(c, opId, endpoint, errorFrame);
     const known = byName.get(c.name);
     if (known === undefined) {
       byName.set(c.name, route);
@@ -229,16 +265,19 @@ function capabilityProblems(
   opIds: Set<string>,
   capabilities: ReadonlySet<string>,
 ): string[] {
-  return Object.entries(REQUIRED_CAPABILITIES).flatMap(([id, capability]) => [
-    ...(opIds.has(id)
-      ? []
-      : [
-          `a capability is required for ${id}, which the registry does not hold`,
-        ]),
-    ...(capabilities.has(capability)
-      ? []
-      : [`${id} requires ${capability}, which is not a viewer capability`]),
-  ]);
+  const unknownIds = [
+    ...Object.keys(REQUIRED_CAPABILITIES),
+    ...Object.keys(UNBOUND),
+  ]
+    .filter((id) => !opIds.has(id))
+    .map((id) => `${id} is declared, but the registry does not hold it`);
+  const unknownCapabilities = Object.entries(REQUIRED_CAPABILITIES).flatMap(
+    ([id, needed]) =>
+      needed
+        .filter((c) => !capabilities.has(c))
+        .map((c) => `${id} requires ${c}, which is not a viewer capability`),
+  );
+  return [...unknownIds, ...unknownCapabilities];
 }
 
 function declarationProblems(
@@ -269,6 +308,23 @@ function viewerCapabilities(
   return new Set();
 }
 
+/** A schema named without a message kind on a client's listener, unless listed as unbound. */
+const unkindedProblems = (all: Candidate[]): string[] => [
+  ...new Set(
+    all
+      .filter(
+        (c) =>
+          c.unkinded.length > 0 &&
+          CLIENT_LISTENERS.has(c.endpoint.listener) &&
+          !Object.hasOwn(UNBOUND, c.opId),
+      )
+      .map(
+        (c) =>
+          `${c.opId} names ${c.unkinded.join(", ")} without a message kind, so no binding can carry it; give it a kind or list it in UNBOUND with the reason`,
+      ),
+  ),
+];
+
 /** Every binding's routes, and every reason the declarations cannot be generated. */
 export function bindingPlan(
   documents: readonly ContractDocument[],
@@ -287,19 +343,15 @@ export function bindingPlan(
     return { bindings: [], problems };
   }
   const errorFrame = { kind: error.kind, schemaRef: error.schemaRef };
-  const candidates = registry.operations
-    .flatMap(candidatesOf)
-    .filter(carriesMessages);
+  const all = registry.operations.flatMap(candidatesOf);
+  problems.push(...unkindedProblems(all));
+  const candidates = all.filter(carriesMessages);
   const covered = new Set<Candidate>();
   const bindings = decls.map((declaration) => {
+    // `admits` keeps a binding to its declared listeners, which
+    // `oneDeclarationProblems` holds apart from the forbidden ones.
     const taken = candidates.filter((c) => admits(declaration, c));
-    for (const c of taken) {
-      covered.add(c);
-      if (declaration.forbiddenListeners.includes(c.endpoint.listener))
-        problems.push(
-          `binding ${declaration.name} reaches ${c.opId} on the ${c.endpoint.listener} listener`,
-        );
-    }
+    for (const c of taken) covered.add(c);
     const routes = merged(declaration, taken, errorFrame, problems);
     if (routes.length === 0)
       problems.push(`binding ${declaration.name} holds no route`);
@@ -339,8 +391,9 @@ function routeText(route: PlannedRoute): string {
     `    version: ${route.version},`,
     `    idempotencyClass: ${JSON.stringify(route.idempotencyClass)},`,
   ];
-  if (route.capability !== undefined)
-    lines.push(`    capability: ${JSON.stringify(route.capability)},`);
+  if (route.capabilities !== undefined)
+    lines.push(`    capabilities: ${JSON.stringify(route.capabilities)},`);
+  if (route.bodiless) lines.push("    bodiless: true,");
   if (route.request !== undefined)
     lines.push(`    request: ${messageText(route.request)},`);
   lines.push(
@@ -366,12 +419,13 @@ export function bindingModule(binding: PlannedBinding): string {
       return `import { Check as ${checkName(schemaRef)} } from "../validators/${def.doc}/${def.name}.js";`;
     });
   const calls = binding.routes
-    .filter((r) => r.request !== undefined)
+    .filter((r) => r.request !== undefined || r.bodiless)
     .map((r) => {
-      const reply = [
-        ...new Set(r.replies.map((m) => typeName(m.schemaRef))),
-      ].join(" | ");
-      return `  ${JSON.stringify(r.name)}: { request: ${typeName((r.request as Ref).schemaRef)}; reply: ${reply} };`;
+      const request = r.request ? typeName(r.request.schemaRef) : "undefined";
+      const reply =
+        [...new Set(r.replies.map((m) => typeName(m.schemaRef)))].join(" | ") ||
+        "undefined";
+      return `  ${JSON.stringify(r.name)}: { request: ${request}; reply: ${reply} };`;
     });
   const callsType = `${pascal(name)}Calls`;
   return [
