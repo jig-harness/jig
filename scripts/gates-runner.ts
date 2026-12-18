@@ -118,6 +118,23 @@ interface BufferedResult {
   stderr: string;
 }
 
+function stageFailureReason(
+  name: string,
+  rootGone: boolean,
+  cleanupError: string | undefined,
+  timedOut: boolean,
+  complete: boolean,
+  reported: boolean,
+): string | undefined {
+  if (!rootGone) return `${name} kept running after it was ended`;
+  if (cleanupError)
+    return `${name} process tree cleanup failed: ${cleanupError}`;
+  if (timedOut) return `${name} timed out`;
+  if (!complete) return `${name} ended before its output was read`;
+  if (!reported) return `${name} ended without a status`;
+  return undefined;
+}
+
 async function spawnCommandStage(
   stage: Extract<RunnableStage, { command: string[] }>,
   root: string,
@@ -157,40 +174,21 @@ async function spawnCommandStage(
   tree.end("SIGKILL");
   const [stdout, stderr] = await output;
   const rootGone = await tree.rootExited();
+  const cleanupError = tree.cleanupError();
   tree.release();
-  // A tree whose root outlived its end may still be running the stage.
-  if (!rootGone)
+  // Tree cleanup failure is reported separately from shim exit so a failed
+  // whole-tree termination cannot pass even if the root shim exited.
+  const reason = stageFailureReason(
+    stage.name,
+    rootGone,
+    cleanupError,
+    tree.timedOut(),
+    stdout.complete && stderr.complete,
+    end.reported,
+  );
+  if (reason !== undefined)
     return {
-      status: couldNotCheck(
-        stage.name,
-        `${stage.name} kept running after it was ended`,
-      ),
-      stdout: stdout.text,
-      stderr: stderr.text,
-    };
-  if (tree.timedOut()) {
-    return {
-      status: couldNotCheck(stage.name, `${stage.name} timed out`),
-      stdout: stdout.text,
-      stderr: stderr.text,
-    };
-  }
-  // A stage whose output was cut off at the read's grace did not report all
-  // of it, so its output cannot be read as what the stage said.
-  if (!stdout.complete || !stderr.complete)
-    return {
-      status: couldNotCheck(
-        stage.name,
-        `${stage.name} ended before its output was read`,
-      ),
-      stdout: stdout.text,
-      stderr: stderr.text,
-    };
-  // A stage whose root ended before it reported the command's code was ended
-  // from outside, which cannot pass: it never looked like one.
-  if (!end.reported)
-    return {
-      status: couldNotCheck(stage.name, `${stage.name} ended without a status`),
+      status: couldNotCheck(stage.name, reason),
       stdout: stdout.text,
       stderr: stderr.text,
     };

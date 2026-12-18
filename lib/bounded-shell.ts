@@ -133,15 +133,23 @@ export async function runShell(
   const end = await root.ended;
   root.end("SIGKILL");
   const [stdout, stderr] = await output;
-  // A root that outlived its end stays owned, so this process's signals still
-  // reach it; its result is not read as the command's.
+  // A root that outlived its end stays owned until it exits, so this process's
+  // signals still reach it; its result is not read as the command's. Tree
+  // cleanup failure is tracked separately from shim exit so a failed Windows
+  // `taskkill` fails closed even when the fallback terminates the shim.
   const rootGone = await root.rootExited();
+  const cleanupError = root.cleanupError();
   root.release();
-  const killed = root.timedOut() || !end.reported || !rootGone;
+  const killed =
+    root.timedOut() || !end.reported || !rootGone || cleanupError !== undefined;
+  const stderrText =
+    cleanupError !== undefined
+      ? `${stderr.text}${stderr.text && !stderr.text.endsWith("\n") ? "\n" : ""}process tree cleanup failed: ${cleanupError}\n`
+      : stderr.text;
   return {
     exitCode: killed ? -1 : end.code,
     stdout: stdout.text,
-    stderr: stderr.text,
+    stderr: stderrText,
     stdoutTruncated: stdout.truncated,
     stderrTruncated: stderr.truncated,
     incomplete: !stdout.complete || !stderr.complete,

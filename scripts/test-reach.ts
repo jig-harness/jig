@@ -114,7 +114,7 @@ function loaderOf(file: string): Bun.JavaScriptLoader | undefined {
 const transpilers = new Map<Bun.JavaScriptLoader, Bun.Transpiler>();
 
 /** The specifiers `source` loads at run time; throws when it does not parse. */
-export function scanSpecifiers(file: string, source: string): string[] {
+function scanSpecifiers(file: string, source: string): string[] {
   const loader = loaderOf(file);
   if (loader === undefined) return [];
   let transpiler = transpilers.get(loader);
@@ -127,36 +127,24 @@ export function scanSpecifiers(file: string, source: string): string[] {
   return transpiler.scanImports(body).map((entry) => entry.path);
 }
 
-/**
- * The repository paths a relative specifier in `from` may load, in Bun's
- * order of trying, or `undefined` for a package or built-in specifier.
- */
-export function relativeCandidates(
-  specifier: string,
-  from: string,
-): string[] | undefined {
-  if (!specifier.startsWith(".")) return undefined;
-  const query = specifier.search(/[?#]/);
-  const path = query < 0 ? specifier : specifier.slice(0, query);
-  const target = posix.normalize(posix.join(posix.dirname(from), path));
-  // TypeScript sources are imported under their compiled `.js` name too.
-  const compiled = target.replace(/\.[cm]?jsx?$/, "");
-  return [
-    target,
-    ...IMPLIED.map((suffix) => target + suffix),
-    ...(compiled === target ? [] : [`${compiled}.ts`, `${compiled}.tsx`]),
-  ];
-}
-
 /** The known file a relative specifier in `from` loads, if any. */
 function resolveSpecifier(
   specifier: string,
   from: string,
   known: Set<string>,
 ): string | undefined {
-  return relativeCandidates(specifier, from)?.find((candidate) =>
-    known.has(candidate),
-  );
+  if (!specifier.startsWith(".")) return undefined;
+  const query = specifier.search(/[?#]/);
+  const path = query < 0 ? specifier : specifier.slice(0, query);
+  const target = posix.normalize(posix.join(posix.dirname(from), path));
+  // TypeScript sources are imported under their compiled `.js` name too.
+  const compiled = target.replace(/\.[cm]?jsx?$/, "");
+  const candidates = [
+    target,
+    ...IMPLIED.map((suffix) => target + suffix),
+    ...(compiled === target ? [] : [`${compiled}.ts`, `${compiled}.tsx`]),
+  ];
+  return candidates.find((candidate) => known.has(candidate));
 }
 
 function append(lists: Map<string, string[]>, key: string, value: string) {

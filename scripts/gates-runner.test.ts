@@ -1,6 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
 import {
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -322,30 +321,3 @@ function readFileSyncSafe(path: string): boolean {
     return false;
   }
 }
-
-test("check-generated-files keeps its declaration check when scoped to an empty selection", async () => {
-  const dir = tempDir("jig-gen-decl-");
-  mkdirSync(join(dir, ".config"), { recursive: true });
-  writeFileSync(join(dir, "src.txt"), "ok\n");
-  // out.txt is missing -> declaration check MUST fail even when changedFiles
-  // matches no generator!
-  writeFileSync(
-    join(dir, ".config/change-areas.yaml"),
-    [
-      "areas:",
-      "  docs:",
-      '    title: "Docs"',
-      '    paths: ["out.txt", "src.txt"]',
-      "    generated:",
-      '      - outputs: ["out.txt"]',
-      '        source: ["src.txt"]',
-      "        command: echo regen",
-      "        check: exit 0",
-      "",
-    ].join("\n"),
-  );
-  const { checkGeneratedFiles } = await import("./check-generated-files.ts");
-  expect(
-    await checkGeneratedFiles(dir, { changedFiles: ["unrelated.md"] }),
-  ).toBe(1);
-});

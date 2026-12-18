@@ -256,6 +256,11 @@ async function spawnClaude(
       throw new PluginValidatorError(
         `claude ${args.join(" ")} kept running after it was ended`,
       );
+    const cleanupError = tree.cleanupError();
+    if (cleanupError)
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} process tree cleanup failed: ${cleanupError}`,
+      );
     if (end.startError) {
       if (end.startError.code === "ENOENT") return { missing: true };
       throw new PluginValidatorError(
@@ -281,8 +286,13 @@ async function spawnClaude(
 }
 
 type ValidateOutcome =
-  | { kind: "missing" }
+  | { kind: "missing"; target: string }
   | { kind: "finding"; finding: Finding | null };
+
+type ValidatorResult =
+  | { kind: "skipped" }
+  | { kind: "checked"; findings: Finding[] }
+  | { kind: "incomplete"; findings: Finding[]; missingTargets: string[] };
 
 /** Run `claude plugin validate --strict` on `target`; a finding when it fails. */
 async function validate(
@@ -294,7 +304,7 @@ async function validate(
   const run = () =>
     spawnClaude(["plugin", "validate", "--strict", target], env);
   const result = await (withSlot ? withSlot(run) : run());
-  if (result.missing) return { kind: "missing" };
+  if (result.missing) return { kind: "missing", target: shown };
   if (result.code === 0) return { kind: "finding", finding: null };
   return {
     kind: "finding",
@@ -325,14 +335,15 @@ function readFiles(out: string): Record<string, Json> | string {
 
 /**
  * Claude Code's validator over the artifact: its marketplace (which validates
- * the plugin it lists) and its plugin, run asynchronously. Null when `claude`
- * is not here.
+ * the plugin it lists) and its plugin, run asynchronously. Returns `skipped`
+ * only when both launches report `claude` missing; mixed results fail closed
+ * while preserving any finding from the validator that ran.
  */
 async function validatorFindings(
   out: string,
   env: Record<string, string | undefined>,
   withSlot?: <T>(fn: () => Promise<T>) => Promise<T>,
-): Promise<Finding[] | null> {
+): Promise<ValidatorResult> {
   const settled = await Promise.allSettled([
     validate(out, CLAUDE_MARKETPLACE, env, withSlot),
     validate(join(out, PLUGIN_DIR), PLUGIN_DIR, env, withSlot),
@@ -351,10 +362,20 @@ async function validatorFindings(
   // Let the sibling validator finish (or release its slot) before the caller
   // removes the artifact, then report the original error.
   if (failed) throw failure;
-  if (outcomes.some((outcome) => outcome.kind === "missing")) return null;
-  return outcomes
+  const missingTargets = outcomes
+    .filter(
+      (outcome): outcome is Extract<ValidateOutcome, { kind: "missing" }> =>
+        outcome.kind === "missing",
+    )
+    .map((outcome) => outcome.target);
+  if (outcomes.length > 0 && missingTargets.length === outcomes.length)
+    return { kind: "skipped" };
+  const findings = outcomes
     .map((outcome) => (outcome.kind === "finding" ? outcome.finding : null))
     .filter((found): found is Finding => found !== null);
+  if (missingTargets.length > 0)
+    return { kind: "incomplete", findings, missingTargets };
+  return { kind: "checked", findings };
 }
 
 export async function checkPlugin(
@@ -386,27 +407,37 @@ export async function checkPlugin(
     );
     if ("problem" in built) return couldNotCheck(RULE, built.problem, env);
     const validated = await validatorFindings(out, env, withSlot);
-    if (validated === null && env.JIG_REQUIRE_CLAUDE === "1")
+    if (validated.kind === "skipped" && env.JIG_REQUIRE_CLAUDE === "1")
       return couldNotCheck(
         RULE,
         "`claude` is not on PATH and JIG_REQUIRE_CLAUDE=1 demands Claude Code's validator",
         env,
       );
-    if (validated === null)
+    if (validated.kind === "skipped")
       console.warn(
         `${RULE}: claude is not on PATH, so the plugin was not run through Claude Code's validator; set JIG_REQUIRE_CLAUDE=1 to make that an error`,
       );
     const findings = await charge(() => [
       ...manifestFindings(built.files),
       ...linkFindings(out, built.written),
-      ...(validated ?? []),
+      ...(validated.kind === "skipped" ? [] : validated.findings),
     ]);
     if (findings.length) {
       reportFindings(findings, env);
+      if (validated.kind === "incomplete")
+        console.error(
+          `${RULE}: claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
+        );
       return 1;
     }
+    if (validated.kind === "incomplete")
+      return couldNotCheck(
+        RULE,
+        `claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
+        env,
+      );
     console.log(
-      `${RULE}: OK — manifests and marketplaces agree; every relative link in its Markdown resolves inside it${validated ? "; claude plugin validate --strict passes on the artifact" : ""}`,
+      `${RULE}: OK — manifests and marketplaces agree; every relative link in its Markdown resolves inside it${validated.kind === "checked" ? "; claude plugin validate --strict passes on the artifact" : ""}`,
     );
     return 0;
   } finally {

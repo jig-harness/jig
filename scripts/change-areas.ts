@@ -52,156 +52,8 @@ import {
   testReach,
 } from "./test-reach.ts";
 import { generatedListProblems } from "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts";
-import { importClosure } from "./import-closure.ts";
 
 export const CATALOG = ".config/change-areas.yaml";
-
-/** Extensions checked by Biome, TypeScript, Fallow or the source-size ratchet. */
-const CODE_CHECKED_EXT = /\.(?:[cm]?[jt]sx?|json|css|astro|html|sh)$/i;
-
-const PLUGIN_PREFIXES = ["plugin/", ".claude-plugin/", ".agents/", "lib/"];
-/** Inputs of the plugin validator's run that are not modules its closure reaches. */
-const PLUGIN_EXACT_FILES = new Set([
-  "package.json",
-  "bun.lock",
-  "bunfig.toml",
-  "mise.toml",
-  ".gitattributes",
-  ".gitignore",
-  ".github/workflows/gates.yml",
-]);
-
-/**
- * The routing core: the files that admit, run and scope the checks, and the
- * scanner that derives every forcing set. They are named rather than derived,
- * so a change that breaks the derivation cannot scope itself out: each of them
- * forces every scoped check, whatever the changed code would now decide.
- */
-const ROUTING_CORE: ReadonlySet<string> = new Set([
-  CATALOG,
-  "scripts/gates.ts",
-  "scripts/gates-runner.ts",
-  "scripts/gates-scope.ts",
-  "scripts/change-areas.ts",
-  "scripts/import-closure.ts",
-  "scripts/test-reach.ts",
-]);
-/**
- * The modules the routing decision loads. The scope policy's own closure also
- * holds the checks it schedules, which force only their own check.
- */
-const ROUTING_ENTRIES = ["scripts/change-areas.ts"];
-/** The plugin validator. */
-const PLUGIN_CHECK_ENTRIES = ["scripts/check-plugin.ts"];
-/** The generated-file check and its runner. */
-const GENERATED_CHECK_ENTRIES = [
-  "scripts/check-generated-files.ts",
-  "modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts",
-];
-
-const ROOT = join(import.meta.dir, "..");
-const closures = new Map<string, ReadonlySet<string>>();
-/** `entries`' import closure in this checkout, read once per process. */
-function closureOf(entries: readonly string[]): ReadonlySet<string> {
-  const key = entries.join("\0");
-  let closure = closures.get(key);
-  if (!closure) {
-    closure = importClosure(ROOT, entries);
-    closures.set(key, closure);
-  }
-  return closure;
-}
-
-/**
- * Whether `files` force the check whose modules are `entries`: a routing-core
- * file, or a file of the check's or the routing decision's import closure.
- * A closure that cannot be derived forces the check.
- */
-function forcesCheck(files: readonly string[], entries: readonly string[]) {
-  if (files.some((file) => ROUTING_CORE.has(file))) return true;
-  let closure: ReadonlySet<string>;
-  try {
-    closure = closureOf([...entries, ...ROUTING_ENTRIES]);
-  } catch (error) {
-    console.error(
-      `change-areas: ${entries[0]}'s forcing set could not be derived, so it runs: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    return true;
-  }
-  return files.some((file) => closure.has(file));
-}
-
-const normalizeFiles = (files: readonly string[]): string[] =>
-  files.map((file) => file.replaceAll("\\", "/"));
-
-/** Whether the change touches the plugin, its manifests, marketplaces or check. */
-export function touchesPlugin(files: readonly string[]): boolean {
-  const normalized = normalizeFiles(files);
-  return (
-    normalized.some(
-      (file) =>
-        PLUGIN_EXACT_FILES.has(file) ||
-        PLUGIN_PREFIXES.some((prefix) => file.startsWith(prefix)),
-    ) || forcesCheck(normalized, PLUGIN_CHECK_ENTRIES)
-  );
-}
-
-/** Whether a change alters the catalog, the generated-file runner or the routing. */
-export function allGeneratedNeeded(files: readonly string[]): boolean {
-  const normalized = normalizeFiles(files);
-  return (
-    normalized.some((file) =>
-      file.startsWith(
-        "modules/M2-generated-artifact-freshness/reference/inventory/",
-      ),
-    ) || forcesCheck(normalized, GENERATED_CHECK_ENTRIES)
-  );
-}
-
-/**
- * Whether every changed file stays strictly inside the docs profile with no
- * code-checked extension, catalog edit or gate script. Fails closed.
- */
-export function isDocsOnlyChange(
-  files: readonly string[],
-  doc: Document,
-): boolean {
-  const normalized = normalizeFiles(files);
-  if (normalized.length === 0) return false;
-  if (
-    normalized.some(
-      (file) =>
-        file === CATALOG ||
-        file.startsWith("scripts/") ||
-        file.startsWith(".github/") ||
-        CODE_CHECKED_EXT.test(file),
-    )
-  )
-    return false;
-  const { validation, unmatched } = manualPlanChange(normalized, doc);
-  if (unmatched.length > 0) return false;
-  return (
-    validation.profiles.length > 0 &&
-    validation.profiles.every((profile) => profile === "docs")
-  );
-}
-
-/**
- * Whether the plugin validator runs for `files`, or for every check when
- * `files` is `null` (a full run, unknown diff or CI without a base). An
- * unmatched path fails closed to the full check set, as does an empty diff.
- */
-export function runsPluginCheck(
-  files: readonly string[] | null,
-  doc: Document,
-): boolean {
-  if (files === null) return true;
-  const normalized = normalizeFiles(files);
-  if (normalized.length === 0) return true;
-  if (isDocsOnlyChange(normalized, doc)) return false;
-  if (manualPlanChange(normalized, doc).unmatched.length > 0) return true;
-  return touchesPlugin(normalized);
-}
 
 /** The fields Jig's catalog adds to the shipped schema. */
 const FIELDS: FieldExtensions = {
@@ -414,12 +266,12 @@ export function checkChangeAreas(root = "."): number {
   return 0;
 }
 
-function writeOutputs(areas: string[], matrix: Matrix, plugin: boolean): void {
+function writeOutputs(areas: string[], matrix: Matrix): void {
   const output = process.env.GITHUB_OUTPUT;
   if (!output) return;
   appendFileSync(
     output,
-    `areas=${JSON.stringify(areas)}\nmatrix=${JSON.stringify(matrix)}\nplugin=${plugin}\n`,
+    `areas=${JSON.stringify(areas)}\nmatrix=${JSON.stringify(matrix)}\n`,
   );
 }
 
@@ -430,8 +282,7 @@ if (import.meta.main)
     if (flag === "--check") return checkChangeAreas(root);
     const doc = validDocument(root);
     let resolution: Resolution & { matrix: Matrix };
-    let plugin: boolean;
-    if (flag === "--all") {
+    if (flag === "--all")
       resolution = {
         changedFiles: [],
         seedAreas: [],
@@ -439,24 +290,18 @@ if (import.meta.main)
         unmatched: [],
         matrix: fullMatrix(),
       };
-      plugin = true;
-    } else if (flag === "--base" && ref) {
-      const files = changedFiles(root, ref);
-      resolution = planChange(files, doc, repoFiles(root), fileReader(root));
-      try {
-        plugin = runsPluginCheck(files, doc);
-      } catch (error) {
-        // A routing decision that cannot be made keeps the check.
-        console.error(
-          `change-areas: could not decide the plugin check, so it runs: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        plugin = true;
-      }
-    } else {
+    else if (flag === "--base" && ref)
+      resolution = planChange(
+        changedFiles(root, ref),
+        doc,
+        repoFiles(root),
+        fileReader(root),
+      );
+    else {
       console.error("usage: change-areas.ts --check | --base <ref> | --all");
       return 2;
     }
     console.log(JSON.stringify(resolution, null, 2));
-    writeOutputs(resolution.areas, resolution.matrix, plugin);
+    writeOutputs(resolution.areas, resolution.matrix);
     return 0;
   });

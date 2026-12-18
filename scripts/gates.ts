@@ -53,7 +53,6 @@ import {
   type RunStagesOptions,
   runStagesConcurrent,
 } from "./gates-runner.ts";
-import { applyCheckScope, BASE_ENV } from "./gates-scope.ts";
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
 import { checkPlugin } from "./check-plugin.ts";
@@ -198,8 +197,6 @@ function configuredIgnores(): string[] {
   ) as { test?: { pathIgnorePatterns?: string[] } };
   return bunfig.test?.pathIgnorePatterns ?? [];
 }
-
-export { BASE_ENV };
 
 /**
  * One stage of a run, named by the command that reruns it alone: either a
@@ -549,11 +546,8 @@ function manualRun(
   const test = testStage(skipped, configuredIgnores, () => paths);
   const stages = plan(quick, test);
   if (quick && paths.length) stages.push(test);
-  const filtered = stages.filter((stage) => stage !== test || paths.length > 0);
-  const scoped = applyCheckScope(filtered, root, env, false);
-  notes.push(...scoped.notes);
   return {
-    stages: scoped.stages,
+    stages: stages.filter((stage) => stage !== test || paths.length > 0),
     notes,
     scoped: true,
     dispatch: false,
@@ -599,11 +593,9 @@ export function gateRun(
   const notes = skipped.length
     ? [`test step skips (see scripts/gates.ts): ${skipped.join(" ")}`]
     : [];
-  let manualFull = false;
   if (automatic && unreadable === undefined && isManual(env)) {
     const manual = manualRun(repository, skipped, notes, env);
     if (manual) return manual;
-    manualFull = true;
   }
   const test: Stage =
     unreadable === undefined
@@ -617,20 +609,8 @@ export function gateRun(
             throw unreadable;
           },
         };
-  const planned = plan(fast, test, part);
-  if (!full && (fast || part === "checks" || manualFull)) {
-    // The manual selection compares with origin/main, so the checks it sent
-    // to the full plan are scoped against the same change set.
-    const scopeEnv = manualFull ? { ...env, [BASE_ENV]: undefined } : env;
-    const scoped = applyCheckScope(planned, repository, scopeEnv, false);
-    return {
-      stages: scoped.stages,
-      notes: [...notes, ...scoped.notes],
-      dispatch: false,
-    };
-  }
   return {
-    stages: planned,
+    stages: plan(fast, test, part),
     notes,
     dispatch: false,
   };

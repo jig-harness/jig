@@ -58,11 +58,131 @@ export interface Ended {
   startError?: StartError | undefined;
 }
 
+interface OwnedTree {
+  child: Bun.Subprocess<"ignore", "pipe" | "inherit", "pipe" | "inherit">;
+  endTree: TreeEnder;
+  cleanupError?: string | undefined;
+}
+
 /**
- * The trees this process owns: a root here is alive until its caller ends
- * it, so its numeric pid is never another process's group.
+ * The trees this process owns: tracked by handle so a root that exits after
+ * `release()` is still dropped when its child exits, preventing a later signal
+ * from reaching a reused PID.
  */
-const live = new Set<number>();
+const live = new Set<OwnedTree>();
+
+/** Number of live process trees still owned by this process. */
+export function ownedTreeCount(): number {
+  return live.size;
+}
+
+/** Whether `child` has exited, so its pid may already be another process's. */
+const exited = (
+  child: Bun.Subprocess<"ignore", "pipe" | "inherit", "pipe" | "inherit">,
+) => child.exitCode !== null || child.signalCode !== null;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Result of running Windows `taskkill` against a tree root. */
+export interface TaskkillResult {
+  success: boolean;
+  exitCode?: number | null | undefined;
+  stderr?: string | undefined;
+}
+
+/** Function that ends a process tree; returns an error message when cleanup failed. */
+export type TreeEnder = (
+  pid: number,
+  signal: NodeJS.Signals,
+) => string | undefined;
+
+/** How long `taskkill` may take to end a tree before the caller moves on. */
+const TASKKILL_TIMEOUT_MS = 10_000;
+
+function runTaskkillSync(pid: number): TaskkillResult {
+  const result = Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], {
+    timeout: TASKKILL_TIMEOUT_MS,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return {
+    success: result.success,
+    exitCode: result.exitCode,
+    stderr: result.stderr.toString().trim(),
+  };
+}
+
+function killShimFallback(pid: number): void {
+  process.kill(pid, "SIGKILL");
+}
+
+/**
+ * End the Windows tree rooted at `pid` with `taskkill /T /F`. If `taskkill`
+ * cannot start or fails, fall back to terminating the root shim directly and
+ * return the failure reason so callers fail closed even if the shim exits
+ * while descendants may still be running.
+ */
+export function endWindowsTree(
+  pid: number,
+  runTaskkill: (pid: number) => TaskkillResult = runTaskkillSync,
+  killPid: (pid: number) => void = killShimFallback,
+): string | undefined {
+  let failure: string;
+  try {
+    const result = runTaskkill(pid);
+    if (result.success) return undefined;
+    const detail = result.stderr ? `: ${result.stderr}` : "";
+    failure = `taskkill exited ${result.exitCode ?? "unknown"}${detail}`;
+  } catch (error) {
+    failure = `taskkill could not start: ${errorMessage(error)}`;
+  }
+  // A taskkill that could not start, failed, or timed out still leaves the
+  // root shim alive: terminate it best-effort, but report the tree-cleanup
+  // failure separately so callers never treat shim exit as whole-tree cleanup.
+  try {
+    killPid(pid);
+  } catch {
+    // Already gone: the best-effort fallback still leaves `failure` reported.
+  }
+  return failure;
+}
+
+function endPosixTree(pid: number, signal: NodeJS.Signals): string | undefined {
+  try {
+    process.kill(-pid, signal);
+    return undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ESRCH")
+      return undefined;
+    return `signalling process group -${pid} failed: ${errorMessage(error)}`;
+  }
+}
+
+/**
+ * End the tree rooted at `pid`: its process group on POSIX, `taskkill /T` on
+ * Windows, which reaches a tree whose root is still alive. Returns an error
+ * message when whole-tree cleanup failed, and never throws.
+ */
+function endPlatformTree(
+  pid: number,
+  signal: NodeJS.Signals,
+): string | undefined {
+  return POSIX ? endPosixTree(pid, signal) : endWindowsTree(pid);
+}
+
+/** End an owned tree if it is still live and its root has not exited. */
+function endOwned(entry: OwnedTree, signal: NodeJS.Signals): void {
+  if (!live.has(entry) || exited(entry.child)) return;
+  let failure: string | undefined;
+  try {
+    failure = entry.endTree(entry.child.pid, signal);
+  } catch (error) {
+    failure = `tree cleanup threw: ${errorMessage(error)}`;
+  }
+  if (failure !== undefined) entry.cleanupError ??= failure;
+}
 
 let forwarding = false;
 /**
@@ -75,56 +195,13 @@ function forwardSignals(): void {
   forwarding = true;
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     const handler = () => {
-      for (const pid of live) endTree(pid, "SIGKILL");
+      for (const entry of [...live]) endOwned(entry, "SIGKILL");
       process.removeListener(signal, handler);
       process.kill(process.pid, signal);
     };
     process.on(signal, handler);
   }
 }
-
-/**
- * End the tree rooted at `pid`: its process group on POSIX, `taskkill /T` on
- * Windows, which reaches a tree whose root is still alive. `pid` is a root
- * `spawnRooted` started, whose tree it still owns.
- *
- * On POSIX the root is the leader of the tree's group, and it is never
- * signalled on its own: the group it leads is the tree. On Windows `taskkill`
- * reaches the tree through the root, which is alive until its caller ends it.
- */
-/** How long `taskkill` may take to end a tree before the caller moves on. */
-const TASKKILL_TIMEOUT_MS = 10_000;
-
-function endTree(pid: number, signal: NodeJS.Signals): void {
-  if (!POSIX) {
-    // The deadline keeps a hung taskkill from blocking the caller's process.
-    const result = Bun.spawnSync(
-      ["taskkill", "/PID", String(pid), "/T", "/F"],
-      {
-        timeout: TASKKILL_TIMEOUT_MS,
-      },
-    );
-    if (result.success) return;
-    // A taskkill that failed or ran out of time still leaves the root to end:
-    // terminating it is what lets the caller see the tree's root exit.
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Already gone: the outcome wanted.
-    }
-    return;
-  }
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    // Already gone: no process of the group is left to signal.
-  }
-}
-
-/** Whether `child` has exited, so its pid may already be another process's. */
-const exited = (
-  child: Bun.Subprocess<"ignore", "pipe" | "inherit", "pipe" | "inherit">,
-) => child.exitCode !== null || child.signalCode !== null;
 
 /** A command's tree, which only its own caller ends. */
 export interface Rooted<
@@ -144,8 +221,14 @@ export interface Rooted<
    */
   rootExited(): Promise<boolean>;
   /**
+   * Non-empty when whole-tree cleanup failed (for example, Windows `taskkill`
+   * failed or could not start), reported separately from `rootExited()`.
+   */
+  cleanupError(): string | undefined;
+  /**
    * Stop the tree's timers, and stop owning it once its root has exited. A
-   * root still alive stays owned, so a signal to this process still ends it.
+   * root still alive stays owned until it exits, so a signal to this process
+   * still ends it and its PID is dropped as soon as it actually exits.
    */
   release(): void;
 }
@@ -168,9 +251,14 @@ export function spawnRooted<
     stdout: Out;
     stderr: Err;
     timeoutSec: number;
+    endTree?: TreeEnder | undefined;
   },
 ): Rooted<Out, Err> {
-  const { timeoutSec: seconds, ...spawned } = options;
+  const {
+    timeoutSec: seconds,
+    endTree = endPlatformTree,
+    ...spawned
+  } = options;
   if (!Number.isFinite(seconds) || seconds <= 0)
     throw new DeadlineError(
       `a command's deadline must be a positive number of seconds, not ${seconds}`,
@@ -202,13 +290,19 @@ export function spawnRooted<
         });
     },
   }) as Bun.Subprocess<"ignore", Out, Err>;
-  live.add(child.pid);
+  const entry: OwnedTree = { child, endTree };
+  live.add(entry);
   let timedOut = false;
   let escalate: ReturnType<typeof setTimeout> | undefined;
+  void child.exited.finally(() => {
+    live.delete(entry);
+    if (escalate) clearTimeout(escalate);
+  });
   const timer = setTimeout(() => {
     timedOut = true;
-    endTree(child.pid, "SIGTERM");
-    escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), KILL_GRACE_MS);
+    endOwned(entry, "SIGTERM");
+    if (live.has(entry) && !exited(child))
+      escalate = setTimeout(() => endOwned(entry, "SIGKILL"), KILL_GRACE_MS);
   }, seconds * 1000);
   return {
     child,
@@ -226,9 +320,9 @@ export function spawnRooted<
     ]),
     timedOut: () => timedOut,
     end: (signal) => {
-      // A tree this handle has released is not signalled: its pid may already
-      // be another process's.
-      if (live.has(child.pid)) endTree(child.pid, signal);
+      // A tree whose root has already exited is not signalled: its pid may
+      // already be another process's.
+      endOwned(entry, signal);
     },
     rootExited: async () => {
       if (exited(child)) return true;
@@ -244,10 +338,11 @@ export function spawnRooted<
         clearTimeout(grace);
       }
     },
+    cleanupError: () => entry.cleanupError,
     release: () => {
       clearTimeout(timer);
       if (escalate) clearTimeout(escalate);
-      if (exited(child)) live.delete(child.pid);
+      if (exited(child)) live.delete(entry);
     },
   };
 }
