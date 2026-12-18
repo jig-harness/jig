@@ -658,6 +658,14 @@ describe("check-slow-tests-baseline loosening", () => {
       0,
       "the pushed squash commit's message",
     );
+    const folded = addedEntryRepo(
+      "feat: baseline b (#1)\n\n* baseline b\n\nRatchet-Loosen:\n  slow-tests-baseline: asked for\n\n* later commit",
+    );
+    expectSpawnExit(
+      runCheck(folded, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
+      0,
+      "a value that starts on the next line, in a non-final paragraph",
+    );
     const prose = addedEntryRepo(
       "feat: baseline b (#1)\n\n* baseline b\nthe text Ratchet-Loosen: slow-tests-baseline: quoted in prose\n\n* later commit",
     );
