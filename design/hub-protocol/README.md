@@ -576,7 +576,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `grant-changed` | `403` | Reload scope and restart from page 1 | No | Effective `(grantRevision, scopeDigest)` changed between paged keyset cursor requests (`feed`, `auth`, `host`) |
 | `owner-ineligible` | `403` | No | No | Host is not authorized (`ownerEligible: false`) to hold an owner lease or execute owner duties (`host`) |
 | `authority-unverified` | `403` | No | No | Protected forge/tracker mode history missing, disputed, or bound to a different hub instance or `authorityGeneration` (`host`, local harness) |
-| `effect-forbidden` | `403` | No | No | Requested `effectKind` or target is barred by policy, work stop, human hold, delegated-merge exclusions or review page admission (`host`, local harness) |
+| `effect-forbidden` | `403` | No | No | Requested `effectKind` or target is barred by policy, work stop, human hold, delegated-merge exclusions or review page admission, or a paged review's `work.result` proposal lacks recorded page results for its whole inventory (`host`, local harness) |
 | `not-found` | `404` | No | No | Unknown route on this listener, unknown `workId`/`requestId`/`reservationId`, or unauthorized hidden resource (`receipt.get` returns `404` to avoid confirming existence) |
 | `unknown-target` | `404` | No | No | Target repository, PR or tracker item is not present in the hub's known inventory (`host`, `feed`) |
 | `method-not-allowed` | `405` | No | No | HTTP verb not allowed on this route (all listeners) |
@@ -592,7 +592,7 @@ Clients branch strictly on `code`, never on human-readable `reason` prose.
 | `proposal-mismatch` | `409` | Re-check local artifacts | No | `effect.consume` for a patch publication lacks a matching durable `work.result` proposal (`attempt` + `patchDigest`) (`host`, `effect.*`) |
 | `exclusivity-held` | `409` | Wait / reconcile | No | Source branch or shared tracker item is locked by an active attempt or unresolved `possibly-started`/`running`/`possibly-sent`/`escalated` effect (`host`, `effect.*`) |
 | `already-consumed` | `409` | Query `effect.status` only | No | `effect.consume` or `effect.abandon` called for a reservation already consumed; replay never reissues usable admission (`host`) |
-| `reconciliation-proof-invalid` | `409` | Re-sign once against live Hub tip (burn race) or escalate via `effect.escalate` | No | `effect.reconcile` lacks valid typed `appliedProof`, `refusalProof`, or verifiable burn/fence proof (`host`) |
+| `reconciliation-proof-invalid` | `409` | Re-sign once against live Hub tip (burn race) or escalate via `effect.escalate` | No | `effect.reconcile` lacks valid typed `appliedProof`, `refusalProof`, or verifiable burn/fence proof, or its `launch-exited` carries a `reviewPageResult` that does not match the launch's page, names no page or comes with a non-zero exit (`host`) |
 | `scan-boundary-expired` | `409` | Request new scan boundary | No | Hub-issued `scanBoundaryId` for `intake.inventory` expired or was invalidated (`host`) |
 | `host-conflict` | `409` | No | No | Enrollment redemption collides with an existing host of a different owner or mode (`host`) |
 | `work-stopped` | `409` | Human release required | No | Target carries an active human stop or `jig:hold` (`feed`, `host`, `effect.*`) |

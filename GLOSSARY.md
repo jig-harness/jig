@@ -3466,6 +3466,13 @@ make, use the entry's term instead.
   worker for one task in [managed mode](design/hosted-hub.md). The work
   identifier stays the same across retries. An **attempt** identifies one
   grant to run it and report a result.
+- <a id="review-page"></a>**Review page** — one contiguous slice of the
+  frozen review inventory a *hub* serves, handled by one worker launch in
+  [managed mode](design/hosted-hub.md). Its **page assignment** names the
+  slice the launch works on; its **page result** is the host's record that
+  the launch finished that slice. **Review page admission** is the hub's
+  check that each launch takes the next page after one that finished.
+  See [the admission rules](design/hub-protocol/ordering-and-recovery.md#review-page-admission).
 - <a id="workload-identity"></a>**Workload identity** — a verifiable name
   for software acting on a network. Several running copies of a service
   can share a name. The [identity study](design/hub-workload-identity-research.md)

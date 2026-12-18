@@ -219,7 +219,8 @@ whole walk to 10,000 occurrences, 256 pages and 64 MiB of staged evidence.
 Crossing a bound leaves the round incomplete. Serve only valid boundaries
 of the same frozen inventory. A retry at a known offset returns the same
 slice after renewed authorization. Reject invalid offsets or digest
-mismatches as `invalid-request`, expired inventories as `not-found` and
+mismatches as `invalid-request`, [expired
+inventories](ordering-and-recovery.md#review-page-admission) as `not-found` and
 revoked scope or grant changes as `outside-scope` or `grant-stale`.
 Discard accumulated pages and restart from zero only under current
 authority after any binding change.
@@ -551,7 +552,8 @@ frame; diagnostics go exclusively to `stderr`).
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
 **Review completion.** A complete thread-only set fitting one reply can
-use the existing unpaged form. Use the paged form for any summary finding
+use the existing unpaged form. Only a current `OP-HOST-08` review inventory
+shows the set is complete, and the Hub refuses an unpaged launch without one. Use the paged form for any summary finding
 or overflow. Never downgrade an unsupported page to threads only. For each
 `OP-HOST-08` page send `threads: []`, `threadsInSnapshot: true`, the exact
 `reviewPage` and a verified `file-ref` snapshot with matching `pr`, both

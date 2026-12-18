@@ -108,7 +108,7 @@ Every operation in [schemas/registry.json](schemas/registry.json) and
 | `state-idempotent` | Convergent state update guarded by monotonic sequence, generation or tombstone; safe to retry with a fresh Layer 1 nonce | `host.hello`, `host.leave`, `host.ack`, `host.status`, `lease.renew`, `lease.release`, `worker.cancel`, `webhook.github`, `webhook.linear`, `viewer.token.revoke` |
 | `keyed-replay` | Mutation keyed by `idempotencyKey` or the retained logical identity below (same key + same canonical payload digest replays stored outcome; same key + different digest fails `409 key-reused`) | `work.claim`, `work.decline`, `work.result`, `effect.reserve`, `effect.abandon`, `effect.reconcile`, `effect.escalate`, `policy.sync`, `work.retry`, `work.hold`, `work.release`, `work.stop` |
 | `at-most-once-no-retry` | Single-use admission, secret-once issuance, or direct external write; **never** retried on lost reply — caller must inspect state (`effect.status`, `host.held-state`, `viewer.token.list`) and revoke, reconcile or escalate | `join.start`, `join.redeem`, `viewer.token.issue`, `viewer.token.refresh`, `effect.consume`, `merge.delegate`, `browser.personal.write`, `slot.pool.start` |
-| `local-one-use-handoff` | Local subprocess invocation bound to a consumed launch admission receipt; never re-spawned without a fresh reservation/consume after settling the prior launch | `pickup.execute`, `conflict.resolve`, `review.respond`, `ci.repair`, `followup.execute`, `owner.duty` |
+| `local-one-use-handoff` | Local subprocess invocation bound to a consumed launch admission receipt; never re-spawned without a fresh reservation/consume after settling the prior launch. Within one attempt only a paged review launches again, once per page ([review page admission](#review-page-admission)); any other workflow re-spawns in a new attempt | `pickup.execute`, `conflict.resolve`, `review.respond`, `ci.repair`, `followup.execute`, `owner.duty` |
 
 ### Storage identity and replay horizon
 
@@ -369,10 +369,17 @@ key, reservation, invocation, journal entry and one-use launch receipt
 under `OP-EFF-01` and `OP-EFF-02`. A replay can recover an existing
 decision only. It cannot authorize another handoff.
 
-**Review page admission.** The Hub decides each page launch from its own
-records: the frozen inventory it served through `OP-HOST-08` and the launch
-effects it recorded for the attempt. It keeps both durably in the work
-partition until the attempt closes. A `reviewContinuation` or a locally held
+<a id="review-page-admission"></a>**Review page admission.** The Hub
+decides each page launch from its own records: the frozen inventory it
+served through `OP-HOST-08` and the launch effects it recorded for the
+attempt. It keeps both durably in the work partition until the attempt
+closes. Retention is storage, not use: an inventory expires once its binding
+stops being current (any field the `inventoryDigest` binds changes, or the
+grant or scope behind it is revoked). From then on `OP-HOST-08` answers it
+with `not-found`, and no page of it is admitted. The Hub still keeps the
+expired inventory to settle launches already consumed and for audit. An
+attempt whose inventory expired admits no further page; close it, and a
+later attempt reads a fresh inventory. A `reviewContinuation` or a locally held
 page proposal never authorizes a launch. A review attempt is paged once its
 first consumed launch carries a `reviewAssignment`. A page is identified by
 `(attempt, inventoryDigest, offset, count)`; the dispatcher's `orderId` is
@@ -381,9 +388,10 @@ not part of that identity. Under the work-partition writer lock,
 condition holds:
 
 1. A launch without `reviewAssignment` is admitted only when the attempt has
-   no consumed launch, and for `review.respond` only when the Hub retains no
-   current inventory for the work that holds a summary finding or spans more
-   than one page. Every later launch in the attempt names a review page.
+   no consumed launch. A `review.respond` launch without one also needs a
+   current inventory the Hub served for the work, holding no summary finding
+   and served as a single page; with no current inventory, it is refused.
+   Every later launch in the attempt names a review page.
 2. `inventoryDigest` names an inventory the Hub retains for this work,
    whose binding is still current. `total` equals its size, and `offset`
    with `count` is a page boundary the Hub served from it.
@@ -402,8 +410,11 @@ A changed or expired inventory binding is refused as `stale-revision`, any
 other failed condition as `effect-forbidden`. A `launch-exited` settlement
 whose `reviewPageResult` does not match its launch's `assignmentDigest`, or
 that carries one for a launch with no page, is refused whole as
-`reconciliation-proof-invalid`. The host may send `launch-exited` again
-under a new key without the result. A settlement without a result, a
+`reconciliation-proof-invalid`, and so is a `reviewPageResult` on a
+non-zero exit: the Hub records a page result only with exit code zero. A
+refused settlement records nothing, and the launch stays `running`. The
+host may send `launch-exited` again under a new key, with a matching result
+or without one. A settlement without a result, a
 non-zero exit, `definite-refusal` or `confirmed-absent` leaves the page
 unfinished, so no later page can be admitted in the attempt.
 `work.result (proposal)` for a paged review is refused as `effect-forbidden`
