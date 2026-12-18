@@ -24,7 +24,7 @@ import {
 } from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
 
-export const CONFIG = `issue_tracker:
+const CONFIG = `issue_tracker:
   adapter: github
   github:
     repository: ${SLUG}

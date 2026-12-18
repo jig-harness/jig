@@ -26,7 +26,7 @@ import {
 
 afterEach(closeCurrent);
 
-describe("jig dispatch --apply re-drives a stall that left work in its tree", () => {
+describe("jig dispatch --apply re-drives a stall and a spent CI-repair budget", () => {
   it("re-drives a failed status read once per head, retaining the forge failure", async () => {
     const exit = DRIVE_EXIT.INDETERMINATE;
     const probe = {
