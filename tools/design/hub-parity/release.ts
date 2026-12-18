@@ -90,37 +90,26 @@ interface HookRegistration {
 const records = (value: unknown): Record<string, unknown>[] =>
   Array.isArray(value) ? value.filter(isRecord) : [];
 
+const TOKEN = /"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s"']+)/g;
+
 /** The tokens of a hook command, independent of its quotes. */
 function commandTokens(command: string, where: string): string[] {
   const tokens: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
-  let escaped = false;
-  for (const character of command) {
-    if (escaped) {
-      current += character;
-      escaped = false;
-    } else if (character === "\\" && quote !== "'") {
-      escaped = true;
-    } else if (quote !== null) {
-      if (character === quote) quote = null;
-      else current += character;
-    } else if (character === '"' || character === "'") {
-      quote = character;
-    } else if (/\s/.test(character)) {
-      if (current !== "") {
-        tokens.push(current);
-        current = "";
-      }
-    } else {
-      current += character;
-    }
-  }
-  if (escaped || quote !== null)
+  let at = 0;
+  const bad = () => {
     throw new ObservationError(
       `${where}: hook command ${JSON.stringify(command)} is not a command line`,
     );
-  if (current !== "") tokens.push(current);
+  };
+  for (const match of command.matchAll(TOKEN)) {
+    const index = match.index ?? 0;
+    if (command.slice(at, index).trim() !== "") bad();
+    const double = match[1];
+    const value = double ?? match[2] ?? match[3] ?? "";
+    tokens.push(double === undefined ? value : value.replace(/\\(.)/g, "$1"));
+    at = index + match[0].length;
+  }
+  if (command.slice(at).trim() !== "") bad();
   return tokens;
 }
 
@@ -454,6 +443,65 @@ export function observeWorkflows(
   return assemble(plugin, commands, clean);
 }
 
+interface ObservedBatch {
+  paths: string[][];
+  helps: Map<string, CommandResult>;
+  refusals: Map<string, CommandResult>;
+}
+
+/** Record one batch's help and refusal results, or null when a help would not print. */
+function recordBatch(
+  observed: ObservedBatch,
+  pending: string[][],
+  results: CommandResult[],
+): string[][] | null {
+  if (results.length !== pending.length * 2)
+    throw new ObservationError(
+      `the confined observations returned ${results.length} results for ${pending.length * 2} commands`,
+    );
+  const next: string[][] = [];
+  for (const [index, path] of pending.entries()) {
+    const key = pathKey(path);
+    const help = results[index * 2];
+    const refused = results[index * 2 + 1];
+    if (help === undefined || refused === undefined)
+      throw new ObservationError(`cli:${key}: no observation was returned`);
+    if (help.exit !== 0) return null;
+    observed.paths.push(path);
+    observed.helps.set(key, help);
+    observed.refusals.set(key, refused);
+    for (const name of listedCommands(help.stdout)) next.push([...path, name]);
+  }
+  return next;
+}
+
+/** Discover the command paths and observe each path's help and unknown-argument refusal in batches; null when a help would not print. */
+async function observeBatches(
+  run: BatchJigRunner,
+): Promise<ObservedBatch | null> {
+  const root = await run([["--help"]]);
+  const rootHelp = root[0];
+  if (rootHelp === undefined || rootHelp.exit !== 0) return null;
+  let pending: string[][] = listedCommands(rootHelp.stdout).map((name) => [
+    name,
+  ]);
+  const observed: ObservedBatch = {
+    paths: [],
+    helps: new Map(),
+    refusals: new Map(),
+  };
+  while (pending.length > 0) {
+    const commands = pending.flatMap((path) => [
+      [...path, "--help"],
+      [...path, UNKNOWN_ARGUMENT],
+    ]);
+    const next = recordBatch(observed, pending, await run(commands));
+    if (next === null) return null;
+    pending = next;
+  }
+  return observed;
+}
+
 /**
  * Observe every installed workflow in batches: discover the commands and
  * their subcommands with confined help observations, then record each help
@@ -464,52 +512,19 @@ export async function observeInstalledWorkflows(
   run: BatchJigRunner,
   clean: (text: string) => string,
 ): Promise<InstalledWorkflow[] | null> {
-  const root = await run([["--help"]]);
-  const rootHelp = root[0];
-  if (rootHelp === undefined || rootHelp.exit !== 0) return null;
-  let pending: string[][] = listedCommands(rootHelp.stdout).map((name) => [
-    name,
-  ]);
-  const paths: string[][] = [];
-  const helps = new Map<string, CommandResult>();
-  const refusals = new Map<string, CommandResult>();
-  while (pending.length > 0) {
-    const commands = pending.flatMap((path) => [
-      [...path, "--help"],
-      [...path, UNKNOWN_ARGUMENT],
-    ]);
-    const results = await run(commands);
-    if (results.length !== commands.length)
-      throw new ObservationError(
-        `the confined observations returned ${results.length} results for ${commands.length} commands`,
-      );
-    const next: string[][] = [];
-    for (const [index, path] of pending.entries()) {
-      const help = results[index * 2];
-      const refused = results[index * 2 + 1];
-      if (help === undefined || refused === undefined)
-        throw new ObservationError(
-          `cli:${pathKey(path)}: no observation was returned`,
-        );
-      if (help.exit !== 0) return null;
-      const key = pathKey(path);
-      paths.push(path);
-      helps.set(key, help);
-      refusals.set(key, refused);
-      for (const name of listedCommands(help.stdout))
-        next.push([...path, name]);
-    }
-    pending = next;
-  }
-  const children = childrenOf(paths);
-  const commands = paths.map((path) => {
+  const observed = await observeBatches(run);
+  if (observed === null) return null;
+  const children = childrenOf(observed.paths);
+  const commands = observed.paths.flatMap((path) => {
     const key = pathKey(path);
-    const help = helps.get(key);
-    const refused = refusals.get(key);
-    if (help === undefined || refused === undefined)
-      throw new ObservationError(`cli:${key}: no observation was recorded`);
-    return commandWorkflow(path, children(path), help, refused, clean);
+    const help = observed.helps.get(key);
+    const refused = observed.refusals.get(key);
+    return help === undefined || refused === undefined
+      ? []
+      : [commandWorkflow(path, children(path), help, refused, clean)];
   });
+  if (commands.length !== observed.paths.length)
+    throw new ObservationError("a command path has no recorded observation");
   return assemble(plugin, commands, clean);
 }
 
@@ -527,7 +542,8 @@ export function sanitizer(paths: [string, string][]): (text: string) => string {
   };
 }
 
-function filesUnder(dir: string): string[] {
+/** Every file under `dir`, relative and in sorted order. */
+export function filesIn(dir: string): string[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
     .filter((path) => statSync(join(dir, path)).isFile())
     .map((path) => path.split("\\").join("/"))
@@ -536,7 +552,7 @@ function filesUnder(dir: string): string[] {
 
 /** A digest of a directory's files, their paths and executable bits: independent of archive format and timestamps. */
 export function treeDigest(dir: string): { digest: string; files: number } {
-  const files = filesUnder(dir);
+  const files = filesIn(dir);
   const lines = files.map((path) => {
     const full = join(dir, path);
     const executable = (statSync(full).mode & 0o111) !== 0 ? "x" : "-";

@@ -30,23 +30,42 @@ export interface SandboxResult {
   stderr: string;
 }
 
-function isSandboxRequest(value: unknown): value is SandboxRequest {
-  if (typeof value !== "object" || value === null) return false;
-  const request = value as Record<string, unknown>;
+const STRING_FIELDS = [
+  "plugin",
+  "bunfig",
+  "preload",
+  "clock",
+  "cwd",
+  "home",
+] as const;
+
+function isStringList(value: unknown): value is string[] {
   return (
-    typeof request.plugin === "string" &&
-    typeof request.bunfig === "string" &&
-    typeof request.preload === "string" &&
-    typeof request.clock === "string" &&
+    Array.isArray(value) && value.every((item) => typeof item === "string")
+  );
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function hasStringFields(request: Record<string, unknown>): boolean {
+  return STRING_FIELDS.every((field) => typeof request[field] === "string");
+}
+
+function hasCommands(value: Record<string, unknown>): boolean {
+  return Array.isArray(value.commands) && value.commands.every(isStringList);
+}
+
+function isSandboxRequest(value: unknown): value is SandboxRequest {
+  const request = recordOf(value);
+  if (request === null) return false;
+  return (
+    hasStringFields(request) &&
     typeof request.timeoutMs === "number" &&
-    typeof request.cwd === "string" &&
-    typeof request.home === "string" &&
-    Array.isArray(request.commands) &&
-    request.commands.every(
-      (command) =>
-        Array.isArray(command) &&
-        command.every((argument) => typeof argument === "string"),
-    )
+    hasCommands(request)
   );
 }
 

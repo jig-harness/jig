@@ -4,15 +4,17 @@
  * `Date` or `Temporal.Now`, returns the instant HUB_PARITY_CLOCK names in
  * UTC, so an observation never depends on when or where it ran.
  */
-const instant = Date.parse(
-  process.env.HUB_PARITY_CLOCK ?? "2026-01-01T00:00:00.000Z",
-);
 /** The clock the observer asked for cannot be read: refuse to observe on the real one. */
 class FixedClockError extends Error {
   readonly code = "fixed-clock";
 }
-if (Number.isNaN(instant))
+const clock = process.env.HUB_PARITY_CLOCK ?? "2026-01-01T00:00:00.000Z";
+let instant: number;
+try {
+  instant = Temporal.Instant.from(clock).epochMilliseconds;
+} catch {
   throw new FixedClockError("HUB_PARITY_CLOCK is not a time");
+}
 
 const RealDate = Date;
 type DateArgs = [] | ConstructorParameters<DateConstructor>;

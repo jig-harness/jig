@@ -10,9 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +36,7 @@ import {
 import {
   type BatchJigRunner,
   type CommandResult,
+  filesIn,
   observeInstalledWorkflows,
   sanitizer,
   sha256,
@@ -80,13 +79,6 @@ function git(repo: string, args: string[]): string {
       `git ${args.join(" ")}: ${result.stderr.toString()}`,
     );
   return result.stdout.toString().trim();
-}
-
-function filesIn(dir: string): string[] {
-  return readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .filter((path) => statSync(join(dir, path)).isFile())
-    .map((path) => path.split("\\").join("/"))
-    .sort();
 }
 
 /** The tag's release artifact, without the files the release filter leaves out. */
