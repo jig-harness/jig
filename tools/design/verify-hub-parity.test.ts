@@ -18,6 +18,7 @@ import {
 import { compare } from "./hub-parity/compare.ts";
 import { type Faults, runModel } from "./hub-parity/model.ts";
 import { type Workflow, verifyHubParity } from "./hub-parity/inventory.ts";
+import type { Timing } from "./hub-parity/timing.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const PARITY = join(REPO_ROOT, "design", "hub-parity");
@@ -132,6 +133,22 @@ describe("hub parity record", () => {
     expect(verifyHubParity(REPO_ROOT, dir)).toContain(
       "no case exercises overlap-takeover",
     );
+  });
+
+  test("removing a review case names the condition nothing shows any more", () => {
+    const dir = copyParity();
+    rmSync(join(dir, "review-cases", "overflow.json"));
+    expect(verifyHubParity(REPO_ROOT, dir)).toEqual([
+      "no passing review case shows: overflow past two hundred threads",
+    ]);
+  });
+
+  test("every scenario's wall time is collected on request", () => {
+    const timings: Timing[] = [];
+    verifyHubParity(REPO_ROOT, PARITY, timings);
+    const scenarios = timings.map((t) => t.scenario);
+    expect(scenarios).toContain("workflow/pickup");
+    expect(scenarios).toContain("review/overflow");
   });
 
   test("an overlap case must inherit a writer, a hold and an uncertain effect", () => {

@@ -17,6 +17,8 @@ import {
   runCase,
 } from "./cases.ts";
 import type { Event } from "./model.ts";
+import { reviewProblems } from "./review.ts";
+import { timed, type Timing } from "./timing.ts";
 
 export interface Workflow {
   id: string;
@@ -214,13 +216,16 @@ function viaProblems(
 
 function caseProblems(
   cases: Map<string, { case: Case; problems: string[] }>,
+  timings: Timing[] | undefined,
 ): string[] {
   const found: string[] = [];
   const covered = new Set<string>();
   for (const [id, loaded] of cases) {
     for (const problem of loaded.problems) found.push(`case ${id}: ${problem}`);
-    for (const failure of runCase(loaded.case))
-      found.push(`case ${id}: ${failure}`);
+    const failures = timed(`workflow/${id}`, timings, () =>
+      runCase(loaded.case),
+    );
+    for (const failure of failures) found.push(`case ${id}: ${failure}`);
     for (const feature of features(loaded.case)) covered.add(feature);
   }
   for (const feature of REQUIRED_FEATURES)
@@ -294,6 +299,7 @@ function isInventory(value: unknown): value is { workflows: Workflow[] } {
 export function verifyHubParity(
   root: string,
   parityDir = join(root, "design", "hub-parity"),
+  timings?: Timing[],
 ): string[] {
   const record: unknown = JSON.parse(
     readFileSync(join(parityDir, "workflows.json"), "utf8"),
@@ -307,6 +313,7 @@ export function verifyHubParity(
     ...workflows.flatMap((w) => entryProblems(root, w, cases)),
     ...viaProblems(workflows, cases),
     ...exerciseProblems(workflows, cases),
-    ...caseProblems(cases),
+    ...caseProblems(cases, timings),
+    ...reviewProblems(join(parityDir, "review-cases"), timings),
   ];
 }

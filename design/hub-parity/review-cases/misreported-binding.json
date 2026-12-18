@@ -1,0 +1,362 @@
+{
+  "id": "misreported-binding",
+  "title": "A proposal that names another order, work, attempt or page is refused before the walk advances",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1", "review-body body-1/f-1@1"],
+    "pages": [1, 1]
+  },
+  "steps": [
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 20,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 30,
+      "do": "propose",
+      "order": "o-1",
+      "disposition": "fixed",
+      "echo": {
+        "order": "o-9"
+      }
+    },
+    {
+      "at": 40,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 50,
+      "do": "handoff",
+      "order": "p-1",
+      "offset": 1
+    },
+    {
+      "at": 90,
+      "do": "restart",
+      "attempt": 2
+    },
+    {
+      "at": 100,
+      "do": "read"
+    },
+    {
+      "at": 110,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 120,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 0
+    },
+    {
+      "at": 130,
+      "do": "propose",
+      "order": "o-2",
+      "disposition": "fixed",
+      "echo": {
+        "workId": "w8"
+      }
+    },
+    {
+      "at": 140,
+      "do": "settle",
+      "order": "o-2"
+    },
+    {
+      "at": 150,
+      "do": "handoff",
+      "order": "p-2",
+      "offset": 1
+    },
+    {
+      "at": 190,
+      "do": "restart",
+      "attempt": 3
+    },
+    {
+      "at": 200,
+      "do": "read"
+    },
+    {
+      "at": 210,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 220,
+      "do": "handoff",
+      "order": "o-3",
+      "offset": 0
+    },
+    {
+      "at": 230,
+      "do": "propose",
+      "order": "o-3",
+      "disposition": "fixed",
+      "echo": {
+        "attempt": 9
+      }
+    },
+    {
+      "at": 240,
+      "do": "settle",
+      "order": "o-3"
+    },
+    {
+      "at": 250,
+      "do": "handoff",
+      "order": "p-3",
+      "offset": 1
+    },
+    {
+      "at": 290,
+      "do": "restart",
+      "attempt": 4
+    },
+    {
+      "at": 300,
+      "do": "read"
+    },
+    {
+      "at": 310,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 320,
+      "do": "handoff",
+      "order": "o-4",
+      "offset": 0
+    },
+    {
+      "at": 330,
+      "do": "propose",
+      "order": "o-4",
+      "disposition": "fixed",
+      "echo": {
+        "offset": 1
+      }
+    },
+    {
+      "at": 340,
+      "do": "settle",
+      "order": "o-4"
+    },
+    {
+      "at": 350,
+      "do": "handoff",
+      "order": "p-4",
+      "offset": 1
+    },
+    {
+      "at": 390,
+      "do": "restart",
+      "attempt": 5
+    },
+    {
+      "at": 400,
+      "do": "read"
+    },
+    {
+      "at": 410,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 420,
+      "do": "handoff",
+      "order": "o-5",
+      "offset": 0
+    },
+    {
+      "at": 430,
+      "do": "propose",
+      "order": "o-5",
+      "disposition": "fixed",
+      "echo": {
+        "total": 3
+      }
+    },
+    {
+      "at": 440,
+      "do": "settle",
+      "order": "o-5"
+    },
+    {
+      "at": 450,
+      "do": "handoff",
+      "order": "p-5",
+      "offset": 1
+    },
+    {
+      "at": 490,
+      "do": "restart",
+      "attempt": 6
+    },
+    {
+      "at": 500,
+      "do": "read"
+    },
+    {
+      "at": 510,
+      "do": "read",
+      "offset": 1
+    },
+    {
+      "at": 520,
+      "do": "handoff",
+      "order": "o-6",
+      "offset": 0
+    },
+    {
+      "at": 530,
+      "do": "propose",
+      "order": "o-6",
+      "disposition": "fixed",
+      "echo": {
+        "inventoryDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+      }
+    },
+    {
+      "at": 540,
+      "do": "settle",
+      "order": "o-6"
+    },
+    {
+      "at": 550,
+      "do": "handoff",
+      "order": "p-6",
+      "offset": 1
+    },
+    {
+      "at": 560,
+      "do": "write",
+      "kind": "push"
+    }
+  ],
+  "expect": {
+    "findings": [],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-2",
+        "attempt": 2,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-3",
+        "attempt": 3,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-4",
+        "attempt": 4,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-5",
+        "attempt": 5,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-6",
+        "attempt": 6,
+        "offset": 0,
+        "count": 1
+      }
+    ],
+    "refusals": [
+      {
+        "at": 30,
+        "code": "binding-mismatch"
+      },
+      {
+        "at": 50,
+        "code": "round-incomplete"
+      },
+      {
+        "at": 130,
+        "code": "binding-mismatch"
+      },
+      {
+        "at": 150,
+        "code": "round-incomplete"
+      },
+      {
+        "at": 230,
+        "code": "binding-mismatch"
+      },
+      {
+        "at": 250,
+        "code": "round-incomplete"
+      },
+      {
+        "at": 330,
+        "code": "binding-mismatch"
+      },
+      {
+        "at": 350,
+        "code": "round-incomplete"
+      },
+      {
+        "at": 430,
+        "code": "binding-mismatch"
+      },
+      {
+        "at": 450,
+        "code": "round-incomplete"
+      },
+      {
+        "at": 530,
+        "code": "binding-mismatch"
+      },
+      {
+        "at": 550,
+        "code": "round-incomplete"
+      },
+      {
+        "at": 560,
+        "code": "review-incomplete"
+      }
+    ],
+    "covered": false,
+    "reviewSatisfied": false,
+    "admittedWrites": []
+  }
+}
