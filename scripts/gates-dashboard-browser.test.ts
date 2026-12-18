@@ -74,6 +74,8 @@ test.skipIf(process.platform === "win32")(
           DRIVE_PR_SELECTED: "false",
           FORMAL: "skipped",
           FORMAL_SELECTED: "false",
+          PACKAGES: "skipped",
+          PACKAGES_SELECTED: "false",
           ...env,
         },
         stdout: "pipe",

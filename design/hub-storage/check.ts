@@ -1,6 +1,8 @@
 // Run from the repository root with bun design/hub-storage/check.ts.
 import { checkApprovals } from "./check-approvals.ts";
+import { checkDelivery } from "./check-delivery.ts";
 import { checkEvidence } from "./check-evidence.ts";
+import { checkFactMatrix } from "./check-fact-matrix.ts";
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import registry from "../hub-protocol/schemas/registry.json";
@@ -139,7 +141,9 @@ assert.throws(() => otherBatch.run("other", "m"), /UNIQUE constraint/);
 assert.throws(() => otherBatch.run("other", null), /CHECK constraint/);
 checkEvidence(db);
 checkApprovals(db);
+const facts = checkFactMatrix(db);
 db.close();
+const delivery = checkDelivery();
 const anchor = new Database(":memory:");
 anchor.exec(await read("anchor.sql"));
 anchor.close();
@@ -148,4 +152,13 @@ console.log(
   "operations and",
   required.length - registry.operations.length,
   "suboperations covered, fresh SQLite schemas accepted",
+);
+console.log(
+  "fact matrix:",
+  Object.entries(facts)
+    .map(([decision, count]) => `${count} ${decision.toLowerCase()}`)
+    .join(", "),
+);
+console.log(
+  `worked delivery: ${delivery.variations} variations in ${delivery.replays} replays`,
 );

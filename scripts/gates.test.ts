@@ -1607,6 +1607,7 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
     "drive-pr-suite",
     "dashboard-browser-suite",
     "formal-proofs",
+    "packages",
   ];
   expect(jobs.gates?.needs).toEqual(required);
 });

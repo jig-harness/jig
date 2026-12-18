@@ -12,6 +12,7 @@ minimumReleaseAge = 259200
 linker = "hoisted"
 
 [test]
-# Fixtures are input data, including deliberate .test.ts examples.
-pathIgnorePatterns = ["**/fixtures/**", "**/fixture/**", ".context/**", "dist/**", "seeds/**"]
+# Fixtures are input data, including deliberate .test.ts examples; package
+# replays run under the package gate (packages/bunfig.toml), not the root suite.
+pathIgnorePatterns = ["**/fixtures/**", "**/fixture/**", ".context/**", "dist/**", "seeds/**", "packages/*/replay/**"]
 preload = ["./lib/test-tmpdir-bun-preload.ts", "./lib/test-jig-config-preload.ts", "./lib/test-env-preload.ts", "./lib/test-reap-children-bun-preload.ts", "./plugin/skills/resolve-review-comments/__tests__/preload.ts"]
