@@ -14,7 +14,9 @@ import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import {
   nightlyEnvAllowed,
+  PIN_DOWNLOAD_IF,
   PIN_JOB,
+  PIN_READY,
   TIMINGS_PIN_ARTIFACT,
   TIMINGS_PIN_KEY,
   TIMINGS_REFRESH_KEY,
@@ -352,20 +354,15 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
     "gates.yml": "test-timings-part-*",
     "nightly.yml": `test-timings-part-\${{ matrix.os }}-*`,
   };
-  const publishIf: Record<string, string | undefined> = {
-    "gates.yml gate-set": "matrix.part == 'tests'",
-    "gates.yml drive-pr-suite": undefined,
-    "nightly.yml platform-gates": "matrix.part != 'checks'",
-    "nightly.yml drive-pr-suite": undefined,
-    "nightly.yml drive-pr-suite-windows": undefined,
-  };
-
   // One timing snapshot is pinned for a whole workflow run before any suite
   // leg starts and published as a run-scoped artifact every suite leg
-  // downloads, so a rerun recovers the pinned snapshot after a cache
-  // eviction. The refresh job restores the latest shared map at refresh time
-  // and publishes the refreshed map for later runs under an attempt-specific
-  // key.
+  // downloads once the pin job succeeded, so a rerun recovers the pinned
+  // snapshot after a cache eviction. The pin upload is not best-effort: a
+  // failed upload fails the pin job, so every leg reads the failed result and
+  // falls back together while checks still run, and re-running the failed jobs
+  // reruns the pin to repair the artifact. The refresh job restores the
+  // latest shared map at refresh time and publishes the refreshed map for
+  // later runs under an attempt-specific key.
   for (const [name, wf] of WORKFLOWS) {
     const pin = wf.jobs[PIN_JOB];
     if (pin === undefined) throw new Error(`${name} has no ${PIN_JOB} job`);
@@ -382,9 +379,10 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
     expect(saveSteps(pin), `${name} pin save`).toHaveLength(0);
     const pinUploads = uploadSteps(pin);
     expect(pinUploads, `${name} pin upload`).toHaveLength(1);
-    expect(pinUploads[0]?.["continue-on-error"], `${name} pin upload`).toBe(
-      true,
-    );
+    expect(
+      pinUploads[0]?.["continue-on-error"],
+      `${name} pin upload must fail the job`,
+    ).toBeUndefined();
     expect(pinUploads[0]?.with, `${name} pin upload`).toEqual({
       name: TIMINGS_PIN_ARTIFACT,
       path: `\${{ runner.temp }}/test-timings/timings.json`,
@@ -418,9 +416,11 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
   }
 
   // Every suite leg starts after the pin and downloads the pinned snapshot
-  // alone: a leg that cannot recover the selected input fails rather than
-  // running the default split beside weighted peers, while a cache restore
-  // error pins an empty map so every leg of the platform falls back together.
+  // only when the pin job succeeded: a leg of a failed pin falls back to the
+  // default split together, preserving identical shard assignments and
+  // leaving checks running, while a leg that cannot recover the snapshot a
+  // successful pin published fails rather than running the default split
+  // beside weighted peers.
   for (const [name, jobId] of SUITE_JOBS) {
     const job = jobOf(name, jobId);
     expect(job.needs, `${name} ${jobId} needs`).toContain(PIN_JOB);
@@ -433,7 +433,8 @@ test("CI workflows pin one timing snapshot per run and refresh it on main", () =
       name: TIMINGS_PIN_ARTIFACT,
       path: `\${{ runner.temp }}/test-timings`,
     });
-    expect(download?.if, `${key} download`).toBe(publishIf[key]);
+    expect(download?.if, `${key} download`).toBe(PIN_DOWNLOAD_IF[key]);
+    expect(download?.if, `${key} download`).toContain(PIN_READY);
     expect(download?.["continue-on-error"], `${key} download`).toBeUndefined();
     const steps = job.steps ?? [];
     const suite = steps.find((step) =>

@@ -117,12 +117,14 @@ jobs:
 
   # Pin one per-file timing snapshot for this run before any suite leg starts
   # and publish it as a run-scoped artifact every suite leg of every attempt
-  # downloads, so a rerun recovers the same snapshot even after a cache
-  # eviction, and the first attempt's shard assignment is the one every attempt
-  # runs. A run with no snapshot yet pins an explicit empty map, so every leg
-  # falls back to the default split together. A cache failure only pins an
-  # empty map or no artifact, so checks still run and every test leg sees the
-  # same fallback or fails to download the pin together.
+  # downloads once this job has succeeded, so a rerun recovers the same
+  # snapshot even after a cache eviction, and the first attempt's shard
+  # assignment is the one every attempt runs. A run with no snapshot yet pins
+  # an explicit empty map, so every leg falls back to the default split
+  # together. A cache restore failure pins an empty map and an upload failure
+  # fails this job, so every test leg sees this job's result and falls back to
+  # the default split together while checks still run; re-running the failed
+  # jobs reruns this pin to repair the artifact.
   pin-timings:
     name: pin test timings (linux)
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
@@ -146,8 +148,10 @@ jobs:
           if [ ! -f "$RUNNER_TEMP/test-timings/timings.json" ]; then
             printf '{"version":1,"files":{}}\n' > "$RUNNER_TEMP/test-timings/timings.json"
           fi
+      # Not best-effort: a failed upload fails this job, so every leg reads
+      # the failed result and falls back together, and re-running the failed
+      # jobs reruns this pin to repair the artifact.
       - name: Upload this run's pinned test timings
-        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-pin-${{ runner.os }}-${{ github.sha }}
@@ -155,8 +159,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           # A re-run of this job replaces the run's pin; a failed replacement
-          # leaves no artifact, so every test leg fails to download it
-          # together instead of running mixed inputs.
+          # fails this job, so every test leg falls back together.
           overwrite: true
 
   gate-set:
@@ -287,7 +290,7 @@ jobs:
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
       - name: Download this run's pinned test timings
-        if: matrix.part == 'tests'
+        if: ${{ matrix.part == 'tests' && needs.pin-timings.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-timings-pin-${{ runner.os }}-${{ github.sha }}
@@ -302,11 +305,12 @@ jobs:
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
           # Measured per-file timings from main balance the test shards and
           # start the slowest files first; the checks leg takes none. A tests
-          # leg that cannot recover the pinned snapshot fails rather than
-          # running the default split beside weighted peers; when the pin job
-          # failed, every leg falls back to the default split together. Full
-          # runs on main also record fresh timings.
-          JIG_TEST_TIMINGS: ${{ matrix.part == 'tests' && format('{0}/test-timings/timings.json', runner.temp) || '' }}
+          # leg reads the pinned snapshot only when the pin job succeeded; when
+          # it failed, every leg falls back to the default split together.
+          # A leg that cannot recover the snapshot a successful pin published
+          # fails rather than running the default split beside weighted peers.
+          # Full runs on main also record fresh timings.
+          JIG_TEST_TIMINGS: ${{ matrix.part == 'tests' && needs.pin-timings.result == 'success' && format('{0}/test-timings/timings.json', runner.temp) || '' }}
           JIG_TEST_TIMINGS_OUT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'tests' && format('{0}/test-timings-out/gate-set-{1}-{2}.json', runner.temp, strategy.job-index, github.run_attempt) || '' }}
           # The drive-pr-suite job and the website steps below run the
           # separate suites.
@@ -388,13 +392,14 @@ jobs:
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Download this run's pinned test timings
+        if: ${{ needs.pin-timings.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-timings-pin-${{ runner.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/test-timings
       - name: Run this shard of the drive-pr suite
         env:
-          JIG_TEST_TIMINGS: ${{ runner.temp }}/test-timings/timings.json
+          JIG_TEST_TIMINGS: ${{ needs.pin-timings.result == 'success' && format('{0}/test-timings/timings.json', runner.temp) || '' }}
           JIG_TEST_TIMINGS_OUT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/test-timings-out/drive-pr-{1}-{2}.json', runner.temp, matrix.shard, github.run_attempt) || '' }}
         run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
       - name: Upload shard timings for main cache refresh

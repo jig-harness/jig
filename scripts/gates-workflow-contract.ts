@@ -18,12 +18,16 @@ export type SuiteContract = {
 /**
  * The timing lookups and keys the workflows share. A run pins one snapshot
  * before any suite leg starts and publishes it as `TIMINGS_PIN_ARTIFACT`, a
- * run-scoped artifact every suite leg of every attempt downloads, so a rerun
- * recovers the pinned snapshot even after a cache eviction. The pin job looks
- * up the latest shared map through `TIMINGS_RESTORE_PREFIX` under
- * `TIMINGS_PIN_KEY` (a key no job saves), and the refresh job merges onto the
- * latest shared map at refresh time under `TIMINGS_REFRESH_LOOKUP_KEY`, then
- * publishes the refreshed map under `TIMINGS_REFRESH_KEY`.
+ * run-scoped artifact every suite leg of every attempt downloads once the pin
+ * job has succeeded (`PIN_READY`), so a rerun recovers the pinned snapshot
+ * even after a cache eviction. A failed pin makes every suite leg skip the
+ * download and fall back to the default split together, so all legs of a run
+ * always compute the same shard assignments and checks still run; a failed
+ * upload fails the pin job, so re-running failed jobs reruns it. The pin job
+ * looks up the latest shared map through `TIMINGS_RESTORE_PREFIX` under
+ * `TIMINGS_PIN_KEY` (a key no job saves), and the refresh job merges onto
+ * the latest shared map at refresh time under `TIMINGS_REFRESH_LOOKUP_KEY`,
+ * then publishes the refreshed map under `TIMINGS_REFRESH_KEY`.
  */
 export const TIMINGS_PIN_KEY = `test-timings-pin-v1-\${{ runner.os }}-\${{ github.run_id }}`;
 export const TIMINGS_PIN_ARTIFACT = `test-timings-pin-\${{ runner.os }}-\${{ github.sha }}`;
@@ -35,16 +39,39 @@ export const PIN_JOB = "pin-timings";
 export const TIMINGS_UPLOAD_STEP =
   "Upload shard timings for main cache refresh";
 
+/** The pin job result a suite leg requires before it reads the pinned snapshot. */
+export const PIN_READY = `needs.${PIN_JOB}.result == 'success'`;
+
+/** The per-job leg prefix on the pin result gate and the timing input. */
+const PIN_LEG: Readonly<Record<string, string>> = {
+  "gates.yml gate-set": "matrix.part == 'tests' && ",
+  "nightly.yml platform-gates": "matrix.part != 'checks' && ",
+};
+
+/** The download condition each suite job gates its pinned snapshot on. */
+export const PIN_DOWNLOAD_IF: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    [
+      "gates.yml gate-set",
+      "gates.yml drive-pr-suite",
+      "nightly.yml platform-gates",
+      "nightly.yml drive-pr-suite",
+      "nightly.yml drive-pr-suite-windows",
+    ].map((key) => [key, `\${{ ${PIN_LEG[key] ?? ""}${PIN_READY} }}`]),
+  );
+
 /**
  * The one timing input and output a sharded suite step sets, per workflow and
  * job: every filename, leg condition and index is the one that job's matrix
- * reads, and only `main` passes write an output. Every test leg downloads the
- * run's pinned snapshot; when a cache restore error pinned an empty map, every
- * leg of the platform falls back to the default split together.
+ * reads, and only `main` passes write an output. Every test leg sets the
+ * pinned snapshot path only when the pin job succeeded; when it failed, the
+ * empty input falls back to the default split together.
  */
-const TIMINGS_INPUT = `\${{ runner.temp }}/test-timings/timings.json`;
-const GATE_SET_TIMINGS_INPUT = `\${{ matrix.part == 'tests' && format('{0}/test-timings/timings.json', runner.temp) || '' }}`;
-const NIGHTLY_TIMINGS_INPUT = `\${{ matrix.part != 'checks' && format('{0}/test-timings/timings.json', runner.temp) || '' }}`;
+const timingsInput = (leg = "") =>
+  `\${{ ${leg}${PIN_READY} && format('{0}/test-timings/timings.json', runner.temp) || '' }}`;
+const TIMINGS_INPUT = timingsInput();
+const GATE_SET_TIMINGS_INPUT = timingsInput("matrix.part == 'tests' && ");
+const NIGHTLY_TIMINGS_INPUT = timingsInput("matrix.part != 'checks' && ");
 const output = (main: string, file: string, args: string, leg = "") =>
   `\${{ ${main} && ${leg}format('{0}/test-timings-out/${file}', runner.temp, ${args}) || '' }}`;
 const PR_OUTPUT = `github.event_name == 'push' && github.ref == 'refs/heads/main'`;
@@ -109,11 +136,11 @@ export const TIMINGS_STEP_ENV: Record<string, Record<string, TimingEnv>> = {
 // hold is off and the event is not another label's, after the jobs that resolve
 // the areas and pin the run's timing snapshot; every night it runs after the
 // pin. A failed pin does not skip either: the timing setup is optional, so the
-// checks leg runs without it and the test legs fall back to the default split
-// together. The website's suite runs in the gate-set job, which runs whenever
-// the hold is off and the event is not another label's, as a step selected by
-// the website area and run in the one matrix leg that takes the checks part,
-// so no other leg repeats it.
+// checks leg runs without it and every test leg reads the pin job's result to
+// fall back to the default split together. The website's suite runs in the
+// gate-set job, which runs whenever the hold is off and the event is not
+// another label's, as a step selected by the website area and run in the one
+// matrix leg that takes the checks part, so no other leg repeats it.
 export const DRIVE_PR_AREA = `contains(needs.areas.outputs.areas, '"drive-pr"')`;
 const NOT_HELD = `!contains(github.event.pull_request.labels.*.name, 'ci:hold')`;
 const NOT_A_MIRROR = `!(github.event.label.name && github.event.label.name != 'ci:hold')`;
