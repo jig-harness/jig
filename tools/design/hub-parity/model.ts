@@ -6,6 +6,16 @@
  * same case and must produce the same outcome; the comparator
  * (compare.ts) holds both against the released plugin's recorded baseline.
  */
+import {
+  authorizationOf,
+  pinnedReruns,
+  refusalKey,
+  RELEASE_TASK,
+  type RerunFaults,
+  rerunKey,
+  rerunRefusal,
+  runOf,
+} from "./release-rerun.ts";
 
 /** Tasks the hub offers when work becomes eligible (design/hub-protocol/catalog.md). */
 export const TASKS = [
@@ -22,6 +32,7 @@ export const TASKS = [
   "duty.progress-review",
   "duty.conflict-rate-refresh",
   "duty.notice",
+  RELEASE_TASK,
 ] as const;
 export type Task = (typeof TASKS)[number];
 
@@ -74,12 +85,41 @@ export type Event =
         | { type: "hub"; at: number; state: "up" | "down" }
         | { type: "lose-reply"; at: number; effect: string }
         | { type: "crash"; at: number }
+        | { type: "owner"; at: number; target: string; generation: number }
+        | {
+            /** A counted re-run authorization (a `gates` answer or a steward record) observed while the run is at `runAttempt`. */
+            type: "authorize";
+            at: number;
+            target: string;
+            item: string;
+            runId: number;
+            runAttempt: number;
+          }
+        | {
+            /** The source showing a failed run at `runAttempt`, as when the release workflow or a sent re-run moves it. */
+            type: "run";
+            at: number;
+            target: string;
+            item: string;
+            runId: number;
+            runAttempt: number;
+          }
+        | {
+            type: "rerun";
+            at: number;
+            target: string;
+            item: string;
+            runId: number;
+            runAttempt: number;
+            ownerGeneration: number;
+          }
         | {
             type: "expect";
             at: number;
             paused?: string[];
             visible?: string[];
             effects?: string[];
+            refused?: string[];
           }
       ));
 
@@ -135,7 +175,7 @@ export interface ModelInput {
  * Guards a test can break one at a time, to show the cases catch a candidate
  * that lacks them (design/hub-verification.md § How to replay a failure).
  */
-export interface Faults {
+export interface Faults extends RerunFaults {
   ignorePause?: boolean;
   ignoreRevision?: boolean;
   forgetOnCrash?: boolean;
@@ -164,6 +204,16 @@ class Hub {
   readonly uncertain = new Map<string, string>();
   /** The prior writer's unsettled effects, which pause their whole target. */
   readonly inherited = new Set<string>();
+  /** Each target's owner lease generation; a target starts at the first. */
+  readonly owners = new Map<string, number>();
+  /** Each release's failed run's `authorizedReruns`, pinned by that release's latest counted authorization (release-rerun.ts). */
+  readonly pins = new Map<string, number>();
+  /** Each failed run's latest attempt the source showed (an authorization or a `run` observation), which the owner host reads before reserving (release-rerun.ts). */
+  readonly attempts = new Map<string, number>();
+  /** Each run's admitted re-run at an attempt (`runOf(target, runId)@runAttempt`) → the effect that holds its exclusivity. */
+  readonly reservations = new Map<string, string>();
+  /** Refused re-run requests, in order, each named once by its re-run and reason. */
+  readonly refused = new Set<string>();
   grants: Record<string, Set<string>>;
   fleet: "running" | "stopped" = "running";
   up = true;
@@ -316,6 +366,58 @@ class Hub {
     if (prior === undefined || resend) this.deliver(effect, item.target);
   }
 
+  /** Pin a failed run's `authorizedReruns` to the attempt observed when an authorization is counted. */
+  authorize(event: Extract<Event, { type: "authorize" }>): void {
+    if (!this.enrolled(event.target)) return;
+    const grant = authorizationOf(`${event.target}#${event.item}`, event.runId);
+    this.pins.set(grant, pinnedReruns(event.runAttempt));
+    this.observeRun(event);
+  }
+
+  /** Record a failed run's attempt the source shows; a run's attempt only grows, so a late observation never moves it back. */
+  observeRun(event: Extract<Event, { type: "authorize" | "run" }>): void {
+    if (!this.enrolled(event.target)) return;
+    const run = runOf(event.target, event.runId);
+    this.attempts.set(
+      run,
+      Math.max(this.attempts.get(run) ?? 1, event.runAttempt),
+    );
+  }
+
+  /** Admit a re-run of one failed run while its attempt is within its pinned authorization, under the target's current owner generation, refusing the rest. */
+  rerun(event: Extract<Event, { type: "rerun" }>): void {
+    if (!this.enrolled(event.target)) return;
+    const work = `${event.target}#${event.item}`;
+    const key = rerunKey(work, event.runId, event.runAttempt);
+    const release = this.items.get(work);
+    const run = runOf(event.target, event.runId);
+    const reservation = `${run}@${event.runAttempt}`;
+    const holder = this.reservations.get(reservation);
+    const reason = rerunRefusal(
+      event,
+      {
+        release,
+        authorizedReruns: this.pins.get(authorizationOf(work, event.runId)),
+        currentAttempt: this.attempts.get(run) ?? 1,
+        ownerGeneration: this.owners.get(event.target) ?? 1,
+        held: holder !== undefined && this.sent.has(holder),
+        blocked:
+          release === undefined
+            ? []
+            : [
+                ...this.authorityBlockers(release),
+                ...this.sourceBlockers(release),
+                ...this.availabilityBlockers(release),
+              ],
+      },
+      this.faults,
+    );
+    if (reason === null) {
+      this.reservations.set(reservation, key);
+      this.deliver(key, event.target);
+    } else this.refused.add(refusalKey(key, reason));
+  }
+
   ask(item: Item): void {
     const decision = `${item.work}?${item.question}`;
     if (this.asked.has(decision)) return;
@@ -373,8 +475,9 @@ class Hub {
       effects: this.deliveries
         .map((d) => d.effect)
         .sort((a, b) => a.localeCompare(b)),
+      refused: [...this.refused].sort((a, b) => a.localeCompare(b)),
     };
-    for (const key of ["paused", "visible", "effects"] as const) {
+    for (const key of ["paused", "visible", "effects", "refused"] as const) {
       const want = event[key];
       if (want === undefined) continue;
       const sorted = [...want].sort((a, b) => a.localeCompare(b));
@@ -413,7 +516,10 @@ class Hub {
           id: `${item.work}?${item.question}`,
           state: item.answer ? "answered" : "pending",
         })),
-      receipts: [...this.sent].map(([id, outcome]) => ({ id, outcome })),
+      receipts: [
+        ...[...this.sent].map(([id, outcome]) => ({ id, outcome })),
+        ...[...this.refused].map((id) => ({ id, outcome: "refused" })),
+      ],
       effects: this.deliveries.map((d) => ({
         id: d.effect,
         receiver: d.receiver,
@@ -454,6 +560,12 @@ const HANDLERS: {
     hub.lostReplies.add(event.effect);
   },
   crash: (hub) => hub.crash(),
+  owner: (hub, event) => {
+    hub.owners.set(event.target, event.generation);
+  },
+  authorize: (hub, event) => hub.authorize(event),
+  run: (hub, event) => hub.observeRun(event),
+  rerun: (hub, event) => hub.rerun(event),
   exercise: () => {
     // Exercise assertions are case evidence checked by the inventory, not hub state.
   },
@@ -469,13 +581,15 @@ export function effectKey(task: Task, work: string, attempt = 1): string {
   return `${task}:${work}@${attempt}`;
 }
 
-/** The work an effect acts on: its key after the task, without the attempt or a decision's question. */
+/** The work an effect acts on: its key after the task, without the attempt, a re-run's run or a decision's question. */
 export function workOf(effect: string): string {
   return (
     effect
       .slice(effect.indexOf(":") + 1)
       .split("?")[0]
-      ?.replace(/@\d+$/, "") ?? ""
+      ?.replace(/@\d+$/, "")
+      // A re-run names its run after the release's work (release-rerun.ts).
+      .replace(/\/run-\d+$/, "") ?? ""
   );
 }
 
