@@ -77,7 +77,7 @@ describe("what counts as an import", () => {
       'import /* note */ { a } from "./one.ts";',
       'import { b } from "./tw\\u006f.ts";',
       "const c = await import(`./three.ts`);",
-      "const d = await import(`./${name}.ts`);",
+      "const d = await import(`./" + "$" + "{name}.ts`);",
       "import {} from",
       '  "./five.ts";',
       'type E = typeof import("./six.ts").e;',

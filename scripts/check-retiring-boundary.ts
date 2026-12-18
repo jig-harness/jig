@@ -166,6 +166,9 @@ function childrenOf(node: AstNode): unknown[] {
     .map(([, v]) => v);
 }
 
+/** A source file the check cannot read or parse. */
+class UnreadableSource extends Error {}
+
 /**
  * Every relative import of a file's source, with the line its path is on:
  * static imports and re-exports, `import(…)`, `require(…)` and
@@ -176,7 +179,7 @@ function childrenOf(node: AstNode): unknown[] {
 export function importsOf(text: string, file = "source.ts"): Import[] {
   const parsed = parseSync(file, text, { sourceType: "unambiguous" });
   if (parsed.errors.length > 0)
-    throw new Error(parsed.errors.map((e) => e.message).join("; "));
+    throw new UnreadableSource(parsed.errors.map((e) => e.message).join("; "));
   const lineAt = lineFinder(text);
   const found: Import[] = [];
   const visit = (value: unknown): void => {
@@ -237,7 +240,7 @@ export function importGraph(
     try {
       imports = importsOf(read(path), path);
     } catch (error) {
-      throw new Error(`${path}: ${messageOf(error)}`);
+      throw new UnreadableSource(`${path}: ${messageOf(error)}`);
     }
     for (const { specifier, line } of imports) {
       const to = resolveImport(path, specifier, files);
