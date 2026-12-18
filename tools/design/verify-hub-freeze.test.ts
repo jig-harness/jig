@@ -820,7 +820,27 @@ describe("the trusted base of the input set", () => {
 
   test("a change on a program branch is judged against that branch", () => {
     const dir = programRepo();
-    expect(baseInputSet(dir)).toEqual({
+    expect(baseInputSet(dir, {})).toEqual({
+      version: 1,
+      aggregateDigest: "a".repeat(64),
+    });
+  });
+
+  test("a pull request run is judged against its named target alone", () => {
+    const dir = programRepo();
+    git(dir, "update-ref", "refs/remotes/origin/hub-2.0", "HEAD");
+    expect(baseInputSet(dir, { GITHUB_BASE_REF: "hub-1.0" })).toEqual({
+      version: 1,
+      aggregateDigest: "a".repeat(64),
+    });
+  });
+
+  test("a branch that only has a hub- name, or this checkout's own, is no base", () => {
+    const dir = programRepo();
+    git(dir, "update-ref", "refs/remotes/origin/hub-example", "HEAD");
+    git(dir, "update-ref", "refs/remotes/origin/hub-3.0", "HEAD");
+    git(dir, "checkout", "--quiet", "-b", "hub-3.0");
+    expect(baseInputSet(dir, {})).toEqual({
       version: 1,
       aggregateDigest: "a".repeat(64),
     });
@@ -829,6 +849,6 @@ describe("the trusted base of the input set", () => {
   test("a change beyond the default branch alone is judged against it", () => {
     const dir = programRepo();
     git(dir, "update-ref", "-d", "refs/remotes/origin/hub-1.0");
-    expect(baseInputSet(dir)).toBeNull();
+    expect(baseInputSet(dir, {})).toBeNull();
   });
 });
