@@ -127,8 +127,6 @@ Jig is open source, and its own repository relies on services that other
 people built and run. Thanks to the teams behind them:
 
 - [CodeRabbit](https://www.coderabbit.ai/) reviews Jig's pull requests.
-- [SonarQube Cloud](https://www.sonarsource.com/products/sonarcloud/) scans
-  them for bugs and security problems.
 - [GitHub](https://github.com/) hosts the repository, runs its checks, and
   scans it with CodeQL and Dependabot.
 - [Renovate](https://www.mend.io/renovate/) proposes the dependency updates.
