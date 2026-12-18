@@ -1420,6 +1420,7 @@ areas:
           - "design/hub-parity/**"
           - "tools/design/hub-freeze-inputs.ts"
           - "tools/design/hub-page-cases.ts"
+          - "tools/design/hub-page-admission.ts"
         command: "bun tools/design/verify-hub-freeze.ts --write"
         check: "bun tools/design/verify-hub-freeze.ts --check"
         parallel: true

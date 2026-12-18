@@ -183,8 +183,13 @@ export function settle(
   settlement: Settlement,
 ): SettlementDecision {
   const launch = state.launches.find((l) => l.reservationId === reservationId);
-  if (launch?.status !== "consumed") return "reconciliation-proof-invalid";
-  if (settlement.kind !== "launch-exited" || !settlement.pageResult)
+  // A settled launch stays settled: a later settlement cannot finish its page.
+  if (launch?.status !== "consumed" || launch.settlement !== undefined)
+    return "reconciliation-proof-invalid";
+  if (
+    settlement.kind !== "launch-exited" ||
+    settlement.pageResult === undefined
+  )
     return "recorded";
   const page = launch.target.reviewAssignment;
   const valid =
@@ -196,17 +201,25 @@ export function settle(
 
 /** `work.result (proposal)` (`OP-HOST-07`) for the attempt. */
 export function propose(state: HubState): Decision {
-  const pages = consumed(state).flatMap((l) => {
-    const page = l.target.reviewAssignment;
-    return page && finished(l) ? [page] : [];
-  });
-  const paged = consumed(state).some((l) => l.target.reviewAssignment);
-  if (!paged) return "admitted";
-  const total = pages[0]?.total ?? 0;
+  const launches = consumed(state).filter((l) => l.target.reviewAssignment);
+  const total = launches[0]?.target.reviewAssignment?.total;
+  if (total === undefined) return "admitted";
+  // Every consumed page counts toward the total; only finished pages cover it.
+  if (!launches.every(finished)) return "effect-forbidden";
+  return covers(
+    launches.flatMap((l) => l.target.reviewAssignment ?? []),
+    total,
+  )
+    ? "admitted"
+    : "effect-forbidden";
+}
+
+/** Pages that run from offset zero to `total` without a gap or overlap. */
+function covers(pages: readonly Assignment[], total: number): boolean {
   let next = 0;
   for (const page of [...pages].sort((a, b) => a.offset - b.offset)) {
-    if (page.offset !== next) return "effect-forbidden";
+    if (page.offset !== next || page.total !== total) return false;
     next += page.count;
   }
-  return next === total ? "admitted" : "effect-forbidden";
+  return next === total;
 }

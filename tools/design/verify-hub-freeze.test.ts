@@ -31,6 +31,8 @@ import {
 
 const ROOT = resolve(import.meta.dir, "..", "..");
 const HUB_DIRS = ["hub-protocol", "hub-storage", "hub-parity"];
+/** Inputs the set digests outside the hub design trees. */
+const FROZEN_FILES = ["tools/design/hub-page-admission.ts"];
 const temps: string[] = [];
 
 afterEach(() => {
@@ -46,19 +48,34 @@ function inputsCopy(): string {
     cpSync(join(ROOT, "design", name), join(dir, "design", name), {
       recursive: true,
     });
+  for (const file of FROZEN_FILES)
+    cpSync(join(ROOT, file), join(dir, file), { recursive: true });
   return dir;
+}
+
+/** Link each entry of `from` into `dir` unless the copy already holds it. */
+function linkRest(
+  from: string,
+  dir: string,
+  copied: (path: string) => boolean,
+) {
+  mkdirSync(join(dir, from), { recursive: true });
+  for (const entry of readdirSync(join(ROOT, from))) {
+    const path = from ? `${from}/${entry}` : entry;
+    if (!copied(path)) symlinkSync(join(ROOT, path), join(dir, path));
+  }
 }
 
 /** A whole tree: hub inputs copied, everything else linked to this checkout. */
 function fullCopy(): string {
   const dir = inputsCopy();
-  for (const entry of readdirSync(ROOT))
-    if (entry !== "design" && entry !== ".git")
-      symlinkSync(join(ROOT, entry), join(dir, entry));
-  mkdirSync(join(dir, "design"), { recursive: true });
-  for (const entry of readdirSync(join(ROOT, "design")))
-    if (!HUB_DIRS.includes(entry))
-      symlinkSync(join(ROOT, "design", entry), join(dir, "design", entry));
+  const owned = ["design", ".git", "tools", "tools/design"];
+  const copied = (path: string) =>
+    owned.includes(path) ||
+    FROZEN_FILES.includes(path) ||
+    HUB_DIRS.some((d) => path === `design/${d}`);
+  for (const from of ["", "tools", "tools/design", "design"])
+    linkRest(from, dir, copied);
   return dir;
 }
 
@@ -213,6 +230,32 @@ describe("freeze inputs", () => {
         }),
       /conflict unsettled: open/,
     ],
+    [
+      "a required regression case is deleted",
+      (root) =>
+        editJson<PageCases>(root, PAGE_CASES, (cases) => {
+          cases.launchCases = cases.launchCases.filter(
+            (c) => c.id !== "page-skipped",
+          );
+        }),
+      /required regression page-skipped: missing from the page admission cases/,
+    ],
+    [
+      "a deferred handoff still lets the reserve target carry a page",
+      (root) =>
+        editJson<InputSet>(root, INPUT_SET, (set) => {
+          set.pageHandoff = "deferred";
+        }),
+      /page handoff deferred: launchTarget still carries reviewAssignment/,
+    ],
+    [
+      "the version is not a positive integer",
+      (root) =>
+        editJson<InputSet>(root, INPUT_SET, (set) => {
+          set.version = -1;
+        }),
+      /version must be a positive integer/,
+    ],
   ])("blocks when %s", (_, change, message) => {
     const root = inputsCopy();
     change(root);
@@ -250,6 +293,50 @@ describe("freeze inputs", () => {
     expect(stale.stderr.toString()).toContain(
       "stale: input design/hub-protocol/catalog.md: digest changed",
     );
+  });
+
+  test.each([
+    ["malformed JSON", "{ not json", /contract input set unreadable: .*JSON/],
+    [
+      "a misshapen set",
+      '{"version": 1}',
+      /contract input set unreadable: .*shape/,
+    ],
+  ])("--write refuses %s and leaves the file alone", (_, text, message) => {
+    const root = inputsCopy();
+    writeFileSync(join(root, INPUT_SET), text);
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "tools/design/verify-hub-freeze.ts",
+        "--write",
+        "--root",
+        root,
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toMatch(message);
+    expect(readFileSync(join(root, INPUT_SET), "utf8")).toBe(text);
+  });
+
+  test("--write refuses a case file it cannot read", () => {
+    const root = inputsCopy();
+    writeFileSync(join(root, PAGE_CASES), "[]");
+    const before = readFileSync(join(root, INPUT_SET), "utf8");
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "tools/design/verify-hub-freeze.ts",
+        "--write",
+        "--root",
+        root,
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toContain("not a page admission case set");
+    expect(readFileSync(join(root, INPUT_SET), "utf8")).toBe(before);
   });
 
   test("regenerating bumps the version only when an input changes", () => {
@@ -308,6 +395,15 @@ describe("review page admission regressions", () => {
       /proposal-coverage-gap: proposal decided admitted/,
     ],
   ];
+
+  test("a case serving an unknown inventory is reported", () => {
+    const changed = structuredClone(cases);
+    const first = changed.launchCases[0];
+    if (first) first.served = ["inv-missing"];
+    expect(runPageCases(changed).join("\n")).toMatch(
+      /page-first: serves unknown inventory inv-missing/,
+    );
+  });
 
   test.each(unsafe)("an unsafe model fails: %s", (_, override, message) => {
     const found = runPageCases(cases, { ...reference, ...override });

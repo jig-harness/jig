@@ -63,6 +63,8 @@ export interface InputSet {
   deferrals: Deferral[];
   unsupported: Unsupported[];
   conflicts: Conflict[];
+  /** Regression case ids the case file must keep; people edit this list. */
+  requiredRegressions: string[];
   regressions: Regression[];
 }
 
@@ -96,6 +98,12 @@ export function inputDigest(root: string, path: string): string {
   );
 }
 
+/** Why the page regressions cannot be derived; empty when they can. */
+export function caseFileProblems(root: string): string[] {
+  const { problem } = loadPageCases(join(root, PAGE_CASES));
+  return problem ? [problem] : [];
+}
+
 /** The page regressions, derived from the case file. */
 export function regressionsOf(root: string): Regression[] {
   return caseIds(loadPageCases(join(root, PAGE_CASES))).map((c) => ({
@@ -117,28 +125,48 @@ const LISTS = [
   "deferrals",
   "unsupported",
   "conflicts",
+  "requiredRegressions",
   "regressions",
 ] as const;
 
-function isInputSet(value: unknown): value is InputSet {
-  return (
-    isRecord(value) &&
-    typeof value.version === "number" &&
-    typeof value.aggregateDigest === "string" &&
-    typeof value.pageHandoff === "string" &&
-    LISTS.every((key) => Array.isArray(value[key]))
+/** What keeps `value` from having the input set's shape; empty when it has it. */
+function shapeProblems(value: unknown): string[] {
+  if (!isRecord(value)) return ["not an object"];
+  const missing = LISTS.filter((key) => !Array.isArray(value[key])).map(
+    (key) => `${key} is not a list`,
   );
+  if (typeof value.version !== "number")
+    missing.push("version is not a number");
+  if (typeof value.aggregateDigest !== "string")
+    missing.push("aggregateDigest is not a string");
+  if (typeof value.pageHandoff !== "string")
+    missing.push("pageHandoff is not a string");
+  return missing;
 }
 
-/** The input set, or one that fails closed through an open conflict. */
-export function readInputSet(root: string): InputSet {
+const isInputSet = (value: unknown): value is InputSet =>
+  shapeProblems(value).length === 0;
+
+/** The input set, or the reason it cannot be read, with its cause. */
+export function parseInputSet(
+  root: string,
+): { set: InputSet; error?: undefined } | { error: string } {
   let value: unknown;
   try {
     value = JSON.parse(readFileSync(join(root, INPUT_SET), "utf8"));
   } catch (error) {
-    value = String(error);
+    return { error: error instanceof Error ? error.message : String(error) };
   }
-  if (isInputSet(value)) return value;
+  if (isInputSet(value)) return { set: value };
+  return {
+    error: `not the input set shape: ${shapeProblems(value).join("; ")}`,
+  };
+}
+
+/** The input set, or one that fails closed through an open conflict. */
+export function readInputSet(root: string): InputSet {
+  const parsed = parseInputSet(root);
+  if (parsed.error === undefined) return parsed.set;
   return {
     version: 0,
     aggregateDigest: "",
@@ -148,12 +176,13 @@ export function readInputSet(root: string): InputSet {
     firstDeploymentFacts: [],
     deferrals: [],
     unsupported: [],
+    requiredRegressions: [],
     regressions: [],
     conflicts: [
       {
         id: "input-set-unreadable",
         status: "open",
-        subject: `${INPUT_SET} is missing or malformed`,
+        subject: `${INPUT_SET} is unreadable: ${parsed.error}`,
         resolution: "",
       },
     ],
@@ -184,10 +213,16 @@ export function staleFields(root: string, set: InputSet): string[] {
       return actual === input.sha256
         ? []
         : [`input ${input.path}: digest changed; run --write`];
-    } catch {
-      return [`input ${input.path}: missing`];
+    } catch (error) {
+      const code = isRecord(error) ? error.code : undefined;
+      return [
+        code === "ENOENT"
+          ? `input ${input.path}: missing`
+          : `input ${input.path}: unreadable (${error instanceof Error ? error.message : String(error)})`,
+      ];
     }
   });
+  problems.push(...caseFileProblems(root));
   if (canonical(set.regressions) !== canonical(regressionsOf(root)))
     problems.push("regressions differ from the page admission cases");
   if (aggregateOf(set) !== set.aggregateDigest)

@@ -50,7 +50,9 @@ interface Common {
 interface LaunchCase extends Common {
   launch: LaunchSpec;
   expireBeforeConsume?: string[];
-  expect: { reserve: string; consume: string };
+  /** No reserve expectation: the Hub mints reservation IDs, so a case about
+   * an existing reservation is decided at consume only. */
+  expect: { reserve?: string; consume: string };
 }
 
 interface SettlementCase extends Common {
@@ -91,10 +93,11 @@ function isPageCases(value: unknown): value is PageCases {
 /** The case file, or an empty set carrying the reason it could not load. */
 export function loadPageCases(path: string): PageCases {
   let value: unknown;
+  let cause = "its top level lacks inventories or a case list";
   try {
     value = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
-    value = String(error);
+    cause = error instanceof Error ? error.message : String(error);
   }
   if (isPageCases(value)) return value;
   return {
@@ -102,7 +105,7 @@ export function loadPageCases(path: string): PageCases {
     launchCases: [],
     settlementCases: [],
     proposalCases: [],
-    problem: `${path}: not a page admission case set`,
+    problem: `${path}: not a page admission case set (${cause})`,
   };
 }
 
@@ -110,9 +113,22 @@ export function loadPageCases(path: string): PageCases {
 export function caseIds(
   cases: PageCases,
 ): { id: string; guards: readonly string[] }[] {
-  return (Object.keys(GUARDS) as (keyof typeof GUARDS)[]).flatMap((key) =>
-    cases[key].map(({ id }) => ({ id, guards: GUARDS[key] })),
-  );
+  return [
+    ...cases.launchCases.map((c) => ({
+      id: c.id,
+      guards: GUARDS.launchCases.filter(
+        (op) => op === "OP-EFF-02" || c.expect.reserve !== undefined,
+      ),
+    })),
+    ...cases.settlementCases.map(({ id }) => ({
+      id,
+      guards: GUARDS.settlementCases,
+    })),
+    ...cases.proposalCases.map(({ id }) => ({
+      id,
+      guards: GUARDS.proposalCases,
+    })),
+  ];
 }
 
 function assignment(cases: PageCases, page: PageSpec): Assignment {
@@ -147,11 +163,13 @@ function settlement(
   const result =
     spec.pageResult === "own"
       ? page?.assignmentDigest
-      : spec.pageResult && reference.pageDigest([spec.pageResult]);
+      : spec.pageResult === undefined
+        ? undefined
+        : reference.pageDigest([spec.pageResult]);
   return {
     kind: "launch-exited",
     exitCode: spec.exitCode ?? 0,
-    ...(result ? { pageResult: result } : {}),
+    ...(result === undefined ? {} : { pageResult: result }),
   };
 }
 
@@ -201,7 +219,10 @@ function launchProblems(
     ? []
     : [{ reservationId: id, target: t, status: "reserved" as const }];
   const got = {
-    reserve: model.reserve(state(cases, c), id, t),
+    reserve:
+      c.expect.reserve === undefined
+        ? undefined
+        : model.reserve(state(cases, c), id, t),
     consume: model.consume(
       state(cases, c, {
         launches: reserved,
@@ -214,6 +235,20 @@ function launchProblems(
     got[step] === c.expect[step]
       ? []
       : [`${c.id}: ${step} decided ${got[step]}, expected ${c.expect[step]}`],
+  );
+}
+
+/** Each case that serves an inventory the case file does not define. */
+function unknownInventories(cases: PageCases): string[] {
+  const all = [
+    ...cases.launchCases,
+    ...cases.settlementCases,
+    ...cases.proposalCases,
+  ];
+  return all.flatMap((c) =>
+    (c.served ?? ["inv-a"])
+      .filter((name) => !Object.hasOwn(cases.inventories, name))
+      .map((name) => `${c.id}: serves unknown inventory ${name}`),
   );
 }
 
@@ -249,6 +284,7 @@ export function runPageCases(
   return [
     ...(cases.problem ? [cases.problem] : []),
     ...duplicate,
+    ...unknownInventories(cases),
     ...cases.launchCases.flatMap((c) => launchProblems(cases, c, model)),
     ...settled,
     ...proposed,

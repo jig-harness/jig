@@ -15,7 +15,10 @@ import { join, resolve } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { checkFreezeInputs } from "./hub-freeze-checks.ts";
 import {
+  caseFileProblems,
   INPUT_SET,
+  type InputSet,
+  parseInputSet,
   readInputSet,
   refreshed,
   staleFields,
@@ -64,11 +67,8 @@ export async function verifyHubFreeze(
   return found;
 }
 
-/** Write the refreshed set, formatted like the rest of the tree when possible. */
-function write(root: string): number {
-  const next = refreshed(root, readInputSet(root));
-  const path = join(root, INPUT_SET);
-  writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
+/** Format the written set like the rest of the tree, when Biome is installed. */
+function format(path: string): boolean {
   const biome = join(
     import.meta.dir,
     "..",
@@ -77,13 +77,36 @@ function write(root: string): number {
     ".bin",
     "biome",
   );
-  if (existsSync(biome)) {
-    const run = Bun.spawnSync([biome, "format", "--write", path], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (run.exitCode !== 0) console.error(run.stderr.toString().slice(-2000));
+  if (!existsSync(biome)) return true;
+  const run = Bun.spawnSync([biome, "format", "--write", path], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (run.exitCode === 0) return true;
+  console.error(`biome format failed: ${run.stderr.toString().slice(-2000)}`);
+  return false;
+}
+
+/** The set to refresh, or why `--write` must refuse; a stand-in never replaces it. */
+function writable(root: string): InputSet | string[] {
+  const parsed = parseInputSet(root);
+  if (parsed.error !== undefined)
+    return [`contract input set unreadable: ${parsed.error}`];
+  const blocked = caseFileProblems(root);
+  return blocked.length > 0 ? blocked : parsed.set;
+}
+
+/** Write the refreshed set, or write nothing when its sources cannot be read. */
+function write(root: string): number {
+  const set = writable(root);
+  if (Array.isArray(set)) {
+    for (const problem of set) console.error(problem);
+    return 1;
   }
+  const next = refreshed(root, set);
+  const path = join(root, INPUT_SET);
+  writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
+  if (!format(path)) return 1;
   console.log(
     `contract input set: version ${next.version} (${next.aggregateDigest})`,
   );

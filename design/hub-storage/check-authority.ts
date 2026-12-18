@@ -56,6 +56,15 @@ for (const state of ["cancelled", "expired"]) {
     /CHECK constraint/,
   );
 }
+// A consumed effect keeps its consumption time; an unconsumed one has none.
+assert.throws(
+  () => insert.run("c".repeat(32), "launch", "running", null),
+  /CHECK constraint/,
+);
+assert.throws(
+  () => insert.run(null, "launch", "reserved", 5),
+  /CHECK constraint/,
+);
 insert.finalize();
 const consume = db.prepare(`INSERT INTO effect VALUES
   ('work',?,'w5',1,?,'git.push','{}','digest',999,'possibly-sent','{}',5)`);

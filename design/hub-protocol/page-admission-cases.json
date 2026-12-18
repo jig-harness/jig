@@ -516,8 +516,8 @@
       }
     },
     {
-      "id": "page-reservation-reused",
-      "description": "A reservation already consumed is neither reserved nor consumed again",
+      "id": "consume-already-consumed",
+      "description": "A consume of a reservation already consumed is refused",
       "launches": [
         {
           "reservationId": "r1",
@@ -547,7 +547,6 @@
         }
       },
       "expect": {
-        "reserve": "effect-forbidden",
         "consume": "effect-forbidden"
       }
     },
@@ -1052,6 +1051,34 @@
         "exitCode": 1
       },
       "expect": "recorded"
+    },
+    {
+      "id": "settle-already-settled",
+      "description": "A second settlement for a launch already settled without a page result",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 0
+          }
+        }
+      ],
+      "reservationId": "r1",
+      "settlement": {
+        "kind": "launch-exited",
+        "exitCode": 0,
+        "pageResult": "own"
+      },
+      "expect": "reconciliation-proof-invalid"
     }
   ],
   "proposalCases": [
@@ -1148,6 +1175,46 @@
             "pageResult": "own"
           },
           "consumedSeq": 2
+        }
+      ],
+      "expect": "effect-forbidden"
+    },
+    {
+      "id": "proposal-first-unfinished",
+      "description": "The only consumed page is still running",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          }
+        }
+      ],
+      "expect": "effect-forbidden"
+    },
+    {
+      "id": "proposal-first-nonzero",
+      "description": "The only consumed page exited non-zero",
+      "launches": [
+        {
+          "reservationId": "r1",
+          "workflow": "review.respond",
+          "status": "consumed",
+          "page": {
+            "inventory": "inv-a",
+            "offset": 0,
+            "count": 2,
+            "predecessor": null
+          },
+          "settled": {
+            "kind": "launch-exited",
+            "exitCode": 1
+          }
         }
       ],
       "expect": "effect-forbidden"

@@ -1,8 +1,13 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
   "version": 1,
-  "aggregateDigest": "3f0dd0453ec2577e4810e12c23eeb6739a899f0e88fefeee17a6eb7c6428f3ba",
+  "aggregateDigest": "3c0e7adbec850bad5e03a2eac1f1b678922486748cb871e548a0e432b5a951c0",
   "inputs": [
+    {
+      "path": "design/hub-protocol/README.md",
+      "role": "framing and error classes",
+      "sha256": "66996e59d3a621adfd801b3bd91f4c3795bbd68a95adff8769717c1fa94a4e7e"
+    },
     {
       "path": "design/hub-protocol/catalog.md",
       "role": "catalog",
@@ -56,7 +61,12 @@
     {
       "path": "design/hub-protocol/page-admission-cases.json",
       "role": "review page regressions",
-      "sha256": "557dbc83f6cbca42d8d2255bbefd6659d51dd9c619b2de4957a1e23c441aaf23"
+      "sha256": "5cae7c912645372e2364ae211a75bb333a119eadfa452235b714625edfe35e12"
+    },
+    {
+      "path": "tools/design/hub-page-admission.ts",
+      "role": "review page admission model",
+      "sha256": "29554a7be471a9f3b27e8a0ca5e0a9742e7c2121215d63c29dca7bcfa3ae04e3"
     },
     {
       "path": "design/hub-storage/authority.sql",
@@ -251,6 +261,30 @@
       "resolution": "tools/design/hub-page-admission.ts decides them and page-admission-cases.json holds the regressions; the page handoff is enabled"
     }
   ],
+  "requiredRegressions": [
+    "page-first",
+    "page-next",
+    "page-substituted-digest",
+    "page-substituted-boundary",
+    "page-substituted-total",
+    "page-skipped",
+    "page-skipped-first",
+    "page-replayed",
+    "page-replayed-unsettled",
+    "consume-already-consumed",
+    "continuation-alone",
+    "relaunch-alone",
+    "predecessor-unsettled",
+    "predecessor-nonzero-exit",
+    "predecessor-missing-result",
+    "inventory-expired",
+    "inventory-expired-before-consume",
+    "settle-result-nonzero-exit",
+    "settle-already-settled",
+    "proposal-coverage-gap",
+    "proposal-first-unfinished",
+    "proposal-first-nonzero"
+  ],
   "regressions": [
     {
       "id": "page-first",
@@ -365,8 +399,8 @@
       ]
     },
     {
-      "id": "page-reservation-reused",
-      "guards": ["OP-EFF-01", "OP-EFF-02"],
+      "id": "consume-already-consumed",
+      "guards": ["OP-EFF-02"],
       "replayedBy": [
         "shared reservation and consumption",
         "first end-to-end managed loop"
@@ -549,6 +583,14 @@
       ]
     },
     {
+      "id": "settle-already-settled",
+      "guards": ["OP-EFF-04"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
       "id": "proposal-covered",
       "guards": ["OP-HOST-07"],
       "replayedBy": [
@@ -558,6 +600,22 @@
     },
     {
       "id": "proposal-coverage-gap",
+      "guards": ["OP-HOST-07"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "proposal-first-unfinished",
+      "guards": ["OP-HOST-07"],
+      "replayedBy": [
+        "shared reservation and consumption",
+        "first end-to-end managed loop"
+      ]
+    },
+    {
+      "id": "proposal-first-nonzero",
       "guards": ["OP-HOST-07"],
       "replayedBy": [
         "shared reservation and consumption",

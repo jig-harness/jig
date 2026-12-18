@@ -10,7 +10,12 @@ import { join } from "node:path";
 import { checkFactMatrix } from "../../design/hub-storage/check-fact-matrix.ts";
 import { isRecord } from "../../lib/record.ts";
 import { type InputSet, PAGE_CASES, staleFields } from "./hub-freeze-inputs.ts";
-import { loadPageCases, runPageCases } from "./hub-page-cases.ts";
+import {
+  caseIds,
+  loadPageCases,
+  type PageCases,
+  runPageCases,
+} from "./hub-page-cases.ts";
 
 const STORAGE = "design/hub-storage";
 const read = (root: string, path: string) =>
@@ -300,24 +305,52 @@ function closedProblems(root: string): string[] {
         '"reviewAssignment"',
       ),
   );
-  return closed
+  const problems = closed
     ? []
     : [
         "page handoff deferred: no rejected fixture proves a paged launch is refused",
       ];
+  if (effectsAt(root)("launchTarget", "properties", "reviewAssignment"))
+    problems.push(
+      "page handoff deferred: launchTarget still carries reviewAssignment",
+    );
+  return problems;
+}
+
+/** The regressions the input set requires are kept and decide as recorded. */
+function requiredRegressionProblems(
+  set: InputSet,
+  cases: PageCases,
+  decided: string[],
+): string[] {
+  if (set.requiredRegressions.length === 0)
+    return ["no required regressions listed"];
+  const kept = new Set(caseIds(cases).map(({ id }) => id));
+  return set.requiredRegressions.flatMap((id) =>
+    kept.has(id)
+      ? decided.filter((p) => p.startsWith(`page regression ${id}:`))
+      : [`required regression ${id}: missing from the page admission cases`],
+  );
 }
 
 /** Check d: the page handoff is bound and its regressions hold, or it is closed. */
 export function checkPageHandoff(root: string, set: InputSet): string[] {
-  if (set.pageHandoff === "deferred") return closedProblems(root);
+  const cases = loadPageCases(join(root, PAGE_CASES));
+  const decided = runPageCases(cases).map((p) => `page regression ${p}`);
+  const required = requiredRegressionProblems(set, cases, decided);
+  if (set.pageHandoff === "deferred")
+    return [...closedProblems(root), ...required];
   if (set.pageHandoff !== "enabled")
     return [`page handoff: unknown state ${String(set.pageHandoff)}`];
-  return [
-    ...bindingProblems(root),
-    ...runPageCases(loadPageCases(join(root, PAGE_CASES))).map(
-      (p) => `page regression ${p}`,
-    ),
-  ];
+  const enabled = [...bindingProblems(root), ...decided];
+  return [...enabled, ...required.filter((p) => !enabled.includes(p))];
+}
+
+/** The version counts regenerations from one, so it is a positive integer. */
+function versionProblems(set: InputSet): string[] {
+  return Number.isInteger(set.version) && set.version >= 1
+    ? []
+    : [`version must be a positive integer, not ${set.version}`];
 }
 
 /** Check e: each required workflow is present, supported and backed by cases. */
@@ -377,6 +410,7 @@ export function checkFreezeInputs(root: string, set: InputSet): string[] {
     ...checkPageHandoff(root, set),
     ...checkWorkflows(root, set),
     ...checkConflicts(set),
+    ...versionProblems(set),
     ...staleFields(root, set),
   ];
 }
