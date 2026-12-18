@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readRegularFile, repoFiles } from "../lib/files.ts";
@@ -66,6 +72,37 @@ describe("what counts as an import", () => {
     ]);
   });
 
+  test("reads the parsed literal, not the text around it", () => {
+    const text = [
+      'import /* note */ { a } from "./one.ts";',
+      'import { b } from "./tw\\u006f.ts";',
+      "const c = await import(`./three.ts`);",
+      "const d = await import(`./${name}.ts`);",
+      "import {} from",
+      '  "./five.ts";',
+      'type E = typeof import("./six.ts").e;',
+      'import f = require("./seven.ts");',
+      '// import { x } from "./comment.ts";',
+      "const text = 'import { y } from \"./string.ts\"';",
+      'const template = `require("./template.ts")`;',
+    ].join("\n");
+    expect(importsOf(text)).toEqual([
+      { specifier: "./one.ts", line: 1 },
+      { specifier: "./two.ts", line: 2 },
+      { specifier: "./three.ts", line: 3 },
+      { specifier: "./five.ts", line: 6 },
+      { specifier: "./six.ts", line: 7 },
+      { specifier: "./seven.ts", line: 8 },
+    ]);
+  });
+
+  test("reads a JSX file and refuses a source that does not parse", () => {
+    expect(
+      importsOf('import a from "./a.ts";\nexport const b = <a />;', "x.jsx"),
+    ).toEqual([{ specifier: "./a.ts", line: 1 }]);
+    expect(() => importsOf("import {", "broken.ts")).toThrow();
+  });
+
   test("resolves a path to the file it reaches, with or without its extension", () => {
     const files = new Set(["a/b/c.ts", "a/d/index.ts", "a/e.tsx"]);
     expect(resolveImport("a/b/x.ts", "./c.ts", files)).toBe("a/b/c.ts");
@@ -73,6 +110,9 @@ describe("what counts as an import", () => {
     expect(resolveImport("a/b/x.ts", "../d", files)).toBe("a/d/index.ts");
     expect(resolveImport("a/b/x.ts", "../e", files)).toBe("a/e.tsx");
     expect(resolveImport("a/b/x.ts", "./missing.ts", files)).toBeNull();
+    expect(resolveImport("a/b/x.ts", "./view", new Set(["a/b/view.jsx"]))).toBe(
+      "a/b/view.jsx",
+    );
   });
 
   test("names the areas the program retires and nothing else", () => {
@@ -123,6 +163,23 @@ describe("the allow list", () => {
       "# why\nnot an edge\n",
     ])
       expect(judge([edge], list).length).toBeGreaterThan(0);
+  });
+
+  test("refuses a group whose only comment is the removing item", () => {
+    expect(
+      judge([edge], `# #3657\n${KEPT} -> ${RETIRING} #3657\n`).length,
+    ).toBeGreaterThan(0);
+    expect(
+      judge([edge], `# #3657:\n${KEPT} -> ${RETIRING} #3657\n`).length,
+    ).toBeGreaterThan(0);
+  });
+
+  test("covers an edge whose paths contain spaces", () => {
+    const from = "plugin/skills/x/scripts/lib/a b.ts";
+    const to = "plugin/dispatch/lib/c d.ts";
+    expect(
+      judge([{ from, to, line: 1 }], `# why\n${from} -> ${to} #3657\n`),
+    ).toEqual([]);
   });
 
   test("refuses an entry for an edge that is gone, and a repeated entry", () => {
@@ -195,6 +252,80 @@ describe("the check", () => {
     expect(checkRetiringBoundary(fixture)).toBe(1);
   });
 
+  test("fails on an import hidden by a comment or an escape, and on a JSX importer", () => {
+    for (const files of [
+      {
+        [KEPT]:
+          'import /* c */ { s } from "../../../../dispatch/lib/state.ts";\nexport const a = s;\n',
+      },
+      {
+        [KEPT]:
+          'import { s } from "../../../../dispatch/lib/st\\u0061te.ts";\nexport const a = s;\n',
+      },
+      {
+        [KEPT]:
+          "export const a = await import(`../../../../dispatch/lib/state.ts`);\n",
+      },
+      {
+        "plugin/skills/x/scripts/lib/a.jsx": KEPT_IMPORT,
+      },
+      {
+        [KEPT]: 'export { s } from "../../../../dispatch/lib/view";\n',
+        "plugin/dispatch/lib/view.jsx": "export const s = 1;\n",
+      },
+    ]) {
+      const dir = scratch({
+        [RETIRING]: "export const s = 1;\n",
+        [ALLOW_FILE]: "",
+        ...files,
+      });
+      expect(checkRetiringBoundary(dir)).toBe(1);
+    }
+  });
+
+  test("ignores import-like text in a comment, a string or a fixture body", () => {
+    const dir = scratch({
+      [KEPT]:
+        '// import { s } from "../../../../dispatch/lib/state.ts";\nexport const a = \'require("../../../../dispatch/lib/state.ts")\';\n',
+      [RETIRING]: "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    expect(checkRetiringBoundary(dir)).toBe(0);
+  });
+
+  test("drops an exception whose import survives only in a comment", () => {
+    const dir = scratch({
+      [KEPT]: `// ${KEPT_IMPORT.split("\n")[0]}\nexport const a = 1;\n`,
+      [RETIRING]: "export const s = 1;\n",
+      [ALLOW_FILE]: `# why\n${KEPT} -> ${RETIRING} #3657\n`,
+    });
+    expect(checkRetiringBoundary(dir)).toBe(1);
+  });
+
+  test("cannot check a source file that is a link or does not parse", () => {
+    const linked = scratch({
+      [RETIRING]: "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    mkdirSync(dirname(join(linked, KEPT)), { recursive: true });
+    symlinkSync(join(linked, RETIRING), join(linked, KEPT));
+    expect(checkRetiringBoundary(linked)).toBe(2);
+    const broken = scratch({ [KEPT]: "import {\n", [ALLOW_FILE]: "" });
+    expect(checkRetiringBoundary(broken)).toBe(2);
+  });
+
+  test("reports the line of the path, not of the keyword", () => {
+    const dir = scratch({
+      [KEPT]: 'import {} from\n  "../../../../dispatch/lib/state.ts";\n',
+      [RETIRING]: "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    const edges = importGraph([KEPT, RETIRING], (path) =>
+      readRegularFile(join(dir, path)),
+    );
+    expect(edges).toEqual([{ from: KEPT, to: RETIRING, line: 2 }]);
+  });
+
   test("cannot check without the allow list", () => {
     expect(checkRetiringBoundary(scratch({ [KEPT]: "export {};\n" }))).toBe(2);
   });
@@ -205,7 +336,8 @@ describe("the check", () => {
       { cwd: root, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(r, 0);
-  });
+    // The check parses every source file in the repository.
+  }, 60_000);
 });
 
 describe("the local state's import closure", () => {
@@ -216,15 +348,31 @@ describe("the local state's import closure", () => {
   const code = (path: string) =>
     /\.ts$/.test(path) && !/(?:^|\/)__tests__\//.test(path);
 
-  /** The retiring files `roots` reach, each with the chain that reaches it, not following the edges the list gives to `exempt`. */
+  /**
+   * The retiring files `roots` reach, each with the chain that reaches it,
+   * not following the exact edges `exempt` names, each of which the list must
+   * allow.
+   */
   function reachedRetiring(roots: string[], exempt: readonly string[]) {
     expect(roots.length).toBeGreaterThan(0);
+    for (const root of roots) expect(paths).toContain(root);
+    for (const edge of exempt) expect(itemOf.has(edge)).toBe(true);
     const reached = closureOf(roots, edges, (e) =>
-      exempt.includes(itemOf.get(`${e.from} -> ${e.to}`) ?? ""),
+      exempt.includes(`${e.from} -> ${e.to}`),
     );
     return [...reached.keys()]
       .filter(isRetiring)
       .map((file) => chainTo(reached, file).join("\n  -> "));
+  }
+
+  /** Every edge into a retiring file from the files `roots` reach. */
+  function crossings(roots: string[]) {
+    const reached = closureOf(roots, edges);
+    return edges
+      .filter(
+        (e) => reached.has(e.from) && isRetiring(e.to) && !isRetiring(e.from),
+      )
+      .map((e) => `${e.from} -> ${e.to}`);
   }
 
   test("the mailbox, ledger, lease and record code reaches no retiring area", () => {
@@ -239,25 +387,39 @@ describe("the local state's import closure", () => {
     expect(reachedRetiring(roots, [])).toEqual([]);
   });
 
-  test("the claim-marker code reaches retiring code only through the served-claim reads the dispatcher's deletion removes", () => {
+  const SERVED_CLAIM =
+    "plugin/skills/do-item/scripts/lib/served-claim.ts -> plugin/dispatch/lib/sources/served-parents.ts";
+
+  test("the claim-marker code reaches retiring code only through the one served-parents read the dispatcher's deletion removes", () => {
     const roots = paths.filter((p) =>
       /^plugin\/skills\/do-item\/scripts\/lib\/claim-(?:marker|token|settings)\.ts$/.test(
         p,
       ),
     );
     // `claim-token.ts` re-reads a served claim through `served-claim.ts`,
-    // which asks the dispatcher's served-queue module whether a parent plan
+    // which asks the dispatcher's served-parents module whether a parent plan
     // holds the item (#3657, managed-only); nothing else.
-    expect(reachedRetiring(roots, ["#3657"])).toEqual([]);
+    expect(crossings(roots)).toEqual([SERVED_CLAIM]);
+    expect(reachedRetiring(roots, [SERVED_CLAIM])).toEqual([]);
   });
 
-  test("the follow-up skill's scripts reach retiring code only through edges the list removes later", () => {
+  test("the follow-up skill's scripts reach retiring code only through the edges the list removes later", () => {
     const roots = paths.filter(
       (p) => code(p) && p.startsWith("plugin/skills/followup/scripts/"),
     );
-    // Through the tracker command's pickup-claim table and served-claim reads
-    // (#3657) and the machine file's reader (#3651); nothing else.
-    expect(reachedRetiring(roots, ["#3651", "#3657"])).toEqual([]);
+    // The tracker command's pickup-claim table and served-claim read (#3657)
+    // and the machine file's reader behind the start rules and the routed
+    // Linear transport (#3651); nothing else.
+    const expected = [
+      "plugin/skills/do-item/scripts/lib/claim-lock.ts -> plugin/dispatch/lib/pickup-claim.ts",
+      SERVED_CLAIM,
+      "plugin/skills/do-item/scripts/lib/start-command.ts -> plugin/dispatch/lib/machine-config.ts",
+      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/credential-env.ts",
+      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/machine-config.ts",
+      "plugin/skills/do-item/scripts/lib/tracker/linear-routed-transport.ts -> plugin/dispatch/lib/provider-credential.ts",
+    ];
+    expect(crossings(roots).sort()).toEqual([...expected].sort());
+    expect(reachedRetiring(roots, expected)).toEqual([]);
   });
 
   test("the moved helpers reach no retiring area", () => {
@@ -266,9 +428,12 @@ describe("the local state's import closure", () => {
       "plugin/shared/duration.ts",
       "plugin/shared/failure-text.ts",
       "plugin/shared/owed-steps.ts",
+      "plugin/shared/pickup-condition.ts",
       "plugin/shared/pickup-refusal.ts",
+      "plugin/shared/pickup-wait-for.ts",
       "plugin/shared/unknown-keys.ts",
       "plugin/skills/do-item/scripts/lib/dispatch-section.ts",
+      "plugin/skills/drive-pr/scripts/lib/default-branch.ts",
       "plugin/skills/drive-pr/scripts/lib/default-branch-labels.ts",
       "plugin/skills/followup/scripts/lib/work-links.ts",
     ];

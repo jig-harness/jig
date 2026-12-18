@@ -336,8 +336,9 @@ for the whole set. The stages below are listed cheapest first.
    tracker interface (`scripts/check-tracker-boundary.ts`, with the files
    that still bypass it, each under its reason, in
    `scripts/tracker-boundary-allow.txt`); no kept code importing an area the
-   hosted-hub program retires (the dispatcher, hub, `send`, `ask`, `worker`
-   and root dashboard: `scripts/check-retiring-boundary.ts`, with the edges
+   hosted-hub program retires (the dispatcher, chat, hub, `send`, `ask`,
+   `worker` and root dashboard, listed in `RETIRING_AREAS`:
+   `scripts/check-retiring-boundary.ts`, with the edges
    that remain, each tagged with the item that removes it, in
    `scripts/retiring-boundary-allow.txt`); every hidden marker, drive state
    family and table the plugin's code names held by the

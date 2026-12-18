@@ -25,6 +25,15 @@ export const DEFAULT_DISPATCH_STATES = ["todo"];
 /** The states whose unassigned items a served queue offers as pickups. */
 export const SERVED_OPEN_STATES = ["triage", "backlog", "todo"] as const;
 
+/** The keys of the `dispatch` section local mode reads; every other key belongs to the dispatcher. */
+export const LOCAL_SECTION_KEYS = [
+  "identity",
+  "states",
+  "followup_command",
+  "labels",
+  "adopt",
+];
+
 const ADOPT_KEYS = ["enabled", "authors", "within", "trusted_automation"];
 /** `adopt.within`'s default: a week. */
 const DEFAULT_ADOPT_WITHIN_MS = 168 * 3_600_000;
@@ -291,16 +300,17 @@ export function localSection(
 }
 
 /**
- * The configuration file's values, and the local part of its `dispatch`
- * section. A file that does not parse as configuration is `unreadable`, with
- * the parser's message as the reason; a section that does not validate is
+ * The configuration file's values and the section `read` makes of them. A
+ * file that does not parse as configuration is `unreadable`, with the
+ * parser's message as the reason; a section that does not validate is
  * `invalid`.
  */
-export function readLocalSection(
+export function readSectionWith<T>(
   file: string | null,
   where: string,
+  read: (values: Record<string, unknown>) => Checked<T>,
 ): Outcome<
-  { values: Record<string, unknown>; section: LocalSection },
+  { values: Record<string, unknown>; section: T },
   "unreadable" | "invalid"
 > {
   let values: Record<string, unknown>;
@@ -313,6 +323,11 @@ export function readLocalSection(
       error,
     );
   }
-  const section = localSection(values);
+  const section = read(values);
   return section.ok ? ok({ values, section: section.value }) : section;
+}
+
+/** The configuration file's values, and the local part of its `dispatch` section. */
+export function readLocalSection(file: string | null, where: string) {
+  return readSectionWith(file, where, localSection);
 }

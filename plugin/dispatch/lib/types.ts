@@ -15,6 +15,7 @@ import type {
 } from "../../shared/records/shared.ts";
 import type { FailureClass, QuotaHold } from "../../shared/outbound/failure.ts";
 import type { ForgeRepo } from "../../skills/drive-pr/scripts/lib/default-branch.ts";
+import type { LocalAdoptRule } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import type { BoardRead } from "./board.ts";
 import type { SerialReport } from "./contention.ts";
 import type { LabelConfig } from "./labels.ts";
@@ -100,18 +101,9 @@ export interface DispatchSection {
 }
 
 /** `dispatch.adopt`: which open pull requests with no drive ledger the tick drives as if labelled `drive`. */
-export interface AdoptRule {
+export interface AdoptRule extends LocalAdoptRule {
   /** Machine-only served logins, added after resolving the default author. */
   servedAuthors?: string[];
-  enabled: boolean;
-  /** The authors it adopts; `null` for the login the dispatcher reads the forge as. */
-  authors: string[] | null;
-  /** How recently a pull request must have been updated. */
-  withinMs: number;
-  /** The bots `pull_requests.trusted_automation` names, case folded: adopted, and driven while healthy too; absent for none. */
-  trusted?: string[];
-  /** Listed bots need a manual drive or rearm, even when named in `authors`. */
-  excludeTrusted?: true;
 }
 
 /** One repository as the tick dispatches for it: the repository a read of its default branch names, and the head the tick observed. */

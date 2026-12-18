@@ -4,13 +4,14 @@
  * the tick works beside pull requests' head branches, and a section read
  * there would let an unreviewed change choose what a timer starts.
  */
-import { isMapping, parseConfigText } from "../../shared/config-layers.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { isMapping } from "../../shared/config-layers.ts";
+import { ok } from "../../shared/outcome.ts";
 import {
   type Checked,
   invalid,
   labelsAndAdopt,
   pickup,
+  readSectionWith,
   states,
   text,
   trackerOf,
@@ -535,28 +536,7 @@ export function followupCommandOn(
   return stages.has("followup") ? DEFAULT_FOLLOWUP_COMMAND : null;
 }
 
-/**
- * The configuration file's values, and its `dispatch` section. A file that
- * does not parse as configuration is `unreadable`, with the parser's
- * message as the reason; a section that does not validate is `invalid`.
- */
-export function readSection(
-  file: string | null,
-  where: string,
-): Outcome<
-  { values: Record<string, unknown>; section: DispatchSection },
-  "unreadable" | "invalid"
-> {
-  let values: Record<string, unknown>;
-  try {
-    values = file === null ? {} : parseConfigText(file, where);
-  } catch (error) {
-    return failed(
-      "unreadable",
-      error instanceof Error ? error.message : String(error),
-      error,
-    );
-  }
-  const section = dispatchSection(values);
-  return section.ok ? ok({ values, section: section.value }) : section;
+/** The configuration file's values, and its `dispatch` section. */
+export function readSection(file: string | null, where: string) {
+  return readSectionWith(file, where, dispatchSection);
 }

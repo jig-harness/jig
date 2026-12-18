@@ -15,13 +15,16 @@
 // is itself a finding, so the list only shrinks. The dispatcher's area
 // deletion removes this check with the list.
 //
-// This is a text check of static imports: `import … from`, `export … from`,
-// `import(…)`, `require(…)` and `mock.module(…)` with a relative path. A path
-// the code assembles at run time is not seen.
+// The check parses each source file and reads the imports it finds: `import …
+// from`, `export … from`, `import(…)`, type `import(…)`, `require(…)` and
+// `mock.module(…)` with a relative literal path. A path the code assembles at
+// run time is not seen, and a source file that does not parse, or that is a
+// link, stops the check (exit 2) rather than pass unread.
 //
 // Exit 1 on a finding, 2 when it cannot check.
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
+import { parseSync } from "oxc-parser";
 import { cli } from "../lib/cli.ts";
 import { readRegularFile, repoFiles } from "../lib/files.ts";
 import {
@@ -31,6 +34,7 @@ import {
   reasonedEntries,
   reportFindings,
 } from "../lib/findings.ts";
+import { type AstNode, isNode } from "./check-throws.ts";
 
 const RULE = "retiring-boundary";
 const ALLOW_RULE = "retiring-boundary-allowlist";
@@ -58,12 +62,18 @@ export const REMOVING_ITEMS = [
   "#3657",
 ];
 
-const SOURCE = /\.(?:[cm]?ts|tsx|[cm]?js)$/;
-const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"];
-
-/** A relative module path after `from`, `import`, `require(` or `mock.module(`. */
-const SPECIFIER =
-  /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*|\bmock\.module\(\s*)(["'])(\.{1,2}\/[^"'\n]*)\1/g;
+const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const EXTENSIONS = [
+  "",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
 
 /** One import of a file: the path it names and its line. */
 export interface Import {
@@ -71,25 +81,117 @@ export interface Import {
   line: number;
 }
 
-/** Every relative import of a file's text, with the line it is on. */
-export function importsOf(text: string): Import[] {
+/** The decoded text of a string literal or a template literal with no substitution, else `null`. */
+function literalText(node: unknown): string | null {
+  if (!isNode(node)) return null;
+  if (node.type === "Literal" && typeof node.value === "string")
+    return node.value;
+  if (node.type === "TemplateLiteral") {
+    const quasis = node.quasis;
+    if (!Array.isArray(quasis) || quasis.length !== 1) return null;
+    const cooked = (quasis[0] as { value?: { cooked?: unknown } }).value
+      ?.cooked;
+    return typeof cooked === "string" ? cooked : null;
+  }
+  return null;
+}
+
+const SOURCED = new Set([
+  "ImportDeclaration",
+  "ExportAllDeclaration",
+  "ExportNamedDeclaration",
+  "ImportExpression",
+  "TSImportType",
+]);
+
+/** Whether `callee` is `require` or `mock.module`. */
+function isLoader(callee: unknown): boolean {
+  if (!isNode(callee)) return false;
+  if (callee.type === "Identifier") return callee.name === "require";
+  const object = callee.object;
+  const property = callee.property;
+  return (
+    callee.type === "MemberExpression" &&
+    isNode(object) &&
+    object.name === "mock" &&
+    isNode(property) &&
+    property.name === "module"
+  );
+}
+
+/** The node holding the module path an import-like `node` names, or `null`. */
+function sourceOf(node: AstNode): unknown {
+  if (SOURCED.has(node.type)) return node.source;
+  if (node.type === "TSImportEqualsDeclaration") {
+    const reference = node.moduleReference;
+    return isNode(reference) && reference.type === "TSExternalModuleReference"
+      ? reference.expression
+      : null;
+  }
+  if (node.type === "CallExpression" && isLoader(node.callee))
+    return Array.isArray(node.arguments) ? node.arguments[0] : null;
+  return null;
+}
+
+/** The module path the node names and the offset of that path, or `null` when it is no import. */
+function importedPath(node: AstNode): [string, number] | null {
+  const source = sourceOf(node);
+  const text = literalText(source);
+  return text === null ? null : [text, (source as AstNode).start];
+}
+
+/** The 1-based line of an offset in `text`, by search over its line starts. */
+function lineFinder(text: string): (offset: number) => number {
+  const lineStarts = [0];
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1))
+    lineStarts.push(i + 1);
+  return (offset) => {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if ((lineStarts[mid] as number) <= offset) low = mid;
+      else high = mid - 1;
+    }
+    return low + 1;
+  };
+}
+
+/** The child nodes and lists of `node`, never its parent link. */
+function childrenOf(node: AstNode): unknown[] {
+  return Object.entries(node)
+    .filter(
+      ([key, v]) => key !== "parent" && typeof v === "object" && v !== null,
+    )
+    .map(([, v]) => v);
+}
+
+/**
+ * Every relative import of a file's source, with the line its path is on:
+ * static imports and re-exports, `import(…)`, `require(…)` and
+ * `mock.module(…)` and type `import(…)` whose path is a literal. Comments and strings holding
+ * import-like text are not imports. Throws when the source does not parse,
+ * because a tree recovered from errors could hide an import.
+ */
+export function importsOf(text: string, file = "source.ts"): Import[] {
+  const parsed = parseSync(file, text, { sourceType: "unambiguous" });
+  if (parsed.errors.length > 0)
+    throw new Error(parsed.errors.map((e) => e.message).join("; "));
+  const lineAt = lineFinder(text);
   const found: Import[] = [];
-  const lines = text.split("\n");
-  // A construct split over lines (`import {\n a,\n} from "x"`) names its path
-  // on the last line, so read the text as a whole and place each match.
-  const starts: number[] = [];
-  let offset = 0;
-  for (const line of lines) {
-    starts.push(offset);
-    offset += line.length + 1;
-  }
-  for (const match of text.matchAll(SPECIFIER)) {
-    const at = match.index ?? 0;
-    let line = starts.findIndex((start) => start > at);
-    line = line === -1 ? lines.length : line;
-    found.push({ specifier: match[2] as string, line });
-  }
-  return found;
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (!isNode(value)) return;
+    const path = importedPath(value);
+    if (path !== null && /^\.{1,2}\//.test(path[0]))
+      found.push({ specifier: path[0], line: lineAt(path[1]) });
+    childrenOf(value).forEach(visit);
+  };
+  visit(parsed.program);
+  return found.sort((a, b) => a.line - b.line);
 }
 
 /** Whether a repository path is inside a retiring area. */
@@ -131,7 +233,13 @@ export function importGraph(
   const edges: Edge[] = [];
   for (const path of paths) {
     if (!SOURCE.test(path)) continue;
-    for (const { specifier, line } of importsOf(read(path))) {
+    let imports: Import[];
+    try {
+      imports = importsOf(read(path), path);
+    } catch (error) {
+      throw new Error(`${path}: ${messageOf(error)}`);
+    }
+    for (const { specifier, line } of imports) {
       const to = resolveImport(path, specifier, files);
       if (to !== null) edges.push({ from: path, to, line });
     }
@@ -152,7 +260,7 @@ interface Allowed {
   entry: ReasonedEntry;
 }
 
-const ALLOW_LINE = /^(\S+) -> (\S+)(?: (#\d+))?$/;
+const ALLOW_LINE = /^(.+?) -> (.+?)(?: (#\d+))?$/;
 
 /** The allow list's lines as edges, with a finding for each that does not read. */
 export function readAllowList(content: string): {
@@ -186,7 +294,7 @@ export function readAllowList(content: string): {
       });
       continue;
     }
-    if (entry.reason === "")
+    if (entry.reason.replace(/#\d+/g, "").replace(/[\s:;,.-]+/g, "") === "")
       problems.push({
         ...at,
         problem: `${from} -> ${to} is allowed without a reason`,
@@ -281,19 +389,32 @@ export function chainTo(
   return chain;
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function checkRetiringBoundary(root = "."): number {
   if (!existsSync(join(root, ALLOW_FILE)))
     return couldNotCheck(RULE, `${ALLOW_FILE} is missing under ${root}`);
-  const reason = (error: unknown) =>
-    error instanceof Error ? error.message : String(error);
   let content: string;
   let edges: Edge[];
   try {
     content = readRegularFile(join(root, ALLOW_FILE));
     const paths = repoFiles(root);
+    // The graph classifies a file by its own path, so a source file that is a
+    // link would read as the area it sits in while reaching another.
+    const linked = paths.find(
+      (path) =>
+        SOURCE.test(path) && lstatSync(join(root, path)).isSymbolicLink(),
+    );
+    if (linked !== undefined)
+      return couldNotCheck(
+        RULE,
+        `${linked} is a link; replace it with a regular file`,
+      );
     edges = importGraph(paths, (path) => readRegularFile(join(root, path)));
   } catch (error) {
-    return couldNotCheck(RULE, reason(error));
+    return couldNotCheck(RULE, messageOf(error));
   }
   const kept = keptToRetiring(edges);
   const findings = judge(kept, content);

@@ -1,7 +1,10 @@
 import { parseFollowupSettings } from "../../../followup/scripts/lib/settings.ts";
 import { parseDeclaration } from "../../../../gc/config.ts";
 import { manualOpsLabel } from "../../../../shared/owed-steps.ts";
-import { localSection } from "../../../do-item/scripts/lib/dispatch-section.ts";
+import {
+  LOCAL_SECTION_KEYS,
+  localSection,
+} from "../../../do-item/scripts/lib/dispatch-section.ts";
 import { parkClasses, resolveAutonomy } from "../../../../shared/autonomy.ts";
 import { ExitError } from "../../../../shared/cli.ts";
 import { isMapping as isRecord } from "../../../../shared/config-layers.ts";
@@ -243,7 +246,22 @@ export function skillValidation(
   if (!gc.ok) refuse("gc", gc.failure.reason);
   const dispatch = localSection(config);
   if (!dispatch.ok) refuse("dispatch", dispatch.failure.reason);
-  else if (dispatch.value.labels.enabled) {
+  else {
+    const declared = isRecord(config.dispatch) ? config.dispatch : {};
+    const dispatcherOnly = Object.keys(declared).filter(
+      (key) => !LOCAL_SECTION_KEYS.includes(key),
+    );
+    // The dispatcher's own settings (waits, overlap, pool, redrive and the
+    // rest) are read by `jig dispatch`, which refuses a value it cannot parse;
+    // say so beside the score rather than let silence read as checked.
+    if (dispatcherOnly.length > 0)
+      findings.push({
+        id: "unchecked:dispatch-settings",
+        severity: "info",
+        message: `dispatch.${dispatcherOnly.join(", dispatch.")} ${dispatcherOnly.length === 1 ? "is" : "are"} read by the dispatcher, which checks the value when it ticks; the audit checks the shape the schema describes, not these values`,
+      });
+  }
+  if (dispatch.ok && dispatch.value.labels.enabled) {
     const manualOps = manualOpsLabel(config, dispatch.value.labels.prefix);
     if (!manualOps.ok)
       findings.push({
