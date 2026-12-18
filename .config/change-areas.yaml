@@ -800,6 +800,7 @@ areas:
       - "scripts/area-validation.ts"
       - "scripts/change-areas.ts"
       - "scripts/gates-narrow.ts"
+      - "scripts/gates.ts"
     workspace: []
     impliedBy: []
     deployTier: none

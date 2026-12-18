@@ -9,6 +9,16 @@
  */
 
 /**
+ * Whether two repository-relative directories overlap: one holds the other.
+ * A listed directory overlapping a narrowable suite keeps the suite's ignore
+ * here, so the change-area resolution never narrows a suite into a leg whose
+ * directories overlap it: both sides share this rule.
+ */
+export function dirsOverlap(a: string, b: string): boolean {
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+/**
  * Drop a narrowable suite's ignore pattern from `skipped` when `part`
  * explicitly names a test file inside the suite and no directory in `part`
  * overlaps it: a listed directory above the suite would pull in the whole
@@ -34,8 +44,6 @@ export function effectiveSkipped(
     const glob = new Bun.Glob(pattern);
     if (!files.some((file) => glob.match(file))) return true;
     const suiteDir = pattern.replace(/\*\*$/, "");
-    return dirs.some(
-      (dir) => suiteDir.startsWith(dir) || dir.startsWith(suiteDir),
-    );
+    return dirs.some((dir) => dirsOverlap(dir, suiteDir));
   });
 }

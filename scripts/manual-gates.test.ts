@@ -11,13 +11,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
-import { ownTestDirs } from "./area-validation.ts";
+import { outermost, ownTestDirs } from "./area-validation.ts";
 import { CATALOG, validDocument } from "./change-areas.ts";
 import { gateRun, plan, testStage } from "./gates.ts";
 
-// The residual tools area's own test directories, read from the catalog.
-const TOOLS_TESTS = ownTestDirs(
-  validDocument(join(import.meta.dir, "..")).areas.tools,
+// The residual tools area's own test directories, read from the catalog, in
+// the order the gate set runs them.
+const TOOLS_TESTS = outermost(
+  ownTestDirs(validDocument(join(import.meta.dir, "..")).areas.tools),
 ).map((dir) => `./${dir}`);
 
 const roots: string[] = [];
@@ -177,13 +178,12 @@ test("the touched area's suites run once, even with nested directories", () => {
   // The tools area's own tests reach over tools/formal/, the formal area's.
   const path = join(root, CATALOG);
   const text = readFileSync(path, "utf8");
+  // The tools area's ownTests value, in any scalar form: on its own line or
+  // folded over the more-indented lines after it.
   const tools =
-    /^ {6}ownTests: >-\n {8}bun run test \.\/tools\/blind-reading\/[\s\S]*?\n(?=\n)/m;
+    /^( {2}tools:\n(?:(?! {2}\S).*\n)*? {6}ownTests:)[^\n]*(?:\n {8,}[^\n]*)*/m;
   expect(text).toMatch(tools);
-  writeFileSync(
-    path,
-    text.replace(tools, '      ownTests: "bun run test ./tools/"\n'),
-  );
+  writeFileSync(path, text.replace(tools, '$1 "bun run test ./tools/"'));
   git(root, "commit", "-qam", "nest the tools tests");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
   put(root, "tools/launcher/new.ts");

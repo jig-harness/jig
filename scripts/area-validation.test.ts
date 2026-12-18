@@ -123,6 +123,13 @@ test("own tests take one shape CI can route, and a separate suite names its test
       },
     })[0],
   ).toContain("applies only to a separateSuite");
+  // Own tests inside another area's separate suite would run in no leg.
+  const nested = structuredClone(fixture);
+  (nested.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/ ./long/unit/";
+  expect(ownTestsProblems(nested)).toEqual([
+    "app: validation.ownTests directory ./long/unit/ lies inside long's separate suite ./long/, which every gate-set leg skips",
+  ]);
 });
 
 test("the separate suites are the own tests of the areas the catalog marks, and follow an edit to it", () => {
@@ -416,7 +423,23 @@ test("a narrowReach separate suite runs a few reached tests in the gate-set leg,
   expect(ownMatrix).toEqual({ include: [{ part: "checks" }] });
   expect(
     ciAreas(["long"], plan(["long/x.ts"], narrow), narrow, few, ownMatrix),
-  ).toEqual(["long"]);
+  ).toEqual(["long"]); // A leg directory overlapping the suite keeps its ignore in the gate set,
+  // so the suite is not narrowed and its own job runs the reached test.
+  const overlapping = structuredClone(narrow);
+  (overlapping.areas.app?.validation as Record<string, unknown>).ownTests =
+    "bun run test ./app/ ./long/unit/";
+  const inner = reachOf("long/integration/a.test.ts");
+  const innerMatrix = ciMatrix(
+    plan(files, overlapping),
+    files,
+    overlapping,
+    () => 3,
+    inner,
+  );
+  expect(testsOf(innerMatrix)[0]?.paths).toBe("./app/ ./long/unit/");
+  expect(
+    ciAreas(["app"], plan(files, overlapping), overlapping, inner, innerMatrix),
+  ).toEqual(["app", "long"]);
 });
 
 test("the deepest plan, or a change every test run loads, runs the whole suite and every separate suite", () => {
@@ -566,6 +589,17 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
   expect(reachedDrive.length).toBeGreaterThan(0);
   expect(reachedDrive.length).toBeLessThanOrEqual(MAX_NARROW_SEPARATE_TESTS);
   expect(drivePaths).toEqual(reachedDrive);
+  // Known dependents, named apart from the walk, so a walker that drops one
+  // cannot shrink both sides together. Built in parts, as above.
+  const driveTest = (name: string) =>
+    `./plugin/skills/drive-pr/__tests__/${name}.${"test"}.ts`;
+  expect(drivePaths).toEqual(
+    expect.arrayContaining(
+      ["decision-digest", "drive-state-database", "ledger-driver"].map(
+        driveTest,
+      ),
+    ),
+  );
   expect(areas).not.toContain("drive-pr");
   expect(seedAreas).not.toContain("drive-pr");
   // A change directly under plugin/skills/drive-pr/ still runs all drive-pr shards.
@@ -607,6 +641,22 @@ test.each([
         expect(path).toMatch(/^\.\/(?:tools\/)?packages\//);
   },
 );
+
+test("on Jig's catalog a protocol change also runs the packages that depend on it", () => {
+  const plan = planOf(pkgFile("protocol", "src/index.ts"));
+  expect(plan.areas).toEqual(
+    expect.arrayContaining(["package-protocol", "package-dispatcher"]),
+  );
+  const paths = testsOf(plan.matrix).flatMap(
+    (leg) => leg.paths?.split(" ") ?? [],
+  );
+  expect(paths).toEqual(
+    expect.arrayContaining([
+      `./${"packages"}/dispatcher/`,
+      "./tools/packages/",
+    ]),
+  );
+});
 
 test("on Jig's catalog negative controls still select real importers, drive-pr spawns and cross-boundary imports", () => {
   // 1. A test importing a package's replay handler.
@@ -694,6 +744,7 @@ test("on Jig's catalog changes to the catalog or test-selection code run the ful
     "scripts/area-validation.ts",
     "scripts/change-areas.ts",
     "scripts/gates-narrow.ts",
+    "scripts/gates.ts",
   ]) {
     const plan = planOf(file);
     expect(testsOf(plan.matrix)).toEqual(wholeSuite);

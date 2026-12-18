@@ -36,6 +36,7 @@ import {
   matchSeedAreas,
   matchesGlob,
 } from "../plugin/skills/change-areas/scripts/lib/resolve.ts";
+import { dirsOverlap } from "./gates-narrow.ts";
 import { TEST_FILE, type TestReach } from "./test-reach.ts";
 
 /** One directory step of a path inside the repository: never `.` or `..`. */
@@ -108,6 +109,30 @@ export function ownTestsProblems(catalog: SharedCatalog): string[] {
       problems.push(
         `${id}: validation.narrowReach applies only to a separateSuite`,
       );
+  }
+  problems.push(...nestedOwnTestsProblems(catalog));
+  return problems;
+}
+
+/**
+ * An area's own tests may not sit inside another area's separate suite: every
+ * gate-set leg skips the suite's directory, and the suite's job runs only when
+ * its own area is owed, so those tests would run nowhere.
+ */
+function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
+  const entries = Object.entries(catalog.areas);
+  const suites = entries
+    .filter(([, area]) => area.validation?.separateSuite === true)
+    .flatMap(([id, area]) => ownTestDirs(area).map((dir) => ({ id, dir })));
+  const problems: string[] = [];
+  for (const [id, area] of entries) {
+    if (area.validation?.separateSuite === true) continue;
+    for (const dir of ownTestDirs(area))
+      for (const suite of suites)
+        if (suite.id !== id && dir.startsWith(suite.dir))
+          problems.push(
+            `${id}: validation.ownTests directory ./${dir} lies inside ${suite.id}'s separate suite ./${suite.dir}, which every gate-set leg skips`,
+          );
   }
   return problems;
 }
@@ -344,13 +369,15 @@ function resolvedAreaIds(files: string[], catalog: SharedCatalog): Set<string> {
 /**
  * Separate suites whose reached tests can run directly in the gate-set test
  * legs instead of starting their own CI jobs: declared `narrowReach`, not
- * already resolved for the change, and holding at most
- * `MAX_NARROW_SEPARATE_TESTS` reached tests.
+ * already resolved for the change, overlapping none of the leg's directories
+ * `legDirs` (the gate set keeps such a suite's ignore, `effectiveSkipped`),
+ * and holding at most `MAX_NARROW_SEPARATE_TESTS` reached tests.
  */
 function narrowedSeparateAreas(
   resolved: ReadonlySet<string>,
   catalog: SharedCatalog,
   reach: TestReach,
+  legDirs: string[],
 ): Set<string> {
   const narrowed = new Set<string>();
   for (const [id, area] of Object.entries(catalog.areas)) {
@@ -361,6 +388,8 @@ function narrowedSeparateAreas(
     )
       continue;
     const dirs = ownTestDirs(area);
+    if (legDirs.some((leg) => dirs.some((dir) => dirsOverlap(leg, dir))))
+      continue;
     const hits = reach.tests.filter((file) => isUnder(file, dirs));
     if (hits.length > 0 && hits.length <= MAX_NARROW_SEPARATE_TESTS)
       narrowed.add(id);
@@ -384,9 +413,10 @@ function matrixTestPaths(matrix: Matrix): Set<string> {
  * test files outside them (as many legs as those files call for, up to
  * `MAX_SHARDS`), and the checks leg alone when no test is selected. A
  * dependent test in a separate suite runs in that suite's job (`ciAreas`),
- * except when the suite is `narrowReach`, was not itself resolved, and holds
- * at most `MAX_NARROW_SEPARATE_TESTS` reached tests, which run in the test
- * legs instead. A list of paths a leg cannot carry runs every shard.
+ * except when the suite is `narrowReach`, was not itself resolved, overlaps
+ * none of the leg's directories, and holds at most
+ * `MAX_NARROW_SEPARATE_TESTS` reached tests, which run in the test legs
+ * instead. A list of paths a leg cannot carry runs every shard.
  * `countTests` counts the test files under the directories outside the
  * skipped separate suites' directories, which the leg leaves out.
  */
@@ -400,7 +430,7 @@ export function ciMatrix(
   if (owesWholeSuite(plan, catalog, reach)) return fullMatrix();
   const dirs = ciTestDirs(files, catalog);
   const resolved = resolvedAreaIds(files, catalog);
-  const narrowed = narrowedSeparateAreas(resolved, catalog, reach);
+  const narrowed = narrowedSeparateAreas(resolved, catalog, reach, dirs);
   const suites = Object.entries(catalog.areas).filter(
     ([, area]) => area.validation?.separateSuite === true,
   );
