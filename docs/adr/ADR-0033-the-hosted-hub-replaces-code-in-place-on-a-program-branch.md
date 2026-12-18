@@ -133,6 +133,11 @@ The forces:
     required: the branch's configuration drops the review evidence the drive
     and the pre-merge procedure wait for, so a drive does not wait on a
     reviewer the branch does not require.
+  - *Follow-up.* The follow-up skill plans the release arm whenever a
+    changelog is configured, and Jig's website arm has no branch condition, so
+    both would be filed against `main` for a program merge. The follow-up
+    becomes branch-aware, or the two arms are recorded as owed at integration
+    by a durable, settled-once record, before the first program merge.
   - *Round budget.* Program drives are armed with the per-invocation
     round override (`--max-rounds 4`) or the branch's configuration, since
     the existing drive-wide setting is longer.

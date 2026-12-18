@@ -169,11 +169,14 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    maintenance. What it finds to fix is filed as one item, which a follow-up
    pull request takes up. A contributor's pull request owes nothing here;
    the maintainer who merges it runs this step. A program pull request
-   merged into `hub-1.0` settles only the arms that do not need `main`: the
+   merged into `hub-1.0` owes the arms that do not need `main`: the
    tracker item and deferred findings, the out-of-tree steps and live
    verification. The release tag and the website arm wait for the merge of
    the program to `main`, since the release and website workflows run from
-   there.
+   there. Until the follow-up is branch-aware (a prerequisite in
+   [ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)),
+   a maintainer settles those two arms by hand and records them as owed at
+   integration, instead of letting the follow-up file them against `main`.
 
 **A host that drives Jig opts in.** Jig's pull requests edit its own skills
 under `.claude/skills/**`, and a pass started without a terminal is denied every
