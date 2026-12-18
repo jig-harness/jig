@@ -96,6 +96,8 @@ describe("the page's words", () => {
             ).match(SAYS_TRACKER);
             expect({ view, popped }).toEqual({ view, popped: null });
             await page.keyboard.press("Escape");
+            // Off every identity, so the next click's scroll cannot slide another under the pointer and open its hover hint.
+            await page.mouse.move(0, 0);
             await until(
               "the popover closed",
               async () => (await page.locator(".pop").count()) === 0,
