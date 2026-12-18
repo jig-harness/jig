@@ -41,6 +41,7 @@ describe("the counted release re-run case", () => {
     "ignoreOwnerGeneration",
     "ignoreRerunBudget",
     "ignoreRunExclusivity",
+    "ignoreSourceRecheck",
   ] as const)
     test(`fails a candidate with ${fault}`, () => {
       expect(

@@ -17,6 +17,7 @@ const release = (facts: Partial<ReleaseFacts> = {}): ReleaseFacts => ({
 const view = (facts: Partial<RerunView> = {}): RerunView => ({
   release: release(),
   authorizedReruns: 1,
+  currentAttempt: 1,
   ownerGeneration: 1,
   held: false,
   blocked: [],
@@ -32,7 +33,11 @@ const request = (facts: Partial<RerunRequest> = {}): RerunRequest => ({
 
 /** The view of a run whose authorization was counted at `observed`. */
 const pinnedAt = (observed: number, facts: Partial<RerunView> = {}) =>
-  view({ authorizedReruns: pinnedReruns(observed), ...facts });
+  view({
+    authorizedReruns: pinnedReruns(observed),
+    currentAttempt: observed,
+    ...facts,
+  });
 
 describe("counted release re-runs", () => {
   test("an authorization pins the run's authorized re-runs to its observed attempt", () => {
@@ -61,6 +66,18 @@ describe("counted release re-runs", () => {
     expect(rerunRefusal(request({ runAttempt: 3 }), pinnedAt(2))).toBe(
       "budget-exhausted",
     );
+  });
+
+  test("a pin sends no re-run of an attempt the run has moved past", () => {
+    for (const stale of [1, 2])
+      expect(rerunRefusal(request({ runAttempt: stale }), pinnedAt(3))).toBe(
+        "stale-attempt",
+      );
+    expect(
+      rerunRefusal(request({ runAttempt: 2 }), pinnedAt(3), {
+        ignoreSourceRecheck: true,
+      }),
+    ).toBe(null);
   });
 
   test("a run with no counted authorization is not re-run", () => {

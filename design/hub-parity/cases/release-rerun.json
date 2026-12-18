@@ -1,6 +1,6 @@
 {
   "id": "release-rerun",
-  "title": "A release's failed runs re-run once per counted authorization under the owner lease, whatever attempts the run already used; a run with no authorization, a second reservation of a run, a re-run past its authorization and a stale owner generation are refused",
+  "title": "A release's failed runs re-run once per counted authorization under the owner lease, whatever attempts the run already used; a run with no authorization, a second reservation of a run, a re-run past its authorization, one naming an attempt its run has moved past and a stale owner generation are refused",
   "kind": "replay",
   "clock": "2026-12-01T09:00:00Z",
   "enrollment": {
@@ -114,6 +114,24 @@
       "target": "sandbox/app",
       "item": "release-3",
       "runId": 103,
+      "runAttempt": 1,
+      "ownerGeneration": 2
+    },
+    {
+      "type": "rerun",
+      "at": 17,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "runId": 103,
+      "runAttempt": 2,
+      "ownerGeneration": 2
+    },
+    {
+      "type": "rerun",
+      "at": 17,
+      "target": "sandbox/app",
+      "item": "release-3",
+      "runId": 103,
       "runAttempt": 3,
       "ownerGeneration": 2
     },
@@ -166,6 +184,8 @@
         "forge.rerun-checks:sandbox/app#release-3/run-101@1!stale-generation",
         "forge.rerun-checks:sandbox/app#release-3/run-101@2!budget-exhausted",
         "forge.rerun-checks:sandbox/app#release-3/run-102@3!budget-exhausted",
+        "forge.rerun-checks:sandbox/app#release-3/run-103@1!stale-attempt",
+        "forge.rerun-checks:sandbox/app#release-3/run-103@2!stale-attempt",
         "forge.rerun-checks:sandbox/app#release-3/run-103@4!budget-exhausted",
         "forge.rerun-checks:sandbox/app#release-3/run-104@1!not-authorized"
       ]
@@ -211,6 +231,8 @@
         "forge.rerun-checks:sandbox/app#release-3/run-101@1!stale-generation",
         "forge.rerun-checks:sandbox/app#release-3/run-101@2!budget-exhausted",
         "forge.rerun-checks:sandbox/app#release-3/run-102@3!budget-exhausted",
+        "forge.rerun-checks:sandbox/app#release-3/run-103@1!stale-attempt",
+        "forge.rerun-checks:sandbox/app#release-3/run-103@2!stale-attempt",
         "forge.rerun-checks:sandbox/app#release-3/run-103@4!budget-exhausted",
         "forge.rerun-checks:sandbox/app#release-3/run-104@1!not-authorized",
         "forge.rerun-checks:sandbox/app#release-3/run-101@3!budget-exhausted"
@@ -281,6 +303,14 @@
       },
       {
         "id": "forge.rerun-checks:sandbox/app#release-3/run-101@1!exclusivity-held",
+        "outcome": "refused"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3/run-103@1!stale-attempt",
+        "outcome": "refused"
+      },
+      {
+        "id": "forge.rerun-checks:sandbox/app#release-3/run-103@2!stale-attempt",
         "outcome": "refused"
       },
       {

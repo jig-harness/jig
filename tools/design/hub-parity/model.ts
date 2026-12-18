@@ -198,6 +198,8 @@ class Hub {
   readonly owners = new Map<string, number>();
   /** Each failed run's `authorizedReruns`, pinned by its latest counted authorization (release-rerun.ts). */
   readonly pins = new Map<string, number>();
+  /** Each failed run's attempt as the source shows it now (release-rerun.ts). */
+  readonly attempts = new Map<string, number>();
   /** Refused re-run requests, in order, each named once by its re-run and reason. */
   readonly refused = new Set<string>();
   grants: Record<string, Set<string>>;
@@ -357,6 +359,11 @@ class Hub {
     if (!this.enrolled(event.target)) return;
     const run = runOf(`${event.target}#${event.item}`, event.runId);
     this.pins.set(run, pinnedReruns(event.runAttempt));
+    // A run's attempt only grows; an authorization counted late never moves it back.
+    this.attempts.set(
+      run,
+      Math.max(this.attempts.get(run) ?? 1, event.runAttempt),
+    );
   }
 
   /** Admit a re-run of one failed run while its attempt is within its pinned authorization, under the target's current owner generation, refusing the rest. */
@@ -365,11 +372,13 @@ class Hub {
     const work = `${event.target}#${event.item}`;
     const key = rerunKey(work, event.runId, event.runAttempt);
     const release = this.items.get(work);
+    const run = runOf(work, event.runId);
     const reason = rerunRefusal(
       event,
       {
         release,
-        authorizedReruns: this.pins.get(runOf(work, event.runId)),
+        authorizedReruns: this.pins.get(run),
+        currentAttempt: this.attempts.get(run) ?? 1,
         ownerGeneration: this.owners.get(event.target) ?? 1,
         held: this.sent.has(key),
         blocked:
@@ -383,8 +392,10 @@ class Hub {
       },
       this.faults,
     );
-    if (reason === null) this.deliver(key, event.target);
-    else this.refused.add(refusalKey(key, reason));
+    if (reason === null) {
+      this.deliver(key, event.target);
+      this.attempts.set(run, event.runAttempt + 1);
+    } else this.refused.add(refusalKey(key, reason));
   }
 
   ask(item: Item): void {

@@ -16,6 +16,13 @@
  * failure, a cancelled check's retry, or the release workflow's own automatic
  * retries. A pin of `N + 1` would admit two, and `N - 1` none.
  *
+ * The hub's rule alone admits any unreserved attempt up to the pin, and the
+ * attempts before `N` ran in the release workflow, outside the hub's records.
+ * `forge.write`'s fresh source recheck binds the reservation to the run: the
+ * owner host re-reads the run before sending and sends nothing for a
+ * reservation naming an attempt the run has moved past (`stale-attempt`), so
+ * an authorization at `N` sends only the re-run at `N`.
+ *
  * The hub also refuses a second reservation of the same run and attempt
  * (`exclusivity-held`) and one from a stale owner generation
  * (`stale-generation`). A run with no counted authorization gets no
@@ -36,6 +43,7 @@ export const RERUN_REFUSALS = [
   "stale-generation",
   "budget-exhausted",
   "exclusivity-held",
+  "stale-attempt",
 ] as const;
 export type RerunRefusal = (typeof RERUN_REFUSALS)[number];
 
@@ -58,6 +66,8 @@ export interface RerunView {
   release: ReleaseFacts | undefined;
   /** The run's `authorizedReruns`, pinned by its latest counted authorization; absent when none was counted. */
   authorizedReruns: number | undefined;
+  /** The run's attempt the source shows now: the latest authorization's, or one past the latest sent re-run. */
+  currentAttempt: number;
   ownerGeneration: number;
   /** Whether a reservation for this run and attempt is already held or sent. */
   held: boolean;
@@ -69,6 +79,7 @@ export interface RerunFaults {
   ignoreOwnerGeneration?: boolean;
   ignoreRerunBudget?: boolean;
   ignoreRunExclusivity?: boolean;
+  ignoreSourceRecheck?: boolean;
 }
 
 /**
@@ -81,7 +92,7 @@ export function pinnedReruns(observedAttempt: number): number {
   return observedAttempt;
 }
 
-/** Why the hub refuses `request`, or `null` when it admits the re-run. */
+/** Why the hub refuses `request`, or the owner host's fresh source recheck sends nothing for it; `null` when the re-run is sent. */
 export function rerunRefusal(
   request: RerunRequest,
   view: RerunView,
@@ -108,6 +119,11 @@ export function rerunRefusal(
     return "budget-exhausted";
   if (faults.ignoreRunExclusivity !== true && view.held)
     return "exclusivity-held";
+  if (
+    faults.ignoreSourceRecheck !== true &&
+    request.runAttempt < view.currentAttempt
+  )
+    return "stale-attempt";
   return null;
 }
 

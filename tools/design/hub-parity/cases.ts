@@ -803,7 +803,8 @@ function hubOutage(c: Case): boolean {
 /**
  * A counted re-run: one assertion shows a sent re-run refused when reserved
  * again for the same run and attempt, and the same release refused a re-run
- * past its authorized re-runs and one from a stale owner generation.
+ * past its authorized re-runs, one naming an attempt its run has moved past
+ * and one from a stale owner generation.
  */
 function countsReleaseReruns(c: Case): boolean {
   return c.events.some((e) => {
@@ -822,6 +823,7 @@ function countsReleaseReruns(c: Case): boolean {
         return (
           refused.includes(`${sent}!exclusivity-held`) &&
           ofWork("budget-exhausted") &&
+          ofWork("stale-attempt") &&
           ofWork("stale-generation")
         );
       });
