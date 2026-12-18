@@ -700,6 +700,17 @@ and [change quality](hub-quality-assessment.md#before-generating-validators).
    retry and a missing bill. Show which results can still be established
    after replay and which must be withheld. Resolve gaps in required facts
    before proceeding.
+4. Freeze the reconciled inputs as the
+   [contract input set](../GLOSSARY.md#contract-input-set)
+   ([`contract-inputs.json`](hub-protocol/contract-inputs.json)) and run the
+   [contract freeze gate](../GLOSSARY.md#contract-freeze-gate)
+   (`bun tools/design/verify-hub-freeze.ts`). It blocks generation while a
+   required fact is deferred, an input changed without regenerating the
+   set, a stored record family is unregistered, a required workflow is
+   missing, a conflict is open or a
+   [review page regression](hub-protocol/page-admission-cases.json) fails.
+   A fact the first deployment needs, such as a time only the hub
+   observes, cannot be deferred.
 
 This checkpoint concerns evidence available from the first deployment.
 The proposed assessment trials run offline. Their results cannot change
@@ -748,9 +759,12 @@ the bill for A is missing and the failed attempt's report is partial.
 Variations drop the first transition, the second merge, the acceptance
 and each check observation, and each withholds only the measures that
 need it. The [fact matrix](hub-storage/fact-matrix.md) lists the facts with
-no field or column today, to settle before generating the shared
-contracts. Require implementation tests for adapter trust, real source
-coverage, revocation and interrupted replay before trusting such results.
+no field or column today. The contract input set records each Deferred
+row with the measure it withholds and the step (`settledBy`) that settles
+it; an Unsupported row names the measure it withholds and remains
+unsupported until an authorized producer exists. Require implementation
+tests for adapter trust, real source coverage, revocation and interrupted
+replay before trusting such results.
 
 ## Build order
 
@@ -760,7 +774,7 @@ proceed in parallel where the table identifies separate tracks.
 | Step | Work and completion condition |
 | --- | --- |
 | Foundations | Land the reviewed designs and shared contract together. Then check [isolated package builds](hub-verification.md#how-to-build-and-release) and record [workflow parity](#proving-parity-before-the-cutover) cases in parallel. Include both clean startup and exclusion of overlapping writers. |
-| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. |
+| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. Complete when the [contract freeze gate](../tools/design/verify-hub-freeze.ts) passes on a versioned [contract input set](hub-protocol/contract-inputs.json). |
 | Shared contracts | Generate validators and clients for each audience while independently modeling interleavings and proving the [safety rules](hub-verification.md#which-rules-to-prove). Replay those cases against each implementation as it arrives. |
 | Authority | Build SQLite decisions, the independent recovery log and replay controls alongside enrollment, grants and extraction of the standalone harness. Exercise recovery before accepting live state. |
 | Live state | Build source intake, Work and Merge projections and authorized feeds. Compare [read models](hub-storage/README.md#choosing-a-snapshot-representation) on both engines before settling the physical layout. In parallel capture the original measurements and attribution. |
