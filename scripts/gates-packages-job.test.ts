@@ -132,11 +132,13 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
     .find((run) => run.includes("bun run packages"));
   expect(packagesRun).toBeDefined();
   // A pull request compares with its own base branch, a push with the tip the
-  // branch had before the push, and a push without one (a new branch) with
-  // main's.
+  // branch had before the push (failing when that tip cannot be loaded or is
+  // not an ancestor), and a new branch with main's.
   expect(packagesRun).toContain('bun run packages --base "origin/$BASE_REF"');
   expect(packagesRun).toContain('bun run packages --all --base "$BEFORE_SHA"');
-  expect(packagesRun).toContain("bun run packages --all\n");
+  expect(packagesRun).toContain("git merge-base --is-ancestor");
+  expect(packagesRun).toContain("git fetch --no-tags origin");
+  expect(packagesRun).toMatch(/bun run packages --all\n/);
 
   const gatesJob = wf.jobs.gates;
   expect(gatesJob?.needs).toContain("packages");

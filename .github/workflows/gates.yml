@@ -473,12 +473,15 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-${{ hashFiles('packages/**') }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-
-      # A push checks everything (--all) and compares obligations with the
-      # tip the branch had before the push, so an obligation added by one push
-      # and removed by a later one is seen; a new branch or a rewritten
-      # history has no such tip and falls back to main's. A pull request
-      # compares with the tip of its own base branch, which is main's for a
-      # change to main and hub-1.0's for a change to the program branch.
+      # A push checks everything (--all) and compares obligations with the tip
+      # the branch had before the push, so an obligation added by one push and
+      # removed by a later one is seen. Only a new branch has no such tip and
+      # takes main's as the base. A previous tip the checkout cannot load, or
+      # one that is not an ancestor of the pushed tip (a rewritten history,
+      # which `--base` would resolve to a common ancestor), fails the check
+      # rather than comparing with something else. A pull request compares with
+      # the tip of its own base branch, which is main's for a change to main
+      # and hub-1.0's for a change to the program branch.
       - name: Run package boundary checks
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -489,11 +492,15 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
             bun run packages --base "origin/$BASE_REF"
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ] \
-            && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            bun run packages --all --base "$BEFORE_SHA"
-          else
+          elif [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = 0000000000000000000000000000000000000000 ]; then
             bun run packages --all
+          else
+            git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
+              || git fetch --no-tags origin "$BEFORE_SHA" \
+              || { echo "::error::the previous tip $BEFORE_SHA cannot be loaded, so obligations cannot be compared with it"; exit 1; }
+            git merge-base --is-ancestor "$BEFORE_SHA" HEAD \
+              || { echo "::error::the previous tip $BEFORE_SHA is not an ancestor of the pushed tip (rewritten history), so obligations cannot be compared with it"; exit 1; }
+            bun run packages --all --base "$BEFORE_SHA"
           fi
       - name: Upload selection-audit failure records
         if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
