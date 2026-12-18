@@ -538,7 +538,8 @@ observed test or package task failure against what the merged pull request's
 narrowed selection ran (and weekly replays recent merged pull requests against
 their full runs on `main`), reporting misses in the run summary and opening or
 updating a high-priority tracking issue (its type and Priority field are set
-natively, and a failed update is reported). Evidence that cannot be read never
+natively, a failed update is reported, and the next miss sets a field the
+issue still lacks without touching one a person set). Evidence that cannot be read never
 reads as clean: a failed job that never started or wrote no record, a test
 file that failed to load, an abnormal test exit, and a package failure whose
 task could not be named each leave the daily audit unverified and its step

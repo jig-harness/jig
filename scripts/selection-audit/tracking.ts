@@ -69,6 +69,17 @@ export interface SelectionTrackingPort {
     content: SelectionIssueContent,
     signal?: AbortSignal,
   ): Promise<string[]>;
+  /**
+   * Set the native fields an already open issue lacks, as its own bounded
+   * step: a create interrupted between the issue and its fields leaves one
+   * that only ever gets comments. A field someone has set, to any value, is
+   * theirs and stays; what could not be read or set comes back as warnings.
+   */
+  repairFields?(
+    issue: TrackerIssue,
+    content: SelectionIssueContent,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
 }
 
 export interface SelectionTrackingInput {
@@ -83,7 +94,7 @@ export interface SelectionTrackingInput {
 export interface SelectionTrackingResult {
   action: "created" | "commented" | "unchanged";
   issue?: TrackerIssue;
-  /** Native type or priority updates that failed on a created issue. */
+  /** Native type or priority updates that failed on the tracking issue. */
   warnings?: string[];
 }
 
@@ -128,6 +139,13 @@ export async function reconcileSelectionMissIssue(
   deadlineMs = TRACKER_DEADLINE_MS,
 ): Promise<SelectionTrackingResult> {
   if (!input.hasMiss) return { action: "unchanged" };
+  const content: SelectionIssueContent = {
+    title: input.title ?? SELECTION_AUDIT_TITLE,
+    body: `${SELECTION_AUDIT_MARKER}\n\n${input.report}`,
+    labels: input.labels ?? SELECTION_AUDIT_LABELS,
+    type: input.type ?? "Bug",
+    priority: input.priority ?? "High",
+  };
   const listed = await runBounded(deadlineMs, "listing", (signal) =>
     port.listOpen(signal),
   );
@@ -136,23 +154,22 @@ export async function reconcileSelectionMissIssue(
     await runBounded(deadlineMs, "comment", (signal) =>
       port.comment(existing.id, input.report, signal),
     );
-    return { action: "commented", issue: existing };
+    const warnings = await fieldStep(port, "repairFields", existing, content);
+    return {
+      action: "commented",
+      issue: existing,
+      ...(warnings.length ? { warnings } : {}),
+    };
   }
-  const content: SelectionIssueContent = {
-    title: input.title ?? SELECTION_AUDIT_TITLE,
-    body: `${SELECTION_AUDIT_MARKER}\n\n${input.report}`,
-    labels: input.labels ?? SELECTION_AUDIT_LABELS,
-    type: input.type ?? "Bug",
-    priority: input.priority ?? "High",
-  };
   const created = await runBounded(deadlineMs, "create", (signal) =>
     port.create(content, signal),
   );
   const { warnings: createWarnings = [], nodeId, ...issue } = created;
   const warnings = [
     ...createWarnings,
-    ...(await setCreatedFields(
+    ...(await fieldStep(
       port,
+      "setFields",
       { ...issue, ...(nodeId ? { nodeId } : {}) },
       content,
     )),
@@ -164,19 +181,20 @@ export async function reconcileSelectionMissIssue(
   };
 }
 
-/** The field updates of a created issue, each failure (a spent budget too) a warning. */
-async function setCreatedFields(
+/** One field step of the tracking issue, each failure (a spent budget too) a warning. */
+async function fieldStep(
   port: SelectionTrackingPort,
+  step: "setFields" | "repairFields",
   issue: CreatedSelectionIssue,
   content: SelectionIssueContent,
 ): Promise<string[]> {
-  if (!port.setFields) return [];
+  const work = port[step];
+  if (!work) return [];
   try {
     return await runBounded(
       FIELD_UPDATE_DEADLINE_MS,
       "field update",
-      (signal) =>
-        port.setFields?.(issue, content, signal) ?? Promise.resolve([]),
+      (signal) => work.call(port, issue, content, signal),
     );
   } catch (error) {
     return [
@@ -302,6 +320,73 @@ function updatedIssueId(answer: Record<string, unknown>): unknown {
   return at;
 }
 
+const READ_PRIORITY = `query SelectionAuditFields($id: ID!, $first: Int!) {
+  node(id: $id) { ... on Issue { issueFieldValues(first: $first) {
+    pageInfo { hasNextPage }
+    nodes { __typename ... on IssueFieldSingleSelectValue { field { ... on IssueFieldSingleSelect { name } } } }
+  } } }
+}`;
+
+/** How many field values one read asks for; a longer list is not read as lacking a field. */
+const FIELD_VALUES_READ = 25;
+
+/** What an open tracking issue already has set natively, or why that could not be read. */
+type FieldState =
+  | { typed: boolean; nodeId: string; priority: "set" | "unset" }
+  | { problem: string };
+
+function readFieldState(call: Call, issuePath: string): FieldState {
+  const got = call([issuePath]);
+  const issue = got.ok ? parseJson(got.stdout) : undefined;
+  if (!isRecord(issue) || typeof issue.node_id !== "string")
+    return {
+      problem: `reading the issue's native fields failed: ${got.ok ? "unreadable response" : got.stderr.trim() || "no detail"}`,
+    };
+  const read = call([
+    "graphql",
+    "-f",
+    `query=${READ_PRIORITY}`,
+    "-f",
+    `id=${issue.node_id}`,
+    "-F",
+    `first=${FIELD_VALUES_READ}`,
+  ]);
+  const priority = read.ok ? priorityState(read.stdout) : undefined;
+  if (!priority)
+    return {
+      problem: `reading the issue's ${PRIORITY_FIELD} field failed: ${read.ok ? "unreadable response" : read.stderr.trim() || "no detail"}`,
+    };
+  return {
+    typed: isRecord(issue.type),
+    nodeId: issue.node_id,
+    priority,
+  };
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a field-values answer holds a Priority value; unreadable, or too long to be sure, is neither. */
+function priorityState(stdout: string): "set" | "unset" | undefined {
+  const answer = parseJson(stdout);
+  let values: unknown = answer;
+  for (const key of ["data", "node", "issueFieldValues"])
+    values = isRecord(values) ? values[key] : undefined;
+  if (!isRecord(values) || !Array.isArray(values.nodes)) return undefined;
+  const named = values.nodes.some((node) => {
+    const field = isRecord(node) ? node.field : undefined;
+    return isRecord(field) && field.name === PRIORITY_FIELD;
+  });
+  if (named) return "set";
+  const more = isRecord(values.pageInfo) && values.pageInfo.hasNextPage;
+  return more === false ? "unset" : undefined;
+}
+
 /**
  * GitHub implementation of `SelectionTrackingPort`. Reuses `githubTracking`
  * for listing and commenting, and creates new issues with configured labels,
@@ -343,6 +428,21 @@ export function githubSelectionTracking(
           `GitHub issue create failed: ${created.stderr}`,
         );
       return parseCreatedIssue(created.stdout);
+    },
+    async repairFields(issue, content, signal) {
+      const call = withinDeadline(
+        api,
+        signal,
+        (message) => new SelectionTrackingError(message),
+      );
+      const state = readFieldState(call, `${endpoint}/${issue.id}`);
+      if ("problem" in state) return [state.problem];
+      return [
+        ...(state.typed ? [] : setType(call, endpoint, issue.id, content.type)),
+        ...(state.priority === "unset"
+          ? setPriority(call, state.nodeId, content.priority)
+          : []),
+      ];
     },
     async setFields(issue, content, signal) {
       const call = withinDeadline(

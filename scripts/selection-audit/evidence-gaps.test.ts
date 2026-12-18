@@ -393,6 +393,104 @@ describe("the tracking issue's native fields", () => {
   });
 });
 
+describe("an open tracking issue that lacks native fields", () => {
+  const issue = { id: "7", title: "t", body: "b" };
+  const content = {
+    title: "t",
+    body: "b",
+    labels: [],
+    type: "Bug",
+    priority: "High" as const,
+  };
+  const repaired = (
+    state: { type: unknown; values: unknown },
+    graphqlRead = true,
+  ) => {
+    const calls: string[][] = [];
+    const api: GhTransport = (args) => {
+      calls.push(args);
+      if (args[0] === "repos/example/repo/issues/7" && !args.includes("PATCH"))
+        return {
+          ok: true,
+          stdout: JSON.stringify({ node_id: "I_node", type: state.type }),
+          stderr: "",
+        };
+      if (args[0] === "repos/example/repo/issues/7")
+        return { ok: true, stdout: "{}", stderr: "" };
+      const query = args.find((a) => a.startsWith("query=")) ?? "";
+      if (query.includes("issueFieldValues"))
+        return graphqlRead
+          ? { ok: true, stdout: JSON.stringify(state.values), stderr: "" }
+          : { ok: false, stdout: "", stderr: "HTTP 502" };
+      return {
+        ok: true,
+        stdout: '{"data":{"updateIssue":{"issue":{"id":"I_node"}}}}',
+        stderr: "",
+      };
+    };
+    const port = githubSelectionTracking("example/repo", "bot", api);
+    return port
+      .repairFields?.(issue, content)
+      .then((warnings) => ({ warnings, calls }));
+  };
+  const values = (nodes: unknown[], more = false) => ({
+    data: {
+      node: { issueFieldValues: { pageInfo: { hasNextPage: more }, nodes } },
+    },
+  });
+  const priority = {
+    __typename: "IssueFieldSingleSelectValue",
+    field: { name: "Priority" },
+  };
+
+  test("a missing type and priority are set", async () => {
+    const out = await repaired({ type: null, values: values([]) });
+    expect(out?.warnings).toEqual([]);
+    expect(out?.calls.some((c) => c.includes("PATCH"))).toBe(true);
+    expect(out?.calls.some((c) => c.includes("field=Priority"))).toBe(true);
+  });
+
+  test("a field someone set is left as it is", async () => {
+    const out = await repaired({
+      type: { name: "Task" },
+      values: values([priority]),
+    });
+    expect(out?.warnings).toEqual([]);
+    expect(out?.calls.some((c) => c.includes("PATCH"))).toBe(false);
+    expect(out?.calls.some((c) => c.includes("field=Priority"))).toBe(false);
+  });
+
+  test("an unreadable or partial field list sets nothing and says so", async () => {
+    for (const read of [
+      repaired({ type: null, values: values([], true) }),
+      repaired({ type: null, values: {} }),
+      repaired({ type: null, values: {} }, false),
+    ]) {
+      const out = await read;
+      expect(out?.warnings).toHaveLength(1);
+      expect(out?.calls.some((c) => c.includes("field=Priority"))).toBe(false);
+    }
+  });
+
+  test("reconcile carries a repair's warnings beside the comment", async () => {
+    const result = await reconcileSelectionMissIssue(
+      {
+        listOpen: async () => [
+          { ...issue, body: "<!-- jig:selection-audit-tracking-issue -->" },
+        ],
+        create: async () => issue,
+        comment: async () => undefined,
+        repairFields: async () => {
+          throw new Error("deadline spent");
+        },
+      },
+      { hasMiss: true, report: "miss" },
+    );
+    expect(result.action).toBe("commented");
+    expect(result.warnings?.[0]).toContain("deadline spent");
+  });
+});
+
 describe("a replay lookup that failed", () => {
   const sha = "a".repeat(40);
   const candidate = { sha, parent: "b".repeat(40), subject: "feat: x" };
