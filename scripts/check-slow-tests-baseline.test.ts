@@ -79,6 +79,29 @@ function runCheck(
   });
 }
 
+// On main, a file gets a body and moves twice. Each hop keeps most of the file,
+// but the first and last paths share too little for one rename detection to
+// pair them.
+function renameTwiceOnMain(root: string): void {
+  const lines = (replaced: number[]) =>
+    Array.from({ length: 10 }, (_, line) =>
+      replaced.includes(line)
+        ? `export const changed${line} = ${line};\n`
+        : `export const original${line} = ${line};\n`,
+    ).join("");
+  git(root, ["checkout", "main"]);
+  write(root, "tests/a.test.ts", lines([]));
+  git(root, ["commit", "-am", "give the file a body"]);
+  git(root, ["mv", "tests/a.test.ts", "tests/moved-once.test.ts"]);
+  write(root, "tests/moved-once.test.ts", lines([0, 1, 2, 3]));
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "first move"]);
+  git(root, ["mv", "tests/moved-once.test.ts", "tests/moved-twice.test.ts"]);
+  write(root, "tests/moved-twice.test.ts", lines([0, 1, 2, 3, 4, 5, 6, 7]));
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", "second move"]);
+}
+
 describe("check-slow-tests-baseline", () => {
   test("adding an entry to the baseline fails the check", () => {
     const root = initRepo(`version: 1
@@ -234,25 +257,7 @@ files:
     issue: "#100"
     reason: "Initial slow file."
 `);
-    // Each hop keeps most of the file, but the first and last paths share too
-    // little for one rename detection to pair them.
-    const lines = (replaced: number[]) =>
-      Array.from({ length: 10 }, (_, line) =>
-        replaced.includes(line)
-          ? `export const changed${line} = ${line};\n`
-          : `export const original${line} = ${line};\n`,
-      ).join("");
-    git(root, ["checkout", "main"]);
-    write(root, "tests/a.test.ts", lines([]));
-    git(root, ["commit", "-am", "give the file a body"]);
-    git(root, ["mv", "tests/a.test.ts", "tests/moved-once.test.ts"]);
-    write(root, "tests/moved-once.test.ts", lines([0, 1, 2, 3]));
-    git(root, ["add", "."]);
-    git(root, ["commit", "-m", "first move"]);
-    git(root, ["mv", "tests/moved-once.test.ts", "tests/moved-twice.test.ts"]);
-    write(root, "tests/moved-twice.test.ts", lines([0, 1, 2, 3, 4, 5, 6, 7]));
-    git(root, ["add", "."]);
-    git(root, ["commit", "-m", "second move"]);
+    renameTwiceOnMain(root);
     git(root, ["checkout", "feature"]);
     git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
     write(
@@ -279,23 +284,7 @@ files:
     issue: "#100"
     reason: "Initial slow file."
 `);
-    const lines = (replaced: number[]) =>
-      Array.from({ length: 10 }, (_, line) =>
-        replaced.includes(line)
-          ? `export const changed${line} = ${line};\n`
-          : `export const original${line} = ${line};\n`,
-      ).join("");
-    git(root, ["checkout", "main"]);
-    write(root, "tests/a.test.ts", lines([]));
-    git(root, ["commit", "-am", "give the file a body"]);
-    git(root, ["mv", "tests/a.test.ts", "tests/moved-once.test.ts"]);
-    write(root, "tests/moved-once.test.ts", lines([0, 1, 2, 3]));
-    git(root, ["add", "."]);
-    git(root, ["commit", "-m", "first move"]);
-    git(root, ["mv", "tests/moved-once.test.ts", "tests/moved-twice.test.ts"]);
-    write(root, "tests/moved-twice.test.ts", lines([0, 1, 2, 3, 4, 5, 6, 7]));
-    git(root, ["add", "."]);
-    git(root, ["commit", "-m", "second move"]);
+    renameTwiceOnMain(root);
     write(root, "tests/moved-once.test.ts", "export const other = 1;\n");
     git(root, ["add", "."]);
     git(root, ["commit", "-m", "a different file at the old path"]);
