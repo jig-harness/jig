@@ -79,14 +79,53 @@ function literalName(tokens: Tokens): string | null {
   return is(end, "(") || is(end, "AS") || is(end, "USING") ? name.text : null;
 }
 
+const HAS_CREATE = /create/i;
+const HAS_TABLE = /table/i;
+
+/**
+ * Any JS/TS string or template escape that can decode to a letter of `CREATE`
+ * or `TABLE` (`\xHH`, `\uHHHH`, `\u{H+}`, or an identity escape for
+ * `[cCeEaAlLRTB]` — lowercase `\r`, `\t` and `\b` decode to control characters)
+ * or erase a line break inside a word (`\` followed by a line terminator).
+ */
+const HAS_TABLE_ESCAPE =
+  /\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|u\{[\da-fA-F]+\}|\r?\n|[\r\u2028\u2029]|[cCeEaAlLRTB])/;
+
+/**
+ * Whether `source` can hold a `CREATE ... TABLE` declaration in any string
+ * or template literal, either literally or spelled through JS/TS escapes.
+ */
+export function mayContainSqlTable(source: string): boolean {
+  return (
+    (HAS_TABLE.test(source) && HAS_CREATE.test(source)) ||
+    HAS_TABLE_ESCAPE.test(source)
+  );
+}
+
+export interface SqlTableOptions {
+  /** Skip parsing files and literals that cannot hold a CREATE TABLE declaration. Default: `true`. */
+  prefilter?: boolean;
+}
+
 /** A recognized header always produces either a literal name or a null name. */
 export function sqlTables(
   source: string,
+  options: SqlTableOptions = {},
 ): { name: string | null; line: number }[] {
-  return sourceLiterals(source).flatMap(tablesIn);
+  const prefilter = options.prefilter ?? true;
+  if (prefilter && !mayContainSqlTable(source)) return [];
+  return sourceLiterals(
+    source,
+    prefilter ? { literalFilter: mayContainSqlTable } : undefined,
+  ).flatMap((sql) => tablesIn(sql, prefilter));
 }
 
-function tablesIn(sql: SqlSource): { name: string | null; line: number }[] {
+function tablesIn(
+  sql: SqlSource,
+  prefilter: boolean,
+): { name: string | null; line: number }[] {
+  if (prefilter && (!HAS_TABLE.test(sql.text) || !HAS_CREATE.test(sql.text)))
+    return [];
   const found: { name: string | null; line: number }[] = [];
   const tokens = new Tokens(sql.text, 0);
   for (let token = tokens.next(); token; token = tokens.next()) {
