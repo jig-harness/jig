@@ -230,13 +230,17 @@ const handlers: Record<string, Handler> = {
   },
 };
 
-/** JSON with object keys in code-point order, so property order never matters. */
+/** JSON with object keys in UTF-16 code unit order, so property order never matters. */
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value !== null && typeof value === "object") {
     const record = value as Record<string, unknown>;
     const entries = Object.keys(record)
-      .sort()
+      .sort((left, right) => {
+        if (left < right) return -1;
+        if (left > right) return 1;
+        return 0;
+      })
       .map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`);
     return `{${entries.join(",")}}`;
   }
