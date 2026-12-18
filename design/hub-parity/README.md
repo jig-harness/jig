@@ -134,7 +134,8 @@ A case has these parts:
   and attempt to the pull request, head, base, policy and evidence
   revision. The [inventory digest](../../GLOSSARY.md#inventory-digest) is an
   invented value. It only has to change when the inventory or its binding
-  does, and computing it stays with the protocol.
+  does, to one the case has not used before, and computing it stays with
+  the protocol.
 - `inventory`: the findings as the source holds them, in any order, and
   the number on each page the hub may serve. A finding is written
   `thread th-1@2`, `review-body body-1/f-1@3` or

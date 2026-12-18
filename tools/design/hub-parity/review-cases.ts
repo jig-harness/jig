@@ -224,22 +224,30 @@ function changeIssues(step: Change): string[] {
 }
 
 /**
- * A change that names a digest names a new one, since the digest in force keys
- * another inventory, and the evidence revision only moves forward.
+ * A change that names a digest names one the case has not used, since every
+ * digest keys the one inventory frozen under it, and the evidence revision only
+ * moves forward.
  */
 function sequenceIssues(c: ReviewCase): string[] {
   let { inventoryDigest: digest, evidenceRevision: evidence } = c.binding;
+  const used = new Set([digest]);
   const found: string[] = [];
   for (const step of c.steps) {
     if (step.do !== "change") continue;
     if (step.inventoryDigest === digest)
       found.push(`change at ${step.at}s repeats the digest in force`);
+    else if (
+      step.inventoryDigest !== undefined &&
+      used.has(step.inventoryDigest)
+    )
+      found.push(`change at ${step.at}s reuses an earlier digest`);
     if ((step.evidenceRevision ?? Infinity) <= evidence)
       found.push(
         `change at ${step.at}s does not move the evidence revision forward`,
       );
     digest = step.inventoryDigest ?? digest;
     evidence = step.evidenceRevision ?? evidence;
+    used.add(digest);
   }
   return found;
 }

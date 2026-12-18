@@ -14,6 +14,7 @@ import {
   shortfalls,
   sourceAt,
   stateAt,
+  type StepOf,
   steps,
 } from "./review-case-facts.ts";
 import { expand, nameOf } from "./review-inventory.ts";
@@ -215,8 +216,41 @@ const resolvedBetween = (c: ReviewCase, after: number, before: number) =>
     .map((w) => w.target);
 
 /**
- * A thread resolved before the evidence moved, keeping its own revision, holds
- * the merge until it is resolved again.
+ * The threads resolved before a second at the evidence revision then in force,
+ * since a resolution counts only at the revision it was made at.
+ */
+const resolvedInForce = (c: ReviewCase, at: number) => {
+  const evidence = stateAt(c, at).evidenceRevision;
+  return steps(c, "write")
+    .filter(
+      (w) =>
+        w.kind === "resolve" &&
+        admitted(c, w) &&
+        w.at < at &&
+        stateAt(c, w.at).evidenceRevision === evidence,
+    )
+    .map((w) => w.target);
+};
+
+/**
+ * Nothing but this thread can hold the merge: a complete review result covers
+ * it, the thread is in the source, and every other thread there is resolved.
+ */
+const onlyThreadLeft = (c: ReviewCase, merge: Write, thread: string) => {
+  const threads = sourceAt(c, merge.at).findings.filter(isThread);
+  const resolved = resolvedInForce(c, merge.at);
+  return (
+    threads.includes(thread) &&
+    threads.every((t) => t === thread || resolved.includes(t)) &&
+    steps(c, "result").some(
+      (r) => r.at < merge.at && shortfalls(c, r, merge.at).length === 0,
+    )
+  );
+};
+
+/**
+ * A thread resolved before the evidence moved, keeping its own revision and
+ * not resolved since, alone holds the merge until it is resolved again.
  */
 const reopenedAtSameRevision: Condition = (c) => {
   const merge = refusedSteps(c, "write", "effect-forbidden").find(
@@ -227,7 +261,14 @@ const reopenedAtSameRevision: Condition = (c) => {
   );
   if (!merge || !change || !completes(c)) return false;
   const before = resolvedBetween(c, -1, change.at);
-  return resolvedBetween(c, merge.at, Infinity).some((t) => before.includes(t));
+  const since = resolvedBetween(c, change.at, merge.at);
+  return resolvedBetween(c, merge.at, Infinity).some(
+    (t) =>
+      t !== undefined &&
+      before.includes(t) &&
+      !since.includes(t) &&
+      onlyThreadLeft(c, merge, t),
+  );
 };
 
 /** The writes of a kind refused as `effect-forbidden` after a second. */
@@ -236,29 +277,40 @@ const forbiddenAfter = (c: ReviewCase, kind: Write["kind"], after: number) =>
     (w) => w.kind === kind && w.at > after,
   );
 
+/** A proposal no refusal names, so the hub accepted its answer. */
+const accepted = (c: ReviewCase, p: StepOf<"propose">) =>
+  c.expect.refusals.every((r) => r.at !== p.at);
+
 /**
- * A thread a worker answered `needs-human` holds the merge though it was
- * resolved before, and is not resolved after a later answer at its revision.
+ * A thread a worker answered `needs-human` alone holds the merge though it was
+ * resolved before, and a later accepted answer to that same thread revision
+ * does not let it be resolved.
  */
 const awaitsPerson: Condition = (c) =>
   completes(c) &&
-  steps(c, "propose").some((p) => {
-    const page = pageOf(c, p.order);
-    const onPage = (w: Write) => page.includes(w.target ?? "");
-    const answeredAgain = steps(c, "propose").some(
-      (n) =>
-        n.at > p.at &&
-        n.disposition !== "needs-human" &&
-        forbiddenAfter(c, "resolve", n.at).some(onPage),
-    );
-    return (
+  steps(c, "propose").some(
+    (p) =>
       p.disposition === "needs-human" &&
-      c.expect.refusals.every((r) => r.at !== p.at) &&
-      resolvedBetween(c, -1, p.at).some((t) => page.includes(t ?? "")) &&
-      answeredAgain &&
-      forbiddenAfter(c, "merge", p.at).length > 0
-    );
-  });
+      accepted(c, p) &&
+      pageOf(c, p.order).some((thread) => {
+        const answeredAgain = steps(c, "propose").some(
+          (n) =>
+            n.at > p.at &&
+            n.disposition !== "needs-human" &&
+            accepted(c, n) &&
+            pageOf(c, n.order).includes(thread) &&
+            forbiddenAfter(c, "resolve", n.at).some((w) => w.target === thread),
+        );
+        return (
+          isThread(thread) &&
+          resolvedBetween(c, -1, p.at).includes(thread) &&
+          answeredAgain &&
+          forbiddenAfter(c, "merge", p.at).some((m) =>
+            onlyThreadLeft(c, m, thread),
+          )
+        );
+      }),
+  );
 
 /** The first page ends among the threads, and the summaries still follow. */
 function overflow(c: ReviewCase): boolean {

@@ -56,6 +56,20 @@ function stepAt<K extends Step["do"]>(c: ReviewCase, kind: K, at: number) {
   return step as Extract<Step, { do: K }>;
 }
 
+/** Adds an admitted resolve of a thread at a second, in step order. */
+function insertWrite(c: ReviewCase, at: number, target: string) {
+  const write: Write = { at, do: "write", kind: "resolve", target };
+  const next = c.steps.findIndex((s) => s.at > at);
+  c.steps.splice(next === -1 ? c.steps.length : next, 0, write);
+  c.expect.admittedWrites.push(at);
+}
+
+/** Adds a thread to the end of the case's one-page inventory. */
+function addThread(c: ReviewCase, thread: string) {
+  c.inventory.findings.push(thread);
+  c.inventory.pages = [c.inventory.findings.length];
+}
+
 const ids = readdirSync(CASES).map((file) => file.replace(/\.json$/, ""));
 
 describe("review cases", () => {
@@ -311,6 +325,41 @@ const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
     (c) => (stepAt(c, "change", 60).findings = ["thread th-1@2"]),
   ],
   [
+    "resolved thread reopened at the same revision",
+    "reopened-same-revision",
+    // Resolved again before the merge, the thread did not hold it.
+    (c) => insertWrite(c, 115, "thread th-1@1"),
+  ],
+  [
+    "resolved thread reopened at the same revision",
+    "reopened-same-revision",
+    // Another open thread explains the refused merge on its own.
+    (c) => addThread(c, "thread th-2@1"),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // A refused later answer shows nothing about an accepted one.
+    (c) => c.expect.refusals.push({ at: 160, code: "invalid-request" }),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // Another open thread explains the refused merges on its own.
+    (c) => addThread(c, "thread th-2@1"),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
+    // The later answer is to another thread, resolved and so not holding.
+    (c) => {
+      addThread(c, "thread th-2@1");
+      insertWrite(c, 55, "thread th-2@1");
+      const later = c.expect.assignments.find((a) => a.order === "o-3");
+      if (later) later.offset = 1;
+    },
+  ],
+  [
     "thread answered needs-human waits for a person",
     "needs-human-thread",
     (c) => (stepAt(c, "propose", 90).disposition = "deferred"),
@@ -535,6 +584,15 @@ describe("review case format", () => {
       c.binding.inventoryDigest;
     expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
       "change at 50s repeats the digest in force",
+    ]);
+  });
+
+  test("a change cannot return to an earlier digest", () => {
+    const c = caseOf("changed-grant");
+    (stepAt(c, "change", 50) as Change).inventoryDigest =
+      c.binding.inventoryDigest;
+    expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
+      "change at 50s reuses an earlier digest",
     ]);
   });
 
