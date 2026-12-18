@@ -695,7 +695,7 @@ describe("GitHub tracking transport & helpers", () => {
         created.push(content);
         return { id: "1", title: content.title, body: content.body };
       },
-      async comment() {},
+      comment: () => Promise.resolve(),
     };
     const result = await runSelectionAudit({
       root: repo,
@@ -735,7 +735,7 @@ describe("GitHub tracking transport & helpers", () => {
         created.push(content);
         return { id: "1", title: content.title, body: content.body };
       },
-      async comment() {},
+      comment: () => Promise.resolve(),
     };
     const result = await runSelectionAudit({
       root: repo,
