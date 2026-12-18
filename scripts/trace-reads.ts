@@ -73,7 +73,7 @@ export function tracedCommand(
   const dir = mkdtempSync(join(tmpdir(), "jig-trace-"));
   const trace = join(dir, "trace");
   const command = [
-    "strace -f -qq -y -s 65535 -e signal=none",
+    "strace -f -q -y -s 65535 -e signal=none",
     `-e trace=${SYSCALLS.join(",")}`,
     `-o '${trace}'`,
     `-- '${bun}' exec '${check}'`,
@@ -111,14 +111,16 @@ const PROC_INDIRECT =
   /^(?:\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:(?:cwd|root)(?:\/|$)|fd\/\d+\/)|\/dev\/(?:fd\/\d+|std(?:in|out|err))\/)/;
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
 /**
- * What strace writes for a thread that exits while a call is in flight and
- * strace never decoded it: `???( <unfinished ...>` or `???( <detached ...>`.
- * Every access the thread made before was recorded, and one it was killed in
- * names no path, so the line adds none. strace waits for every tracee; one
- * ended early by the check's deadline leaves the check undecided in the
- * runner (`run-generated-checks.ts`), so a cut trace never passes.
+ * What strace writes for a process whose call it never decoded:
+ * `???( <unfinished ...>` or `???( <detached ...>`. The call names no path
+ * the audit can read, so the line counts only when the process is known to
+ * have ended, by the `+++ exited` line below; otherwise the process went on
+ * unseen.
  */
-const LOST_CALL = /^\d+\s+\?\?\?\( <(?:unfinished|detached) \.\.\.>\s*$/;
+const LOST_CALL = /^(\d+)\s+\?\?\?\( <(?:unfinished|detached) \.\.\.>\s*$/;
+/** What strace writes when a process ends: `+++ exited with 0 +++`, `+++ killed by SIGKILL +++`. */
+const ENDED =
+  /^(\d+)\s+\+\+\+ (?:exited with -?\d+|killed by \w+(?: \(core dumped\))?) \+\+\+\s*$/;
 /** A path named relative to a descriptor: `AT_FDCWD` bare or annotated, or an annotated descriptor. */
 const DIRFD_PATH =
   /(?<!\d)(?:AT_FDCWD(?:<((?:[^>\\]|\\.)*)>)?|-?\d+<((?:[^>\\]|\\.)*)>),\s*"((?:[^"\\]|\\.)*)"/g;
@@ -450,11 +452,24 @@ class TraceReader {
 export function parseTrace(log: string, root: string): ParsedTrace {
   const reader = new TraceReader(root);
   const unread: string[] = [];
+  const lostPids = new Set<string>();
+  const endedPids = new Set<string>();
   for (const text of log.split("\n")) {
     const line = lineOf(text);
     if (line) reader.read(line);
-    else if (text.trim() && !LOST_CALL.test(text)) unread.push(text);
+    else if (text.trim()) {
+      const lost = LOST_CALL.exec(text);
+      const ended = ENDED.exec(text);
+      if (lost) lostPids.add(lost[1] as string);
+      else if (ended) endedPids.add(ended[1] as string);
+      else unread.push(text);
+    }
   }
+  for (const pid of lostPids)
+    if (!endedPids.has(pid))
+      reader.blind.add(
+        `strace lost a call of process ${pid} and never saw it end, so what it read after is unknown`,
+      );
   reader.finish();
   if (unread.length)
     reader.blind.add(

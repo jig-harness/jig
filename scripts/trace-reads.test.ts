@@ -219,18 +219,29 @@ describe("parsing a trace", () => {
     ]);
   });
 
-  test("a call strace lost as its thread exited is no unread line", () => {
+  test("a call strace lost counts only for a process it saw end", () => {
     const parsed = parseTrace(
       [
         `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`,
         `11 ???( <unfinished ...>`,
         `10 ???( <detached ...>`,
+        `11 +++ exited with 0 +++`,
+        `10 +++ killed by SIGKILL (core dumped) +++`,
         ``,
       ].join("\n"),
       ROOT,
     );
     expect(parsed.blind).toEqual([]);
     expect(parsed.accesses).toHaveLength(1);
+    // A process that never ended may have read on, unseen.
+    expect(
+      parseTrace(
+        [`11 ???( <unfinished ...>`, `12 +++ exited with 0 +++`].join("\n"),
+        ROOT,
+      ).blind,
+    ).toEqual([
+      "strace lost a call of process 11 and never saw it end, so what it read after is unknown",
+    ]);
     // Anything else shaped like it is still reported.
     expect(parseTrace(`10 ???( <something else ...>`, ROOT).blind).toEqual([
       'the trace held 1 line(s) the audit could not read, the first: "10 ???( <something else ...>"',
