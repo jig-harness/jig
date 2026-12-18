@@ -16,7 +16,12 @@ import type { CheckOutput, CheckRunner, RunnerCode } from "./contract.ts";
 import { hostIdentity } from "./host.ts";
 import { type ConfinedRun, launchConfined, type Profile } from "./launch.ts";
 import { decodeOutput, DROPPED } from "./output.ts";
-import { PROFILE_VERSION, sandboxArguments, scopeCommand } from "./sandbox.ts";
+import {
+  PROFILE_VERSION,
+  type ReadOnlyMount,
+  sandboxArguments,
+  scopeCommand,
+} from "./sandbox.ts";
 
 function identityOf({
   host,
@@ -86,6 +91,7 @@ function answerTo(
 /** The runner for `profile`, on the host as it is now. */
 export function checkRunner(
   profile: Profile,
+  options: { runtimeMounts?: readonly ReadOnlyMount[] } = {},
 ): Outcome<CheckRunner, "not-confined"> {
   const measured = identityOf(profile);
   if (!measured.ok) return measured;
@@ -100,7 +106,13 @@ export function checkRunner(
           "not-confined",
           "a program the confinement needs has changed since this host was verified",
         );
-      const run = await launchConfined(profile, launch);
+      const run = await launchConfined(
+        profile,
+        launch,
+        options.runtimeMounts === undefined
+          ? {}
+          : { runtimeMounts: options.runtimeMounts },
+      );
       return run.ok ? answerTo(run.value, profile) : run;
     },
   });

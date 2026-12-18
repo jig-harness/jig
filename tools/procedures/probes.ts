@@ -17,7 +17,12 @@ import {
 import type { ProbeRequest, ProbeTask } from "./assets/probe.ts";
 import { sha256 } from "./canonical.ts";
 import type { StagedFile } from "./contract.ts";
-import { launchConfined, type Profile, type Seam } from "./launch.ts";
+import {
+  launchConfined,
+  type Profile,
+  type Seam,
+  stageRuntime,
+} from "./launch.ts";
 import { type BoundedOutput, readBounded } from "./output.ts";
 import { type Fixture, plantFixture } from "./probe-fixture.ts";
 import {
@@ -28,7 +33,7 @@ import {
   type ProbeResult,
   type ProbeRun,
 } from "./probe-report.ts";
-import { INPUTS, PROCEDURE, SCRATCH } from "./sandbox.ts";
+import { INPUTS, PROCEDURE, type ReadOnlyMount, SCRATCH } from "./sandbox.ts";
 import { endScope, occupied } from "./scope.ts";
 import { REFUSED_ERRNO } from "./seccomp.ts";
 import { stagePrefix } from "./staging.ts";
@@ -44,6 +49,8 @@ interface ProbeOptions {
   signal?: AbortSignal | undefined;
   /** A hole made on purpose, to see the probe behind it report the hole. */
   seam?: Seam | undefined;
+  /** Pre-staged runtime mounts shared with the runner in a bounded scope. */
+  runtimeMounts?: readonly ReadOnlyMount[] | undefined;
 }
 
 interface Session extends ProbeOptions {
@@ -107,7 +114,15 @@ async function confined(
   session: Session,
   task: ProbeTask,
 ): Tried<ProbeRun & { group: string }> {
-  const { profile, fixture, program, environment, signal, seam } = session;
+  const {
+    profile,
+    fixture,
+    program,
+    environment,
+    signal,
+    seam,
+    runtimeMounts,
+  } = session;
   const launched = await launchConfined(
     profile,
     {
@@ -124,7 +139,11 @@ async function confined(
       timeoutMs: RUN_MS,
       ...(signal === undefined ? {} : { signal }),
     },
-    { environment, ...(seam === undefined ? {} : { seam }) },
+    {
+      environment,
+      ...(seam === undefined ? {} : { seam }),
+      ...(runtimeMounts === undefined ? {} : { runtimeMounts }),
+    },
   );
   if (!launched.ok)
     return failed(
@@ -254,10 +273,24 @@ export async function runProbes(
     () => readFileSync(PROGRAM),
   );
   if (!program.ok) return program;
+  const owned =
+    options.runtimeMounts === undefined ? stageRuntime(profile) : null;
+  if (owned !== null && !owned.ok)
+    return failed(
+      "not-confined",
+      `no check can be confined: ${owned.failure.reason}`,
+      owned.failure.cause,
+    );
+  const runtimeMounts =
+    options.runtimeMounts ?? (owned?.ok ? owned.value.mounts : undefined);
   const fixture = plantFixture();
-  if (!fixture.ok) return fixture;
+  if (!fixture.ok) {
+    if (owned?.ok) owned.value.remove();
+    return fixture;
+  }
   const session: Session = {
     ...options,
+    runtimeMounts,
     profile,
     fixture: fixture.value,
     program: {
@@ -280,5 +313,6 @@ export async function runProbes(
     return ok(results);
   } finally {
     fixture.value.close();
+    if (owned?.ok) owned.value.remove();
   }
 }

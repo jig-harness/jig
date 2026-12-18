@@ -35,7 +35,8 @@ const AT_ONCE = 16;
 export type Modules = ReadonlyMap<string, Uint8Array>;
 
 /** The part of a history that modules are read from. */
-export type Files = Pick<History, "readFile">;
+export type Files = Pick<History, "readFile"> &
+  Partial<Pick<History, "readFiles">>;
 
 interface Module {
   path: string;
@@ -71,6 +72,16 @@ function byPlace(path: string, bytes: Uint8Array): string | null {
     : null;
 }
 
+function parseModule(
+  path: string,
+  bytes: Uint8Array,
+): Outcome<Module, "unavailable"> {
+  const found = scanStaticImports(path, scanned(bytes), "an import", "head");
+  return found.ok
+    ? ok({ path, bytes, imports: found.value })
+    : unavailable(found.failure.reason);
+}
+
 async function moduleAt(
   history: Files,
   path: string,
@@ -84,17 +95,60 @@ async function moduleAt(
     );
   const { bytes, truncated } = read.value;
   if (truncated) return unavailable(`${path} is too long to run`);
-  const found = scanStaticImports(path, scanned(bytes), "an import", "head");
-  return found.ok
-    ? ok({ path, bytes, imports: found.value })
-    : unavailable(found.failure.reason);
+  return parseModule(path, bytes);
+}
+
+function moduleFromBatch(
+  path: string,
+  entry:
+    | Outcome<Uint8Array, "not-found" | "unreadable" | "too-large">
+    | undefined,
+): Outcome<Module, "unavailable"> {
+  if (entry === undefined)
+    return unavailable(`${path} is not there at the head`);
+  if (!entry.ok) {
+    if (entry.failure.code === "not-found")
+      return unavailable(`${path} is not there at the head`);
+    if (entry.failure.code === "too-large")
+      return unavailable(`${path} is too long to run`);
+    return unavailable(entry.failure.reason);
+  }
+  return parseModule(path, entry.value);
+}
+
+/** Read a wave through `history.readFiles` in one git command when available. */
+async function modulesBatched(
+  readFiles: NonNullable<Files["readFiles"]>,
+  paths: readonly string[],
+  remainingBytes: number,
+): Promise<Outcome<Module[], "unavailable">> {
+  const batch = await readFiles("head", paths, {
+    each: MOST_FILE_BYTES,
+    together: Math.max(0, remainingBytes),
+  });
+  if (!batch.ok)
+    return unavailable(
+      batch.failure.reason.includes("are too large")
+        ? `its code is over ${MOST_BYTES} bytes`
+        : batch.failure.reason,
+    );
+  const modules: Module[] = [];
+  for (const path of paths) {
+    const parsed = moduleFromBatch(path, batch.value.get(path));
+    if (!parsed.ok) return parsed;
+    modules.push(parsed.value);
+  }
+  return ok(modules);
 }
 
 /** The modules at `paths`, or the first failure in their order. */
 async function modulesAt(
   history: Files,
   paths: readonly string[],
+  remainingBytes: number,
 ): Promise<Outcome<Module[], "unavailable">> {
+  if (history.readFiles !== undefined)
+    return modulesBatched(history.readFiles, paths, remainingBytes);
   const modules: Module[] = [];
   for (let at = 0; at < paths.length; at += AT_ONCE) {
     const some = paths.slice(at, at + AT_ONCE);
@@ -119,7 +173,7 @@ export async function modulesFor(
   while (next.length > 0) {
     if (files.size + next.length > MOST_FILES)
       return unavailable(`its code needs over ${MOST_FILES} modules`);
-    const read = await modulesAt(history, next);
+    const read = await modulesAt(history, next, MOST_BYTES - total);
     if (!read.ok) return read;
     for (const { path, bytes } of read.value) {
       const reason = asked.has(path) ? byPlace(path, bytes) : null;

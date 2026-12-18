@@ -82,6 +82,39 @@ interface LaunchOptions {
   /** Variables of the launcher itself, which the check must not see. */
   environment?: Record<string, string>;
   seam?: Seam;
+  /** Pre-staged runtime mounts from `stageRuntime`, verified once for a bounded scope. */
+  runtimeMounts?: readonly ReadOnlyMount[];
+}
+
+/** A host runtime staged once under `/tmp/jig-check-*` for a bounded set of launches. */
+export interface StagedRuntime {
+  mounts: readonly ReadOnlyMount[];
+  remove(): void;
+}
+
+/** Stage `profile.runtime` once, verify every copy against its digest, and return a cleanup handle. */
+export function stageRuntime(
+  profile: Profile,
+): Outcome<StagedRuntime, "digest-mismatch" | "not-confined"> {
+  const stage = openStage();
+  if (!stage.ok) return notConfined(stage.failure.reason);
+  const { directory, remove } = stage.value;
+  const runtimeDirectory = join(directory, "runtime");
+  const made = attempt("unwritable", "the runtime could not be staged", () =>
+    mkdirSync(runtimeDirectory, { mode: 0o700 }),
+  );
+  if (!made.ok) {
+    remove();
+    return notConfined(made.failure.reason);
+  }
+  const staged = stageCopies(runtimeDirectory, profile.runtime);
+  if (!staged.ok) {
+    remove();
+    return staged.failure.code === "digest-mismatch"
+      ? failed("digest-mismatch", staged.failure.reason)
+      : notConfined(staged.failure.reason);
+  }
+  return ok({ mounts: staged.value, remove });
 }
 
 /** How a run ended: by itself, or at the bound the host ended it for. */
@@ -130,6 +163,7 @@ function stageMounts(
   directory: string,
   profile: Profile,
   check: CheckLaunch,
+  runtimeMounts?: readonly ReadOnlyMount[],
 ): Outcome<
   { mounts: ReadOnlyMount[]; masks: ReadOnlyMount[] },
   "invalid" | "digest-mismatch" | "unwritable"
@@ -139,14 +173,20 @@ function stageMounts(
     "unwritable",
     "the launch could not be staged",
     () => {
-      mkdirSync(runtimeDirectory, { mode: 0o700 });
+      if (runtimeMounts === undefined)
+        mkdirSync(runtimeDirectory, { mode: 0o700 });
       return procMasks(directory);
     },
   );
   if (!prepared.ok) return prepared;
-  const runtime = stageCopies(runtimeDirectory, profile.runtime);
-  if (!runtime.ok) return runtime;
-  const mounts = [...runtime.value];
+  let mounts: ReadOnlyMount[];
+  if (runtimeMounts !== undefined) {
+    mounts = [...runtimeMounts];
+  } else {
+    const runtime = stageCopies(runtimeDirectory, profile.runtime);
+    if (!runtime.ok) return runtime;
+    mounts = [...runtime.value];
+  }
   for (const [target, files] of [
     [PROCEDURE, check.program],
     [INPUTS, check.inputs],
@@ -510,7 +550,12 @@ export async function launchConfined(
   if (!stage.ok) return notConfined(stage.failure.reason);
   const { directory, remove } = stage.value;
   try {
-    const staged = stageMounts(directory, profile, check);
+    const staged = stageMounts(
+      directory,
+      profile,
+      check,
+      options.runtimeMounts,
+    );
     if (!staged.ok) return stagingFailure(staged.failure);
     const started = attempt(
       "not-confined",

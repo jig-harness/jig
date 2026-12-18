@@ -157,7 +157,10 @@ async function freezeCase(
   });
 }
 
-/** Freeze `cases` in their order. The first that this host cannot freeze ends it: git failed, or an extra control is no comparison, which says nothing of the procedure. */
+/** How many independent cases are frozen concurrently. */
+const FREEZE_CONCURRENCY = 4;
+
+/** Freeze `cases`, preserving their order and returning the first failure in that order. */
 export async function freezeCases(
   freezer: Freezer,
   subject: Subject,
@@ -166,16 +169,69 @@ export async function freezeCases(
 ): Promise<
   Outcome<FrozenCase[], "evidence" | "inference" | "isolation" | "stopped">
 > {
+  if (cases.length === 0) return ok([]);
+  if (signal?.aborted)
+    return failed(
+      "stopped",
+      "the study was stopped before every case was frozen",
+    );
+  const results = new Array<
+    Outcome<FrozenCase, "evidence" | "inference" | "isolation" | "stopped">
+  >(cases.length);
+  const local = new AbortController();
+  const onAbort = () => local.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= cases.length) return;
+      const one = cases[index];
+      if (one === undefined) return;
+      if (signal?.aborted) {
+        results[index] = failed(
+          "stopped",
+          "the study was stopped before every case was frozen",
+        );
+        return;
+      }
+      if (local.signal.aborted) return;
+      const made = await freezeCase(freezer, subject, one, local.signal);
+      results[index] = made;
+      if (!made.ok) local.abort();
+    }
+  };
+  try {
+    const workers = Math.min(FREEZE_CONCURRENCY, cases.length);
+    await Promise.all(Array.from({ length: workers }, worker));
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+  }
+  let firstFailure:
+    | {
+        ok: false;
+        failure: Failure<"evidence" | "inference" | "isolation" | "stopped">;
+      }
+    | undefined;
   const frozen: FrozenCase[] = [];
-  for (const one of cases) {
-    if (signal?.aborted)
-      return failed(
-        "stopped",
-        "the study was stopped before every case was frozen",
-      );
-    const made = await freezeCase(freezer, subject, one, signal);
-    if (!made.ok) return made;
+  for (const made of results) {
+    if (made === undefined) continue;
+    if (!made.ok) {
+      if (signal?.aborted) return made;
+      if (made.failure.code !== "stopped") {
+        firstFailure = made;
+        break;
+      }
+      firstFailure ??= made;
+      continue;
+    }
     frozen.push(made.value);
   }
+  if (firstFailure !== undefined) return firstFailure;
+  if (frozen.length !== cases.length)
+    return failed(
+      "stopped",
+      "the study was stopped before every case was frozen",
+    );
   return ok(frozen);
 }

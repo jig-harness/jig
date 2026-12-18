@@ -41,6 +41,11 @@ import {
   settle,
   withoutNightlyEnv,
 } from "./nightly/invocation.ts";
+import {
+  checkTestDurations,
+  shouldCheckDurations,
+  withoutDurationEnv,
+} from "./test-durations.ts";
 
 /** A caller's argument this run cannot accept. */
 class InputError extends Error {}
@@ -192,7 +197,7 @@ export function lockEnv(
   return {
     // Scrub before Bun starts: its implicit child environment retains
     // startup values even after a test preload deletes process.env keys.
-    ...withoutLeakyGitEnv(withoutNightlyEnv(env)),
+    ...withoutLeakyGitEnv(withoutDurationEnv(withoutNightlyEnv(env))),
     LOCK_TIMEOUT: env.LOCK_TIMEOUT || DEFAULT_LOCK_TIMEOUT,
     LOCK_RUN_COST:
       env.LOCK_RUN_COST || String(effectiveWorkers(extra, platform)),
@@ -229,8 +234,15 @@ if (import.meta.main)
       );
       const status = nightly ? settle(ran, { report, tail }) : ran;
       // A failed suite or lock admission must keep its own status. A suite
-      // that exits successfully still has to show that it executed a test.
-      return status || checkTestsExecuted([report]);
+      // that exits successfully still has to show that it executed a test,
+      // and in Linux CI no unbaselined file may exceed the duration cap.
+      return (
+        status ||
+        checkTestsExecuted([report]) ||
+        (shouldCheckDurations(process.env, process.platform, nightly)
+          ? checkTestDurations({ reportPath: report })
+          : 0)
+      );
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

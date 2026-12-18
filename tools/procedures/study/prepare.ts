@@ -278,7 +278,7 @@ function authorityOrBlocker(
     : { kind: "inference", instance: null, reason: given.failure.reason };
 }
 
-/** Freeze the cases of each procedure and prepare its runs, with any blockers met. */
+/** Freeze the cases of each procedure and prepare its runs, preserving procedure order. */
 async function freezeProcedures(
   procedures: readonly ResolvedProcedure[],
   study: Study,
@@ -290,22 +290,28 @@ async function freezeProcedures(
   wanted: readonly Selection[],
   signal?: AbortSignal,
 ): Promise<Outcome<{ runs: PreparedRun[]; blockers: Blocker[] }, "stopped">> {
+  if (signal?.aborted)
+    return failed(
+      "stopped",
+      "the study was stopped before every case was frozen",
+    );
+  const outcomes = await Promise.all(
+    procedures.map((one) => {
+      const checked = heldRunner(runner, one, host);
+      const freezer: Freezer = {
+        study,
+        token,
+        readers: studyReaders(checked, archive),
+        policy,
+      };
+      return readyRun(one, freezer, runner, host, wanted, signal).then(
+        (run) => ({ one, run }),
+      );
+    }),
+  );
   const runs: PreparedRun[] = [];
   const blockers: Blocker[] = [];
-  for (const one of procedures) {
-    if (signal?.aborted)
-      return failed(
-        "stopped",
-        "the study was stopped before every case was frozen",
-      );
-    const checked = heldRunner(runner, one, host);
-    const freezer: Freezer = {
-      study,
-      token,
-      readers: studyReaders(checked, archive),
-      policy,
-    };
-    const run = await readyRun(one, freezer, runner, host, wanted, signal);
+  for (const { one, run } of outcomes) {
     if (!run.ok) {
       if (run.failure.code === "stopped")
         return failed("stopped", run.failure.reason, run.failure);

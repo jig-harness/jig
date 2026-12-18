@@ -33,4 +33,31 @@ describe("a JUnit report's failure messages", () => {
       { name: "passes", failed: false, message: undefined },
     ]);
   });
+
+  test("records suite file paths and non-negative finite durations on suites and cases", () => {
+    const report = parseJunitReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="a.test.ts" file="dir/a.test.ts" time="46.25">
+    <testcase name="one" time="1.5" />
+    <testcase name="bad" time="-1" />
+    <testcase name="nan" time="abc" />
+  </testsuite>
+  <testsuite name="b.test.ts" time="Infinity">
+    <testcase name="two" time="0" />
+  </testsuite>
+</testsuites>
+`);
+    expect(
+      report.suites.map(({ name, file, time }) => ({ name, file, time })),
+    ).toEqual([
+      { name: "a.test.ts", file: "dir/a.test.ts", time: 46.25 },
+      { name: "b.test.ts", file: undefined, time: undefined },
+    ]);
+    expect(report.cases.map(({ name, time }) => ({ name, time }))).toEqual([
+      { name: "one", time: 1.5 },
+      { name: "bad", time: undefined },
+      { name: "nan", time: undefined },
+      { name: "two", time: 0 },
+    ]);
+  });
 });

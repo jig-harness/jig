@@ -35,6 +35,8 @@ export interface JunitCase {
   skipped: boolean;
   /** A failed case's failure message: the `message` attribute of its first <failure> or <error>, empty when it has none. */
   message?: string;
+  /** What its `time` attribute declared, in seconds, when that is a non-negative finite number. */
+  time?: number;
   /** The suites that hold it, as indexes into `JunitReport.suites`, outermost first. */
   suites: number[];
 }
@@ -58,6 +60,10 @@ export interface JunitSuite {
   skipped: number;
   /** What its `tests` attribute declared, when that is a count. */
   declaredTests: number | undefined;
+  /** The `file` attribute, when the runner wrote one. */
+  file?: string;
+  /** What its `time` attribute declared, in seconds, when that is a non-negative finite number. */
+  time?: number;
 }
 
 export interface JunitReport {
@@ -415,6 +421,14 @@ function declaredTests(element: Element): number | undefined {
   return value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
 }
 
+/** A `time="S"` attribute in seconds; absent or not a non-negative finite number gives undefined. */
+function declaredTime(element: Element): number | undefined {
+  const value = element.attributes.get("time");
+  if (value === undefined || !value.trim()) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
 const hasChild = (element: Element, ...names: string[]) =>
   element.children.some((child) => names.includes(child.name));
 
@@ -437,6 +451,7 @@ function readCase(element: Element, open: Open, report: JunitReport): void {
   const failure = element.children.find(
     (child) => child.name === "failure" || child.name === "error",
   );
+  const time = declaredTime(element);
   report.cases.push({
     name: element.attributes.get("name") ?? "",
     classname: element.attributes.get("classname") ?? "",
@@ -444,6 +459,7 @@ function readCase(element: Element, open: Open, report: JunitReport): void {
     skipped,
     suites: open.map((o) => o.index),
     ...(failure ? { message: failure.attributes.get("message") ?? "" } : {}),
+    ...(time !== undefined ? { time } : {}),
   });
   for (const { suite } of open) suite[skipped ? "skipped" : "executed"]++;
 }
@@ -451,12 +467,16 @@ function readCase(element: Element, open: Open, report: JunitReport): void {
 /** The suites open inside `element`: those around it, and itself when it is a suite. */
 function suitesWithin(element: Element, open: Open, report: JunitReport): Open {
   if (element.name !== "testsuite") return open;
+  const file = element.attributes.get("file");
+  const time = declaredTime(element);
   const suite: JunitSuite = {
     name: element.attributes.get("name") ?? "(unnamed)",
     depth: open.length,
     executed: 0,
     skipped: 0,
     declaredTests: declaredTests(element),
+    ...(file !== undefined ? { file } : {}),
+    ...(time !== undefined ? { time } : {}),
   };
   return [...open, { index: report.suites.push(suite) - 1, suite }];
 }

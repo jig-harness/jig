@@ -210,16 +210,19 @@ export function start(
 ): { stop: () => void; kill: () => void; said: Promise<Said> } {
   const home = join(host.dir, "home");
   mkdirSync(home, { recursive: true });
+  const env: Record<string, string | undefined> = {
+    ...withoutLeakyGitEnv(process.env),
+    HOME: home,
+    JIG_HOME: host.dir,
+    NO_COLOR: "1",
+  };
+  delete env.FORCE_COLOR;
   const child = Bun.spawn(
     [process.execPath, join(ROOT, "tools/procedures", tool), ...args],
     {
       // The host's credential command may not lie in the directory a run starts in.
       cwd: ROOT,
-      env: {
-        ...withoutLeakyGitEnv(process.env),
-        HOME: home,
-        JIG_HOME: host.dir,
-      },
+      env,
       stdout: "pipe",
       stderr: "pipe",
     },

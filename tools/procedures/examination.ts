@@ -13,7 +13,7 @@ import {
 import { sha256 } from "./canonical.ts";
 import type { CheckRunner } from "./contract.ts";
 import { findHost } from "./host.ts";
-import type { Profile, Seam } from "./launch.ts";
+import { type Profile, type Seam, stageRuntime } from "./launch.ts";
 import type { ProbeResult } from "./probe-report.ts";
 import { runProbes } from "./probes.ts";
 import { checkRunner } from "./runner.ts";
@@ -27,6 +27,8 @@ interface ExaminationOptions {
   bun?: string | undefined;
   /** A hole made on purpose, so a test sees that the probes find it. */
   seam?: Seam | undefined;
+  /** Keep the verified staged runtime across launches in the caller's bounded scope; receives its cleanup callback when confined. */
+  keepRuntime?: ((remove: () => void) => void) | undefined;
 }
 
 export interface Examination {
@@ -72,21 +74,50 @@ export async function examineHost(
 ): Promise<Examination> {
   const profile = measure(options);
   if (!profile.ok) return { probes: [], runner: profile };
-  // The identity is taken first, so a program replaced while the probes run
-  // is a change the runner notices.
-  const runner = checkRunner(profile.value);
-  if (!runner.ok) return { probes: [], runner };
-  const probes = await runProbes(profile.value, options);
-  if (!probes.ok) return { probes: [], runner: probes };
-  const open = probes.value.filter(({ denied }) => !denied);
-  return {
-    probes: probes.value,
-    runner:
-      open.length === 0
-        ? runner
-        : failed(
-            "not-confined",
-            `a check would not be denied: ${open.map(({ name, detail }) => `${name} (${detail})`).join("; ")}`,
-          ),
+  const staged =
+    options.keepRuntime === undefined ? null : stageRuntime(profile.value);
+  if (staged !== null && !staged.ok)
+    return {
+      probes: [],
+      runner: failed(
+        "not-confined",
+        `no check can be confined: ${staged.failure.reason}`,
+        staged.failure.cause,
+      ),
+    };
+  const runtimeMounts = staged?.ok ? staged.value.mounts : undefined;
+  const release = () => {
+    if (staged?.ok) staged.value.remove();
   };
+  let kept = false;
+  try {
+    // The identity is taken first, so a program replaced while the probes run
+    // is a change the runner notices.
+    const runner = checkRunner(
+      profile.value,
+      runtimeMounts === undefined ? {} : { runtimeMounts },
+    );
+    if (!runner.ok) return { probes: [], runner };
+    const probes = await runProbes(
+      profile.value,
+      runtimeMounts === undefined ? options : { ...options, runtimeMounts },
+    );
+    if (!probes.ok) return { probes: [], runner: probes };
+    const open = probes.value.filter(({ denied }) => !denied);
+    if (open.length > 0)
+      return {
+        probes: probes.value,
+        runner: failed(
+          "not-confined",
+          `a check would not be denied: ${open.map(({ name, detail }) => `${name} (${detail})`).join("; ")}`,
+        ),
+      };
+    if (staged?.ok) {
+      options.keepRuntime?.(staged.value.remove);
+      kept = true;
+    }
+    return { probes: probes.value, runner };
+  } finally {
+    if (!kept) release();
+  }
 }
