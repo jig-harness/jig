@@ -11,3 +11,4 @@ The machine file is read by one shared reader that skills and tools load without
 - The shared reader refuses an unsupported `runtime` value and a `process.path` that is not a list of absolute directories, as the dispatcher does.
 - The `audit` skill reports a `dispatch.local.yaml` that sets worker roles as unchecked, since only the base file's brief profiles are read.
 - A cancelled process run is forcibly ended a short while after the polite request to stop when the process ignores that request, so a cancelled credential command no longer outlives its cancellation.
+- A credential command that is cancelled never yields a value, even when it prints one and exits 0 after the cancellation.

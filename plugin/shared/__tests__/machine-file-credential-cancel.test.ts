@@ -1,0 +1,27 @@
+/** A cancelled credential resolution never yields a value, whatever the command prints or exits with. */
+import { expect, it } from "bun:test";
+import { resolveCredential } from "../machine-file/provider-credential.ts";
+
+const settings = (script: string) => ({
+  credentialCommand: [process.execPath, "-e", script],
+  credentialTimeoutMs: 20_000,
+  credentialEnv: [],
+  providerHosts: {},
+});
+
+it("refuses a value printed by a command that traps the cancellation and exits 0", async () => {
+  const controller = new AbortController();
+  const resolving = resolveCredential(
+    settings(
+      "process.on('SIGTERM', () => { process.stdout.write('sk-valid-looking-value'); process.exit(0); }); setInterval(() => {}, 1000);",
+    ),
+    "op://vault/item/field",
+    process.env,
+    undefined,
+    controller.signal,
+  );
+  setTimeout(() => controller.abort(), 500);
+  const outcome = await resolving;
+  expect(outcome.ok).toBe(false);
+  if (!outcome.ok) expect(outcome.failure.reason).toContain("cancelled");
+});
