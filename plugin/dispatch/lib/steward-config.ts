@@ -5,7 +5,7 @@ import { type Checked, flag, invalid, only } from "./machine-values.ts";
 import {
   STEWARD_RECORD_KINDS,
   type StewardKindName,
-} from "./steward-record-values.ts";
+} from "../../shared/records/steward-record-values.ts";
 
 export interface StewardSettings {
   enabled: boolean;

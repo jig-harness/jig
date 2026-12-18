@@ -52,7 +52,7 @@ import {
 import {
   recordTestFailures,
   withoutSelectionAuditEnv,
-} from "./selection-audit/test-records.ts";
+} from "./selection-audit/failure-record.ts";
 import {
   checkTestDurations,
   shouldCheckDurations,
