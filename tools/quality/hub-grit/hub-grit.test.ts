@@ -8,7 +8,7 @@
 // together.
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import {
   expectedFindings,
   FIXTURES,
@@ -196,7 +196,7 @@ test("biome.json registers each rule once, in the scope the design gives it", ()
   const found = registrations();
   const expected = dirs.flatMap((dir) =>
     ruleNames(dir).map((rule) => ({
-      path: `./${join("tools", "quality", "hub-grit", dir === framework ? "framework" : "", `${rule}.grit`)}`,
+      path: `./${posix.join("tools", "quality", "hub-grit", dir === framework ? "framework" : "", `${rule}.grit`)}`,
       includes: SCOPES[rule] ?? [],
     })),
   );
