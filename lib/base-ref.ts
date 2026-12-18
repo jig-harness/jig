@@ -10,11 +10,18 @@ import {
   withoutLeakyGitEnv,
 } from "../plugin/shared/guarded-git-spawn.ts";
 
-/** The ref used when nothing names a base: what the gates always diffed against. */
-export const FALLBACK_BASE_REF = "origin/main";
-
 /** The ref namespace a remote's branches live under, as `git` spells it in full. */
 const remotePrefix = (remote: string): string => `refs/remotes/${remote}/`;
+
+/**
+ * A branch's remote-tracking ref in its full namespace, so a local branch or
+ * a tag of the same name cannot answer for it when git reads it as a revision.
+ */
+const trackingRef = (remote: string, branch: string): string =>
+  `${remotePrefix(remote)}${branch}`;
+
+/** The ref used when nothing names a base: what the gates always diffed against. */
+export const FALLBACK_BASE_REF = trackingRef("origin", "main");
 
 type Env = Record<string, string | undefined>;
 
@@ -72,26 +79,30 @@ function remoteHeadBranch(root: string, remote: string): string | undefined {
 }
 
 /**
- * The remote-qualified ref a change is diffed against, in the order drive-pr
- * resolves the pull request's base: `DRIVE_PR_BASE_BRANCH`, then
+ * The full remote-tracking ref (`refs/remotes/<remote>/<branch>`) a change is
+ * diffed against, in the order drive-pr resolves the pull request's base:
+ * `DRIVE_PR_BASE_BRANCH`, then
  * `repository.base_branch`, then the clone's `<remote>/HEAD`. The remote is
  * `repository.remote`, read and validated as the drive-pr skill reads it,
- * else `origin`. When none answers the base is `origin/main`.
+ * else `origin`. When none answers the base is `refs/remotes/origin/main`.
  */
 export function resolveBaseRef(root: string, env: Env = process.env): string {
   const remote = remoteName(root, env);
   const { values } = loadLayeredConfig(root, env);
   const fromEnv = env.DRIVE_PR_BASE_BRANCH?.trim() || undefined;
   if (fromEnv !== undefined)
-    return `${remote}/${branchName(fromEnv, "DRIVE_PR_BASE_BRANCH")}`;
+    return trackingRef(remote, branchName(fromEnv, "DRIVE_PR_BASE_BRANCH"));
   const configured = setting(
     valueAt(values, "repository.base_branch"),
     "repository.base_branch",
   );
   if (configured !== undefined)
-    return `${remote}/${branchName(configured, "repository.base_branch")}`;
+    return trackingRef(
+      remote,
+      branchName(configured, "repository.base_branch"),
+    );
   const derived = remoteHeadBranch(root, remote);
   if (derived !== undefined && branchProblem(derived) === undefined)
-    return `${remote}/${derived}`;
+    return trackingRef(remote, derived);
   return FALLBACK_BASE_REF;
 }

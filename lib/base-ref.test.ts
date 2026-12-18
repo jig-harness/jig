@@ -49,38 +49,44 @@ const environment = (
   ...extra,
 });
 
-test("with nothing set the base is origin/main", () => {
-  expect(resolveBaseRef(repository(), environment())).toBe("origin/main");
-  expect(FALLBACK_BASE_REF).toBe("origin/main");
+test("with nothing set the base is the origin/main tracking ref", () => {
+  expect(resolveBaseRef(repository(), environment())).toBe(
+    "refs/remotes/origin/main",
+  );
+  expect(FALLBACK_BASE_REF).toBe("refs/remotes/origin/main");
 });
 
 test("the remote's HEAD names the base when nothing else does", () => {
   expect(resolveBaseRef(repository(undefined, "hub-1.0"), environment())).toBe(
-    "origin/hub-1.0",
+    "refs/remotes/origin/hub-1.0",
   );
 });
 
 test("repository.base_branch wins over the remote's HEAD", () => {
   const root = repository("repository:\n  base_branch: hub-1.0\n", "main");
-  expect(resolveBaseRef(root, environment())).toBe("origin/hub-1.0");
+  expect(resolveBaseRef(root, environment())).toBe(
+    "refs/remotes/origin/hub-1.0",
+  );
 });
 
 test("repository.base_branch alone names the base in a clone without a remote HEAD", () => {
   const root = repository("repository:\n  base_branch: hub-1.0\n");
-  expect(resolveBaseRef(root, environment())).toBe("origin/hub-1.0");
+  expect(resolveBaseRef(root, environment())).toBe(
+    "refs/remotes/origin/hub-1.0",
+  );
 });
 
 test("DRIVE_PR_BASE_BRANCH wins over the configuration and the remote's HEAD", () => {
   const root = repository("repository:\n  base_branch: release\n", "main");
   expect(
     resolveBaseRef(root, environment({ DRIVE_PR_BASE_BRANCH: "hub-1.0" })),
-  ).toBe("origin/hub-1.0");
+  ).toBe("refs/remotes/origin/hub-1.0");
 });
 
 test("an empty DRIVE_PR_BASE_BRANCH is unset", () => {
   const root = repository("repository:\n  base_branch: hub-1.0\n");
   expect(resolveBaseRef(root, environment({ DRIVE_PR_BASE_BRANCH: " " }))).toBe(
-    "origin/hub-1.0",
+    "refs/remotes/origin/hub-1.0",
   );
 });
 
@@ -88,7 +94,7 @@ test("repository.remote qualifies the base", () => {
   const root = repository("repository:\n  remote: upstream\n");
   expect(
     resolveBaseRef(root, environment({ DRIVE_PR_BASE_BRANCH: "hub-1.0" })),
-  ).toBe("upstream/hub-1.0");
+  ).toBe("refs/remotes/upstream/hub-1.0");
 });
 
 test("a value git would read as an option or a range is refused", () => {
@@ -128,17 +134,38 @@ test("a remote git would read as an option, and a repository that is not a mappi
   ).toThrow("repository must be a mapping");
 });
 
-test("the remote's HEAD target is read whole, so a colliding ref cannot shorten it", () => {
+test("a local branch spelled like the tracking ref cannot answer for it", () => {
   const root = repository(undefined, "trunk");
-  // A local branch spelled `origin/trunk` makes the short spelling of the
-  // remote-tracking ref ambiguous, and `git` then returns a longer one.
+  const git = (...args: string[]) =>
+    Bun.spawnSync(
+      ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      { cwd: root, env: withoutLeakyGitEnv(process.env) },
+    );
+  const oid = (revision: string): string => {
+    const child = git("rev-parse", revision);
+    expectSpawnExit(child, 0, `rev-parse ${revision}`);
+    return child.stdout.toString().trim();
+  };
+  const tracked = oid("HEAD");
+  // A local branch and a tag spelled `origin/trunk` at another commit make the
+  // short spelling of the remote-tracking ref ambiguous, or resolve it wrongly.
   expectSpawnExit(
-    Bun.spawnSync(["git", "update-ref", "refs/heads/origin/trunk", "HEAD"], {
-      cwd: root,
-      env: withoutLeakyGitEnv(process.env),
-    }),
+    git("commit", "-q", "--allow-empty", "-m", "other"),
     0,
-    "update-ref",
+    "commit",
   );
-  expect(resolveBaseRef(root, environment())).toBe("origin/trunk");
+  expectSpawnExit(
+    git("update-ref", "refs/heads/origin/trunk", "HEAD"),
+    0,
+    "branch",
+  );
+  expectSpawnExit(
+    git("update-ref", "refs/tags/origin/trunk", "HEAD"),
+    0,
+    "tag",
+  );
+  const base = resolveBaseRef(root, environment());
+  expect(base).toBe("refs/remotes/origin/trunk");
+  expect(oid(base)).toBe(tracked);
+  expect(oid("origin/trunk")).not.toBe(tracked);
 });

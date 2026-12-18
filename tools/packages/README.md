@@ -13,9 +13,12 @@ Today it checks the stand-in packages in [packages/](../../packages/README.md).
 Run it with `bun run packages` (`bun tools/packages/check.ts [--base <ref>]
 [--all]`). Without `--base` it diffs against the first of: `DRIVE_PR_BASE_BRANCH`,
 `repository.base_branch`, and the branch the clone's `<remote>/HEAD` points at,
-qualified by `repository.remote` (`origin` when unset), and `origin/main` when
-none answers. Pull request CI sets `DRIVE_PR_BASE_BRANCH` from the event, so
-the candidate's own configuration cannot move the base. Locally and in the nightly workflow it runs as a heavy stage of
+read as the remote-tracking ref `refs/remotes/<remote>/<branch>` for the
+`repository.remote` (`origin` when unset), and `origin/main` when none answers.
+Pull request CI passes `--base HEAD^1`, the first parent of the merge it checks
+out (the base the area resolver diffs against), so neither the configuration
+nor a branch that moved since the run began can change the base. Locally and in
+the nightly workflow it runs as a heavy stage of
 `bun run gates`; in pull-request and `main` CI (`.github/workflows/gates.yml`)
 it runs in its own `packages` job with a cached `node_modules/.cache/turbo`
 directory, selected by the `packages` change area and on every push to `main`.
@@ -30,7 +33,8 @@ configuration), as the gates do.
    `turbo.jsonc` of its own, and that the root `workspaces` is exactly
    `["packages/*"]`.
 2. Reads the boundary map, the packages and the change-area catalog at the
-   merge base with the selected comparison ref (`--base`, or the base above) and in the working tree, and the changed
+   merge base with the selected comparison ref (`--base`, or the base above)
+   and in the working tree, and the changed
    files with both old and new paths. When the base cannot be read it still
    runs everything, then says the removed obligations were not compared: it
    passes when the base only predates `packages/boundaries.json`, prints a
@@ -209,21 +213,21 @@ with a snapshot taken before it starts.
 
 ## Files
 
-| File | Role |
-| --- | --- |
-| `check.ts` | The command. |
-| `boundaries.ts` | The boundary map and snapshots of a revision. |
-| `select.ts` | Selection (pure). |
-| `inputs.ts` | The directories a package's results may read (pure). |
-| `exit-status.ts` | How a child process ended: exit code, signal, timeout (pure). |
-| `reconcile.ts` | Reconciliation and the obligation checks (pure). |
-| `lines.ts` | The release-line checks of the boundary map (pure). |
-| `cache-policy.ts` | The cache policy (pure). |
-| `evidence.ts` | Evidence records and input digests. |
-| `task.ts`, `build-package.ts` | What the package scripts run. |
-| `artifact-check.ts`, `deny-network.ts` | The artifact check and install test. |
-| `turbo.ts`, `git-source.ts` | The pinned Turborepo and git as sources. |
-| `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures. |
+| File                                                              | Role                                                          |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- |
+| `check.ts`                                                        | The command.                                                  |
+| `boundaries.ts`                                                   | The boundary map and snapshots of a revision.                 |
+| `select.ts`                                                       | Selection (pure).                                             |
+| `inputs.ts`                                                       | The directories a package's results may read (pure).          |
+| `exit-status.ts`                                                  | How a child process ended: exit code, signal, timeout (pure). |
+| `reconcile.ts`                                                    | Reconciliation and the obligation checks (pure).              |
+| `lines.ts`                                                        | The release-line checks of the boundary map (pure).           |
+| `cache-policy.ts`                                                 | The cache policy (pure).                                      |
+| `evidence.ts`                                                     | Evidence records and input digests.                           |
+| `task.ts`, `build-package.ts`                                     | What the package scripts run.                                 |
+| `artifact-check.ts`, `deny-network.ts`                            | The artifact check and install test.                          |
+| `turbo.ts`, `git-source.ts`                                       | The pinned Turborepo and git as sources.                      |
+| `scratch-workspace.ts`, `workspace-run.ts`, `snapshot-fixture.ts` | Test support: scratch copies, runs, fixtures.                 |
 
 The tests that build copy the workspace to a temporary directory and never
 write to the checkout.

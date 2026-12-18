@@ -211,7 +211,9 @@ test("manual gates name the resolved base when nothing changed against it", () =
     ...noUserLayer,
     DRIVE_PR_BASE_BRANCH: "hub-1.0",
   });
-  expect(run.notes.join(" ")).toContain("no changes against origin/hub-1.0");
+  expect(run.notes.join(" ")).toContain(
+    "no changes against refs/remotes/origin/hub-1.0",
+  );
 });
 
 test("the touched area's suites run once, even with nested directories", () => {

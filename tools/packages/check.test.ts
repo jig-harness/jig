@@ -239,12 +239,25 @@ describe.skipIf(
     "the base is the pull request's, unless --base names another",
     () => {
       branch("pr-base");
-      // A real remote-tracking ref for the pull request's base; no ref of
-      // the other name exists, so a comparison against it cannot be made.
-      git(ws, ["update-ref", "refs/remotes/origin/hub-1.0", "main"]);
+      const display = join(ws, "packages", "app", "src", "display.ts");
+      writeFileSync(
+        display,
+        readFileSync(display, "utf8").replace("Dashboard", "Overview"),
+      );
+      commitAll(ws, "edit the app");
+      // The pull request's base already holds the app edit, so against it no
+      // package is affected; against `main` the app is. A local branch spelled
+      // `origin/hub-1.0` sits on `main` and must not stand in for the
+      // remote-tracking ref.
+      git(ws, ["update-ref", "refs/remotes/origin/hub-1.0", "HEAD"]);
+      git(ws, ["update-ref", "refs/heads/origin/hub-1.0", "main"]);
       const named = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "hub-1.0" });
       expectSpawnExit(named, 0, "the named base");
       expect(named.text).not.toContain("not compared with a base");
+      expect(named.text).toContain("packages: no package is affected");
+      const againstMain = check(ws, "--base", "main");
+      expectSpawnExit(againstMain, 0, "the default branch");
+      expect(againstMain.text).toContain("packages: selected @jig/app");
       const missing = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "no-such" });
       expectSpawnExit(missing, 0, "a base that is not there");
       expect(missing.text).toContain("not compared with a base");

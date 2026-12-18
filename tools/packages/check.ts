@@ -2,7 +2,8 @@
 // Scope: the package-boundary check behind `bun run packages` and the heavy
 // stage of `bun run gates`. It reads the boundary map, the packages and the
 // change-area catalog at the base (the merge base with the pull request's
-// base, `origin/main` by default) and at the working tree, selects the evidence the change owes (everything when
+// base, `origin/main` by default) and at the working tree, selects the
+// evidence the change owes (everything when
 // the scope is uncertain), clears old evidence, runs the pinned Turborepo
 // for the selected packages, and reconciles required, selected and completed
 // evidence. Exit 0 when it passes, 1 on a violation, 2 when it could not

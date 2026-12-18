@@ -54,6 +54,8 @@ export const ROOT_TOOLCHAIN = [
   "lib/record.ts",
   "lib/tree-root.ts",
   "lib/bounded-shell.ts",
+  "plugin/shared/config-layers.ts",
+  "plugin/shared/consumer.ts",
   "plugin/shared/guards.ts",
   "plugin/shared/outcome.ts",
   "plugin/shared/yaml.ts",

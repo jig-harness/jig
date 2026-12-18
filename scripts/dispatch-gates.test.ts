@@ -68,6 +68,13 @@ test("affectsPackages triggers on packages/, tools/packages/, and shared package
   expect(affectsPackages(["package.json"])).toBe(true);
   expect(affectsPackages(["tsconfig.json"])).toBe(true);
   expect(affectsPackages([".config/change-areas.yaml"])).toBe(true);
+  // What picks the comparison base of the package check schedules it too.
+  for (const file of [
+    "lib/base-ref.ts",
+    "plugin/shared/consumer.ts",
+    "plugin/shared/config-layers.ts",
+  ])
+    expect(affectsPackages([file])).toBe(true);
   expect(affectsPackages(["scripts/gates.ts", "docs/LIFECYCLE.md"])).toBe(
     false,
   );
