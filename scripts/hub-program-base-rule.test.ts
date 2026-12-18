@@ -23,6 +23,7 @@ const taxonomy = load(
     id: string;
     prefix: string;
     max?: number;
+    required?: boolean;
     recommended?: boolean;
     labels?: { id: string }[];
   }[];
@@ -37,7 +38,7 @@ describe("hub program base rule", () => {
       "main",
     );
     expect(chosen.base).toBe("hub-1.0");
-    expect(chosen.rule).not.toBeNull();
+    expect(chosen.rule).toEqual({ index: 0, label: "program:hub-1.0" });
   });
 
   test("an item without the label targets the integration branch", () => {
@@ -57,6 +58,7 @@ describe("hub program base rule", () => {
     const program = taxonomy.categories.find((c) => c.id === "program");
     expect(program?.prefix).toBe("program:");
     expect(program?.max).toBe(1);
+    expect(program?.required).toBeUndefined();
     expect(program?.recommended).toBeUndefined();
     expect(program?.labels?.map((l) => l.id)).toContain("hub-1.0");
   });

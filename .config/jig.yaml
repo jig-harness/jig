@@ -194,7 +194,7 @@ do_item:
       "area:work-batch": work-batch
       "area:modules": modules
 pull_requests:
-  # One pull request per change against main; a person merges.
+  # One pull request per change, with main as the default base. A person merges.
   stacking: none
   # The hosted-hub program's items branch from and open against its
   # integration branch; every other item lands on main. The dispatcher reads
