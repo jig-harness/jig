@@ -73,6 +73,7 @@ test("affectsPackages triggers on packages/, tools/packages/, and shared package
     "lib/base-ref.ts",
     "plugin/shared/consumer.ts",
     "plugin/shared/config-layers.ts",
+    "plugin/shared/guarded-git-spawn.ts",
   ])
     expect(affectsPackages([file])).toBe(true);
   expect(affectsPackages(["scripts/gates.ts", "docs/LIFECYCLE.md"])).toBe(
