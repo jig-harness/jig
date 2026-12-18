@@ -22,6 +22,7 @@ import {
 import type { HubModelIndex } from "./index-types.ts";
 import { javaMajor, startSharedServer } from "./server.ts";
 import { INDEX_PATH } from "./static-check.ts";
+import { warmRustEvaluator } from "./warm.ts";
 
 export const DEFAULT_OUT = ".context/hub-models";
 const MIN_JAVA = 21;
@@ -72,6 +73,11 @@ export interface RunOptions {
     ctx: RunContext,
     timeoutMs: number,
   ) => Promise<CheckResult>;
+  /** Warm the Rust evaluator in place of the real probe; for tests. */
+  readonly warm?: (
+    scratch: string,
+    endpoint: string | undefined,
+  ) => Promise<void>;
   readonly useSharedServer?: boolean;
 }
 
@@ -111,6 +117,26 @@ async function pool<T, R>(
   return results;
 }
 
+/** Warm the Rust evaluator before the checks run in parallel: a counterexample
+    makes Quint install it in place, so one probe runs before the pool. */
+async function warmBeforeChecks(
+  options: RunOptions,
+  index: HubModelIndex,
+  env: Record<string, string | undefined>,
+  scratch: string,
+  endpoint: string | undefined,
+  specs: readonly CheckSpec[],
+): Promise<void> {
+  if (specs.length === 0) return;
+  const warm =
+    options.warm ??
+    (options.run === undefined
+      ? (warmScratch: string, at: string | undefined) =>
+          warmRustEvaluator(index, env, warmScratch, at)
+      : undefined);
+  if (warm !== undefined) await warm(scratch, endpoint);
+}
+
 /** Run the planned checks of the selected rules under one shared server. */
 export async function runModels(options: RunOptions): Promise<Outcome> {
   const { root, index, env } = options;
@@ -140,6 +166,14 @@ export async function runModels(options: RunOptions): Promise<Outcome> {
   const jobs = server === undefined ? 1 : options.jobs;
   let firstFailureMs: number | null = null;
   try {
+    await warmBeforeChecks(
+      options,
+      index,
+      env,
+      scratch,
+      server?.endpoint,
+      specs,
+    );
     const checks = await pool(specs, jobs, async (spec) => {
       const result = await run(spec, ctx, index.timeoutMs);
       if (result.outcome === "fail" && firstFailureMs === null)
