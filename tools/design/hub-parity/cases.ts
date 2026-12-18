@@ -190,14 +190,17 @@ function shapeEventIssues(event: Event, allowed: string[]): string[] {
   return found;
 }
 
-/** A count field that, when present, must be an integer of at least `least`. */
+/** A count field that must be an integer of at least `least`; an optional one may be absent. */
 function countIssue(
   event: Event,
   field: string,
   value: number | undefined,
   least: number,
+  optional = false,
 ): string[] {
-  return value === undefined || (Number.isInteger(value) && value >= least)
+  if (value === undefined)
+    return optional ? [] : [`${event.type} at ${event.at}s has no ${field}`];
+  return Number.isInteger(value) && value >= least
     ? []
     : [`${event.type} at ${event.at}s has an invalid ${field} ${value}`];
 }
@@ -219,7 +222,7 @@ function eventTypeIssues(event: Event): string[] {
   if (event.type !== "observe") return [];
   const found: string[] = [];
   if (!known(TASKS, event.task)) found.push(`unknown task ${event.task}`);
-  found.push(...countIssue(event, "attempt", event.attempt, 1));
+  found.push(...countIssue(event, "attempt", event.attempt, 1, true));
   return found;
 }
 

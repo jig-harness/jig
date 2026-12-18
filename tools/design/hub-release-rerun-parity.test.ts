@@ -8,7 +8,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type Case, features, loadCases, runCase } from "./hub-parity/cases.ts";
+import {
+  type Case,
+  features,
+  loadCases,
+  parseCase,
+  runCase,
+} from "./hub-parity/cases.ts";
 import { type Workflow, verifyHubParity } from "./hub-parity/inventory.ts";
 import { runModel, workOf } from "./hub-parity/model.ts";
 
@@ -48,6 +54,19 @@ describe("the counted release re-run case", () => {
         runCase(releaseRerunCase(), { [fault]: true }).length,
       ).toBeGreaterThan(0);
     });
+
+  test("refuses a run event, authorization or re-run that leaves out a required count", () => {
+    for (const type of ["run", "authorize", "rerun"] as const) {
+      const c = releaseRerunCase();
+      const event = c.events.find((e) => e.type === type);
+      if (event === undefined || !("runAttempt" in event))
+        throw new Error(`no ${type} event`);
+      delete (event as { runAttempt?: number }).runAttempt;
+      expect(parseCase(JSON.stringify(c)).problems).toContain(
+        `${type} at ${event.at}s has no runAttempt`,
+      );
+    }
+  });
 
   test("needs its refusals asserted beside the sent re-run", () => {
     const c = releaseRerunCase();
