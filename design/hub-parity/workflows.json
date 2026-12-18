@@ -1100,18 +1100,18 @@
       "id": "dispatcher:release-tag",
       "catalogRow": "Release gates & release-tag / final-park observation",
       "entryPoint": "jig dispatch tick (released)",
-      "inputs": "a release tag or final-park comment, or a counted authorization to re-run a release's failed checks",
+      "inputs": "a release tag or final-park comment, or a releasing commit's failed run with re-runs left under the release policy",
       "result": "the release follow-up settled",
       "failures": [
         "the tag is missing",
-        "a re-run past the authorized count",
+        "a re-run past the authorized re-runs",
         "a re-run from a stale owner generation"
       ],
       "duties": [
         "settle the release",
-        "re-run the release's failed checks once on its counted authorization"
+        "re-run each failed run of the release within its authorized re-runs"
       ],
-      "evidence": "followup-settle: the release settles after its merge. release-rerun: one re-run on the release's counted authorization under the owner lease; a repeat, a re-run past the count and one from a stale owner generation are refused.",
+      "evidence": "followup-settle: the release settles after its merge. release-rerun: one re-run of each failed run within the release policy's authorized re-runs under the owner lease; a second reservation of a run, a re-run past the policy and one from a stale owner generation are refused.",
       "cases": ["followup-settle", "release-rerun"]
     },
     {

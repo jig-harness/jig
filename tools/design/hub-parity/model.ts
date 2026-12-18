@@ -7,7 +7,6 @@
  * (compare.ts) holds both against the released plugin's recorded baseline.
  */
 import {
-  RERUN_EFFECT,
   refusalKey,
   RELEASE_TASK,
   type RerunFaults,
@@ -54,10 +53,8 @@ export interface Observe extends Tagged {
   hold?: boolean;
   question?: string;
   answer?: string;
-  /** For a release-tag duty: the counted authorizations to re-run its failed checks. */
-  authorized?: number;
-  /** For a release-tag duty: the repository's `changelog.release.rerun_failed_gates`; `0` admits no re-run. */
-  rerunFailedGates?: number;
+  /** For a release-tag duty: the release policy's re-runs of each failed run (`changelog.release.rerun_failed_gates`, `1` when unset); `0` offers none. */
+  authorizedReruns?: number;
 }
 
 /** A workflow exercised outside the hub, asserting its documented outcome. */
@@ -93,7 +90,8 @@ export type Event =
             at: number;
             target: string;
             item: string;
-            attempt: number;
+            runId: number;
+            runAttempt: number;
             ownerGeneration: number;
           }
         | {
@@ -343,21 +341,18 @@ class Hub {
     if (prior === undefined || resend) this.deliver(effect, item.target);
   }
 
-  /** Admit one re-run per counted authorization under the target's current owner generation, refusing the rest. */
+  /** Admit a re-run of one failed run while its attempt is within the release policy, under the target's current owner generation, refusing the rest. */
   rerun(event: Extract<Event, { type: "rerun" }>): void {
     if (!this.enrolled(event.target)) return;
     const work = `${event.target}#${event.item}`;
-    const key = rerunKey(work, event.attempt);
+    const key = rerunKey(work, event.runId, event.runAttempt);
     const release = this.items.get(work);
     const reason = rerunRefusal(
       event,
       {
         release,
         ownerGeneration: this.owners.get(event.target) ?? 1,
-        consumed: this.sent.has(key),
-        rerunsSent: [...this.sent.keys()].filter((sent) =>
-          sent.startsWith(`${RERUN_EFFECT}:${work}@`),
-        ).length,
+        held: this.sent.has(key),
         blocked:
           release === undefined
             ? []
@@ -534,13 +529,15 @@ export function effectKey(task: Task, work: string, attempt = 1): string {
   return `${task}:${work}@${attempt}`;
 }
 
-/** The work an effect acts on: its key after the task, without the attempt or a decision's question. */
+/** The work an effect acts on: its key after the task, without the attempt, a re-run's run or a decision's question. */
 export function workOf(effect: string): string {
   return (
     effect
       .slice(effect.indexOf(":") + 1)
       .split("?")[0]
-      ?.replace(/@\d+$/, "") ?? ""
+      ?.replace(/@\d+$/, "")
+      // A re-run names its run after the release's work (release-rerun.ts).
+      .replace(/\/run-\d+$/, "") ?? ""
   );
 }
 

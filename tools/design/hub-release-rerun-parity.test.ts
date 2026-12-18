@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Case, features, loadCases, runCase } from "./hub-parity/cases.ts";
 import { type Workflow, verifyHubParity } from "./hub-parity/inventory.ts";
-import { runModel } from "./hub-parity/model.ts";
+import { runModel, workOf } from "./hub-parity/model.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const PARITY = join(REPO_ROOT, "design", "hub-parity");
@@ -37,7 +37,11 @@ describe("the counted release re-run case", () => {
     expect(runCase(releaseRerunCase())).toEqual([]);
   });
 
-  for (const fault of ["ignoreOwnerGeneration", "ignoreRerunCount"] as const)
+  for (const fault of [
+    "ignoreOwnerGeneration",
+    "ignoreRerunBudget",
+    "ignoreRunExclusivity",
+  ] as const)
     test(`fails a candidate with ${fault}`, () => {
       expect(
         runCase(releaseRerunCase(), { [fault]: true }).length,
@@ -80,65 +84,52 @@ describe("the counted release re-run case", () => {
 });
 
 describe("counted release re-runs in the model", () => {
-  test("a release first authorized on its second claim gets its re-run", () => {
-    const observe = (at: number, revision: number, authorized: number) => ({
-      type: "observe" as const,
-      at,
-      target: "sandbox/app",
-      item: "release-3",
-      revision,
-      attempt: 2,
-      task: "duty.release-tag" as const,
-      state: "ready" as const,
-      authorized,
-    });
+  const observe = (facts: Record<string, unknown> = {}) => ({
+    type: "observe" as const,
+    at: 0,
+    target: "sandbox/app",
+    item: "release-3",
+    revision: 1,
+    task: "duty.release-tag" as const,
+    state: "ready" as const,
+    ...facts,
+  });
+  const rerun = (runId: number, runAttempt: number) => ({
+    type: "rerun" as const,
+    at: 1,
+    target: "sandbox/app",
+    item: "release-3",
+    runId,
+    runAttempt,
+    ownerGeneration: 1,
+  });
+
+  test("each failed run of a release gets its own re-run", () => {
     const run = runModel({
       enrollment,
-      events: [
-        observe(0, 1, 1),
-        {
-          type: "rerun",
-          at: 1,
-          target: "sandbox/app",
-          item: "release-3",
-          attempt: 2,
-          ownerGeneration: 1,
-        },
-      ],
+      events: [observe(), rerun(101, 1), rerun(102, 1)],
     });
-    expect(run.deliveries.map((d) => d.effect)).toContain(
-      "forge.rerun-checks:sandbox/app#release-3@2",
+    expect(run.deliveries.map((d) => d.effect)).toEqual([
+      "duty.release-tag:sandbox/app#release-3@1",
+      "forge.rerun-checks:sandbox/app#release-3/run-101@1",
+      "forge.rerun-checks:sandbox/app#release-3/run-102@1",
+    ]);
+  });
+
+  test("a re-run counts against the release's work", () => {
+    expect(workOf("forge.rerun-checks:sandbox/app#release-3/run-101@1")).toBe(
+      "sandbox/app#release-3",
     );
   });
 
   test("a held release sends no re-run", () => {
     const run = runModel({
       enrollment,
-      events: [
-        {
-          type: "observe",
-          at: 0,
-          target: "sandbox/app",
-          item: "release-3",
-          revision: 1,
-          task: "duty.release-tag",
-          state: "ready",
-          hold: true,
-          authorized: 1,
-        },
-        {
-          type: "rerun",
-          at: 1,
-          target: "sandbox/app",
-          item: "release-3",
-          attempt: 1,
-          ownerGeneration: 1,
-        },
-      ],
+      events: [observe({ hold: true }), rerun(101, 1)],
     });
     expect(run.deliveries).toEqual([]);
     expect(run.outcome.receipts).toContainEqual({
-      id: "forge.rerun-checks:sandbox/app#release-3@1!not-admitted",
+      id: "forge.rerun-checks:sandbox/app#release-3/run-101@1!not-admitted",
       outcome: "refused",
     });
   });

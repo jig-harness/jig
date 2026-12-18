@@ -1,12 +1,12 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
   "version": 1,
-  "aggregateDigest": "eab65d8469ade41f90724c329be5ffccba922974a8af099528a6c2c7a6c2683f",
+  "aggregateDigest": "1373de96d0952dd2d4bc075b3e9526cc350d0b0405e7417b92e752eb7157019a",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
       "role": "parity cases",
-      "sha256": "fa8c55aa66fcb72ae3d9faa5e90def5ff9ba9e126e54b2bda4ea3f0faf47672e"
+      "sha256": "d0dcea213916ffca466197eefe6251712796029ada2ea313507e7cf1dfe9f3e7"
     },
     {
       "path": "design/hub-parity/review-cases",
@@ -16,7 +16,7 @@
     {
       "path": "design/hub-parity/workflows.json",
       "role": "parity workflows",
-      "sha256": "f28442ca302f584710b8a5b65a8789fcd1cf5a7695ca74146ec6f00429117668"
+      "sha256": "cc60a0cf33e61fc9346704d42d77a07f5bd814f73849e5eada7fc0f0b92afa35"
     },
     {
       "path": "design/hub-protocol/README.md",
@@ -26,12 +26,12 @@
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
       "role": "catalog",
-      "sha256": "d50fe4a47365105ae5188610392d0fb1af7c79fff8c111482ffc83fb4dd64227"
+      "sha256": "92a3bbc7a375ee52ab1a4de1c64469aa86af6d0ac402bbc16493eac03aea0369"
     },
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
       "role": "catalog",
-      "sha256": "587e17065f60d740c72dbdf45aa94de09e99ae197fdd58895944bfd605f6a19e"
+      "sha256": "dde92c881a9ba26141d16511205dc6d2b48f3a5a1ad101cebf8b77f182d63b09"
     },
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
@@ -41,7 +41,7 @@
     {
       "path": "design/hub-protocol/catalog.md",
       "role": "catalog",
-      "sha256": "c01f1911ffe1dd64c40fe95252c24a76bfa8061eef1238677085ccb6a68a641f"
+      "sha256": "0c3f683d9391e017b7d567782e249ed08b4f91d517d1b24fd189ff2f3b9d6ab7"
     },
     {
       "path": "design/hub-protocol/dashboard-ux-inputs.md",
@@ -81,7 +81,7 @@
     {
       "path": "design/hub-protocol/verification-matrix.md",
       "role": "verification matrix",
-      "sha256": "646a45e9e71fda1e2a14f5406676a6c77bc0f11275031d0b35cb8a2567527008"
+      "sha256": "defac4a9bb9bcf20b0224deafb784b60359a2349c05acb2106d92ee42e383739"
     },
     {
       "path": "design/hub-storage/README.md",

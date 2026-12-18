@@ -75,19 +75,21 @@ narrowed grant, a stopped fleet whose authorized source inventory stays
 visible, a hub outage, recovery of the hub's own pending decision
 after a crash, and [a release's counted re-run](cases/release-rerun.json).
 
-In the release re-run case, a `rerun` event is the owner host's request
-to re-run a release's failed checks under the duty's current `attempt`
-(an attempt numbers claims; the hub counts re-runs per release), an
-`owner` event moves the target's owner lease to a new generation, and
-the release's observation carries its counted authorizations and the
-repository's `changelog.release.rerun_failed_gates`. The hub sends one
-re-run per release, none when that setting is `0`, and refuses a repeat
-(`already-consumed`), a request naming an earlier attempt
-(`attempt-closed`), a re-run past the count (`budget-exhausted`) and one
-from a stale owner generation (`stale-generation`); an `expect` event's
-`refused` list asserts those refusals. In a baseline, a refused row
-records that the released station sent nothing for that request: its
-claim allows one re-run per release, and only the owner host writes.
+In the release re-run case, a `rerun` event is the owner host's
+reservation of a re-run of one failed run of a release (`runId`, the run's
+observed `runAttempt`, `1` before any re-run, and the host's owner
+generation), an `owner` event moves the target's owner lease to a new
+generation, and the release's observation carries the release policy's
+`authorizedReruns` (`changelog.release.rerun_failed_gates`, `1` when
+unset). The hub sends a re-run while `runAttempt <= authorizedReruns`, none
+when the policy is `0`, and refuses a second reservation of the same run
+and attempt (`exclusivity-held`), a re-run past the policy
+(`budget-exhausted`) and one from a stale owner generation
+(`stale-generation`); an `expect` event's `refused` list asserts those
+refusals. In a baseline, a refused row records that the released station
+sent nothing for that request: its tag plan re-runs a failed run only while
+the run's attempt is within `changelog.release.rerun_failed_gates`, and only
+the owner host writes.
 
 The workflow cases cover pickup with blockers, holds and
 batches; drive rounds; follow-up and release settling; owner duties; and

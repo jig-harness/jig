@@ -72,8 +72,7 @@ const EVENT_KEYS: Record<string, string[]> = {
     "hold",
     "question",
     "answer",
-    "authorized",
-    "rerunFailedGates",
+    "authorizedReruns",
   ],
   grant: ["actor", "targets"],
   fence: ["writer"],
@@ -83,7 +82,7 @@ const EVENT_KEYS: Record<string, string[]> = {
   "lose-reply": ["effect"],
   crash: [],
   owner: ["target", "generation"],
-  rerun: ["target", "item", "attempt", "ownerGeneration"],
+  rerun: ["target", "item", "runId", "runAttempt", "ownerGeneration"],
   exercise: ["workflow", "duty", "outcome", "result"],
   expect: ["paused", "visible", "effects", "refused"],
 };
@@ -207,7 +206,8 @@ function eventTypeIssues(event: Event): string[] {
     return countIssue(event, "generation", event.generation, 1);
   if (event.type === "rerun")
     return [
-      ...countIssue(event, "attempt", event.attempt, 1),
+      ...countIssue(event, "runId", event.runId, 1),
+      ...countIssue(event, "runAttempt", event.runAttempt, 1),
       ...countIssue(event, "ownerGeneration", event.ownerGeneration, 1),
     ];
   if (event.type !== "observe") return [];
@@ -215,8 +215,7 @@ function eventTypeIssues(event: Event): string[] {
   if (!known(TASKS, event.task)) found.push(`unknown task ${event.task}`);
   found.push(
     ...countIssue(event, "attempt", event.attempt, 1),
-    ...countIssue(event, "authorized", event.authorized, 0),
-    ...countIssue(event, "rerunFailedGates", event.rerunFailedGates, 0),
+    ...countIssue(event, "authorizedReruns", event.authorizedReruns, 0),
   );
   return found;
 }
@@ -800,9 +799,9 @@ function hubOutage(c: Case): boolean {
 }
 
 /**
- * A counted re-run: one assertion shows a sent re-run refused when repeated,
- * and the same release refused a re-run past its authorized count and one
- * from a stale owner generation.
+ * A counted re-run: one assertion shows a sent re-run refused when reserved
+ * again for the same run and attempt, and the same release refused a re-run
+ * past its authorized re-runs and one from a stale owner generation.
  */
 function countsReleaseReruns(c: Case): boolean {
   return c.events.some((e) => {
@@ -819,7 +818,7 @@ function countsReleaseReruns(c: Case): boolean {
               workOf(r.split("!")[0] ?? "") === work,
           );
         return (
-          refused.includes(`${sent}!already-consumed`) &&
+          refused.includes(`${sent}!exclusivity-held`) &&
           ofWork("budget-exhausted") &&
           ofWork("stale-generation")
         );
