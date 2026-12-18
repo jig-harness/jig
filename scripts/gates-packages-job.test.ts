@@ -127,7 +127,18 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
   ])
     expect(key).toContain(part);
 
-  expect(steps.some((step) => step.run === "bun run packages")).toBe(true);
+  const run = steps.find(
+    (step) =>
+      typeof step.run === "string" && /bun run packages\b/.test(step.run),
+  );
+  expect(run).toBeDefined();
+  // A pull request compares with the first parent of the merge it checks out,
+  // as the area resolver does; every other event with the resolved base.
+  expect(String(run?.run)).toMatch(
+    /if \[ "\$EVENT" = pull_request \]; then\s+bun run packages --base HEAD\^1\s+else\s+bun run packages\s+fi/,
+  );
+  const runEnv = isRecord(run?.env) ? run.env : {};
+  expect(runEnv.EVENT).toBe("$" + "{{ github.event_name }}");
 
   const gatesJob = wf.jobs.gates;
   expect(gatesJob?.needs).toContain("packages");
