@@ -29,7 +29,7 @@
 // environment, the report is also classified against that baseline, and a run
 // that failed on recorded tests alone passes (scripts/nightly/invocation.ts).
 import { availableParallelism } from "node:os";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, opendirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
@@ -64,22 +64,15 @@ export function workers(platform = process.platform): number {
   return platform === "win32" ? 1 : 4;
 }
 
-/** Test files at or above which a scoped run takes its full worker lock share. */
+/**
+ * Test files at which a scoped run takes its full worker lock share: the
+ * share reaches the worker count at `max(FULL_COST_FILES, effectiveWorkers)`
+ * files, so a host with more workers than this needs that many files.
+ */
 export const FULL_COST_FILES = 16;
 
 /** A file name Bun discovers as a test. */
 const TEST_FILE = /(?:\.(?:test|spec)|_(?:test|spec))\.(?:[cm]?[jt]s|[jt]sx)$/;
-
-/** Directories skipped when counting test files under a scoped directory. */
-const IGNORED_DIRS = new Set([
-  ".context",
-  ".git",
-  "dist",
-  "fixture",
-  "fixtures",
-  "node_modules",
-  "seeds",
-]);
 
 /**
  * `bun test` options whose next argument is their value. Options with an
@@ -87,6 +80,7 @@ const IGNORED_DIRS = new Set([
  * only ever attached with `=`, so the next argument is a separate option.
  */
 const VALUE_OPTIONS = new Set([
+  "-r",
   "-t",
   "--test-name-pattern",
   "--timeout",
@@ -108,40 +102,65 @@ const VALUE_OPTIONS = new Set([
   "--timings",
 ]);
 
+/** One option `extra` carries, with its value when a following token is one. */
+interface TestOption {
+  name: string;
+  value: string | undefined;
+}
+
+/**
+ * `extra` split once into options and positional filters: a value-taking
+ * option consumes its value, a bare `--parallel` consumes a numeric value, and
+ * tokens after `--` are passthrough arguments.
+ */
+function parseTestArgs(extra: readonly string[]): {
+  options: TestOption[];
+  paths: string[];
+} {
+  const end = extra.indexOf("--");
+  const tokens = end < 0 ? extra : extra.slice(0, end);
+  const options: TestOption[] = [];
+  const paths: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] ?? "";
+    if (token === "--parallel" && /^\d+$/.test(tokens[i + 1] ?? "")) {
+      options.push({ name: token, value: tokens[++i] });
+      continue;
+    }
+    if (VALUE_OPTIONS.has(token)) {
+      options.push({ name: token, value: tokens[++i] });
+      continue;
+    }
+    if (token.startsWith("-")) {
+      const eq = token.indexOf("=");
+      options.push(
+        eq < 0
+          ? { name: token, value: undefined }
+          : { name: token.slice(0, eq), value: token.slice(eq + 1) },
+      );
+      continue;
+    }
+    paths.push(token);
+  }
+  return { options, paths };
+}
+
+const optionGiven = (options: readonly TestOption[], name: string): boolean =>
+  options.some((option) => option.name === name);
+
 /** The worker count `bun test` ends up with: the caller's own `--parallel`, else the default. */
 export function effectiveWorkers(
   extra: readonly string[],
   platform = process.platform,
 ): number {
   let count = workers(platform);
-  // Options after `--` are passthrough arguments, and the token after a
-  // value-taking option is its value, so neither is read as `--parallel`.
-  const end = extra.indexOf("--");
-  const options = end < 0 ? extra : extra.slice(0, end);
-  options.forEach((arg, i) => {
-    if (VALUE_OPTIONS.has(options[i - 1] ?? "")) return;
+  for (const option of parseTestArgs(extra).options) {
+    if (option.name !== "--parallel") continue;
     // A bare `--parallel` asks for one worker per CPU core.
-    const given =
-      /^--parallel=(\d+)$/.exec(arg)?.[1] ??
-      (arg === "--parallel"
-        ? (/^\d+$/.exec(extra[i + 1] ?? "")?.[0] ??
-          String(availableParallelism()))
-        : undefined);
-    if (given !== undefined && Number(given) > 0) count = Number(given);
-  });
+    const given = option.value ?? String(availableParallelism());
+    if (/^\d+$/.test(given) && Number(given) > 0) count = Number(given);
+  }
   return count;
-}
-
-/**
- * True when `options` carries `name` (`--name` or `--name=value`) as an option
- * of its own: a token consumed by a value-taking option is its value, not a flag.
- */
-function optionGiven(options: readonly string[], name: string): boolean {
-  return options.some(
-    (arg, i) =>
-      (arg === name || arg.startsWith(`${name}=`)) &&
-      !VALUE_OPTIONS.has(options[i - 1] ?? ""),
-  );
 }
 
 /** `--timings` / `--update-timings` flags derived from `env` when not already set in `extra`. */
@@ -149,8 +168,7 @@ export function timingsArgs(
   extra: readonly string[],
   env: Record<string, string | undefined>,
 ): string[] {
-  const end = extra.indexOf("--");
-  const options = end < 0 ? extra : extra.slice(0, end);
+  const { options } = parseTestArgs(extra);
   // Every shard would rewrite the timing input another shard reads, so an
   // explicit combination is refused rather than silently accepted.
   if (
@@ -202,40 +220,12 @@ export function testCommand(
   ];
 }
 
-/** Positional path filters in `extra`, skipping flags and their values. */
-function positionalPaths(extra: readonly string[]): string[] {
-  const end = extra.indexOf("--");
-  const options = end < 0 ? extra : extra.slice(0, end);
-  const paths: string[] = [];
-  for (let i = 0; i < options.length; i++) {
-    const arg = options[i] ?? "";
-    const prev = options[i - 1] ?? "";
-    if (VALUE_OPTIONS.has(prev)) continue;
-    if (prev === "--parallel" && /^\d+$/.test(arg)) continue;
-    if (arg.startsWith("-")) continue;
-    paths.push(arg);
-  }
-  return paths;
-}
-
-function parseShardCount(arg: string, next: string | undefined): number | null {
-  if (arg.startsWith("--shard=")) {
-    const match = /^--shard=\d+\/([1-9]\d*)$/.exec(arg);
-    return match ? Number(match[1]) : null;
-  }
-  if (arg !== "--shard") return null;
-  const match = /^\d+\/([1-9]\d*)$/.exec(next ?? "");
-  return match ? Number(match[1]) : null;
-}
-
 /** Total shard count from `--shard=k/n` in `extra`, or 1 when unsharded. */
-function shardTotal(extra: readonly string[]): number {
-  const end = extra.indexOf("--");
-  const options = end < 0 ? extra : extra.slice(0, end);
-  for (let i = 0; i < options.length; i++) {
-    if (VALUE_OPTIONS.has(options[i - 1] ?? "")) continue;
-    const total = parseShardCount(options[i] ?? "", options[i + 1]);
-    if (total !== null) return total;
+function shardTotal(options: readonly TestOption[]): number {
+  for (const option of options) {
+    if (option.name !== "--shard" || option.value === undefined) continue;
+    const match = /^\d+\/([1-9]\d*)$/.exec(option.value);
+    if (match) return Number(match[1]);
   }
   return 1;
 }
@@ -247,37 +237,48 @@ function collectDirEntry(
   seen: Set<string>,
 ): void {
   const full = join(parent, entry.name);
-  if (entry.isDirectory()) {
-    if (!IGNORED_DIRS.has(entry.name)) pending.push(full);
-    return;
-  }
-  if (entry.isFile() && TEST_FILE.test(entry.name)) seen.add(full);
+  if (entry.isDirectory()) pending.push(full);
+  else if (entry.isFile() && TEST_FILE.test(entry.name)) seen.add(full);
 }
 
 function countDirTests(dir: string, seen: Set<string>, limit: number): void {
   const pending = [dir];
   while (pending.length > 0 && seen.size < limit) {
     const current = pending.pop() as string;
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (seen.size >= limit) return;
-      collectDirEntry(current, entry, pending, seen);
+    const entries = opendirSync(current);
+    try {
+      for (
+        let entry = entries.readSync();
+        entry !== null && seen.size < limit;
+        entry = entries.readSync()
+      )
+        collectDirEntry(current, entry, pending, seen);
+    } finally {
+      entries.closeSync();
     }
   }
 }
 
+/** Whether a filter names a path rather than a substring Bun matches anywhere. */
+const pathFilter = (filter: string): boolean =>
+  filter.includes("/") || filter.includes("\\") || filter.startsWith(".");
+
 /**
  * Count test files targeted by explicit path filters up to `limit`, or `null`
- * for a full suite or a non-path filter whose match count is unknown.
+ * for a full suite or a filter whose match count is unknown.
  */
 function scopedFileCount(
-  extra: readonly string[],
+  paths: readonly string[],
   cwd: string,
   limit: number,
 ): number | null {
-  const filters = positionalPaths(extra);
-  if (filters.length === 0) return null;
+  if (paths.length === 0) return null;
+  // Bun treats only a path-like token as a path: a bare word matches every
+  // test name or path that contains it, so a bare filter keeps the full
+  // share even when a directory or file has that name.
+  if (!paths.every(pathFilter)) return null;
   const seen = new Set<string>();
-  for (const filter of filters) {
+  for (const filter of paths) {
     const full = resolve(cwd, filter);
     try {
       const stat = statSync(full);
@@ -304,11 +305,21 @@ export function runCost(
   extra: readonly string[],
   platform = process.platform,
   cwd = process.cwd(),
+  env: Record<string, string | undefined> = {},
 ): number {
+  const { options, paths } = parseTestArgs(extra);
   const count = effectiveWorkers(extra, platform);
-  const shards = shardTotal(extra);
+  const shards = shardTotal(options);
+  // A sharded run that balances shards by recorded timings assigns files
+  // unevenly, so its shard can hold more files than the average: keep the
+  // full share rather than divide the count by the shard count.
+  const timingBalanced =
+    shards > 1 &&
+    (optionGiven(options, "--timings") ||
+      (env[TIMINGS_ENV]?.trim() ?? "") !== "");
+  if (timingBalanced) return count;
   const limit = Math.max(FULL_COST_FILES, count) * shards;
-  const files = scopedFileCount(extra, cwd, limit);
+  const files = scopedFileCount(paths, cwd, limit);
   if (files === null) return count;
   const effectiveFiles = Math.ceil(files / shards);
   return Math.min(
@@ -318,6 +329,10 @@ export function runCost(
   );
 }
 
+/** Whether the lock bypasses admission, as it does in CI or when told to. */
+const lockBypassed = (env: Record<string, string | undefined>): boolean =>
+  env.CI === "1" || env.CI === "true" || env.RESOURCE_LOCK_BYPASS === "1";
+
 /** The lock's environment: the caller's, with this suite's default wait and run cost. */
 export function lockEnv(
   env: NodeJS.ProcessEnv,
@@ -325,12 +340,17 @@ export function lockEnv(
   extra: readonly string[] = [],
   cwd = process.cwd(),
 ): NodeJS.ProcessEnv {
+  // A bypassed run takes no slot, so its file count would be walked for a
+  // share nothing reads: keep the worker count instead.
+  const cost = lockBypassed(env)
+    ? effectiveWorkers(extra, platform)
+    : runCost(extra, platform, cwd, env);
   return {
     // Scrub before Bun starts: its implicit child environment retains
     // startup values even after a test preload deletes process.env keys.
     ...withoutLeakyGitEnv(withoutNightlyEnv(env)),
     LOCK_TIMEOUT: env.LOCK_TIMEOUT || DEFAULT_LOCK_TIMEOUT,
-    LOCK_RUN_COST: env.LOCK_RUN_COST || String(runCost(extra, platform, cwd)),
+    LOCK_RUN_COST: env.LOCK_RUN_COST || String(cost),
   };
 }
 

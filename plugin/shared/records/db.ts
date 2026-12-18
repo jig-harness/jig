@@ -831,16 +831,25 @@ export function closeDatabase(path: string): void {
   connections.delete(path);
 }
 
-// Allow a test harness preload to close cached SQLite connections in this realm
-// at teardown without importing this module at startup.
+// Allow a test harness preload to close this realm's cached SQLite connection
+// to its scoped default budget database at teardown without importing this
+// module at startup. Only a realm an active harness marks registers a closer,
+// so a production copy keeps no realm-lifetime reference, and the harness
+// retires its registrations when its scope is done.
 const closeDatabaseKey = Symbol.for("jig.records.close-database");
+const closeDatabaseHarnessKey = Symbol.for(
+  "jig.records.close-database.harness",
+);
 const closeDatabaseGlobals = globalThis as typeof globalThis & {
   [closeDatabaseKey]?: Set<(path: string) => void>;
+  [closeDatabaseHarnessKey]?: boolean;
 };
-const closeDatabaseClosers =
-  closeDatabaseGlobals[closeDatabaseKey] ?? new Set();
-closeDatabaseClosers.add(closeDatabase);
-closeDatabaseGlobals[closeDatabaseKey] = closeDatabaseClosers;
+if (closeDatabaseGlobals[closeDatabaseHarnessKey] === true) {
+  const closeDatabaseClosers =
+    closeDatabaseGlobals[closeDatabaseKey] ?? new Set();
+  closeDatabaseClosers.add(closeDatabase);
+  closeDatabaseGlobals[closeDatabaseKey] = closeDatabaseClosers;
+}
 
 /** The schema version of the database at `path`, read without migrating it; `null` when it cannot be read. */
 export function schemaVersion(path: string): number | null {

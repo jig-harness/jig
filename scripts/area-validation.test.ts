@@ -503,8 +503,37 @@ test("on Jig's catalog a change to plugin/shared/outbound/budget.ts selects the 
     expect(leg.paths).toBeDefined();
     expect(leg.paths?.split(" ")).toContain("./plugin/shared/__tests__/");
   }
+  // The planned paths are the reached areas' own-test directories plus
+  // every reached test outside them (other than the separate suites), not
+  // the own-test directories alone.
+  const planned = new Set(legs.flatMap((leg) => leg.paths?.split(" ") ?? []));
+  const ownDirs = [...planned]
+    .filter((path) => path.endsWith("/"))
+    .map((path) => path.slice(2));
+  const separateDirs = separateSuites(jig).map((pattern) =>
+    pattern.slice(0, -2),
+  );
+  const outside = reach.tests.filter(
+    (file) =>
+      !ownDirs.some((dir) => file.startsWith(dir)) &&
+      !separateDirs.some((dir) => file.startsWith(dir)),
+  );
+  expect(outside.length).toBeGreaterThan(0);
+  expect(
+    new Set(
+      [...planned]
+        .filter((path) => !path.endsWith("/"))
+        .map((path) => path.slice(2)),
+    ),
+  ).toEqual(new Set(outside));
+  for (const leg of legs) {
+    const paths = new Set(leg.paths?.split(" ") ?? []);
+    for (const file of outside) expect(paths.has(`./${file}`)).toBe(true);
+  }
   const preload = planOf("lib/test-tmpdir-bun-preload.ts");
   expect(runsWholeSuite(preload.matrix)).toBe(true);
+  // Every leg is the whole suite's, every shard included.
+  expect(testsOf(preload.matrix)).toEqual(wholeSuite);
   expect(preload.areas).toEqual(
     expect.arrayContaining(["drive-pr", "website"]),
   );

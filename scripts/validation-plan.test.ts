@@ -94,6 +94,18 @@ test("a file no area matches, or code no area's own tests cover, runs the full g
   }
 });
 
+test("a change to a shared test preload runs the full gates through the configured command", () => {
+  for (const file of [
+    "lib/test-tmpdir-bun-preload.ts",
+    "lib/test-reap-children-bun-preload.ts",
+  ]) {
+    const plan = jigPlan(file);
+    expect(plan.profiles).toContain("deep");
+    expect(plan.localChecks).toEqual(["bun run gates"]);
+    expect(plan.verificationChecks).toEqual(["bun run gates"]);
+  }
+});
+
 test("review routing preserves closure, deduplication, deleted paths and strict schema", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-review-plan-"));
   try {

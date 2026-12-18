@@ -187,17 +187,21 @@ export function untestedFiles(
 
 /**
  * Jig's validation plan: the generic plan, deepened when a changed file no
- * own test covers, with only the generators the change touches. A plan that selects the deepest profile runs that
+ * own test covers or `everyRun` says every test run loads a changed file,
+ * with only the generators the change touches. A plan that selects the deepest profile runs that
  * profile's checks alone, since they hold every narrower check and every
  * suite; the seed areas' generators still come first.
  */
-export function jigValidation(whole: ResolutionContext): ValidationPlan {
+export function jigValidation(
+  whole: ResolutionContext,
+  everyRun = false,
+): ValidationPlan {
   const ctx = touchedGenerators(whole);
   const plan = defaultValidation(ctx);
   const deepest = deepestProfile(ctx.catalog);
   if (deepest === undefined) return plan;
   const profiles = new Set(plan.profiles);
-  if (untestedFiles(ctx.changedFiles, ctx.catalog).length > 0)
+  if (everyRun || untestedFiles(ctx.changedFiles, ctx.catalog).length > 0)
     profiles.add(deepest);
   if (!profiles.has(deepest)) return plan;
   const definition = ctx.catalog.profiles?.[deepest];

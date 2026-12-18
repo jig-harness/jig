@@ -14,4 +14,7 @@ linker = "hoisted"
 [test]
 # Fixtures are input data, including deliberate .test.ts examples.
 pathIgnorePatterns = ["**/fixtures/**", "**/fixture/**", ".context/**", "dist/**", "seeds/**"]
-preload = ["./lib/test-tmpdir-bun-preload.ts", "./lib/test-jig-config-preload.ts", "./lib/test-env-preload.ts", "./lib/test-reap-children-bun-preload.ts", "./plugin/skills/resolve-review-comments/__tests__/preload.ts"]
+# The spawn observer runs first so every launch any other preload makes is
+# observed; a preload that runs before it leaves startup coverage unknown,
+# and the observer then keeps its teardown process-table read.
+preload = ["./lib/test-reap-children-bun-preload.ts", "./lib/test-tmpdir-bun-preload.ts", "./lib/test-jig-config-preload.ts", "./lib/test-env-preload.ts", "./plugin/skills/resolve-review-comments/__tests__/preload.ts"]

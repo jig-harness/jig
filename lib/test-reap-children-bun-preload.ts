@@ -25,7 +25,8 @@
 // timeout rather than inheriting the runner's (5 s for a bare `bun test`),
 // which one process-table read and the reap's own deadline can outlast.
 import { afterAll, afterEach } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { swallow } from "../plugin/shared/errors.ts";
 import {
   fixtureObserverActive,
@@ -222,35 +223,78 @@ function observeWorker(creator: unknown): unknown {
   });
 }
 
+/**
+ * Whether this preload may be preceded by another in `bunfig.toml`'s test
+ * preloads: a launch-capable preload ahead of the wrappers could start a child
+ * this realm never observes, so the teardown read is kept whenever this
+ * preload is not first (or the preloads cannot be read).
+ */
+function precededByPreload(): boolean {
+  try {
+    const { test } = Bun.TOML.parse(readFileSync("bunfig.toml", "utf8")) as {
+      test?: { preload?: unknown };
+    };
+    const preloads = Array.isArray(test?.preload)
+      ? test.preload.filter(
+          (entry): entry is string => typeof entry === "string",
+        )
+      : [];
+    const self = resolve(import.meta.dir, "test-reap-children-bun-preload.ts");
+    return preloads.findIndex((entry) => resolve(entry) === self) !== 0;
+  } catch (error) {
+    swallow(
+      error,
+      "the test preloads could not be read; keeping the teardown read",
+    );
+    return true;
+  }
+}
+
+/** Install one wrapper: a failure keeps observation incomplete and the teardown read. */
+function install(what: string, apply: () => void): void {
+  try {
+    apply();
+  } catch (error) {
+    activity.observerIncomplete = true;
+    swallow(error, `could not observe ${what}`);
+  }
+}
+
 function installSpawnObserver(): void {
   if (activity.installed) return;
   activity.installed = true;
+  if (precededByPreload()) activity.observerIncomplete = true;
   const origSpawn = Bun.spawn.bind(Bun);
   const origSpawnSync = Bun.spawnSync.bind(Bun);
-  Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
-    const observed = !fixtureObserverActive();
-    if (observed) noteLaunch();
-    const child = origSpawn(...args);
-    if (observed) trackAsyncPromise(child?.exited);
-    return child;
-  }) as typeof Bun.spawn;
-  Bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
-    if (!fixtureObserverActive()) noteLaunch();
-    return origSpawnSync(...args);
-  }) as typeof Bun.spawnSync;
-  Bun.$ = wrapShellTemplate(
-    Bun.$ as unknown as ShellCallable,
-    noteShellApply,
-  ) as typeof Bun.$;
+  install("Bun.spawn", () => {
+    Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
+      const observed = !fixtureObserverActive();
+      if (observed) noteLaunch();
+      const child = origSpawn(...args);
+      if (observed) trackAsyncPromise(child?.exited);
+      return child;
+    }) as typeof Bun.spawn;
+  });
+  install("Bun.spawnSync", () => {
+    Bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      if (!fixtureObserverActive()) noteLaunch();
+      return origSpawnSync(...args);
+    }) as typeof Bun.spawnSync;
+  });
+  install("Bun.$", () => {
+    Bun.$ = wrapShellTemplate(
+      Bun.$ as unknown as ShellCallable,
+      noteShellApply,
+    ) as typeof Bun.$;
+  });
   const globalsWithWorker = globalThis as { Worker?: unknown };
-  globalsWithWorker.Worker = observeWorker(globalsWithWorker.Worker);
-  try {
+  install("a global Worker", () => {
+    globalsWithWorker.Worker = observeWorker(globalsWithWorker.Worker);
+  });
+  install("node:worker_threads", () => {
     const workers = require("node:worker_threads") as { Worker?: unknown };
     workers.Worker = observeWorker(workers.Worker);
-  } catch (error) {
-    activity.observerIncomplete = true;
-    swallow(error, "could not observe worker threads");
-  }
+  });
 }
 
 installSpawnObserver();
