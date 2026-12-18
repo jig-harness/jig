@@ -162,7 +162,9 @@ The replay establishes these results:
   that carried it. A verdict on the original scope cannot.
 - The review of A stays in the history. A late passing report for A
   cannot cover head B. A corrected check receipt replaces the one it
-  supersedes once.
+  supersedes once. Coverage is shown per required pull against that
+  pull's current head: an approval posted on one pull for another
+  pull's head covers neither.
 - A redelivered report adds nothing. A second reporter of the same
   charge leaves one charge with both reports kept. A late correction
   after the merges replaces it once. A stale report is ignored.
@@ -171,7 +173,9 @@ The replay establishes these results:
 - The missing bill for A and the failed attempt's partial report each
   withhold the total and the cost per delivered unit. The confirmed
   subtotal stays visible. An unverified claim is shown apart.
-- Two distinct merges land at minutes 60 and 80. Commitment to acceptance
+- Two distinct merges land at minutes 60 and 80. The checks at each merge
+  are the statuses observed by the time it landed; a check that fails
+  after the merge leaves them unchanged. Commitment to acceptance
   takes 90 minutes. Without the first Todo transition, the duration is
   unknown even though the tracker reports Done. A missing merge,
   acceptance or check observation withholds the measures that need it.
@@ -180,7 +184,9 @@ Replaying the stream twice, reversed or in seeded shuffles yields the
 same projection. Every clock comes from the messages and the ledger.
 A [separate check](check-evidence.ts) covers charge conflicts: a report
 for another binding, work item or currency withholds the subtotal until
-a newer trusted revision settles it.
+a newer trusted revision settles it. It also refuses a second receipt
+row under the same check key and confirms the merge commit differs from
+the reviewed head.
 
 The replay exercises storage keys and fixture semantics only. Adapter
 tests must still establish trusted intake and billing attribution, real

@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import failed from "../hub-protocol/fixtures/accepted/delivery-check.json";
+import landed from "../hub-protocol/fixtures/accepted/delivery-merge.json";
 import retry from "../hub-protocol/fixtures/accepted/delivery-retry.json";
+import scope from "../hub-protocol/fixtures/accepted/delivery-scope.json";
 import { CHARGE_FOLD } from "./fold-delivery.ts";
 
 const [first, second] = [
@@ -144,8 +146,74 @@ function checkConflicts(db: Database, ledger: Ledger, cost: () => unknown) {
   );
 }
 
-// Charge conflicts on the shared fold. Scope, merges, check receipts and
-// retries replay in check-delivery.ts.
+/** The worked scope history and merge agree with each other. */
+function checkCommitment() {
+  const [issue] = scope.payload.observations;
+  const [pull] = landed.payload.observations;
+  assert(issue);
+  assert(pull);
+  const [start, original, latest] = issue.deliveryHistory.events;
+  assert(start);
+  assert(original?.requiredPulls);
+  assert(latest?.requiredPulls);
+  assert.equal(start.state, "Todo");
+  assert.deepEqual(original.requiredPulls, [
+    {
+      forgeId: pull.sourceInstanceId,
+      repo: pull.repo,
+      prNumber: pull.prNumber,
+    },
+  ]);
+  assert.equal(latest.requiredPulls.length, 2);
+  assert.equal(pull.landed.occurredAtMs - start.occurredAtMs, 3_600_000);
+  // The merge commit differs from the reviewed head it landed.
+  assert.notEqual(pull.landed.afterSha, pull.headSha);
+}
+
+/** One receipt row per check attempt; a second insert of the same key fails. */
+function checkReceipts(db: Database) {
+  const receipt = db.prepare(`INSERT INTO observation
+    (p,source,event_id,revision,binding,observed_ms,coverage,work_id,attempt_no,host_id,run_id,details)
+    VALUES ('work','host',?,?,'scope',?,?,?,?,'h',?,?)`);
+  function record({ payload }: typeof failed) {
+    const run = payload.runEvidence;
+    const [check] = run.verification;
+    assert(check);
+    const key = JSON.stringify([
+      payload.workId,
+      payload.attempt,
+      run.runId,
+      check.checkId,
+      check.attempt,
+    ]);
+    receipt.run(
+      key,
+      check.revision,
+      check.observedAtMs,
+      run.coverage,
+      payload.workId,
+      payload.attempt,
+      run.runId,
+      JSON.stringify(check),
+    );
+  }
+  record(failed);
+  assert.throws(() => record(failed), /UNIQUE constraint/);
+  record(retry);
+  assert.deepEqual(
+    db
+      .query(`SELECT coverage,occurred_ms,json_extract(details,'$.outcome')
+    FROM observation WHERE p='work' ORDER BY attempt_no`)
+      .values(),
+    [
+      ["partial", null, "failed"],
+      ["complete", null, "passed"],
+    ],
+  );
+}
+
+// Charge conflicts on the shared fold, the receipt key and the worked
+// commitment. The whole delivery replays in check-delivery.ts.
 export function checkEvidence(db: Database): void {
   const ledger = ledgerOf(db);
   const { first, second, report, subtotal } = ledger;
@@ -154,4 +222,6 @@ export function checkEvidence(db: Database): void {
   assert.equal(report(second), 1);
   assert.equal(subtotal(), 3_000_000);
   checkConflicts(db, ledger, checkCompleteness(ledger));
+  checkCommitment();
+  checkReceipts(db);
 }

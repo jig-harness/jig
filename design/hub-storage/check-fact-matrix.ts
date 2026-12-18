@@ -1,7 +1,8 @@
 // Keep fact-matrix.md from drifting: each storage location names a column
-// of the loaded schema, each wire location resolves in its JSON Schema, each
-// producer is a registered operation or the hub, and each row ends in one
-// of the closed decisions.
+// of the loaded schema, each wire location resolves in its JSON Schema and
+// comes from its producer's schema, each producer is a registered operation
+// or the hub, each fact appears once per table, and each row ends in one of
+// the closed decisions with a location only where something is kept.
 import type { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
@@ -20,6 +21,13 @@ const COLUMNS = [
   "Decision",
 ];
 const DECISIONS = ["Stored", "Local", "Deferred", "Unsupported"] as const;
+type Decision = (typeof DECISIONS)[number];
+/** The schema file each operation family's messages are defined in. */
+const FAMILY_FILES: Record<string, string> = {
+  SRC: "sources.schema.json",
+  HOST: "host.schema.json",
+  WORK: "worker.schema.json",
+};
 const schemas = join(import.meta.dir, "..", "hub-protocol", "schemas");
 const loaded = new Map<string, Record<string, unknown>>();
 
@@ -88,31 +96,57 @@ const cells = (line: string) =>
 const ticked = (cell: string) =>
   [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
 
-/** Split the document into legend codes and fact rows. */
-function tables(text: string): { codes: Set<string>; rows: string[][] } {
-  const codes = new Set<string>();
-  const rows: string[][] = [];
-  let header: string[] = [];
+interface FactRow {
+  table: number;
+  cells: string[];
+}
+
+/** Group consecutive table lines into tables of cells, separators dropped. */
+function blocks(text: string): string[][][] {
+  const found: string[][][] = [];
+  let open = false;
   for (const line of text.split("\n")) {
-    const row = line.startsWith("|") ? cells(line) : [];
-    if (row.length === 0 || header.length === 0) {
-      header = row;
-      continue;
-    }
-    if (row.every((cell) => /^-+$/.test(cell))) continue;
+    const inside = line.startsWith("|");
+    if (inside && !open) found.push([]);
+    open = inside;
+    const row = inside ? cells(line) : [];
+    if (inside && !row.every((cell) => /^-+$/.test(cell)))
+      found.at(-1)?.push(row);
+  }
+  return found;
+}
+
+/** Split the document into legend codes and fact rows, numbering each table. */
+function tables(text: string): { codes: Set<string>; rows: FactRow[] } {
+  const codes = new Set<string>();
+  const rows: FactRow[] = [];
+  blocks(text).forEach(([header = [], ...body], table) => {
     // Legend tables define the access and retention codes rows may cite.
     if (header[0] === "Code") {
-      for (const code of ticked(row[0] ?? "")) codes.add(code);
-      continue;
+      for (const row of body)
+        for (const code of ticked(row[0] ?? "")) codes.add(code);
+      return;
     }
-    assert.deepEqual(header, COLUMNS, `unexpected fact table header ${line}`);
-    rows.push(row);
-  }
+    assert.deepEqual(
+      header,
+      COLUMNS,
+      `unexpected fact table header ${header.join(" | ")}`,
+    );
+    for (const row of body) rows.push({ table, cells: row });
+  });
   return { codes, rows };
 }
 
-/** Count the storage columns a location cell names; fail on any unknown. */
-function checkLocation(db: Database, fact: string, location: string): number {
+/**
+ * Count the storage columns a location cell names; fail on any unknown, and
+ * on a wire path outside the schema file its producer pins.
+ */
+function checkLocation(
+  db: Database,
+  fact: string,
+  location: string,
+  family: string | undefined,
+): number {
   let storage = 0;
   for (const token of ticked(location)) {
     const column = /^([a-z_]+)\.([a-z_]+)$/.exec(token);
@@ -128,16 +162,58 @@ function checkLocation(db: Database, fact: string, location: string): number {
       );
       storage += 1;
     }
-    if (wire)
+    if (wire) {
+      assert(
+        family === undefined || wire[1] === family,
+        `${fact}: ${token} is not in its producer's ${family}`,
+      );
       assert(
         resolves(wire[1] ?? "", wire[2] ?? ""),
         `${fact}: no wire field ${token}`,
       );
+    }
   }
   return storage;
 }
 
-function checkRow(db: Database, codes: Set<string>, row: string[]): string {
+/**
+ * Check the producer names registered operations or the hub. Returns the
+ * schema file its wire paths must come from when one operation family
+ * produces the fact; a row naming the hub or several families may cite any.
+ */
+function checkProducer(fact: string, producer: string): string | undefined {
+  const operations = new Set(registry.operations.map((op) => op.opId));
+  const ops = producer.match(/OP-[A-Z]+-\d+/g) ?? [];
+  for (const op of ops)
+    assert(operations.has(op), `${fact}: unknown producer ${op}`);
+  const hub = /\bhub\b/i.test(producer);
+  assert(ops.length > 0 || hub || producer === "None", `${fact}: no producer`);
+  const families = new Set(ops.map((op) => op.split("-")[1] ?? ""));
+  return hub || families.size !== 1
+    ? undefined
+    : FAMILY_FILES[[...families][0] ?? ""];
+}
+
+/** A kept fact names where; a deferred or unsupported one says None. */
+function checkDecision(
+  fact: string,
+  kind: Decision,
+  location: string,
+  storage: number,
+) {
+  const none = location === "None";
+  if (kind === "Deferred" || kind === "Unsupported")
+    assert(none, `${fact}: ${kind} needs the location None`);
+  else
+    assert(
+      !none && ticked(location).length > 0,
+      `${fact}: ${kind} needs a location`,
+    );
+  if (kind === "Local")
+    assert(storage > 0, `${fact}: Local needs a storage column`);
+}
+
+function checkRow(db: Database, codes: Set<string>, row: string[]): Decision {
   const [
     fact = "",
     producer = "",
@@ -154,24 +230,18 @@ function checkRow(db: Database, codes: Set<string>, row: string[]): string {
   );
   const kind = DECISIONS.find((d) => decision.replace(/\*/g, "").startsWith(d));
   assert(kind, `${fact}: decision must start with ${DECISIONS.join(", ")}`);
-  const operations = new Set(registry.operations.map((op) => op.opId));
-  const ops = producer.match(/OP-[A-Z]+-\d+/g) ?? [];
-  for (const op of ops)
-    assert(operations.has(op), `${fact}: unknown producer ${op}`);
-  assert(
-    ops.length > 0 || /^(hub\b|none$)/i.test(producer),
-    `${fact}: no producer`,
-  );
+  const family = checkProducer(fact, producer);
   const cited = ticked(access);
   assert(
     cited.length >= 2 && cited.every((code) => codes.has(code)),
     `${fact}: unknown access or retention ${access}`,
   );
-  const storage = checkLocation(db, fact, location);
-  if (kind === "Stored" || kind === "Local")
-    assert(ticked(location).length > 0, `${fact}: ${kind} needs a location`);
-  if (kind === "Local")
-    assert(storage > 0, `${fact}: Local needs a storage column`);
+  checkDecision(
+    fact,
+    kind,
+    location,
+    checkLocation(db, fact, location, family),
+  );
   return kind;
 }
 
@@ -183,7 +253,12 @@ export function checkFactMatrix(
   const counts: Record<string, number> = Object.fromEntries(
     DECISIONS.map((d) => [d, 0]),
   );
-  for (const row of rows) {
+  const seen = new Set<string>();
+  for (const { table, cells: row } of rows) {
+    const fact = row[0] ?? "";
+    const key = JSON.stringify([table, fact]);
+    assert(!seen.has(key), `${fact}: listed twice in one table`);
+    seen.add(key);
     const kind = checkRow(db, codes, row);
     counts[kind] = (counts[kind] ?? 0) + 1;
   }

@@ -21,7 +21,10 @@ export interface Projection {
     current: string | null;
     revisions: { event: string; effectiveMinute: number; required: string[] }[];
   };
-  reviews: { history: string[]; coveringCurrentHead: string[] };
+  reviews: {
+    history: string[];
+    coveringCurrentHead: Record<string, string[] | null>;
+  };
   reviewAttempts: Record<
     string,
     { attempts: number; confirmedMicros: number | null }
@@ -153,7 +156,7 @@ export function project(hub: Hub, s: Settings): Projection {
   return {
     trackerState,
     scope: scopeOf(view, scopes),
-    reviews: reviewsOf(view, checks, new Set(heads.values())),
+    reviews: reviewsOf(view, checks, heads, pullsOf(current)),
     reviewAttempts: reviewAttemptsOf(view, checks),
     charges: chargesOf(view),
     cost: {
@@ -191,12 +194,32 @@ function scopeOf(view: View, scopes: Latest[]): Projection["scope"] {
 function reviewsOf(
   { db, name }: View,
   checks: Latest[],
-  currentHeads: Set<string>,
+  heads: Map<string, string>,
+  pulls: string[],
 ): Projection["reviews"] {
   const approvals = latest(db, "approval").filter(
     (row) => row.d.reviewedHeadSha,
   );
-  const atCurrentHead = (sha: unknown) => currentHeads.has(String(sha));
+  // A host check names no pull, so it binds to a pull only through the head
+  // it checked. A forge approval binds to the pull it was posted on. An
+  // unknown head withholds attribution for that pull.
+  const covering = (pull: string) => {
+    const head = heads.get(pull);
+    if (head === undefined) return null;
+    return sorted([
+      ...checks
+        .filter((row) => row.d.outcome === "passed" && row.d.headSha === head)
+        .map(attemptOf),
+      ...approvals
+        .filter(
+          (row) =>
+            row.binding === pull &&
+            row.d.action === "approved" &&
+            row.d.reviewedHeadSha === head,
+        )
+        .map((row) => `forge ${row.d.eventId}`),
+    ]);
+  };
   return {
     history: sorted([
       ...checks.map(
@@ -208,19 +231,9 @@ function reviewsOf(
           `forge ${row.d.eventId} at ${name(row.d.reviewedHeadSha)}: ${row.d.action}`,
       ),
     ]),
-    coveringCurrentHead: sorted([
-      ...checks
-        .filter(
-          (row) => row.d.outcome === "passed" && atCurrentHead(row.d.headSha),
-        )
-        .map(attemptOf),
-      ...approvals
-        .filter(
-          (row) =>
-            row.d.action === "approved" && atCurrentHead(row.d.reviewedHeadSha),
-        )
-        .map((row) => `forge ${row.d.eventId}`),
-    ]),
+    coveringCurrentHead: Object.fromEntries(
+      pulls.map((pull) => [pull, covering(pull)]),
+    ),
   };
 }
 
@@ -267,15 +280,24 @@ function checksAtMergeOf(
   pulls: string[],
   heads: Map<string, string>,
 ): Projection["checksAtMerge"] {
+  const landedAt = new Map(
+    latest(db, "landed").map((row) => [row.binding, Number(row.occurred_ms)]),
+  );
   const ci = db
-    .query(`SELECT binding, json_extract(details,'$.headSha'), json_extract(details,'$.status')
-      FROM observation WHERE source LIKE '["ci",%' ORDER BY revision, observed_ms`)
-    .values() as [string, string, string][];
+    .query(`SELECT binding, json_extract(details,'$.headSha'), json_extract(details,'$.status'), observed_ms
+      FROM observation WHERE source LIKE '["ci",%' ORDER BY observed_ms, revision`)
+    .values() as [string, string, string, number][];
   const checksAtMerge: Projection["checksAtMerge"] = {};
   for (const pull of pulls) {
     const head = heads.get(pull);
+    const at = landedAt.get(pull) ?? -1;
+    // A check observation carries no transition time (occurred_ms is null),
+    // so the merge is credited only with a status already observed when it
+    // landed. A later observation, even of an earlier run, is not evidence
+    // the merge had; the status stays null rather than borrowed.
     const seen = ci.filter(
-      ([repo, sha]) => pull.startsWith(`${repo}#`) && sha === head,
+      ([repo, sha, , observed]) =>
+        pull.startsWith(`${repo}#`) && sha === head && observed <= at,
     );
     checksAtMerge[pull] = seen.at(-1)?.[2] ?? null;
   }

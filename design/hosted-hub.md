@@ -701,13 +701,14 @@ guarantees complete history.
 The [SQLite replay](hub-storage/evidence.md#replay-example) folds the
 whole worked delivery into fresh storage, in arrival order, reversed,
 shuffled and twice. With verified attribution it establishes the two
-scope revisions, the review history that cannot cover B, one charge per
-duplicate report, two attempts at B for $3, two merges and the 90-minute
-duration. It withholds the total and the cost per delivered unit while
+scope revisions, the review history that cannot cover B, review
+coverage bound to each pull's own head, one charge per duplicate report,
+two attempts at B for $3, two merges with the checks observed by each
+merge and the 90-minute duration. It withholds the total and the cost per delivered unit while
 the bill for A is missing and the failed attempt's report is partial.
 Variations drop the first transition, the second merge, the acceptance
-and a check observation, and each withholds only the measures that need
-it. The [fact matrix](hub-storage/fact-matrix.md) lists the facts with
+and each check observation, and each withholds only the measures that
+need it. The [fact matrix](hub-storage/fact-matrix.md) lists the facts with
 no field or column today, to settle before generating the shared
 contracts. Require implementation tests for adapter trust, real source
 coverage, revocation and interrupted replay before trusting such results.

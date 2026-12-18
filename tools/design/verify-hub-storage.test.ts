@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -36,7 +36,9 @@ describe("worked delivery replay", () => {
       variant((worked) => {
         worked.expected.cost.totalMicros = 0;
       }),
-    ).toThrow(/totalMicros/);
+    ).toThrow(
+      /expected [^\n]*"totalMicros":0[,}][^\n]*\n\s+actual [^\n]*"totalMicros":null[,}]/,
+    );
   });
 
   test("rejects a duplicate report counted twice", () => {
@@ -44,7 +46,9 @@ describe("worked delivery replay", () => {
       variant((worked) => {
         worked.expected.cost.confirmedSubtotalMicros = 4_000_000;
       }),
-    ).toThrow(/confirmedSubtotalMicros/);
+    ).toThrow(
+      /expected [^\n]*"confirmedSubtotalMicros":4000000[,}][^\n]*\n\s+actual [^\n]*"confirmedSubtotalMicros":3000000[,}]/,
+    );
   });
 
   test("rejects a message its request schema refuses", () => {
@@ -67,6 +71,7 @@ describe("fact matrix", () => {
   db.exec(readFileSync(join(storage, "authority.sql"), "utf8"));
   db.exec(readFileSync(join(storage, "inventory.sql"), "utf8"));
   const text = readFileSync(join(storage, "fact-matrix.md"), "utf8");
+  afterAll(() => db.close());
 
   test("every row ends in a closed decision", () => {
     const counts = checkFactMatrix(db, text);
@@ -86,8 +91,34 @@ describe("fact matrix", () => {
       /no wire field/,
     ],
     ["**Stored.** Totals", "**Kept.** Totals", /decision must start/],
+    [
+      "| None kept | None |",
+      "| None kept | `replay.retry_key` |",
+      /Deferred needs the location None/,
+    ],
+    [
+      "`host.schema.json#workResultTerminalPayload.runEvidence.stage`, `observation.details` | **Stored.**",
+      "None | **Stored.**",
+      /Stored needs a location/,
+    ],
+    [
+      "`host.schema.json#workResultTerminalPayload.runEvidence.stage`",
+      "`sources.schema.json#workResultTerminalPayload.runEvidence.stage`",
+      /not in its producer's host\.schema\.json/,
+    ],
   ])("rejects a drifted cell %s", (from, to, message) => {
     expect(text).toContain(from);
     expect(() => checkFactMatrix(db, text.replace(from, to))).toThrow(message);
+  });
+
+  test("rejects a fact listed twice in one table", () => {
+    const row = text
+      .split("\n")
+      .find((line) => line.startsWith("| Review request |"));
+    expect(row).toBeDefined();
+    const doubled = text.replace(`${row}\n`, `${row}\n${row}\n`);
+    expect(() => checkFactMatrix(db, doubled)).toThrow(
+      /Review request: listed twice in one table/,
+    );
   });
 });

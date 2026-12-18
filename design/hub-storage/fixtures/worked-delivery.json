@@ -492,9 +492,12 @@
         "check review-a/1 at A: passed",
         "forge review-a at A: changes-requested"
       ],
-      "coveringCurrentHead": [
-        "item/2"
-      ]
+      "coveringCurrentHead": {
+        "sample/app#1": [
+          "item/2"
+        ],
+        "sample/app#2": []
+      }
     },
     "reviewAttempts": {
       "A": {
@@ -837,9 +840,12 @@
             "check review-a/1 at A: passed",
             "forge review-a at A: changes-requested"
           ],
-          "coveringCurrentHead": [
-            "item/2"
-          ]
+          "coveringCurrentHead": {
+            "sample/app#1": [
+              "item/2"
+            ],
+            "sample/app#2": []
+          }
         }
       }
     },
@@ -862,6 +868,20 @@
         "checksAtMerge": {
           "sample/app#1": "passed",
           "sample/app#2": null
+        },
+        "reviews": {
+          "history": [
+            "check item/1 at B: failed",
+            "check item/2 at B: passed",
+            "check review-a/1 at A: passed",
+            "forge review-a at A: changes-requested"
+          ],
+          "coveringCurrentHead": {
+            "sample/app#1": [
+              "item/2"
+            ],
+            "sample/app#2": null
+          }
         }
       }
     },
@@ -912,6 +932,90 @@
         "checksAtMerge": {
           "sample/app#1": "passed",
           "sample/app#2": null
+        }
+      }
+    },
+    {
+      "name": "first check observation missing",
+      "drop": [
+        "ci-pr1"
+      ],
+      "expect": {
+        "checksAtMerge": {
+          "sample/app#1": null,
+          "sample/app#2": "passed"
+        }
+      }
+    },
+    {
+      "name": "check failing after the first merge",
+      "add": [
+        {
+          "label": "ci-pr1-after-merge",
+          "at": 3903000,
+          "caller": "connector",
+          "from": "ci-pr1",
+          "set": {
+            "id": "ci-pr1-after-merge",
+            "payload.idempotencyKey": "ci-pr1-after-merge",
+            "payload.observations.0.runAttempt": 2,
+            "payload.observations.0.observedAtMs": 3902000,
+            "payload.observations.0.status": "failed"
+          }
+        }
+      ],
+      "expect": {}
+    },
+    {
+      "name": "approval of another pull's head",
+      "add": [
+        {
+          "label": "approval-e-on-pr1",
+          "at": 4683000,
+          "caller": "connector",
+          "fixture": "delivery-merge.json",
+          "set": {
+            "id": "approval-e-on-pr1",
+            "payload.idempotencyKey": "approval-e-on-pr1",
+            "payload.observations.0.sourceRevision": 9,
+            "payload.observations.0.observedAtMs": 4682000,
+            "payload.observations.0.approvalEvidence": {
+              "baseRef": "main",
+              "forgeDecision": "approved",
+              "coverage": "partial",
+              "events": [
+                {
+                  "eventId": "review-e",
+                  "revision": 1,
+                  "occurredAtMs": 4681000,
+                  "action": "approved",
+                  "reviewId": "re",
+                  "actorId": "reviewer",
+                  "actorKind": "bot",
+                  "reviewerId": "reviewer",
+                  "reviewerKind": "bot",
+                  "reviewedHeadSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "expect": {
+        "reviews": {
+          "history": [
+            "check item/1 at B: failed",
+            "check item/2 at B: passed",
+            "check review-a/1 at A: passed",
+            "forge review-a at A: changes-requested",
+            "forge review-e at E: approved"
+          ],
+          "coveringCurrentHead": {
+            "sample/app#1": [
+              "item/2"
+            ],
+            "sample/app#2": []
+          }
         }
       }
     },
