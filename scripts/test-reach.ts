@@ -80,6 +80,12 @@ const TYPE_ONLY =
 const TEST_SUPPORT = /(?:^|\/)(?:__tests__|test-helpers)\//;
 
 /**
+ * Verifier sources that read the parsed documents and data files themselves;
+ * the names they spell lead to them, and their importers lead to the tests.
+ */
+const VERIFIER_INPUTS = /^design\/hub-storage\/[^/]+\.ts$/;
+
+/**
  * Documents a verifier parses as its input, so a change to one is a change to
  * what its test checks. Other prose reaches no test.
  */
@@ -201,7 +207,12 @@ function addEdges(
   );
   edges.imports.set(file, targets);
   for (const target of targets) append(edges.importers, target, file);
-  if (!tests.has(file) && !TEST_SUPPORT.test(file)) return;
+  if (
+    !tests.has(file) &&
+    !TEST_SUPPORT.test(file) &&
+    !VERIFIER_INPUTS.test(file)
+  )
+    return;
   const text = source.replace(TYPE_ONLY, "");
   for (const spelled of new Set(text.match(FILE_NAME))) {
     const path = spelled.replace(/^(?:\.{0,2}\/)+/, "");

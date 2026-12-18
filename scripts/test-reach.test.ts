@@ -184,6 +184,23 @@ test("a data file or a Markdown fixture leads to the tests naming it, and other 
   expect(reach(files, "docs/page.md").tests).toEqual([]);
 });
 
+test("a document a verifier reads leads to the test that imports the verifier", () => {
+  const files = {
+    "design/hub-storage/operations.md": "# Operations\n",
+    "design/hub-storage/anchor.sql": "select 1;\n",
+    "design/hub-storage/check.ts":
+      'const files = ["operations.md", "anchor.sql"];\nfiles;\n',
+    "tools/design/verify.ts":
+      'await import("../../design/hub-storage/check.ts");\n',
+    "tools/design/verify.test.ts": 'import "./verify.ts";\n',
+  };
+  for (const input of [
+    "design/hub-storage/operations.md",
+    "design/hub-storage/anchor.sql",
+  ])
+    expect(reach(files, input).tests).toEqual(["tools/design/verify.test.ts"]);
+});
+
 test("a name does not lead on from a test to the tests that mention it", () => {
   const files = {
     "src/a.ts": "export {};\n",
