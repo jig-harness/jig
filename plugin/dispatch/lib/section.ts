@@ -16,6 +16,7 @@ import type {
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import {
   DEFAULT_DISPATCH_STATES,
+  DISPATCH_KEYS as KEYS,
   pickupStates as states,
 } from "../../skills/do-item/scripts/lib/tracker/pickup-section.ts";
 import { parseLabelConfig } from "../../shared/pr-labels/config.ts";
@@ -55,37 +56,6 @@ const DEFAULT_NOTICES_LINGER_MS = 3_600_000;
 const DEFAULT_RENOTIFY_AFTER_MS = 24 * 3_600_000;
 /** `followup_stale_after`'s default: a day. */
 const DEFAULT_FOLLOWUP_STALE_AFTER_MS = 24 * 3_600_000;
-const KEYS = [
-  "identity",
-  "person",
-  "states",
-  "followup_command",
-  "stalled_after",
-  "stalled_scope",
-  "stalled_relaunch",
-  "red_base_failures",
-  "red_base_window",
-  "red_base_resume_at",
-  "missing_priority",
-  "blocked_after",
-  "drive_rounds_flat",
-  "reviewer_failures_before_escalation",
-  "pickup_within",
-  "pickup_deadline",
-  "followup_within",
-  "followup_stale_after",
-  "followup_routine",
-  "notices_linger",
-  "notices_branch",
-  "renotify_after",
-  "labels",
-  "adopt",
-  "pool",
-  "epic_width",
-  "overlap",
-  "redrive",
-  "allowed_providers",
-];
 const ADOPT_KEYS = ["enabled", "authors", "within", "trusted_automation"];
 /** `adopt.within`'s default: a week. */
 const DEFAULT_ADOPT_WITHIN_MS = 168 * 3_600_000;

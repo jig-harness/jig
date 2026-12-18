@@ -10,6 +10,39 @@ import { CANONICAL_STATES } from "./port.ts";
 
 export const DEFAULT_DISPATCH_STATES = ["todo"];
 
+/** Every key the `dispatch` section accepts: a misspelt one would silently keep the default it was written to change. */
+export const DISPATCH_KEYS = [
+  "identity",
+  "person",
+  "states",
+  "followup_command",
+  "stalled_after",
+  "stalled_scope",
+  "stalled_relaunch",
+  "red_base_failures",
+  "red_base_window",
+  "red_base_resume_at",
+  "missing_priority",
+  "blocked_after",
+  "drive_rounds_flat",
+  "reviewer_failures_before_escalation",
+  "pickup_within",
+  "pickup_deadline",
+  "followup_within",
+  "followup_stale_after",
+  "followup_routine",
+  "notices_linger",
+  "notices_branch",
+  "renotify_after",
+  "labels",
+  "adopt",
+  "pool",
+  "epic_width",
+  "overlap",
+  "redrive",
+  "allowed_providers",
+];
+
 export function pickupStates(
   value: unknown,
   tracker: Pick<TrackerConfig, "states">,
@@ -72,6 +105,14 @@ export function startSection(
   if (raw !== undefined && raw !== null && !isMapping(raw))
     return failed("invalid", "dispatch must be a mapping");
   const section = (raw ?? {}) as Record<string, unknown>;
+  const unknown = Object.keys(section).filter(
+    (k) => !DISPATCH_KEYS.includes(k),
+  );
+  if (unknown.length > 0)
+    return failed(
+      "invalid",
+      `dispatch has unknown key(s): ${unknown.join(", ")} (known: ${DISPATCH_KEYS.join(", ")})`,
+    );
   const identity = section.identity;
   if (
     identity !== undefined &&

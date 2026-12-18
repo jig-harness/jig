@@ -27,3 +27,18 @@ export function armProcessDeadline(
     }, graceMs());
   }, timeoutSec * 1000);
 }
+
+/** Grace between a cancellation's SIGTERM and the SIGKILL behind it. */
+const CANCEL_KILL_GRACE_MS = 250;
+
+/**
+ * Stop the child for a cancellation: SIGTERM now, and SIGKILL after a short
+ * grace, so a child that ignores SIGTERM does not outlive its cancellation.
+ */
+export function stopOnCancel(
+  timers: ProcessTimers,
+  signalTree: (signal: NodeJS.Signals) => void,
+): void {
+  signalTree("SIGTERM");
+  timers.stop ??= setTimeout(() => signalTree("SIGKILL"), CANCEL_KILL_GRACE_MS);
+}

@@ -17,7 +17,9 @@ export const FIXTURE_SEARCH_PATH = [
 export function dispatcherKeysText(older = false): string {
   const text = readFileSync(DISPATCHER_KEYS_FILE, "utf8").replace(
     "@SEARCH_PATH@",
-    FIXTURE_SEARCH_PATH,
+    // The placeholder sits in a double-quoted YAML scalar, where a Windows
+    // path's backslashes would read as escapes.
+    () => JSON.stringify(FIXTURE_SEARCH_PATH).slice(1, -1),
   );
   return older
     ? text.replace("outbound_share: 0.5", "tracker_share: 0.5")

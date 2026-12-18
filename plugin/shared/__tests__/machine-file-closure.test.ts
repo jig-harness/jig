@@ -33,9 +33,9 @@ const RETIRING = [
   "dashboard",
 ];
 
-/** The relative specifiers of a source file: static, re-exported, side-effect and dynamic imports, in either quote. */
+/** The relative specifiers of a source file: static, re-exported, side-effect and dynamic imports, in any quote, template literals included. */
 const SPECIFIER =
-  /(?:\b(?:import|export)\b[^;'"`]*?\bfrom\s*|\bimport\s*\(\s*|(?:^|[;\n])\s*import\s*)(["'])(\.[^"']*)\1/g;
+  /(?:\b(?:import|export)\b[^;'"`]*?\bfrom\s*|\bimport\s*\(\s*|(?:^|[;\n])\s*import\s*)(["'`])(\.[^"'`]*)\1/g;
 
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", "/index.ts", "/index.js"];
 
@@ -58,7 +58,10 @@ function importClosure(root: string, entries: string[]): Set<string> {
     seen.add(file);
     const source = readFileSync(file, "utf8");
     for (const match of source.matchAll(SPECIFIER)) {
-      const target = resolveLocal(file, match[2] ?? "");
+      const specifier = match[2] ?? "";
+      // A template with a substitution names no one file.
+      if (specifier.includes("${")) continue;
+      const target = resolveLocal(file, specifier);
       if (target?.startsWith(root)) queue.push(target);
     }
   }
@@ -95,10 +98,12 @@ test("the closure check names a retiring file reached through a kept one, in eve
   roots.push(root);
   const files: Record<string, string> = {
     "plugin/shared/machine-file/entry.ts": `import { kept } from '../kept';\nexport const entry = kept;\n`,
-    "plugin/shared/kept.ts": `import '../dispatch/lib/side.ts';\nexport { other } from './other';\nexport const kept = 1;\n`,
+    "plugin/shared/kept.ts": `import '../dispatch/lib/side.ts';\nexport { other } from './other';\nexport const kept = import(\`./tpl\`);\n`,
     "plugin/shared/other.ts": `export const other = import('../dispatch/lib/dynamic');\n`,
     "plugin/shared/machine-file/barrel.ts": `export * from "../barrel-dir";\n`,
     "plugin/shared/barrel-dir/index.ts": `import type { T } from '../../hub/types.ts';\nexport type U = T;\n`,
+    "plugin/shared/tpl.ts": `export const tpl = import(\`../dispatch/lib/tpl\`);\n`,
+    "plugin/dispatch/lib/tpl.ts": `export const tpl = 1;\n`,
     "plugin/dispatch/lib/side.ts": `export const side = 1;\n`,
     "plugin/dispatch/lib/dynamic.ts": `export const dynamic = 1;\n`,
     "plugin/hub/types.ts": `export type T = 1;\n`,
@@ -114,6 +119,7 @@ test("the closure check names a retiring file reached through a kept one, in eve
   expect(retiringFiles(root, closure)).toEqual([
     "plugin/dispatch/lib/dynamic.ts",
     "plugin/dispatch/lib/side.ts",
+    "plugin/dispatch/lib/tpl.ts",
     "plugin/hub/types.ts",
   ]);
 });

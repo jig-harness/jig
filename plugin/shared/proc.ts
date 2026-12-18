@@ -1,4 +1,4 @@
-import { armProcessDeadline } from "./process-deadline.ts";
+import { armProcessDeadline, stopOnCancel } from "./process-deadline.ts";
 import { spawnCommand } from "./windows-command.ts";
 export {
   lastBytes,
@@ -674,7 +674,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     //
     const signalTree = (sig: NodeJS.Signals) =>
       windows.signal(child, detached, sig);
-    const stopOnAbort = () => signalTree("SIGTERM");
+    const stopOnAbort = () => stopOnCancel(timers, signalTree);
     if (opts.signal?.aborted) stopOnAbort();
     else opts.signal?.addEventListener("abort", stopOnAbort, { once: true });
 
