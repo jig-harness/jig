@@ -315,6 +315,37 @@ worker. The hub can identify cleanup candidates. Only the host can
 verify process exit, workspace identity, locks, unsent records and
 local changes before [garbage collection](resource-gc.md).
 
+### Routing facts
+
+The work offer carries no routing facts. The host routes each offer by
+the `actionKind` that `work.offered` already carries (`pickup`,
+`conflict.resolve`, `review.respond`, `ci.repair` or `followup.execute`)
+and by facts it reads from the tracker before it claims:
+
+- the [complexity tier](../GLOSSARY.md#complexity-tier), from the
+  item's type, size and flags under the
+  [routing rules](../docs/adr/ADR-0009-routes-are-derived-by-rules-as-data.md);
+- whether the item is on its epic's critical path, read as its priority
+  equalling the epic's, which the
+  [priority rule](../plugin/skills/plan-epic/SKILL.md#the-priority-rule)
+  of `/jig:plan-epic` gives critical-path children;
+- program membership, from the program label
+  ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+
+`work.offered` gains no routing fields at cutover. The account, model
+and effort that run the work stay host-local policy: the host chooses
+accounts, keeps execution credentials and enforces local policy
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+
+Revisit this when hosts with different account classes decline the same
+work repeatedly (re-offer eligibility after a decline is
+[#3698](https://github.com/jig-harness/jig/issues/3698)), or when finding
+the item behind a pull request costs measurable tracker or forge calls.
+Before release, the remedy is an optional `itemIds[]` field on the
+`pr-branch` target. After release, it is host-declared serving classes,
+because adding any field to a closed message then requires
+[version negotiation](hub-protocol/README.md#common-schema-and-wire-rules).
+
 ### Who may publish
 
 Keep mode history under the repository owner's control at the forge,
