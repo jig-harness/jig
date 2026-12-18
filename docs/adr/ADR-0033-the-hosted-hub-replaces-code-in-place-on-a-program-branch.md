@@ -135,9 +135,10 @@ The forces:
     reviewer the branch does not require.
   - *Follow-up.* The follow-up skill plans the release arm whenever a
     changelog is configured, and Jig's website arm has no branch condition, so
-    both would be filed against `main` for a program merge. The follow-up
-    becomes branch-aware, or the two arms are recorded as owed at integration
-    by a durable, settled-once record, before the first program merge.
+    both would be filed against `main` for a program merge, and a record of
+    owed arms does not stop the follow-up from running once the branch's
+    `base_rules` entry lets it accept the base. The follow-up becomes
+    branch-aware before the first program merge.
   - *Round budget.* Program drives are armed with the per-invocation
     round override (`--max-rounds 4`) or the branch's configuration, since
     the existing drive-wide setting is longer.
