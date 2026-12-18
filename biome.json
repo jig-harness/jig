@@ -89,7 +89,8 @@
         "packages/*/src/**/*.ts",
         "packages/*/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts"
+        "!**/*.{test,spec}.{ts,tsx}",
+        "!**/*_{test,spec}.{ts,tsx}"
       ]
     },
     {
@@ -98,7 +99,8 @@
         "packages/*/src/**/*.ts",
         "packages/*/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts"
+        "!**/*.{test,spec}.{ts,tsx}",
+        "!**/*_{test,spec}.{ts,tsx}"
       ]
     },
     {
@@ -107,7 +109,8 @@
         "packages/*/src/**/*.ts",
         "packages/*/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts"
+        "!**/*.{test,spec}.{ts,tsx}",
+        "!**/*_{test,spec}.{ts,tsx}"
       ]
     },
     {
@@ -116,7 +119,8 @@
         "packages/*/src/**/*.ts",
         "packages/*/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts"
+        "!**/*.{test,spec}.{ts,tsx}",
+        "!**/*_{test,spec}.{ts,tsx}"
       ]
     },
     {
@@ -127,7 +131,8 @@
         "packages/harness/src/**/*.ts",
         "packages/harness/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts"
+        "!**/*.{test,spec}.{ts,tsx}",
+        "!**/*_{test,spec}.{ts,tsx}"
       ]
     },
     {
@@ -136,7 +141,8 @@
         "packages/app/src/**/*.ts",
         "packages/app/src/**/*.tsx",
         "!**/__tests__/**",
-        "!**/*.test.ts"
+        "!**/*.{test,spec}.{ts,tsx}",
+        "!**/*_{test,spec}.{ts,tsx}"
       ]
     }
   ],

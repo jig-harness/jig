@@ -167,7 +167,11 @@ const registrations = (): Registration[] =>
     }
   ).plugins.filter((p) => p.path.includes("/hub-grit/"));
 
-const EXCLUDED = ["!**/__tests__/**", "!**/*.test.ts"];
+const EXCLUDED = [
+  "!**/__tests__/**",
+  "!**/*.{test,spec}.{ts,tsx}",
+  "!**/*_{test,spec}.{ts,tsx}",
+];
 const SRC = (pkg: string, ext: string) => `packages/${pkg}/src/**/*.${ext}`;
 /** Where each rule runs: production sources outside tests, as the design's conventions apply to them. */
 const SCOPES: Record<string, string[]> = {
