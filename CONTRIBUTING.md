@@ -691,24 +691,34 @@ whatever the earlier ones found. To see them:
 bun modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts --list .config/change-areas.yaml
 ```
 
-On a pull request into main and in a manual run, the gates run only the
-checks whose inputs the change touches; `--full`, every push to main and the
-nightly run run them all. CI scopes against main's tip only once that
-commit's own push run passed, and a manual run against its merge base with
-origin/main. A check's inputs are its entry's `source` and `outputs`, the
-files its command names with every module they import and every file beside
+`bun run gates` runs every declared check except where it can show the change
+leaves a check's inputs alone. That narrowing applies only to a pull request
+into main whose base commit's own push run passed, and to a manual run
+against its merge base with origin/main; `--full`, every push to main and the
+nightly run run all of them, and so does any run whose base cannot be
+resolved. A check's inputs are its entry's `source` and `outputs`, the files
+its command names with every module they import and every file beside
 those, the directories it names, and the toolchain pins, manifests and
-lockfiles every check shares (`scripts/scope-inputs.ts`). The decision is
-the base revision's (`scripts/gates-scope.ts`, run from the base's own copy
-by `scripts/gates-scope-base.ts`), and it runs every check whenever it cannot
-follow the change: a symlink, a merge in progress, an edit to the catalog,
-the routing or a global input, a tracked file at an ignored path, or a
-change git's diff hides (an assume-unchanged or skip-worktree flag, ignored
-file modes, bytes its line-ending conversion normalizes away). CI's checks leg runs each check it runs under
-strace (`scripts/trace-reads.ts`) and fails one that reads a file outside its
-inputs: declare the file in the entry's `source`. A check whose reads files
-cannot bound (git's revision state, io_uring) is listed in `ALWAYS_RUN` with
-its reason and runs on every change.
+lockfiles every check shares (`scripts/scope-inputs.ts`). The scope
+planner is the base revision's (`scripts/gates-scope.ts`, run from the
+base's own copy by `scripts/gates-scope-base.ts`), so a change cannot edit
+how its own diff is read. The guarantee is that narrow: the gate runner of
+the checkout under test still asks for the plan and applies it, so scoping
+is not a second trust boundary beside the required check. A manual run
+trusts that origin/main's own push runs checked its merge base in full; it
+does not look for a record of that run. The planner runs every check
+whenever it cannot follow the change: a symlink, a merge in progress, an
+edit to the catalog, the routing or a global input, a tracked file at an
+ignored path, or a change git's diff hides (an assume-unchanged or
+skip-worktree flag, ignored file modes, bytes a line-ending conversion or
+other filter normalizes away, which it finds by comparing each unchanged
+tracked file's raw bytes with the base's blob). `ALWAYS_RUN` checks, whose
+inputs files cannot bound (git's revision state, io_uring), run on every
+change with their reason. In CI, the checks leg runs each other check it
+runs under strace (`scripts/trace-reads.ts`), and fails one that reads a file
+outside its inputs or whose inputs the model cannot bound: declare the file
+in the entry's `source`, or list the check in `ALWAYS_RUN` with its reason.
+Checks listed in `ALWAYS_RUN` are not audited.
 
 The example indexes open with a "generated" header naming their generator.
 The lockfiles and the vendored js-yaml builds cannot carry one, since each

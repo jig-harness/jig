@@ -11,7 +11,12 @@ import { dirname, join } from "node:path";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
 import type { CheckInputs, Tree } from "./scope-inputs.ts";
-import { auditTrace, parseTrace, stateFreeGit } from "./trace-reads.ts";
+import {
+  auditTrace,
+  auditTraceFile,
+  parseTrace,
+  stateFreeGit,
+} from "./trace-reads.ts";
 
 const ROOT = "/repo";
 
@@ -116,6 +121,76 @@ describe("parsing a trace", () => {
     expect(parsed.blind).toHaveLength(3);
   });
 
+  test("a non-ASCII name arrives as several escapes and decodes as UTF-8", () => {
+    const parsed = parseTrace(
+      `10 openat(AT_FDCWD</repo>, "caf\\303\\251.txt", O_RDONLY) = 3`,
+      ROOT,
+    );
+    expect(parsed.accesses.map((a) => a.path)).toEqual(["/repo/café.txt"]);
+    expect(parsed.blind).toEqual([]);
+  });
+
+  test("a name that is not UTF-8 is reported", () => {
+    const parsed = parseTrace(
+      `10 openat(AT_FDCWD</repo>, "bad\\377.txt", O_RDONLY) = 3`,
+      ROOT,
+    );
+    expect(parsed.blind).toEqual([
+      "a path the audit cannot represent, since it is not UTF-8",
+    ]);
+  });
+
+  test("an openat naming AT_FDCWD bare resolves against the directory", () => {
+    const parsed = parseTrace(
+      [
+        `10 chdir("sub") = 0`,
+        `10 openat(AT_FDCWD, "x.txt", O_RDONLY) = 3`,
+      ].join("\n"),
+      ROOT,
+    );
+    expect(parsed.accesses.map((a) => a.path)).toEqual([
+      "/repo/sub",
+      "/repo/sub/x.txt",
+    ]);
+  });
+
+  test("a file-access call whose path is not decoded is reported", () => {
+    const parsed = parseTrace(
+      `10 openat(9, "x.txt", O_RDONLY) = -1 EBADF (Bad file descriptor)`,
+      ROOT,
+    );
+    expect(parsed.blind).toEqual([
+      "a openat call whose path the audit could not decode",
+    ]);
+  });
+
+  test("a failed io_uring probe is no blind spot, a successful or unknown one is", () => {
+    const blind = (text: string) => parseTrace(text, ROOT).blind;
+    expect(
+      blind(
+        `10 io_uring_setup(64, {flags=0}) = -1 ENOSYS (Function not implemented)`,
+      ),
+    ).toEqual([]);
+    expect(
+      blind(
+        [
+          `10 io_uring_setup(64, {flags=0} <unfinished ...>`,
+          `10 <... io_uring_setup resumed>) = 4<anon_inode:[io_uring]>`,
+        ].join("\n"),
+      ),
+    ).toEqual(["a process set up io_uring"]);
+    expect(blind(`10 io_uring_setup(64, {flags=0} <unfinished ...>`)).toEqual([
+      "a process called io_uring_setup, whose result the trace did not show",
+    ]);
+  });
+
+  test("the same access repeated is kept once", () => {
+    const line = `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`;
+    expect(
+      parseTrace(Array(50).fill(line).join("\n"), ROOT).accesses,
+    ).toHaveLength(1);
+  });
+
   test("a line the reader cannot parse is reported, not dropped", () => {
     const parsed = parseTrace(
       [
@@ -131,7 +206,12 @@ describe("parsing a trace", () => {
   });
 });
 
-describe("auditing a trace against the inputs", () => {
+describe.skipIf(
+  skipsOnWindows(
+    "file-system",
+    "the audit resolves Linux paths against the host's file system",
+  ),
+)("auditing a trace against the inputs", () => {
   const audit = (
     lines: string[],
     model: CheckInputs,
@@ -157,6 +237,56 @@ describe("auditing a trace against the inputs", () => {
         ["data/a.txt", "design/plan.md"],
       ),
     ).toEqual(["design/plan.md: reads a file that is not an input"]);
+  });
+
+  test("a name that only starts with two dots is inside the repository", () => {
+    expect(
+      audit(
+        [`1 openat(AT_FDCWD</repo>, "..cache/data.txt", O_RDONLY) = 3`],
+        inputs([]),
+        ["..cache/data.txt"],
+      ),
+    ).toEqual(["..cache/data.txt: reads a file that is not an input"]);
+  });
+
+  test("a glob that fits only some names does not cover a listing", () => {
+    expect(
+      audit([`1 getdents64(3</repo/data>, 0x1, 1) = 0`], inputs(["data/__*"]), [
+        "data/__a.txt",
+      ]),
+    ).toEqual(["data: lists a directory whose every entry is not an input"]);
+  });
+
+  test("a check whose inputs cannot be bounded is reported, not passed", () => {
+    const unbounded: CheckInputs = {
+      ...inputs([]),
+      unbounded: "a dynamic import",
+    };
+    expect(
+      audit([`1 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`], unbounded, [
+        "a.ts",
+      ]),
+    ).toEqual([
+      ": has inputs the model cannot bound (a dynamic import), so its reads are not held to any",
+    ]);
+  });
+
+  test("a trace over the size bound is reported unread", () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-trace-big-"));
+    temps.push(root);
+    write(root, "trace", `1 openat(AT_FDCWD<${root}>, "a.ts", O_RDONLY) = 3\n`);
+    const violations = auditTraceFile(
+      join(root, "trace"),
+      inputs([]),
+      tree(["a.ts"]),
+      root,
+      none,
+      [],
+      8,
+    );
+    expect(violations.map((v) => v.problem)).toEqual([
+      expect.stringContaining("over the 8 the audit reads"),
+    ]);
   });
 
   test("a probe for a missing file counts: adding it would change the run", () => {
@@ -316,11 +446,16 @@ describe("symlinks resolve before the audit", () => {
 });
 
 const strace = Bun.which("strace");
+/** Set where the live test must run, so a missing strace fails it instead of skipping it. */
+const REQUIRE_STRACE = process.env.JIG_REQUIRE_STRACE === "1";
 
 describe("the audit around a real check", () => {
-  test.skipIf(process.platform !== "linux" || strace === null)(
+  test.skipIf(
+    process.platform !== "linux" || (strace === null && !REQUIRE_STRACE),
+  )(
     "a check that reads an undeclared file fails the stage, and declaring it passes",
     async () => {
+      expect(strace).not.toBeNull();
       const root = mkdtempSync(join(tmpdir(), "jig-trace-live-"));
       temps.push(root);
       const catalog = (sources: string) => `areas:

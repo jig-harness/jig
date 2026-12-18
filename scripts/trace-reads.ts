@@ -20,7 +20,13 @@
 //     file model cannot bound, so it is reported.
 // A trace the audit cannot read in full (io_uring, which moves file access
 // out of the system calls strace sees) is reported too.
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { type CheckInputs, isInput, type Tree } from "./scope-inputs.ts";
@@ -96,22 +102,66 @@ const QUOTED = /"((?:[^"\\]|\\.)*)"/g;
 const PROC_INDIRECT =
   /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:cwd|root)(?:\/|$)/;
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
+/** A path named relative to a descriptor: `AT_FDCWD` bare or annotated, or an annotated descriptor. */
 const DIRFD_PATH =
-  /(?<!\d)(?:AT_FDCWD|-?\d+)<((?:[^>\\]|\\.)*)>,\s*"((?:[^"\\]|\\.)*)"/g;
+  /(?<!\d)(?:AT_FDCWD(?:<((?:[^>\\]|\\.)*)>)?|-?\d+<((?:[^>\\]|\\.)*)>),\s*"((?:[^"\\]|\\.)*)"/g;
 const FD_PATH = /^(\d+)<((?:[^>\\]|\\.)*)>/;
 const RESULT = /=\s*(-?\d+)/;
 
-function unquote(text: string): string {
-  return text.replace(
-    /\\(x[0-9a-fA-F]{2}|[0-7]{1,3}|.)/g,
-    (_, code: string) => {
-      if (code[0] === "x")
-        return String.fromCharCode(Number.parseInt(code.slice(1), 16));
-      if (/^[0-7]+$/.test(code))
-        return String.fromCharCode(Number.parseInt(code, 8));
-      return { n: "\n", t: "\t", r: "\r" }[code] ?? code;
-    },
-  );
+const SIMPLE_ESCAPES: Record<string, number> = {
+  n: 10,
+  t: 9,
+  r: 13,
+  v: 11,
+  f: 12,
+  a: 7,
+  b: 8,
+};
+const ESCAPE_SEQUENCE = /^\\(?:x([0-9a-fA-F]{2})|([0-7]{1,3})|(.))/s;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * The text strace's escapes spell, decoded as the bytes they are and then as
+ * UTF-8, since a non-ASCII name arrives as several escapes. `unrepresentable`
+ * is called when the bytes are not UTF-8, which a JavaScript string cannot
+ * name faithfully.
+ */
+function unquote(text: string, unrepresentable?: () => void): string {
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let i = 0; i < text.length; ) {
+    if (text[i] !== "\\") {
+      const char = String.fromCodePoint(text.codePointAt(i) as number);
+      bytes.push(...encoder.encode(char));
+      i += char.length;
+      continue;
+    }
+    const sequence = ESCAPE_SEQUENCE.exec(text.slice(i));
+    if (!sequence) {
+      i += 1;
+      continue;
+    }
+    i += sequence[0].length;
+    if (sequence[1] !== undefined) bytes.push(Number.parseInt(sequence[1], 16));
+    else if (sequence[2] !== undefined)
+      bytes.push(Number.parseInt(sequence[2], 8) & 0xff);
+    else {
+      const char = sequence[3] as string;
+      bytes.push(SIMPLE_ESCAPES[char] ?? char.charCodeAt(0));
+    }
+  }
+  try {
+    return utf8.decode(Uint8Array.from(bytes));
+  } catch {
+    unrepresentable?.();
+    return Buffer.from(bytes).toString("latin1");
+  }
+}
+
+/** The path `path` names from `base`, keeping `..` so the filesystem, not the text, resolves it. */
+function named(base: string, path: string): string {
+  const joined = posix.isAbsolute(path) ? path : `${base}/${path}`;
+  return joined.split("/").includes("..") ? joined : posix.resolve(joined);
 }
 
 /** Syscalls whose first quoted argument names a path relative to the process's directory. */
@@ -120,6 +170,8 @@ const CWD_RELATIVE =
 /** Syscalls naming two paths relative to the process's directory. */
 const CWD_PAIR = /^(?:rename|link|symlink)$/;
 
+/** Calls the trace keeps that name no path as an argument (`getcwd` returns one). */
+const PATHLESS = new Set(["getcwd"]);
 const SUCCEEDED = /=\s*0\s*$/;
 const INDIRECT = (path: string) =>
   `a process named ${path}, which reaches a file through another process's view`;
@@ -143,8 +195,10 @@ function lineOf(text: string): Line | undefined {
   };
 }
 
-const quotedIn = (text: string) =>
-  [...text.matchAll(QUOTED)].map((q) => unquote(q[1] as string));
+const quotedIn = (text: string, unrepresentable?: () => void) =>
+  [...text.matchAll(QUOTED)].map((q) =>
+    unquote(q[1] as string, unrepresentable),
+  );
 
 /**
  * Reads a strace log line by line, keeping each process's working directory
@@ -181,9 +235,37 @@ class TraceReader {
     return this.argvOf.get(pid) ?? [];
   }
 
+  private readonly recorded = new Set<string>();
+
+  /** Decodes strace's escapes, reporting a name that is not UTF-8. */
+  private text(text: string): string {
+    return unquote(text, () =>
+      this.blind.add(
+        "a path the audit cannot represent, since it is not UTF-8",
+      ),
+    );
+  }
+
+  private quoted(text: string): string[] {
+    return quotedIn(text, () =>
+      this.blind.add(
+        "a path the audit cannot represent, since it is not UTF-8",
+      ),
+    );
+  }
+
   private record(pid: number, path: string, how: Access["how"]): void {
-    if (PROC_INDIRECT.test(path)) this.blind.add(INDIRECT(path));
-    else this.accesses.push({ pid, argv: this.argv(pid), path, how });
+    if (PROC_INDIRECT.test(path)) {
+      this.blind.add(INDIRECT(path));
+      return;
+    }
+    // A check can name the same file millions of times; one access per
+    // process state, path and kind says all the audit needs.
+    const argv = this.argv(pid);
+    const key = `${pid}\0${how}\0${path}\0${argv.join("\0")}`;
+    if (this.recorded.has(key)) return;
+    this.recorded.add(key);
+    this.accesses.push({ pid, argv, path, how });
   }
 
   read(line: Line): void {
@@ -200,19 +282,24 @@ class TraceReader {
       this.early.set(line.pid, held);
       return;
     }
-    if (line.name === "io_uring_setup")
-      this.blind.add("a process set up io_uring");
     const special = this.handlers[line.name];
     if (special) special(line);
     else if (line.resumed) this.resumed(line);
     else {
       if (line.name === "execve") this.exec(line);
-      if (!this.atPaths(line)) this.cwdPaths(line);
+      // Every call the trace keeps takes a path, so one the audit decoded
+      // no path from is a form it does not understand, never a pass.
+      const understood = this.atPaths(line) || this.cwdPaths(line);
+      if (!understood && !PATHLESS.has(line.name) && line.rest.includes('"'))
+        this.blind.add(
+          `a ${line.name} call whose path the audit could not decode`,
+        );
     }
   }
 
   /** System calls read for what they do to the process, not for a path. */
   private readonly handlers: Record<string, (line: Line) => void> = {
+    io_uring_setup: (line) => this.uring(line),
     clone: (line) => this.forked(line),
     clone3: (line) => this.forked(line),
     fork: (line) => this.forked(line),
@@ -234,8 +321,31 @@ class TraceReader {
     for (const line of held ?? []) this.read(line);
   }
 
+  /** An io_uring set up moves file access out of the calls strace sees; a refused probe does not. */
+  private uring({ pid, rest }: Line): void {
+    if (rest.includes("<unfinished")) {
+      this.uringPending.add(pid);
+      return;
+    }
+    this.uringPending.delete(pid);
+    const result = Number(
+      RESULT.exec(rest.slice(rest.lastIndexOf(") =")))?.[1],
+    );
+    if (Number.isNaN(result))
+      this.blind.add(
+        "a process called io_uring_setup, whose result the trace did not show",
+      );
+    else if (result >= 0) this.blind.add("a process set up io_uring");
+  }
+
+  private readonly uringPending = new Set<number>();
+
   /** Reports the processes whose start the trace never showed. */
   finish(): void {
+    if (this.uringPending.size)
+      this.blind.add(
+        "a process called io_uring_setup, whose result the trace did not show",
+      );
     for (const pid of this.early.keys())
       this.blind.add(
         `process ${pid} ran, but the trace never showed which process started it`,
@@ -251,16 +361,17 @@ class TraceReader {
 
   private listed({ pid, rest }: Line): void {
     const fd = FD_PATH.exec(rest);
-    if (fd) this.record(pid, unquote(fd[2] as string), "list");
+    if (fd) this.record(pid, this.text(fd[2] as string), "list");
   }
 
   private fchdir({ pid, rest }: Line): void {
     const fd = FD_PATH.exec(rest);
-    if (fd && SUCCEEDED.test(rest)) this.cwd.set(pid, unquote(fd[2] as string));
+    if (fd && SUCCEEDED.test(rest))
+      this.cwd.set(pid, this.text(fd[2] as string));
   }
 
   private exec({ pid, rest }: Line): void {
-    const started = quotedIn(
+    const started = this.quoted(
       rest.slice(rest.indexOf("["), rest.indexOf("]") + 1),
     );
     if (rest.includes("<unfinished")) this.pendingArgv.set(pid, started);
@@ -272,38 +383,42 @@ class TraceReader {
     let found = false;
     for (const at of rest.matchAll(DIRFD_PATH)) {
       found = true;
-      const base = unquote(at[1] as string);
-      const path = unquote(at[2] as string);
+      const annotation = at[1] ?? at[2];
+      // A bare AT_FDCWD is the process's own directory.
+      const base =
+        annotation === undefined ? this.dirOf(pid) : this.text(annotation);
+      const path = this.text(at[3] as string);
       if (path === "") continue;
       // Relative to a descriptor that names no directory: the call fails,
       // but the audit cannot tell where it looked, so it says so.
-      if (!isAbsolute(path) && !isAbsolute(base))
+      if (!posix.isAbsolute(path) && !posix.isAbsolute(base))
         this.blind.add(`a process named ${path} relative to ${base}`);
       else
         this.record(
           pid,
-          resolve(base, path),
+          named(base, path),
           name === "execveat" ? "exec" : "use",
         );
     }
     return found;
   }
 
-  /** Paths named relative to the process's working directory (`open`, `stat`, `chdir`…). */
-  private cwdPaths({ pid, name, rest }: Line): void {
+  /** Paths named relative to the process's working directory; false for a call that names none. */
+  private cwdPaths({ pid, name, rest }: Line): boolean {
     const pair = CWD_PAIR.test(name);
-    if (!pair && !CWD_RELATIVE.test(name)) return;
-    const paths = quotedIn(rest)
+    if (!pair && !CWD_RELATIVE.test(name)) return false;
+    const paths = this.quoted(rest)
       .slice(0, pair ? 2 : 1)
       .filter(Boolean);
     for (const path of paths)
       this.record(
         pid,
-        resolve(this.dirOf(pid), path),
+        named(this.dirOf(pid), path),
         name === "execve" ? "exec" : "use",
       );
     if (name === "chdir" && SUCCEEDED.test(rest) && paths[0] !== undefined)
-      this.cwd.set(pid, resolve(this.dirOf(pid), paths[0]));
+      this.cwd.set(pid, named(this.dirOf(pid), paths[0]));
+    return true;
   }
 }
 
@@ -352,6 +467,10 @@ function realPath(path: string): string {
         );
       const parent = posix.dirname(head);
       if (parent === head) return path;
+      // A `..` after a name that does not exist is a lookup the kernel
+      // refuses; where it would have led is not something to guess.
+      if (posix.basename(head) === "..")
+        throw new Unresolved(`${path} goes through a missing directory and ..`);
       tail.push(posix.basename(head));
       head = parent;
     }
@@ -362,7 +481,7 @@ function insideRepo(roots: string[], path: string): string | undefined {
   for (const root of roots) {
     const rel = relative(root, path);
     if (rel === "") return "";
-    if (!rel.startsWith("..") && !isAbsolute(rel))
+    if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
       return rel.split(sep).join("/");
   }
   return undefined;
@@ -409,7 +528,8 @@ export function gitIgnored(root: string): IgnoredBy {
   };
 }
 
-const PROBE = "__jig_scope_probe__";
+/** Names a directory's listing must cover: a glob that only fits one kind of name does not. */
+const PROBES = ["__jig_scope_probe__", "0", "a", "Z", ".dot", "é", "x y"];
 
 /**
  * Files of a git directory that hold the local environment rather than the
@@ -534,7 +654,10 @@ function touched(
       )
         unresolved.add(error.message);
     }
-    for (const candidate of new Set([access.path, real]))
+    // A path with `..` names what its links lead to, not what its text
+    // normalizes to, so only the resolved spelling stands for it.
+    const lexical = access.path.split("/").includes("..") ? [] : [access.path];
+    for (const candidate of new Set([...lexical, real]))
       place(access, candidate);
   }
   return { paths, state, unresolved };
@@ -552,8 +675,13 @@ function dirsHoldingInputs(tree: Tree, inputs: CheckInputs): Set<string> {
 
 /** What is wrong with listing the directory `rel`, or undefined. */
 function listingProblem(rel: string, inputs: CheckInputs): string | undefined {
-  const probe = rel === "" ? PROBE : `${rel}/${PROBE}`;
-  if (inputs.listed.has(rel) || isInput(inputs, probe)) return undefined;
+  if (inputs.listed.has(rel)) return undefined;
+  if (
+    PROBES.every((name) =>
+      isInput(inputs, rel === "" ? name : `${rel}/${name}`),
+    )
+  )
+    return undefined;
   return "lists a directory whose every entry is not an input";
 }
 
@@ -599,7 +727,15 @@ export function auditTrace(
     path: "",
     problem,
   }));
-  if (inputs.unbounded !== undefined) return violations;
+  if (inputs.unbounded !== undefined) {
+    // A check outside ALWAYS_RUN is audited, and its inputs cannot be
+    // bounded: nothing says why the check is exempt, so say it is not.
+    violations.push({
+      path: "",
+      problem: `has inputs the model cannot bound (${inputs.unbounded}), so its reads are not held to any`,
+    });
+    return violations;
+  }
   const { paths, state, unresolved } = touched(trace, root, gitDirs);
   for (const path of state)
     violations.push({ path: `<git dir>/${path}`, problem: STATE });
@@ -621,6 +757,9 @@ export function auditTrace(
   return violations;
 }
 
+/** The largest trace the audit reads; a check that makes more is reported. */
+export const MAX_TRACE_BYTES = 128 * 1024 * 1024;
+
 /** Reads and audits the trace a traced run left. */
 export function auditTraceFile(
   file: string,
@@ -629,7 +768,16 @@ export function auditTraceFile(
   root: string,
   ignored: IgnoredBy = gitIgnored(root),
   gitDirs: readonly string[] = gitDirsOf(root),
+  maxBytes = MAX_TRACE_BYTES,
 ): Violation[] {
+  const size = statSync(file).size;
+  if (size > maxBytes)
+    return [
+      {
+        path: "",
+        problem: `left a trace of ${size} bytes, over the ${maxBytes} the audit reads`,
+      },
+    ];
   return auditTrace(
     parseTrace(readFileSync(file, "utf8"), resolve(root)),
     inputs,

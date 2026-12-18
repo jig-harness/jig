@@ -29,6 +29,8 @@ export type Kind = "file" | "link" | "dir" | "other";
 export interface Tree {
   kind(path: string): Kind | undefined;
   read(path: string): string;
+  /** Reads `paths` ahead in one batch, for a tree where a read costs a process. */
+  prefetch?(paths: readonly string[]): void;
   /** Every file path, tracked and untracked alike, no directories. */
   files(): string[];
 }
@@ -86,21 +88,19 @@ export function revisionTree(root: string, rev: string): Tree {
     kinds.set(record.slice(tab + 1), KIND_BY_MODE[mode] ?? "other");
   }
   const texts = new Map<string, string>();
-  let bulk = false;
   return {
     kind: (path) => kinds.get(path),
+    prefetch(paths) {
+      // One git process per wave of imports, and only for the files reached.
+      const wanted = paths.filter(
+        (path) => kinds.get(path) === "file" && !texts.has(path),
+      );
+      for (const batch of chunks(wanted, PREFETCH_BATCH))
+        for (const [p, text] of catFiles(root, rev, batch)) texts.set(p, text);
+    },
     read(path) {
       if (kinds.get(path) !== "file")
         throw new TreeError(`${path} is not a file at ${rev}`);
-      if (!bulk && CODE.test(path)) {
-        // Code is read file by file as imports are followed: one batch read
-        // of every code file costs less than a git process per file.
-        bulk = true;
-        const code = [...kinds]
-          .filter(([p, k]) => k === "file" && CODE.test(p))
-          .map(([p]) => p);
-        for (const [p, text] of catFiles(root, rev, code)) texts.set(p, text);
-      }
       let text = texts.get(path);
       if (text === undefined) {
         text = spawnGit(root, [
@@ -115,6 +115,13 @@ export function revisionTree(root: string, rev: string): Tree {
     files: () =>
       [...kinds].filter(([, kind]) => kind !== "dir").map(([path]) => path),
   };
+}
+
+/** Most files one batch read holds, which bounds what it keeps in memory. */
+const PREFETCH_BATCH = 200;
+
+function* chunks<T>(items: readonly T[], size: number): Generator<T[]> {
+  for (let i = 0; i < items.length; i += size) yield items.slice(i, i + size);
 }
 
 /** The text of each of `paths` at `rev`, read in one git process. */
@@ -313,20 +320,27 @@ export function importClosure(
   entries: readonly string[],
 ): string[] {
   const reached = new Set<string>();
-  const pending = [...entries];
-  while (pending.length) {
-    const file = pending.pop() as string;
-    if (reached.has(file)) continue;
-    const link = linkOnPath(tree, file);
-    if (link !== undefined)
-      throw new Unresolvable(`${file} passes through the link ${link}`);
-    if (tree.kind(file) !== "file")
-      throw new Unresolvable(`${file} is not a file`);
-    reached.add(file);
-    if (!CODE.test(file)) continue;
-    for (const specifier of specifiers(file, tree.read(file)))
-      if (specifier.startsWith("."))
-        pending.push(resolveRelative(tree, file, specifier));
+  let wave = [...entries];
+  // The imports are followed a wave at a time, so a tree that reads from git
+  // fetches each wave's code in one batch and nothing it never reaches.
+  while (wave.length) {
+    const code: string[] = [];
+    for (const file of wave) {
+      if (reached.has(file)) continue;
+      const link = linkOnPath(tree, file);
+      if (link !== undefined)
+        throw new Unresolvable(`${file} passes through the link ${link}`);
+      if (tree.kind(file) !== "file")
+        throw new Unresolvable(`${file} is not a file`);
+      reached.add(file);
+      if (CODE.test(file)) code.push(file);
+    }
+    tree.prefetch?.(code);
+    wave = [];
+    for (const file of code)
+      for (const specifier of specifiers(file, tree.read(file)))
+        if (specifier.startsWith("."))
+          wave.push(resolveRelative(tree, file, specifier));
   }
   // Code-unit order, not locale order: the list is compared across hosts.
   return [...reached].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

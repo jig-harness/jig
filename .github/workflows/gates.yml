@@ -246,9 +246,9 @@ jobs:
             echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
           } >> "$GITHUB_ENV"
       # The checks leg audits what each generated-file check it runs reads
-      # (scripts/trace-reads.ts), which needs strace.
+      # (scripts/trace-reads.ts), and a tests leg runs that audit's live test;
+      # both need strace.
       - name: Install strace for the generated-file read audit
-        if: matrix.part == 'checks'
         run: command -v strace || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace; }
       - name: Run gate set
         env:
@@ -256,6 +256,9 @@ jobs:
           # the test files (scripts/gates.ts). Together the legs run every
           # stage once.
           JIG_GATES_PART: ${{ matrix.part }}
+          # The live read-audit test fails here when strace is missing
+          # instead of being skipped.
+          JIG_REQUIRE_STRACE: "1"
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
           # The drive-pr-suite, dashboard-browser-suite and website steps run

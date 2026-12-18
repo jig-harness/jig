@@ -103,6 +103,9 @@ function fixture(): { root: string; base: string } {
   const root = mkdtempSync(join(tmpdir(), "jig-gates-scope-"));
   temps.push(root);
   git(root, "init", "-q", "-b", "main");
+  // The mode policy is explicit: Git for Windows would otherwise turn it off,
+  // and the planner then runs every check; the fallback has its own test.
+  git(root, "config", "core.fileMode", "true");
   write(root, ".config/change-areas.yaml", CATALOG);
   write(root, ".gitignore", "node_modules/\n.context/\n");
   for (const [dir, name] of [
@@ -442,6 +445,23 @@ describe("changes git's diff does not show", () => {
     });
   });
 
+  test("an edit of equal length that a clean filter normalizes away runs every check", () => {
+    const { root, base } = fixture();
+    write(root, ".git/info/attributes", "data/*.txt filter=fold\n");
+    git(root, "config", "filter.fold.clean", "sed s/x/a/g");
+    git(root, "config", "filter.fold.smudge", "cat");
+    write(root, "data/a.txt", "x\n");
+    write(root, "docs/readme.md", "changed\n");
+    expect(git(root, "diff", "--name-only", base).trim()).toBe(
+      "docs/readme.md",
+    );
+    expect(plan(root, base)).toMatchObject({
+      full: true,
+      reason:
+        "data/a.txt differs from the base in bytes git's diff does not show (line endings or a filter)",
+    });
+  });
+
   test("a force-added file at an ignored path runs every check", () => {
     const { root, base } = fixture();
     write(root, "node_modules/shim/index.js", "export {};\n");
@@ -515,9 +535,12 @@ describe("same-revision differential: the scoped run reports every failure the f
     });
     return results.filter((r) => r.outcome !== "passed").map((r) => r.check);
   };
-  const mutations: [string, (root: string) => void][] = [
-    ["a source edit", (r) => write(r, "data/a.txt", "new\n")],
-    ["an output edit", (r) => write(r, "out/b.txt", "stale\n")],
+  // Each mutation with the checks it must make fail and the checks the
+  // planner must leave out, so a fixture that stops failing, or a planner
+  // that always runs everything, fails here.
+  const mutations: [string, (root: string) => void, string[], string[]][] = [
+    ["a source edit", (r) => write(r, "data/a.txt", "new\n"), [A], [B]],
+    ["an output edit", (r) => write(r, "out/b.txt", "stale\n"), [B], [A]],
     [
       "a generator code edit",
       (r) =>
@@ -526,26 +549,53 @@ describe("same-revision differential: the scoped run reports every failure the f
           "gen/lib.ts",
           "export const shout = (s: string) => s + '!';\n",
         ),
+      [A],
+      [B],
     ],
-    ["an untracked source", (r) => write(r, "data/b.txt", "untracked edit\n")],
+    [
+      "an untracked helper the generator imports",
+      (r) => {
+        write(r, "gen/extra.ts", "process.exit(1);\nexport {};\n");
+        write(r, "gen/a.ts", `import "./extra.ts";\n${GENERATOR("a")}`);
+      },
+      [A],
+      [B],
+    ],
     [
       "a renamed source",
       (r) => renameSync(join(r, "data/a.txt"), join(r, "data/z.txt")),
+      [A],
+      [B],
     ],
-    ["a deleted generator helper", (r) => unlinkSync(join(r, "other/lib.ts"))],
-    ["an unrelated document", (r) => write(r, "docs/readme.md", "x\n")],
+    [
+      "a deleted generator helper",
+      (r) => unlinkSync(join(r, "other/lib.ts")),
+      [B],
+      [A],
+    ],
+    [
+      "an unrelated document",
+      (r) => write(r, "docs/readme.md", "x\n"),
+      [],
+      [A, B],
+    ],
   ];
-  for (const [name, mutate] of mutations)
+  for (const [name, mutate, fails, skipped] of mutations)
     test(name, async () => {
       const { root, base } = fixture();
       mutate(root);
       const result = plan(root, base);
+      expect(result.full).toBe(false);
       const skip = new Set(result.full ? [] : result.skip);
+      expect([...skip].sort()).toEqual([...skipped].sort());
       const full = (await failing(root, new Set())).filter(
         (check) => check !== ALWAYS,
       );
-      const part = await failing(root, skip);
-      for (const check of full) expect(part).toContain(check);
+      expect(full.sort()).toEqual([...fails].sort());
+      const part = (await failing(root, skip)).filter(
+        (check) => check !== ALWAYS,
+      );
+      expect(part.sort()).toEqual(full);
     });
 });
 

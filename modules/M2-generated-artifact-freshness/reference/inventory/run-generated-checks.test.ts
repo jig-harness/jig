@@ -579,3 +579,34 @@ test("a spawn wrapper replaces the command a check starts, and the result still 
     ["exit 1", "passed"],
   ]);
 });
+
+test("a spawn wrapper that throws for one check leaves that check undecided and runs the rest", async () => {
+  const stale = join(fixtures, "stale");
+  const entries = parseInventory({
+    generated: [
+      {
+        outputs: ["out/a.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "exit 0",
+      },
+      {
+        outputs: ["out/b.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "exit 7",
+      },
+    ],
+  });
+  const results = await runChecks(entries, stale, {
+    maxConcurrency: 1,
+    spawnCommand: (check) => {
+      if (check === "exit 7") throw new Error("cannot wrap");
+      return check;
+    },
+  });
+  expect(results.map((r) => [r.check, r.outcome, r.reason])).toEqual([
+    ["exit 0", "passed", undefined],
+    ["exit 7", "cannot-start", "cannot wrap"],
+  ]);
+});

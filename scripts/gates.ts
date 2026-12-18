@@ -650,6 +650,9 @@ export function omittedDispatchChecks(stages: Stage[]): string {
  * Narrows the run's generated-file stage to the checks the base's planner
  * finds the change owes (scripts/gates-scope.ts), and under `TRACE_ENV`
  * audits what each reads. `--full`, and a CI run without a base, run them all.
+ * The planner's code is the base's, but this runner, which chooses the base
+ * and applies the answer, is the checkout's own: scoping narrows what a run
+ * does and is not a boundary the change cannot reach.
  */
 export function scopeGenerated(
   run: GateRun,

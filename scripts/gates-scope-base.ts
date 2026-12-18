@@ -1,12 +1,16 @@
 // Scope: runs the base revision's scope planner (scripts/gates-scope.ts) for
 // the gate runner, so the routing that decides which generated-file checks a
-// change owes is the base's, never the change's own.
+// change owes is computed by the base's code, never the change's own. That is
+// the whole guarantee: the gate runner of the checkout under test still
+// chooses the base, reads the answer, applies the skip set and turns the read
+// audit on, so this is no second trust boundary beside the required check.
 //
 // The base is the pull request's base in CI (`JIG_GATES_BASE`, which
 // gates.yml sets only for a pull request into main whose base commit passed
 // its own push run) and the merge base with origin/main in a manual run. A
 // named base must be on origin/main, whose commits every push run checks in
-// full. A CI run without a base (a push to main, the nightly run) runs every
+// full. A manual run takes the merge base with origin/main on that same
+// footing and does not look for the record of that run. A CI run without a base (a push to main, the nightly run) runs every
 // check. The planner and every file it imports are copied out of the base
 // commit's objects (never a checkout, so a symlink is never followed) into a
 // cache inside the git directory, which no commit can write, and run from

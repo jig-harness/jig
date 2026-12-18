@@ -388,18 +388,23 @@ async function runCheck(
       stderrTruncated: !echo && result.stderrTruncated,
     };
   } catch (error) {
-    return {
-      result: {
-        exitCode: -1,
-        outcome: "cannot-start",
-        reason: error instanceof Error ? error.message : String(error),
-      },
-      stdout: "",
-      stderr: "",
-      stdoutTruncated: false,
-      stderrTruncated: false,
-    };
+    return cannotStart(error);
   }
+}
+
+/** The result of a check that never started, for the reason `error` gives. */
+function cannotStart(error: unknown): ExecutedCheck {
+  return {
+    result: {
+      exitCode: -1,
+      outcome: "cannot-start",
+      reason: error instanceof Error ? error.message : String(error),
+    },
+    stdout: "",
+    stderr: "",
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  };
 }
 
 function flushBufferedOutput(executed: ExecutedCheck): void {
@@ -475,12 +480,21 @@ export async function runChecks(
     1,
     Math.min(limit, availableParallelism(), total || 1),
   );
-  const spawned = (check: string) =>
-    options.spawnCommand ? options.spawnCommand(check) : check;
+  // The wrapper is applied inside the per-check boundary: one that throws
+  // for a check is that check's `cannot-start`, and the others still run.
+  const attempt = (check: string, echo: boolean): Promise<ExecutedCheck> => {
+    let command: string;
+    try {
+      command = options.spawnCommand ? options.spawnCommand(check) : check;
+    } catch (error) {
+      return Promise.resolve(cannotStart(error));
+    }
+    return runCheck(command, cwd, echo);
+  };
   const run = (check: string, echo: boolean): Promise<ExecutedCheck> =>
     options.withSlot
-      ? options.withSlot(() => runCheck(spawned(check), cwd, echo))
-      : runCheck(spawned(check), cwd, echo);
+      ? options.withSlot(() => attempt(check, echo))
+      : attempt(check, echo);
   const results: CheckResult[] = [];
   const heading = (item: CheckItem) =>
     console.log(`[${item.index + 1}/${total}] ${item.check}`);
@@ -651,13 +665,22 @@ export async function main(
   const declaredOutputs = await charge(() => {
     findings.push(...staleFindings(results));
     reportFindings(findings);
-    return entries.reduce((n, entry) => n + entry.outputs.length, 0);
+    // What the run's freshness checks cover, not what the inventory declares:
+    // a caller's filter leaves some checks out.
+    return results
+      .flatMap((r) => r.entries)
+      .reduce((n, entry) => n + entry.outputs.length, 0);
   });
   if (filter !== undefined && results.length < byCheckCount(entries))
     console.log(
-      `${RULE}: ${results.length} of ${byCheckCount(entries)} check(s) run; the others' inputs did not change`,
+      `${RULE}: ${results.length} of ${byCheckCount(entries)} check(s) run; the caller's filter left out the others, whose outputs this run did not check`,
     );
-  return summarizeRun(results, findings, entries.length, declaredOutputs);
+  return summarizeRun(
+    results,
+    findings,
+    results.reduce((n, r) => n + r.entries.length, 0),
+    declaredOutputs,
+  );
 }
 
 if (import.meta.main) cli(() => main(process.argv.slice(2)));

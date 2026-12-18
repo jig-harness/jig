@@ -28,7 +28,8 @@
 // Output: one JSON line, `{"full":true,"reason":...}` or
 // `{"full":false,"base":...,"run":[...],"skip":[...]}`, `run` and `skip`
 // naming checks by their command.
-import { lstatSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
@@ -142,9 +143,9 @@ const HIDING_TAG = /^[a-zS] /;
 /**
  * Why git's diff may not show every change in the working tree at `root`,
  * or undefined: a file marked assume-unchanged or skip-worktree, ignored
- * file modes, or a tracked file git reports unchanged whose size differs
- * from the base's blob (git compares it after converting its line endings,
- * or another filter, so the bytes a check reads changed unseen).
+ * file modes, or a tracked file git reports unchanged whose bytes on
+ * disk are not the base's blob (git compares it after converting its line
+ * endings, or another filter, so the bytes a check reads changed unseen).
  */
 export function hiddenChange(
   root: string,
@@ -164,22 +165,39 @@ export function hiddenChange(
   const listing = git(root, ["ls-tree", "-r", "-l", "-z", "--full-tree", base]);
   for (const record of listing.split("\0")) {
     const match = BLOB.exec(record);
-    if (!match || changed.has(match[2] as string)) continue;
-    const path = match[2] as string;
-    const size = sizeOnDisk(join(root, path));
-    if (size !== Number(match[1]))
+    if (!match || changed.has(match[3] as string)) continue;
+    const path = match[3] as string;
+    if (
+      rawBlobId(join(root, path), match[1] as string, Number(match[2])) !==
+      match[1]
+    )
       return `${path} differs from the base in bytes git's diff does not show (line endings or a filter)`;
   }
   return undefined;
 }
 
-const BLOB = /^100[67][0-9]{2} blob [0-9a-f]+ +([0-9]+)\t(.*)$/s;
+const BLOB = /^100[67][0-9]{2} blob ([0-9a-f]+) +([0-9]+)\t(.*)$/s;
 
-/** The size of the file at `path`, or undefined when it is gone. */
-function sizeOnDisk(path: string): number | undefined {
-  // A file the base holds and git's diff does not report missing means the
-  // tree changed while it was read, which the caller counts as hidden.
-  return lstatSync(path, { throwIfNoEntry: false })?.size;
+/**
+ * The id git would give the bytes on disk at `path` with no filter applied,
+ * in the hash `like` (a base blob's id) uses, or undefined when the file is
+ * gone or its size is not `size`. A file the base holds and git's diff does
+ * not report missing means the tree changed while it was read, which the
+ * caller counts as hidden. Comparing ids, not sizes alone, catches a change
+ * of equal length that a clean filter normalizes away.
+ */
+function rawBlobId(
+  path: string,
+  like: string,
+  size: number,
+): string | undefined {
+  if (lstatSync(path, { throwIfNoEntry: false })?.size !== size)
+    return undefined;
+  const algorithm = like.length === 64 ? "sha256" : "sha1";
+  return createHash(algorithm)
+    .update(`blob ${size}\0`)
+    .update(readFileSync(path))
+    .digest("hex");
 }
 
 /**
