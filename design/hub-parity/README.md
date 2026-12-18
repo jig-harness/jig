@@ -134,7 +134,8 @@ A case has these parts:
   and attempt to the pull request, head, base, policy and evidence
   revision. The [inventory digest](../../GLOSSARY.md#inventory-digest) is an
   invented value. It only has to change when the inventory or its binding
-  does, and computing it stays with the protocol.
+  does, to one the case has not used before, and computing it stays with
+  the protocol.
 - `inventory`: the findings as the source holds them, in any order, and
   the number on each page the hub may serve. A finding is written
   `thread th-1@2`, `review-body body-1/f-1@3` or
@@ -179,11 +180,14 @@ without pages or interruptions: nothing lost, nothing repeated.
 Answering every finding never satisfies a required review. Only a complete
 review result for the required purpose and the current head, base, policy
 and reviewer profile does. A merge needs both, and every thread of the
-inventory resolved at its current revision. A push needs an accepted
-proposal of the same attempt that carries a patch. A resolution needs a
-thread the worker answered, and a reply also needs the worker's draft. None
-of them goes ahead on an incomplete round or after a fact it rests on has
-changed.
+inventory resolved at its current revision. A resolution counts only at the
+evidence revision it was recorded at: the inventory lists the threads still
+open, and any move of the evidence may reopen one, so a thread reopened
+without a new comment holds the merge until it is resolved again. A push
+needs an accepted proposal of the same attempt that carries a patch. A
+resolution needs a thread the worker answered, and a reply also needs the
+worker's draft. None of them goes ahead on an incomplete round or after a
+fact it rests on has changed.
 
 A worker may draft thread replies with its proposal. A draft on a page that
 holds only summaries breaks the shared message rules (`invalid-request`).
@@ -215,9 +219,11 @@ contract may still change these:
   it, and a handoff stays `stale-generation` until a later attempt.
 - After a new grant, a fresh read lets the same attempt go on. No case tests
   that.
-- A thread answered `fixed` or `deferred` may be resolved. Whether one
-  answered `needs-human` may be is left open: the model does not stop it,
-  and no case tests it.
+- A thread answered `fixed` or `deferred` may be resolved. One answered
+  `needs-human` waits for a person: resolving it and merging over it are
+  `effect-forbidden`, whatever was resolved before it or answered after it
+  at the same revision. A person's answer gives the thread a new revision,
+  and a later walk answers that one.
 - The protocol has no message for a review result, so the model keeps it as
   a plain record. A complete current result keeps counting when a partial
   one follows it, and no case tests that. Whether a complete review that

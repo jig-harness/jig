@@ -1,0 +1,221 @@
+{
+  "id": "needs-human-thread",
+  "title": "A thread answered needs-human holds the merge, whatever was resolved before or answered after, until a person answers it",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1"],
+    "pages": [1]
+  },
+  "steps": [
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 20,
+      "do": "propose",
+      "order": "o-1"
+    },
+    {
+      "at": 30,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 40,
+      "do": "result",
+      "coverage": "complete"
+    },
+    {
+      "at": 50,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@1"
+    },
+    {
+      "at": 60,
+      "do": "restart",
+      "attempt": 2
+    },
+    {
+      "at": 70,
+      "do": "read"
+    },
+    {
+      "at": 80,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 0
+    },
+    {
+      "at": 90,
+      "do": "propose",
+      "order": "o-2",
+      "disposition": "needs-human"
+    },
+    {
+      "at": 100,
+      "do": "settle",
+      "order": "o-2"
+    },
+    {
+      "at": 110,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 120,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@1"
+    },
+    {
+      "at": 130,
+      "do": "restart",
+      "attempt": 3
+    },
+    {
+      "at": 140,
+      "do": "read"
+    },
+    {
+      "at": 150,
+      "do": "handoff",
+      "order": "o-3",
+      "offset": 0
+    },
+    {
+      "at": 160,
+      "do": "propose",
+      "order": "o-3"
+    },
+    {
+      "at": 170,
+      "do": "settle",
+      "order": "o-3"
+    },
+    {
+      "at": 180,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@1"
+    },
+    {
+      "at": 190,
+      "do": "write",
+      "kind": "merge"
+    },
+    {
+      "at": 200,
+      "do": "change",
+      "findings": ["thread th-1@2"],
+      "evidenceRevision": 83,
+      "inventoryDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "at": 210,
+      "do": "restart",
+      "attempt": 4
+    },
+    {
+      "at": 220,
+      "do": "read"
+    },
+    {
+      "at": 230,
+      "do": "handoff",
+      "order": "o-4",
+      "offset": 0
+    },
+    {
+      "at": 240,
+      "do": "propose",
+      "order": "o-4"
+    },
+    {
+      "at": 250,
+      "do": "settle",
+      "order": "o-4"
+    },
+    {
+      "at": 260,
+      "do": "write",
+      "kind": "resolve",
+      "target": "thread th-1@2"
+    },
+    {
+      "at": 270,
+      "do": "write",
+      "kind": "merge"
+    }
+  ],
+  "expect": {
+    "findings": ["thread th-1@2"],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-2",
+        "attempt": 2,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-3",
+        "attempt": 3,
+        "offset": 0,
+        "count": 1
+      },
+      {
+        "order": "o-4",
+        "attempt": 4,
+        "offset": 0,
+        "count": 1
+      }
+    ],
+    "refusals": [
+      {
+        "at": 110,
+        "code": "effect-forbidden"
+      },
+      {
+        "at": 120,
+        "code": "effect-forbidden"
+      },
+      {
+        "at": 180,
+        "code": "effect-forbidden"
+      },
+      {
+        "at": 190,
+        "code": "effect-forbidden"
+      }
+    ],
+    "covered": true,
+    "reviewSatisfied": true,
+    "admittedWrites": [50, 260, 270]
+  }
+}
