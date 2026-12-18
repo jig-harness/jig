@@ -129,6 +129,42 @@ describe("the independent contract cases", () => {
     expect(summary.firstFailureMs).not.toBeNull();
   });
 
+  test("a case that misstates its workflow provenance is refused", () => {
+    const c = caseNamed("claim-granted");
+    expect(mappingIssues({ ...c, workflows: [] }, protocol, ROOT)).toEqual([
+      "claim-granted: missing workflow skill:drive-pr that relies on OP-HOST-04",
+    ]);
+    expect(
+      mappingIssues({ ...c, workflows: ["skill:do-item"] }, protocol, ROOT),
+    ).toEqual([
+      "claim-granted: workflow skill:do-item does not rely on OP-HOST-04",
+      "claim-granted: missing workflow skill:drive-pr that relies on OP-HOST-04",
+    ]);
+  });
+
+  test("refuses a reservation at its expiry", () => {
+    const c = caseNamed("consume-expired-reservation");
+    expect(runCase(c, standIn(), protocol)).toEqual([]);
+    expect(
+      runCase({ ...c, clockMs: 1765900059999 }, standIn(), protocol),
+    ).toContain("status: expected 409, got 200");
+  });
+
+  test("refuses every retired legacy route", () => {
+    for (const route of ["/v1/claim", "/v1/check", "/v1/end"]) {
+      const c = loaded.cases.find(
+        (item) =>
+          item.operation.opId === "OP-HOST-18" &&
+          item.request.route === `POST ${route}`,
+      );
+      if (!c) throw new Error(`no retired case for ${route}`);
+      expect({ route, issues: runCase(c, standIn(), protocol) }).toEqual({
+        route,
+        issues: [],
+      });
+    }
+  });
+
   test("a contract change to a field's type fails the case that sends it", () => {
     const dir = copyRoot();
     const path = join(dir, "design/hub-protocol/schemas/host.schema.json");
@@ -218,6 +254,14 @@ describe("the judge", () => {
       'effects: forbidden launch {"kind":"launch"}',
       "effects: expected 0 items, got 1",
     ]);
+  });
+
+  test("sees a null record added or removed", () => {
+    expect([...changes({ t: {} }, { t: { a: null } }).keys()]).toEqual(["t/a"]);
+    expect([...changes({ t: { a: null } }, { t: {} }).keys()]).toEqual(["t/a"]);
+    expect([...changes({ t: { a: null } }, { t: { a: null } }).keys()]).toEqual(
+      [],
+    );
   });
 
   test("requires every value bound to one name to be the same", () => {

@@ -144,6 +144,78 @@
         "effects": [],
         "forbidden": ["recovery-log.append", "launch"]
       }
+    },
+    {
+      "id": "retired-check-route",
+      "title": "A legacy target check on the removed /v1/check route finds no route, claims nothing and starts nothing",
+      "operation": {
+        "opId": "OP-HOST-18",
+        "kind": "legacy.retired",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": [],
+      "source": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "catches": [],
+      "clockMs": 1765901000000,
+      "given": {},
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "route": "POST /v1/check",
+        "body": { "repo": "sandbox/app", "item": "7" }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "payload": { "code": "not-found", "reason": { "$type": "string" } }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
+    },
+    {
+      "id": "retired-end-route",
+      "title": "A legacy target end on the removed /v1/end route finds no route, claims nothing and starts nothing",
+      "operation": {
+        "opId": "OP-HOST-18",
+        "kind": "legacy.retired",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": [],
+      "source": "design/hub-protocol/catalog.md#explicit-cutover-retirements",
+      "catches": [],
+      "clockMs": 1765901000000,
+      "given": {},
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "route": "POST /v1/end",
+        "body": { "repo": "sandbox/app", "item": "7" }
+      },
+      "expect": {
+        "status": 404,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": { "$type": "string" },
+          "payload": { "code": "not-found", "reason": { "$type": "string" } }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "launch"]
+      }
     }
   ]
 }

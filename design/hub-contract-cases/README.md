@@ -25,7 +25,7 @@ from, beneath the case's own records.
 | Field | What it holds |
 | --- | --- |
 | `operation` | The [registry](../hub-protocol/schemas/registry.json) operation, its version and its audience. |
-| `workflows` | The [inventoried workflows](../hub-parity/workflows.json) that rely on it, where one does. |
+| `workflows` | The [inventoried workflows](../hub-parity/workflows.json) that rely on it, as listed for the operation in the [operation-to-workflow mapping](operation-workflows.json). |
 | `source` | The document and heading the expectation was written from. |
 | `given`, `clockMs` | The hub's state before the request, as tables of records, and the controlled clock. |
 | `caller`, `request` | Who sends it (the authenticated identity) and the message, with a route only when the registry lists none. |
@@ -86,7 +86,8 @@ bun test tools/design/verify-hub-contract-cases.test.ts
 ```
 
 The command checks each case's mapping (operation, version, audience,
-workflows and source heading), its request against the contract, its run
+workflows against the [operation-to-workflow mapping](operation-workflows.json)
+and source heading), its request against the contract, its run
 against the stand-in and the faults, and prints which cases each
 fault fails with the elapsed time. `--json` prints the same summary as
 JSON, including the time to the first failure.

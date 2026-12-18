@@ -173,7 +173,9 @@ export function verifyHubContractCases(options: Options): Summary {
   fail(faultFailures(cases, faults));
   return {
     cases: cases.length,
-    operations: [...new Set(cases.map((c) => c.operation.opId))].sort(),
+    operations: [...new Set(cases.map((c) => c.operation.opId))].sort((a, b) =>
+      a.localeCompare(b),
+    ),
     failures,
     faults,
     elapsedMs: performance.now() - started,

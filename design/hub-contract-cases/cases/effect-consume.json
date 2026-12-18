@@ -324,6 +324,80 @@
       }
     },
     {
+      "id": "consume-expired-reservation",
+      "title": "Consuming a reservation at its expiry is refused and admits nothing",
+      "operation": {
+        "opId": "OP-EFF-02",
+        "kind": "effect.consume",
+        "version": 1,
+        "audience": "host"
+      },
+      "workflows": ["skill:drive-pr"],
+      "source": "design/hub-protocol/catalog-effects-and-extensions.md#op-eff-02--effectconsume-v-1",
+      "catches": [],
+      "clockMs": 1765900060000,
+      "given": {
+        "reservations": {
+          "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "hostId": "11111111111111111111111111111111",
+            "effectKind": "git.push",
+            "effectDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "state": "reserved",
+            "expiresAtMs": 1765900060000
+          }
+        }
+      },
+      "caller": {
+        "credential": "dispatcher",
+        "hostId": "11111111111111111111111111111111",
+        "incarnation": "inc-1"
+      },
+      "request": {
+        "body": {
+          "kind": "effect.consume",
+          "v": 1,
+          "id": "ec-6",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+            "grantRevision": 5,
+            "expectedEvidenceRevision": 81,
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001",
+            "invocationId": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b0006",
+            "journalTipSeq": 42,
+            "journalTipDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "effect.refused",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "ec-6",
+          "payload": {
+            "workId": "w7",
+            "attempt": 3,
+            "expectedEvidenceRevision": 81,
+            "currentEvidenceRevision": 81,
+            "code": "already-consumed",
+            "reservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001"
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": ["recovery-log.append", "git.push"]
+      }
+    },
+    {
       "id": "consume-stale-revision",
       "title": "Consuming after the work advanced is refused and leaves the reservation reserved with nothing logged",
       "operation": {

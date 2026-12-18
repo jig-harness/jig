@@ -3,8 +3,8 @@
  * (design/hub-contract-cases/cases/*.json), check each one's shape, and
  * check its mapping to the protocol: its operation, version and audience
  * against the operation registry, its workflows against the parity
- * inventory, its source document, and its request against the operation's
- * request schema.
+ * inventory and the explicit operation-to-workflow mapping, its source
+ * document, and its request against the operation's request schema.
  *
  * The expectations themselves come from nothing generated: the request
  * schema check runs the handwritten request through the contract, so a
@@ -261,6 +261,8 @@ export interface RegistryEntry {
 export interface Protocol {
   readonly registry: ReadonlyMap<string, RegistryEntry>;
   readonly workflows: ReadonlySet<string>;
+  /** The workflows each operation relies on, from its hand-written mapping. */
+  readonly operationWorkflows: ReadonlyMap<string, ReadonlySet<string>>;
   readonly validate: (ref: string, body: unknown) => string[] | undefined;
   /** What could not be loaded. */
   readonly issues: readonly string[];
@@ -284,7 +286,39 @@ function listIn(path: string, key: string): unknown[] {
   return Array.isArray(list) ? list : [];
 }
 
-/** The registry, schemas and workflow inventory under `root`. */
+/** The hand-written operation-to-workflow mapping file. */
+const MAPPING_FILE = "design/hub-contract-cases/operation-workflows.json";
+
+interface WorkflowMapping {
+  readonly map: Map<string, Set<string>>;
+  readonly issues: string[];
+}
+
+/** The workflows each operation relies on, read from its explicit mapping. */
+function loadMapping(root: string): WorkflowMapping {
+  const path = join(root, MAPPING_FILE);
+  if (!existsSync(path))
+    return { map: new Map(), issues: [`${MAPPING_FILE} does not exist`] };
+  const record: unknown = JSON.parse(readFileSync(path, "utf8"));
+  const operations = isRecord(record) ? record.operations : undefined;
+  if (!isRecord(operations))
+    return {
+      map: new Map(),
+      issues: [`${MAPPING_FILE}: operations must be an object`],
+    };
+  const map = new Map<string, Set<string>>();
+  const issues: string[] = [];
+  for (const [opId, list] of Object.entries(operations)) {
+    if (!isStrings(list)) {
+      issues.push(`${MAPPING_FILE}: ${opId} must list workflows`);
+      continue;
+    }
+    map.set(opId, new Set(list));
+  }
+  return { map, issues };
+}
+
+/** The registry, schemas, workflow inventory and mapping under `root`. */
 export function loadProtocol(root: string): Protocol {
   const schemas = join(root, "design/hub-protocol/schemas");
   const operations = listIn(join(schemas, "registry.json"), "operations");
@@ -298,6 +332,23 @@ export function loadProtocol(root: string): Protocol {
   const entries = operations.filter(isEntry);
   if (entries.length === 0 || entries.length !== operations.length)
     issues.push("registry.json: every operation needs its identity");
+  const registry = new Map(entries.map((op) => [op.opId, op]));
+  const workflowIds = new Set(
+    workflows.flatMap((w) =>
+      isRecord(w) && typeof w.id === "string" ? [w.id] : [],
+    ),
+  );
+  const mapping = loadMapping(root);
+  issues.push(...mapping.issues);
+  for (const [opId, relying] of mapping.map) {
+    if (!registry.has(opId))
+      issues.push(`${MAPPING_FILE}: ${opId} is not in the operation registry`);
+    for (const workflow of relying)
+      if (!workflowIds.has(workflow))
+        issues.push(
+          `${MAPPING_FILE}: ${opId} names workflow ${workflow}, which is not in the inventory`,
+        );
+  }
   const validate = (ref: string, body: unknown): string[] | undefined => {
     const [file, pointer] = ref.split("#");
     const id = schemaIdByFile.get(file ?? "");
@@ -306,12 +357,9 @@ export function loadProtocol(root: string): Protocol {
     return check(body) ? [] : [ajv.errorsText(check.errors)];
   };
   return {
-    registry: new Map(entries.map((op) => [op.opId, op])),
-    workflows: new Set(
-      workflows.flatMap((w) =>
-        isRecord(w) && typeof w.id === "string" ? [w.id] : [],
-      ),
-    ),
+    registry,
+    workflows: workflowIds,
+    operationWorkflows: mapping.map,
     validate,
     issues,
   };
@@ -320,7 +368,7 @@ export function loadProtocol(root: string): Protocol {
 /** The anchors GitHub gives a Markdown document's headings. */
 export function anchors(markdown: string): Set<string> {
   const found = new Set<string>();
-  for (const [, text] of markdown.matchAll(/^#{1,6} +(.+)$/gmu))
+  for (const [, text] of markdown.matchAll(/^#{1,6} +(\S.*)$/gmu))
     found.add(
       (text ?? "")
         .trim()
@@ -355,9 +403,24 @@ export function mappingIssues(
       issues.push(
         `${c.id}: ${c.operation.opId} ${key} is ${String(entry[key])} in the registry, ${String(c.operation[key])} in the case`,
       );
-  for (const workflow of c.workflows)
+  const relying = protocol.operationWorkflows.get(c.operation.opId);
+  if (relying === undefined)
+    issues.push(
+      `${c.id}: ${c.operation.opId} has no workflows in the operation mapping`,
+    );
+  for (const workflow of c.workflows) {
     if (!protocol.workflows.has(workflow))
       issues.push(`${c.id}: workflow ${workflow} is not in the inventory`);
+    else if (relying !== undefined && !relying.has(workflow))
+      issues.push(
+        `${c.id}: workflow ${workflow} does not rely on ${c.operation.opId}`,
+      );
+  }
+  for (const workflow of relying ?? [])
+    if (!c.workflows.includes(workflow))
+      issues.push(
+        `${c.id}: missing workflow ${workflow} that relies on ${c.operation.opId}`,
+      );
   issues.push(...sourceIssues(c, root));
   if (entry.requestSchemaRef) {
     const ref = entry.requestSchemaRef;

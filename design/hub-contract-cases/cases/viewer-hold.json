@@ -44,7 +44,7 @@
         "version": 1,
         "audience": "feed"
       },
-      "workflows": [],
+      "workflows": ["skill:operator"],
       "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
       "catches": ["field-type"],
       "clockMs": 1765900500000,
@@ -140,7 +140,7 @@
         "version": 1,
         "audience": "feed"
       },
-      "workflows": [],
+      "workflows": ["skill:operator"],
       "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
       "catches": ["grant"],
       "clockMs": 1765900500000,
@@ -193,7 +193,7 @@
         "version": 1,
         "audience": "feed"
       },
-      "workflows": [],
+      "workflows": ["skill:operator"],
       "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
       "catches": ["transaction"],
       "clockMs": 1765900500000,
@@ -238,7 +238,7 @@
         "version": 1,
         "audience": "feed"
       },
-      "workflows": [],
+      "workflows": ["skill:operator"],
       "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-10--workhold-v-1",
       "catches": ["refusal"],
       "clockMs": 1765900600000,

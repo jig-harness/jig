@@ -194,13 +194,15 @@ export function changes(
 ): Map<string, unknown> {
   const changed = new Map<string, unknown>();
   const tables = new Set([...Object.keys(before), ...Object.keys(after)]);
-  for (const table of [...tables].sort()) {
+  for (const table of [...tables].sort((a, b) => a.localeCompare(b))) {
     const was = before[table] ?? {};
     const now = after[table] ?? {};
     const keys = new Set([...Object.keys(was), ...Object.keys(now)]);
-    for (const key of [...keys].sort()) {
-      const record = key in now ? now[key] : null;
-      if (!same(was[key] ?? null, record))
+    for (const key of [...keys].sort((a, b) => a.localeCompare(b))) {
+      const had = key in was;
+      const has = key in now;
+      const record = has ? now[key] : null;
+      if (!had || !has || !same(was[key] ?? null, record))
         changed.set(`${table}/${key}`, record);
     }
   }
