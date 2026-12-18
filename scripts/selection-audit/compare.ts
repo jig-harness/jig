@@ -445,16 +445,21 @@ export function resolveCommit(root: string, ref: string): string | undefined {
   return proc.stdout.toString().trim() || undefined;
 }
 
-/** A file's text at `rev`, or `undefined` when the revision or file cannot be read. */
+/**
+ * A file's text at `rev`, or `undefined` when the revision or file cannot be
+ * read, or the read outlived `timeoutMs`.
+ */
 export function fileAtRevision(
   root: string,
   rev: string,
   path: string,
+  timeoutMs?: number,
 ): string | undefined {
   const proc = Bun.spawnSync(["git", "-C", root, "show", `${rev}:${path}`], {
     env: gitEnv(),
     stdout: "pipe",
     stderr: "pipe",
+    ...(timeoutMs !== undefined ? { timeout: Math.max(1, timeoutMs) } : {}),
   });
   return proc.exitCode === 0 ? proc.stdout.toString() : undefined;
 }
