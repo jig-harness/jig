@@ -598,29 +598,51 @@ describe("check-slow-tests-baseline loosening", () => {
     );
   });
 
-  test("the log of a waived addition keeps a path with a line break on one line", () => {
-    const path = "tests/odd\nname.test.ts";
-    const root = initRepo(baseline(ENTRY_A), {
-      [path]: "export const odd = 1;\n",
-    });
-    write(
-      root,
-      SLOW_TESTS_BASELINE_FILE,
-      baseline(
-        ENTRY_A,
-        `  - path: ${JSON.stringify(path)}\n    issue: "#100"\n    reason: "Odd."\n`,
-      ),
+  test("a trailer whose value starts on the next line is the trailer's own value", () => {
+    const root = addedEntryRepo(
+      "baseline b\n\nRatchet-Loosen:\n  slow-tests-baseline: a person asked for it",
     );
-    commitAll(
-      root,
-      "baseline odd\n\nRatchet-Loosen: slow-tests-baseline: asked for",
+    expectSpawnExit(
+      runCheck(root),
+      0,
+      "git reads the folded value as the trailer's",
     );
-    const result = runCheck(root);
-    expectSpawnExit(result, 0, "a waived path with a line break");
-    const lines = result.stdout.toString().split("\n");
-    expect(lines.some((line) => line.startsWith("name.test.ts"))).toBe(false);
-    expect(lines.some((line) => line.includes("LOOSENED"))).toBe(true);
+    const other = addedEntryRepo(
+      "baseline b\n\nRatchet-Loosen:\n  noDebugger: unrelated\n  slow-tests-baseline: tucked",
+    );
+    expectSpawnExit(
+      runCheck(other),
+      1,
+      "another rule's value stays another rule's",
+    );
   });
+
+  test.skipIf(process.platform === "win32")(
+    "the log of a waived addition keeps a path with a line break on one line",
+    () => {
+      const path = "tests/odd\nname.test.ts";
+      const root = initRepo(baseline(ENTRY_A), {
+        [path]: "export const odd = 1;\n",
+      });
+      write(
+        root,
+        SLOW_TESTS_BASELINE_FILE,
+        baseline(
+          ENTRY_A,
+          `  - path: ${JSON.stringify(path)}\n    issue: "#100"\n    reason: "Odd."\n`,
+        ),
+      );
+      commitAll(
+        root,
+        "baseline odd\n\nRatchet-Loosen: slow-tests-baseline: asked for",
+      );
+      const result = runCheck(root);
+      expectSpawnExit(result, 0, "a waived path with a line break");
+      const lines = result.stdout.toString().split("\n");
+      expect(lines.some((line) => line.startsWith("name.test.ts"))).toBe(false);
+      expect(lines.some((line) => line.includes("LOOSENED"))).toBe(true);
+    },
+  );
 
   test("a squash merge's message carries the trailer on a push event, not on a pull request", () => {
     const message =
@@ -635,6 +657,23 @@ describe("check-slow-tests-baseline loosening", () => {
       runCheck(root, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
       0,
       "the pushed squash commit's message",
+    );
+    const prose = addedEntryRepo(
+      "feat: baseline b (#1)\n\n* baseline b\nthe text Ratchet-Loosen: slow-tests-baseline: quoted in prose\n\n* later commit",
+    );
+    expectSpawnExit(
+      runCheck(prose, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
+      1,
+      "a line of prose is not a trailer",
+    );
+    const lower = addedEntryRepo(
+      "baseline b\n\nratchet-loosen: slow-tests-baseline: lower case footer",
+    );
+    expectSpawnExit(runCheck(lower), 0, "git matches the key in any case");
+    expectSpawnExit(
+      runCheck(lower, ["--base", "main"], { GITHUB_EVENT_NAME: "push" }),
+      0,
+      "a push reads the same footer",
     );
     const without = addedEntryRepo("feat: baseline b (#1)\n\n* baseline b");
     expectSpawnExit(

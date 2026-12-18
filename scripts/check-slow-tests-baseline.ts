@@ -421,37 +421,84 @@ function addedEntryFindings(
   return findings;
 }
 
+/** The `Ratchet-Loosen` trailer values git parses from `paragraph` read as a trailer block of its own. */
+function paragraphValues(paragraph: string, env: Env): string[] {
+  // A leading subject line keeps git from reading the paragraph as one.
+  const parsed = Bun.spawnSync(
+    ["git", "interpret-trailers", "--only-trailers", "--only-input"],
+    {
+      env: withoutLeakyGitEnv(env),
+      stdin: new TextEncoder().encode(`subject\n\n${paragraph}\n`),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  if (parsed.exitCode !== 0) return [];
+  return parsed.stdout
+    .toString()
+    .split("\n")
+    .map((line) => /^ratchet-loosen[ \t]*:(.*)$/i.exec(line)?.[1]?.trim() ?? "")
+    .filter(Boolean);
+}
+
+/**
+ * The trailer values git finds in a squash commit's message, which holds the
+ * squashed commits' messages one after another, each trailer block its own
+ * paragraph rather than the message's last.
+ */
+function squashedValues(
+  root: string,
+  sha: string,
+  env: Env,
+): { values: string[] } | { error: string } {
+  const logged = gitOutput(
+    root,
+    ["log", "--format=%B%x00", `${sha}..HEAD`],
+    env,
+  );
+  if (!logged.ok)
+    return {
+      error: `could not read the commit messages since ${sha}: ${logged.stderr || `git exited ${logged.code}`}`,
+    };
+  const values = logged.stdout
+    .split("\0")
+    .flatMap((message) => message.split(/\n[ \t]*\n/))
+    .filter((paragraph) => /ratchet-loosen/i.test(paragraph))
+    .flatMap((paragraph) => paragraphValues(paragraph, env));
+  return { values };
+}
+
 /**
  * The names `Ratchet-Loosen: <name>: <reason>` trailers in the range
- * `sha..HEAD` accept. With `anywhere`, a line of a message that starts with
- * `Ratchet-Loosen:` counts too, not only the last paragraph's trailers.
+ * `sha..HEAD` accept: the trailers git parses from each message's last
+ * paragraph and, with `squashed`, from any paragraph that git reads as a
+ * trailer block of its own.
  */
 function loosenNames(
   root: string,
   sha: string,
-  anywhere: boolean,
+  squashed: boolean,
   env: Env,
 ): { names: Set<string> } | { error: string } {
-  const format = anywhere
-    ? "%B"
-    : "%(trailers:key=Ratchet-Loosen,valueonly,separator=%x0A)";
   const logged = gitOutput(
     root,
-    ["log", `--format=${format}`, `${sha}..HEAD`],
+    [
+      "log",
+      "--format=%(trailers:key=Ratchet-Loosen,valueonly,separator=%x0A)",
+      `${sha}..HEAD`,
+    ],
     env,
   );
   if (!logged.ok)
     return {
       error: `could not read the commit trailers since ${sha}: ${logged.stderr || `git exited ${logged.code}`}`,
     };
-  const values = anywhere
-    ? logged.stdout
-        .split("\n")
-        .filter((line) => line.startsWith("Ratchet-Loosen:"))
-        .map((line) => line.slice("Ratchet-Loosen:".length).trim())
-        .join("\n")
-    : logged.stdout;
-  return { names: trailers(values) };
+  const names = trailers(logged.stdout);
+  if (!squashed) return { names };
+  const found = squashedValues(root, sha, env);
+  if ("error" in found) return found;
+  for (const name of trailers(found.values.join("\n"))) names.add(name);
+  return { names };
 }
 
 type BaseComparison = { findings: Finding[]; note: string } | { error: string };
