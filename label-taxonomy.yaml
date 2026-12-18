@@ -169,6 +169,19 @@ flags:
       - the change touches trust between the loop and the forge, a credential, or what a pull request may do without a person
     notes: a security review of the change is mandatory before merge
 
+  - id: route-complex
+    scope: shipping-item
+    fires: complex-routing
+    apply_when:
+      - the item is hard enough that its pickup should run on the complex tier, whatever its type and size
+    do_not_apply_when:
+      - as a stand-in for a sensitivity; use `security` only where the change touches trust, a credential or what a pull request may do without a person
+    notes: >-
+      routing only: `routing.complex_flags` lists it, so the pickup derives
+      the complex tier and its strongest implementer model, and the route
+      record names it as the reason. It fires no review, gate or promotion
+      block
+
   - id: regression
     scope: shipping-item
     fires: promotion-block

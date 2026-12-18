@@ -115,7 +115,10 @@ routing:
   # routing so routine work runs on Execution-tier models (sonnet / terra)
   # while complex and security-flagged work keeps Strategic-tier models
   # (opus / sol).
-  complex_flags: [security]
+  # `route-complex` is the routing-only flag (label-taxonomy.yaml): it raises
+  # the tier and fires nothing else. `security` also lists here because a
+  # security-sensitive change is complex and carries its own review.
+  complex_flags: [security, route-complex]
   raise:
     flags: catalog
     reviews: true
