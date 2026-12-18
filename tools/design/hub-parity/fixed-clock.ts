@@ -15,19 +15,29 @@ if (Number.isNaN(instant))
   throw new FixedClockError("HUB_PARITY_CLOCK is not a time");
 
 const RealDate = Date;
+type DateArgs = [] | ConstructorParameters<DateConstructor>;
 
-class FixedDate extends RealDate {
-  constructor(...args: [] | ConstructorParameters<DateConstructor>) {
-    if (args.length === 0) super(instant);
-    else super(...(args as ConstructorParameters<DateConstructor>));
-  }
-
-  static override now(): number {
-    return instant;
-  }
+/**
+ * A callable Date that keeps both JavaScript forms: called without `new` it
+ * returns the fixed instant as `Date()` does, and constructed it builds a
+ * Date with the fixed instant when given no arguments, else the caller's.
+ */
+function FixedDate(this: unknown, ...args: DateArgs): string | Date {
+  if (!new.target) return new RealDate(instant).toString();
+  return args.length === 0
+    ? new RealDate(instant)
+    : new RealDate(...(args as ConstructorParameters<DateConstructor>));
 }
 
-globalThis.Date = FixedDate as DateConstructor;
+Object.setPrototypeOf(FixedDate, RealDate);
+FixedDate.prototype = RealDate.prototype;
+Object.defineProperty(FixedDate, "now", {
+  configurable: true,
+  writable: true,
+  value: () => instant,
+});
+
+globalThis.Date = FixedDate as unknown as DateConstructor;
 
 const fixedInstant = () => Temporal.Instant.fromEpochMilliseconds(instant);
 const zoned = (zone?: Temporal.TimeZoneLike) =>

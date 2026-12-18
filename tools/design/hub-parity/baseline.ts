@@ -2,8 +2,9 @@
  * The release baseline of the hosted hub's workflow parity
  * (design/hub-parity/README.md § The release baseline): the recorded
  * observations of each captured full release, and their comparison with the
- * handwritten workflow inventory. Any installed workflow or argument the
- * inventory does not map blocks parity acceptance.
+ * handwritten workflow inventory. Any installed workflow, entry point,
+ * argument or changed observation the inventory does not map blocks parity
+ * acceptance.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,11 +33,22 @@ export interface ReleaseIndex {
   releases: string[];
 }
 
+/** A changed observation a parity entry accepts, with both releases, both digests and its reason. */
+export interface ObservedChange {
+  from: string;
+  to: string;
+  observation: "result" | "refusal";
+  was: string | null;
+  now: string | null;
+  reason: string;
+}
+
 /** The inventory fields the comparison reads. */
 export interface MappedWorkflow {
   id: string;
   entryPoint: string;
   arguments?: string[];
+  observedChanges?: ObservedChange[];
 }
 
 export const INDEX_FILE = "release-baseline.json";
@@ -105,6 +117,14 @@ function readRecord(parityDir: string, tag: string): ReleaseRecord | null {
   return isReleaseRecord(record) && record.tag === tag ? record : null;
 }
 
+/** One captured release's record, or null when it is missing or malformed. */
+export function readReleaseRecord(
+  parityDir: string,
+  tag: string,
+): ReleaseRecord | null {
+  return readRecord(parityDir, tag);
+}
+
 /** The index and its records, with every reason they cannot be read. */
 export function loadReleases(parityDir: string): {
   index: ReleaseIndex | null;
@@ -131,8 +151,24 @@ export function loadReleases(parityDir: string): {
           ({ tag }) =>
             `${tag}: no release record at ${RECORDS_DIR}/${tag}.json`,
         ),
+      ...index.releases
+        .filter((tag, at) => index.releases.indexOf(tag) !== at)
+        .map((tag) => `${INDEX_FILE}: ${tag} is listed more than once`),
     ],
   };
+}
+
+export function isObservedChange(value: unknown): value is ObservedChange {
+  return (
+    isRecord(value) &&
+    typeof value.from === "string" &&
+    typeof value.to === "string" &&
+    (value.observation === "result" || value.observation === "refusal") &&
+    (value.was === null || typeof value.was === "string") &&
+    (value.now === null || typeof value.now === "string") &&
+    typeof value.reason === "string" &&
+    value.reason.trim() !== ""
+  );
 }
 
 export function isMappedWorkflow(value: unknown): value is MappedWorkflow {
@@ -140,7 +176,10 @@ export function isMappedWorkflow(value: unknown): value is MappedWorkflow {
     isRecord(value) &&
     typeof value.id === "string" &&
     typeof value.entryPoint === "string" &&
-    (value.arguments === undefined || isStrings(value.arguments))
+    (value.arguments === undefined || isStrings(value.arguments)) &&
+    (value.observedChanges === undefined ||
+      (Array.isArray(value.observedChanges) &&
+        value.observedChanges.every(isObservedChange)))
   );
 }
 
@@ -164,17 +203,38 @@ function integrityProblems(record: ReleaseRecord): string[] {
   );
 }
 
+/** The parser's own refusals of the unknown argument. */
+function parseRefusals(): string[] {
+  return [
+    `Error: Unexpected option or subcommand: \`${UNKNOWN_ARGUMENT}\`.`,
+    `Error: Unsupported shell "${UNKNOWN_ARGUMENT}".`,
+  ];
+}
+
+/** Whether the observation is a parse refusal of the unknown argument, not an unrelated failure. */
+function refusesUnknownArgument(refusal: Observation | undefined): boolean {
+  return (
+    refusal !== undefined &&
+    refusal.exit === 2 &&
+    parseRefusals().some((line) => refusal.output.includes(line))
+  );
+}
+
 /** What a command must show: a help that prints and a refusal of an argument it does not take. */
 function behaviourProblems(tag: string, w: InstalledWorkflow): string[] {
   if (!w.id.startsWith("cli:")) return [];
-  const refused =
-    w.refusal !== undefined &&
-    w.refusal.exit !== 0 &&
-    w.refusal.output.includes(UNKNOWN_ARGUMENT);
+  const refused = refusesUnknownArgument(w.refusal);
   return [
     ...(w.result.exit === 0 ? [] : [`${tag}: ${w.id}'s help does not print`]),
     ...(refused ? [] : [`${tag}: ${w.id} does not refuse an unknown argument`]),
   ];
+}
+
+/** Whether an entry's prose names the installed entry point at a command boundary. */
+function namesEntryPoint(entryPoint: string, entry: string): boolean {
+  if (!entryPoint.startsWith(entry)) return false;
+  const next = entryPoint.charAt(entry.length);
+  return next === "" || /[\s,;:([\]|]/.test(next);
 }
 
 function mappingProblems(
@@ -188,7 +248,7 @@ function mappingProblems(
     ];
   const listed = new Set(entry.arguments ?? []);
   return [
-    ...(entry.entryPoint.includes(w.entry)
+    ...(namesEntryPoint(entry.entryPoint, w.entry)
       ? []
       : [
           `${tag}: ${w.id}'s entry point does not name the installed "${w.entry}"`,
@@ -222,6 +282,44 @@ function staleArguments(
   );
 }
 
+/** Each changed result or refusal between consecutive releases needs its entry's acknowledged change. */
+function observedChangeProblems(
+  records: ReleaseRecord[],
+  byId: Map<string, MappedWorkflow>,
+): string[] {
+  const found: string[] = [];
+  for (let at = 1; at < records.length; at++) {
+    const was = records[at - 1];
+    const now = records[at];
+    if (was === undefined || now === undefined) continue;
+    const before = new Map(was.workflows.map((w) => [w.id, w]));
+    for (const workflow of now.workflows) {
+      const previous = before.get(workflow.id);
+      if (previous === undefined) continue;
+      for (const field of ["result", "refusal"] as const) {
+        const wasDigest = previous[field]?.digest ?? null;
+        const nowDigest = workflow[field]?.digest ?? null;
+        if (wasDigest === nowDigest) continue;
+        const admitted = byId
+          .get(workflow.id)
+          ?.observedChanges?.some(
+            (change) =>
+              change.from === was.tag &&
+              change.to === now.tag &&
+              change.observation === field &&
+              change.was === wasDigest &&
+              change.now === nowDigest,
+          );
+        if (!admitted)
+          found.push(
+            `${now.tag}: ${workflow.id}'s ${field} changed from ${was.tag} without an acknowledged change in its parity entry`,
+          );
+      }
+    }
+  }
+  return found;
+}
+
 /** Every reason the captured releases and the inventory disagree; empty when they hold. */
 export function releaseProblems(
   parityDir: string,
@@ -238,6 +336,7 @@ export function releaseProblems(
         ...mappingProblems(record.tag, w, byId.get(w.id)),
       ]),
     ]),
+    ...observedChangeProblems(records, byId),
     ...staleArguments(workflows, records),
   ];
 }

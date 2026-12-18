@@ -123,37 +123,49 @@ and the first comparison against a captured run checks it.
 The inventory is written by hand, so it can miss something the released
 plugin really does. The [release baseline](../../GLOSSARY.md#release-baseline)
 checks it against the installed bytes. The capture installs a release
-tag's plugin directory outside the checkout and digests every file. It
-runs each installed `jig` command as a host's dispatcher launches it, but
-with an empty home, only `PATH` inherited, no standard input, no package
-installs, a time limit per command and a clock fixed at one instant. It
-reads skills, agents and hooks from their installed files without running
-them. It records, for each workflow:
+tag's shipped artifact outside the checkout: the marketplace files and
+`plugin/`, with the files the release filter leaves out (`__tests__/`,
+`AGENTS.md`, `CLAUDE.md`) omitted, and digests every file it installs. It
+runs each installed `jig` command as a host's dispatcher launches it,
+inside the host's verified confinement (`tools/procedures`): no network,
+no host files, an empty home, only a minimal `PATH`, no standard input,
+no package installs, a time limit per command and a clock fixed at one
+instant. It reads skills, agents and hooks from their installed files
+without running them: YAML frontmatter is parsed as YAML, and a hook
+registration is read independently of its script's extension, while an
+unrecognized registration fails the capture. It records, for each
+workflow:
 
 | Kind | Entry point | Arguments | Result | Refusal |
 | --- | --- | --- | --- | --- |
-| `jig` command | `jig <command> [<subcommand>]` | each option and operand its help lists | its help, with its exit status | its answer to an argument it does not take |
+| `jig` command | `jig <command> [<subcommand>…]` | each option and operand its help lists, not an example | its help, with its exit status | the parser's answer to an argument it does not take |
 | Skill | `/jig:<name>` | its argument hint | its description | none |
 | Agent | its name | none | its description and tools | none |
 | Hook | the event it registers on | none | its registration | none |
 
 A command's recorded result is its help, not a run against live state,
 and a hook's refusals at run time are not observed: those stay with the
-replay cases above and the plugin's own tests. Output is stored with the
-run's own paths and every timestamp replaced by placeholders, beside the
-SHA-256 digest of each output. The first release captured is the pinned
-one; each release published after it is captured in turn, until the
-cutover names the last full release. Once a release is pinned, a
-capture takes only the release right after the last captured one, so no
-release in between is skipped; a revision that is not a release tag is
-refused.
+replay cases above and the plugin's own tests. A command's refusal must
+be the parser's own refusal of the unknown argument, not any nonzero
+exit that echoes it. Output is stored with the run's own paths and every
+timestamp replaced by placeholders, beside the SHA-256 digest of each
+output. The first release captured is the pinned one; each release
+published after it is captured in turn, until the cutover names the last
+full release. Once a release is pinned, a capture takes only the
+release right after the last captured one, so no release in between is
+skipped; a revision that is not a release tag is refused. Recapturing
+an already-captured release installs it again and refuses to replace
+its record when anything changed.
 
 The comparison fails parity acceptance when a captured release installs
 a workflow with no inventory entry, an entry point the entry does not
-name, or an argument the entry does not list; when a command accepts an
-argument it does not take; when an archived output no longer matches its
-digest; or when the inventory lists an argument no captured release
-installs. These checks need no installed release, so they run with the
+name at a command boundary, or an argument the entry does not list; when
+a command accepts an argument it does not take; when an archived output
+no longer matches its digest; when the inventory lists an argument no
+captured release installs; or when a later release's result or refusal
+changed from the previous one and the entry does not acknowledge that
+change (`observedChanges`, naming both releases, both digests and the
+reason). These checks need no installed release, so they run with the
 rest of the parity check. A new argument is therefore mapped once a
 release that installs it is captured, not in the pull request that adds
 it.
@@ -165,8 +177,10 @@ Capturing needs the release tags:
 - `--intervening` captures every release tag after the last captured one
   that the checked-out commit contains.
 - `--check` reinstalls every captured release, fails on any byte or
-  behaviour that changed, and fails while a later release is not yet
-  captured.
+  behaviour that changed, fails when the indexed releases are not the
+  contiguous release tags from the pinned one, fails while a later
+  release is not yet captured on the release source, and fails closed
+  when the release source cannot be read.
 
 ## Running the check
 

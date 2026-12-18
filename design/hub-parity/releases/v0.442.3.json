@@ -1,9 +1,9 @@
 {
   "tag": "v0.442.3",
   "commit": "b3b883d281d285d83232f5e8959034367ad7b4f8",
-  "source": "git archive b3b883d281d285d83232f5e8959034367ad7b4f8 plugin",
-  "digest": "2a575981942ac02077e09c59641efadeb411d542f6a5d5da6eb8a620487e9308",
-  "files": 4616,
+  "source": "release artifact b3b883d281d285d83232f5e8959034367ad7b4f8",
+  "digest": "33879d732cea62d499c9f08f94e9eae1e7488e5f93a9999c755ed4f74fcdfe61",
+  "files": 2489,
   "clock": "2026-01-01T00:00:00.000Z",
   "workflows": [
     {
@@ -54,6 +54,21 @@
         "exit": 2,
         "output": "Usage: jig --help\n       jig budget [--hours HOURS] [--json]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
         "digest": "9562490feaf5d1c98c80b0b74929df7248da55f365b28d5625f44fa2facdbcf4"
+      }
+    },
+    {
+      "id": "cli:completion",
+      "entry": "jig completion",
+      "arguments": ["ARG", "SHELL"],
+      "result": {
+        "exit": 0,
+        "output": "Generate shell completion script or provide completions.\nUsage: jig completion [SHELL] [ARG...]\n\nGenerate shell completion script or provide completions.\n\n  SHELL                       Shell type (\"bash\", \"fish\", \"nu\", \"pwsh\", \"zsh\"). Generate completion script when used alone, or provide completions when followed by arguments.\n  ARG                         Command line arguments for completion suggestions (used by shell integration; you usually don't need to provide this).\n\nExamples:\n  Bash:       `eval \"$(jig completion bash)\"`\n  zsh:        `eval \"$(jig completion zsh)\"`\n  fish:       `eval \"$(jig completion fish)\"`\n  PowerShell: `jig completion pwsh > jig-completion.ps1; . ./jig-completion.ps1`\n  Nushell:    `jig completion nu | save jig-completion.nu; source ./jig-completion.nu`\n",
+        "digest": "4bee90e57ea3c2d056461e5601063cbb61efcc2ed72e978a32c588fa49f00899"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Error: Unsupported shell \"--hub-parity-unknown-argument\". Available shells: \"bash\", \"fish\", \"nu\", \"pwsh\", \"zsh\".\n",
+        "digest": "e701d7eacb46e8520a15545d838104a6ffdb847eb91a853e75a869f8b04a1a77"
       }
     },
     {
@@ -350,6 +365,21 @@
       }
     },
     {
+      "id": "cli:help",
+      "entry": "jig help",
+      "arguments": ["COMMAND"],
+      "result": {
+        "exit": 0,
+        "output": "Usage: jig help [COMMAND...]\n\nCommand name to show help for.\n\n  COMMAND                     Command name to show help for.\n\n",
+        "digest": "6446901cae53d85c0c14473d996315d9031171edc915264c70716a19d55c4f7e"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig install [--repo PATH] [--no-upgrade] [--env NAME...] [--yes] [COMPONENT...]\n       jig uninstall [--repo PATH] [--machine] [--yes] [COMPONENT...]\n       jig upgrade [(--claude | --codex)] [--channel CHANNEL] [--source MARKETPLACE] [--jobs-only] [--json] [--scheduled] [--claude-program PATH] [--codex-program PATH]\n       jig doctor [--json] [COMPONENT...]\n       jig status [--json] [COMPONENT...]\n       jig receipts COMPONENT [DATE|RUN-ID]\n       jig run [COMPONENT...]\n       jig gc [([(--collect | --scheduled)] [--repo PATH] [--kind KIND] [--json])]\n       jig dispatch [(result [--pr PR] [--none REASON] [--refused UPDATED-AT...] [--key ITEM...] [--reason REASON...] [--until TIME] [--until-merged PR] [--until-closed ITEM] [--arm NAME] [--decision FILE] RECORD TOKEN done|failed|waits | report RECORD TOKEN FILE | release-owed [--state TYPE] RECORD TOKEN TAG [ITEM] | marker [--comment ID] [--repo OWNER/NAME] TYPE PR | labels [--repo PATH...] [--yes] | check [--repo PATH] | dashboard [--install] [--uninstall] [--yes] [--status] [--access] [--scheduled] [--port PORT] [--snapshot PATH] | log [--since DATE] [--jsonl] [--acceptance] | line --json | clear RECORD | attach [--take-over] RECORD | probe [--jira] [--service TYPE] [--apply] [--json] | local [--apply] [--json] | sweeps [--days DAYS] [--threshold COUNT] [--json] | capacity [--days DAYS] [--ai-review-db PATH...] [--json] | [--apply] [--repo PATH...] [--followup-since DATE...] [--json])]\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig ask [--json] [--thread] [--since DATE] [--all] [--waiting] [--settled] [--person LOGIN] [ADDRESS] [KEY]\n       jig send [--approve] [--choose OPTION] [--note TEXT] [--all] [--decision DIGEST] [--decision-set TOKEN] [--until-merged PR] [--until-closed ITEM] [--consumer NAME] [--window WINDOW] [--reset-at ISO] [--reason TEXT] [--dry-run] [--as LOGIN] [WORD...]\n       jig budget [--hours HOURS] [--json]\n       jig worker [(run --role ROLE [--mode MODE] [--timeout DURATION] [--max-turns N] [--dir PATH] [--tools LIST] [--keep] [--tag LABEL] [--parent-session ID] [--context-file FILE] [--session-key KEY] [--brief FILE...] | check --role ROLE [--dir PATH] [--json])]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "60a1ed0cbbcd19710b0ef11804c689fe4862af5eacdd5727c3291d21089e9dde"
+      }
+    },
+    {
       "id": "cli:hub",
       "entry": "jig hub",
       "arguments": [],
@@ -463,11 +493,26 @@
     {
       "id": "cli:hub rotate",
       "entry": "jig hub rotate",
-      "arguments": ["webhook"],
+      "arguments": [],
       "result": {
         "exit": 0,
         "output": "Rotate one of the hub's secrets.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nAdds a fresh secret beside the live one in ~/.jig/hub/secrets/webhook-<source> and prints it once, to paste into the GitHub App's or the Linear application's webhook settings; with --secret-stdin, adds the secret the sender made, read from standard input, instead. The hub takes either while both are live. With --finish, drops the older. Refuses a third secret, and a finish with one live.\n\n  webhook                     Rotate a webhook source's secret without dropping a delivery.\n\n",
         "digest": "0f0e5345e7c3aa8abcac476f9935a4806f2e3c34d3d331b90de8d26569112cd0"
+      },
+      "refusal": {
+        "exit": 2,
+        "output": "Usage: jig --help\n       jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n       jig completion [--help] [SHELL] [ARG...]\n       jig help [COMMAND...]\nError: Unexpected option or subcommand: `--hub-parity-unknown-argument`.\n",
+        "digest": "031b609ed50bab6c694c42164efc277d444e4f96ddbc52d6622cc968cb322b25"
+      }
+    },
+    {
+      "id": "cli:hub rotate webhook",
+      "entry": "jig hub rotate webhook",
+      "arguments": ["--finish", "--secret-stdin", "SOURCE"],
+      "result": {
+        "exit": 0,
+        "output": "Rotate a webhook source's secret without dropping a delivery.\nUsage: jig hub [(serve [--settings PATH] [--scheduled] | join [--fingerprint SHA256] ADDRESS | leave | approve [--settings PATH] [--fingerprint SHA256] [--deny] CODE | revoke [--settings PATH] HOST | status [--settings PATH] [--json] | backup [--settings PATH] | release-owner [--settings PATH] [--retry] [--to HOST-ID] [--undo] OWNER/REPOSITORY | rotate webhook [--finish] [--secret-stdin] SOURCE)]\n\nAdds a fresh secret beside the live one in ~/.jig/hub/secrets/webhook-<source> and prints it once, to paste into the GitHub App's or the Linear application's webhook settings; with --secret-stdin, adds the secret the sender made, read from standard input, instead. The hub takes either while both are live. With --finish, drops the older. Refuses a third secret, and a finish with one live.\n\n  --finish                    Drop the older of the two live secrets, once the sender signs with the newer.\n  --secret-stdin              Take the new secret from standard input instead of making one: for a sender, such as Linear, that makes a webhook's secret itself. At least 32 characters, with no whitespace.\n  SOURCE                      The webhook source: github or linear. (choices: github, linear)\n\n",
+        "digest": "8def203e42a9340fddade649ba0aad7b308ba699e75efaa7516c6029e57328db"
       },
       "refusal": {
         "exit": 2,

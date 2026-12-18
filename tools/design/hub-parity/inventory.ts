@@ -17,7 +17,12 @@ import {
   runCase,
 } from "./cases.ts";
 import type { Event } from "./model.ts";
-import { capturedWorkflows, releaseProblems } from "./baseline.ts";
+import {
+  capturedWorkflows,
+  isObservedChange,
+  type ObservedChange,
+  releaseProblems,
+} from "./baseline.ts";
 import { type JigRunner, listWorkflows } from "./release.ts";
 
 export interface Workflow {
@@ -30,6 +35,7 @@ export interface Workflow {
   duties: string[];
   evidence: string;
   arguments?: string[];
+  observedChanges?: ObservedChange[];
   cases?: string[];
   retirement?: string;
   retiredMechanism?: string;
@@ -161,7 +167,12 @@ function coverage(
   parityDir: string,
   workflows: Workflow[],
 ): string[] {
-  const released = releasedWorkflows(root);
+  let released: string[] | null;
+  try {
+    released = releasedWorkflows(root);
+  } catch (error) {
+    return [error instanceof Error ? error.message : String(error)];
+  }
   if (released === null) return ["the plugin's jig --help would not print"];
   return [
     ...releaseCoverage(
@@ -268,6 +279,10 @@ function isWorkflow(value: unknown): value is Workflow {
     optional(value.retirement, isString),
     optional(value.catalogRow, isString),
     optional(value.arguments, (v) => Array.isArray(v) && v.every(isString)),
+    optional(
+      value.observedChanges,
+      (v) => Array.isArray(v) && v.every(isObservedChange),
+    ),
     optional(value.retiredMechanism, isString),
   ].every(Boolean);
 }

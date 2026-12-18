@@ -9,13 +9,20 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isRecord } from "../../../lib/record.ts";
+import { load as parseYaml } from "../../../plugin/shared/yaml.ts";
 
-/** Runs the plugin's `jig` command with these arguments. */
-export type JigRunner = (args: string[]) => {
+/** One `jig` invocation: its exit status and what it printed. */
+export interface CommandResult {
   exit: number;
   stdout: string;
   stderr: string;
-};
+}
+
+/** Runs the plugin's `jig` command with these arguments. */
+export type JigRunner = (args: string[]) => CommandResult;
+
+/** Runs a batch of `jig` invocations in order and returns each result in order. */
+export type BatchJigRunner = (commands: string[][]) => Promise<CommandResult[]>;
 
 /** One observed invocation: its exit status (null where nothing runs) and its sanitized output. */
 export interface Observation {
@@ -33,21 +40,24 @@ export interface InstalledWorkflow {
   refusal?: Observation;
 }
 
+/** An installed workflow cannot be observed faithfully: bad frontmatter or an unrecognized hook registration. */
+export class ObservationError extends Error {
+  override name = "ObservationError";
+}
+
 /** The argument every observed command must refuse. */
 export const UNKNOWN_ARGUMENT = "--hub-parity-unknown-argument";
 
 const COMMAND_LINE = /^ {2}([a-z][a-z-]*)\s{2,}/;
 const ARGUMENT_LINE = /^ {2}(\S+)(?: \S+)?(?:\s{2,}\S|\s*$)/;
-const HIDDEN = new Set(["help", "completion", "--help"]);
+const HIDDEN = new Set(["--help"]);
 
 export const sha256 = (text: string | Uint8Array): string =>
   createHash("sha256").update(text).digest("hex");
 
-/** The commands a `jig … --help` lists, or null when the help would not print. */
-function helpCommands(run: JigRunner, args: string[]): string[] | null {
-  const result = run([...args, "--help"]);
-  if (result.exit !== 0) return null;
-  return result.stdout
+/** The commands a help output lists. */
+function listedCommands(stdout: string): string[] {
+  return stdout
     .split("\n")
     .flatMap((line) => COMMAND_LINE.exec(line)?.[1] ?? [])
     .filter((name) => !HIDDEN.has(name));
@@ -80,16 +90,81 @@ interface HookRegistration {
 const records = (value: unknown): Record<string, unknown>[] =>
   Array.isArray(value) ? value.filter(isRecord) : [];
 
-/** One hook command's registration, or none when it runs no hook script. */
+/** The tokens of a hook command, independent of its quotes. */
+function commandTokens(command: string, where: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (const character of command) {
+    if (escaped) {
+      current += character;
+      escaped = false;
+    } else if (character === "\\" && quote !== "'") {
+      escaped = true;
+    } else if (quote !== null) {
+      if (character === quote) quote = null;
+      else current += character;
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (/\s/.test(character)) {
+      if (current !== "") {
+        tokens.push(current);
+        current = "";
+      }
+    } else {
+      current += character;
+    }
+  }
+  if (escaped || quote !== null)
+    throw new ObservationError(
+      `${where}: hook command ${JSON.stringify(command)} is not a command line`,
+    );
+  if (current !== "") tokens.push(current);
+  return tokens;
+}
+
+/**
+ * The script name a hook command runs, independent of its extension: the
+ * one token under `hooks/`, with its extension dropped. An unrecognized
+ * command is refused rather than read as no hook.
+ */
+function hookName(command: string, where: string): string {
+  const scripts = commandTokens(command, where).filter((token) =>
+    /(?:^|\/)hooks\//.test(token),
+  );
+  if (scripts.length !== 1)
+    throw new ObservationError(
+      `${where}: hook command ${JSON.stringify(command)} does not name one script under hooks/`,
+    );
+  const token = scripts[0] as string;
+  const relativePath = token.slice(token.indexOf("hooks/") + "hooks/".length);
+  if (relativePath === "" || relativePath.split("/").includes(".."))
+    throw new ObservationError(
+      `${where}: hook command ${JSON.stringify(command)} names no hook under hooks/`,
+    );
+  const name = relativePath.replace(/\.[^./]+$/, "");
+  if (name === "")
+    throw new ObservationError(
+      `${where}: hook command ${JSON.stringify(command)} names no hook script`,
+    );
+  return name;
+}
+
+/** One hook command's registration, or refuse an unrecognized one. */
 function registration(
   file: string,
   event: string,
   group: Record<string, unknown>,
   hook: Record<string, unknown>,
 ): HookRegistration[] {
-  const command = typeof hook.command === "string" ? hook.command : "";
-  const name = /hooks\/([a-z0-9-]+)\.ts/.exec(command)?.[1];
-  if (name === undefined) return [];
+  if (hook.type !== "command")
+    throw new ObservationError(
+      `${file}: ${event} hook has type ${JSON.stringify(hook.type)}, not a command`,
+    );
+  if (typeof hook.command !== "string" || hook.command.trim() === "")
+    throw new ObservationError(`${file}: ${event} hook has no command`);
+  const name = hookName(hook.command, file);
   const matcher = typeof group.matcher === "string" ? group.matcher : null;
   const timeout = typeof hook.timeout === "number" ? hook.timeout : null;
   return [
@@ -105,7 +180,14 @@ function registration(
 
 /** The hook commands one hook file registers, by script name. */
 function registrationsIn(file: string, text: string): HookRegistration[] {
-  const record: unknown = JSON.parse(text);
+  let record: unknown;
+  try {
+    record = JSON.parse(text);
+  } catch (error) {
+    throw new ObservationError(
+      `${file}: hook registrations are not JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   const events = isRecord(record) && isRecord(record.hooks) ? record.hooks : {};
   return Object.entries(events).flatMap(([event, groups]) =>
     records(groups).flatMap((group) =>
@@ -125,17 +207,48 @@ function hookRegistrations(plugin: string): HookRegistration[] {
     );
 }
 
-/** The commands and subcommands `jig` lists, as [command, subcommand?] paths; null when a help would not print. */
-function commandPaths(run: JigRunner): string[][] | null {
-  const commands = helpCommands(run, []);
-  if (commands === null) return null;
+/** The commands and subcommands `jig` lists, as [command, ...subcommands] paths, with each path's help; null when a help would not print. */
+function collectCommands(run: JigRunner): {
+  paths: string[][];
+  helps: Map<string, CommandResult>;
+} | null {
   const paths: string[][] = [];
-  for (const name of commands) {
-    const listed = helpCommands(run, [name]);
-    if (listed === null) return null;
-    paths.push([name], ...listed.map((sub) => [name, sub]));
+  const helps = new Map<string, CommandResult>();
+  const visit = (prefix: string[]): boolean => {
+    const result = run([...prefix, "--help"]);
+    if (result.exit !== 0) return false;
+    if (prefix.length > 0) helps.set(prefix.join(" "), result);
+    for (const name of listedCommands(result.stdout)) {
+      const path = [...prefix, name];
+      const children = collectCommandsAt(run, path, paths, helps);
+      if (children === null) return false;
+    }
+    return true;
+  };
+  return visit([]) ? { paths, helps } : null;
+}
+
+/** Visit one command path to its deepest subcommand. */
+function collectCommandsAt(
+  run: JigRunner,
+  path: string[],
+  paths: string[][],
+  helps: Map<string, CommandResult>,
+): boolean | null {
+  const result = run([...path, "--help"]);
+  if (result.exit !== 0) return null;
+  paths.push(path);
+  helps.set(path.join(" "), result);
+  for (const name of listedCommands(result.stdout)) {
+    const visited = collectCommandsAt(run, [...path, name], paths, helps);
+    if (visited === null) return null;
   }
-  return paths;
+  return true;
+}
+
+/** The commands and subcommands `jig` lists, as paths; null when a help would not print. */
+function commandPaths(run: JigRunner): string[][] | null {
+  return collectCommands(run)?.paths ?? null;
 }
 
 /** Every workflow the plugin at `plugin` supports, by inventory id; null when its commands cannot be listed. */
@@ -150,18 +263,42 @@ export function listWorkflows(plugin: string, run: JigRunner): string[] | null {
   ].sort((a, b) => a.localeCompare(b));
 }
 
-/** A frontmatter field's value, unquoted; undefined when absent. */
-function frontmatter(text: string, field: string): string | undefined {
+/** One file's frontmatter fields, parsed as YAML; empty when it has none. */
+function frontmatterFields(
+  text: string,
+  where: string,
+): Record<string, unknown> {
+  if (!text.startsWith("---")) return {};
   const end = text.indexOf("\n---", 3);
-  const head = text.startsWith("---") && end > 0 ? text.slice(3, end) : "";
-  const line = head
-    .split("\n")
-    .find((candidate) => candidate.startsWith(`${field}:`));
-  if (line === undefined) return undefined;
-  const value = line.slice(field.length + 1).trim();
-  if (!/^".*"$/.test(value)) return value;
-  const parsed: unknown = JSON.parse(value);
-  return typeof parsed === "string" ? parsed : value;
+  if (end < 0)
+    throw new ObservationError(`${where}: its frontmatter is not closed`);
+  const block = text.slice(3, end).replace(/^\r?\n/, "");
+  if (block.trim() === "") return {};
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(block);
+  } catch (error) {
+    throw new ObservationError(
+      `${where}: its frontmatter is not YAML: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (parsed === null || parsed === undefined) return {};
+  if (!isRecord(parsed))
+    throw new ObservationError(`${where}: its frontmatter is not a mapping`);
+  return parsed;
+}
+
+/** A frontmatter field that must be text; undefined when absent. */
+function textField(
+  fields: Record<string, unknown>,
+  field: string,
+  where: string,
+): string | undefined {
+  const value = fields[field];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string")
+    throw new ObservationError(`${where}: its ${field} is not text`);
+  return value;
 }
 
 /** The arguments a command's own help lists, without its subcommands. */
@@ -169,7 +306,10 @@ function helpArguments(help: string, subcommands: Set<string>): string[] {
   return help
     .split("\n")
     .flatMap((line) => ARGUMENT_LINE.exec(line)?.[1] ?? [])
-    .filter((name) => !HIDDEN.has(name) && !subcommands.has(name))
+    .filter(
+      (name) =>
+        !HIDDEN.has(name) && !subcommands.has(name) && !name.endsWith(":"),
+    )
     .sort((a, b) => a.localeCompare(b));
 }
 
@@ -182,14 +322,28 @@ const observation = (
   return { exit, output: text, digest: sha256(text) };
 };
 
-function observeCommand(
+const pathKey = (path: string[]) => path.join(" ");
+
+function childrenOf(paths: string[][]): (path: string[]) => Set<string> {
+  return (path) =>
+    new Set(
+      paths
+        .filter(
+          (candidate) =>
+            candidate.length === path.length + 1 &&
+            path.every((segment, at) => candidate[at] === segment),
+        )
+        .map((candidate) => candidate[candidate.length - 1] ?? ""),
+    );
+}
+
+function commandWorkflow(
   path: string[],
   subcommands: Set<string>,
-  run: JigRunner,
+  help: CommandResult,
+  refused: CommandResult,
   clean: (text: string) => string,
 ): InstalledWorkflow {
-  const help = run([...path, "--help"]);
-  const refused = run([...path, UNKNOWN_ARGUMENT]);
   return {
     id: `cli:${path.join(" ")}`,
     entry: `jig ${path.join(" ")}`,
@@ -204,13 +358,16 @@ function observeSkill(
   name: string,
   clean: (text: string) => string,
 ): InstalledWorkflow {
+  const where = `skill:${name}`;
   const text = readFileSync(join(plugin, "skills", name, "SKILL.md"), "utf8");
-  const hint = frontmatter(text, "argument-hint");
+  const fields = frontmatterFields(text, where);
+  const hint = textField(fields, "argument-hint", where);
+  const description = textField(fields, "description", where) ?? "";
   return {
-    id: `skill:${name}`,
+    id: where,
     entry: `/jig:${name}`,
     arguments: hint ? [hint] : [],
-    result: observation(null, frontmatter(text, "description") ?? "", clean),
+    result: observation(null, description, clean),
   };
 }
 
@@ -219,16 +376,16 @@ function observeAgent(
   name: string,
   clean: (text: string) => string,
 ): InstalledWorkflow {
+  const where = `agent:${name}`;
   const text = readFileSync(join(plugin, "agents", `${name}.md`), "utf8");
-  const described = [
-    frontmatter(text, "description") ?? "",
-    `tools: ${frontmatter(text, "tools") ?? ""}`,
-  ].join("\n");
+  const fields = frontmatterFields(text, where);
+  const description = textField(fields, "description", where) ?? "";
+  const tools = textField(fields, "tools", where) ?? "";
   return {
-    id: `agent:${name}`,
+    id: where,
     entry: name,
     arguments: [],
-    result: observation(null, described, clean),
+    result: observation(null, `${description}\ntools: ${tools}`, clean),
   };
 }
 
@@ -250,6 +407,23 @@ function observeHook(
   };
 }
 
+/** All observed workflows of one plugin, sorted by id. */
+function assemble(
+  plugin: string,
+  commands: InstalledWorkflow[],
+  clean: (text: string) => string,
+): InstalledWorkflow[] {
+  const registrations = hookRegistrations(plugin);
+  return [
+    ...skillNames(plugin).map((s) => observeSkill(plugin, s, clean)),
+    ...agentNames(plugin).map((a) => observeAgent(plugin, a, clean)),
+    ...[...new Set(registrations.map((r) => r.name))].map((h) =>
+      observeHook(h, registrations, clean),
+    ),
+    ...commands,
+  ].sort((a, b) => a.id.localeCompare(b.id));
+}
+
 /**
  * Observe every workflow the plugin at `plugin` installs: a command's help
  * as its result and its answer to an unknown argument as its refusal; a
@@ -261,24 +435,82 @@ export function observeWorkflows(
   run: JigRunner,
   clean: (text: string) => string,
 ): InstalledWorkflow[] | null {
-  const paths = commandPaths(run);
-  if (paths === null) return null;
-  const children = (path: string[]) =>
-    new Set(
-      paths
-        .filter((p) => p.length === path.length + 1 && p[0] === path[0])
-        .map((p) => p[p.length - 1] ?? ""),
+  const collected = collectCommands(run);
+  if (collected === null) return null;
+  const children = childrenOf(collected.paths);
+  const commands = collected.paths.map((path) => {
+    const key = pathKey(path);
+    const help = collected.helps.get(key);
+    if (help === undefined)
+      throw new ObservationError(`cli:${key}: no help was observed`);
+    return commandWorkflow(
+      path,
+      children(path),
+      help,
+      run([...path, UNKNOWN_ARGUMENT]),
+      clean,
     );
-  const registrations = hookRegistrations(plugin);
-  const observed = [
-    ...skillNames(plugin).map((s) => observeSkill(plugin, s, clean)),
-    ...agentNames(plugin).map((a) => observeAgent(plugin, a, clean)),
-    ...[...new Set(registrations.map((r) => r.name))].map((h) =>
-      observeHook(h, registrations, clean),
-    ),
-    ...paths.map((path) => observeCommand(path, children(path), run, clean)),
-  ];
-  return observed.sort((a, b) => a.id.localeCompare(b.id));
+  });
+  return assemble(plugin, commands, clean);
+}
+
+/**
+ * Observe every installed workflow in batches: discover the commands and
+ * their subcommands with confined help observations, then record each help
+ * and unknown-argument refusal. Null when the command list would not print.
+ */
+export async function observeInstalledWorkflows(
+  plugin: string,
+  run: BatchJigRunner,
+  clean: (text: string) => string,
+): Promise<InstalledWorkflow[] | null> {
+  const root = await run([["--help"]]);
+  const rootHelp = root[0];
+  if (rootHelp === undefined || rootHelp.exit !== 0) return null;
+  let pending: string[][] = listedCommands(rootHelp.stdout).map((name) => [
+    name,
+  ]);
+  const paths: string[][] = [];
+  const helps = new Map<string, CommandResult>();
+  const refusals = new Map<string, CommandResult>();
+  while (pending.length > 0) {
+    const commands = pending.flatMap((path) => [
+      [...path, "--help"],
+      [...path, UNKNOWN_ARGUMENT],
+    ]);
+    const results = await run(commands);
+    if (results.length !== commands.length)
+      throw new ObservationError(
+        `the confined observations returned ${results.length} results for ${commands.length} commands`,
+      );
+    const next: string[][] = [];
+    for (const [index, path] of pending.entries()) {
+      const help = results[index * 2];
+      const refused = results[index * 2 + 1];
+      if (help === undefined || refused === undefined)
+        throw new ObservationError(
+          `cli:${pathKey(path)}: no observation was returned`,
+        );
+      if (help.exit !== 0) return null;
+      const key = pathKey(path);
+      paths.push(path);
+      helps.set(key, help);
+      refusals.set(key, refused);
+      for (const name of listedCommands(help.stdout))
+        next.push([...path, name]);
+    }
+    pending = next;
+  }
+  const children = childrenOf(paths);
+  const commands = paths.map((path) => {
+    const key = pathKey(path);
+    const help = helps.get(key);
+    const refused = refusals.get(key);
+    if (help === undefined || refused === undefined)
+      throw new ObservationError(`cli:${key}: no observation was recorded`);
+    return commandWorkflow(path, children(path), help, refused, clean);
+  });
+  return assemble(plugin, commands, clean);
 }
 
 /** Replace each of the run's own paths, and every timestamp, with a stable placeholder. */

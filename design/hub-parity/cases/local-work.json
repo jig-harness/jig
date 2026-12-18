@@ -1172,6 +1172,38 @@
       "duty": "failure",
       "outcome": "failed",
       "result": "no usage"
+    },
+    {
+      "type": "exercise",
+      "at": 145,
+      "workflow": "cli:help",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "help for a named command"
+    },
+    {
+      "type": "exercise",
+      "at": 146,
+      "workflow": "cli:help",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the command is unknown"
+    },
+    {
+      "type": "exercise",
+      "at": 147,
+      "workflow": "cli:completion",
+      "duty": "result",
+      "outcome": "ok",
+      "result": "shell completion scripts or suggestions for a command line"
+    },
+    {
+      "type": "exercise",
+      "at": 148,
+      "workflow": "cli:completion",
+      "duty": "failure",
+      "outcome": "failed",
+      "result": "the shell is not supported"
     }
   ],
   "baseline": {

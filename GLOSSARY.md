@@ -993,8 +993,8 @@ make, use the entry's term instead.
 - **Release baseline** — the recorded behaviour of a released artifact,
   captured by installing the released bytes outside the checkout and
   observing each entry point: its digest, its arguments, what it prints and
-  what it refuses. A replacement is compared with it, so a behaviour the
-  replacement drops shows up as a difference. See the
+  what it refuses. Presently the workflow inventory is checked against it;
+  comparing a replacement with it is future work. See the
   [hosted hub's parity cases](design/hub-parity/README.md#the-release-baseline).
 - **Semantic versioning (semver)** — a version scheme of three numbers,
   `major.minor.patch`, whose change says what an upgrade does to the people

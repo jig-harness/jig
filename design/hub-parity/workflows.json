@@ -405,7 +405,7 @@
     },
     {
       "id": "agent:review-arbiter",
-      "entryPoint": "the review-arbiter agent, called by a drive round",
+      "entryPoint": "review-arbiter, the agent a drive round calls",
       "inputs": "a contested review finding",
       "result": "a ruling: fix-now, rejected, wont-fix, defer or escalate",
       "failures": ["the finding needs a person"],
@@ -573,6 +573,28 @@
       "arguments": ["--dir", "--json", "--role"],
       "result": "whether the host admits the role, without spawning a worker",
       "failures": ["role not configured", "checkout refused"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:help",
+      "entryPoint": "jig help",
+      "inputs": "a command name",
+      "arguments": ["COMMAND"],
+      "result": "help for a named command",
+      "failures": ["the command is unknown"],
+      "duties": [],
+      "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
+      "cases": ["local-work"]
+    },
+    {
+      "id": "cli:completion",
+      "entryPoint": "jig completion",
+      "inputs": "a shell and command-line arguments",
+      "arguments": ["ARG", "SHELL"],
+      "result": "shell completion scripts or suggestions for a command line",
+      "failures": ["the shell is not supported"],
       "duties": [],
       "evidence": "local-work: host-local commands leave the hub nothing to start; their own suites under plugin/ keep their behaviour.",
       "cases": ["local-work"]
@@ -918,7 +940,17 @@
       "id": "cli:hub rotate",
       "entryPoint": "jig hub rotate",
       "inputs": "a source's webhook secret",
-      "arguments": ["webhook"],
+      "result": "the secret rotated",
+      "failures": ["the hub refuses the request"],
+      "duties": [],
+      "evidence": "reordered-events: redelivered or out-of-order source events settle by revision.",
+      "cases": ["reordered-events"]
+    },
+    {
+      "id": "cli:hub rotate webhook",
+      "entryPoint": "jig hub rotate webhook",
+      "inputs": "a source's webhook secret",
+      "arguments": ["--finish", "--secret-stdin", "SOURCE"],
       "result": "the secret rotated",
       "failures": ["the hub refuses the request"],
       "duties": [],

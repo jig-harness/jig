@@ -28,10 +28,14 @@ interface Values {
 }
 
 /** The problems the chosen mode finds, capturing first where it captures. */
-function run(values: Values, repo: string, parity: string): string[] {
-  if (values.check) return checkReleases(repo, parity);
+async function run(
+  values: Values,
+  repo: string,
+  parity: string,
+): Promise<string[]> {
+  if (values.check) return await checkReleases(repo, parity);
   const tags = values.release ? [values.release] : uncapturedTags(repo, parity);
-  for (const record of captureTags(repo, parity, tags))
+  for (const record of await captureTags(repo, parity, tags))
     console.log(
       `${record.tag}: ${record.workflows.length} workflows, digest ${record.digest}`,
     );
@@ -55,7 +59,7 @@ function report(problems: string[], started: number): number {
   return 1;
 }
 
-function main(): number {
+async function main(): Promise<number> {
   const started = performance.now();
   const { values } = strictOptions(
     {
@@ -74,7 +78,7 @@ function main(): number {
   if (chosen.filter(Boolean).length !== 1) throw new ReleaseCaptureError(USAGE);
   const repo = resolve(values.repo ?? ROOT);
   const parity = resolve(values.parity ?? join(repo, "design", "hub-parity"));
-  return report(run(values, repo, parity), started);
+  return report(await run(values, repo, parity), started);
 }
 
 if (import.meta.main) cli(main);

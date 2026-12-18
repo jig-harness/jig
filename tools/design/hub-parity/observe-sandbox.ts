@@ -1,0 +1,104 @@
+/**
+ * The program the release capture runs inside the confinement
+ * (tools/design/hub-parity/capture.ts): it runs each installed `jig`
+ * invocation the capture asks for, with an empty home, the fixed clock, no
+ * standard input, only a minimal PATH and a time limit per command, and
+ * prints every exit status and output as one JSON document.
+ */
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+/** The confined observations received no usable request. */
+class SandboxRequestError extends Error {
+  readonly code = "sandbox-request";
+}
+
+export interface SandboxRequest {
+  plugin: string;
+  bunfig: string;
+  preload: string;
+  clock: string;
+  timeoutMs: number;
+  cwd: string;
+  home: string;
+  commands: string[][];
+}
+
+export interface SandboxResult {
+  exit: number;
+  stdout: string;
+  stderr: string;
+}
+
+function isSandboxRequest(value: unknown): value is SandboxRequest {
+  if (typeof value !== "object" || value === null) return false;
+  const request = value as Record<string, unknown>;
+  return (
+    typeof request.plugin === "string" &&
+    typeof request.bunfig === "string" &&
+    typeof request.preload === "string" &&
+    typeof request.clock === "string" &&
+    typeof request.timeoutMs === "number" &&
+    typeof request.cwd === "string" &&
+    typeof request.home === "string" &&
+    Array.isArray(request.commands) &&
+    request.commands.every(
+      (command) =>
+        Array.isArray(command) &&
+        command.every((argument) => typeof argument === "string"),
+    )
+  );
+}
+
+function run(request: SandboxRequest): SandboxResult[] {
+  mkdirSync(join(request.home, ".config"), { recursive: true });
+  mkdirSync(join(request.home, ".local", "state"), { recursive: true });
+  mkdirSync(request.cwd, { recursive: true });
+  return request.commands.map((args) => {
+    const result = Bun.spawnSync(
+      [
+        "/runtime/bun",
+        "--no-install",
+        "--no-env-file",
+        `--config=${request.bunfig}`,
+        "--preload",
+        request.preload,
+        join(request.plugin, "jig.ts"),
+        ...args,
+      ],
+      {
+        cwd: request.cwd,
+        env: {
+          PATH: "/runtime",
+          HOME: request.home,
+          XDG_CONFIG_HOME: join(request.home, ".config"),
+          XDG_STATE_HOME: join(request.home, ".local", "state"),
+          TMPDIR: request.cwd,
+          TZ: "UTC",
+          LANG: "C.UTF-8",
+          LC_ALL: "C.UTF-8",
+          NO_COLOR: "1",
+          HUB_PARITY_CLOCK: request.clock,
+        },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: request.timeoutMs,
+      },
+    );
+    return {
+      exit: result.exitCode ?? -1,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  });
+}
+
+if (import.meta.main) {
+  const request: unknown = JSON.parse(await Bun.stdin.text());
+  if (!isSandboxRequest(request))
+    throw new SandboxRequestError(
+      "the confined observations did not receive a request",
+    );
+  process.stdout.write(JSON.stringify(run(request)));
+}
