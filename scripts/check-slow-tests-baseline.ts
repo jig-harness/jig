@@ -1,7 +1,8 @@
 // Scope: the slow-tests baseline (`.config/slow-tests-baseline.yaml`).
 // Validates its format, checks that every listed file exists in the working
 // tree, and enforces that the baseline can only shrink compared to the merge
-// base (adding any new file entry fails). Exit 1 on a finding, 2 when the
+// base (adding any new file entry fails; an entry whose file git records as
+// renamed may follow it to its new path). Exit 1 on a finding, 2 when the
 // baseline or required base commit cannot be read.
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -306,12 +307,77 @@ function missingFileFindings(
   return { findings, errors };
 }
 
-/** Findings for entries added compared to the merge base's baseline. */
+/** The targets git's rename detection pairs with each source in `sources`, from one `--name-status -z` listing. */
+function renameTargets(
+  listing: string,
+  sources: ReadonlySet<string>,
+): string[] {
+  const fields = listing.split("\0");
+  const targets: string[] = [];
+  for (let at = 0; at < fields.length; ) {
+    const status = fields[at] ?? "";
+    if (!/^[RC]\d*$/.test(status)) {
+      at += status ? 2 : 1;
+      continue;
+    }
+    const from = fields[at + 1] ?? "";
+    const to = fields[at + 2] ?? "";
+    if (status.startsWith("R") && sources.has(from) && to) targets.push(to);
+    at += 3;
+  }
+  return targets;
+}
+
+/**
+ * The paths base entries moved to: a renamed test file keeps its entry under
+ * its new path. A move is read from git's rename detection, between the
+ * comparison commit and the working tree, and in the commit that last touched
+ * each base path missing from HEAD (a move the base itself made). A git error
+ * carries nothing over, so the entry still counts as added.
+ */
+function movedEntryPaths(
+  root: string,
+  baseSha: string,
+  base: readonly SlowTestEntry[],
+  env: Env,
+): Set<string> {
+  const sources = new Set(base.map((entry) => entry.path));
+  const moved = new Set<string>();
+  const sinceBase = gitOutput(
+    root,
+    ["diff", "-M", "--name-status", "-z", baseSha],
+    env,
+  );
+  if (sinceBase.ok)
+    for (const to of renameTargets(sinceBase.stdout, sources)) moved.add(to);
+  for (const path of sources) {
+    if (gitOutput(root, ["cat-file", "-e", `HEAD:${path}`], env).ok) continue;
+    const last = gitOutput(
+      root,
+      ["log", "-1", "--format=%H", "HEAD", "--", path],
+      env,
+    );
+    const sha = last.ok ? last.stdout.trim() : "";
+    if (!sha) continue;
+    const change = gitOutput(
+      root,
+      ["diff", "-M", "--name-status", "-z", `${sha}^`, sha],
+      env,
+    );
+    if (!change.ok) continue;
+    for (const to of renameTargets(change.stdout, new Set([path])))
+      moved.add(to);
+  }
+  return moved;
+}
+
+/** Findings for entries added compared to the merge base's baseline, other than moved ones. */
 function addedEntryFindings(
   current: readonly SlowTestEntry[],
   base: readonly SlowTestEntry[],
+  moved: ReadonlySet<string>,
 ): Finding[] {
-  const allowed = new Set(base.map((entry) => entry.path));
+  const allowed = new Set([...base.map((entry) => entry.path), ...moved]);
   const findings: Finding[] = [];
   for (const entry of current) {
     if (allowed.has(entry.path)) continue;
@@ -353,7 +419,11 @@ function compareWithMergeBase(
       error: `base ${SLOW_TESTS_BASELINE_FILE} at ${base.sha} is malformed: ${parsedBase.problems[0]?.problem}`,
     };
   return {
-    findings: addedEntryFindings(entries, parsedBase.entries),
+    findings: addedEntryFindings(
+      entries,
+      parsedBase.entries,
+      movedEntryPaths(root, base.sha, parsedBase.entries, env),
+    ),
     note: "",
   };
 }

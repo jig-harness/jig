@@ -10,6 +10,15 @@
 # is split or runs under the cap.
 version: 1
 files:
+  - path: dashboard/browser/browser-cards.test.ts
+    issue: "#3606"
+    reason: "Browser dashboard card suite reaches ~89-92 s in CI including browser startup."
+  - path: dashboard/browser/browser-keys.test.ts
+    issue: "#3606"
+    reason: "Browser dashboard keyboard suite takes ~94-102 s in CI."
+  - path: dashboard/browser/browser.test.ts
+    issue: "#3606"
+    reason: "Browser dashboard suite takes ~145-191 s in CI."
   - path: plugin/__tests__/scheduled-upgrade.test.ts
     issue: "#3607"
     reason: "Scheduled upgrade integration suite takes ~139-203 s in CI."

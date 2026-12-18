@@ -156,6 +156,77 @@ files:
     expectSpawnExit(runCheck(root), 0, "empty baseline passes");
   });
 
+  test("an entry follows its file through a rename on the branch", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    mkdirSync(join(root, "tests/moved"));
+    git(root, ["mv", "tests/a.test.ts", "tests/moved/a.test.ts"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(runCheck(root), 0, "uncommitted move keeps its entry");
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "move"]);
+    expectSpawnExit(runCheck(root), 0, "committed move keeps its entry");
+  });
+
+  test("an entry follows its file through a rename the base made", () => {
+    const root = initRepo(`version: 1
+files:
+  - path: tests/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`);
+    git(root, ["checkout", "main"]);
+    mkdirSync(join(root, "tests/moved"));
+    git(root, ["mv", "tests/a.test.ts", "tests/moved/a.test.ts"]);
+    git(root, ["commit", "-m", "move without the baseline"]);
+    git(root, ["checkout", "feature"]);
+    git(root, ["merge", "--no-ff", "-m", "merge main", "main"]);
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+`,
+    );
+    expectSpawnExit(runCheck(root), 0, "the base's move keeps its entry");
+
+    write(
+      root,
+      SLOW_TESTS_BASELINE_FILE,
+      `version: 1
+files:
+  - path: tests/moved/a.test.ts
+    issue: "#100"
+    reason: "Initial slow file."
+  - path: tests/b.test.ts
+    issue: "#101"
+    reason: "Newly added slow file."
+`,
+    );
+    const added = runCheck(root);
+    expectSpawnExit(added, 1, "a move does not admit another file");
+    expect(added.stderr.toString()).toContain(
+      "tests/b.test.ts was added to the slow-tests baseline",
+    );
+    expect(added.stderr.toString()).not.toContain("tests/moved/a.test.ts was");
+  });
+
   test("introducing the baseline when absent on the base branch passes", () => {
     const root = initRepo();
     write(
