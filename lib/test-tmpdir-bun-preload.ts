@@ -38,9 +38,25 @@
 import { afterAll } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setDefaultLedgerPath } from "../plugin/shared/outbound/ledger.ts";
-import { closeDatabase } from "../plugin/shared/records/db.ts";
 import { scopeTestTmpdir } from "./test-tmpdir.ts";
+
+// Shared global keys read by `plugin/shared/outbound/ledger.ts` and registered
+// by `plugin/shared/records/db.ts` when loaded, so test startup does not import
+// either module (or SQLite) into every test process. The harness key tells
+// the records module that a test harness is active in this realm, so only such
+// a copy registers its closer and a test run's registrations are retired at
+// teardown.
+const DEFAULT_LEDGER_PATH_KEY = Symbol.for("jig.outbound-ledger.default-path");
+const CLOSE_DATABASE_HARNESS_KEY = Symbol.for(
+  "jig.records.close-database.harness",
+);
+const CLOSE_DATABASE_KEY = Symbol.for("jig.records.close-database");
+
+type PreloadGlobals = typeof globalThis & {
+  [DEFAULT_LEDGER_PATH_KEY]?: string;
+  [CLOSE_DATABASE_HARNESS_KEY]?: boolean;
+  [CLOSE_DATABASE_KEY]?: Set<(path: string) => void>;
+};
 
 process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ??= join(
   homedir(),
@@ -52,9 +68,29 @@ process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ??= join(
 const scope = scopeTestTmpdir({ fixtureStartup: true });
 // Fake transport calls still exercise SQLite, within this test cycle's scope.
 const ledgerPath = join(scope.root, "outbound-budget.sqlite");
-setDefaultLedgerPath(ledgerPath);
+const globals = globalThis as PreloadGlobals;
+globals[CLOSE_DATABASE_HARNESS_KEY] = true;
+globals[DEFAULT_LEDGER_PATH_KEY] = ledgerPath;
 afterAll(() => {
-  closeDatabase(ledgerPath);
-  setDefaultLedgerPath(null);
-  scope.release();
+  // Every registered closer is attempted and the scope is released even when
+  // one throws: a failed close is reported after the cleanup runs.
+  let failure: unknown;
+  const closers = globals[CLOSE_DATABASE_KEY];
+  try {
+    for (const close of closers ?? []) {
+      try {
+        close(ledgerPath);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  } finally {
+    closers?.clear();
+    if (globals[DEFAULT_LEDGER_PATH_KEY] === ledgerPath)
+      delete globals[DEFAULT_LEDGER_PATH_KEY];
+    if (globals[CLOSE_DATABASE_HARNESS_KEY] === true)
+      delete globals[CLOSE_DATABASE_HARNESS_KEY];
+    scope.release();
+  }
+  if (failure !== undefined) throw failure;
 });

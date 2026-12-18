@@ -16,7 +16,12 @@ the repository, and a contributor can skip them.
 ## Commits and pull requests
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
-  with pull requests against `main`.
+  with pull requests against `main`. Hosted hub program work targets the
+  `hub-1.0` program branch instead, and `main` stays frozen meanwhile.
+  There, code with no place in the target architecture is
+  deleted once kept code no longer imports it, and the delivery tooling keeps
+  working at every step
+  ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 - **One cohesive pull request per piece of work.** Related changes, such as
   the accepted recommendations of one audit or a round of documentation
   fixes, go in one pull request. Split only where a part needs its own
@@ -124,8 +129,9 @@ for collection setup and the checks before removal.
 
 Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECYCLE.md):
 
-1. Before opening, read your whole diff against `main` as a reviewer
-   would and run `bun run gates`.
+1. Before opening, read your whole diff against the pull request's base
+   (`main`, or `hub-1.0` for program work) as a reviewer would and run
+   `bun run gates`.
 2. Open the pull request as a draft. Jig's AI reviewer reviews drafts
    (`drive.reviews_drafts: true`), so the reviewers that skip drafts spend
    their pass on a head it has already cleaned.
@@ -162,7 +168,14 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    local branch, workspace and scratch-note cleanup is left to periodic
    maintenance. What it finds to fix is filed as one item, which a follow-up
    pull request takes up. A contributor's pull request owes nothing here;
-   the maintainer who merges it runs this step.
+   the maintainer who merges it runs this step. A program pull request
+   merged into `hub-1.0` owes the arms that do not need `main`: the
+   tracker item and deferred findings, the out-of-tree steps and live
+   verification. The release tag and the website arm wait for the merge of
+   the program to `main`, since the release and website workflows run from
+   there. The follow-up being branch-aware, so it files neither against
+   `main`, is a prerequisite of the first program merge in
+   [ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md).
 
 **A host that drives Jig opts in.** Jig's pull requests edit its own skills
 under `.claude/skills/**`, and a pass started without a terminal is denied every
@@ -519,7 +532,12 @@ deepest profile and for a change to what every test run loads
 dependent test lies in it, and whenever the whole suite runs. Manual runs use the same
 fallback for changes that affect every test. CI adds dependent tests
 and suites reached through `impliedBy` beyond the local plan. A push
-to main and the nightly run still run every suite. A new area, or a new
+to main and the nightly run still run every suite; after the full run,
+[`scripts/selection-audit/`](scripts/selection-audit/audit.ts) compares any
+observed test or package task failure against what the merged pull request's
+narrowed selection ran (and weekly replays recent merged pull requests against
+their full runs on `main`), reporting misses in the run summary and opening or
+updating a high-priority tracking issue. A new area, or a new
 directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 

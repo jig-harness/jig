@@ -108,6 +108,80 @@ test("the run cost ignores passthrough arguments and option values", () => {
   expect(cost(["--timings", "--parallel=2"])).toBe("4");
 });
 
+test("a short run takes a smaller lock share that grows with its file count, while a full suite keeps its full share", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-lock-cost-"));
+  try {
+    const files: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const file = join(root, `suite-${i}.test.ts`);
+      writeFileSync(file, "");
+      files.push(file);
+    }
+    writeFileSync(join(root, "setup.ts"), "");
+    const cost = (extra: string[], env: Record<string, string> = {}) =>
+      Number(lockEnv(env, "linux", extra, root).LOCK_RUN_COST);
+    expect(cost([])).toBe(4);
+    expect(Number(lockEnv({}, "win32", [], root).LOCK_RUN_COST)).toBe(1);
+
+    // The share is pinned to its file count: 4 * files / 16, at most 4 workers.
+    expect(cost(files.slice(0, 1))).toBe(0.25);
+    expect(cost(files.slice(0, 5))).toBe(1.25);
+    expect(cost(files.slice(0, 8))).toBe(2);
+    expect(cost(files.slice(0, 16))).toBe(4);
+    expect(
+      Number(lockEnv({}, "win32", files.slice(0, 5), root).LOCK_RUN_COST),
+    ).toBe(0.3125);
+
+    // Sharding divides the 20 root test files across the four shards.
+    expect(cost(["--shard=1/4", root])).toBe(1.25);
+    expect(cost(["--shard=1/4"])).toBe(4);
+    // Duration-balanced sharding can put more files on one shard: keep full cost.
+    expect(cost(["--shard=1/4", "--timings=a.json", root])).toBe(4);
+    expect(cost(["--shard=1/4", root], { [TIMINGS_ENV]: "a.json" })).toBe(4);
+    expect(cost(["--timings=a.json", "./suite-0.test.ts"])).toBe(0.25);
+
+    // The share reaches the worker count at max(16, workers) files.
+    expect(cost(["--parallel=32", ...files.slice(0, 16)])).toBe(16);
+    const bigDir = join(root, "big");
+    mkdirSync(bigDir);
+    for (let i = 0; i < 32; i++)
+      writeFileSync(join(bigDir, `b-${i}.test.ts`), "");
+    expect(cost(["--parallel=32", bigDir])).toBe(32);
+
+    // A scoped directory scales the same way, and a test-shaped file in a
+    // directory Bun ignores still counts, so the estimate stays conservative.
+    const smallDir = join(root, "small");
+    mkdirSync(smallDir);
+    for (let i = 0; i < 5; i++) {
+      writeFileSync(join(smallDir, `t-${i}.test.ts`), "");
+    }
+    expect(cost([smallDir])).toBe(1.25);
+    mkdirSync(join(smallDir, "fixtures"));
+    writeFileSync(join(smallDir, "fixtures", "ignored.test.ts"), "");
+    expect(cost([smallDir])).toBe(1.5);
+
+    // Only a path-like filter narrows the selection: a bare word matches
+    // test names or paths anywhere, even when a directory has that name.
+    expect(cost(["small"])).toBe(4);
+    expect(cost(["nonexistent-filter"])).toBe(4);
+    // A preload option is a value, not a positional path.
+    expect(cost(["-r", "./setup.ts"])).toBe(4);
+    // `-t` takes the next token as its value; the path after it is a path.
+    expect(cost(["-t", "--timeout", "./suite-0.test.ts"])).toBe(0.25);
+
+    // A bypassed run takes no slot: its cost skips the file walk.
+    expect(cost([smallDir], { CI: "1" })).toBe(4);
+    expect(cost([smallDir], { CI: "true" })).toBe(4);
+    expect(cost([smallDir], { RESOURCE_LOCK_BYPASS: "1" })).toBe(4);
+    expect(
+      lockEnv({ LOCK_RUN_COST: "2" }, "linux", files.slice(0, 5), root)
+        .LOCK_RUN_COST,
+    ).toBe("2");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("JIG_TEST_TIMINGS and JIG_TEST_UPDATE_TIMINGS add --timings flags unless caller already set them", () => {
   expect(timingsArgs([], {})).toEqual([]);
   expect(timingsArgs([], { [TIMINGS_ENV]: "a.json, b.json" })).toEqual([
