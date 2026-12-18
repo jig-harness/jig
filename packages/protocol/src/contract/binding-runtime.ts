@@ -138,15 +138,21 @@ function checked(
   return candidates.find((m) => m.kind === kind && m.check(message));
 }
 
-/** Which of a route's endpoints to write to: the first that matches. */
+/**
+ * Which of a route's endpoints to write to: the first that matches. A side
+ * that writes only one direction of a binding (the worker, which never sends
+ * the dispatcher's commands) names it.
+ */
 export interface EndpointChoice {
   readonly listener?: string;
   readonly path?: string;
+  readonly direction?: string;
 }
 
 const chosen = (e: Endpoint, at: EndpointChoice | undefined): boolean =>
   (at?.listener === undefined || e.listener === at.listener) &&
-  (at?.path === undefined || e.path === at.path);
+  (at?.path === undefined || e.path === at.path) &&
+  (at?.direction === undefined || e.direction === at.direction);
 
 /** Writes a request on one of the binding's routes, or refuses before anything is sent. */
 export function writeRequest(
@@ -189,10 +195,27 @@ const sameEndpoint = (a: Endpoint, b: Endpoint): boolean =>
   a.listener === b.listener &&
   a.mcpTool === b.mcpTool;
 
+/** Whether the route is served at the wire's endpoint, in a direction the reader accepts. */
+const servedAt = (
+  r: RouteBinding,
+  wire: Wire,
+  directions: readonly string[] | undefined,
+): boolean =>
+  r.endpoints.some(
+    (e) =>
+      sameEndpoint(e, wire) &&
+      (directions === undefined || directions.includes(e.direction)),
+  );
+
 /** Reads a call that sends no body, found by its endpoint alone. */
-function readBodiless(binding: AudienceBinding, wire: Wire, peer: Peer): Read {
+function readBodiless(
+  binding: AudienceBinding,
+  wire: Wire,
+  peer: Peer,
+  directions: readonly string[] | undefined,
+): Read {
   const route = Object.values(binding.routes).find(
-    (r) => r.bodiless && r.endpoints.some((e) => sameEndpoint(e, wire)),
+    (r) => r.bodiless && servedAt(r, wire, directions),
   );
   if (route === undefined)
     return refuse(
@@ -203,21 +226,25 @@ function readBodiless(binding: AudienceBinding, wire: Wire, peer: Peer): Read {
   return refusal ?? { ok: true, name: route.name, message: undefined };
 }
 
-/** Reads a request the binding's responder received, or refuses it before any handler runs. */
+/**
+ * Reads a request the binding's responder received, or refuses it before any
+ * handler runs. A side that reads only some directions of a binding (the
+ * dispatcher, which reads only what its worker sends) names them, and a
+ * request in another direction is refused.
+ */
 export function readRequest(
   binding: AudienceBinding,
   wire: Wire,
   peer: Peer,
+  directions?: readonly string[],
 ): Read {
-  if (wire.body === "") return readBodiless(binding, wire, peer);
+  if (wire.body === "") return readBodiless(binding, wire, peer, directions);
   const body = parsed(wire.body);
   if ("error" in body)
     return refuse("invalid-request", `the request is not JSON: ${body.error}`);
   const kind = field(body.value, "kind");
   const route = Object.values(binding.routes).find(
-    (r) =>
-      r.request?.kind === kind &&
-      r.endpoints.some((e) => sameEndpoint(e, wire)),
+    (r) => r.request?.kind === kind && servedAt(r, wire, directions),
   );
   if (route?.request === undefined)
     return refuse(
@@ -314,13 +341,15 @@ export function createClient<C extends CallMap>(
       const written = writeRequest(binding, name, message, peer, at);
       if (!written.ok) return written;
       const answer = await transport(written.wire);
-      // A notice declares no reply: nothing is read back.
+      // A notice declares no reply: an empty answer is its acknowledgement,
+      // and anything else is reported, never dropped.
       if (binding.routes[name]?.replies.length === 0)
-        return {
-          ok: true,
-          name,
-          message: undefined as C[typeof name]["reply"],
-        };
+        return answer === ""
+          ? { ok: true, name, message: undefined as C[typeof name]["reply"] }
+          : refuse(
+              "invalid-reply",
+              `${name} declares no reply, but was answered: ${answer.slice(0, 200)}`,
+            );
       return readReply(binding, name, answer) as Read<C[typeof name]["reply"]>;
     },
   };
@@ -336,7 +365,13 @@ export type Step =
       peer: Peer;
       at?: EndpointChoice;
     }
-  | { binding: string; op: "read-request"; wire: Wire; peer: Peer }
+  | {
+      binding: string;
+      op: "read-request";
+      wire: Wire;
+      peer: Peer;
+      directions?: string[];
+    }
   | {
       binding: string;
       op: "write-reply" | "write-delivery";
@@ -355,7 +390,7 @@ function runStep(binding: AudienceBinding, step: Step): unknown {
     case "write-request":
       return writeRequest(binding, step.name, step.message, step.peer, step.at);
     case "read-request":
-      return readRequest(binding, step.wire, step.peer);
+      return readRequest(binding, step.wire, step.peer, step.directions);
     case "write-reply":
       return writeReply(binding, step.name, step.message);
     case "write-delivery":

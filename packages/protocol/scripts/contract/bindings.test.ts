@@ -303,14 +303,19 @@ describe("a client refuses before calling its transport", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("and reads nothing back from a notice", async () => {
-    calls.length = 0;
-    const out = await createClient(toy, PEER, transport).call("toy.note", {
-      kind: "toy.note",
-      v: 1,
+  test("and reads nothing back from a notice, but reports an answer to one", async () => {
+    const note = { kind: "toy.note", v: 1 };
+    const silent = createClient(toy, PEER, async () => "");
+    expect(await silent.call("toy.note", note)).toEqual({
+      ok: true,
+      name: "toy.note",
+      message: undefined,
     });
-    expect(out).toEqual({ ok: true, name: "toy.note", message: undefined });
-    expect(calls).toHaveLength(1);
+    const answered = createClient(toy, PEER, transport);
+    expect(await answered.call("toy.note", note)).toMatchObject({
+      ok: false,
+      code: "invalid-reply",
+    });
   });
 });
 
@@ -369,6 +374,18 @@ describe("a responder", () => {
       ok: false,
       code: "outside-scope",
     });
+  });
+
+  test("refuses a request in a direction it does not read, and a writer the direction it does not send", () => {
+    expect(readRequest(toy, wire(good), PEER, ["client-to-hub"])).toMatchObject(
+      { ok: true },
+    );
+    expect(readRequest(toy, wire(good), PEER, ["hub-to-client"])).toMatchObject(
+      { ok: false, code: "not-found" },
+    );
+    expect(
+      writeRequest(toy, "toy.call", good, PEER, { direction: "hub-to-client" }),
+    ).toMatchObject({ ok: false, code: "not-found" });
   });
 
   test("writes only a reply or delivery its route declares", () => {

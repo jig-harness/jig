@@ -155,10 +155,11 @@ routes of one binding sharing a name with different messages, and a schema
 without a kind on a client's listener that `UNBOUND` does not list. A route
 with several endpoints (the same call on `feed` and `auth`, or on two paths)
 is one route with each endpoint listed, and a caller may choose the endpoint
-by listener and path. A call that sends no body (`GET /health`) has replies
+by listener, path and direction. A call that sends no body (`GET /health`) has replies
 and no request, and is read by its endpoint alone. Every call route with a
-reply also accepts the error envelope as one; a notice (`worker.cancel`)
-declares no reply, and its client reads nothing back.
+reply also accepts the error envelope as one, so a caller checks the reply's
+kind. A notice (`worker.cancel`) declares no reply: its client takes an empty
+answer as the acknowledgement and refuses any other (`invalid-reply`).
 
 Each binding's module lists its routes and its calls' request and reply
 types, and imports only the validators its routes name, so a client's bundle
@@ -172,7 +173,10 @@ the peer's handshake does not accept or a message of another version
 (`outside-scope`) and a request that fails its schema (`invalid-request`).
 The responder's `readRequest` makes the same checks before any handler runs,
 and finds the route by its endpoint and kind, so a request sent to the wrong
-listener is refused. Replies and deliveries are written and read only when
+listener is refused. A side that takes only some directions of a binding (the
+worker and the dispatcher share the `worker` binding) names them, to its
+writer as the endpoint's direction and to `readRequest` as the directions it
+reads, so the worker cannot send the dispatcher's commands. Replies and deliveries are written and read only when
 they are one of the route's declared messages.
 
 Each stand-in's `src/main.ts` builds in the bindings of the table above
@@ -189,8 +193,9 @@ the definition's schema. Requests are sent on every endpoint of a route, and the
 request route, reply or delivery was not exercised. It asks each installed
 client to write every route it does not hold, at an unsupported version and
 without a required capability, and each reader to read a request at an
-unsupported version, without a capability and through a binding that does not
-serve its endpoint, and expects each refusal. It fails when a client's
+unsupported version, without a capability, through a binding that does not
+serve its endpoint and from a direction it does not read, and expects each
+refusal. It fails when a client's
 artifact holds the path or request kind of a route only other bindings hold,
 when another artifact does not hold that string (so the scan could not see
 it), or when an artifact imports anything but the allowed built-in modules.

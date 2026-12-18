@@ -208,7 +208,11 @@ function requestCases(b: string, route: PlannedRoute, ctx: Context): void {
   for (const endpoint of endpointsOf(route)) {
     const { writer, reader } = sides(b, endpoint.direction);
     const at = `${b} ${route.name} at ${endpoint.path || endpoint.mcpTool} on ${endpoint.listener}`;
-    const where = { listener: endpoint.listener, path: endpoint.path };
+    const where = {
+      listener: endpoint.listener,
+      path: endpoint.path,
+      direction: endpoint.direction,
+    };
     const step: Step = {
       binding: b,
       op: "write-request",
@@ -224,7 +228,13 @@ function requestCases(b: string, route: PlannedRoute, ctx: Context): void {
         );
       ctx.second.add(
         reader,
-        { binding: b, op: "read-request", wire: written.wire, peer: ALL },
+        {
+          binding: b,
+          op: "read-request",
+          wire: written.wire,
+          peer: ALL,
+          directions: [endpoint.direction],
+        },
         (read) => {
           if (!read.ok || read.name !== route.name)
             return void report.failures.push(
@@ -237,7 +247,65 @@ function requestCases(b: string, route: PlannedRoute, ctx: Context): void {
       replyCases(b, route, { writer, reader, at }, ctx);
     });
     readerRefusals(ctx, b, route, endpoint, sample.message);
+    directionRefusals(ctx, b, route, endpoint, sample.message);
   }
+}
+
+/** The binding's other directions, in which the route is not served. */
+const otherDirections = (
+  plan: PlannedBinding[],
+  b: string,
+  route: PlannedRoute,
+  endpoint: PlannedEndpoint,
+): string[] =>
+  (plan.find((p) => p.declaration.name === b)?.declaration.directions ?? [])
+    .filter((d) => d !== endpoint.direction)
+    .filter((d) => !route.endpoints.some((e) => e.direction === d));
+
+/**
+ * A request in a direction its side does not take: the writer refuses to
+ * send it that way, and the reader refuses to read it from that direction.
+ */
+function directionRefusals(
+  ctx: Context,
+  b: string,
+  route: PlannedRoute,
+  endpoint: PlannedEndpoint,
+  message: unknown,
+): void {
+  const other = otherDirections(ctx.plan, b, route, endpoint);
+  if (other.length === 0) return;
+  const { writer, reader } = sides(b, endpoint.direction);
+  const what = `${b} ${route.name} ${endpoint.direction} as ${other.join(", ")}`;
+  for (const direction of other)
+    expectRefusal(
+      ctx,
+      writer,
+      {
+        binding: b,
+        op: "write-request",
+        name: route.name,
+        message,
+        peer: ALL,
+        at: { direction },
+      },
+      "not-found",
+      `writing ${what}`,
+    );
+  const body = message === undefined ? "" : JSON.stringify(message);
+  expectRefusal(
+    ctx,
+    reader,
+    {
+      binding: b,
+      op: "read-request",
+      wire: { ...endpoint, body },
+      peer: ALL,
+      directions: other,
+    },
+    "not-found",
+    `reading ${what}`,
+  );
 }
 
 function replyCases(
