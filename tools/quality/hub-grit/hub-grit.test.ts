@@ -107,6 +107,24 @@ test.skipIf(!existsSync(framework))(
   },
 );
 
+// The viewer rule reads an importer at most five folders below `src/`. The
+// source folder must stay within that, so a deeper file fails here instead of
+// escaping the rule.
+test.skipIf(!existsSync(framework))(
+  "the viewer's source stays within the depth hub-viewer-no-server reads",
+  () => {
+    const src = join(root, "packages", "app", "src");
+    const deepest = (dir: string, depth: number): number =>
+      readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && e.name !== "node_modules")
+        .reduce(
+          (max, e) => Math.max(max, deepest(join(dir, e.name), depth + 1)),
+          depth,
+        );
+    expect(existsSync(src) ? deepest(src, 0) : 0).toBeLessThanOrEqual(5);
+  },
+);
+
 /** A design file's text with line breaks folded and Markdown links reduced to their text. */
 function designText(file: string): string {
   return readFileSync(join(root, "design", file), "utf8")

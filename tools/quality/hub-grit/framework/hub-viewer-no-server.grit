@@ -11,8 +11,8 @@
 // that many plus three when it spells `packages/` (`../../../packages/hub/src`
 // from `src/`). A specifier that climbs less resolves inside the viewer's
 // package and is not read; so is any import from a file more than five
-// folders below `src/`. Elysia 2 names its plugins `@elysia/<name>`;
-// `@elysia/eden` is the client.
+// folders below `src/`, which a test keeps the viewer's source from reaching.
+// Elysia 2 names its plugins `@elysia/<name>`; `@elysia/eden` is the client.
 // An import (an `import x = require()` included), an `export … from`, a
 // `require()` and a dynamic `import()` of a literal are read; only a file's own
 // imports are read: what the imported files import in turn stays with the

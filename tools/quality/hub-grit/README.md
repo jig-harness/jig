@@ -20,7 +20,7 @@ counts and a `good.ts` that must report none
 | Rule | Reads | Convention |
 | --- | --- | --- |
 | `hub-field-case` | the members, written out or shorthand, of the first argument of `Type.Object({ … })` (its options are data), and any property whose value is a TypeBox builder call | lower camel case, acronyms as words (`workId`, `runUrl`) |
-| `hub-message-kind` | the string literal passed to `RequestEnvelope` or `ReplyEnvelope`, and the literal of a `kind: Type.Literal(…)` property of an object that also has a `payload` property (a wire message schema) | lowercase words separated by dots (`pr.changed`); a segment after the first may join words with a hyphen (`repo.default-branch-moved`), as the frozen kinds do |
+| `hub-message-kind` | the string literal passed to `RequestEnvelope` or `ReplyEnvelope`, the builders the protocol blueprint states a kind through | lowercase words separated by dots (`pr.changed`); a segment after the first may join words with a hyphen (`repo.default-branch-moved`), as the frozen kinds do |
 | `hub-error-code` | a string literal (or `Type.Literal`) that is a `code` property's value, and a `Type.Literal` inside a declaration named `…ErrorCode` | lowercase words joined by hyphens (`rate-limited`) |
 | `hub-cli-flag` | a string literal that opens with `--` and a letter | lowercase words joined by hyphens (`--expected-revision`) |
 
@@ -72,6 +72,9 @@ with the bundle inspection the design requires.
   roots except a type-only one (never run) and a package its `ALLOWED_PACKAGES`
   names. The core of the hub package, `packages/hub/src/core/`, is one of its
   planned roots, read once the directory exists.
+- **A hand-written schema's `kind: Type.Literal(…)`** is not read: a `kind`
+  discriminant need not be a message kind, and no part of the schema tells the
+  two apart. The envelope builders are how a kind is stated.
 - **The transitive part of "a viewer build pulls in no server code"** stays
   with the bundle inspection.
 - **Throws only in the forms ADR-0012 allows** is
