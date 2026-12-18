@@ -202,9 +202,12 @@ burst capacity.
 three-minute hub outage, neither A nor B starts any new managed slot, so total
 occupancy never exceeds `14/14`. Even if a host restarts during the outage,
 `T[A]` and `D[A]` keep A's previously admitted and uncertain occupancy charged
-until A reconnects and settles or releases them; once A reports two completions
-(`T[A] = 8`), B can acquire two online slots up to `T[B] = 6` without ever
-exceeding `C` or `C - R`.
+until A reconnects and settles or releases them. The starting fleet holds 12
+dispatch slots, the `C - R` ceiling, and 2 worker slots. Once A reports two
+completed workers (`T[A] = 8`), B can acquire two worker slots up to `T[B] = 6`
+but no dispatch slot. Once A reports two completed dispatches instead, B can
+acquire two dispatch slots, without ever exceeding `C` or, for dispatches,
+`C - R`.
 
 ### One transaction per pool
 

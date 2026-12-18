@@ -47,6 +47,7 @@ import {
   each,
   flag,
   invalid,
+  isSearchPath,
   list,
   only,
   path,
@@ -257,14 +258,23 @@ function defaultRuntime(): "orca" | "process" {
 function lenientProcess(
   value: unknown,
   credentialEnv: string[],
-): MachineProcess | undefined {
+): Checked<MachineProcess | undefined> {
   const pathValue = isMapping(value) ? value.path : undefined;
-  if (typeof pathValue !== "string" && credentialEnv.length === 0)
-    return undefined;
-  return {
-    ...(typeof pathValue === "string" ? { path: pathValue } : {}),
+  if (pathValue !== undefined && !isSearchPath(pathValue))
+    return invalid("process.path must contain only absolute directories");
+  if (pathValue === undefined && credentialEnv.length === 0)
+    return ok(undefined);
+  return ok({
+    ...(pathValue === undefined ? {} : { path: pathValue }),
     ...(credentialEnv.length === 0 ? {} : { credentialEnv }),
-  };
+  });
+}
+
+/** The session runtime: the platform's default when absent, else `orca` or `process`. */
+function runtimeOf(value: unknown): Checked<"orca" | "process"> {
+  if (value === undefined || value === null) return ok(defaultRuntime());
+  if (value === "orca" || value === "process") return ok(value);
+  return invalid("runtime must be orca or process");
 }
 
 /**
@@ -285,18 +295,19 @@ function parseMachineFileValues(
   if (!defaults.ok) return defaults;
   const accounts = accountSettings(top);
   if (!accounts.ok) return accounts;
-  const runtime =
-    top.runtime === "orca" || top.runtime === "process"
-      ? top.runtime
-      : defaultRuntime();
+  const runtime = runtimeOf(top.runtime);
+  if (!runtime.ok) return runtime;
   const processSection = lenientProcess(
     top.process,
     accounts.value.credentials.credentialEnv,
   );
+  if (!processSection.ok) return processSection;
   return ok({
     path: where,
-    runtime,
-    ...(processSection === undefined ? {} : { process: processSection }),
+    runtime: runtime.value,
+    ...(processSection.value === undefined
+      ? {}
+      : { process: processSection.value }),
     serve: serve.value,
     serveDefaults: defaults.value,
     repositories: repositories.value,

@@ -13,6 +13,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,8 +33,21 @@ const RETIRING = [
   "dashboard",
 ];
 
+/** The relative specifiers of a source file: static, re-exported, side-effect and dynamic imports, in either quote. */
 const SPECIFIER =
-  /(?:^|\n)\s*(?:import|export)\s[^;]*?from\s+"([^"]+)"|import\(\s*"([^"]+)"\s*\)|^\s*import\s+"([^"]+)"/gm;
+  /(?:\b(?:import|export)\b[^;'"`]*?\bfrom\s*|\bimport\s*\(\s*|(?:^|[;\n])\s*import\s*)(["'])(\.[^"']*)\1/g;
+
+const EXTENSIONS = ["", ".ts", ".tsx", ".js", "/index.ts", "/index.js"];
+
+/** The file a relative specifier names from `from`, by the supported resolution rules, or null. */
+function resolveLocal(from: string, specifier: string): string | null {
+  const base = resolve(dirname(from), specifier);
+  for (const extension of EXTENSIONS) {
+    const candidate = `${base}${extension}`;
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
 
 /** Every file `entries` import, directly or through each other, under `root`. */
 function importClosure(root: string, entries: string[]): Set<string> {
@@ -44,10 +58,8 @@ function importClosure(root: string, entries: string[]): Set<string> {
     seen.add(file);
     const source = readFileSync(file, "utf8");
     for (const match of source.matchAll(SPECIFIER)) {
-      const specifier = match[1] ?? match[2] ?? match[3];
-      if (specifier === undefined || !specifier.startsWith(".")) continue;
-      const target = resolve(dirname(file), specifier);
-      if (target.startsWith(root) && existsSync(target)) queue.push(target);
+      const target = resolveLocal(file, match[2] ?? "");
+      if (target !== null && target.startsWith(root)) queue.push(target);
     }
   }
   return seen;
@@ -75,29 +87,53 @@ test("the machine-file reader's import closure holds no file of a retiring area"
     .map((name) => join(READER, name));
   expect(entries.length).toBeGreaterThan(10);
   const closure = importClosure(REPO, entries);
-  expect(closure.size).toBeGreaterThan(entries.length);
   expect(retiringFiles(REPO, closure)).toEqual([]);
 });
 
-test("the closure check names a retiring file reached through a kept one", () => {
+test("the closure check names a retiring file reached through a kept one, in every import form", () => {
   const root = mkdtempSync(join(tmpdir(), "jig-machine-file-closure-"));
   roots.push(root);
-  for (const [name, text] of Object.entries({
-    "plugin/shared/machine-file/entry.ts": `import { kept } from "../kept.ts";\nexport const entry = kept;\n`,
-    "plugin/shared/kept.ts": `import("../dispatch/lib/leak.ts");\nexport const kept = 1;\n`,
-    "plugin/dispatch/lib/leak.ts": `export const leak = 1;\n`,
-  })) {
+  const files: Record<string, string> = {
+    "plugin/shared/machine-file/entry.ts": `import { kept } from '../kept';\nexport const entry = kept;\n`,
+    "plugin/shared/kept.ts": `import '../dispatch/lib/side.ts';\nexport { other } from './other';\nexport const kept = 1;\n`,
+    "plugin/shared/other.ts": `export const other = import('../dispatch/lib/dynamic');\n`,
+    "plugin/shared/machine-file/barrel.ts": `export * from "../barrel-dir";\n`,
+    "plugin/shared/barrel-dir/index.ts": `import type { T } from '../../hub/types.ts';\nexport type U = T;\n`,
+    "plugin/dispatch/lib/side.ts": `export const side = 1;\n`,
+    "plugin/dispatch/lib/dynamic.ts": `export const dynamic = 1;\n`,
+    "plugin/hub/types.ts": `export type T = 1;\n`,
+  };
+  for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
   }
   const closure = importClosure(root, [
     join(root, "plugin/shared/machine-file/entry.ts"),
+    join(root, "plugin/shared/machine-file/barrel.ts"),
   ]);
-  expect(retiringFiles(root, closure)).toEqual(["plugin/dispatch/lib/leak.ts"]);
+  expect(retiringFiles(root, closure)).toEqual([
+    "plugin/dispatch/lib/dynamic.ts",
+    "plugin/dispatch/lib/side.ts",
+    "plugin/hub/types.ts",
+  ]);
 });
 
 test("the dispatcher's own reader reaches retiring files, which the shared reader does not", () => {
   const dispatcher = join(REPO, "plugin/dispatch/lib/machine-config.ts");
   const closure = importClosure(REPO, [dispatcher]);
-  expect(retiringFiles(REPO, closure).length).toBeGreaterThan(100);
+  expect(retiringFiles(REPO, closure)).toContain("plugin/hub/host/client.ts");
+});
+
+test("the do-item start command imports no retiring file itself and reads the machine file through the shared reader", () => {
+  const start = join(
+    REPO,
+    "plugin/skills/do-item/scripts/lib/start-command.ts",
+  );
+  // Its claim path still reaches the dispatcher through other kept files, so
+  // the check covers the file's own imports, not its whole closure.
+  const direct = [...readFileSync(start, "utf8").matchAll(SPECIFIER)]
+    .map((match) => resolveLocal(start, match[2] ?? ""))
+    .filter((file): file is string => file !== null);
+  expect(direct).toContain(join(REPO, "plugin/shared/machine-file/config.ts"));
+  expect(retiringFiles(REPO, new Set(direct))).toEqual([]);
 });

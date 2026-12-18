@@ -120,12 +120,13 @@ function tooLate(until: number, deps: JudgeDeps): Refusal | null {
 
 /**
  * The account's credential, from the reference the machine file names, by
- * `until`. The command's time is counted in whole seconds, so it may end up
- * to a second later. An abort does not stop the command, which has no signal.
+ * `until`, whose remaining time bounds the command exactly, and an abort of
+ * the session stops it.
  */
 async function credentialOf(
   authority: Authority,
   until: number,
+  signal: AbortSignal,
 ): Promise<Step<string>> {
   const { machine, reference } = authority.credential;
   const settings = machine.credentials && {
@@ -139,6 +140,8 @@ async function credentialOf(
     settings,
     reference,
     credentialEnvOf(machine),
+    undefined,
+    signal,
   );
   return resolved.ok
     ? resolved
@@ -180,7 +183,7 @@ async function makeReady(
   // The work above takes time, and a command once started runs to its bound.
   const overdue = tooLate(until, deps);
   if (overdue !== null) return overdue;
-  const credential = await credentialOf(authority.value, until);
+  const credential = await credentialOf(authority.value, until, deps.signal);
   if (!credential.ok) return tooLate(until, deps) ?? credential;
   return ok({
     body: body.value,

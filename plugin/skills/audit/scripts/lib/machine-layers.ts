@@ -102,7 +102,7 @@ export function machineLayers(config: Config, schema: Schema): Finding[] {
     findings.push({
       id: "fact:worker-profile-invalid",
       severity: "warning",
-      message: `a worker brief profile on this machine cannot be read, so both worker commands refuse the role: ${profileProblem}`,
+      message: `a worker brief profile in this machine's base file cannot be read, so the worker commands refuse the role unless a local override replaces it: ${profileProblem}`,
     });
   const repository = new Set(leafFields(config));
   const filled = user ? leafFields(user).filter((f) => !repository.has(f)) : [];

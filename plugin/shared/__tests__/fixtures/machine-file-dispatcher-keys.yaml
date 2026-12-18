@@ -1,13 +1,14 @@
 # A machine file that sets every top-level key the captured release's
 # dispatcher reader accepts, the keys kept code does not read among them
-# (the list is that reader's `TOP_KEYS`). The shared reader reads the accounts
+# (the list is that reader's `TOP_KEYS`; `tracker_share`, the older name of
+# `outbound_share`, is set by the test beside it, since the reader takes one of the two). The shared reader reads the accounts
 # and credential settings below and leaves every other key alone.
 hub:
   url: https://hub.example.test
   fingerprint: "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
 runtime: process
 process:
-  path: /usr/local/bin:/usr/bin:/bin
+  path: "@SEARCH_PATH@"
   env_keep: [LANG]
   tasks_max: 4096
   memory_max: 16G
@@ -72,6 +73,8 @@ credential_command: [op, read, --no-newline]
 credential_timeout: 10s
 credential_env: [OP_SERVICE_ACCOUNT_TOKEN]
 provider_hosts: {}
+provider_profiles: {}
 workers:
   max_concurrency: 4
-detach_idle_holders: false
+detach_idle_holders: true
+rescue_unpushed: true

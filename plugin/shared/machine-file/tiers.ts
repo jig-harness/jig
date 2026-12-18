@@ -8,10 +8,7 @@
  * `steward`) continue to gate only on `accounts[].stages`.
  */
 import type { Outcome } from "../outcome.ts";
-import {
-  TIERS,
-  type Tier,
-} from "../../skills/do-item/scripts/lib/routing-fields.ts";
+import { TIERS, type Tier } from "./routing-tokens.ts";
 import { serves, servedList, type ServedStage } from "./stages.ts";
 import { escalationRefusal } from "./escalation.ts";
 

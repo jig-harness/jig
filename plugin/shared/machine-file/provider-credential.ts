@@ -280,13 +280,15 @@ function validateCredentialValue(
 /**
  * Resolve `reference` through the host's credential command; the value, or
  * why not. `env` is the environment the command runs with
- * (`credentialEnvOf`).
+ * (`credentialEnvOf`). An abort of `signal` stops the command; its time is
+ * `credentialTimeoutMs` exactly, never rounded up.
  */
 export async function resolveCredential(
   settings: CredentialSettings | undefined,
   reference: string,
   env: Record<string, string | undefined>,
   untrustedDirectories?: string | readonly string[],
+  signal?: AbortSignal,
 ): Promise<Outcome<string, CredentialCode>> {
   const command = settings?.credentialCommand ?? null;
   if (settings === undefined || command === null)
@@ -294,10 +296,7 @@ export async function resolveCredential(
       "credential-command",
       "the machine file names no credential_command to resolve the credential reference",
     );
-  const timeoutSec = Math.max(
-    1,
-    Math.ceil(settings.credentialTimeoutMs / 1000),
-  );
+  const timeoutSec = Math.max(0.001, settings.credentialTimeoutMs / 1000);
   const [program, ...args] = command;
   const launch = credentialLaunch(
     program ?? "",
@@ -308,6 +307,7 @@ export async function resolveCredential(
   if (!launch.ok) return launch;
   const done = await run([launch.value.program, ...args, reference], {
     timeoutSec,
+    ...(signal === undefined ? {} : { signal }),
     cwd: launch.value.cwd,
     env: launch.value.env,
     // Keep only the bounded failure tail to teach the process what to mask;

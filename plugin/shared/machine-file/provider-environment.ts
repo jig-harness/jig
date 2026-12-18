@@ -45,7 +45,7 @@ import { opencode } from "../agent-harness/opencode.ts";
 import {
   PROVIDER_IDENTITY_VARIABLE,
   PROVIDER_MODEL_VARIABLE,
-} from "../../skills/drive-pr/scripts/lib/identity.ts";
+} from "./provider-variables.ts";
 
 /**
  * The variable the wrapper hands a resolved credential to its supervisor

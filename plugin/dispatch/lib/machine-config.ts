@@ -260,7 +260,6 @@ export interface MachineConfig extends MachineFile {
 }
 
 const DEFAULTS = {
-  maxPerAccount: 2,
   intervalMs: 5 * 60_000,
   wallBackoffMs: 60 * 60_000,
   runtimeTimeoutMs: 60_000,
@@ -272,7 +271,7 @@ const DEFAULTS = {
   unclaimedAfterMs: 15 * 60_000,
 } as const;
 
-const TOP_KEYS = [
+export const TOP_KEYS = [
   "hub",
   "runtime",
   "process",

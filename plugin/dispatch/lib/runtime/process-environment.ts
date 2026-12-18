@@ -19,6 +19,7 @@ import {
   type HarnessName,
   harnessOrDefault,
 } from "../../../shared/agent-harness/index.ts";
+import { isSearchPath } from "../../../shared/machine-file/values.ts";
 import { isBlockedVariable } from "../../../shared/machine-file/blocked-variable.ts";
 import { isMapping } from "../../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
@@ -99,15 +100,6 @@ function isMemoryMax(value: unknown): value is string {
   const amount = BigInt(value.replace(/[KMGT%]$/, ""));
   if (value.endsWith("%")) return amount >= 1n && amount <= 100n;
   return amount * (MEMORY_UNITS[value.slice(-1)] ?? 1n) < 2n ** 64n;
-}
-
-/** A search path of absolute directories on one line. */
-function isSearchPath(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    !/[\r\n\0]/.test(value) &&
-    value.split(delimiter).every(isAbsolute)
-  );
 }
 
 /** The machine file's `process.tasks_max` and `process.memory_max`. */

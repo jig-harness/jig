@@ -7,4 +7,5 @@ The machine file is read by one shared reader that skills and tools load without
 ### Changed
 
 - `jig budget`, the `do-item` start rules and Linear credential command, the `audit` skill's machine-layer check and the procedure grants read the machine file (`~/.jig/dispatch.yaml`) through a shared reader (`plugin/shared/machine-file/`). It reads accounts, provider accounts, credential settings, worker roles, served people and repositories, and leaves every key it does not read alone, so a file that also carries the dispatcher's keys reads without error.
-- The `audit` skill's machine-layer fact no longer reports a problem in the dispatcher's local override file (`dispatch.local.yaml`); the dispatcher still reports it.
+- The `audit` skill checks the shared settings in `dispatch.yaml`. The dispatcher continues to report invalid dispatcher-only settings, unknown top-level keys and problems in `dispatch.local.yaml`.
+- The shared reader refuses an unsupported `runtime` value and a `process.path` that is not a list of absolute directories, as the dispatcher does.

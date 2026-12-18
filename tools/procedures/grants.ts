@@ -59,7 +59,7 @@ import {
   type MachineAccount,
   type MachineFile,
   machineFilePath,
-  readMachineFile,
+  parseMachineFileText,
 } from "../../plugin/shared/machine-file/config.ts";
 import {
   type Checked,
@@ -605,8 +605,8 @@ function routeOf(
 /**
  * The machine file as `readMachineFile` reads it, when it is one this user
  * alone decides. It may lie in a checkout, as a host's own configuration often
- * does. The owner and mode are examined on a descriptor held over the read,
- * and the path must name that same, unchanged file afterwards, so nothing that
+ * does. The owner and mode are examined on a descriptor held over the read, the
+ * text is read from that descriptor, and the path must name that same, unchanged file afterwards, so nothing that
  * was put in its place in between is believed.
  */
 function ownMachineConfig(file: string): Denied<MachineFile> {
@@ -622,20 +622,17 @@ function ownMachineConfig(file: string): Denied<MachineFile> {
         const unsafe = unsafeFile(fstatSync(fd));
         if (unsafe !== null)
           return denied(`the machine file ${file} ${unsafe}`);
-        const config = readMachineFile(file);
+        const text = readFileSync(fd, "utf8");
         const after = statSync(file, { bigint: true });
         const same = (
           ["dev", "ino", "uid", "mode", "size", "mtimeNs", "ctimeNs"] as const
         ).every((field) => held[field] === after[field]);
         if (!same)
           return denied(`the machine file ${file} changed while it was read`);
-        if (!config.ok)
-          return denied(
-            `the machine file does not read: ${config.failure.reason}`,
-          );
-        return config.value === null
-          ? denied(`there is no machine file at ${file}`)
-          : ok(config.value);
+        const config = parseMachineFileText(text, file);
+        return config.ok
+          ? ok(config.value)
+          : denied(`the machine file does not read: ${config.failure.reason}`);
       } finally {
         closeSync(fd);
       }

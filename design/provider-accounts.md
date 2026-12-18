@@ -444,7 +444,7 @@ credential_timeout: 10s
 
 The contract of the command:
 
-- It is an argument list, run without a shell. Jig appends the reference as
+- It is an argument list, run without a shell (on Windows, a `.cmd` or `.bat` shim runs through `cmd`, so use a direct executable to keep that guarantee). Jig appends the reference as
   the last argument, as one argument, so a quote or other shell character in a reference is not interpreted. The loader itself refuses a reference with whitespace in it, so address a vault item whose name has a space by its item ID, which 1Password's reference syntax accepts in place of the name.
 - Its first word is a bare program name, looked up on `PATH`, or an absolute
   path; the loader refuses a relative path (`./op`, `bin/op`). It runs in the
@@ -461,10 +461,12 @@ The contract of the command:
 - Its standard output is the value. One trailing newline is removed. A value
   that is empty, holds a newline or a null character inside it, is under 8 characters (UTF-16 code units, as the masking counts them) or is over 4 KiB is refused.
 - It succeeds with exit 0 within `credential_timeout` (10 seconds by
-  default). A non-zero exit or an empty value is `unauthorized` for that
-  account: the credential is missing, expired or refused. The account is held
+  default). A non-zero exit or an empty value is `credential-command` for that
+  account: the credential is missing, expired or unusable, and a recognized
+  rate-limit exit is `credential-rate-limited`. The account is held
   with the reason, the dispatcher raises one host need for the account, and an
-  account on another provider keeps launching. A timeout is `unreachable`: the
+  account on another provider keeps launching. Only the provider's own refusal
+  of a resolved credential is the separate `unauthorized` hold. A timeout is `unreachable`: the
   launch waits for the next tick, as for any system that did not answer.
 - Jig resolves it **once per launch**, in the launch's wrapper, and keeps the
   value only in the wrapper's memory, its supervisor's and the pass's

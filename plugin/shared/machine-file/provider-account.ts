@@ -49,7 +49,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { harnessNamed } from "../agent-harness/index.ts";
-import { MODEL_TOKEN_PATTERN } from "../../skills/do-item/scripts/lib/routing-fields.ts";
+import { MODEL_TOKEN_PATTERN } from "./routing-tokens.ts";
 import { isMapping } from "../config-layers.ts";
 import { maskCredentialShapes } from "../credentials.ts";
 import { ok } from "../outcome.ts";
