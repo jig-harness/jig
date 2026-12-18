@@ -23,7 +23,7 @@ import {
   PHONE,
   TIMEOUT,
 } from "./browser-suite.ts";
-import { type Container, ICON_SETS } from "./src/icons.ts";
+import { type Container, ICON_SETS } from "../src/icons.ts";
 
 const { browserIt, requireBrowser, served } = await browserSuite();
 

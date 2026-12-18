@@ -11,7 +11,7 @@ import { ok as assert } from "node:assert/strict";
  * earlier storage shape keeps it. No token reaches the dashboard's server.
  */
 import { describe, expect } from "bun:test";
-import type { LineNeed } from "../plugin/dispatch/lib/dashboard-contract.ts";
+import type { LineNeed } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { settled, shows, until } from "./browser-page.ts";
 import {
   card,
@@ -25,8 +25,8 @@ import {
   sendOpener,
 } from "./browser-send-page.ts";
 import { browserSuite, TIMEOUT } from "./browser-suite.ts";
-import { PICK_DIGESTS } from "./fixture-picks.ts";
-import { fixture } from "./fixtures.ts";
+import { PICK_DIGESTS } from "../fixture-picks.ts";
+import { fixture } from "../fixtures.ts";
 
 const suite = await browserSuite();
 const { browserIt } = suite;

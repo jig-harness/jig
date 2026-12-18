@@ -5,8 +5,10 @@
 # blank line ends the group. The lint fails on an entry without a reason and
 # on one that suppresses no finding: delete such an entry.
 #
-# The merge waits for the gate set and the drive-pr suite through `gates`, so
+# The merge waits for the gate set, and for the drive-pr suite and the
+# dashboard browser suite on changes that select them, through `gates`, so
 # they run per change; the CI hold runs them once per review rather than on
 # every push.
 heavy-per-change .github/workflows/gates.yml gate-set
 heavy-per-change .github/workflows/gates.yml drive-pr-suite
+heavy-per-change .github/workflows/gates.yml dashboard-browser-suite

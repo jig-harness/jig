@@ -1,4 +1,4 @@
-import { queued, drive } from "./fixture-line.ts";
+import { queued, drive } from "../fixture-line.ts";
 /**
  * What a person opens and copies on the page, in a real browser against the
  * real server: folds and log rows by keyboard, hints on hover, tap and focus,

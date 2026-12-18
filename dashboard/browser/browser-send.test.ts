@@ -13,17 +13,17 @@ import { ok as assert } from "node:assert/strict";
  * `browser.test.ts`'s header.
  */
 import { describe, expect } from "bun:test";
-import type { LineNeed } from "../plugin/dispatch/lib/dashboard-contract.ts";
-import { decisionOf } from "../plugin/dispatch/lib/line-decision.ts";
+import type { LineNeed } from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import { decisionOf } from "../../plugin/dispatch/lib/line-decision.ts";
 import {
   frameStationDecision,
   type StationFacts,
-} from "../plugin/shared/decisions/station.ts";
-import { dispatcherDecisionDigest } from "../plugin/shared/decisions/station-digest.ts";
-import { parseAnswerComment } from "../plugin/skills/drive-pr/scripts/lib/answer-forms.ts";
-import { stationItem } from "../plugin/dispatch/lib/station-answers.ts";
-import { fixture } from "./fixtures.ts";
-import { PICK_DIGESTS } from "./fixture-picks.ts";
+} from "../../plugin/shared/decisions/station.ts";
+import { dispatcherDecisionDigest } from "../../plugin/shared/decisions/station-digest.ts";
+import { parseAnswerComment } from "../../plugin/skills/drive-pr/scripts/lib/answer-forms.ts";
+import { stationItem } from "../../plugin/dispatch/lib/station-answers.ts";
+import { fixture } from "../fixtures.ts";
+import { PICK_DIGESTS } from "../fixture-picks.ts";
 import { settled, shortControls, shows, until } from "./browser-page.ts";
 import {
   type FakeAnswer,
