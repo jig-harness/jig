@@ -103,6 +103,8 @@ export function separateSuitesOf(root: string): string[] {
   return separateSuites(validDocument(root));
 }
 export const SKIP_SEPARATE_ENV = "JIG_GATES_SKIP_SEPARATE_SUITES";
+/** Set to "1" in CI's gate-set checks leg where the dedicated `packages` job runs `bun run packages`. */
+export const SKIP_PACKAGES_ENV = "JIG_GATES_SKIP_PACKAGES";
 
 /**
  * The suite patterns this platform and environment leave out of the test
@@ -633,8 +635,16 @@ export function gateRun(
             throw unreadable;
           },
         };
+  const skipPackages = !fast && env[SKIP_PACKAGES_ENV] === "1";
+  if (skipPackages)
+    notes.push(
+      `packages step skips (see scripts/gates.ts): ${SKIP_PACKAGES_ENV}=1`,
+    );
+  const stages = plan(fast, test, part).filter(
+    (stage) => !skipPackages || stage.name !== "bun run packages",
+  );
   return {
-    stages: plan(fast, test, part),
+    stages,
     notes,
     dispatch: false,
   };

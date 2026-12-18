@@ -1,4 +1,5 @@
 /** Whether a worker's proposal answers exactly the page its order was handed. */
+import { isRecord } from "../../../lib/record.ts";
 import type { Fault } from "./review-faults.ts";
 import { findingsIn, frameIssues } from "./review-frames.ts";
 import { type Finding, nameOf } from "./review-inventory.ts";
@@ -25,6 +26,17 @@ export interface Refusal {
 
 export const outcomesOf = (payload: Fields): Finding[] =>
   findingsIn(payload.threadOutcomes, payload.summaryOutcomes);
+
+/** The threads a proposal answers `needs-human`: only a person may settle them. */
+export const awaitingPerson = (payload: Fields): Finding[] =>
+  findingsIn(
+    Array.isArray(payload.threadOutcomes)
+      ? payload.threadOutcomes.filter(
+          (t) => isRecord(t) && t.disposition === "needs-human",
+        )
+      : [],
+    [],
+  );
 
 const isThread = (f: Finding) => f.kind === "thread";
 const ids = (findings: readonly Finding[]) =>

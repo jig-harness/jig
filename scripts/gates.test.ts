@@ -1596,13 +1596,9 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
     ),
   ).toBe(false);
   // Protocol exit-contract check stays in gate-set; `gates` waits for all separate jobs.
-  expect(jobs.gates?.needs).toEqual([
-    "areas",
-    "gate-set",
-    "drive-pr-suite",
-    "procedures-suite",
-    "formal-proofs",
-  ]);
+  const required =
+    "areas gate-set drive-pr-suite procedures-suite formal-proofs packages";
+  expect(jobs.gates?.needs).toEqual(required.split(" "));
 });
 
 test("the workflow selects jobs by area names the change-area catalog defines", async () => {

@@ -670,23 +670,21 @@ test("on Jig's catalog a protocol change also runs the packages that depend on i
   const paths = testsOf(plan.matrix).flatMap(
     (leg) => leg.paths?.split(" ") ?? [],
   );
-  expect(paths).toEqual(
-    expect.arrayContaining([
-      `./${"packages"}/dispatcher/`,
-      "./tools/packages/",
-    ]),
-  );
+  // The packages' own replays run under the package gate, not these legs.
+  expect(paths).toContain("./tools/packages/");
+  expect(paths).not.toContain(`./${"packages"}/dispatcher/`);
 });
 
 test("on Jig's catalog negative controls still select real importers, drive-pr spawns and cross-boundary imports", () => {
-  // 1. A test importing a package's replay handler.
+  // 1. A package's replay test importing its handler is the package gate's,
+  // never the root suite's.
   expect(
     testReach(
       [pkgFile("dispatcher", "src/handlers/route-work-order.ts")],
       tracked,
       cachedReader,
     ).tests,
-  ).toContain("packages/dispatcher/replay/route-work-order.test.ts");
+  ).not.toContain(`${"packages"}/dispatcher/replay/route-work-order.test.ts`);
   // 2. Real drive-pr tests spawning drive.ts.
   const driveReach = testReach(
     [`plugin/skills/drive-pr/scripts/${"drive"}.ts`],

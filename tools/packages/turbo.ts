@@ -123,10 +123,10 @@ export interface RunResult {
   output: string;
 }
 
-/** The cache line of each task in turbo's output. */
+/** The cache line of each task in turbo's output (ANSI sequences stripped). */
 export function parseCache(output: string): Record<string, string> {
   const statuses: Record<string, string> = {};
-  for (const m of output.matchAll(
+  for (const m of Bun.stripANSI(output).matchAll(
     /^(@?[\w./-]+):([\w-]+): cache (hit|miss|bypass)\b/gm,
   ))
     statuses[`${m[1]}#${m[2]}`] = (m[3] ?? "").toUpperCase();
