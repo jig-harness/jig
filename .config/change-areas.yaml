@@ -824,7 +824,7 @@ areas:
   # same dependents from the package manifests, and a consumer never implies
   # another consumer.
   package-protocol:
-    title: "Stand-in shared protocol (internal, no release line)"
+    title: "Shared protocol: the hosted hub contract and stand-in messages (internal, no release line)"
     category: library
     paths: ["packages/protocol/**"]
     workspace: ["packages/protocol"]
@@ -832,7 +832,24 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/"
+      # tools/design holds the contract check, which holds the declarations
+      # to the frozen schemas and compares the generated validators.
+      ownTests: "bun run test ./tools/packages/ ./packages/protocol/ ./tools/design/"
+
+  # The frozen hub contract (schemas, fixtures, traces, registry) is documentation
+  # by path, but the portable declarations under packages/protocol must still
+  # reproduce it: an edit here selects the contract check, so a contract change
+  # made on this side alone fails the same comparison as one made in the package.
+  hub-protocol-frozen:
+    title: "Frozen hosted hub protocol documents (compared with the portable declarations)"
+    category: library
+    paths: ["design/hub-protocol/**"]
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/design/ ./packages/protocol/"
 
   package-harness:
     title: "Stand-in local harness package"

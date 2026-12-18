@@ -42,6 +42,8 @@ on:
   workflow_run:
     workflows: [gates]
     types: [completed]
+    # The run's head branch: gates also runs on pushes to hub-1.0, the
+    # hosted-Hub program's integration branch, and those start no tag job.
     branches: [main]
   schedule:
     - cron: "23 */6 * * *"

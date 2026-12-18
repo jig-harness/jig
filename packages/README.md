@@ -7,7 +7,8 @@ exercise before any real runtime is built on top of them: a shared contract,
 the packages that consume it, handlers with proofs, and a map of who
 releases what.
 
-**These are stand-ins.** Each package's source is a few lines that print which
+**These are stand-ins**, except for the hosted hub contract in `protocol`
+(below). Each other package's source is a few lines that print which
 protocol it was built against. When the real packages land (the standalone
 harness, the hub server, the app, the dispatcher and the integration runtime,
 as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)
@@ -16,7 +17,7 @@ names, the boundary map and the tasks, so the checks carry over.
 
 | Package | Stand-in for | Release line |
 | --- | --- | --- |
-| `protocol` | The shared message contract. Internal to the build; installs and releases nothing. | none |
+| `protocol` | The shared message contract: the hosted hub contract's declarations, and the stand-in messages the other packages print. Internal to the build; installs and releases nothing. | none |
 | `harness` | The standalone local harness. | `harness-v` |
 | `hub` | The hub server. | `hub-v` |
 | `app` | The dashboard the hub serves. | `hub-v` |
@@ -35,7 +36,8 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   `bun run replay` for the dispatcher). [Turborepo](../GLOSSARY.md#turborepo) only orders them and reuses
   results; no script needs it.
 - `protocol` has a `generate` step that writes `generated/messages.ts` from
-  `schema/messages.json`. Under Turborepo, `dependsOn: ["generate", "^generate"]`
+  `schema/messages.json`, and the hosted hub contract (next section) under
+  `generated/contract/`. Under Turborepo, `dependsOn: ["generate", "^generate"]`
   runs it once before any package's `typecheck`, `build` or `replay`; when a
   package script runs on its own outside Turborepo, `tools/packages/task.ts`
   still runs the generator first, and removes any file in `generated/` it no
@@ -56,6 +58,69 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
 Outputs (`dist/`, `generated/`, `.evidence/`, Turborepo's `.turbo/`) are
 ignored by git. They must stay ignored: an output that is tracked becomes an
 input of the task that made it, and the cache stops matching.
+
+## The hosted hub contract
+
+`protocol/src/contract/` declares every message of the hosted hub's
+protocol once, in [TypeBox](../GLOSSARY.md#typebox): one module per schema
+document (`definitions/`, split into parts by size) and the operation
+registry (`registry/`). The declarations use only builders that emit plain
+Draft 2020-12 JSON Schema, plus two helpers in `portable.ts`: `OneOf`
+(exactly one branch holds, which TypeBox's union does not say) and
+`OpaqueMap` (keys that are data and pass through unchanged).
+
+`generate` refuses the whole contract, before writing anything, on a
+definition or field name that collides with another in the same scope,
+breaks the lower camel case rule or takes a name the generated modules
+declare (`Check`, `DefinitionName`), an object that admits unknown keys,
+fields outside a closed object, a schema that declares no type and so
+admits any value, a list without the schema of its items, an integer
+without bounds inside the safe range (a larger value loses precision when
+parsed, in a bound or in a literal), a keyword or TypeBox feature with no
+JSON Schema meaning (a default, a codec, a refinement, a JavaScript-only
+type), a keyword whose value is out of shape (a negative count, a
+non-schema child), a refinement of a field its object does not declare, a
+reference that resolves nowhere and a registry entry out of shape (a
+message kind without its schema reference, or one that differs from the
+kind its definition fixes). It then
+writes, under `generated/contract/`:
+
+- `schemas/`: one JSON Schema file per document, and `registry.json`;
+- `validators/`: one module per definition, compiled ahead of time, so a
+  reader validates without generating code at run time, and
+  `validators.ts`, which indexes them and adds a type guard per definition;
+- `types.ts`: one type per definition, where an optional field is `?:`
+  and a nullable one also allows `null`, so omitted and null stay apart.
+  A type holds each field's shape only: the correlations between fields
+  (a key with its fingerprint, exactly one of several combinations) are
+  enforced by the validators, so a value built from a type is checked with
+  its validator before it is sent;
+- `chapters/`: one Markdown chapter per document, listing the operations
+  and shared frames whose messages it holds (requests, replies, alternate
+  replies, feed events and sub-operations) and each definition's fields,
+  presence and bounds, with a section per branch of an inline union.
+
+Readers import `@jig/protocol/contract`. The declarations must reproduce
+the frozen contract in [design/hub-protocol/schemas/](../design/hub-protocol/schemas/),
+which `bun tools/design/verify-hub-contract.ts` checks: it regenerates
+(the tracked tree must stay unchanged and every output, the generator's
+whole inventory, must be ignored and match a second run), compares each
+generated schema with the frozen one (the two file sets must match), and
+runs the [fixtures](../design/hub-protocol/fixtures/), the trace examples
+and samples derived from them through both the reviewed schemas (with Ajv)
+and the generated validators, each on its own copy of the value. The two
+must agree on every fixture and trace (a rejected fixture must fail for
+its recorded keyword and path), refuse every hostile sample
+(an unknown key beside or in place of a known one, an omitted required
+field, null where it is not allowed, a number sent as a string, an integer
+past its bound or 2^53) and accept opaque map keys without changing the
+value. A definition no example holds gets a value built from its schema,
+kept only when the reviewed schema accepts it.
+
+To change the contract, edit the frozen schemas and the declarations
+together, refresh the [contract input set](../GLOSSARY.md#contract-input-set)
+with `bun tools/design/verify-hub-freeze.ts --write`, and run the contract
+check.
 
 ## The boundary map
 
