@@ -588,8 +588,17 @@ little:
   [`.config/ai-review.yaml`](.config/ai-review.yaml) protects get their
   independent review on the merge into main, whose ruleset keeps the AI-review
   check.
-- `drive.max_rounds` is 4: a drive stops after four rounds and a person
-  finishes the rest.
+- `drive.max_total_rounds` is 12, the pull request's round ceiling across
+  every launch, re-arm and takeover (the default is 8). A drive keeps
+  drive-pr's default round budget, its structural-churn brake
+  (`drive.churn_rounds`, default 4) and its divergence and stall stops.
+- The decline ladder in `.config/review-triage.yaml` fixes every finding the
+  triage rubric accepts in rounds 1 and 2. From round 3 it keeps only `high`
+  and `blocker` findings, regressions the pull request's own fixes caused,
+  and security and data-integrity findings; every other finding is declined,
+  `deferred` to a follow-up issue when the work is owed
+  ([ADR-0025](docs/adr/ADR-0025-deferred-findings-stay-outside-epic-scope.md))
+  and `wont-fix` otherwise.
 - `gates.single_file_test_cap: warn` makes a test file over the 90 s
   single-file cap a warning (`scripts/test-durations.ts`); main leaves the
   field unset, which fails the run. The slow-tests baseline still only
@@ -600,8 +609,10 @@ little:
   are the setup's requirements, not enforced settings.
 
 Merging a branch does not restore main's values, so the merge-back pull request
-has to: it restores main's `drive.max_rounds` and removes
-`gates.single_file_test_cap` from `.config/jig.yaml`, and it drops the branch
+has to: it removes `drive.max_total_rounds` and
+`gates.single_file_test_cap` from `.config/jig.yaml`, restores main's bands in
+`.config/review-triage.yaml` with their test
+(`scripts/review-triage-config.test.ts`), and it drops the branch
 from the `push` list of `gates.yml` and from `PR_TRIGGERS` in
 `scripts/gates-workflow-contract.ts` (the contract tests follow that
 constant). Retiring the branch also removes the `pull_requests.base_rules`
