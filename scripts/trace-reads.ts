@@ -108,9 +108,9 @@ const PROC_INDIRECT =
   /^\/proc\/(?:self|thread-self|\d+)(?:\/task\/\d+)?\/(?:(?:cwd|root)(?:\/|$)|fd\/\d+\/)/;
 const LINE = /^(\d+)\s+(?:<\.\.\. (\w+) resumed>|(\w+)\()(.*)$/;
 /**
- * What strace writes when it detaches from a process still running at the end
- * of the trace: the call it was in already printed its arguments on its
- * `<unfinished ...>` line, so the marker adds no access.
+ * What strace writes when it detaches from a process still running: it only
+ * does so when it is itself ended before its tracees, so the trace stops short
+ * of whatever that process went on to read.
  */
 const DETACHED = /^\d+\s+\?\?\?\( <detached \.\.\.>\s*$/;
 /** A path named relative to a descriptor: `AT_FDCWD` bare or annotated, or an annotated descriptor. */
@@ -447,7 +447,11 @@ export function parseTrace(log: string, root: string): ParsedTrace {
   for (const text of log.split("\n")) {
     const line = lineOf(text);
     if (line) reader.read(line);
-    else if (text.trim() && !DETACHED.test(text)) unread.push(text);
+    else if (DETACHED.test(text))
+      reader.blind.add(
+        "strace detached from a process still running, so the trace ends before the check's reads do",
+      );
+    else if (text.trim()) unread.push(text);
   }
   reader.finish();
   if (unread.length)

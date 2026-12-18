@@ -211,7 +211,7 @@ describe("parsing a trace", () => {
     ]);
   });
 
-  test("strace's mark of a process it detached from is no unread line", () => {
+  test("strace's mark of a process it detached from makes the trace incomplete", () => {
     const parsed = parseTrace(
       [
         `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY <unfinished ...>`,
@@ -220,12 +220,14 @@ describe("parsing a trace", () => {
       ].join("\n"),
       ROOT,
     );
-    expect(parsed.blind).toEqual([]);
     expect(parsed.accesses).toHaveLength(1);
-    // Anything else shaped like it is still reported.
-    expect(parseTrace(`10 ???( <something else ...>`, ROOT).blind).toHaveLength(
-      1,
-    );
+    expect(parsed.blind).toEqual([
+      "strace detached from a process still running, so the trace ends before the check's reads do",
+    ]);
+    // The mark is its own finding, not an unread line.
+    expect(parseTrace(`10 ???( <something else ...>`, ROOT).blind).toEqual([
+      'the trace held 1 line(s) the audit could not read, the first: "10 ???( <something else ...>"',
+    ]);
   });
 });
 
