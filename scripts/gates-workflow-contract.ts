@@ -96,17 +96,26 @@ export function nightlyEnvAllowed(
   nightly = false,
   extra: Record<string, RegExp> = {},
 ): boolean {
-  if (env === undefined) return true;
+  const requiredKeys = Object.keys(extra);
+  if (env === undefined) return requiredKeys.length === 0;
   if (typeof env !== "object" || env === null || Array.isArray(env))
     return false;
+  const record = env as Record<string, unknown>;
   const allowed = nightly ? { ...NIGHTLY_ENV[scope], ...extra } : extra;
-  if (Object.keys(allowed).length === 0) return Object.keys(env).length === 0;
-  return Object.entries(env).every(([name, value]) => {
-    const shape = allowed[name];
-    return (
-      shape !== undefined && typeof value === "string" && shape.test(value)
-    );
-  });
+  if (Object.keys(allowed).length === 0)
+    return Object.keys(record).length === 0;
+  return (
+    requiredKeys.every(
+      (name) =>
+        typeof record[name] === "string" && extra[name]?.test(record[name]),
+    ) &&
+    Object.entries(record).every(([name, value]) => {
+      const shape = allowed[name];
+      return (
+        shape !== undefined && typeof value === "string" && shape.test(value)
+      );
+    })
+  );
 }
 
 /**
