@@ -204,14 +204,18 @@ test("the touched area's suites run once, even with nested directories", () => {
 
 test("a test outside the touched areas that depends on the change runs too", () => {
   const root = fixture();
-  put(root, "tools/shared.ts");
-  put(root, "design/uses-shared.test.ts", 'import "../tools/shared.ts";\n');
+  put(root, "tools/launcher/shared.ts");
+  put(
+    root,
+    "design/uses-shared.test.ts",
+    'import "../tools/launcher/shared.ts";\n',
+  );
   git(root, "add", ".");
   git(root, "commit", "-qm", "a dependent test");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
-  put(root, "tools/shared.ts", "export const changed = true;\n");
+  put(root, "tools/launcher/shared.ts", "export const changed = true;\n");
   expect(testNames(gateRun(false, undefined, root, {}))).toEqual([
-    "bun run test ./tools/ ./design/uses-shared.test.ts",
+    ["bun run test", ...TOOLS_TESTS, "./design/uses-shared.test.ts"].join(" "),
   ]);
 });
 
