@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { askCommand } from "../../../ask/cli.ts";
 import { sendCommand } from "../../../send/cli.ts";
 import { readArguments } from "../../do-item/scripts/lib/start-command.ts";
-import { SEND_VERBS } from "../../../send/lib/verb-values.ts";
+import { SEND_VERBS } from "../../../shared/send-verb-values.ts";
 import { STATION_OPTIONS } from "../../../shared/decisions/station.ts";
 import { isVerb, parseRequest } from "../../../send/lib/verbs.ts";
 import { checkKey, parseAddress, STATIONS } from "../../../shared/address.ts";

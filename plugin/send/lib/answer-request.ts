@@ -14,7 +14,7 @@ import {
   answerKeyFault,
   answerTextFault,
 } from "../../skills/drive-pr/scripts/lib/answer-comment.ts";
-import { ANSWER_ARGS } from "./verb-values.ts";
+import { ANSWER_ARGS } from "../../shared/send-verb-values.ts";
 
 /** The answer flags `jig send` takes, as its command line parsed them. */
 export interface AnswerFlags {

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { checkedRecords } from "../../shared/records/steward-record-check.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
 import {
   backlogHash,
-  checkedRecords,
   recordBelongsToDigest,
   rearmableBySteward,
   stewardBudgetSpent,

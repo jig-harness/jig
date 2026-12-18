@@ -17,6 +17,7 @@
  * bucket (`floor(now / no-movement threshold)`): an item crossing the
  * threshold changes the hash when it crosses, even when no item changed.
  */
+import { byCodeUnit } from "../../shared/code-unit-order.ts";
 import { hashOf } from "../../shared/priorities/hash.ts";
 import type { SnapshotItem } from "../../shared/priorities/snapshot.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
@@ -388,12 +389,6 @@ function stalledKeys(input: DigestInput): string[] {
     )
     .map((i) => i.key)
     .sort(byCodeUnit);
-}
-
-/** The order of two strings by code unit: the same on every host, whatever its locale. */
-export function byCodeUnit(a: string, b: string): number {
-  if (a === b) return 0;
-  return a < b ? -1 : 1;
 }
 
 /** What the next review carries forward from this one: each item's stage and wait, and since when. */

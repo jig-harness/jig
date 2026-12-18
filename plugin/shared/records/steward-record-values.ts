@@ -14,10 +14,7 @@
  * Nothing here imports anything but types, so the chapter's generator reads
  * the tables without loading the dispatcher.
  */
-import type {
-  CONCLUDED_MAX,
-  StewardCause,
-} from "../../shared/closing-report.ts";
+import type { CONCLUDED_MAX, StewardCause } from "../closing-report.ts";
 
 /** A value of one of the tables, with what it means to a reader that meets it. */
 export interface StewardValue {
