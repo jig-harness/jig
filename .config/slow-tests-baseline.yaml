@@ -10,12 +10,24 @@
 # is split or runs under the cap.
 version: 1
 files:
+  - path: dashboard/browser/browser-cards.test.ts
+    issue: "#3606"
+    reason: "Browser dashboard card suite reaches ~89-91 s in CI including browser startup."
+  - path: dashboard/browser/browser-keys.test.ts
+    issue: "#3606"
+    reason: "Browser dashboard keyboard suite takes ~95-102 s in CI."
+  - path: dashboard/browser/browser.test.ts
+    issue: "#3606"
+    reason: "Browser dashboard suite takes ~152-191 s in CI."
   - path: plugin/__tests__/scheduled-upgrade.test.ts
     issue: "#3607"
     reason: "Scheduled upgrade integration suite takes ~139-203 s in CI."
   - path: plugin/__tests__/upgrade-doctor.test.ts
     issue: "#3607"
     reason: "Upgrade doctor integration suite takes ~93-126 s in CI."
+  - path: plugin/dispatch/__tests__/board-tick.test.ts
+    issue: "#3606"
+    reason: "Dispatch board-tick suite takes ~90-99 s in CI."
   - path: plugin/dispatch/__tests__/failed-rearm.test.ts
     issue: "#3604"
     reason: "Dispatch failed-rearm integration suite takes ~82-122 s in CI."
@@ -34,6 +46,9 @@ files:
   - path: plugin/dispatch/__tests__/notices-retire.test.ts
     issue: "#3604"
     reason: "Dispatch notices-retire suite takes ~127-187 s in CI."
+  - path: plugin/dispatch/__tests__/notify.test.ts
+    issue: "#3606"
+    reason: "Dispatch notify suite takes ~90-101 s in CI."
   - path: plugin/dispatch/__tests__/pickup.test.ts
     issue: "#3604"
     reason: "Dispatch pickup integration suite takes ~193-199 s in CI."
@@ -76,3 +91,9 @@ files:
   - path: plugin/skills/drive-pr/__tests__/drive-pr-round.test.ts
     issue: "#3605"
     reason: "drive-pr round suite takes ~88-94 s in CI."
+  - path: plugin/skills/resolve-conflicts/__tests__/check-resolution.test.ts
+    issue: "#3606"
+    reason: "Resolve-conflicts check-resolution suite takes ~90-92 s in CI."
+  - path: tools/design/hub-release-baseline.test.ts
+    issue: "#3606"
+    reason: "Hub release baseline suite takes ~90-98 s in CI."
