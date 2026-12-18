@@ -28,6 +28,7 @@
 // On the nightly run, which names its known-failure baseline in the
 // environment, the report is also classified against that baseline, and a run
 // that failed on recorded tests alone passes (scripts/nightly/invocation.ts).
+import { spawnSync } from "node:child_process";
 import { availableParallelism } from "node:os";
 import {
   existsSync,
@@ -48,11 +49,8 @@ import {
   capturedCommand,
   settle,
   withoutNightlyEnv,
-} from "./nightly/invocation.ts";
-import {
-  recordTestFailures,
   withoutSelectionAuditEnv,
-} from "./selection-audit/records.ts";
+} from "./nightly/invocation.ts";
 import {
   checkTestDurations,
   shouldCheckDurations,
@@ -431,7 +429,22 @@ if (import.meta.main)
         lockEnv(process.env, process.platform, extra),
       );
       const status = nightly ? settle(ran, { report, tail }) : ran;
-      if (!nightly && status !== 0) recordTestFailures(report, process.env);
+      if (!nightly && status !== 0) {
+        // A separate process, so a passing run never loads the audit's modules.
+        const recorded = spawnSync(
+          process.execPath,
+          [
+            join(import.meta.dir, "selection-audit", "record-test-failures.ts"),
+            report,
+          ],
+          { env: process.env, encoding: "utf8" },
+        );
+        // The record is best-effort; a failed write is named, never fatal.
+        if (recorded.status !== 0)
+          console.error(
+            `selection-audit failure record not written: ${recorded.stderr.trim().slice(-400)}`,
+          );
+      }
       return suiteStatus(status, report, nightly);
     } finally {
       rmSync(work, { recursive: true, force: true });

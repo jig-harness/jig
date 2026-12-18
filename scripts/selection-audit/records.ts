@@ -23,6 +23,7 @@ import {
 import { keyId } from "../../tools/packages/select.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
 import { outcomes } from "../nightly/classify.ts";
+import { withoutSelectionAuditEnv } from "../nightly/invocation.ts";
 import {
   parseRunJobList,
   readResults as readNightlyResults,
@@ -34,6 +35,7 @@ export {
   extractPackageFailures,
   type PackageTaskFailure,
   recordPackageFailures,
+  withoutSelectionAuditEnv,
 };
 
 /** Explicit override listing failed producer (job) names, for local runs. */
@@ -78,16 +80,6 @@ type Env = Record<string, string | undefined>;
 /** Code-point ordering so sorted listings never depend on the host locale. */
 const compareText = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
-
-/** Strip the audit-results directory and failed-job names so nested test subprocesses never write into CI's folder or read CI's jobs. */
-export function withoutSelectionAuditEnv<T extends Env>(env: T): T {
-  const clean = { ...env };
-  delete clean[AUDIT_RESULTS_ENV];
-  delete clean[FAILED_JOBS_ENV];
-  delete clean[DOWNLOAD_ENV];
-  delete clean[AUDIT_PRODUCER_ENV];
-  return clean;
-}
 
 /** Normalize a repository-relative test path (forward slashes, no leading `./`). */
 export function normalizePath(path: string): string {
