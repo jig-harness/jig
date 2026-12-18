@@ -201,7 +201,6 @@ export async function buildPage(): Promise<Record<string, string>> {
       format: "iife",
       minify: true,
       metafile: true,
-      define: { "process.env.NODE_ENV": '"production"' },
       tsconfig: join(ROOT, "dashboard/tsconfig.json"),
     }),
     buildStyles(),

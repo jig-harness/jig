@@ -19,3 +19,9 @@ tools:
         with: bun-version
       # `jig doctor` fails a Bun older than the one Jig tests.
       - { files: plugin/runtime/doctor.ts, pattern: '^const TESTED_BUN = "(.+)";$' }
+      - { files: plugin/hub/Containerfile, pattern: '^ARG BUN_VERSION=(\S+)$' }
+    exceptions:
+      - file: package.json
+        json: devDependencies.@types/bun
+        value: "1.4.4"
+        reason: the @types/bun package for Bun 1.5.0 is not published yet

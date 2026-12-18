@@ -3,7 +3,7 @@
 # release (podman, else docker) and never pushes it; the resident job runs
 # it with the settings file mounted read-only at /run/jig-hub/settings.yaml
 # and the database directory mounted read-write at its own path.
-ARG BUN_VERSION=1.4.4
+ARG BUN_VERSION=1.5.0
 FROM docker.io/oven/bun:${BUN_VERSION}-slim
 COPY . /opt/jig/plugin
 # The run names the hub's own uid and gid (--user); this is the default.

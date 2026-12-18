@@ -66,7 +66,7 @@ import {
 } from "./scheduler.ts";
 
 /** The Bun Jig tests with: `mise.toml`'s, kept equal by `bun run pins`. */
-const TESTED_BUN = "1.4.4";
+const TESTED_BUN = "1.5.0";
 
 const pass = (id: string, detail: string): DoctorCheck => ({
   id,

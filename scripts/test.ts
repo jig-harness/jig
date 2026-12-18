@@ -103,6 +103,7 @@ const VALUE_OPTIONS = new Set([
   "--retry",
   "--reporter",
   "--reporter-outfile",
+  "--reporter-junit-suites",
   "--coverage-reporter",
   "--coverage-dir",
   "--path-ignore-patterns",
@@ -112,6 +113,10 @@ const VALUE_OPTIONS = new Set([
   "--loader",
   "--conditions",
   "--max-concurrency",
+  "--parallel-delay",
+  "--files-from",
+  "--environment",
+  "--globals",
   "--shard",
   "--seed",
   "--timings",
@@ -366,6 +371,10 @@ export function lockEnv(
     ...withoutSelectionAuditEnv(
       withoutLeakyGitEnv(withoutDurationEnv(withoutNightlyEnv(env))),
     ),
+    // Bun's --parallel coordinator sets FORCE_COLOR=1 in workers when run on a
+    // terminal unless NO_COLOR is set; default NO_COLOR so subprocess tests see
+    // plain stdout/stderr instead of ANSI color escapes.
+    NO_COLOR: env.NO_COLOR ?? "1",
     LOCK_TIMEOUT: env.LOCK_TIMEOUT || DEFAULT_LOCK_TIMEOUT,
     LOCK_RUN_COST: env.LOCK_RUN_COST || String(cost),
   };
