@@ -59,7 +59,7 @@ function importClosure(root: string, entries: string[]): Set<string> {
     const source = readFileSync(file, "utf8");
     for (const match of source.matchAll(SPECIFIER)) {
       const target = resolveLocal(file, match[2] ?? "");
-      if (target !== null && target.startsWith(root)) queue.push(target);
+      if (target?.startsWith(root)) queue.push(target);
     }
   }
   return seen;
