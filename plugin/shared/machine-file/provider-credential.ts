@@ -316,9 +316,12 @@ export async function resolveCredential(
     reapGroup: true,
   });
   // A cancelled caller never receives a value, whatever the command printed
-  // or exited with after the signal.
-  if (signal?.aborted === true)
+  // or exited with after the signal; what it did print is still learned, so
+  // a later record masks it.
+  if (signal?.aborted === true) {
+    learnCommandOutput(done.stdout, done.stderrTail);
     return failed("credential-command", "the credential command was cancelled");
+  }
   const failure = commandFailure(done, timeoutSec);
   if (failure !== null) return failure;
   // Learn captured output before refusing marker-shaped values too: a failed
