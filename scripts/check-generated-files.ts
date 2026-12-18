@@ -16,6 +16,7 @@
 // stays true. Run alone, this script runs every check and audits none.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { runShell } from "../lib/bounded-shell.ts";
 import { cli } from "../lib/cli.ts";
 import { type Finding, reportFindings } from "../lib/findings.ts";
 import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
@@ -29,6 +30,7 @@ import { byCheck, checkInputs, workingTree } from "./scope-inputs.ts";
 import {
   auditTraceFile,
   auditWithRetries,
+  rootExit,
   type TracedCommand,
   tracedCommand,
 } from "./trace-reads.ts";
@@ -47,11 +49,39 @@ const RULE = "generated-inputs";
 /** At most this many paths per check are listed; the count names the rest. */
 const SHOWN = 20;
 
-function auditFindings(
+/**
+ * Runs `run` again under the bounded runner the original used (its deadline,
+ * its process-tree cleanup) and says why the repeat cannot stand in for the
+ * first run, if it cannot: it timed out, was cut off or could not start, or
+ * ended with a different exit than the first run's trace shows.
+ */
+async function repeatTraced(
+  run: TracedCommand,
+  root: string,
+  before: number | undefined,
+  exitNow: () => number | undefined,
+): Promise<string | undefined> {
+  if (before === undefined) return "has no first run whose end the trace shows";
+  let result: Awaited<ReturnType<typeof runShell>>;
+  try {
+    result = await runShell(run.command, { cwd: root });
+  } catch (error) {
+    return `could not start (${error instanceof Error ? error.message : String(error)})`;
+  }
+  if (result.timedOut) return "timed out";
+  if (result.cannotParse) return "could not be parsed by the shell";
+  if (result.incomplete) return "had its output cut off before it ended";
+  const after = exitNow();
+  if (after === undefined) return "left a trace that does not show it ending";
+  if (after !== before) return `exited ${after}, not the first run's ${before}`;
+  return undefined;
+}
+
+async function auditFindings(
   root: string,
   traced: Map<string, TracedCommand>,
   untraceable: Map<string, string>,
-): Finding[] {
+): Promise<Finding[]> {
   const findings: Finding[] = [];
   const remedy = `declare what it reads in the entry's \`source\`, or list the check in ALWAYS_RUN (scripts/gates-scope.ts) with the reason its inputs cannot be bounded`;
   for (const [check, reason] of untraceable)
@@ -70,14 +100,14 @@ function auditFindings(
     const group = groups.get(check);
     if (group === undefined) continue;
     const inputs = checkInputs(tree, group);
-    const violations = auditWithRetries(
+    // The first run's exit, read before a repeat overwrites its trace.
+    const exitNow = () => rootExit(readFileSync(run.trace, "utf8"));
+    let first: { exit: number | undefined } | undefined;
+    const violations = await auditWithRetries(
       () => auditTraceFile(run.trace, inputs, tree, root),
       () => {
-        Bun.spawnSync(["sh", "-c", run.command], {
-          cwd: root,
-          stdout: "pipe",
-          stderr: "pipe",
-        });
+        first ??= { exit: exitNow() };
+        return repeatTraced(run, root, first.exit, exitNow);
       },
     );
     run.cleanup();
@@ -132,7 +162,7 @@ export async function checkGeneratedFiles(
   if (!options.trace) return status;
   let findings: Finding[];
   try {
-    findings = auditFindings(root, traced, untraceable);
+    findings = await auditFindings(root, traced, untraceable);
   } catch (error) {
     console.error(
       `${RULE}: could not audit the reads: ${error instanceof Error ? error.message : String(error)}`,

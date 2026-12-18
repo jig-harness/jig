@@ -17,6 +17,7 @@ import {
   auditWithRetries,
   LOST_CALL_PROBLEM,
   parseTrace,
+  rootExit,
   stateFreeGit,
   type Violation,
 } from "./trace-reads.ts";
@@ -551,32 +552,82 @@ describe("the audit around a real check", () => {
     },
   );
 
-  test("a traced run is repeated only while a lost call is all that is wrong", () => {
+  test("a traced run is repeated only while a lost call is all that is wrong", async () => {
     const lost = {
       path: "",
       problem: `${LOST_CALL_PROBLEM} 11, so what that call read is unknown`,
     };
     const read = { path: "a.ts", problem: "reads a file that is not an input" };
-    const run = (results: Violation[][]) => {
+    const run = async (
+      results: Violation[][],
+      unfit: (string | undefined)[] = [],
+    ) => {
       let reruns = 0;
-      const violations = auditWithRetries(
+      const violations = await auditWithRetries(
         () => results[Math.min(reruns, results.length - 1)] as Violation[],
-        () => {
+        async () => {
           reruns += 1;
+          return unfit[reruns - 1];
         },
       );
       return { violations, reruns };
     };
     // A whole trace on the second run decides the audit.
-    expect(run([[lost], []])).toEqual({ violations: [], reruns: 1 });
+    expect(await run([[lost], []])).toEqual({ violations: [], reruns: 1 });
     // A call lost on every run is reported after the retries.
-    expect(run([[lost]])).toEqual({ violations: [lost], reruns: 2 });
+    expect(await run([[lost]])).toEqual({ violations: [lost], reruns: 2 });
     // A real finding, alone or beside a lost call, is not re-run away.
-    expect(run([[read], []])).toEqual({ violations: [read], reruns: 0 });
-    expect(run([[lost, read], []])).toEqual({
+    expect(await run([[read], []])).toEqual({
+      violations: [read],
+      reruns: 0,
+    });
+    expect(await run([[lost, read], []])).toEqual({
       violations: [lost, read],
       reruns: 0,
     });
-    expect(run([[]])).toEqual({ violations: [], reruns: 0 });
+    expect(await run([[]])).toEqual({ violations: [], reruns: 0 });
+  });
+
+  test("a repeat that cannot stand in for the first run leaves the lost call reported", async () => {
+    const lost = {
+      path: "",
+      problem: `${LOST_CALL_PROBLEM} 11, so what that call read is unknown`,
+    };
+    let reruns = 0;
+    const violations = await auditWithRetries(
+      () => (reruns === 0 ? [lost] : []),
+      async () => {
+        reruns += 1;
+        return "timed out";
+      },
+    );
+    // The clean trace of a repeat that did not complete is not read, and no
+    // further repeat is made.
+    expect(reruns).toBe(1);
+    expect(violations).toEqual([
+      lost,
+      {
+        path: "",
+        problem:
+          "could not be traced again after a lost call: the repeat timed out",
+      },
+    ]);
+  });
+
+  test("the first process's exit is read from the trace, or not known", () => {
+    expect(
+      rootExit(
+        "10 execve(...) = 0\n11 +++ exited with 3 +++\n10 +++ exited with 0 +++\n",
+      ),
+    ).toBe(0);
+    expect(rootExit("10 execve(...) = 0\n10 +++ exited with 1 +++\n")).toBe(1);
+    // A first process that was killed, or never shown ending, has no exit.
+    expect(rootExit("10 execve(...) = 0\n10 +++ killed by SIGKILL +++\n")).toBe(
+      undefined,
+    );
+    expect(rootExit("10 execve(...) = 0\n11 +++ exited with 0 +++\n")).toBe(
+      undefined,
+    );
+    expect(rootExit("")).toBe(undefined);
   });
 });

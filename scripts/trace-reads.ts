@@ -19,7 +19,9 @@
 //   * anything under `.git/`: the check reads repository state, which the
 //     file model cannot bound, so it is reported.
 // A trace the audit cannot read in full (io_uring, which moves file access
-// out of the system calls strace sees) is reported too.
+// out of the system calls strace sees) is reported too. A call strace loses
+// is settled by tracing the check again; the audit vouches for what the runs
+// it sees read, not for every possible run of the check.
 import {
   mkdtempSync,
   readFileSync,
@@ -808,16 +810,37 @@ export function auditTrace(
 export const LOST_CALL_RETRIES = 2;
 
 /**
+ * The exit code of the traced command's first process, as the trace records
+ * it; undefined when the trace names no first process or never shows it end
+ * (killed, cut off), so the run's result is not known.
+ */
+export function rootExit(log: string): number | undefined {
+  const first = /^(\d+)\s/.exec(log);
+  if (!first) return undefined;
+  const ended = new RegExp(
+    `^${first[1]}\\s+\\+\\+\\+ exited with (-?\\d+) \\+\\+\\+\\s*$`,
+    "m",
+  ).exec(log);
+  return ended ? Number(ended[1]) : undefined;
+}
+
+/**
  * `audit()`'s violations, with the traced run repeated (by `rerun`) while
  * every one is a call strace lost. strace loses a call of a thread that dies
  * as it runs, which varies from run to run; a trace that is whole decides
  * the audit, and a call still lost after the retries is reported.
+ *
+ * `rerun` resolves to why the repeat cannot stand in for the first run (it
+ * timed out, was cut off, or ended differently), or to undefined when it ran
+ * to the same end. A repeat that cannot stand in is reported with the lost
+ * call and ends the retries: the trace of a run that did not complete is no
+ * evidence of what the first run read.
  */
-export function auditWithRetries(
+export async function auditWithRetries(
   audit: () => Violation[],
-  rerun: () => void,
+  rerun: () => Promise<string | undefined>,
   retries = LOST_CALL_RETRIES,
-): Violation[] {
+): Promise<Violation[]> {
   let violations = audit();
   for (
     let attempt = 0;
@@ -828,7 +851,15 @@ export function auditWithRetries(
     );
     attempt++
   ) {
-    rerun();
+    const unfit = await rerun();
+    if (unfit !== undefined)
+      return [
+        ...violations,
+        {
+          path: "",
+          problem: `could not be traced again after a lost call: the repeat ${unfit}`,
+        },
+      ];
     violations = audit();
   }
   return violations;
