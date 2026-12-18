@@ -215,9 +215,11 @@ describe("counted release re-runs in the model", () => {
         rerun(101, 1),
       ],
     });
-    expect(run.deliveries.map((d) => d.effect)).toContain(
-      "forge.rerun-checks:sandbox/app#release-3/run-101@1",
-    );
+    expect(
+      run.deliveries
+        .map((d) => d.effect)
+        .filter((effect) => effect.startsWith("forge.")),
+    ).toEqual(["forge.rerun-checks:sandbox/app#release-3/run-101@1"]);
     expect(run.outcome.receipts).toContainEqual({
       id: "forge.rerun-checks:sandbox/app#release-4/run-101@1!not-authorized",
       outcome: "refused",
