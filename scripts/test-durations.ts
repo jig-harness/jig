@@ -26,7 +26,7 @@ import {
 } from "../lib/findings.ts";
 import { isRecord } from "../lib/record.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
-import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
+import { load as loadYaml } from "../plugin/shared/yaml.ts";
 import {
   type JunitReport,
   type JunitSuite,
