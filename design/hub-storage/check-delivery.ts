@@ -57,6 +57,23 @@ export interface WorkedDelivery {
 }
 const workedDelivery: WorkedDelivery = fixture;
 
+export function readWorkedDelivery(text: string): WorkedDelivery {
+  const value: unknown = JSON.parse(text);
+  assert(
+    isRecord(value) &&
+      typeof value.epochMs === "number" &&
+      typeof value.epic === "string" &&
+      isRecord(value.names) &&
+      isRecord(value.stateMapping) &&
+      isRecord(value.ledger) &&
+      Array.isArray(value.stream) &&
+      isRecord(value.expected) &&
+      Array.isArray(value.cases),
+    "invalid worked delivery fixture",
+  );
+  return value as unknown as WorkedDelivery;
+}
+
 function protocolOf(root: string): string {
   return root === resolvePath(import.meta.dir, "..", "..")
     ? join(import.meta.dir, "..", "hub-protocol")
@@ -130,12 +147,14 @@ function validator(protocol: string) {
   });
   const ids = new Map<string, string>();
   const dir = join(protocol, "schemas");
-  const registry: {
-    operations: {
-      requestKind?: string;
-      requestSchemaRef?: string;
-    }[];
-  } = JSON.parse(readFileSync(join(dir, "registry.json"), "utf8"));
+  const registry: unknown = JSON.parse(
+    readFileSync(join(dir, "registry.json"), "utf8"),
+  );
+  assert(
+    isRecord(registry) && Array.isArray(registry.operations),
+    "invalid operation registry",
+  );
+  const operations = registry.operations.filter(isRecord);
   for (const file of readdirSync(dir).filter((name) =>
     name.endsWith(".schema.json"),
   )) {
@@ -146,9 +165,7 @@ function validator(protocol: string) {
   }
   return (arrival: Arrival) => {
     const { label, message } = arrival;
-    const op = registry.operations.find(
-      (entry) => entry.requestKind === message.kind,
-    );
+    const op = operations.find((entry) => entry.requestKind === message.kind);
     const [file = "", fragment = ""] = String(op?.requestSchemaRef).split("#");
     const validate = ajv.getSchema(`${ids.get(file)}#${fragment}`);
     assert(validate, `${label}: no request schema for ${message.kind}`);

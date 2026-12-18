@@ -3,8 +3,9 @@ import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isRecord } from "../../lib/record.ts";
 import { checkApprovals } from "./check-approvals.ts";
-import { checkDelivery } from "./check-delivery.ts";
+import { checkDelivery, readWorkedDelivery } from "./check-delivery.ts";
 import { checkEvidence } from "./check-evidence.ts";
 import { checkFactMatrix, factMatrixContext } from "./check-fact-matrix.ts";
 
@@ -14,22 +15,17 @@ export async function checkStorage(
 ): Promise<void> {
   const storageDir = join(root, "design", "hub-storage");
   const read = (file: string) => readFileSync(join(storageDir, file), "utf8");
-  const registry: {
-    operations: {
-      opId: string;
-      kind: string;
-      idempotencyClass: string;
-      subOperations?: (
-        | { requestKind: string; route: string; idempotencyClass: string }
-        | { route: string; idempotencyClass: string }
-      )[];
-    }[];
-  } = JSON.parse(
+  const registry: unknown = JSON.parse(
     readFileSync(
       join(root, "design", "hub-protocol", "schemas", "registry.json"),
       "utf8",
     ),
   );
+  assert(
+    isRecord(registry) && Array.isArray(registry.operations),
+    "invalid operation registry",
+  );
+  const registryOperations: unknown[] = registry.operations;
   const classes = {
     "read-idempotent": "R",
     "state-idempotent": "S",
@@ -67,14 +63,35 @@ export async function checkStorage(
     assert(Object.hasOwn(classes, name));
     return classes[name as keyof typeof classes];
   }
-  const required = registry.operations.flatMap((op) => [
-    [op.opId, op.kind, mappedClass(op.idempotencyClass)],
-    ...(op.subOperations ?? []).map((sub) => [
-      op.opId,
-      "requestKind" in sub ? `${sub.requestKind} @ ${sub.route}` : sub.route,
-      mappedClass(sub.idempotencyClass),
-    ]),
-  ]);
+  const required = registryOperations.flatMap((op) => {
+    assert(
+      isRecord(op) &&
+        typeof op.opId === "string" &&
+        typeof op.kind === "string" &&
+        typeof op.idempotencyClass === "string",
+      "invalid registry operation",
+    );
+    const { opId, subOperations = [] } = op;
+    assert(Array.isArray(subOperations), `${opId}: invalid suboperations`);
+    return [
+      [opId, op.kind, mappedClass(op.idempotencyClass)],
+      ...subOperations.map((sub: unknown) => {
+        assert(
+          isRecord(sub) &&
+            typeof sub.route === "string" &&
+            typeof sub.idempotencyClass === "string" &&
+            (sub.requestKind === undefined ||
+              typeof sub.requestKind === "string"),
+          `${opId}: invalid suboperation`,
+        );
+        const kind =
+          sub.requestKind === undefined
+            ? sub.route
+            : `${sub.requestKind} @ ${sub.route}`;
+        return [opId, kind, mappedClass(sub.idempotencyClass)];
+      }),
+    ];
+  });
   assert.deepEqual(
     operations
       .map(([id, kind, retry, guard, result]) => {
@@ -176,18 +193,16 @@ export async function checkStorage(
   );
   db.close();
   const delivery = checkDelivery(
-    JSON.parse(read("fixtures/worked-delivery.json")) as Parameters<
-      typeof checkDelivery
-    >[0],
+    readWorkedDelivery(read("fixtures/worked-delivery.json")),
     root,
   );
   const anchor = new Database(":memory:");
   anchor.exec(read("anchor.sql"));
   anchor.close();
   console.log(
-    registry.operations.length,
+    registryOperations.length,
     "operations and",
-    required.length - registry.operations.length,
+    required.length - registryOperations.length,
     "suboperations covered, fresh SQLite schemas accepted",
   );
   console.log(

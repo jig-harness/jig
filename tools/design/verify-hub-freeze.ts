@@ -24,6 +24,7 @@ import {
   baseInputSet,
   caseFileProblems,
   INPUT_SET,
+  inventoryProblems,
   type InputSet,
   parseInputSet,
   readInputSet,
@@ -101,6 +102,7 @@ function writable(root: string): InputSet | string[] {
   if (parsed.error !== undefined)
     return [`contract input set unreadable: ${parsed.error}`];
   const blocked = [
+    ...inventoryProblems(root, parsed.set),
     ...caseFileProblems(root),
     ...requiredRegressionCaseProblems(root, parsed.set),
   ];
@@ -132,7 +134,9 @@ function atomicWrite(path: string, content: string): boolean {
 function write(root: string): number {
   const set = writable(root);
   if (Array.isArray(set)) return reportProblems(set);
-  const next = refreshed(root, set, baseInputSet(root) ?? set);
+  const base = baseInputSet(root);
+  if (typeof base === "string") return reportProblems([base]);
+  const next = refreshed(root, set, base);
   const path = join(root, INPUT_SET);
   if (!atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`)) return 1;
   console.log(

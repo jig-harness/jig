@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 /** A temp tree holding copies of the hub design inputs only. */
-function inputsCopy(): string {
+function inputsCopy(withBase = true): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-freeze-"));
   temps.push(dir);
   for (const name of HUB_DIRS)
@@ -53,6 +53,34 @@ function inputsCopy(): string {
     });
   for (const file of FROZEN_FILES)
     cpSync(join(ROOT, file), join(dir, file), { recursive: true });
+  if (withBase) {
+    for (const args of [
+      ["init", "--quiet"],
+      ["add", "--force", INPUT_SET],
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "commit",
+        "--quiet",
+        "-m",
+        "Record baseline",
+      ],
+      ["update-ref", "refs/remotes/origin/main", "HEAD"],
+    ]) {
+      const run = Bun.spawnSync(["git", ...args], {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(run, 0);
+    }
+  }
   return dir;
 }
 
@@ -323,6 +351,57 @@ describe("freeze inputs", () => {
     expect(readFileSync(join(root, INPUT_SET), "utf8")).toBe(text);
   });
 
+  test("requires a trusted baseline for --check", () => {
+    const root = inputsCopy(false);
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "tools/design/verify-hub-freeze.ts",
+        "--check",
+        "--root",
+        root,
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toContain(
+      "cannot establish the trusted base snapshot",
+    );
+  });
+
+  test("--write refuses invalid inventories before hashing", () => {
+    const root = inputsCopy();
+    editJson<InputSet>(root, INPUT_SET, (set) => {
+      set.inputs = set.inputs.filter(
+        (input) => input.path !== "design/hub-protocol/catalog.md",
+      );
+      set.inputs.push({
+        path: "../../outside.json",
+        role: "extra",
+        sha256: "0".repeat(64),
+      });
+    });
+    const before = readFileSync(join(root, INPUT_SET), "utf8");
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "tools/design/verify-hub-freeze.ts",
+        "--write",
+        "--root",
+        root,
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toContain(
+      "mandatory input design/hub-protocol/catalog.md is missing",
+    );
+    expect(run.stderr.toString()).toContain(
+      "input ../../outside.json is outside the root",
+    );
+    expect(readFileSync(join(root, INPUT_SET), "utf8")).toBe(before);
+  });
+
   test("--write refuses a case file it cannot read", () => {
     const root = inputsCopy();
     writeFileSync(join(root, PAGE_CASES), "[]");
@@ -445,6 +524,24 @@ describe("freeze checks beyond the editable lists", () => {
     regenerate(root);
     expect(problems(root).join("\n")).toContain(
       "required regression page-skipped: guards differ from the pinned OP-EFF-01, OP-EFF-02",
+    );
+  });
+
+  test("rejects unregistered parsed write and query families", () => {
+    const root = inputsCopy();
+    writeFileSync(
+      join(root, "design/hub-storage/extra.ts"),
+      `
+      const insert = "INSERT INTO event_record VALUES ('work','unregistered',1)";
+      const query = "SELECT * FROM event_record WHERE family = 'unregistered'";
+    `,
+    );
+    const found = problems(root);
+    expect(found).toContain(
+      "event_record write in extra.ts: does not name a registered family",
+    );
+    expect(found).toContain(
+      "event_record query in extra.ts: does not name a registered family",
     );
   });
 

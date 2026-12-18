@@ -405,26 +405,36 @@ function mergeBaseSnapshot(root: string): string | undefined {
 }
 
 /** The committed derived snapshot, even when its decisions changed shape. */
-export function baseInputSet(root: string): DerivedBase | undefined {
+export function baseInputSet(root: string): DerivedBase | null | string {
   const snapshot = mergeBaseSnapshot(root);
-  if (snapshot === undefined) return undefined;
+  if (snapshot === undefined)
+    return "cannot establish the trusted base snapshot; fetch the default branch and its history";
+  const entry = Bun.spawnSync(
+    ["git", "-C", root, "ls-tree", snapshot, "--", INPUT_SET],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const unreadable =
+    "cannot read the contract input set from the trusted base snapshot";
+  if (entry.exitCode !== 0) return unreadable;
+  if (entry.stdout.length === 0) return null;
   const run = Bun.spawnSync(
     ["git", "-C", root, "show", `${snapshot}:${INPUT_SET}`],
     { stdout: "pipe", stderr: "pipe" },
   );
-  if (run.exitCode !== 0) return undefined;
+  if (run.exitCode !== 0) return unreadable;
   try {
     const value: unknown = JSON.parse(run.stdout.toString());
     if (
       !isRecord(value) ||
       typeof value.version !== "number" ||
       !Number.isSafeInteger(value.version) ||
+      value.version < 1 ||
       !isDigest(value.aggregateDigest)
     )
-      return undefined;
+      return unreadable;
     return { version: value.version, aggregateDigest: value.aggregateDigest };
   } catch {
-    return undefined;
+    return unreadable;
   }
 }
 
@@ -455,7 +465,7 @@ export function inventoryProblems(root: string, set: InputSet): string[] {
 export function refreshed(
   root: string,
   set: InputSet,
-  base: DerivedBase = set,
+  base: DerivedBase | null = set,
 ): InputSet {
   const next: InputSet = {
     ...set,
@@ -466,8 +476,7 @@ export function refreshed(
     regressions: regressionsOf(root),
   };
   const aggregate = aggregateOf(next);
-  const version =
-    aggregate === base.aggregateDigest ? base.version : base.version + 1;
+  const version = versionFor(aggregate, base);
   return aggregate === set.aggregateDigest && version === set.version
     ? next
     : { ...next, version, aggregateDigest: aggregate };
@@ -500,14 +509,20 @@ export function staleFields(root: string, set: InputSet): string[] {
   return problems;
 }
 
-/** The version counts regenerations from one, advancing only on change. */
-export function versionProblems(set: InputSet, base?: DerivedBase): string[] {
-  if (!Number.isInteger(set.version) || set.version < 1)
+function versionFor(aggregate: string, base: DerivedBase | null): number {
+  if (base === null) return 1;
+  return aggregate === base.aggregateDigest ? base.version : base.version + 1;
+}
+
+/** The version starts at one, advancing only on change from the base. */
+export function versionProblems(
+  set: InputSet,
+  base: DerivedBase | null | string,
+): string[] {
+  if (!Number.isSafeInteger(set.version) || set.version < 1)
     return [`version must be a positive integer, not ${set.version}`];
-  if (base === undefined) return [];
-  const aggregate = aggregateOf(set);
-  const expected =
-    aggregate === base.aggregateDigest ? base.version : base.version + 1;
+  if (typeof base === "string") return [base];
+  const expected = versionFor(aggregateOf(set), base);
   return set.version === expected
     ? []
     : [

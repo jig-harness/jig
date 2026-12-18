@@ -248,7 +248,14 @@ export function familiesNamed(root: string): Set<string> {
 }
 
 /** Event record writes that do not name a shared family registry entry. */
-function eventWriteProblems(root: string): string[] {
+function eventWriteProblems(
+  root: string,
+  registered: ReadonlyMap<string, string[][]>,
+): string[] {
+  const known = (family: string | undefined) =>
+    family !== undefined &&
+    registered.has(family) &&
+    Object.hasOwn(EVENT_FAMILIES, family);
   const dir = join(root, STORAGE);
   const problems: string[] = [];
   for (const file of new Bun.Glob("*.ts").scanSync(dir)) {
@@ -257,7 +264,7 @@ function eventWriteProblems(root: string): string[] {
     while (at >= 0) {
       const values = sqlValues(text, at) ?? [];
       const family = familyExpression(values[1] ?? "");
-      if (family === undefined)
+      if (!known(family))
         problems.push(
           `event_record write in ${file}: does not name a registered family`,
         );
@@ -265,7 +272,7 @@ function eventWriteProblems(root: string): string[] {
     }
     for (const m of text.matchAll(/family\s*=\s*'([^']*)'/g)) {
       const family = familyExpression(m[1] ?? "");
-      if (family !== undefined) continue;
+      if (known(family)) continue;
       problems.push(
         `event_record query in ${file}: does not name a registered family`,
       );
@@ -345,7 +352,7 @@ export function checkFamilies(root: string, operations: Set<string>): string[] {
     ...missing,
     ...duplicated,
     ...unlisted,
-    ...eventWriteProblems(root),
+    ...eventWriteProblems(root, registered),
     ...[...registered].flatMap(([family, list]) =>
       familyRowProblems(family, list[0] ?? [], operations),
     ),
