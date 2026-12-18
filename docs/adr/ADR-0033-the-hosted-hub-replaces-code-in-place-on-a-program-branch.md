@@ -89,7 +89,8 @@ The forces:
 
 - **`main` stays the default branch and is frozen.** Nothing else lands on
   it until the program ends, except the configuration that routes program
-  work to `hub-1.0`.
+  work to `hub-1.0` and the branch-aware follow-up release (see the
+  prerequisites below).
 - **Program work is routed by label.** Items labelled `program:hub-1.0` get
   pull requests based on `hub-1.0` through `pull_requests.base_rules` in
   `.config/jig.yaml` on `main`, since the dispatcher reads its configuration
@@ -137,8 +138,14 @@ The forces:
     changelog is configured, and Jig's website arm has no branch condition, so
     both would be filed against `main` for a program merge, and a record of
     owed arms does not stop the follow-up from running once the branch's
-    `base_rules` entry lets it accept the base. The follow-up becomes
-    branch-aware before the first program merge.
+    `base_rules` entry lets it accept the base. The follow-up runs from the
+    installed plugin, so a fix merged only on `hub-1.0` never reaches it.
+    The fix therefore lands on `main` as a plugin release, the named
+    exception to the freeze, and the
+    prerequisite holds only when each host that runs follow-ups reports
+    that release or a later one installed. Until then no program pull
+    request merges, because the installed follow-up would plan the release
+    arm and file the website arm against `main`.
   - *Round budget.* Program drives are armed with the per-invocation
     round override (`--max-rounds 4`) or the branch's configuration, since
     the existing drive-wide setting is longer.
@@ -265,7 +272,8 @@ private hub, and the hosted hub.
   activation the only working full system is `main`'s frozen release.
 - Fixes to the frozen release's own tools, such as the drive and pickup
   scripts that run from the installed plugin, do not reach hosts during the
-  program.
+  program. The branch-aware follow-up is the one such fix the program needs
+  before its first merge, and it ships from `main`.
 - Tooling that assumes `main` (the base a pickup branches from, the test
   selection's comparison base, the workflow triggers and the branch rules)
   has to learn about `hub-1.0`.
