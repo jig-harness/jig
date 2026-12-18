@@ -1,0 +1,124 @@
+{
+  "id": "lost-proposal",
+  "title": "A lost proposal is replayed from the worker's recorded result and counts once",
+  "clock": "2026-12-01T09:00:00Z",
+  "binding": {
+    "workId": "w7",
+    "repo": "sandbox/app",
+    "attempt": 1,
+    "authorityGeneration": 7,
+    "grantRevision": 3,
+    "prNumber": 7,
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policyRevision": 5,
+    "evidenceRevision": 82,
+    "inventoryDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "inventory": {
+    "findings": ["thread th-1@1", "thread th-2@1", "review-body body-1/f-1@1"],
+    "pages": [2, 1]
+  },
+  "steps": [
+    {
+      "at": 0,
+      "do": "read"
+    },
+    {
+      "at": 10,
+      "do": "read",
+      "offset": 2
+    },
+    {
+      "at": 20,
+      "do": "handoff",
+      "order": "o-1",
+      "offset": 0
+    },
+    {
+      "at": 30,
+      "do": "propose",
+      "order": "o-1",
+      "reply": "lost",
+      "disposition": "fixed"
+    },
+    {
+      "at": 40,
+      "do": "settle",
+      "order": "o-1"
+    },
+    {
+      "at": 50,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 2
+    },
+    {
+      "at": 60,
+      "do": "propose",
+      "order": "o-1",
+      "reply": "truncated"
+    },
+    {
+      "at": 70,
+      "do": "propose",
+      "order": "o-1"
+    },
+    {
+      "at": 80,
+      "do": "propose",
+      "order": "o-1"
+    },
+    {
+      "at": 90,
+      "do": "handoff",
+      "order": "o-2",
+      "offset": 2
+    },
+    {
+      "at": 100,
+      "do": "propose",
+      "order": "o-2"
+    },
+    {
+      "at": 110,
+      "do": "settle",
+      "order": "o-2"
+    },
+    {
+      "at": 120,
+      "do": "write",
+      "kind": "push"
+    }
+  ],
+  "expect": {
+    "findings": ["thread th-1@1", "thread th-2@1", "review-body body-1/f-1@1"],
+    "assignments": [
+      {
+        "order": "o-1",
+        "attempt": 1,
+        "offset": 0,
+        "count": 2
+      },
+      {
+        "order": "o-2",
+        "attempt": 1,
+        "offset": 2,
+        "count": 1
+      }
+    ],
+    "refusals": [
+      {
+        "at": 50,
+        "code": "previous-page-open"
+      },
+      {
+        "at": 60,
+        "code": "reply-unverified"
+      }
+    ],
+    "covered": true,
+    "reviewSatisfied": false,
+    "admittedWrites": [120]
+  }
+}

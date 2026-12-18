@@ -1,9 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
-import { BASELINE_FILE } from "./check-nightly-baseline.ts";
+import { BASELINE_FILE, goneEntries } from "./check-nightly-baseline.ts";
+import { readBaseline } from "./nightly/baseline.ts";
 
 const SCRIPT = join(import.meta.dir, "check-nightly-baseline.ts");
 const temporary: string[] = [];
@@ -117,5 +124,26 @@ test("a recorded test file that does not parse cannot be checked", () => {
   expectSpawnExit(result, 2);
   expect(result.stderr.toString() + result.stdout.toString()).toContain(
     "does not parse",
+  );
+});
+
+test("prefiltered findings equal unfiltered findings over this repository's baseline", () => {
+  const repoRoot = join(import.meta.dir, "..");
+  const { entries } = readBaseline(
+    readFileSync(join(repoRoot, BASELINE_FILE), "utf8"),
+  );
+  const sample = [
+    ...entries,
+    ...(entries[0]
+      ? [
+          {
+            ...entries[0],
+            name: "a synthetic renamed test that does not exist",
+          },
+        ]
+      : []),
+  ];
+  expect(goneEntries(repoRoot, sample)).toEqual(
+    goneEntries(repoRoot, sample, { prefilter: false }),
   );
 });

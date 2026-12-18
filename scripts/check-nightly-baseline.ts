@@ -15,14 +15,22 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import { type BaselineEntry, readBaseline } from "./nightly/baseline.ts";
-import { TitleIndex, UnparsableSource } from "./nightly/titles.ts";
+import {
+  TitleIndex,
+  type TitleIndexOptions,
+  UnparsableSource,
+} from "./nightly/titles.ts";
 
 export const BASELINE_FILE = ".config/nightly-baseline.yaml";
 const RULE = "nightly-baseline";
 
 /** A finding for each entry whose test is gone, and why a file could not be read. */
-function goneEntries(root: string, entries: BaselineEntry[]) {
-  const titles = new TitleIndex(root);
+export function goneEntries(
+  root: string,
+  entries: BaselineEntry[],
+  options?: TitleIndexOptions,
+) {
+  const titles = new TitleIndex(root, options);
   const findings: Finding[] = [];
   const unparsable = new Set<string>();
   for (const { platform, file, name } of entries) {

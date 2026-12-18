@@ -221,7 +221,7 @@ for both workflows distinct from future authority.
 | [Host evidence](hub-protocol/catalog-host-and-worker.md) | `OP-HOST-08` can return a review page with `threads` and `summaryFindings`. Keep source, revision, finding identity, author and completeness. `OP-VIEW-08` is display only. | Scoped reads and conditional disposition writes for native findings |
 | [Worker response](hub-protocol/schemas/worker.schema.json) | `OP-WORK-04` retains the thread-only path. For a paged response, pass the page by snapshot, echo `reviewPage` in `review.proposed` and match each outcome to its exact occurrence. | Independent execution orders and typed finding outcomes, separate from `review.respond` |
 | [Result accounting](hub-protocol/schemas/host.schema.json) | `OP-HOST-07` can include `runEvidence`. Preserve stage, checks, coverage and charge claims. [Reconcile](hub-storage/evidence.md#folding-work-results) response work separately from reviewer spend. | Budget reservations, call reconciliation and typed coverage |
-| [Effects](hub-protocol/schemas/effects.schema.json) | `OP-EFF-01` through `OP-EFF-04` govern existing launches and writes. Verify all required response actions against the closed target list. `OP-EFF-05` remains the delegated merge path. | Explicit targets for reviewer check publication, inline review creation and paid calls. A generic comment or launch grants none of these. |
+| [Effects](hub-protocol/schemas/effects.schema.json) | `OP-EFF-01` through `OP-EFF-04` govern existing launches and writes. Each review page launch names its page, and the Hub [admits it](hub-protocol/ordering-and-recovery.md#review-page-admission) only after the launch before it settled with a recorded result. Verify all required response actions against the closed target list. `OP-EFF-05` remains the delegated merge path. | Explicit targets for reviewer check publication, inline review creation and paid calls. A generic comment or launch grants none of these. |
 
 For a [summary-only review](hub-protocol/fixtures/accepted/review-summary.json),
 send an empty `threadOutcomes` list. Each `summaryOutcomes` entry names
@@ -238,9 +238,11 @@ and owner policy before applying any response. An edited summary or
 changed binding invalidates the old inventory.
 
 Run the [protocol verifier](../tools/design/verify-hub-protocol.ts).
-Separately replay [workflow parity cases](hosted-hub.md#proving-parity-before-the-cutover)
-with external comments, edited summaries, overflow, interrupted handoffs,
-a skipped review and a late result. An unrepresentable required workflow
+Replay the [review cases](hub-parity/README.md#review-cases) for
+summary-only, overflowing and interrupted responses, edited summaries and
+obsolete, late or partial results. Separately replay
+[workflow parity cases](hosted-hub.md#proving-parity-before-the-cutover)
+with external comments and a skipped review. An unrepresentable required workflow
 blocks that boundary. Keep optional managed scheduling out of the
 cutover prerequisite.
 

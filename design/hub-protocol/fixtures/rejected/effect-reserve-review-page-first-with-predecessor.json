@@ -1,0 +1,30 @@
+{
+  "kind": "effect.reserve",
+  "v": 1,
+  "id": "er-review-page-2",
+  "payload": {
+    "idempotencyKey": "reserve:w7:3:launch:page-0",
+    "workId": "w7",
+    "attempt": 3,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "grantRevision": 5,
+    "expectedEvidenceRevision": 81,
+    "effectKind": "launch",
+    "effectDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+    "target": {
+      "workflow": "review.respond",
+      "model": "review-standard",
+      "workspaceDigest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+      "bindingAuthorityGeneration": 7,
+      "reviewAssignment": {
+        "inventoryDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "offset": 0,
+        "count": 200,
+        "total": 201,
+        "orderId": "order-w7-a3-p2",
+        "assignmentDigest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+        "predecessorReservationId": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a0001"
+      }
+    }
+  }
+}
