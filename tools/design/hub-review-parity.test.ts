@@ -538,11 +538,11 @@ describe("review case format", () => {
     ]);
   });
 
-  test("a change cannot move the evidence revision back", () => {
+  test("a change only moves the evidence revision forward", () => {
     const c = caseOf("reopened-same-revision");
     stepAt(c, "change", 60).evidenceRevision = c.binding.evidenceRevision;
     expect(parseReviewCase(JSON.stringify(c)).problems).toEqual([
-      "change at 60s moves the evidence revision back",
+      "change at 60s does not move the evidence revision forward",
     ]);
   });
 

@@ -235,7 +235,9 @@ function sequenceIssues(c: ReviewCase): string[] {
     if (step.inventoryDigest === digest)
       found.push(`change at ${step.at}s repeats the digest in force`);
     if ((step.evidenceRevision ?? Infinity) <= evidence)
-      found.push(`change at ${step.at}s moves the evidence revision back`);
+      found.push(
+        `change at ${step.at}s does not move the evidence revision forward`,
+      );
     digest = step.inventoryDigest ?? digest;
     evidence = step.evidenceRevision ?? evidence;
   }
