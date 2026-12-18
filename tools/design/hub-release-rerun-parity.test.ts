@@ -145,6 +145,25 @@ describe("counted release re-runs in the model", () => {
     );
   });
 
+  test("a run the source shows past its authorized attempt sends no re-run for it", () => {
+    const run = runModel({
+      enrollment,
+      events: [
+        observe(),
+        authorize(101, 1),
+        { ...authorize(101, 2), type: "run" as const },
+        rerun(101, 1),
+      ],
+    });
+    expect(run.deliveries.map((d) => d.effect)).toEqual([
+      "duty.release-tag:sandbox/app#release-3@1",
+    ]);
+    expect(run.outcome.receipts).toContainEqual({
+      id: "forge.rerun-checks:sandbox/app#release-3/run-101@1!stale-attempt",
+      outcome: "refused",
+    });
+  });
+
   test("a held release sends no re-run", () => {
     const run = runModel({
       enrollment,

@@ -82,7 +82,9 @@ that run's `authorizedReruns` to the observed attempt. A `rerun` event is
 the owner host's reservation of a re-run of that run (`runId`, its
 observed `runAttempt`, `1` before any re-run, and the host's owner
 generation), and an `owner` event moves the target's owner lease to a new
-generation. The hub sends a re-run while `runAttempt <= authorizedReruns`:
+generation. A `run` event is the source showing a failed run at a later
+`runAttempt` with no authorization counted, as when the release workflow
+retries it or a sent re-run moves it; a run's attempt never moves back. The hub sends a re-run while `runAttempt <= authorizedReruns`:
 with the pin at the observed attempt `N`, the reservation at `N` is sent
 and one at `N + 1` is refused, so each authorization admits exactly one
 more re-run whether the run failed on its first attempt, after a cancelled
@@ -93,7 +95,8 @@ past its authorization, a second authorization counted at the same attempt
 included (`budget-exhausted`), and one from a stale owner generation
 (`stale-generation`). The owner host, reading the run before it reserves,
 refuses a re-run naming an attempt its run has moved past
-(`stale-attempt`), such as an earlier attempt under a pin of `3`. The case
+(`stale-attempt`), such as an earlier attempt under a pin of `3`, or the
+authorized attempt itself once a `run` event shows the run past it. The case
 sends one more re-run after a second authorization on the same run, and
 an `expect` event's `refused` list asserts those refusals.
 In a baseline, a refused row records that the released station sent

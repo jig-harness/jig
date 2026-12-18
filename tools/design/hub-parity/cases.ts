@@ -82,6 +82,7 @@ const EVENT_KEYS: Record<string, string[]> = {
   crash: [],
   owner: ["target", "generation"],
   authorize: ["target", "item", "runId", "runAttempt"],
+  run: ["target", "item", "runId", "runAttempt"],
   rerun: ["target", "item", "runId", "runAttempt", "ownerGeneration"],
   exercise: ["workflow", "duty", "outcome", "result"],
   expect: ["paused", "visible", "effects", "refused"],
@@ -204,7 +205,7 @@ function countIssue(
 function eventTypeIssues(event: Event): string[] {
   if (event.type === "owner")
     return countIssue(event, "generation", event.generation, 1);
-  if (event.type === "authorize")
+  if (event.type === "authorize" || event.type === "run")
     return [
       ...countIssue(event, "runId", event.runId, 1),
       ...countIssue(event, "runAttempt", event.runAttempt, 1),

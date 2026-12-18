@@ -95,6 +95,15 @@ export type Event =
             runAttempt: number;
           }
         | {
+            /** The source showing a failed run at `runAttempt`, as when the release workflow or a sent re-run moves it. */
+            type: "run";
+            at: number;
+            target: string;
+            item: string;
+            runId: number;
+            runAttempt: number;
+          }
+        | {
             type: "rerun";
             at: number;
             target: string;
@@ -198,7 +207,7 @@ class Hub {
   readonly owners = new Map<string, number>();
   /** Each failed run's `authorizedReruns`, pinned by its latest counted authorization (release-rerun.ts). */
   readonly pins = new Map<string, number>();
-  /** Each failed run's latest attempt the source showed, which the owner host reads before reserving (release-rerun.ts). */
+  /** Each failed run's latest attempt the source showed (an authorization or a `run` observation), which the owner host reads before reserving (release-rerun.ts). */
   readonly attempts = new Map<string, number>();
   /** Refused re-run requests, in order, each named once by its re-run and reason. */
   readonly refused = new Set<string>();
@@ -359,7 +368,13 @@ class Hub {
     if (!this.enrolled(event.target)) return;
     const run = runOf(`${event.target}#${event.item}`, event.runId);
     this.pins.set(run, pinnedReruns(event.runAttempt));
-    // A run's attempt only grows; an authorization counted late never moves it back.
+    this.observeRun(event);
+  }
+
+  /** Record a failed run's attempt the source shows; a run's attempt only grows, so a late observation never moves it back. */
+  observeRun(event: Extract<Event, { type: "authorize" | "run" }>): void {
+    if (!this.enrolled(event.target)) return;
+    const run = runOf(`${event.target}#${event.item}`, event.runId);
     this.attempts.set(
       run,
       Math.max(this.attempts.get(run) ?? 1, event.runAttempt),
@@ -542,6 +557,7 @@ const HANDLERS: {
     hub.owners.set(event.target, event.generation);
   },
   authorize: (hub, event) => hub.authorize(event),
+  run: (hub, event) => hub.observeRun(event),
   rerun: (hub, event) => hub.rerun(event),
   exercise: () => {
     // Exercise assertions are case evidence checked by the inventory, not hub state.
