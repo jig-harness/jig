@@ -44,35 +44,40 @@
         "attempt": 1,
         "host": "h1",
         "leaseId": "55555555555555555555555555555555",
-        "generation": 1
+        "generation": 1,
+        "grantedAtMs": 1001000
       },
       {
         "workId": "item",
         "attempt": 1,
         "host": "h1",
         "leaseId": "11111111111111111111111111111111",
-        "generation": 1
+        "generation": 1,
+        "grantedAtMs": 1200000
       },
       {
         "workId": "item",
         "attempt": 2,
         "host": "h1",
         "leaseId": "22222222222222222222222222222222",
-        "generation": 2
+        "generation": 2,
+        "grantedAtMs": 2000000
       },
       {
         "workId": "orchestrate",
         "attempt": 1,
         "host": "h2",
         "leaseId": "44444444444444444444444444444444",
-        "generation": 1
+        "generation": 1,
+        "grantedAtMs": 3000000
       },
       {
         "workId": "accept",
         "attempt": 1,
         "host": "h1",
         "leaseId": "66666666666666666666666666666666",
-        "generation": 1
+        "generation": 1,
+        "grantedAtMs": 5000000
       }
     ],
     "offers": [
@@ -81,14 +86,35 @@
         "evidenceRevision": 5,
         "scope": "scope-1",
         "scopeRevision": 1,
-        "atMs": 601000
+        "atMs": 601000,
+        "criteriaDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requiredPulls": [
+          {
+            "forgeId": "forge",
+            "repo": "sample/app",
+            "prNumber": 1
+          }
+        ]
       },
       {
         "workId": "accept",
         "evidenceRevision": 9,
         "scope": "scope-2",
         "scopeRevision": 1,
-        "atMs": 5101000
+        "atMs": 5101000,
+        "criteriaDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "requiredPulls": [
+          {
+            "forgeId": "forge",
+            "repo": "sample/app",
+            "prNumber": 1
+          },
+          {
+            "forgeId": "forge",
+            "repo": "sample/app",
+            "prNumber": 2
+          }
+        ]
       }
     ],
     "verifiedCharges": [
@@ -1288,6 +1314,54 @@
       "verdicts": [],
       "expect": {
         "acceptance": null,
+        "acceptedEpics": null,
+        "commitmentToAcceptanceMinutes": null
+      }
+    },
+    {
+      "name": "verdict tied to different criteria",
+      "offers": [
+        {
+          "workId": "accept",
+          "evidenceRevision": 5,
+          "scope": "scope-1",
+          "scopeRevision": 1,
+          "atMs": 601000,
+          "criteriaDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "requiredPulls": [
+            {
+              "forgeId": "forge",
+              "repo": "sample/app",
+              "prNumber": 1
+            }
+          ]
+        },
+        {
+          "workId": "accept",
+          "evidenceRevision": 9,
+          "scope": "scope-2",
+          "scopeRevision": 1,
+          "atMs": 5101000,
+          "criteriaDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requiredPulls": [
+            {
+              "forgeId": "forge",
+              "repo": "sample/app",
+              "prNumber": 1
+            },
+            {
+              "forgeId": "forge",
+              "repo": "sample/app",
+              "prNumber": 2
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "acceptance": {
+          "coversCurrentScope": false,
+          "minute": 90
+        },
         "acceptedEpics": null,
         "commitmentToAcceptanceMinutes": null
       }
