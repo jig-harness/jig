@@ -647,12 +647,18 @@ test.each([
     expect(plan.areas).not.toContain("drive-pr");
     expect(plan.areas).not.toContain("website");
     expect(plan.areas).not.toContain("tools-procedures");
-    // Every test leg is narrowed to the packages' own tests.
+    // Every test leg is narrowed to the packages' own test directories, plus
+    // the test files the walk reaches (a test spelling the file's full path).
+    const reached = testReach([file], tracked, cachedReader).tests.map(
+      (test) => `./${test}`,
+    );
     const legs = testsOf(plan.matrix);
     expect(legs.length).toBeGreaterThan(0);
     for (const leg of legs)
-      for (const path of leg.paths?.split(" ") ?? [undefined])
-        expect(path).toMatch(/^\.\/(?:tools\/)?packages\//);
+      for (const path of leg.paths?.split(" ") ?? [undefined]) {
+        if (path?.endsWith("/") === false) expect(reached).toContain(path);
+        else expect(path).toMatch(/^\.\/(?:tools\/)?packages\//);
+      }
   },
 );
 
@@ -717,10 +723,19 @@ test("on Jig's catalog negative controls still select real importers, drive-pr s
 }, 30_000);
 
 test("on Jig's catalog tools/design, tools/packages and tools/procedures route to their own suites", () => {
-  const design = planOf(`tools/design/${"verify-hub-protocol"}.ts`);
+  const designFile = `tools/design/${"verify-hub-protocol"}.ts`;
+  const design = planOf(designFile);
   expect(design.areas).toEqual(["tools-design"]);
+  // Its own directory, then the test files outside it the walk reaches.
+  const designReached = testReach([designFile], tracked, cachedReader)
+    .tests.filter((test) => !test.startsWith("tools/design/"))
+    .map((test) => `./${test}`);
   expect(testsOf(design.matrix)).toEqual([
-    { part: "tests", shard: "1/1", paths: "./tools/design/" },
+    {
+      part: "tests",
+      shard: "1/1",
+      paths: ["./tools/design/", ...designReached].join(" "),
+    },
   ]);
   // A path overlaps a directory when either one holds the other.
   const overlaps = (path: string | undefined, dir: string) =>

@@ -183,7 +183,16 @@ test("the touched area's suites run once, even with nested directories", () => {
   const tools =
     /^( {2}tools:\n(?:(?! {2}\S).*\n)*? {6}ownTests:)[^\n]*(?:\n {8,}[^\n]*)*/m;
   expect(text).toMatch(tools);
-  writeFileSync(path, text.replace(tools, '$1 "bun run test ./tools/"'));
+  // ./tools/ encloses the procedures suite, and the catalog rejects an own-test
+  // directory overlapping another area's separate suite, so the fixture runs
+  // that suite with the rest.
+  const procedures =
+    /^( {2}tools-procedures:\n(?:(?! {2}\S).*\n)*?) {6}separateSuite: true\n/m;
+  expect(text).toMatch(procedures);
+  writeFileSync(
+    path,
+    text.replace(tools, '$1 "bun run test ./tools/"').replace(procedures, "$1"),
+  );
   git(root, "commit", "-qam", "nest the tools tests");
   git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
   put(root, "tools/launcher/new.ts");
