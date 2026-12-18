@@ -9,7 +9,8 @@ import { createConnection, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { currentMs } from "../../../plugin/shared/time.ts";
-import { runChild, startChild } from "./child.ts";
+import { runRooted } from "../../packages/child.ts";
+import { startChild } from "./child.ts";
 import type { HubModelIndex } from "./index-types.ts";
 
 const SERVER_START_MS = 60_000;
@@ -23,14 +24,14 @@ export interface SharedServer {
 export async function javaMajor(
   env: Record<string, string | undefined>,
 ): Promise<{ major?: number; problem?: string }> {
-  const run = await runChild(["java", "-version"], {
+  const run = await runRooted(["java", "-version"], {
     cwd: tmpdir(),
     env,
     timeoutSec: 30,
   });
-  if (run.startError !== undefined || run.code !== 0)
+  if (run.code !== 0)
     return {
-      problem: `java is not available (${run.startError ?? run.output.trim().split("\n")[0] ?? "no output"})`,
+      problem: `java is not available (${run.output.trim().split("\n")[0] ?? "no output"})`,
     };
   const match = /version "(\d+)/.exec(run.output);
   return match?.[1] === undefined
@@ -87,7 +88,7 @@ async function fetchApalache(
       model,
       "module probe {\n  var x: int\n  action init = x' = 0\n  action step = x' = x\n  val ok = true\n}\n",
     );
-    await runChild(
+    await runRooted(
       [
         "bunx",
         "--package",

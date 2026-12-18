@@ -199,3 +199,38 @@ export async function runModels(options: RunOptions): Promise<Outcome> {
 function readIndexBytes(root: string): Uint8Array {
   return readFileSync(join(root, INDEX_PATH));
 }
+
+/** The options of a run over the selected rules. */
+export function runOptions(
+  index: HubModelIndex,
+  selection: {
+    readonly mode: RunRecord["selection"]["mode"];
+    readonly rules: ReadonlySet<string> | undefined;
+    readonly reason: string;
+  },
+  root: string,
+  outDir: string,
+  jobs: number,
+): RunOptions {
+  const names = [...(selection.rules ?? index.rules.map((r) => r.id))];
+  return {
+    root,
+    index,
+    env: process.env,
+    outDir,
+    jobs,
+    ...(selection.rules === undefined ? {} : { rules: selection.rules }),
+    selection: { mode: selection.mode, rules: names, reason: selection.reason },
+  };
+}
+
+/** One line for a person: counts, wall time, the first failure and the slowest check. */
+export function summaryLine(record: RunRecord, outDir: string): string {
+  const first = record.firstFailureMs ?? "none";
+  const slow = record.slowest ?? { check: "none", ms: 0 };
+  return (
+    `${record.passed} passed, ${record.failed} failed in ${record.wallMs} ms ` +
+    `(${record.selection.mode}: ${record.selection.reason}); first failure ${first} ms; ` +
+    `slowest ${slow.check} ${slow.ms} ms; record ${join(outDir, "run-record.json")}`
+  );
+}

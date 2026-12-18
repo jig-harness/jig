@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { runChild } from "./child.ts";
+import { runRooted } from "../../packages/child.ts";
 import {
   editFile,
   editIndex,
@@ -63,7 +63,7 @@ describe("a run that cannot start", () => {
   });
 
   test("a command past its deadline is ended and reported as timed out", async () => {
-    const result = await runChild(["sleep", "30"], {
+    const result = await runRooted(["sleep", "30"], {
       cwd: scratchRoot(),
       env: process.env,
       timeoutSec: 1,

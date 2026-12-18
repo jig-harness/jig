@@ -10,7 +10,7 @@
 // Exit 1: a missing mapping, a stale reference, a moved or removed model or
 // operation, a timeout, an inconclusive run, a missed seeded fault.
 // Exit 2: the checker could not run (no Java 21, no Quint or Apalache).
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { couldNotCheck, reportFindings } from "../../lib/findings.ts";
 import {
@@ -19,7 +19,13 @@ import {
   writeIndex,
 } from "./hub-models/index-file.ts";
 import type { CheckResult } from "./hub-models/checks.ts";
-import { DEFAULT_OUT, runModels } from "./hub-models/run.ts";
+import {
+  DEFAULT_OUT,
+  type RunRecord,
+  runModels,
+  runOptions,
+  summaryLine,
+} from "./hub-models/run.ts";
 import { affectedRules, type Selection } from "./hub-models/selection.ts";
 import { staticFindings } from "./hub-models/static-check.ts";
 
@@ -30,6 +36,24 @@ class UsageError extends Error {}
 
 const USAGE =
   "usage: check-hub-models.ts [--index] [--write] [--unchanged ID=reason]... [--rule ID]... [--base REF] [--out DIR] [--jobs N] [root]";
+
+function parseUnchanged(pairs: readonly string[]): Map<string, string> {
+  const unchanged = new Map<string, string>();
+  for (const pair of pairs) {
+    const at = pair.indexOf("=");
+    if (at < 1 || at === pair.length - 1)
+      throw new UsageError(`--unchanged needs ID=reason\n${USAGE}`);
+    unchanged.set(pair.slice(0, at), pair.slice(at + 1));
+  }
+  return unchanged;
+}
+
+function parseJobs(text: string): number {
+  const jobs = Number(text);
+  if (!Number.isInteger(jobs) || jobs < 1)
+    throw new UsageError(`--jobs needs a positive integer\n${USAGE}`);
+  return jobs;
+}
 
 function parseOptions(argv: string[]) {
   const { values, positionals } = strictOptions(
@@ -48,17 +72,12 @@ function parseOptions(argv: string[]) {
     },
     USAGE,
   );
-  const unchanged = new Map<string, string>();
-  for (const pair of values.unchanged ?? []) {
-    const at = pair.indexOf("=");
-    if (at < 1 || at === pair.length - 1)
-      throw new UsageError(`--unchanged needs ID=reason\n${USAGE}`);
-    unchanged.set(pair.slice(0, at), pair.slice(at + 1));
-  }
-  const jobs = Number(values.jobs ?? "4");
-  if (!Number.isInteger(jobs) || jobs < 1)
-    throw new UsageError(`--jobs needs a positive integer\n${USAGE}`);
-  return { values, root: resolve(positionals[0] ?? "."), unchanged, jobs };
+  return {
+    values,
+    root: resolve(positionals[0] ?? "."),
+    unchanged: parseUnchanged(values.unchanged ?? []),
+    jobs: parseJobs(values.jobs ?? "4"),
+  };
 }
 
 function printResult(result: CheckResult): void {
@@ -90,31 +109,58 @@ function writeMode(
   return 0;
 }
 
+function namedSelection(
+  index: NonNullable<ReturnType<typeof loadIndex>["index"]>,
+  named: readonly string[],
+): Selection | string {
+  const known = new Set(index.rules.map((r) => r.id));
+  const unknown = named.filter((id) => !known.has(id));
+  if (unknown.length > 0) return `unknown rule: ${unknown.join(", ")}`;
+  return {
+    mode: "named",
+    rules: new Set(named),
+    reason: "rules named on the command line",
+  };
+}
+
 function selectionFor(
   root: string,
   index: NonNullable<ReturnType<typeof loadIndex>["index"]>,
   options: ReturnType<typeof parseOptions>,
 ): Selection | string {
   const named = options.values.rule ?? [];
-  if (named.length > 0) {
-    const known = new Set(index.rules.map((r) => r.id));
-    const unknown = named.filter((id) => !known.has(id));
-    if (unknown.length > 0) return `unknown rule: ${unknown.join(", ")}`;
-    return {
-      mode: "named",
-      rules: new Set(named),
-      reason: "rules named on the command line",
-    };
-  }
+  if (named.length > 0) return namedSelection(index, named);
   if (options.values.base !== undefined)
     return affectedRules(root, index, options.values.base);
   return { mode: "all", rules: undefined, reason: "every rule" };
 }
 
-async function checkModels(
+type LoadedHubIndex = NonNullable<ReturnType<typeof loadIndex>["index"]>;
+
+function reportRecord(record: RunRecord, out: string): number {
+  for (const result of record.checks) printResult(result);
+  console.log(`${RULE}: ${summaryLine(record, out)}`);
+  return record.failed === 0 ? 0 : 1;
+}
+
+async function runSelected(
+  index: LoadedHubIndex,
+  selection: Selection,
   options: ReturnType<typeof parseOptions>,
 ): Promise<number> {
-  const { root } = options;
+  const out = options.values.out ?? DEFAULT_OUT;
+  const outcome = await runModels(
+    runOptions(index, selection, options.root, out, options.jobs),
+  );
+  if (outcome.record !== undefined) return reportRecord(outcome.record, out);
+  return couldNotCheck(
+    RULE,
+    outcome.couldNotRun ?? "the checker could not run",
+  );
+}
+
+/** The index when it is complete; otherwise the exit code to end with. */
+function checkIndex(root: string): LoadedHubIndex | number {
   const loaded = loadIndex(root);
   if (loaded.index === undefined) {
     for (const problem of loaded.problems) console.error(`${RULE}: ${problem}`);
@@ -126,37 +172,18 @@ async function checkModels(
   console.log(
     `${RULE}: index complete (${loaded.index.rules.length} rules, ${loaded.index.operations.length} operations)`,
   );
+  return loaded.index;
+}
+
+async function checkModels(
+  options: ReturnType<typeof parseOptions>,
+): Promise<number> {
+  const index = checkIndex(options.root);
+  if (typeof index === "number") return index;
   if (options.values.index === true) return 0;
-  const selection = selectionFor(root, loaded.index, options);
+  const selection = selectionFor(options.root, index, options);
   if (typeof selection === "string") return couldNotCheck(RULE, selection);
-  const outcome = await runModels({
-    root,
-    index: loaded.index,
-    env: process.env,
-    outDir: options.values.out ?? DEFAULT_OUT,
-    jobs: options.jobs,
-    ...(selection.rules === undefined ? {} : { rules: selection.rules }),
-    selection: {
-      mode: selection.mode,
-      rules:
-        selection.rules === undefined
-          ? loaded.index.rules.map((r) => r.id)
-          : [...selection.rules],
-      reason: selection.reason,
-    },
-  });
-  if (outcome.record === undefined)
-    return couldNotCheck(
-      RULE,
-      outcome.couldNotRun ?? "the checker could not run",
-    );
-  for (const result of outcome.record.checks) printResult(result);
-  const { record } = outcome;
-  console.log(
-    `${RULE}: ${record.passed} passed, ${record.failed} failed in ${record.wallMs} ms (${record.selection.mode}: ${record.selection.reason}); ` +
-      `first failure ${record.firstFailureMs ?? "none"} ms; slowest ${record.slowest?.check ?? "none"} ${record.slowest?.ms ?? 0} ms; record ${join(options.values.out ?? DEFAULT_OUT, "run-record.json")}`,
-  );
-  return record.failed === 0 ? 0 : 1;
+  return await runSelected(index, selection, options);
 }
 
 export async function main(argv: string[]): Promise<number> {

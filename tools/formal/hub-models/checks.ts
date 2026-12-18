@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { currentMs } from "../../../plugin/shared/time.ts";
-import { runChild } from "./child.ts";
+import { runRooted } from "../../packages/child.ts";
 import { sha256 } from "./catalog-ops.ts";
 import type { HubModelIndex, Rule } from "./index-types.ts";
 
@@ -157,71 +157,58 @@ export function traceProblem(path: string): string | undefined {
   return undefined;
 }
 
-/** Judge one run from what Apalache said. An empty or missing trace, a
-    deadlock, a timeout or any other end is inconclusive, never a pass. */
-export function judge(
-  spec: CheckSpec,
-  run: {
-    code: number | null;
-    output: string;
-    timedOut: boolean;
-    reported: boolean;
-    startError?: string;
-  },
-  trace: string,
-  timeoutMs: number,
-): Verdict {
-  if (run.startError !== undefined)
-    return {
-      outcome: "fail",
-      reason: `the checker could not start: ${run.startError}`,
-    };
+interface Run {
+  readonly code: number | null;
+  readonly output: string;
+  readonly timedOut: boolean;
+  readonly reported: boolean;
+}
+
+const fail = (reason: string): Verdict => ({ outcome: "fail", reason });
+
+/** Why a run says nothing either way: a timeout, no reported status, a deadlock. */
+function inconclusive(run: Run, timeoutMs: number): Verdict | undefined {
   if (run.timedOut)
-    return {
-      outcome: "fail",
-      reason: `timed out after ${timeoutMs} ms with no answer`,
-    };
+    return fail(`timed out after ${timeoutMs} ms with no answer`);
   if (!run.reported)
-    return {
-      outcome: "fail",
-      reason:
-        "the checker ended without a reported status; the run is inconclusive",
-    };
-  const violated =
-    /found a counterexample/.test(run.output) &&
-    run.output.includes(`❌ ${spec.invariant}`);
-  const held = run.code === 0 && /No violation found/.test(run.output);
+    return fail(
+      "the checker ended without a reported status; the run is inconclusive",
+    );
   if (/reached a deadlock/.test(run.output))
-    return {
-      outcome: "fail",
-      reason:
-        "the model reached a deadlock within the bound, so the run is inconclusive",
-    };
-  if (spec.expect === "holds") {
-    if (held)
-      return { outcome: "pass", reason: `holds within ${spec.maxSteps} steps` };
-    if (violated)
-      return {
-        outcome: "fail",
-        reason: `${spec.invariant} is violated by the safe driver; see the trace`,
-      };
-    return { outcome: "fail", reason: `inconclusive: exit ${run.code}` };
-  }
-  if (held)
-    return {
-      outcome: "fail",
-      reason:
-        spec.kind === "witness"
-          ? `no run completes useful work within ${spec.maxSteps} steps`
-          : `seeded fault not caught: ${spec.invariant} holds within ${spec.maxSteps} steps`,
-    };
+    return fail(
+      "the model reached a deadlock within the bound, so the run is inconclusive",
+    );
+  return undefined;
+}
+
+function judgeHolds(spec: CheckSpec, run: Run, violated: boolean): Verdict {
+  if (run.code === 0 && /No violation found/.test(run.output))
+    return { outcome: "pass", reason: `holds within ${spec.maxSteps} steps` };
+  if (violated)
+    return fail(
+      `${spec.invariant} is violated by the safe driver; see the trace`,
+    );
+  return fail(`inconclusive: exit ${run.code}`);
+}
+
+function judgeViolation(
+  spec: CheckSpec,
+  run: Run,
+  violated: boolean,
+  trace: string,
+): Verdict {
+  if (run.code === 0 && /No violation found/.test(run.output))
+    return fail(
+      spec.kind === "witness"
+        ? `no run completes useful work within ${spec.maxSteps} steps`
+        : `seeded fault not caught: ${spec.invariant} holds within ${spec.maxSteps} steps`,
+    );
   if (!violated)
-    return {
-      outcome: "fail",
-      reason: `inconclusive: exit ${run.code}, no counterexample for ${spec.invariant}`,
-    };
+    return fail(
+      `inconclusive: exit ${run.code}, no counterexample for ${spec.invariant}`,
+    );
   const problem = traceProblem(trace);
-  if (problem !== undefined) return { outcome: "fail", reason: problem };
+  if (problem !== undefined) return fail(problem);
   return {
     outcome: "pass",
     reason:
@@ -229,6 +216,24 @@ export function judge(
         ? "a run completes useful work"
         : `${spec.invariant} is violated, as seeded`,
   };
+}
+
+/** Judge one run from what Apalache said. An empty or missing trace, a
+    deadlock, a timeout or any other end is inconclusive, never a pass. */
+export function judge(
+  spec: CheckSpec,
+  run: Run,
+  trace: string,
+  timeoutMs: number,
+): Verdict {
+  const unclear = inconclusive(run, timeoutMs);
+  if (unclear !== undefined) return unclear;
+  const violated =
+    /found a counterexample/.test(run.output) &&
+    run.output.includes(`❌ ${spec.invariant}`);
+  return spec.expect === "holds"
+    ? judgeHolds(spec, run, violated)
+    : judgeViolation(spec, run, violated, trace);
 }
 
 /** Run one check. The trace lands under `outDir/traces`. */
@@ -245,7 +250,7 @@ export async function runCheck(
   rmSync(trace, { force: true });
   const command = quintCommand(spec, ctx, trace);
   const started = currentMs();
-  const run = await runChild(command, {
+  const run = await runRooted(command, {
     cwd: work,
     env: ctx.env,
     timeoutSec: Math.ceil(timeoutMs / 1000),
@@ -257,7 +262,7 @@ export async function runCheck(
   return {
     ...spec,
     ...verdict,
-    exitCode: run.code,
+    exitCode: run.reported ? run.code : null,
     ms,
     reproduce: reproduceCommand(spec, ctx.index),
     ...(haveTrace

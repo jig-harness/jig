@@ -102,27 +102,33 @@ function checkModelFile(
   return text;
 }
 
-function checkTransitions(
+function checkMappedActions(
   rule: Rule,
   actions: readonly string[],
   report: Report,
 ): void {
   const listed = new Set(rule.transitions.map((t) => t.action));
-  for (const action of actions) {
+  for (const action of actions)
     if (!listed.has(action))
       report({
         problem: `rule ${rule.id}: model action ${action} has no entry in transitions`,
         remedy:
           "Map every action to the operations it models, or mark it init, environment or driver.",
       });
-  }
-  for (const transition of rule.transitions) {
+  for (const transition of rule.transitions)
     if (!actions.includes(transition.action))
       report({
         problem: `rule ${rule.id}: transition ${transition.action} is not an action of ${rule.model.path}`,
         remedy: "Remove the stale entry or restore the action in the model.",
       });
-  }
+}
+
+function checkTransitions(
+  rule: Rule,
+  actions: readonly string[],
+  report: Report,
+): void {
+  checkMappedActions(rule, actions, report);
   const assumptions = new Set(rule.assumptions.map((a) => a.id));
   for (const t of rule.transitions) {
     if (t.kind === "transition" && t.operations.length === 0)
@@ -186,39 +192,45 @@ function checkProperties(
   }
 }
 
+function checkProof(root: string, rule: Rule, report: Report): void {
+  if (rule.proof.status !== "proved") return;
+  const theorems = rule.proof.theorems ?? [];
+  const lean = leanSources(root);
+  for (const theorem of theorems)
+    if (!new RegExp(`\\b(?:theorem|lemma)\\s+${theorem}\\b`).test(lean))
+      report({
+        problem: `rule ${rule.id}: proof ${theorem} is not declared under formal/`,
+        remedy: "Name an existing theorem.",
+      });
+  if (theorems.length === 0)
+    report({
+      problem: `rule ${rule.id}: a proved rule lists no theorem`,
+      remedy: "List the theorem names.",
+    });
+}
+
+function checkReplay(root: string, rule: Rule, report: Report): void {
+  if (rule.replay.status !== "ready") return;
+  for (const path of [rule.replay.adapter, ...(rule.replay.tests ?? [])])
+    if (path === undefined || !existsSync(join(root, path)))
+      report({
+        problem: `rule ${rule.id}: replay reference ${path ?? "(adapter)"} does not exist`,
+        remedy: "Name the adapter and tests that replay the traces.",
+      });
+}
+
 function checkObligations(root: string, rule: Rule, report: Report): void {
   for (const [name, obligation] of [
     ["proof", rule.proof],
     ["replay", rule.replay],
-  ] as const) {
+  ] as const)
     if (obligation.status === "planned" && !ISSUE.test(obligation.issue ?? ""))
       report({
         problem: `rule ${rule.id}: planned ${name} names no issue`,
         remedy: "Name the issue that delivers it, as #NNNN.",
       });
-  }
-  if (rule.proof.status === "proved") {
-    const lean = leanSources(root);
-    for (const theorem of rule.proof.theorems ?? [])
-      if (!new RegExp(`\\b(?:theorem|lemma)\\s+${theorem}\\b`).test(lean))
-        report({
-          problem: `rule ${rule.id}: proof ${theorem} is not declared under formal/`,
-          remedy: "Name an existing theorem.",
-        });
-    if ((rule.proof.theorems ?? []).length === 0)
-      report({
-        problem: `rule ${rule.id}: a proved rule lists no theorem`,
-        remedy: "List the theorem names.",
-      });
-  }
-  if (rule.replay.status === "ready") {
-    for (const path of [rule.replay.adapter, ...(rule.replay.tests ?? [])])
-      if (path === undefined || !existsSync(join(root, path)))
-        report({
-          problem: `rule ${rule.id}: replay reference ${path ?? "(adapter)"} does not exist`,
-          remedy: "Name the adapter and tests that replay the traces.",
-        });
-  }
+  checkProof(root, rule, report);
+  checkReplay(root, rule, report);
 }
 
 function leanSources(root: string): string {
@@ -316,20 +328,61 @@ function checkDisposition(
       problem: `${where}: ${entry.disposition} without a reason`,
       remedy: "State why no model covers it.",
     });
-  const needsIssue =
-    entry.disposition === "deferred" || risk === "A" || risk === "B";
-  if (needsIssue && !ISSUE.test(entry.issue ?? ""))
+  checkUnmodeledRisk(entry, risk, report);
+}
+
+/** An authority or ordering operation left unmodeled must be deferred to an issue. */
+function checkUnmodeledRisk(
+  entry: OperationEntry,
+  risk: string | undefined,
+  report: Report,
+): void {
+  const where = `operation ${entry.id}`;
+  const serious = risk === "A" || risk === "B";
+  if (
+    (entry.disposition === "deferred" || serious) &&
+    !ISSUE.test(entry.issue ?? "")
+  )
     report({
       problem: `${where}: authority or ordering risk (${risk ?? "?"}) left unmodeled without an issue`,
       remedy: "Name the issue that models it, as #NNNN, and mark it deferred.",
     });
-  if (risk === "A" || risk === "B") {
-    if (entry.disposition !== "deferred")
+  if (serious && entry.disposition !== "deferred")
+    report({
+      problem: `${where}: risk ${risk} must be modeled or deferred, not ${entry.disposition}`,
+      remedy: "Model it or defer it with an issue.",
+    });
+}
+
+function indexOperations(
+  index: HubModelIndex,
+  report: Report,
+): Map<string, OperationEntry> {
+  const indexed = new Map<string, OperationEntry>();
+  for (const entry of index.operations) {
+    if (indexed.has(entry.id))
       report({
-        problem: `${where}: risk ${risk} must be modeled or deferred, not ${entry.disposition}`,
-        remedy: "Model it or defer it with an issue.",
+        problem: `operation ${entry.id} is indexed twice`,
+        remedy: "Keep one entry.",
       });
+    indexed.set(entry.id, entry);
   }
+  return indexed;
+}
+
+function checkTransitionOperations(
+  index: HubModelIndex,
+  indexed: ReadonlyMap<string, OperationEntry>,
+  report: Report,
+): void {
+  for (const rule of index.rules)
+    for (const t of rule.transitions)
+      for (const id of t.operations)
+        if (!indexed.get(id)?.rules.includes(rule.id))
+          report({
+            problem: `rule ${rule.id}: transition ${t.action} models ${id}, which does not list the rule`,
+            remedy: "List the rule on the operation.",
+          });
 }
 
 function checkOperations(
@@ -340,15 +393,7 @@ function checkOperations(
   const catalog = new Map(readCatalogOperations(root).map((op) => [op.id, op]));
   const risks = matrixRisks(root);
   const rules = new Map(index.rules.map((r) => [r.id, r]));
-  const indexed = new Map<string, OperationEntry>();
-  for (const entry of index.operations) {
-    if (indexed.has(entry.id))
-      report({
-        problem: `operation ${entry.id} is indexed twice`,
-        remedy: "Keep one entry.",
-      });
-    indexed.set(entry.id, entry);
-  }
+  const indexed = indexOperations(index, report);
   for (const op of catalog.values())
     if (!indexed.has(op.id))
       report({
@@ -365,16 +410,7 @@ function checkOperations(
       });
     else checkOperationEntry(entry, op, risks.get(entry.id), rules, report);
   }
-  for (const rule of index.rules)
-    for (const t of rule.transitions)
-      for (const id of t.operations) {
-        const entry = indexed.get(id);
-        if (entry === undefined || !entry.rules.includes(rule.id))
-          report({
-            problem: `rule ${rule.id}: transition ${t.action} models ${id}, which does not list the rule`,
-            remedy: "List the rule on the operation.",
-          });
-      }
+  checkTransitionOperations(index, indexed, report);
 }
 
 /** Every static problem of the index against the models, the catalog, the

@@ -157,22 +157,6 @@ describe("the verdict of one run", () => {
     );
     expect(traceProblem(good())).toBeUndefined();
   });
-
-  test("a missing checker is reported as such", () => {
-    const verdict = judge(
-      base,
-      {
-        code: null,
-        timedOut: false,
-        reported: true,
-        output: "",
-        startError: "ENOENT",
-      },
-      NONE,
-      1000,
-    );
-    expect(verdict.reason).toContain("could not start");
-  });
 });
 
 describe("the plan of the committed index", () => {
