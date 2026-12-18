@@ -20,6 +20,7 @@ import {
   commitSubject,
   compareSelection,
   compareText,
+  pathExistsAtRevision,
   REPO_ROOT,
   resolveCommit,
   selectionForCommit,
@@ -123,14 +124,55 @@ export const NIGHTLY_AUDIT_STEP = "Audit narrowed selection";
 
 /** The previous nightly checkpoint: a completed audit with complete evidence. */
 export interface NightlyCheckpoint {
-  /** Head of the most recent completed nightly run whose audit completed with complete evidence. */
+  /**
+   * Head of the most recent completed nightly run whose audit completed with
+   * complete evidence, or of the newest run from before the audit existed
+   * (every commit after it is unaudited, so it bounds the window).
+   */
   head?: string;
   /** False when the previous runs could not be read, so no boundary can be trusted. */
   complete: boolean;
   reason?: string;
 }
 
-type AuditStepState = "verified" | "unverified" | "error";
+/**
+ * How a completed nightly run's audit ended: `predates` is a run from before
+ * the audit existed, so no audit could ever have covered its range.
+ */
+type AuditStepState = "verified" | "unverified" | "predates" | "error";
+
+/** The audit's own script: a run whose revision lacks it cannot have audited. */
+const AUDIT_SCRIPT_PATH = "scripts/selection-audit/audit.ts";
+
+/**
+ * Whether the audit script does not exist at `sha`, so the run began before
+ * the audit did, however a workflow would invoke it. A revision that cannot
+ * be read, or one the read could not finish within `timeoutMs`, is never
+ * taken for one: the walk then keeps looking, and no unaudited range is left
+ * out.
+ */
+export type PredatesAudit = (sha: string, timeoutMs: number) => boolean;
+
+/** The check against the history of `root`, the checkout the audit window reads. */
+export const gitPredatesAudit =
+  (root: string): PredatesAudit =>
+  (sha, timeoutMs) =>
+    pathExistsAtRevision(root, sha, AUDIT_SCRIPT_PATH, timeoutMs) === false;
+
+/**
+ * Whether a job lists the audit step. Anything that is not a well-formed step
+ * list is `unreadable`, never absence: unknown data is no evidence that no
+ * audit ran.
+ */
+function auditStepListing(job: unknown): "present" | "absent" | "unreadable" {
+  if (!isRecord(job) || !Array.isArray(job.steps)) return "unreadable";
+  let present = false;
+  for (const step of job.steps) {
+    if (!isRecord(step) || typeof step.name !== "string") return "unreadable";
+    if (step.name.startsWith(NIGHTLY_AUDIT_STEP)) present = true;
+  }
+  return present ? "present" : "absent";
+}
 
 const stepSucceeded = (job: unknown, prefix: string): boolean => {
   if (!isRecord(job) || !Array.isArray(job.steps)) return false;
@@ -143,26 +185,42 @@ const stepSucceeded = (job: unknown, prefix: string): boolean => {
   );
 };
 
-/** Whether a completed nightly run's audit step succeeded (complete evidence). */
+/** How a completed nightly run's audit ended (verified means complete evidence). */
 function runAuditVerified(
-  repo: string,
-  runId: number,
-  api: GhTransport,
+  reader: CheckpointReader,
+  run: CompletedNightlyRun,
   deadlineMs: number,
 ): AuditStepState {
-  const res = api(
-    [`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`],
+  const res = reader.api(
+    [`repos/${reader.repo}/actions/runs/${run.id}/jobs?per_page=100`],
     deadlineMs,
   );
   if (!res.ok) return "error";
   const listed = parseRunJobList(res.stdout);
   if (!listed.ok) return "error";
-  return listed.jobs.some((job) => stepSucceeded(job, NIGHTLY_AUDIT_STEP))
-    ? "verified"
-    : "unverified";
+  if (listed.jobs.some((job) => stepSucceeded(job, NIGHTLY_AUDIT_STEP)))
+    return "verified";
+  // A run with no audit step listed is either one that never reached its
+  // report job (cancelled) or one from before the audit existed; only the
+  // history at its head tells them apart.
+  const listings = listed.jobs.map(auditStepListing);
+  if (listings.includes("unreadable")) return "error";
+  if (listings.includes("present")) return "unverified";
+  const predates = reader.predatesAudit(run.head_sha, reader.left());
+  // A read that outlived the deadline proves nothing.
+  if (reader.left() < 1) return "error";
+  return predates ? "predates" : "unverified";
 }
 
 type CompletedNightlyRun = { id: number; head_sha: string };
+
+/** What reading previous nightly runs needs. */
+interface CheckpointReader {
+  repo: string;
+  api: GhTransport;
+  predatesAudit: PredatesAudit;
+  left: () => number;
+}
 
 function isCompletedNightlyRun(run: unknown): run is CompletedNightlyRun {
   return (
@@ -223,14 +281,19 @@ function currentNightlyRunId(
     : undefined;
 }
 
-/** The checkpoint among one page of runs, or undefined to read the next page. */
+/**
+ * The checkpoint among one page of runs, or undefined to read the next page.
+ * A run from before the audit existed ends the walk and is the checkpoint:
+ * the audit has no history before it, and every commit after it is
+ * unaudited. Without that anchor the first nights after rollout would read
+ * every older run and never finish.
+ */
 function checkpointInNightlyRuns(
-  repo: string,
+  reader: CheckpointReader,
   runs: readonly unknown[],
   currentId: number | undefined,
-  api: GhTransport,
-  left: () => number,
 ): NightlyCheckpoint | undefined {
+  const { left } = reader;
   for (const run of runs) {
     if (!isCompletedNightlyRun(run))
       return { complete: false, reason: "a nightly run entry was malformed" };
@@ -240,14 +303,43 @@ function checkpointInNightlyRuns(
         complete: false,
         reason: `the audit outcome of nightly run ${run.id} could not be read within the deadline`,
       };
-    const state = runAuditVerified(repo, run.id, api, left());
+    const state = runAuditVerified(reader, run, left());
     if (state === "error")
       return {
         complete: false,
         reason: `the audit outcome of nightly run ${run.id} could not be read`,
       };
     if (state === "verified") return { head: run.head_sha, complete: true };
+    // Every commit after the newest pre-audit run is unaudited, whether the
+    // runs since then never ran, were cancelled or failed their audit.
+    if (state === "predates") return { head: run.head_sha, complete: true };
   }
+  return undefined;
+}
+
+/**
+ * What the end of one listed page says about the walk: a complete or an
+ * incomplete result when the listing stops here, `undefined` to read on.
+ */
+function nightlyListingEnd(
+  listed: PreviousNightlyRuns,
+  page: number,
+): NightlyCheckpoint | undefined {
+  const read = (page - 1) * NIGHTLY_RUN_PAGE_SIZE + listed.runs.length;
+  const shortPage = listed.runs.length < NIGHTLY_RUN_PAGE_SIZE;
+  const counted = listed.total !== undefined;
+  const fewer = counted && read < (listed.total as number);
+  if (fewer && shortPage)
+    return {
+      complete: false,
+      reason: `the previous nightly runs ended at ${read} of ${listed.total}`,
+    };
+  if (shortPage || (counted && !fewer)) return { complete: true };
+  if (page === NIGHTLY_RUN_PAGES)
+    return {
+      complete: false,
+      reason: `the previous nightly runs beyond ${read} were not read`,
+    };
   return undefined;
 }
 
@@ -257,15 +349,19 @@ function checkpointInNightlyRuns(
  * audit, a run newer than the current run (an older run rerun after a newer
  * nightly completed), or a partial listing never becomes the checkpoint: the
  * walk skips back to the last verified run so no unaudited range is excluded.
+ * The walk ends at the first run from before the audit existed, whose head
+ * is the checkpoint (see `PredatesAudit`).
  */
 export function previousNightlyHead(
   repo: string,
   currentRunId: string | undefined,
   api: GhTransport,
   deadlineMs = 30_000,
+  predatesAudit: PredatesAudit = gitPredatesAudit(REPO_ROOT),
 ): NightlyCheckpoint {
   const due = performance.now() + deadlineMs;
   const left = () => Math.max(0, Math.floor(due - performance.now()));
+  const reader: CheckpointReader = { repo, api, predatesAudit, left };
   const currentId = currentNightlyRunId(currentRunId);
   for (let page = 1; page <= NIGHTLY_RUN_PAGES; page++) {
     if (left() < 1)
@@ -276,24 +372,10 @@ export function previousNightlyHead(
       };
     const listed = previousNightlyRuns(repo, api, left(), page);
     if (typeof listed === "string") return { complete: false, reason: listed };
-    const found = checkpointInNightlyRuns(
-      repo,
-      listed.runs,
-      currentId,
-      api,
-      left,
-    );
+    const found = checkpointInNightlyRuns(reader, listed.runs, currentId);
     if (found !== undefined) return found;
-    const read = page * NIGHTLY_RUN_PAGE_SIZE;
-    const lastPage =
-      listed.runs.length < NIGHTLY_RUN_PAGE_SIZE ||
-      (listed.total !== undefined && read >= listed.total);
-    if (lastPage) return { complete: true };
-    if (page === NIGHTLY_RUN_PAGES)
-      return {
-        complete: false,
-        reason: `the previous nightly runs beyond ${read} were not read`,
-      };
+    const ended = nightlyListingEnd(listed, page);
+    if (ended !== undefined) return ended;
   }
   return { complete: true };
 }
@@ -306,6 +388,7 @@ interface WindowBase {
 function resolveWindowBase(
   options: AuditRunOptions,
   env: Record<string, string | undefined>,
+  root: string,
 ): WindowBase {
   if (options.mode !== "nightly") return { gaps: [] };
   if (options.windowBase) return { base: options.windowBase, gaps: [] };
@@ -320,6 +403,8 @@ function resolveWindowBase(
     repo,
     env.GITHUB_RUN_ID,
     ghProcess({ GH_TOKEN: token }),
+    undefined,
+    gitPredatesAudit(root),
   );
   return {
     ...(checkpoint.head ? { base: checkpoint.head } : {}),
@@ -606,7 +691,7 @@ export async function runSelectionAudit(
     headRef,
     headSha,
     options,
-    resolveWindowBase(options, env),
+    resolveWindowBase(options, env, root),
   );
   const { commits, skipped, gaps: selectionGaps, emptyWindow } = collected;
   const gaps = [...evidenceGaps(failures, failed, env), ...selectionGaps];

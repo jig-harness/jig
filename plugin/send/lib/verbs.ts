@@ -1,6 +1,6 @@
 /**
  * Parsing a request to `jig send`: the verb and its arguments, checked
- * against the verb table (`verb-values.ts`), which says which stations take
+ * against the verb table (`shared/send-verb-values.ts`), which says which stations take
  * each verb, whether it is a person's command and what arguments it takes.
  * The Jig Protocol's Addresses chapter lists the verbs
  * (`plugin/protocol/addresses.md`).
@@ -19,7 +19,7 @@ import {
   GATE_NAMES,
   type GateName,
 } from "../../skills/drive-pr/scripts/lib/state/mailbox-values.ts";
-import { SEND_VERBS } from "./verb-values.ts";
+import { SEND_VERBS } from "../../shared/send-verb-values.ts";
 
 export type Verb = keyof typeof SEND_VERBS;
 const VERBS = Object.keys(SEND_VERBS) as Verb[];

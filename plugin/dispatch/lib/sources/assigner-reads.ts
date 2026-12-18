@@ -31,7 +31,7 @@ import { cacheByVersion } from "../../../shared/outbound/cache.ts";
 import { coalesce } from "../../../shared/outbound/coalesce.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { currentMs } from "../../../shared/time.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { AssignerUnknown } from "../../../skills/do-item/scripts/lib/tracker/assigner-unknown.ts";
 import type {
   Assigner,

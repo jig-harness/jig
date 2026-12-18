@@ -25,9 +25,9 @@ import {
   releaseNeeds,
   reserveRelease,
 } from "./release-needs.ts";
-import { trackerConfigOf } from "./section.ts";
+import { trackerConfigOf } from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { ended, type TickBound } from "./sources/bounded.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { RepoReport, RepoTarget } from "./types.ts";
 
 interface HandoffInputs {

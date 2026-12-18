@@ -33,13 +33,14 @@
  *   the kept reading alone, any read it would send fails the same way, and
  *   the walk reports the limit once (`served.ts`).
  */
+import { SERVED_OPEN_STATES } from "../../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { coalesce } from "../../../shared/outbound/coalesce.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
 import { cacheForTracker } from "./tracker-cache.ts";
 import { ended, within } from "./bounded.ts";
 import type { FacetBound } from "./tracker-facets.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { nativeQueueConfigKey, nativeSharedView } from "./native-view.ts";
 import {
   snapshotOf,
@@ -68,8 +69,6 @@ import { isoFromMs, parseMs } from "../../../shared/time.ts";
 const REREAD_MS = 15 * 60_000;
 /** How far before a full read the next probe looks, for the clocks of the host and the tracker. */
 const SKEW_MS = 60_000;
-
-export const SERVED_OPEN_STATES = ["triage", "backlog", "todo"] as const;
 
 export type { HeldIssue };
 

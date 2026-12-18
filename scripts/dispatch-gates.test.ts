@@ -68,6 +68,14 @@ test("affectsPackages triggers on packages/, tools/packages/, and shared package
   expect(affectsPackages(["package.json"])).toBe(true);
   expect(affectsPackages(["tsconfig.json"])).toBe(true);
   expect(affectsPackages([".config/change-areas.yaml"])).toBe(true);
+  // What picks the comparison base of the package check schedules it too.
+  for (const file of [
+    "lib/base-ref.ts",
+    "plugin/shared/consumer.ts",
+    "plugin/shared/config-layers.ts",
+    "plugin/shared/guarded-git-spawn.ts",
+  ])
+    expect(affectsPackages([file])).toBe(true);
   expect(affectsPackages(["scripts/gates.ts", "docs/LIFECYCLE.md"])).toBe(
     false,
   );
@@ -96,6 +104,87 @@ test("targeted selection includes a test that reaches the change through two imp
   const selection = dispatchTestPaths(root);
   expect(selection.tests).toEqual(["tests/two-hop.test.ts"]);
   expect(selection.leftToCi).toBe(0);
+});
+
+/**
+ * A repository whose integration branch has diverged from `main` by a change
+ * of its own, and a branch off the integration branch with one change more.
+ */
+function divergedIntegrationBranch(config: string): string {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatch-base-"));
+  scratchDirs.push(root);
+  writeFixture(root, ".config/jig.yaml", config);
+  writeFixture(root, "src/shared.ts", "export const shared = 1;\n");
+  writeFixture(
+    root,
+    "tests/shared.test.ts",
+    'import { shared } from "../src/shared.ts";\nconsole.log(shared);\n',
+  );
+  writeFixture(root, "src/leaf.ts", "export const leaf = 1;\n");
+  writeFixture(
+    root,
+    "tests/leaf.test.ts",
+    'import { leaf } from "../src/leaf.ts";\nconsole.log(leaf);\n',
+  );
+  runGit(root, ["init", "-q"]);
+  commitAll(root, "main");
+  runGit(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  writeFileSync(join(root, "src/shared.ts"), "export const shared = 2;\n");
+  commitAll(root, "integration branch work");
+  runGit(root, ["update-ref", "refs/remotes/origin/hub-1.0", "HEAD"]);
+  writeFileSync(join(root, "src/leaf.ts"), "export const leaf = 2;\n");
+  commitAll(root, "the pull request");
+  return root;
+}
+
+const NO_USER_LAYER = { JIG_HOME: process.env.JIG_HOME, JIG_USER_LAYER: "off" };
+
+test("targeted selection diffs against origin/main when no base is named", () => {
+  const root = divergedIntegrationBranch("gates:\n  dispatch_fast: true\n");
+  const selection = dispatchSelection(root, NO_USER_LAYER);
+  expect(selection.changed.sort()).toEqual(["src/leaf.ts", "src/shared.ts"]);
+  expect(selection.tests).toEqual([
+    "tests/leaf.test.ts",
+    "tests/shared.test.ts",
+  ]);
+});
+
+test("targeted selection diffs against the base DRIVE_PR_BASE_BRANCH names", () => {
+  const root = divergedIntegrationBranch("gates:\n  dispatch_fast: true\n");
+  const selection = dispatchSelection(root, {
+    ...NO_USER_LAYER,
+    DRIVE_PR_BASE_BRANCH: "hub-1.0",
+  });
+  expect(selection.changed).toEqual(["src/leaf.ts"]);
+  expect(selection.tests).toEqual(["tests/leaf.test.ts"]);
+});
+
+test("targeted selection diffs against the base repository.base_branch names", () => {
+  const root = divergedIntegrationBranch(
+    "gates:\n  dispatch_fast: true\nrepository:\n  base_branch: hub-1.0\n",
+  );
+  const selection = dispatchSelection(root, NO_USER_LAYER);
+  expect(selection.changed).toEqual(["src/leaf.ts"]);
+  expect(selection.tests).toEqual(["tests/leaf.test.ts"]);
+});
+
+test("a dispatched run's targeted test stage diffs against the base DRIVE_PR_BASE_BRANCH names", () => {
+  const root = divergedIntegrationBranch("gates:\n  dispatch_fast: true\n");
+  const testStage = (extra: Record<string, string>) => {
+    const run = gateRun(false, undefined, root, {
+      ...DISPATCHED_DRIVE,
+      JIG_USER_LAYER: "off",
+      ...extra,
+    });
+    expect(run.dispatch).toBe(true);
+    return run.stages
+      .map((stage) => stage.name)
+      .find((name) => name.startsWith("bun scripts/test.ts"));
+  };
+  expect(testStage({})).toContain("./tests/shared.test.ts");
+  const named = testStage({ DRIVE_PR_BASE_BRANCH: "hub-1.0" });
+  expect(named).toContain("./tests/leaf.test.ts");
+  expect(named).not.toContain("./tests/shared.test.ts");
 });
 
 function cleanLockEnv(): Record<string, string | undefined> {

@@ -7,6 +7,7 @@
  * never over a report the run's own writer recorded.
  */
 import { afterAll, describe, expect, it } from "bun:test";
+import { checkedRecords } from "../../shared/records/steward-record-check.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +29,6 @@ import {
 import { insertRow, readRows, type EndedRow } from "../lib/log.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
 import {
-  checkedRecords,
   eraseStewardOutput,
   keepStewardRun,
   readStewardDigest,

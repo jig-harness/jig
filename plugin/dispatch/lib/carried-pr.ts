@@ -50,7 +50,11 @@
 import { parseMs } from "../../shared/time.ts";
 import { stateOf } from "./labels.ts";
 import type { DrivenPr, MarkedPr, MergedPr } from "./types.ts";
-import { type LinkRules, type PrLinkText, workLinks } from "./work-links.ts";
+import {
+  type LinkRules,
+  type PrLinkText,
+  workLinks,
+} from "../../skills/followup/scripts/lib/work-links.ts";
 
 /** An open pull request, by number and link. */
 export interface CarrierPr {

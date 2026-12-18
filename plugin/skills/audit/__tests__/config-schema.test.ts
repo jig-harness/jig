@@ -81,7 +81,7 @@ import {
   BOARD_STAGES,
   COLUMN_ID,
 } from "../../../shared/orca-board.ts";
-import { DEFAULT_LABELS } from "../../../dispatch/lib/labels.ts";
+import { DEFAULT_LABELS } from "../../../shared/pr-labels/projection.ts";
 import { DEFAULT_MERGE_MODE } from "../../../dispatch/lib/merge-policy-config.ts";
 import { dispatchSection } from "../../../dispatch/lib/section.ts";
 import { DEFAULT_SCANNER_APPS } from "../../resolve-review-comments/scripts/lib/scanner-annotations.ts";
@@ -632,6 +632,7 @@ describe("the reading skills", () => {
       "drive.codex_pass_args": DEFAULT_CODEX_PASS_ARGS,
       "do_item.arm_drive": DEFAULT_ARM_DRIVE,
       "do_item.post_merge_state": DEFAULT_POST_MERGE.state,
+      "gates.single_file_test_cap": "fail",
       "issue_tracker.adapter": DEFAULT_ADAPTER,
       "issue_tracker.github.states_from": DEFAULT_STATES_FROM,
       "issue_tracker.github.status_field": DEFAULT_STATUS_FIELD,

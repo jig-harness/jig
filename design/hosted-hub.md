@@ -67,7 +67,7 @@ with others and still run separately.
 | Local harness [command-line interface](../GLOSSARY.md) (CLI) | Machine installation of `jig` with local skills, worker runtime and a direct hub client | `harness-v<version>` |
 | Hub | Server, storage, scheduler and outbound notifications on the team's infrastructure | `hub-v<version>` |
 | App | Separately built dashboard served by the hub to a browser or phone. No additional server. | Hub |
-| Dispatcher | Supervised on each execution host with workspace launcher, hub client and trusted publisher | Hub |
+| Dispatcher | Supervised on each execution host with the session runtime that M2 ([#3559](https://github.com/jig-harness/jig/issues/3559)) builds (host selection, capacity leases and isolated worker environments), hub client and trusted publisher | Hub |
 | [Integration runtime](../GLOSSARY.md#integration-runtime) | Separately installed poller where it can read sources and submit observations to a private hub | Hub |
 
 One more package, [`packages/protocol`](hub-interfaces.md#one-definition-for-each-message),
@@ -315,6 +315,47 @@ worker. The hub can identify cleanup candidates. Only the host can
 verify process exit, workspace identity, locks, unsent records and
 local changes before [garbage collection](resource-gc.md).
 
+### Routing facts
+
+The work offer carries no routing facts. The host routes each offer by
+the `actionKind` that `work.offered` already carries (`pickup`,
+`conflict.resolve`, `review.respond`, `ci.repair` or `followup.execute`)
+and by facts it reads from the tracker before it claims:
+
+- the [complexity tier](../GLOSSARY.md#complexity-tier), from the
+  item's type, size and flags under the
+  [routing rules](../docs/adr/ADR-0009-routes-are-derived-by-rules-as-data.md);
+- whether the item is on its epic's [critical path](../GLOSSARY.md#critical-path),
+  read from the epic's rendered plan, which records the path and its
+  rationale. Priority equal to the epic's is only a cheap approximation: a
+  reasoned override, blocker propagation or the Low floor under the
+  [priority rule](../plugin/skills/plan-epic/SKILL.md#the-priority-rule)
+  of `/jig:plan-epic` can give an off-path child the epic's priority or a
+  path child another one, so a host that needs the answer reads the plan;
+- program membership, from the program label
+  ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+
+`work.offered` gains no routing fields at cutover. The account, model
+and effort that run the work stay host-local policy: the host chooses
+accounts, keeps execution credentials and enforces local policy
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+
+Revisit this when either of two things happens, each with its own remedy:
+
+- Hosts with different account classes decline the same work repeatedly
+  (re-offer eligibility after a decline is
+  [#3698](https://github.com/jig-harness/jig/issues/3698)). The remedy is a
+  routing hint on the offer, such as the class of work a host declares it
+  serves.
+- Finding the item behind a pull request costs measurable tracker or forge
+  calls, because a `pr-branch` target carries the pull request and branch but
+  no item identifiers. The remedy is an optional `itemIds[]` field on that
+  target.
+
+Before release either remedy is an optional field. After release each is a
+field added to a closed message, so it needs
+[version negotiation](hub-protocol/README.md#common-schema-and-wire-rules).
+
 ### Who may publish
 
 Keep mode history under the repository owner's control at the forge,
@@ -454,6 +495,14 @@ new packages or an explicit retirement in this design. The
 reproducible cases, the check that every workflow stays mapped and the
 [release baseline](hub-parity/README.md#the-release-baseline) that holds
 the inventory against each installed full release.
+
+One workflow lies outside that inventory because it never ran from the
+plugin: the workspace launcher, which wired an issue tracker's "open in
+coding agent" button to a workspace on the machine. This design retires it
+explicitly. A session starts through the dispatcher's session runtime or
+through `do-item`, never from a tracker button, so the hub line carries
+no replacement and no acceptance test for it. The launcher and its
+documentation live on `main`.
 
 Build the new packages on the [program branch](../GLOSSARY.md) `hub-1.0`
 while `main` stays frozen ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).

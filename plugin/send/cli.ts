@@ -58,7 +58,7 @@ import {
   type PickupCondition,
   parsePickupPr,
   readPickupCondition,
-} from "../dispatch/lib/pickup-condition.ts";
+} from "../shared/pickup-condition.ts";
 import { planLabel } from "./lib/labels.ts";
 import { planMailbox } from "./lib/mailbox.ts";
 import { planStewardStart } from "./lib/steward-start.ts";

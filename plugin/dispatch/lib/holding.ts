@@ -14,7 +14,7 @@ import {
   type SessionsReport,
   type Workspace,
 } from "./runtime/port.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 
 export type Holding =
   | { kind: "free"; evidence: string | null }

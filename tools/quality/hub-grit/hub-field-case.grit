@@ -1,0 +1,40 @@
+// Flags a property name in a TypeBox object schema that is not lower camel
+// case with acronyms written as words (`workId`, `runUrl`, `headSha`,
+// `ciStatus`): a leading lowercase letter, then words that each start with one
+// capital and carry lowercase letters or digits, so `work_id`, `head-sha`,
+// `runURL`, `Status` and `$id` all fail. A name is read when it is a member
+// (written out or shorthand) of the first argument of `Type.Object({ … })`, so
+// the options in its second argument (`examples`, `$id`) are data and stay
+// outside, and a nested schema is read on its own. A member whose value is a
+// TypeBox builder call (`Type.String()`) is read where it stands, so a shared
+// field set declared beside the schema is read too; `Type` is taken to be the
+// TypeBox namespace. Map keys (`Type.Record`), literal values and objects that
+// mirror an external API stay outside, and a computed name is not followed.
+// The names of the objects built from a schema need types to be known, so
+// they stay with the type checker.
+or {
+  `Type.Object($fields, $...)` where {
+    $fields <: JsObjectExpression(members = some bubble or {
+      JsPropertyObjectMember(name = $name),
+      JsShorthandPropertyObjectMember(name = $name)
+    } as $member where {
+      $name <: not r"^[\"']?[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)*[\"']?$",
+      $name <: not JsComputedMemberName(),
+      register_diagnostic(
+        span = $member,
+        message = "jig/hub-field-case: use lower camel case with acronyms as words (workId, runUrl, headSha, ciStatus). design/hub-interfaces.md, Field names and operation names: “Use lower camel case for every Jig-defined JSON field in these contracts”; “In a closed object reject `work_id` even if `workId` is absent.”",
+        severity = "error"
+      )
+    })
+  },
+  JsPropertyObjectMember(name = $name, value = `Type.$_($...)`) as $member where {
+    $member <: not within `Type.Object($_, $...)`,
+    $name <: not r"^[\"']?[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)*[\"']?$",
+    $name <: not JsComputedMemberName(),
+    register_diagnostic(
+      span = $member,
+      message = "jig/hub-field-case: use lower camel case with acronyms as words (workId, runUrl, headSha, ciStatus). design/hub-interfaces.md, Field names and operation names: “Use lower camel case for every Jig-defined JSON field in these contracts”; “In a closed object reject `work_id` even if `workId` is absent.”",
+      severity = "error"
+    )
+  }
+}

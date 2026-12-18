@@ -25,7 +25,7 @@ import type {
   PrOpenMove,
   RepoReport,
 } from "../lib/types.ts";
-import type { PrLinkText } from "../lib/work-links.ts";
+import type { PrLinkText } from "../../skills/followup/scripts/lib/work-links.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { BRANCH, endedPickup, idleSessions } from "./ended-pickup-fixtures.ts";
 import { assignedIssue, openPr, SLUG, type World, world } from "./fixtures.ts";
