@@ -30,7 +30,7 @@ import { isoFromMs } from "../../shared/time.ts";
 import { holds, type ReadRecord } from "./launches.ts";
 import { holdsItem, pickupItems } from "./launch-pickups.ts";
 import type { TickBound } from "./sources/bounded.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { ClaimedItem, WantedItem } from "./types.ts";
 
 /** The most items whose footprints one repository's tick reads fresh. */

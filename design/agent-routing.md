@@ -5,9 +5,9 @@ issue, from the change-area catalog, the issue's labels and its title, but
 nothing chooses the model or the reasoning effort that agent runs on, and
 nothing records why a choice was made. A one-line copy fix and an epic's
 architecture spike are implemented on whatever model the session happens to
-run: the workspace launcher's Herdr provider starts the agent its settings
-name, its Orca provider hands the start to the person, and `do-item`'s
-delegation inherits the orchestrating session's model. The policy that says
+run: a session starts on the agent and model the person or the machine's
+settings chose, and `do-item`'s delegation inherits the orchestrating
+session's model. The policy that says
 how to choose exists
 ([M0's model routing policy](../modules/M0-instruction-architecture/reference/model-routing-policy.md):
 the tiers, the effort rule, the judgment-tier admission test), but it is
@@ -22,7 +22,12 @@ wins.
 This is the design of the routing work whose open steps are the backlog
 issues [#1319](https://github.com/jig-harness/jig/issues/1319), [#1320](https://github.com/jig-harness/jig/issues/1320) and [#1321](https://github.com/jig-harness/jig/issues/1321), a change to `do-item` and
 `work-batch`, with one line added to the
-[workspace launcher](../tools/launcher/README.md)'s first prompt. The
+workspace launcher's first prompt. The launcher left with the `hub-1.0`
+cutover and lives on `main`, so every requirement below that names the
+launcher (the `route: yours` and `route: settings` sources, the first-prompt
+line in the build order and the launcher items under left out) holds on
+`main` only; this line has no producer of that line, and its `do-item`
+derives the route from the rules alone. The
 derivation and the complexity tiers ([build order](#build-order) steps 1
 and 2) are built, of step 4 the known-families list, `routing.family_tiers`
 and the loader's checks, and of step 5 the forwarding in dispatched passes behind a declared
@@ -266,7 +271,7 @@ the agent definition's pin, then the rules.
   carried by omission would be overridden by the very pin it was meant to
   beat. Where the runtime's tool cannot forward the field, it is recorded
   `applied: no` with the reason, never as applied.
-- **The person chose the session.** The launcher's first prompt carries
+- **The person chose the session** (`main` only). The launcher's first prompt carries
   one line, `route: yours`, when it handed the agent's start to the person
   (the Orca provider without an `agent` setting): the person chose the
   session's model and effort for this work, without naming them to
@@ -279,7 +284,7 @@ the agent definition's pin, then the rules.
   the delegation, so the effective value of an inherited field is what
   the runtime reports it resolved, or unknown
   ([the record](#where-it-is-read)).
-- **The machine's settings.** When the launcher's `repos.<label>.<provider>`
+- **The machine's settings** (`main` only). When the launcher's `repos.<label>.<provider>`
   settings name a model or an effort, the first prompt says so
   (`route: settings model=<alias> effort=<level>`, naming only the fields
   set), and `do-item` forwards each named value explicitly, recording
@@ -546,8 +551,8 @@ refused `do_item` section does today; it is never read as absent.
    resolver, built-in agents included, keeps a pinned agent's pin and
    forwards nothing where it cannot resolve one, with a fixture for each;
    the fix
-   loop reuses the route; the launcher's first prompt carries the `route:`
-   line and `do-item` honours it. Fixtures show a flagged bug delegated on
+   loop reuses the route; on `main`, the launcher's first prompt carries the
+   `route:` line and `do-item` honours it. Fixtures show a flagged bug delegated on
    a higher effort than an unflagged one, the `## Route` section saying
    why; a `route: yours` prompt delegating with nothing forwarded; a person
    naming only the model, with the effort still derived; a forwarded
@@ -580,7 +585,7 @@ refused `do_item` section does today; it is never read as absent.
   a measurement; until a working repository has validated them they stay a
   record a repository reads before it opts in, so an upgrade changes no
   consumer's model.
-- **The launcher computing the route.** The launcher reads the issue's
+- **The launcher computing the route** (`main` only). The launcher reads the issue's
   repository label and the cache only, through one tracker; the
   repository's rules, catalog and taxonomy live in a clone that may be on
   a server's host, which the launcher writes to and does not read from;

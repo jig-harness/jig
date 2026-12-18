@@ -60,7 +60,10 @@ import { namedMembers, releaseNamedSiblings } from "../batch-question.ts";
 import { CONTINUATION_STEP } from "../station-answer-store.ts";
 import { holdsItem } from "../launch-pickups.ts";
 import { testLockNote } from "../test-lock-waits.ts";
-import { refusedStartState, refusalOf } from "../pickup-refusal.ts";
+import {
+  refusedStartState,
+  refusalOf,
+} from "../../../shared/pickup-refusal.ts";
 import {
   endedQuestion,
   faultedAgain,

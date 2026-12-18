@@ -30,7 +30,7 @@ import type { MachineConfig, MachineHub } from "./machine-config.ts";
 import { ownerModeKnown } from "./hub-owner-mode.ts";
 import { forgeProbeMs, jiraProbeMs, linearProbeMs } from "./probe-config.ts";
 import { readProbeFile, writeProbeFile } from "./probe-file.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 
 const HUB_PROBE_DEADLINE_MS = CHANGES_DEADLINE_MS;
 /** Network and busy-retry slack beyond the requested hold. */

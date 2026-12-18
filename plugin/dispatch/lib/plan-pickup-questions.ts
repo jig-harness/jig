@@ -26,7 +26,7 @@ import {
   ambiguousClaimReason,
   refusalOf,
   unnotedClaimReason,
-} from "./pickup-refusal.ts";
+} from "../../shared/pickup-refusal.ts";
 import { inPrOpen, readLaunchPr } from "./stalled-pr.ts";
 import { readCarriage } from "./carried-pr.ts";
 import { parseMs } from "../../shared/time.ts";

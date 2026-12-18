@@ -15,10 +15,10 @@
  * The repository's manual-operations label (`issue_tracker.labels.manual_ops`)
  * names a pull request that owes such a step; its name is read here too.
  */
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
-import { MAX_LABEL } from "./labels.ts";
-import { failureText } from "./text.ts";
+import { failed, ok, type Outcome } from "./outcome.ts";
+import { parseTrackerLabels } from "./tracker-labels.ts";
+import { MAX_LABEL } from "./pr-labels/projection.ts";
+import { failureText } from "./failure-text.ts";
 
 /** The section's heading text, compared without case. */
 const HEADING = "out-of-tree follow-ups";

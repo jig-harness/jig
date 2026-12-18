@@ -22,7 +22,7 @@ import {
   outcomeText,
   type RunTabDeps,
 } from "../../../shared/orca-tabs.ts";
-import { failureText } from "../text.ts";
+import { failureText } from "../../../shared/failure-text.ts";
 import { currentMs } from "../../../shared/time.ts";
 import type { EndedRun, RuntimeReceipt, TabsClosed } from "./port.ts";
 

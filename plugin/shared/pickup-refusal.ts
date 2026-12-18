@@ -12,10 +12,10 @@
  * top-level `reason` and `updatedAt` are the first member's, so a reader
  * that knows no `members` holds the whole batch on that time.
  */
-import { isMapping } from "../../shared/config-layers.ts";
-import { swallow } from "../../shared/errors.ts";
-import { parseMs } from "../../shared/time.ts";
-import { readWaitFor, type WaitFor } from "./wait-for.ts";
+import { isMapping } from "./config-layers.ts";
+import { swallow } from "./errors.ts";
+import { parseMs } from "./time.ts";
+import { readWaitFor, type WaitFor } from "./pickup-wait-for.ts";
 
 /** One batch member the start rules refused. */
 export interface RefusedMember {

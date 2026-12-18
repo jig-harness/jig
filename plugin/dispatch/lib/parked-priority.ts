@@ -11,13 +11,16 @@ import type { SnapshotItem } from "../../shared/priorities/snapshot.ts";
 import { policyReason } from "../../shared/priorities/start-policy.ts";
 import { snapshotItem } from "./priorities-snapshot.ts";
 import { heldTo } from "./sources/bounded.ts";
-import { branchPattern, trackerConfigOf } from "./section.ts";
+import {
+  branchPattern,
+  trackerConfigOf,
+} from "../../skills/do-item/scripts/lib/dispatch-section.ts";
 import { rerunBound, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { PreparedPriorities } from "./tick-priorities.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 import type { DrivenPr } from "./types.ts";
-import { workLinks } from "./work-links.ts";
+import { workLinks } from "../../skills/followup/scripts/lib/work-links.ts";
 
 function baseOnly(drive: DrivenPr): boolean {
   const { evidence } = drive;

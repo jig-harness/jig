@@ -15,7 +15,7 @@ import {
   type SessionRuntime,
   type Workspace,
 } from "./runtime/port.ts";
-import { failureText } from "./text.ts";
+import { failureText } from "../../shared/failure-text.ts";
 
 export interface DispatchedWorkspace {
   /** When the launch record was written. */
