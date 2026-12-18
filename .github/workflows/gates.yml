@@ -473,18 +473,25 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-${{ hashFiles('packages/**') }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-
-      # A push checks everything (--all); a pull request compares with the
-      # tip of its own base branch, which is main's for a change to main and
-      # hub-1.0's for a change to the program branch.
+      # A push checks everything (--all) and compares obligations with the
+      # tip the branch had before the push, so an obligation added by one push
+      # and removed by a later one is seen; a new branch or a rewritten
+      # history has no such tip and falls back to main's. A pull request
+      # compares with the tip of its own base branch, which is main's for a
+      # change to main and hub-1.0's for a change to the program branch.
       - name: Run package boundary checks
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
             bun run packages --base "origin/$BASE_REF"
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            bun run packages --all --base "$BEFORE_SHA"
           else
             bun run packages --all
           fi

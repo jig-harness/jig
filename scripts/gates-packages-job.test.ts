@@ -127,7 +127,16 @@ test("gates.yml runs the workspace packages in their own cached job and skips th
   ])
     expect(key).toContain(part);
 
-  expect(steps.some((step) => step.run === "bun run packages")).toBe(true);
+  const packagesRun = steps
+    .map((step) => String(step.run ?? ""))
+    .find((run) => run.includes("bun run packages"));
+  expect(packagesRun).toBeDefined();
+  // A pull request compares with its own base branch, a push with the tip the
+  // branch had before the push, and a push without one (a new branch) with
+  // main's.
+  expect(packagesRun).toContain('bun run packages --base "origin/$BASE_REF"');
+  expect(packagesRun).toContain('bun run packages --all --base "$BEFORE_SHA"');
+  expect(packagesRun).toContain("bun run packages --all\n");
 
   const gatesJob = wf.jobs.gates;
   expect(gatesJob?.needs).toContain("packages");
