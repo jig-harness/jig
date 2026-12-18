@@ -375,8 +375,9 @@ served through `OP-HOST-08` and the launch effects it recorded for the
 attempt. It keeps both durably in the work partition until the attempt
 closes. Retention is storage, not use: an inventory expires once its binding
 stops being current (any field the `inventoryDigest` binds changes, or the
-grant or scope behind it is revoked). From then on `OP-HOST-08` answers it
-with `not-found`, and no page of it is admitted. The Hub still keeps the
+grant or scope behind it is revoked). From then on `OP-HOST-08` refuses it,
+as `outside-scope` or `grant-stale` when the grant or scope was revoked and as
+`not-found` otherwise, and no page of it is admitted. The Hub still keeps the
 expired inventory to settle launches already consumed and for audit. An
 attempt whose inventory expired admits no further page; close it, and a
 later attempt reads a fresh inventory. A `reviewContinuation` or a locally held
