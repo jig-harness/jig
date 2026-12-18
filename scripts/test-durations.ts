@@ -13,7 +13,7 @@
 // scrubbed before spawning `bun test`, so nested fixture tests never inherit
 // CI's configuration.
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { cli } from "../lib/cli.ts";
 import {
   couldNotCheck,
@@ -84,8 +84,12 @@ function validRepoPath(path: string): boolean {
 }
 
 /** Normalize a JUnit file or suite path to a repo-relative forward-slash path. */
-export function normalizeTestPath(raw: string): string {
-  return raw.replaceAll("\\", "/").replace(/^\.\//, "");
+export function normalizeTestPath(raw: string, cwd?: string): string {
+  const clean = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (!cwd) return clean;
+  const resolvedCwd = resolve(cwd);
+  if (!resolvedCwd.startsWith(`${REPO_ROOT}${sep}`)) return clean;
+  return relative(REPO_ROOT, resolve(resolvedCwd, clean)).replaceAll("\\", "/");
 }
 
 function parseEntry(
@@ -198,12 +202,13 @@ export interface FileDuration {
 /** Extract per-file durations from a parsed JUnit report. */
 export function extractFileDurations(
   report: JunitReport,
+  cwd?: string,
 ): { files: FileDuration[] } | { problem: string } {
   const files: FileDuration[] = [];
   for (let index = 0; index < report.suites.length; index++) {
     const suite = report.suites[index];
     if (suite?.depth !== 0) continue;
-    const file = normalizeTestPath(suite.file ?? suite.name);
+    const file = normalizeTestPath(suite.file || suite.name, cwd);
     let seconds = suite.time;
     if (seconds === undefined) {
       const ownCases = report.cases.filter((c) => c.suites[0] === index);
@@ -336,7 +341,7 @@ export interface CheckDurationsOptions {
   failSeconds?: number | undefined;
 }
 
-/** Resolve which baseline path to read for `cwd`, or undefined if outside the repo with no explicit path. */
+/** Resolve which baseline path to read for `cwd`, or null when outside the repo with no local baseline. */
 function resolveBaselinePath(
   options: CheckDurationsOptions,
 ): { path: string; required: boolean } | null {
@@ -344,8 +349,9 @@ function resolveBaselinePath(
   const explicit = options.baselinePath ?? env[DURATION_BASELINE_ENV];
   if (explicit) return { path: explicit, required: true };
   const cwd = resolve(options.cwd ?? process.cwd());
+  if (cwd === REPO_ROOT || cwd.startsWith(`${REPO_ROOT}${sep}`))
+    return { path: join(REPO_ROOT, SLOW_TESTS_BASELINE_FILE), required: true };
   const defaultPath = join(cwd, SLOW_TESTS_BASELINE_FILE);
-  if (cwd === REPO_ROOT) return { path: defaultPath, required: true };
   return existsSync(defaultPath)
     ? { path: defaultPath, required: false }
     : null;
@@ -353,6 +359,7 @@ function resolveBaselinePath(
 
 function readReportDurations(
   reportPath: string,
+  cwd?: string,
 ): { files: FileDuration[] } | { error: string } {
   const stat = statSync(reportPath, { throwIfNoEntry: false });
   if (!stat?.isFile()) return { error: `report ${reportPath} is not a file` };
@@ -364,7 +371,7 @@ function readReportDurations(
       error: `${reportPath}: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  const extracted = extractFileDurations(report);
+  const extracted = extractFileDurations(report, cwd);
   return "problem" in extracted
     ? { error: `${reportPath}: ${extracted.problem}` }
     : extracted;
@@ -379,11 +386,11 @@ function loadBaselineForCheck(
   try {
     raw = readFileSync(target.path, "utf8");
   } catch (error) {
-    if (target.required)
-      return {
-        error: `${target.path}: ${error instanceof Error ? error.message : String(error)}`,
-      };
-    return { entries: [] };
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!target.required && code === "ENOENT") return { entries: [] };
+    return {
+      error: `${target.path}: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
   const { entries, problems } = readSlowTestsBaseline(raw);
   if (!problems.length) return { entries };
@@ -405,7 +412,7 @@ function loadBaselineForCheck(
  */
 export function checkTestDurations(options: CheckDurationsOptions): number {
   const env = options.env ?? process.env;
-  const loaded = readReportDurations(options.reportPath);
+  const loaded = readReportDurations(options.reportPath, options.cwd);
   if ("error" in loaded) return couldNotCheck(RULE, loaded.error, env);
 
   const baseline = loadBaselineForCheck(options);

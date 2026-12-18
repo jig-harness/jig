@@ -426,7 +426,8 @@ function declaredTime(element: Element): number | undefined {
   const value = element.attributes.get("time");
   if (value === undefined || !value.trim()) return undefined;
   const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return parsed === 0 ? 0 : parsed;
 }
 
 const hasChild = (element: Element, ...names: string[]) =>
@@ -467,7 +468,7 @@ function readCase(element: Element, open: Open, report: JunitReport): void {
 /** The suites open inside `element`: those around it, and itself when it is a suite. */
 function suitesWithin(element: Element, open: Open, report: JunitReport): Open {
   if (element.name !== "testsuite") return open;
-  const file = element.attributes.get("file");
+  const file = element.attributes.get("file") || undefined;
   const time = declaredTime(element);
   const suite: JunitSuite = {
     name: element.attributes.get("name") ?? "(unnamed)",

@@ -1,8 +1,8 @@
 /** Freezes the chosen cases of one procedure: the evidence its readers find in each, with what a manifest says of it. */
 import {
+  type Failure,
   failed,
   ok,
-  type Failure,
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
 import type {
@@ -160,7 +160,23 @@ async function freezeCase(
 /** How many independent cases are frozen concurrently. */
 const FREEZE_CONCURRENCY = 4;
 
-/** Freeze `cases`, preserving their order and returning the first failure in that order. */
+/** Run `limit` worker loops concurrently, awaiting every worker before rethrowing any rejection. */
+export async function runWorkers(
+  limit: number,
+  total: number,
+  worker: () => Promise<void>,
+): Promise<void> {
+  const count = Math.min(limit, total);
+  const settled = await Promise.allSettled(
+    Array.from({ length: count }, worker),
+  );
+  const rejected = settled.find(
+    (entry): entry is PromiseRejectedResult => entry.status === "rejected",
+  );
+  if (rejected !== undefined) throw rejected.reason;
+}
+
+/** Freeze `cases` concurrently, preserving their order and returning the first failure in that order. */
 export async function freezeCases(
   freezer: Freezer,
   subject: Subject,
@@ -178,56 +194,38 @@ export async function freezeCases(
   const results = new Array<
     Outcome<FrozenCase, "evidence" | "inference" | "isolation" | "stopped">
   >(cases.length);
-  const local = new AbortController();
-  const onAbort = () => local.abort();
-  signal?.addEventListener("abort", onAbort, { once: true });
   let next = 0;
-  const worker = async () => {
-    for (;;) {
-      const index = next++;
-      if (index >= cases.length) return;
-      const one = cases[index];
-      if (one === undefined) return;
-      if (signal?.aborted) {
-        results[index] = failed(
-          "stopped",
-          "the study was stopped before every case was frozen",
-        );
-        return;
+  let stopLaunching = false;
+  await runWorkers(FREEZE_CONCURRENCY, cases.length, async () => {
+    try {
+      for (;;) {
+        if (stopLaunching) return;
+        const index = next++;
+        const one = cases[index];
+        if (one === undefined) return;
+        if (signal?.aborted) {
+          results[index] = failed(
+            "stopped",
+            "the study was stopped before every case was frozen",
+          );
+          stopLaunching = true;
+          return;
+        }
+        const made = await freezeCase(freezer, subject, one, signal);
+        results[index] = made;
+        if (!made.ok) stopLaunching = true;
       }
-      if (local.signal.aborted) return;
-      const made = await freezeCase(freezer, subject, one, local.signal);
-      results[index] = made;
-      if (!made.ok) local.abort();
+    } catch (error) {
+      stopLaunching = true;
+      throw error;
     }
-  };
-  try {
-    const workers = Math.min(FREEZE_CONCURRENCY, cases.length);
-    await Promise.all(Array.from({ length: workers }, worker));
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-  }
-  let firstFailure:
-    | {
-        ok: false;
-        failure: Failure<"evidence" | "inference" | "isolation" | "stopped">;
-      }
-    | undefined;
+  });
   const frozen: FrozenCase[] = [];
   for (const made of results) {
     if (made === undefined) continue;
-    if (!made.ok) {
-      if (signal?.aborted) return made;
-      if (made.failure.code !== "stopped") {
-        firstFailure = made;
-        break;
-      }
-      firstFailure ??= made;
-      continue;
-    }
+    if (!made.ok) return made;
     frozen.push(made.value);
   }
-  if (firstFailure !== undefined) return firstFailure;
   if (frozen.length !== cases.length)
     return failed(
       "stopped",

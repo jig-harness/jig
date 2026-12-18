@@ -31,7 +31,12 @@ import {
 import type { SanitizePolicy } from "../sanitize.ts";
 import { authorityFor, type Blocker, blockersOf } from "./blockers.ts";
 import { chooseCases, subjectOf } from "./choose.ts";
-import { freezeCases, type Freezer, studyReaders } from "./freeze.ts";
+import {
+  type Freezer,
+  freezeCases,
+  runWorkers,
+  studyReaders,
+} from "./freeze.ts";
 import type { StudyHost } from "./host.ts";
 import { type HostAuthority, type Plan, planOf, tokenOf } from "./plan.ts";
 import type { Selection } from "./select.ts";
@@ -278,6 +283,9 @@ function authorityOrBlocker(
     : { kind: "inference", instance: null, reason: given.failure.reason };
 }
 
+/** How many procedures are frozen concurrently so nested case freezing stays bounded. */
+const PROCEDURE_CONCURRENCY = 2;
+
 /** Freeze the cases of each procedure and prepare its runs, preserving procedure order. */
 async function freezeProcedures(
   procedures: readonly ResolvedProcedure[],
@@ -295,8 +303,16 @@ async function freezeProcedures(
       "stopped",
       "the study was stopped before every case was frozen",
     );
-  const outcomes = await Promise.all(
-    procedures.map((one) => {
+  const outcomes = new Array<{
+    one: ResolvedProcedure;
+    run: Awaited<ReturnType<typeof readyRun>>;
+  }>(procedures.length);
+  let next = 0;
+  await runWorkers(PROCEDURE_CONCURRENCY, procedures.length, async () => {
+    for (;;) {
+      const index = next++;
+      const one = procedures[index];
+      if (one === undefined) return;
       const checked = heldRunner(runner, one, host);
       const freezer: Freezer = {
         study,
@@ -304,11 +320,12 @@ async function freezeProcedures(
         readers: studyReaders(checked, archive),
         policy,
       };
-      return readyRun(one, freezer, runner, host, wanted, signal).then(
-        (run) => ({ one, run }),
-      );
-    }),
-  );
+      outcomes[index] = {
+        one,
+        run: await readyRun(one, freezer, runner, host, wanted, signal),
+      };
+    }
+  });
   const runs: PreparedRun[] = [];
   const blockers: Blocker[] = [];
   for (const { one, run } of outcomes) {

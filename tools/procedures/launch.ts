@@ -97,7 +97,7 @@ export function stageRuntime(
   profile: Profile,
 ): Outcome<StagedRuntime, "digest-mismatch" | "not-confined"> {
   const stage = openStage();
-  if (!stage.ok) return notConfined(stage.failure.reason);
+  if (!stage.ok) return notConfined(stage.failure.reason, stage.failure.cause);
   const { directory, remove } = stage.value;
   const runtimeDirectory = join(directory, "runtime");
   const made = attempt("unwritable", "the runtime could not be staged", () =>
@@ -105,14 +105,14 @@ export function stageRuntime(
   );
   if (!made.ok) {
     remove();
-    return notConfined(made.failure.reason);
+    return notConfined(made.failure.reason, made.failure.cause);
   }
   const staged = stageCopies(runtimeDirectory, profile.runtime);
   if (!staged.ok) {
     remove();
     return staged.failure.code === "digest-mismatch"
-      ? failed("digest-mismatch", staged.failure.reason)
-      : notConfined(staged.failure.reason);
+      ? failed("digest-mismatch", staged.failure.reason, staged.failure.cause)
+      : notConfined(staged.failure.reason, staged.failure.cause);
   }
   return ok({ mounts: staged.value, remove });
 }

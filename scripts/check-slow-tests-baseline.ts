@@ -194,11 +194,9 @@ export function checkSlowTestsBaseline(
   const explicit = options.base ?? (env[BASE_ENV]?.trim() || null);
   const compared = compareWithMergeBase(root, entries, explicit, env);
   if ("error" in compared) {
-    if (findings.length) {
-      reportFindings(findings, env);
-      return 1;
-    }
-    return couldNotCheck(RULE, compared.error, env);
+    if (findings.length) reportFindings(findings, env);
+    couldNotCheck(RULE, compared.error, env);
+    return findings.length ? 1 : 2;
   }
   findings.push(...compared.findings);
 
@@ -228,7 +226,13 @@ if (import.meta.main)
           );
         base = value;
       } else if (arg?.startsWith("--base=")) {
-        base = arg.slice("--base=".length);
+        const value = arg.slice("--base=".length);
+        if (!value)
+          return couldNotCheck(
+            RULE,
+            "usage: check-slow-tests-baseline.ts [--base <ref>] [root]",
+          );
+        base = value;
       } else if (arg) {
         root = arg;
       }

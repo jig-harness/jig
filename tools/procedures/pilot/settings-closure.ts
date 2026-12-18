@@ -116,27 +116,26 @@ function moduleFromBatch(
   return parseModule(path, entry.value);
 }
 
-/** Read a wave through `history.readFiles` in one git command when available. */
+/** Read a wave through `history.readFiles` in chunks bounded by `MOST_BYTES`. */
 async function modulesBatched(
   readFiles: NonNullable<Files["readFiles"]>,
   paths: readonly string[],
-  remainingBytes: number,
 ): Promise<Outcome<Module[], "unavailable">> {
-  const batch = await readFiles("head", paths, {
-    each: MOST_FILE_BYTES,
-    together: Math.max(0, remainingBytes),
-  });
-  if (!batch.ok)
-    return unavailable(
-      batch.failure.reason.includes("are too large")
-        ? `its code is over ${MOST_BYTES} bytes`
-        : batch.failure.reason,
-    );
   const modules: Module[] = [];
-  for (const path of paths) {
-    const parsed = moduleFromBatch(path, batch.value.get(path));
-    if (!parsed.ok) return parsed;
-    modules.push(parsed.value);
+  // `AT_ONCE * MOST_FILE_BYTES === MOST_BYTES`, so `readFiles` never fails on
+  // the aggregate limit and `modulesFor` checks the total in exact file order.
+  for (let at = 0; at < paths.length; at += AT_ONCE) {
+    const some = paths.slice(at, at + AT_ONCE);
+    const batch = await readFiles("head", some, {
+      each: MOST_FILE_BYTES,
+      together: MOST_BYTES,
+    });
+    if (!batch.ok) return unavailable(batch.failure.reason);
+    for (const path of some) {
+      const parsed = moduleFromBatch(path, batch.value.get(path));
+      if (!parsed.ok) return parsed;
+      modules.push(parsed.value);
+    }
   }
   return ok(modules);
 }
@@ -145,10 +144,9 @@ async function modulesBatched(
 async function modulesAt(
   history: Files,
   paths: readonly string[],
-  remainingBytes: number,
 ): Promise<Outcome<Module[], "unavailable">> {
   if (history.readFiles !== undefined)
-    return modulesBatched(history.readFiles, paths, remainingBytes);
+    return modulesBatched(history.readFiles, paths);
   const modules: Module[] = [];
   for (let at = 0; at < paths.length; at += AT_ONCE) {
     const some = paths.slice(at, at + AT_ONCE);
@@ -173,7 +171,7 @@ export async function modulesFor(
   while (next.length > 0) {
     if (files.size + next.length > MOST_FILES)
       return unavailable(`its code needs over ${MOST_FILES} modules`);
-    const read = await modulesAt(history, next, MOST_BYTES - total);
+    const read = await modulesAt(history, next);
     if (!read.ok) return read;
     for (const { path, bytes } of read.value) {
       const reason = asked.has(path) ? byPlace(path, bytes) : null;

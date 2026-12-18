@@ -283,24 +283,23 @@ export async function runProbes(
     );
   const runtimeMounts =
     options.runtimeMounts ?? (owned?.ok ? owned.value.mounts : undefined);
-  const fixture = plantFixture();
-  if (!fixture.ok) {
-    if (owned?.ok) owned.value.remove();
-    return fixture;
-  }
-  const session: Session = {
-    ...options,
-    runtimeMounts,
-    profile,
-    fixture: fixture.value,
-    program: {
-      path: "probe.ts",
-      bytes: program.value,
-      sha256: sha256(program.value),
-    },
-    environment: { SYNTHETIC_CREDENTIAL: fixture.value.credential },
-  };
+  let fixture: Fixture | undefined;
   try {
+    const planted = plantFixture();
+    if (!planted.ok) return planted;
+    fixture = planted.value;
+    const session: Session = {
+      ...options,
+      runtimeMounts,
+      profile,
+      fixture,
+      program: {
+        path: "probe.ts",
+        bytes: program.value,
+        sha256: sha256(program.value),
+      },
+      environment: { SYNTHETIC_CREDENTIAL: fixture.credential },
+    };
     const results: ProbeResult[] = [];
     for (const tried of await Promise.all([
       probeAttempts(session),
@@ -312,7 +311,7 @@ export async function runProbes(
     }
     return ok(results);
   } finally {
-    fixture.value.close();
+    fixture?.close();
     if (owned?.ok) owned.value.remove();
   }
 }
