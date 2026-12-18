@@ -11,17 +11,17 @@ import { ok as assert } from "node:assert/strict";
  */
 import { describe, expect } from "bun:test";
 import type { Page } from "playwright-core";
-import { withoutAnswerRecord } from "../plugin/shared/decisions/answer-record.ts";
-import { decodeMarker } from "../plugin/shared/records/envelope.ts";
-import { BROWSER_HOST } from "../plugin/shared/records/writer-shape.ts";
+import { withoutAnswerRecord } from "../../plugin/shared/decisions/answer-record.ts";
+import { decodeMarker } from "../../plugin/shared/records/envelope.ts";
+import { BROWSER_HOST } from "../../plugin/shared/records/writer-shape.ts";
 import type {
   LineNeed,
   StateAnswer,
-} from "../plugin/dispatch/lib/dashboard-contract.ts";
-import { decisionOf } from "../plugin/dispatch/lib/line-decision.ts";
-import { frameStationDecision } from "../plugin/shared/decisions/station.ts";
-import { dispatcherDecisionDigest } from "../plugin/shared/decisions/station-digest.ts";
-import { fixture } from "./fixtures.ts";
+} from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import { decisionOf } from "../../plugin/dispatch/lib/line-decision.ts";
+import { frameStationDecision } from "../../plugin/shared/decisions/station.ts";
+import { dispatcherDecisionDigest } from "../../plugin/shared/decisions/station-digest.ts";
+import { fixture } from "../fixtures.ts";
 import { settled, shortControls, shows, until } from "./browser-page.ts";
 import { browserSuite, PHONE, TIMEOUT } from "./browser-suite.ts";
 

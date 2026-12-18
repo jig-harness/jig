@@ -6,8 +6,8 @@
  */
 import { describe, expect } from "bun:test";
 import type { Page } from "playwright-core";
-import type { LineQueued } from "../plugin/dispatch/lib/dashboard-contract.ts";
-import { queued } from "./fixture-line.ts";
+import type { LineQueued } from "../../plugin/dispatch/lib/dashboard-contract.ts";
+import { queued } from "../fixture-line.ts";
 import { open, shortControls, shows, until } from "./browser-page.ts";
 import { browserSuite, LAPTOP, TIMEOUT } from "./browser-suite.ts";
 

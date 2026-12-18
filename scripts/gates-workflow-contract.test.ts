@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { nightlyEnvAllowed } from "./gates-workflow-contract.ts";
+import {
+  nightlyEnvAllowed,
+  nightlyMatrixPlatforms,
+} from "./gates-workflow-contract.ts";
 
 const RESULTS = `\${{ runner.temp }}/nightly-results`;
 const AUDIT_RESULTS = `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}`;
@@ -141,4 +144,35 @@ test("a nightly step does not accept the main-push audit results expression", ()
       true,
     ),
   ).toBe(false);
+});
+
+test("a nightly matrix job names each platform with its matching runner and no other key", () => {
+  const job = (include: unknown) => ({ strategy: { matrix: { include } } });
+  expect(
+    nightlyMatrixPlatforms(
+      job([
+        { os: "windows", runner: "windows-latest" },
+        { os: "macos", runner: "macos-latest" },
+      ]),
+    ),
+  ).toEqual(["macos", "windows"]);
+  expect(
+    nightlyMatrixPlatforms(job([{ os: "macos", runner: "macos-latest" }])),
+  ).toEqual(["macos"]);
+  for (const include of [
+    undefined,
+    "macos",
+    [null],
+    [{ os: "macos" }],
+    [{ os: "macos", runner: "windows-latest" }],
+    [{ os: "macos", runner: "macos-latest", extra: true }],
+    [{ os: 1, runner: "1-latest" }],
+    [{ os: "macos", runner: "macos-latest" }, null],
+    [
+      { os: "macos", runner: "macos-latest" },
+      { os: "windows", runner: "windows-latest" },
+      { os: "macos" },
+    ],
+  ])
+    expect(nightlyMatrixPlatforms(job(include))).toEqual([]);
 });

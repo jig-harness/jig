@@ -10,6 +10,7 @@
 //
 // Usage: bun tools/packages/check.ts [--base <ref>] [--all]
 import {
+  appendFileSync,
   closeSync,
   existsSync,
   lstatSync,
@@ -206,20 +207,40 @@ function describeSelection(selection: Selection): string {
     : "packages: no package is affected";
 }
 
+/** Append the package summary to the step summary file; a report that cannot be written only warns. */
+export function writeSummary(path: string, text: string): void {
+  try {
+    appendFileSync(path, text);
+  } catch (error) {
+    console.warn(
+      `packages: the step summary cannot be written: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /** Run the selected packages' tasks; the tasks turbo planned and its exit status. */
 async function runSelected(
   root: string,
   selection: Selection,
+  env: Record<string, string | undefined>,
 ): Promise<{ selected: EvidenceKey[]; status: number }> {
   if (!selection.all && !selection.packages.length)
     return { selected: [], status: 0 };
   const filter = selection.all ? undefined : selection.packages;
   const selected = await plannedTasks(root, filter);
   const { status, cache } = await runTasks(root, filter);
-  const hits = Object.values(cache).filter((s) => s === "HIT").length;
+  const statuses = Object.values(cache);
+  const hits = statuses.filter((s) => s === "HIT").length;
+  const misses = statuses.filter((s) => s === "MISS").length;
+  const bypasses = statuses.filter((s) => s === "BYPASS").length;
   console.log(
-    `packages: turbo exited ${status}; ${hits} task(s) restored from the cache`,
+    `packages: turbo exited ${status}; ${hits} task(s) restored from the cache (${misses} miss, ${bypasses} bypass)`,
   );
+  if (env.GITHUB_STEP_SUMMARY)
+    writeSummary(
+      env.GITHUB_STEP_SUMMARY,
+      `### Packages Turborepo cache\n\n- Hits: ${hits}\n- Misses: ${misses}\n- Bypasses (uncached tasks): ${bypasses}\n`,
+    );
   return { selected, status };
 }
 
@@ -438,7 +459,7 @@ export async function checkPackages(
     clearEvidence(root);
     let ran: Awaited<ReturnType<typeof runSelected>>;
     try {
-      ran = await runSelected(root, selection);
+      ran = await runSelected(root, selection, env);
     } catch (error) {
       return couldNotCheck(
         NAME,

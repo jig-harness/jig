@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import type { StateAnswer } from "../plugin/dispatch/lib/dashboard-contract.ts";
+import type { StateAnswer } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import {
   browserSuite,
   LAPTOP,
@@ -12,7 +12,7 @@ import {
   RELAY_BASE,
   RELAY_NEXT_BASE,
   relayWorkLine,
-} from "./fixture-relay-work.ts";
+} from "../fixture-relay-work.ts";
 
 const { browserIt, requireBrowser, served } = await browserSuite();
 

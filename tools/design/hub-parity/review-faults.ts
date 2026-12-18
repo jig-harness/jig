@@ -75,6 +75,8 @@ export const FAULTS = [
   "reply-without-draft",
   "merge-over-open-threads",
   "merge-checks-last-page",
+  "merge-trusts-old-resolution",
+  "ignore-needs-human",
   "accept-partial-result",
   "result-ignores-head",
   "result-ignores-base",
