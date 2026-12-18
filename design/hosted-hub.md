@@ -252,7 +252,8 @@ also create and address the repository-scoped duties formerly reached by the
 dispatcher tick: steward and `jig send` work, epic acceptance, notices and
 board writes each have a durable target, identity and authorization check.
 Those duties survive retirement of timer-based discovery. Local
-unmanaged work keeps its existing direct path.
+unmanaged work keeps a thin local scheduler
+([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
 
 | One task | Stable identity within its source |
 | --- | --- |
@@ -454,24 +455,51 @@ reproducible cases, the check that every workflow stays mapped and the
 [release baseline](hub-parity/README.md#the-release-baseline) that holds
 the inventory against each installed full release.
 
-Keep the released plugin authoritative while the new packages mature.
-Build replacements alongside it with no production credentials, writable
-production paths or delivery routes. Reuse shared logic through a single
-build input or implement the new boundary independently. Where a port
-needs a temporary copy, confine it to a non-shipping workspace. Record
-its source revision and owner, bring the tests across immediately
-and replay intervening fixes. Keep the existing suite running.
-There must never be two live writers.
+Build the new packages on the [program branch](../GLOSSARY.md) `hub-1.0`
+while `main` stays frozen ([ADR-0033](../docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
+Hosts keep running `main`'s frozen release, the last full release, which
+stays the only production writer until activation. There must never be two
+live writers. Code on `hub-1.0` runs with no production credentials,
+writable production paths or delivery routes.
 
-Limit changes to the old runtime to a small invocation adapter where
-needed. Run it only against isolated test leases. It grants no production
-authority. For example, ask the harness to propose one conflict repair for
+Delete first. Code with no place in the target architecture leaves
+`hub-1.0` as soon as kept code no longer imports it, without waiting for its
+replacement. First untangling pull requests move the shared modules into
+kept code or an internal package, cut the gates' imports of telemetry and
+workflow-contract code, re-point the skills, tools and garbage collection
+and budget code, and point the parity inventory at the captured release.
+Then one deletion pull request per area removes dispatch, the hub service,
+send, ask, worker and runtime code, and the dashboard. Waves that rebuild
+those parts build against the protocols and read `main`, which keeps the old
+code, for reference. Where code has a replacement, [replace it in
+place](../GLOSSARY.md): move or rewrite it and delete what it supersedes, with
+its tests, carrying their verified coverage into the new homes. Reuse shared
+logic through a single build input or implement the new boundary
+independently. Keep the delivery tooling working at every step: the gates,
+the test runner, change-area resolution, the validation plan, the hub design
+verifiers and the protocol chapter generators.
+
+Local unmanaged work stays supported. Keep the local harness, so a person
+can still run the skills with no dispatcher and no hub. Rebuild it as a
+small local loop that runs the same round tasks the hub would dispatch
+(review comments, CI repair and conflict repair), with local records
+(mailbox, ledger and lease) and no dependency on the dispatch library. One
+round implementation serves the local loop, the dispatcher with a private hub
+and the hosted hub, and only the scheduler differs.
+
+Compare against the captured release, not against old code kept in the
+tree. Install it outside the checkout as the
+[release baseline](hub-parity/README.md#the-release-baseline) does. Where
+a comparison has to invoke it, use a small invocation adapter. Run it only
+against isolated test leases. It grants no production authority. For
+example, ask the captured harness to propose one conflict repair for
 work `w7`, attempt 2, revision 42, head H and base C. Validate that exact
 live lease and snapshot at the dispatcher/harness boundary before invocation
 (never passing `leaseId` to the worker). Return a proposed patch and
 evidence or a typed refusal. A mismatch launches nothing.
 
-Replay the same sanitized histories and clocks through both systems.
+Replay the same sanitized histories and clocks through the captured
+release and the replacements.
 Compare eligible work, blockers, decisions, receipts and intended
 effects by identity. Run real launches in disposable workspaces against
 test accounts and isolated receivers. Include missed events, revoked
@@ -484,12 +512,13 @@ Require every supported duty and failure case to have a checked outcome,
 zero unexplained differences, zero production effects and no duplicate
 sandbox effects. Explicitly expect earlier visibility without host
 reports, targeted work instead of discovery ticks and a pause in
-automation during outages. Once proven, remove the old implementations,
-comparison adapter and duplicate tests in one change, retaining the
-[verified coverage](hub-verification.md#which-tests-can-go) and path
-protections in their new homes. Preserve the final full release for
-the drained switch and recovery. Install the actual replacement packages
-outside the checkout. Before activation repeat the comparison against
+automation during outages. No final change removes the old
+implementations: each replacement has already deleted what it superseded,
+keeping the [verified coverage](hub-verification.md#which-tests-can-go)
+and path protections in their new homes. Once the final comparison
+before activation has finished, remove the comparison adapter. Preserve the final full release, `main`'s frozen
+release, for the drained switch and recovery. Install the actual
+replacement packages outside the checkout. Before activation repeat the comparison against
 the captured baseline. Record the tested digests and deploy those bytes.
 
 ### Changing mode and recovering authority
@@ -663,6 +692,17 @@ and [change quality](hub-quality-assessment.md#before-generating-validators).
    retry and a missing bill. Show which results can still be established
    after replay and which must be withheld. Resolve gaps in required facts
    before proceeding.
+4. Freeze the reconciled inputs as the
+   [contract input set](../GLOSSARY.md#contract-input-set)
+   ([`contract-inputs.json`](hub-protocol/contract-inputs.json)) and run the
+   [contract freeze gate](../GLOSSARY.md#contract-freeze-gate)
+   (`bun tools/design/verify-hub-freeze.ts`). It blocks generation while a
+   required fact is deferred, an input changed without regenerating the
+   set, a stored record family is unregistered, a required workflow is
+   missing, a conflict is open or a
+   [review page regression](hub-protocol/page-admission-cases.json) fails.
+   A fact the first deployment needs, such as a time only the hub
+   observes, cannot be deferred.
 
 This checkpoint concerns evidence available from the first deployment.
 The proposed assessment trials run offline. Their results cannot change
@@ -711,9 +751,12 @@ the bill for A is missing and the failed attempt's report is partial.
 Variations drop the first transition, the second merge, the acceptance
 and each check observation, and each withholds only the measures that
 need it. The [fact matrix](hub-storage/fact-matrix.md) lists the facts with
-no field or column today, to settle before generating the shared
-contracts. Require implementation tests for adapter trust, real source
-coverage, revocation and interrupted replay before trusting such results.
+no field or column today. The contract input set records each Deferred
+row with the measure it withholds and the step (`settledBy`) that settles
+it; an Unsupported row names the measure it withholds and remains
+unsupported until an authorized producer exists. Require implementation
+tests for adapter trust, real source coverage, revocation and interrupted
+replay before trusting such results.
 
 ## Build order
 
@@ -723,7 +766,7 @@ proceed in parallel where the table identifies separate tracks.
 | Step | Work and completion condition |
 | --- | --- |
 | Foundations | Land the reviewed designs and shared contract together. Then check [isolated package builds](hub-verification.md#how-to-build-and-release) and record [workflow parity](#proving-parity-before-the-cutover) cases in parallel. Include both clean startup and exclusion of overlapping writers. |
-| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. |
+| Evidence review | Verify the [capture boundaries and worked replay](#evidence-before-generating-validators) against the shared contract. Check summary-only and paged review responses. Record unsupported measurements and block any missing required workflow. Complete when the [contract freeze gate](../tools/design/verify-hub-freeze.ts) passes on a versioned [contract input set](hub-protocol/contract-inputs.json). |
 | Shared contracts | Generate validators and clients for each audience while independently modeling interleavings and proving the [safety rules](hub-verification.md#which-rules-to-prove). Replay those cases against each implementation as it arrives. |
 | Authority | Build SQLite decisions, the independent recovery log and replay controls alongside enrollment, grants and extraction of the standalone harness. Exercise recovery before accepting live state. |
 | Live state | Build source intake, Work and Merge projections and authorized feeds. Compare [read models](hub-storage/README.md#choosing-a-snapshot-representation) on both engines before settling the physical layout. In parallel capture the original measurements and attribution. |
