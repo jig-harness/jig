@@ -4,6 +4,7 @@
 // branch would pick up every change the integration branch has diverged by.
 import { JigError } from "../plugin/shared/errors.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
+import { remoteName } from "../plugin/shared/consumer.ts";
 import {
   spawnSync,
   withoutLeakyGitEnv,
@@ -12,9 +13,8 @@ import {
 /** The ref used when nothing names a base: what the gates always diffed against. */
 export const FALLBACK_BASE_REF = "origin/main";
 
-const DEFAULT_REMOTE = "origin";
-/** A branch name `git` accepts as one ref component path, and no option. */
-const BRANCH_NAME = /^(?!-)[^\s~^:?*[\\]+$/;
+/** The ref namespace a remote's branches live under, as `git` spells it in full. */
+const remotePrefix = (remote: string): string => `refs/remotes/${remote}/`;
 
 type Env = Record<string, string | undefined>;
 
@@ -25,8 +25,18 @@ function setting(value: unknown, source: string): string | undefined {
   return value.trim();
 }
 
+/** Whether `git` accepts the name as a branch: no option, range, reflog or lock spelling. */
+function isBranchName(name: string): boolean {
+  if (name.startsWith("-") || name === "@") return false;
+  const check = spawnSync("git", ["check-ref-format", `refs/heads/${name}`], {
+    stdio: "ignore",
+    env: withoutLeakyGitEnv(),
+  });
+  return check.status === 0;
+}
+
 function branchName(name: string, source: string): string {
-  if (!BRANCH_NAME.test(name))
+  if (!isBranchName(name))
     throw new JigError(
       "config-invalid",
       `${source} is not a branch name: ${JSON.stringify(name)}`,
@@ -38,19 +48,18 @@ function branchName(name: string, source: string): string {
 function remoteHeadBranch(root: string, remote: string): string | undefined {
   const child = spawnSync(
     "git",
-    [
-      "-C",
-      root,
-      "symbolic-ref",
-      "--quiet",
-      "--short",
-      `refs/remotes/${remote}/HEAD`,
-    ],
+    ["-C", root, "symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`],
     { stdio: ["ignore", "pipe", "pipe"], env: withoutLeakyGitEnv() },
   );
-  const name = child.stdout.trim();
-  return child.status === 0 && name.startsWith(`${remote}/`)
-    ? name.slice(remote.length + 1)
+  if (child.error)
+    throw new JigError(
+      "config-invalid",
+      `could not run git to read ${remote}/HEAD: ${child.error.message}`,
+    );
+  const target = (child.stdout ?? "").trim();
+  const prefix = remotePrefix(remote);
+  return child.status === 0 && target.startsWith(prefix)
+    ? target.slice(prefix.length)
     : undefined;
 }
 
@@ -58,14 +67,12 @@ function remoteHeadBranch(root: string, remote: string): string | undefined {
  * The remote-qualified ref a change is diffed against, in the order drive-pr
  * resolves the pull request's base: `DRIVE_PR_BASE_BRANCH`, then
  * `repository.base_branch`, then the clone's `<remote>/HEAD`. The remote is
- * `repository.remote`, else `origin`. When none answers the base is
- * `origin/main`.
+ * `repository.remote`, read and validated as the drive-pr skill reads it,
+ * else `origin`. When none answers the base is `origin/main`.
  */
 export function resolveBaseRef(root: string, env: Env = process.env): string {
+  const remote = remoteName(root, env);
   const { values } = loadLayeredConfig(root, env);
-  const remote =
-    setting(valueAt(values, "repository.remote"), "repository.remote") ??
-    DEFAULT_REMOTE;
   const fromEnv = env.DRIVE_PR_BASE_BRANCH?.trim() || undefined;
   if (fromEnv !== undefined)
     return `${remote}/${branchName(fromEnv, "DRIVE_PR_BASE_BRANCH")}`;
@@ -76,7 +83,7 @@ export function resolveBaseRef(root: string, env: Env = process.env): string {
   if (configured !== undefined)
     return `${remote}/${branchName(configured, "repository.base_branch")}`;
   const derived = remoteHeadBranch(root, remote);
-  if (derived !== undefined && BRANCH_NAME.test(derived))
+  if (derived !== undefined && isBranchName(derived))
     return `${remote}/${derived}`;
   return FALLBACK_BASE_REF;
 }

@@ -160,6 +160,25 @@ test("targeted selection diffs against the base repository.base_branch names", (
   expect(selection.tests).toEqual(["tests/leaf.test.ts"]);
 });
 
+test("a dispatched run's targeted test stage diffs against the base DRIVE_PR_BASE_BRANCH names", () => {
+  const root = divergedIntegrationBranch("gates:\n  dispatch_fast: true\n");
+  const testStage = (extra: Record<string, string>) => {
+    const run = gateRun(false, undefined, root, {
+      ...DISPATCHED_DRIVE,
+      JIG_USER_LAYER: "off",
+      ...extra,
+    });
+    expect(run.dispatch).toBe(true);
+    return run.stages
+      .map((stage) => stage.name)
+      .find((name) => name.startsWith("bun scripts/test.ts"));
+  };
+  expect(testStage({})).toContain("./tests/shared.test.ts");
+  const named = testStage({ DRIVE_PR_BASE_BRANCH: "hub-1.0" });
+  expect(named).toContain("./tests/leaf.test.ts");
+  expect(named).not.toContain("./tests/shared.test.ts");
+});
+
 function cleanLockEnv(): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) {

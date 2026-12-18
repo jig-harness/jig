@@ -239,17 +239,25 @@ describe.skipIf(
     "the base is the pull request's, unless --base names another",
     () => {
       branch("pr-base");
+      // A real remote-tracking ref for the pull request's base; no ref of
+      // the other name exists, so a comparison against it cannot be made.
+      git(ws, ["update-ref", "refs/remotes/origin/hub-1.0", "main"]);
       const named = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "hub-1.0" });
-      expect(named.text).toContain("origin/hub-1.0");
+      expectSpawnExit(named, 0, "the named base");
+      expect(named.text).not.toContain("not compared with a base");
+      const missing = checkWith(ws, "", { DRIVE_PR_BASE_BRANCH: "no-such" });
+      expectSpawnExit(missing, 0, "a base that is not there");
+      expect(missing.text).toContain("not compared with a base");
+      expect(missing.text).toContain("origin/no-such");
       const explicit = checkWith(
         ws,
         "",
-        { DRIVE_PR_BASE_BRANCH: "hub-1.0" },
+        { DRIVE_PR_BASE_BRANCH: "no-such" },
         "--base",
-        "no-such-ref",
+        "main",
       );
-      expect(explicit.text).toContain("no-such-ref");
-      expect(explicit.text).not.toContain("hub-1.0");
+      expectSpawnExit(explicit, 0, "an explicit base");
+      expect(explicit.text).not.toContain("not compared with a base");
     },
     SLOW,
   );

@@ -104,3 +104,41 @@ test("a value git would read as an option or a range is refused", () => {
     ),
   ).toThrow("repository.base_branch is not a branch name");
 });
+
+test("a value git reads as a reflog, a range or a lock file is refused as a branch", () => {
+  const root = repository();
+  for (const name of ["main@{1}", "a..b", "topic.lock", "@", "a//b", "x."])
+    expect(() =>
+      resolveBaseRef(root, environment({ DRIVE_PR_BASE_BRANCH: name })),
+    ).toThrow("DRIVE_PR_BASE_BRANCH is not a branch name");
+});
+
+test("a remote git would read as an option, and a repository that is not a mapping, are refused", () => {
+  expect(() =>
+    resolveBaseRef(
+      repository("repository:\n  remote: --upload-pack=x\n"),
+      environment({ DRIVE_PR_BASE_BRANCH: "hub-1.0" }),
+    ),
+  ).toThrow("repository.remote must be a git remote name");
+  expect(() =>
+    resolveBaseRef(
+      repository("repository: just-a-string\n"),
+      environment({ DRIVE_PR_BASE_BRANCH: "hub-1.0" }),
+    ),
+  ).toThrow("repository must be a mapping");
+});
+
+test("the remote's HEAD target is read whole, so a colliding ref cannot shorten it", () => {
+  const root = repository(undefined, "trunk");
+  // A local branch spelled `origin/trunk` makes the short spelling of the
+  // remote-tracking ref ambiguous, and `git` then returns a longer one.
+  expectSpawnExit(
+    Bun.spawnSync(["git", "update-ref", "refs/heads/origin/trunk", "HEAD"], {
+      cwd: root,
+      env: withoutLeakyGitEnv(process.env),
+    }),
+    0,
+    "update-ref",
+  );
+  expect(resolveBaseRef(root, environment())).toBe("origin/trunk");
+});

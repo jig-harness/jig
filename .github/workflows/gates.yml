@@ -467,6 +467,9 @@ jobs:
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/turbo.json', 'packages/tsconfig.base.json', 'packages/bunfig.toml', 'bun.lock', 'bunfig.toml', 'mise.toml', 'package.json', 'tools/packages/*.ts') }}-
       - name: Run package boundary checks
         env:
+          # The pull request's own base, from the event: the candidate's
+          # `.config/jig.yaml` must not choose what its change is compared with.
+          DRIVE_PR_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
           JIG_SELECTION_AUDIT_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: packages (linux)
         run: bun run packages

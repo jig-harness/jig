@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import { resolveBaseRef } from "../lib/base-ref.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
+import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import { dispatchedFrom } from "../plugin/shared/launched-session.ts";
 import { CATALOG_PATH } from "../tools/packages/boundaries.ts";
 import { ROOT_TOOLCHAIN, TOOL_DIR } from "../tools/packages/select.ts";
@@ -98,7 +99,11 @@ export function dispatchTestEnv(
 class DispatchTestPathsError extends Error {}
 
 function gitPaths(root: string, args: string[]): string[] {
-  const child = Bun.spawnSync(["git", ...args], { cwd: root, stderr: "pipe" });
+  const child = Bun.spawnSync(["git", ...args], {
+    cwd: root,
+    stderr: "pipe",
+    env: withoutLeakyGitEnv(),
+  });
   if (child.exitCode !== 0)
     throw new DispatchTestPathsError(
       `git ${args.join(" ")}: ${child.stderr.toString().trim()}`,
