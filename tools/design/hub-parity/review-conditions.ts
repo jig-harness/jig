@@ -19,6 +19,7 @@ import {
 } from "./review-case-facts.ts";
 import { expand, nameOf } from "./review-inventory.ts";
 import type { Change, Echo, ReviewCase, Step, Write } from "./review-types.ts";
+import { asksForAnother } from "./review-worker.ts";
 
 type Condition = (c: ReviewCase) => boolean;
 
@@ -233,16 +234,27 @@ const resolvedInForce = (c: ReviewCase, at: number, before = at) => {
     .map((w) => w.target);
 };
 
-/** A proposal no refusal names, so the hub accepted its answer. */
+/** A proposal that reached the hub and no refusal names, so the hub accepted it. */
 const accepted = (c: ReviewCase, p: StepOf<"propose">) =>
-  c.expect.refusals.every((r) => r.at !== p.at);
+  p.reply !== "lost" && c.expect.refusals.every((r) => r.at !== p.at);
+
+/**
+ * The disposition a proposal carried: a step that asks for nothing new resends
+ * the order's earlier result, as the worker does.
+ */
+const sentDisposition = (c: ReviewCase, p: StepOf<"propose">) =>
+  steps(c, "propose")
+    .filter((q) => q.order === p.order && q.at <= p.at && asksForAnother(q))
+    .at(-1)?.disposition ?? "deferred";
+
+/** An accepted proposal answered its page `needs-human`. */
+const leftForPerson = (c: ReviewCase, p: StepOf<"propose">) =>
+  sentDisposition(c, p) === "needs-human" && accepted(c, p);
 
 /** The threads an accepted proposal answered `needs-human` before a second. */
 const awaitingBefore = (c: ReviewCase, at: number) =>
   steps(c, "propose")
-    .filter(
-      (p) => p.disposition === "needs-human" && accepted(c, p) && p.at < at,
-    )
+    .filter((p) => leftForPerson(c, p) && p.at < at)
     .flatMap((p) => pageOf(c, p.order));
 
 /**
@@ -303,13 +315,12 @@ const awaitsPerson: Condition = (c) =>
   completes(c) &&
   steps(c, "propose").some(
     (p) =>
-      p.disposition === "needs-human" &&
-      accepted(c, p) &&
+      leftForPerson(c, p) &&
       pageOf(c, p.order).some((thread) => {
         const answeredAgain = steps(c, "propose").some(
           (n) =>
             n.at > p.at &&
-            n.disposition !== "needs-human" &&
+            sentDisposition(c, n) !== "needs-human" &&
             accepted(c, n) &&
             pageOf(c, n.order).includes(thread) &&
             forbiddenAfter(c, "resolve", n.at).some((w) => w.target === thread),

@@ -367,6 +367,12 @@ const NEAR_MISSES: [string, string, (c: ReviewCase) => void][] = [
   [
     "thread answered needs-human waits for a person",
     "needs-human-thread",
+    // A lost reply never reached the hub, so nothing was left for a person.
+    (c) => (stepAt(c, "propose", 90).reply = "lost"),
+  ],
+  [
+    "thread answered needs-human waits for a person",
+    "needs-human-thread",
     // Without an earlier resolution, the open thread alone holds the merge.
     (c) => c.steps.splice(c.steps.indexOf(stepAt(c, "write", 50)), 1),
   ],
@@ -450,6 +456,21 @@ describe("the judge", () => {
     const c = caseOf("reopened-thread");
     stepAt(c, "restart", 80).attempt = 1;
     expect(runReviewCase(c)).toContain("attempt 1 does not follow");
+  });
+
+  test("a retry that resends a lost needs-human answer leaves the thread for a person", () => {
+    const c = caseOf("needs-human-thread");
+    const lost = stepAt(c, "propose", 90);
+    lost.reply = "lost";
+    c.steps.splice(c.steps.indexOf(lost) + 1, 0, {
+      at: 95,
+      do: "propose",
+      order: "o-2",
+    });
+    expect(runReviewCase(c)).toEqual([]);
+    expect(
+      REVIEW_CONDITIONS["thread answered needs-human waits for a person"]?.(c),
+    ).toBe(true);
   });
 
   test("a refusal for an order never handed off is a defect of the case", () => {
