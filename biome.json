@@ -11,7 +11,6 @@
       "!docs/**",
       "!.context/**",
       "!dist/**",
-      "!packages/*/generated/**",
       "!renovate.json5"
     ]
   },

@@ -125,6 +125,36 @@ function schemaProblem(value: unknown): string | undefined {
 }
 
 const root = join(import.meta.dir, "..");
+const repoRoot = join(root, "..", "..");
+
+/**
+ * The text as the repository's formatter writes it, so the format gate holds
+ * the generated TypeScript and JSON to the same rules as the rest of the tree
+ * without an exclusion. Other files are left as generated.
+ */
+function formatted(name: string, text: string): string {
+  if (!/\.(ts|json)$/.test(name)) return text;
+  const run = Bun.spawnSync(
+    [
+      process.execPath,
+      join(repoRoot, "node_modules", "@biomejs", "biome", "bin", "biome"),
+      "format",
+      `--stdin-file-path=packages/protocol/generated/${name}`,
+    ],
+    {
+      cwd: repoRoot,
+      stdin: Buffer.from(text),
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 30_000,
+    },
+  );
+  if (run.exitCode !== 0)
+    throw new SchemaError(
+      `the formatter failed on generated/${name}: ${run.stderr.toString().trim()}`,
+    );
+  return run.stdout.toString();
+}
 
 /** The generated text, written the way the formatter writes it (short lists on one line). */
 function render(schema: Schema): string {
@@ -161,6 +191,8 @@ const outputs: Record<string, string> = {
 };
 // The package check lets a task read only the generated files listed here.
 outputs["outputs.json"] = `${JSON.stringify(Object.keys(outputs))}\n`;
+for (const [name, text] of Object.entries(outputs))
+  outputs[name] = formatted(name, text);
 mkdirSync(dir, { recursive: true });
 for (const [name, text] of Object.entries(outputs)) {
   const out = join(dir, name);
