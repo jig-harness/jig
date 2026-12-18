@@ -20,7 +20,12 @@ in this folder and in `tools/design/hub-parity/`.
   protocol's
   [parity mapping](../hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
   The inventory's reference is the captured release, so it keeps
-  describing that release when the tree drops a command; a workflow the
+  describing that release when the tree drops a command, provided the
+  tree's own listing succeeds: a failed `jig --help`, or a failed help of
+  any command it lists, stops the comparison and fails the check even
+  with a complete captured release. An entry therefore stays for every
+  workflow of the tree, of a captured release, or of the dispatcher
+  action mapping, until its cutover retires it; a workflow the
   tree adds fails the check until the workflow is mapped. Each entry names the installed
   entry point, the arguments it installs, its inputs, the observable
   result, its failure cases, the duties it carries and the acceptance
@@ -313,8 +318,8 @@ show that the hub enforces it.
 Run `bun tools/design/verify-hub-parity.ts` from the repository root.
 It reads the workflows from the captured releases and the plugin in this
 tree, and the dispatcher actions from the protocol catalog. A workflow the
-tree no longer lists passes while a captured release installs it; one the
-tree lists must have an entry. It fails when a workflow has no entry, an
+tree no longer lists passes while a captured release installs it, once the
+tree's own listing has succeeded; one the tree lists must have an entry. It fails when a workflow has no entry, an
 entry names a missing case or no exercising event in it, a retirement names no section or row, a required condition has no
 case with the assertions that show it, or any case fails its
 comparison, and when a captured release disagrees with the inventory.

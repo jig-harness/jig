@@ -7,6 +7,7 @@
  * forge's own listing produces; the study never calls the forge itself.
  */
 import { isMapping } from "../../plugin/shared/config-layers.ts";
+import { OUTCOME_CLASSES } from "../../plugin/shared/outcome-classes.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
 
@@ -27,6 +28,7 @@ export interface EndedRow extends RowFields {
   kind: "ended";
   durationMs: number | null;
   class: string;
+  account: string;
 }
 
 /** One cause the tick observed as recorded: what was observed, and for the end of a hold how long it lasted. */
@@ -46,17 +48,29 @@ export type TimedRow = LogRow & { readonly ms: number };
 /** The text fields every row carries. */
 const ROW_TEXT = ["key", "at", "repo", "stage", "target", "reason"] as const;
 
+/** Whether a value is one of the outcome classes. */
+function isClass(value: unknown): boolean {
+  return (OUTCOME_CLASSES as readonly unknown[]).includes(value);
+}
+
+/** Whether a duration is absent-by-choice (`null`) or a finite, non-negative number. */
+function isDuration(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 /** Whether the kind-specific fields of a row read. */
 function kindReads(value: Record<string, unknown>): boolean {
   if (value.kind === "ended")
     return (
-      typeof value.class === "string" &&
-      (value.durationMs === null || typeof value.durationMs === "number")
+      isClass(value.class) &&
+      typeof value.account === "string" &&
+      (value.durationMs === null || isDuration(value.durationMs))
     );
   return (
     value.kind === "event" &&
     typeof value.event === "string" &&
-    (value.class === null || typeof value.class === "string")
+    (value.class === null || isClass(value.class)) &&
+    (value.durationMs === undefined || isDuration(value.durationMs))
   );
 }
 
@@ -66,6 +80,7 @@ function isRow(value: unknown): value is LogRow {
     isMapping(value) &&
     ROW_TEXT.every((k) => typeof value[k] === "string") &&
     Number.isFinite(parseMs(value.at as string)) &&
+    (value.release === undefined || typeof value.release === "string") &&
     kindReads(value)
   );
 }

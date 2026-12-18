@@ -17,14 +17,17 @@
 import { NEED_ACTS } from "../acts.ts";
 import { type Infer, s, type Shape } from "../shapes.ts";
 import {
-  FACET_TABLE,
-  PRIORITIES,
-} from "../../skills/do-item/scripts/lib/tracker/facets/facet-values.ts";
-import {
   STEWARD_CAUSE_VALUES,
   STEWARD_RECORD_LIMITS,
   type StewardKindName,
 } from "./steward-record-values.ts";
+
+/**
+ * The priority numbers a facet record may carry, 1 (urgent) to 4 (low), as
+ * `shared` holds them: shared code never reaches into a skill. The tracker
+ * facets' table (`PRIORITIES`) is the source, and its test keeps the two equal.
+ */
+export const PRIORITY_NUMBERS = [1, 2, 3, 4] as const;
 
 type Cause = keyof typeof STEWARD_CAUSE_VALUES;
 
@@ -68,12 +71,13 @@ const record = <
     { additionalProperties: false },
   );
 
-/** The facets a record may fill with a value of the repository's own, every facet but the priority. */
-const NAMED_FACETS = (
-  Object.keys(FACET_TABLE) as (keyof typeof FACET_TABLE)[]
-).filter(
-  (facet): facet is Exclude<typeof facet, "priority"> => facet !== "priority",
-);
+/**
+ * The facets a record may fill with a value of the repository's own, every
+ * facet but the priority, as `shared` holds them: shared code never reaches
+ * into a skill. The tracker facets' table (`FACET_TABLE`) is the source, and
+ * its test keeps the two equal.
+ */
+export const NAMED_FACETS = ["type", "size"] as const;
 
 /** Each kind's shape, by its name. */
 export const STEWARD_RECORD_SHAPES = {
@@ -100,7 +104,7 @@ export const STEWARD_RECORD_SHAPES = {
     record("facet", {
       target: STEWARD_TEXT_SHAPE,
       facet: s.literal("priority"),
-      value: s.enum(Object.values(PRIORITIES).map((p) => p.number)),
+      value: s.enum([...PRIORITY_NUMBERS]),
     }),
     record("facet", {
       target: STEWARD_TEXT_SHAPE,

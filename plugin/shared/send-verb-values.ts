@@ -11,7 +11,13 @@
  * the line started (`shared/launched-session.ts`).
  */
 import type { Station } from "./address.ts";
-import { GATE_NAMES } from "../skills/drive-pr/scripts/lib/state/mailbox-values.ts";
+
+/**
+ * The mailbox directives `resume` may name, as `shared` holds them: shared
+ * code never reaches into a skill. The drive-pr mailbox's own table
+ * (`GATE_NAMES`) is the source, and its test keeps the two equal.
+ */
+export const RESUMABLE_DIRECTIVES = ["hold-push", "pause", "stop"] as const;
 
 /** What `answer` takes after the address, as its usage names it. */
 export const ANSWER_ARGS =
@@ -116,7 +122,7 @@ export const SEND_VERBS = {
   resume: {
     stations: ["drive"],
     person: false,
-    args: `<${GATE_NAMES.join("|")}>`,
+    args: `<${RESUMABLE_DIRECTIVES.join("|")}>`,
     meaning:
       "Withdraw the mailbox directive it names, so the drive goes on past it",
   },

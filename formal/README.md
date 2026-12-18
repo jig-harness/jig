@@ -59,8 +59,8 @@ Formalizing these models surfaced concrete constraints that prose alone hid:
 
 ## Running locally
 
-Contributors without Lean 4 still run the full conformance suite against the
-committed vectors in under a second:
+Contributors without Lean 4 still run the drive lease conformance suite
+against its committed vectors in under a second:
 
 ```sh
 bun test ./tools/formal/
@@ -101,7 +101,8 @@ third is a counterexample to a stronger hold guarantee on the baseline
 model. No TypeScript replays them on this branch.
 
 With Java 21 available as `java`, run the bounded check, which also requires
-each deliberately broken variant to produce a counterexample trace. The script
+each deliberately broken variant to produce a counterexample trace whose event
+order and decisive states are the ones in the table above. The script
 pins Quint and Apalache and keeps their output in a temporary directory.
 
 ```sh

@@ -9,7 +9,7 @@
  * (`["type"]`) is refused: the tick could never apply one.
  */
 import { describe, expect, test } from "bun:test";
-import { checkedRecords } from "../../shared/records/steward-record-check.ts";
+import { checkedRecords } from "../records/steward-record-check.ts";
 
 const ARRAY = "the steward submits at most 100 records as a JSON array";
 const REASON = "each steward record needs a reason";

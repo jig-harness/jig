@@ -5,7 +5,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -145,11 +144,15 @@ describe("hub parity record", () => {
     ]);
   });
 
-  /** A tree whose `jig` lists only these commands and has no skill, agent or hook; its design folder is this repository's. */
+  /** A tree whose `jig` lists only these commands and has no skill, agent or hook; it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
   function treeListing(commands: string[]): string {
     const root = mkdtempSync(join(tmpdir(), "jig-hub-parity-tree-"));
     temps.push(root);
-    symlinkSync(join(REPO_ROOT, "design"), join(root, "design"));
+    mkdirSync(join(root, "design", "hub-protocol"), { recursive: true });
+    cpSync(
+      join(REPO_ROOT, "design", "hub-protocol", "catalog.md"),
+      join(root, "design", "hub-protocol", "catalog.md"),
+    );
     mkdirSync(join(root, "plugin"));
     const listed = commands
       .map((c) => `  ${c.padEnd(12)}A command.`)
@@ -170,12 +173,12 @@ process.exit(2);
 
   test("a tree that dropped the dispatch, hub, send, ask and worker commands still passes against the captured release", () => {
     const tree = treeListing(["gc", "budget", "upgrade"]);
-    expect(verifyHubParity(tree)).toEqual([]);
+    expect(verifyHubParity(tree, PARITY)).toEqual([]);
   });
 
   test("a tree workflow with no parity entry still fails when the tree dropped others", () => {
     const tree = treeListing(["gc", "invented"]);
-    expect(verifyHubParity(tree)).toEqual([
+    expect(verifyHubParity(tree, PARITY)).toEqual([
       "cli:invented is supported by the release but has no parity entry",
     ]);
   });
