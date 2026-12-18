@@ -1,7 +1,8 @@
 /**
- * The retention of the dispatcher's state database that `jig gc` enforces
- * (its `dispatch-state` kind), beside what each tick prunes itself (ended
- * launch records, steward output past `receipts_days`).
+ * The retention of the dispatcher's state database, beside what each tick
+ * prunes itself (ended launch records, steward output past `receipts_days`).
+ * `jig gc` no longer calls it, so nothing enforces it until the dispatcher's
+ * host work rebuilds that.
  *
  * - **Steward digests.** A pass's digest is its whole input, often over a
  *   megabyte. Once a newer pass of the same repository has replaced it and
@@ -19,17 +20,13 @@
  *   `PICKUP_READ_REUSE_DAYS` can no longer be reused: every live key is read
  *   on the tick that needs it. The merge journal's durable entries are never
  *   removed by age.
- * - **Compaction.** After a removal the file gives its free pages back to the
- *   disk (`shared/records/reclaim.ts`), and the write-ahead log is folded in.
  */
 import type { Database } from "bun:sqlite";
-import { existsSync, statSync } from "node:fs";
 import { swallow } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt } from "../../shared/outcome.ts";
-import { reclaimFreedSpace } from "../../shared/records/reclaim.ts";
 import { DURABLE_PICKUP_READ_KEY_PREFIXES } from "./pickup-reads.ts";
-import { inTransaction, stateDb, statePath } from "./state.ts";
+import { inTransaction, stateDb } from "./state.ts";
 import { isStewardDigest, type StewardDigest } from "./steward.ts";
 
 /** Days a pickup read may go unread and unwritten before `jig gc` removes it. */
@@ -126,18 +123,6 @@ const TRIMMABLE = `
     AND EXISTS (SELECT 1 FROM steward_runs n WHERE n.repo = s.repo AND n.at_ms > s.at_ms)
     AND NOT EXISTS (SELECT 1 FROM launches l WHERE l.id = s.id AND l.exit IS NULL)
     AND (s.at_ms <= ? OR EXISTS (SELECT 1 FROM launches l WHERE l.id = s.id))`;
-
-/** How many superseded runs still hold their whole digest, and its bytes; `db` may be read-only. */
-export function trimmableDigests(
-  db: Database,
-  nowMs: number,
-): { runs: number; bytes: number } {
-  return db
-    .query(
-      `SELECT count(*) AS runs, coalesce(sum(length(CAST(s.digest AS BLOB))), 0) AS bytes ${TRIMMABLE}`,
-    )
-    .get(nowMs - STARTING_MS) as { runs: number; bytes: number };
-}
 
 /** What one cut gave up; `unreadable` counts digests that did not read and were replaced whole. */
 export interface TrimResult {
@@ -265,61 +250,4 @@ export function removeExpiredPickupReads(nowMs: number, root?: string): number {
     return db.query(`DELETE ${EXPIRED_READS}`).run(...expiredArgs(nowMs))
       .changes;
   });
-}
-
-/** How many pre-retention pickup reads still need their first use time. */
-export function uninitializedPickupReads(db: Database): number {
-  return (
-    db
-      .query(
-        `SELECT count(*) AS rows FROM pickup_reads WHERE used_at_ms IS NULL ${EXCLUDE_DURABLE_READS}`,
-      )
-      .get(...DURABLE_READ_ARGS) as {
-      rows: number;
-    }
-  ).rows;
-}
-
-/** The size of the database file and its write-ahead log. */
-export function stateFileBytes(root?: string): number {
-  const path = statePath(root);
-  let total = 0;
-  for (const file of [path, `${path}-wal`])
-    if (existsSync(file)) total += statSync(file).size;
-  return total;
-}
-
-/**
- * Give the pages a removal freed back to the disk, then fold the
- * write-ahead log into the file and truncate it. Best effort: a database a
- * reader holds keeps its pages, and its log, until a later run, which
- * `checkpointBusy` reports. Returns the file's bytes before and after.
- */
-export function compactStateDb(root?: string): {
-  before: number;
-  after: number;
-  checkpointBusy: boolean;
-  reclaimPending: boolean;
-} {
-  const before = stateFileBytes(root);
-  const db = stateDb(root);
-  const reclaimPending = reclaimFreedSpace(
-    db,
-    "the dispatch state database keeps its free pages until a later gc run",
-  );
-  let checkpointBusy = true;
-  try {
-    const [row] = db.query("PRAGMA wal_checkpoint(TRUNCATE)").all() as Array<{
-      busy: number;
-    }>;
-    checkpointBusy = row === undefined || row.busy !== 0;
-  } catch (error) {
-    swallow(error, "the dispatch state database's log is folded in later");
-  }
-  return {
-    before,
-    after: stateFileBytes(root),
-    checkpointBusy,
-    reclaimPending,
-  };
 }
