@@ -294,6 +294,7 @@ async function tabPassEnv(
           ? null
           : {
               pid: 1,
+              worktree: "/work/tree",
               started: isoFromMs(OPENED),
               log: null,
               model: "sonnet",
