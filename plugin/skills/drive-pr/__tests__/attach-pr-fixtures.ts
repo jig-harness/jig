@@ -109,7 +109,7 @@ process.exit(1);
 `;
 
 export interface Ran {
-  exitCode: number;
+  exitCode: number | null;
   stdout: string;
   stderr: string;
 }

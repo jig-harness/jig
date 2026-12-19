@@ -38,7 +38,7 @@ function gitOutput(
   env: Env,
 ):
   | { ok: true; stdout: string; stderr: string }
-  | { ok: false; stderr: string; code: number } {
+  | { ok: false; stderr: string; code: number | null } {
   const result = Bun.spawnSync(["git", ...args], {
     cwd: root,
     env: withoutLeakyGitEnv(env),

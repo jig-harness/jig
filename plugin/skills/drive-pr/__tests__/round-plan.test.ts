@@ -61,7 +61,7 @@ describe("round-plan.ts unconcluded git operation guard", () => {
     return out;
   }
 
-  function git(...args: string[]): { code: number; out: string } {
+  function git(...args: string[]): { code: number | null; out: string } {
     const r = Bun.spawnSync(["git", ...args], {
       cwd: dir,
       env: {
@@ -96,7 +96,7 @@ describe("round-plan.ts unconcluded git operation guard", () => {
   }
 
   function roundPlan(...args: string[]): {
-    code: number;
+    code: number | null;
     stdout: string;
     stderr: string;
   } {
@@ -416,7 +416,7 @@ describe("a stacked layer's round base", () => {
   function roundPlan(
     base: string | null,
     fake: { pulls?: string; repo?: string } = {},
-  ): { code: number; stdout: string; stderr: string } {
+  ): { code: number | null; stdout: string; stderr: string } {
     const r = Bun.spawnSync([process.execPath, ROUND_PLAN, "--json"], {
       cwd: dir,
       env: env(base, fake),

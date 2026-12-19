@@ -386,7 +386,7 @@ describe("--base validation", () => {
   // literal PR number below would refuse before ever reaching the code under
   // test, for an unrelated reason.
   function runBaseSync(args: string[]): {
-    exitCode: number;
+    exitCode: number | null;
     stderr: string;
     ghCalled: boolean;
   } {
@@ -486,7 +486,10 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
   // one fact the fix depends on. POSIX-only, the same reason as the other
   // real-git tests in this file: an executable-bit hook script is not how
   // Windows resolves an executable.
-  function run(cwd: string, args: string[]): { code: number; stdout: string } {
+  function run(
+    cwd: string,
+    args: string[],
+  ): { code: number | null; stdout: string } {
     const r = Bun.spawnSync(["git", ...args], {
       cwd,
       env: scrubbedGitEnv(),

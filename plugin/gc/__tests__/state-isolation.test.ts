@@ -122,7 +122,8 @@ function dryRun(f: ReturnType<typeof setup>): Receipt {
       timeout: 60_000,
     },
   );
-  expect([0, 1]).toContain(result.exitCode);
+  const allowedCodes: readonly (number | null)[] = [0, 1];
+  expect(allowedCodes).toContain(result.exitCode);
   return JSON.parse(result.stdout.toString()) as Receipt;
 }
 

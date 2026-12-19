@@ -29,7 +29,10 @@ describe("a round that inherits an open merge of its base", () => {
   const { scratchWithOrigin, finishRound } =
     createFindingsFinishRoundFixtures();
 
-  function git(dir: string, ...args: string[]): { code: number; out: string } {
+  function git(
+    dir: string,
+    ...args: string[]
+  ): { code: number | null; out: string } {
     const r = Bun.spawnSync(["git", ...args], {
       cwd: dir,
       env: gitCleanEnv(),

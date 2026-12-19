@@ -21,7 +21,7 @@ import type {
 } from "./ratchet-types.ts";
 
 export interface CommandResult {
-  code: number;
+  code: number | null;
   stdout: string;
   stderr: string;
 }
