@@ -289,7 +289,7 @@ test("the short path checks the probe's attempt again on the required runner", (
   for (const [runs, verdict, exit] of [
     [[listing(completed)], "success", 0],
     [[listing(completed, run(101, "in_progress"))], "success", 1],
-    [[listing({ ...completed, run_attempt: 2 })], "failure", 1],
+    [[listing({ ...completed, run_attempt: 2 })], "success", 1],
     [[listing(completed)], "failure", 1],
     [
       [listing(completed), listing(completed, run(101, "in_progress"))],
@@ -306,6 +306,16 @@ test("the short path checks the probe's attempt again on the required runner", (
       "the queued job revalidates the probe result",
     );
   }
+});
+
+test("the short path tolerates transient failures at every API read", () => {
+  const completed = listing(run(100, "completed"));
+  const { result } = mirror(
+    [FAIL, FAIL, completed, FAIL, FAIL, completed],
+    [FAIL, FAIL, jobs("success")],
+    { PASSED_RUN: "100 1 completed" },
+  );
+  expectSpawnExit(result, 0, "each read recovers within its retry budget");
 });
 
 test("it reads every page of runs", () => {

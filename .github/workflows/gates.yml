@@ -544,13 +544,17 @@ jobs:
           read_api() {
             local -n misses="$1"
             shift
-            if out=$(timeout 30 gh api "$@"); then misses=0; return 0; fi
-            misses=$((misses + 1))
-            if [ "$misses" -ge 3 ]; then
-              echo "::error::three API reads in a row failed for the same endpoint. Push, or change a label again, to run CI."
-              exit 1
-            fi
-            return 1
+            while :; do
+              if out=$(timeout 30 gh api "$@"); then misses=0; return 0; fi
+              misses=$((misses + 1))
+              if [ "$misses" -ge 3 ]; then
+                echo "::error::three API reads in a row failed for the same endpoint. Push, or change a label again, to run CI."
+                exit 1
+              fi
+              # The short path has no outer poll. Spend the same per-endpoint
+              # retry budget here so every read can tolerate transient errors.
+              [ -n "${PASSED_RUN:-}" ] || return 1
+            done
           }
           read_latest_run() {
             # Label events can push the real run past the first page.
