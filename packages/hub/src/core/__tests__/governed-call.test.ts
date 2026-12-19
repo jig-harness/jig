@@ -710,6 +710,6 @@ describe("an ordinary call", () => {
     const settled = await harness.budget.settleRequest(reconciliation.request, {
       sent: false,
     });
-    expect(settled.ok && settled.value.firstSettlement).toBe(true);
+    expect(settled.ok ? "" : settled.failure.code).toBe("reservation-unknown");
   });
 });

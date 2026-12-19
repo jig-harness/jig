@@ -4,11 +4,12 @@
 // it when none did; every later settlement of the same reservation is a no-op. The
 // balance is kept in one number, a named reset refills it when the supplied clock reaches
 // that wall time, and only a bounded number of settled reservations keep their record.
-// A bounded settled-request record keeps recent request identities: an early sent
-// settlement charges its attempt's cost through the capacity check before acknowledging
-// it and an early unsent one charges nothing, a late reserve of any settled identity is
-// refused, a reservation evicted from the bounded ledger is unknown, and an identity
-// older than the bounded record is forgotten, so a reused identity starts fresh.
+// The bounded ledger is the only request-identity record: an identity with no
+// retained reservation is unknown, so `settleRequest` settles nothing and reports
+// `reservation-unknown` instead of charging or acknowledging it, a reconciliation
+// before its reserve arrives or after its record is evicted stays owed until a
+// retained reservation settles it, and an evicted identity is forgotten, so a
+// reused identity starts fresh.
 import type { HubClock, TimeTrust } from "../core/clock.ts";
 import { type Outcome, failed, ok } from "../core/outcome.ts";
 import type {
@@ -56,15 +57,6 @@ export function createMemoryBudget(options: {
   const entries = new Map<string, LedgerEntry>();
   // Each retained request identity to its reservation id.
   const byRequest = new Map<string, string>();
-  // Recent settled request identities whose reservation is not retained: an
-  // early settlement awaiting its late reserve, by whether that reserve
-  // charges or is refused, or a reservation evicted from the bounded ledger.
-  // Bounded alongside the retained reservations, so an identity older than
-  // the record is forgotten and treated as fresh.
-  const settledRequests = new Map<
-    string,
-    "early-sent" | "early-unsent" | "evicted"
-  >();
   // The reservations whose cost sits in the current balance.
   const counted = new Set<string>();
   let chargedUnits = 0;
@@ -101,19 +93,6 @@ export function createMemoryBudget(options: {
     resetAtMs = undefined;
   }
 
-  /** Remember a settled request identity within the bounded record. */
-  function rememberSettled(
-    requestId: string,
-    kind: "early-sent" | "early-unsent" | "evicted",
-  ): void {
-    settledRequests.set(requestId, kind);
-    while (settledRequests.size > retained) {
-      const oldest = settledRequests.keys().next().value;
-      if (oldest === undefined) break;
-      settledRequests.delete(oldest);
-    }
-  }
-
   /** Keep at most `retained` settled reservations; unsettled ones stay until they settle. */
   function trim(): void {
     if (entries.size <= retained) return;
@@ -122,7 +101,6 @@ export function createMemoryBudget(options: {
       if (entry.state === "reserved") continue;
       entries.delete(id);
       byRequest.delete(entry.requestId);
-      rememberSettled(entry.requestId, "evicted");
     }
   }
 
@@ -165,11 +143,6 @@ export function createMemoryBudget(options: {
         return Promise.resolve(
           failed("budget-unavailable", { resetAtMs: nextReset() }),
         );
-      const settled = settledRequests.get(request.requestId);
-      if (settled !== undefined)
-        return Promise.resolve(
-          failed("budget-unavailable", { resetAtMs: nextReset() }),
-        );
       if (
         !Number.isSafeInteger(request.cost) ||
         request.cost < 0 ||
@@ -201,14 +174,6 @@ export function createMemoryBudget(options: {
     },
     settleRequest(request, settlement) {
       refill();
-      const reservationId = byRequest.get(request.requestId);
-      if (reservationId !== undefined)
-        return Promise.resolve(settleOne(reservationId, settlement));
-      const settled = settledRequests.get(request.requestId);
-      if (settled === "evicted")
-        return Promise.resolve(failed("reservation-unknown"));
-      if (settled !== undefined)
-        return Promise.resolve(ok({ firstSettlement: false }));
       if (
         typeof request.requestId !== "string" ||
         request.requestId.length === 0
@@ -216,21 +181,10 @@ export function createMemoryBudget(options: {
         return Promise.resolve(
           failed("budget-unavailable", { resetAtMs: nextReset() }),
         );
-      if (!settlement.sent) {
-        rememberSettled(request.requestId, "early-unsent");
-        return Promise.resolve(ok({ firstSettlement: true }));
-      }
-      if (
-        !Number.isSafeInteger(request.cost) ||
-        request.cost < 0 ||
-        chargedUnits + request.cost > options.capacity
-      )
-        return Promise.resolve(
-          failed("budget-exhausted", { resetAtMs: nextReset() }),
-        );
-      rememberSettled(request.requestId, "early-sent");
-      chargedUnits += request.cost;
-      return Promise.resolve(ok({ firstSettlement: true }));
+      const reservationId = byRequest.get(request.requestId);
+      if (reservationId === undefined)
+        return Promise.resolve(failed("reservation-unknown"));
+      return Promise.resolve(settleOne(reservationId, settlement));
     },
   };
 }
