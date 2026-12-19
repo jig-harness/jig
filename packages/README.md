@@ -8,7 +8,9 @@ the packages that consume it, handlers with proofs, and a map of who
 releases what.
 
 **These are stand-ins**, except for the hosted hub contract in `protocol`
-(below). Each other package's source is a few lines that print which
+(below) and the hub's first real core module,
+[source bindings](hub/src/core/source-bindings/README.md). Each other
+package's entry point, the hub's included, is a few lines that print which
 protocol it was built against. When the real packages land (the standalone
 harness, the hub server, the app, the dispatcher and the integration runtime,
 as [the hosted hub design](../design/hosted-hub.md#what-each-installation-includes)

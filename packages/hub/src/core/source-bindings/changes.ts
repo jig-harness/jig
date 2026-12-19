@@ -1,0 +1,245 @@
+// Scope: the three changes to a subject's record (first activation, transfer
+// and drained removal), each written as one commit on the verified head and
+// recorded by a conditional ref update against that head. A lost or
+// ambiguous update is settled by reading back: the change landed, another
+// subject only moved the head (retry, up to three updates in all), or a
+// rival won (refuse, showing what the reread found).
+import type { VerifiedBinding } from "./binding.ts";
+import { RegistryDeniedError } from "./git-ref-store.ts";
+import {
+  type DrainedRemoval,
+  type ModeRecord,
+  serializeModeRecord,
+} from "./mode-record.ts";
+import { isOid, write } from "./reader.ts";
+import { messageOf, refuse, refuseStale } from "./refusals.ts";
+import type { SourceSubject } from "./subjects.ts";
+import {
+  newPass,
+  type Registry,
+  readSubject,
+  type SubjectState,
+} from "./verify.ts";
+
+export interface ActivationInput {
+  instanceId: string;
+  /** The generation the caller expects to receive; the next one when absent. */
+  authorityGeneration?: number;
+  unresolvedSends: number;
+}
+
+export interface TransferInput {
+  fromInstanceId: string;
+  toInstanceId: string;
+  expectedGeneration: number;
+  drained: boolean;
+  unresolvedSends: number;
+}
+
+export interface RemovalInput {
+  instanceId: string;
+  expectedGeneration: number;
+  drainedRemoval: DrainedRemoval | null;
+  unresolvedSends: number;
+}
+
+/** One change: the record it writes on a verified state (or a thrown refusal), and what a lost race is called. */
+export interface Change {
+  describe: string;
+  lost: string;
+  plan(state: SubjectState, nowMs: number): ModeRecord;
+}
+
+const MAX_SWAPS = 3;
+
+/** The record that follows `state`'s at the next generation, linked to its latest version. */
+function nextRecord(
+  state: SubjectState,
+  nowMs: number,
+  fields: Pick<ModeRecord, "mode" | "pinnedInstanceId" | "drainedRemoval">,
+): ModeRecord {
+  const generation = state.binding.authorityGeneration + 1;
+  if (!Number.isSafeInteger(generation))
+    refuse(
+      "generation-exhausted: the next authority generation is not a safe integer",
+    );
+  if (state.latest !== null && nowMs < state.latest.updatedAtMs)
+    refuse(
+      `clock-behind-registry: this clock reads ${nowMs}, before the record's ${state.latest.updatedAtMs}`,
+    );
+  const { drainedRemoval, ...rest } = fields;
+  return {
+    schemaVersion: 1,
+    ...rest,
+    authorityGeneration: generation,
+    updatedAtMs: nowMs,
+    priorDigest: state.recordDigest,
+    ...(drainedRemoval === undefined ? {} : { drainedRemoval }),
+  };
+}
+
+/** Refuses unless `instanceId` holds the managed binding at `expectedGeneration`. */
+function requireHeldBy(
+  state: SubjectState,
+  instanceId: string,
+  expectedGeneration: number,
+): void {
+  const binding = state.binding;
+  if (binding.mode !== "managed" || binding.pinnedInstanceId !== instanceId)
+    refuse(`not-bound: the subject is not managed by ${instanceId}`);
+  if (binding.authorityGeneration !== expectedGeneration)
+    refuseStale(
+      `generation-mismatch: the binding is at generation ${binding.authorityGeneration}, not ${expectedGeneration}`,
+      binding,
+    );
+}
+
+export function activation(input: ActivationInput): Change {
+  return {
+    describe: `activate for ${input.instanceId}`,
+    lost: "lost-activation",
+    plan(state, nowMs) {
+      if (state.neverEnrolled && state.binding.subject.kind === "repository")
+        refuse(
+          "namespace-never-enrolled: the namespace declares its repositories never enrolled, which must stay true",
+        );
+      if (state.binding.mode === "managed")
+        refuseStale(
+          "already-managed: a second activation is a transfer",
+          state.binding,
+        );
+      const next = nextRecord(state, nowMs, {
+        mode: "managed",
+        pinnedInstanceId: input.instanceId,
+      });
+      if (
+        input.authorityGeneration !== undefined &&
+        input.authorityGeneration !== next.authorityGeneration
+      )
+        refuseStale(
+          `generation-mismatch: the next generation is ${next.authorityGeneration}, not ${input.authorityGeneration}`,
+          state.binding,
+        );
+      return next;
+    },
+  };
+}
+
+export function transfer(input: TransferInput): Change {
+  return {
+    describe: `transfer from ${input.fromInstanceId} to ${input.toInstanceId}`,
+    lost: "lost-transfer",
+    plan(state, nowMs) {
+      requireHeldBy(state, input.fromInstanceId, input.expectedGeneration);
+      return nextRecord(state, nowMs, {
+        mode: "managed",
+        pinnedInstanceId: input.toInstanceId,
+      });
+    },
+  };
+}
+
+export function removal(
+  input: RemovalInput & { drainedRemoval: DrainedRemoval },
+): Change {
+  return {
+    describe: `remove the binding of ${input.instanceId}`,
+    lost: "lost-removal",
+    plan(state, nowMs) {
+      requireHeldBy(state, input.instanceId, input.expectedGeneration);
+      const drainedAt = input.drainedRemoval.drainedAtMs;
+      if (drainedAt > nowMs || drainedAt < (state.latest?.updatedAtMs ?? 0))
+        refuse(
+          "drained-removal-invalid: the drain must fall between the binding's last update and now",
+        );
+      return nextRecord(state, nowMs, {
+        mode: "unmanaged",
+        pinnedInstanceId: null,
+        drainedRemoval: input.drainedRemoval,
+      });
+    },
+  };
+}
+
+/** Whether the binding read back is the one `next` records. */
+function landed(binding: VerifiedBinding, next: ModeRecord): boolean {
+  return (
+    binding.mode === next.mode &&
+    binding.authorityGeneration === next.authorityGeneration &&
+    (binding.mode === "unmanaged" ||
+      binding.pinnedInstanceId === next.pinnedInstanceId)
+  );
+}
+
+/** Whether nothing the subject's binding depends on changed between two reads. */
+function unchanged(before: SubjectState, after: SubjectState): boolean {
+  return (
+    before.recordDigest === after.recordDigest &&
+    before.declarationDigest === after.declarationDigest
+  );
+}
+
+/** Writes `next` on the verified head and swaps the branch to it: the swap's answer, or `unknown` when it failed without one. */
+async function swap(
+  registry: Registry,
+  state: SubjectState,
+  next: ModeRecord,
+  message: string,
+): Promise<"updated" | "conflict" | "unknown"> {
+  const pass = newPass(registry);
+  const written = await write(pass, () =>
+    registry.store.writeCommit({
+      parent: state.head,
+      files: { [state.path]: serializeModeRecord(next) },
+      message,
+      timeMs: registry.nowMs(),
+    }),
+  );
+  if (!written.ok || !isOid(written.value))
+    refuse(
+      `registry-write-failed: the commit could not be written (${written.ok ? "malformed answer" : messageOf(written.error)})`,
+    );
+  const commit = written.value;
+  const swapped = await write(pass, () =>
+    registry.store.updateRef(pass.branch, commit, state.head),
+  );
+  if (
+    swapped.ok &&
+    (swapped.value === "updated" || swapped.value === "conflict")
+  )
+    return swapped.value;
+  if (!swapped.ok && swapped.error instanceof RegistryDeniedError)
+    refuse(
+      `registry-denied: the branch update was denied (${messageOf(swapped.error)})`,
+    );
+  return "unknown";
+}
+
+/** Applies `change` to `subject`, verified before and read back after. */
+export async function applyChange(
+  registry: Registry,
+  subject: SourceSubject,
+  change: Change,
+): Promise<VerifiedBinding> {
+  let state = await readSubject(registry, subject);
+  for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
+    const next = change.plan(state, registry.nowMs());
+    const message = `${change.describe}: ${state.path} at generation ${next.authorityGeneration}`;
+    const outcome = await swap(registry, state, next, message);
+    const after = await readSubject(registry, subject);
+    if (landed(after.binding, next)) return after.binding;
+    if (outcome === "updated")
+      refuse(
+        "readback-mismatch: the update landed but the binding read back differs",
+      );
+    if (!unchanged(state, after))
+      refuseStale(
+        `${change.lost}: another writer changed the binding first`,
+        after.binding,
+      );
+    state = after;
+  }
+  return refuse(
+    `registry-contended: ${MAX_SWAPS} conditional updates lost to changes of other subjects`,
+  );
+}
