@@ -677,6 +677,48 @@ describe("an ordinary call", () => {
     expect(harness.budget.charged()).toBe(0);
   });
 
+  test("a reserve that rejects after its deadline keeps its request for reconciliation", async () => {
+    const harness = createHarness();
+    const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });
+    const budget = {
+      ...harness.budget,
+      reserve: async (
+        attempt: Parameters<typeof harness.budget.reserve>[0],
+        signal?: AbortSignal,
+      ) => {
+        await harness.budget.reserve(attempt);
+        return new Promise<never>((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(new Error("acknowledgement lost")),
+          );
+        });
+      },
+    };
+    const running = governedCall(
+      { ...harness, budget },
+      { ...request(harness, succeeds), deadline },
+    );
+    await harness.clock.advance(0);
+    await harness.clock.advance(1_000);
+    const result = await running;
+    const reconciliation = result.ok
+      ? undefined
+      : result.failure.reconciliation;
+    expect(reconciliation).toMatchObject({
+      code: "budget-unavailable",
+      reservationId: null,
+      sent: false,
+    });
+    if (reconciliation?.request === undefined)
+      throw new Error("the call must report its reconciliation request");
+    expect(harness.budget.charged()).toBe(1);
+    const settled = await harness.budget.settleRequest(reconciliation.request, {
+      sent: false,
+    });
+    expect(settled.ok && settled.value.firstSettlement).toBe(true);
+    expect(harness.budget.charged()).toBe(0);
+  });
+
   test("a failed late cleanup leaves the reservation for settleRequest", async () => {
     const harness = createHarness();
     const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });

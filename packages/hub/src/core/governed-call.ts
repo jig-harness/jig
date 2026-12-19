@@ -188,17 +188,20 @@ async function unacknowledgedReserve(
   for (let turn = 0; turn < LATE_RESERVE_TURNS && !answered; turn += 1)
     await Promise.resolve();
   waiting = false;
-  if (!answered || answer === null)
-    return {
-      code: "budget-unavailable",
-      reservationId: null,
-      sent: false,
-      request,
-    };
+  const owed: UnsettledBudget = {
+    code: "budget-unavailable",
+    reservationId: null,
+    sent: false,
+    request,
+  };
+  if (!answered || answer === null) return owed;
   const settled = answer as Bound<
     Outcome<Reservation, BudgetRefusalCode, BudgetRefusal>
   >;
-  if (settled.kind !== "done" || !settled.value.ok) return null;
+  // A late rejection may follow a charge whose answer was lost, so the
+  // request identity stays owed; only a refusal the budget answered is clear.
+  if (settled.kind !== "done") return owed;
+  if (!settled.value.ok) return null;
   const cleanup = startDeadline(deps.clock, { allowancesMs: [0] });
   return releaseUnsent(deps, cleanup, settled.value.value);
 }
