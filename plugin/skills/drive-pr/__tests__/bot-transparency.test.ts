@@ -23,8 +23,6 @@ import {
   jigFormats,
 } from "../../../shared/drive/severity-formats.ts";
 
-const SCRIPTS = join(import.meta.dir, "../scripts");
-
 const listed = botMarkers(["coderabbitai[bot]", "example-review[bot]"]);
 
 function transparent(
