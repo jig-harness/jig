@@ -685,10 +685,10 @@ When the status probe stops a drive, its state and reason are recorded in the dr
 On a pull request no dispatcher or hub manages, you can run the small local loop instead of the driver:
 
 ```bash
-bun "<skill-dir>/scripts/drive-local.ts" <PR> [--max-rounds N] [--model M] [--dry-run]
+bun "<skill-dir>/scripts/drive-local.ts" <PR>
 ```
 
-Each round it reads the pull request and runs the one round task it needs, conflict repair first, then CI repair, then review comments, through `/jig:resolve-conflicts`, `/jig:fix-ci` or `/jig:resolve-review-comments` in a headless `claude -p` run. The task only commits and drafts replies; the loop then pushes (only while the branch is still at the head the round started from) and posts the replies with your own `gh` and `git` credentials. It keeps the same records as the driver: the drive ledger comment, the session lease, and the mailbox, so `drives.ts --stop` or a mailbox `stop` ends it at the next round boundary. It ends with the driver's exit codes (`0` converged, `5` merged or closed, `6` round budget spent, `8` parked, `18` stopped). `--dry-run` prints the next round task and changes nothing. A dispatcher runs the same round tasks through `scripts/round-task.ts`, one work-order frame on stdin and its proposal on stdout.
+`--max-rounds N` caps the rounds, `--model M` names the model each round task runs on, and `--dry-run` prints the next round task and changes nothing. Each round it reads the pull request and runs the one round task it needs, conflict repair first, then CI repair, then review comments, through `/jig:resolve-conflicts`, `/jig:fix-ci` or `/jig:resolve-review-comments` in a headless `claude -p` run. The task only commits and drafts replies; the loop then pushes (only while the branch is still at the head the round started from) and posts the replies with your own `gh` and `git` credentials. It keeps the same records as the driver: the drive ledger comment, the session lease, and the mailbox, so a stop from `drives.ts` (its `--stop`) or a mailbox `stop` ends it at the next round boundary. It ends with the driver's exit codes (`0` converged, `5` merged or closed, `6` round budget spent, `8` parked, `18` stopped). A dispatcher runs the same round tasks through `scripts/round-task.ts`, one work-order frame on stdin and its proposal on stdout.
 
 ### Arming from a session
 
