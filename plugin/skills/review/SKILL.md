@@ -422,8 +422,11 @@ triggered conditionally:
   invariants and surface its post-deploy runbook).
 - State-transition code → verify it against the repository's state-machine
   decisions, if it has any.
-- Plan document → prepare a design reviewer briefed as the architect, with
-  the plan and the decisions it touches, and spawn it as a subagent.
+- Plan document → prepare a design reviewer briefed as the architect, with the plan's absolute path in the reviewed tree and each
+  decision record it touches — the base snapshot's text for one the base holds, or the reviewed tree's path for one the change adds
+  — as data inside a fence. Run it as one subagent, else the harness's agent command in the base snapshot, else this session, saying
+  so. Its answer carries the [finding quality bar](#finding-quality-bar)'s fields, one finding per entry, and `APPROVED` or `REJECTED`
+  on its last line.
 - **Any applicable semantic rule** (an entry in the ADR rules file's
   `semantic_rules`, selected in Step 2) → verify it directly against its own
   `trigger` and `prompt`, including a rule that no dedicated skill owns. This

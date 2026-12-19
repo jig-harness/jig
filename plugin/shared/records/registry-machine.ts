@@ -430,7 +430,7 @@ export const DISPATCHER: RecordKind[] = [
     "dispatch/lib/dashboard-act-log.ts",
     `${DISPATCH_DIR}dashboard/acts.jsonl`,
     0,
-    "Every act the dashboard's earlier act route ran and every request it refused: who asked, from where, the command, the plan's digest, the exit and how to take it back. Only the dashboard reads it, for `GET /acts`; no component of the line does.",
+    "Every act the dashboard's earlier act route ran and every request it refused: who asked, from where, the command, the plan's digest, the exit and how to take it back. No current writer: an earlier release's act route on the private socket wrote it. The dashboard reads it for `GET /acts`, and `dispatch/lib/station-answers.ts` takes the tailnet senders of earlier acts from it as answer evidence.",
   ),
   plain(
     "machine",

@@ -198,6 +198,7 @@ describe("addresses", () => {
     expect(values.map((value) => value.name)).toEqual(stations);
     expect(values).toHaveLength(stations.length);
     expect(ADDRESSES.excluded).toEqual([]);
+    for (const value of values) expect(value.kind).toBe("station");
     for (const [name, station] of Object.entries(STATIONS))
       expect(values.find((value) => value.name === name)?.key).toBe(
         station.key,
