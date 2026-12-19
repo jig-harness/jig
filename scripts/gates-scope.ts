@@ -112,11 +112,10 @@ export const STAGE_MODELS: readonly ModelEntry[] = [
   {
     // scripts/build.ts walks these trees, outside directories named
     // fixtures or node_modules, probes TypeScript files for entry points
-    // and bundles what those entry points import, including the workspace
-    // packages those imports reach through a package specifier. Its smoke
-    // test reads fixtures under scripts/tests.
+    // and bundles what those entry points import. Its smoke test
+    // reads fixtures under scripts/tests.
     check: "bun run build",
-    source: [...BUILD_ROOTS.map((root) => `${root}/**`), "packages/**"],
+    source: BUILD_ROOTS.map((root) => `${root}/**`),
     outputs: [],
     code: BUILD_ROOTS.map((root) => `${root}/**/*.ts`),
     notCode: [

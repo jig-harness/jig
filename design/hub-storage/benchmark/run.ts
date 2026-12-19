@@ -487,7 +487,7 @@ async function benchmark(opts: Options) {
 }
 
 /** Run the benchmark as a command line: 1 for an oracle fault, 2 for any other. */
-export async function benchmarkCli(argv: string[]): Promise<number> {
+async function benchmarkCli(argv: string[]): Promise<number> {
   try {
     await benchmark(parseOptions(argv));
     return 0;

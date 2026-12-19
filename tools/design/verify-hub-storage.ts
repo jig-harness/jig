@@ -2,6 +2,7 @@
  * Run the self-contained storage checks. Only the optional trial and
  * benchmark start an isolated local database with Docker.
  */
+import { fileURLToPath } from "node:url";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { checkStorage } from "../../design/hub-storage/check.ts";
 import { checkAuthority } from "../../design/hub-storage/check-authority.ts";
@@ -26,13 +27,21 @@ async function runChecks(values: {
   checkAuthority();
   if (values.trial) await import("../../design/hub-storage/trial/run.ts");
   if (values.benchmark) {
-    const { benchmarkCli } = await import(
-      "../../design/hub-storage/benchmark/run.ts"
+    // Its own process, so the build that bundles this file does not take in
+    // the hub packages the benchmark imports.
+    const runner = new URL(
+      "../../design/hub-storage/benchmark/run.ts",
+      import.meta.url,
     );
-    return await benchmarkCli([
-      ...(values.smoke ? ["--smoke"] : []),
-      ...(values.reverse ? ["--reverse"] : []),
-    ]);
+    return await Bun.spawn(
+      [
+        process.execPath,
+        fileURLToPath(runner),
+        ...(values.smoke ? ["--smoke"] : []),
+        ...(values.reverse ? ["--reverse"] : []),
+      ],
+      { stdout: "inherit", stderr: "inherit" },
+    ).exited;
   }
   return 0;
 }

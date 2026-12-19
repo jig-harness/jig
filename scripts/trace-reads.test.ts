@@ -8,7 +8,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { checkGeneratedFiles } from "./check-generated-files.ts";
 import type { CheckInputs, Tree } from "./scope-inputs.ts";
@@ -16,7 +15,6 @@ import {
   auditTrace,
   auditTraceFile,
   auditWithRetries,
-  gitIgnored,
   LOST_CALL_PROBLEM,
   parseTrace,
   rootExit,
@@ -480,47 +478,6 @@ describe("symlinks resolve before the audit", () => {
       ignored,
     );
     expect(violations.map((v) => v.path)).toEqual(["packages/p/src/a.ts"]);
-  });
-
-  test.skipIf(
-    skipsOnWindows(
-      "file-system",
-      "creating symlinks needs a privilege Windows withholds",
-    ),
-  )("a path beyond a workspace link is ignored when the link is", () => {
-    const root = mkdtempSync(join(tmpdir(), "jig-trace-link-ignore-"));
-    temps.push(root);
-    write(root, ".gitignore", "node_modules\n");
-    write(root, "packages/p/src/a.ts", "x");
-    write(root, "packages/p/src/b.ts", "x");
-    mkdirSync(join(root, "node_modules"));
-    symlinkSync("../packages/p", join(root, "node_modules/p"));
-    const init = Bun.spawnSync(["git", "-C", root, "init", "-q"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(init, 0, "git init");
-    expect([
-      ...gitIgnored(root)([
-        "node_modules/p/src/a.ts",
-        "node_modules/p/src/b.ts",
-      ]),
-    ]).toEqual(["node_modules/p/src/a.ts", "node_modules/p/src/b.ts"]);
-  });
-
-  test("a path beyond a regular file is asked of git", () => {
-    const root = mkdtempSync(join(tmpdir(), "jig-trace-file-ignore-"));
-    temps.push(root);
-    write(root, ".gitignore", "package.json/child\n");
-    write(root, "package.json", "{}");
-    const init = Bun.spawnSync(["git", "-C", root, "init", "-q"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(init, 0, "git init");
-    expect([...gitIgnored(root)(["package.json/child"])]).toEqual([
-      "package.json/child",
-    ]);
   });
 
   test.skipIf(

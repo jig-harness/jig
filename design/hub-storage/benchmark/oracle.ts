@@ -614,6 +614,24 @@ export function verifyJournal(events: JournalEvent[], head: number) {
     );
 }
 
+/** What one read proves was covered, given viewer 0's newest grant revision. */
+function covered(e: JournalEvent, narrowRev: number): string[] {
+  if (e.k === "feed") return [`${e.viewer} feed`];
+  if (e.k !== "page") return [];
+  const narrowed = narrowRev > 1 && e.viewer === 0;
+  if (!e.emitted)
+    return narrowed &&
+      e.part === 2 &&
+      e.reason === "grant" &&
+      e.grantRev < narrowRev
+      ? ["0 old page suppressed"]
+      : [];
+  const page = `${e.viewer} page ${e.part}`;
+  return narrowed && e.part === 1 && e.grantRev >= narrowRev
+    ? [page, "0 narrowed page 1"]
+    : [page];
+}
+
 /** A run that emitted nothing proves nothing: every viewer needs both pages
  * and a feed read, the narrowed viewer a page under its new grant, and the
  * continuation built before that narrowing must be suppressed. A run of three
@@ -633,30 +651,7 @@ export function verifyCoverage(events: JournalEvent[], seconds: number) {
       e.k === "grant" && e.viewer === 0 ? Math.max(rev, e.rev) : rev,
     1,
   );
-  const seen = new Set<string>();
-  for (const e of events) {
-    if (e.k === "feed") seen.add(`${e.viewer} feed`);
-    if (e.k !== "page") continue;
-    if (!e.emitted) {
-      if (
-        narrowRev > 1 &&
-        e.viewer === 0 &&
-        e.part === 2 &&
-        e.reason === "grant" &&
-        e.grantRev < narrowRev
-      )
-        seen.add("0 old page suppressed");
-      continue;
-    }
-    seen.add(`${e.viewer} page ${e.part}`);
-    if (
-      narrowRev > 1 &&
-      e.viewer === 0 &&
-      e.part === 1 &&
-      e.grantRev >= narrowRev
-    )
-      seen.add("0 narrowed page 1");
-  }
+  const seen = new Set(events.flatMap((e) => covered(e, narrowRev)));
   const wanted = Array.from({ length: profile.viewers }, (_, v) => [
     `${v} page 1`,
     `${v} feed`,
