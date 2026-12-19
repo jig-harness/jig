@@ -5,6 +5,7 @@
  * and its listing, and the command line.
  */
 import { describe, expect, it } from "bun:test";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { ExitError } from "../../../shared/cli.ts";
 import {
   dispatchedFrom,
@@ -172,7 +173,7 @@ describe("the drive state", () => {
       "--set",
       "on",
     ]);
-    expect(on.exitCode).toBe(0);
+    expectSpawnExit(on, 0);
     expect(on.stdout.trim()).toBe("on");
     const got = await runState(stateDir, ["get", "999"]);
     expect(JSON.parse(got.stdout).targetedChecks).toBe(true);
@@ -182,7 +183,7 @@ describe("the drive state", () => {
       "--set",
       "off",
     ]);
-    expect(off.exitCode).toBe(0);
+    expectSpawnExit(off, 0);
     const after = await runState(stateDir, ["get", "999"]);
     expect("targetedChecks" in JSON.parse(after.stdout)).toBe(false);
     const bad = await runState(stateDir, [
@@ -191,7 +192,7 @@ describe("the drive state", () => {
       "--set",
       "maybe",
     ]);
-    expect(bad.exitCode).toBe(2);
+    expectSpawnExit(bad, 2);
   }, 60_000);
 });
 
