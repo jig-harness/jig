@@ -117,4 +117,4 @@ them. `--dry-run` shows what a verb would write without writing it.
 
 What each verb checks before it writes, which record it writes and who
 reads it are in
-[the plugin's README](../README.md#telling-a-station-what-to-do).
+[the plugin's README in earlier releases](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/README.md#telling-a-station-what-to-do).

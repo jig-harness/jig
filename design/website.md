@@ -128,11 +128,11 @@ it does not make the shipped skills themselves Orca-only.
 | What runs by itself | Apply the item's model route to its implementer and record it on the pull request | Planned: recording it on the pull request, [#1319](https://github.com/jig-harness/jig/issues/1319); deriving and reporting the route, and applying it in a dispatched pass behind declared rules, are shipped |
 | What runs by itself | The drive's CI-repair round invoking `fix-ci` | Planned: Later; the drive's own repair round and the standalone `fix-ci` skill are shipped |
 | What runs by itself | Dispatcher pickup, re-arm after a usage limit or answered question, re-drive of a stale pull request, and repository follow-up | Shipped machinery: [dispatcher](../plugin/README.md#the-dispatcher) and the [`followup`](../plugin/skills/followup/README.md) skill it starts by default; unattended operation claim planned: item 33's live-host checks |
-| What runs by itself | Accounts and caps, guarded recovery proposals, notifications, dispatch labels, operator commands, serialized areas, outcome log and dashboard with supported browser answers | Shipped machinery: [dispatcher](../plugin/README.md#the-dispatcher), `steward`, `operator`; unattended operation claim planned: item 33 |
+| What runs by itself | Accounts and caps, guarded recovery proposals, notifications, dispatch labels, operator commands, serialized areas, outcome log | Shipped machinery: [dispatcher](../plugin/README.md#the-dispatcher), `steward`, `operator`; unattended operation claim planned: item 33 |
 | What runs by itself | Mechanically held pass boundaries and each need settled at its source | Planned: items 40 and 50 |
 | What runs by itself | Launch guard and a view inside Orca of what waits for a person | Shipped: the [Jig plugin for Orca](orca-integration.md#the-jig-plugin-for-orca) (launch guard, status bar, inbox panel); planned: item 34's answer picks and merge button |
-| What runs by itself | One place to watch and steer the line, growing from the dispatch dashboard | Planned redesign: item 42. The [existing dashboard](../plugin/README.md#the-dispatcher) already accepts answers on eligible needs |
-| What runs by itself | Hub across machines and dispatchers | [Optional hub](../plugin/hub/README.md) available. Remaining coordination work is tracked in item 49. |
+| What runs by itself | One place to watch and steer the line | Planned: item 42. The local dashboard was removed on `hub-1.0`. |
+| What runs by itself | Hub across machines and dispatchers | The hosted hub is tracked in item 49. |
 | What runs by itself | Delegated merge | Opt-in [policy](../plugin/CONFIGURATION.md#delegated-merge) available. Enabling it on Jig is separate work under item 9 |
 | What runs by itself | Plain-process sessions, independent of a workspace runtime | Planned: [sessions design issue](https://github.com/jig-harness/jig/issues/1017) |
 | What a team gets | An audit of where it stands, and repository code statistics | Shipped: `audit`, `code-stats`; planned additions: items 8 and 20 |
@@ -389,9 +389,8 @@ existing plates and model. They remain relevant to its maintenance.
   person's data, taken by a script at twice the pixel density on a desk and
   on a phone, once per theme; the component shows the pair matching the
   reader's theme, and a narrow window the phone alone. The dispatch
-  dashboard's are `website/scripts/dashboard-shots.ts`
-  (`bun run dashboard-shots` in `website/`), over the dashboard's `loud`
-  fixture, run again after a change to the dashboard's page or that fixture.
+  dashboard's were drawn from the page's `loud` fixture and are kept as
+  they were; the page that drew them has left the repository.
   Unlike a plate, a shot says something, so each carries its alt text.
 
 ### Drawing a plate

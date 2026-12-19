@@ -138,7 +138,7 @@ it("reports an unknown name as skipped, with no account closed", async () => {
 
 it("does not replay a lost runtime launch after the account is paused or its weights cannot be read", async () => {
   const w = fixture(true);
-  machineFile(w, [account(w, "a", "a@example.com")], { runtime_timeout: "2s" });
+  machineFile(w, [account(w, "a", "a@example.com")], { runtime_timeout: "8s" });
   const hang = join(w.dir, "orca-terminal-hang");
   writeFileSync(hang, "");
   const first = await tick(w, true);

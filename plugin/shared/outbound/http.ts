@@ -510,48 +510,6 @@ export function serviceOrigin(raw: string): Outcome<URL, "invalid"> {
   return failed("invalid", "use HTTPS or HTTP on loopback");
 }
 
-/** Send to an operator-configured service, authenticating the response before trusting its status or body. */
-export function sendServiceHttp<T>(
-  request: HttpRequest,
-  origin: URL,
-  verify: (response: Response) => Promise<HttpResult<T>>,
-  options: {
-    unansweredScope?: string;
-    signedRetryMs?: (value: T) => number | undefined;
-  } = {},
-): Promise<HttpResult<T>> {
-  return exchangeHttp(request, {
-    address: (raw) => {
-      const configured = serviceOrigin(origin.href);
-      if (!configured.ok) return configured;
-      if (!URL.canParse(raw))
-        return failed("invalid", "it is not an absolute address");
-      const url = new URL(raw);
-      return url.origin === origin.origin && !url.username && !url.password
-        ? ok(url)
-        : failed("invalid", "it differs from the configured service origin");
-    },
-    budgetAddress: origin.origin,
-    ...(options.unansweredScope === undefined
-      ? {}
-      : { unansweredScope: options.unansweredScope }),
-    useFallbackFloor: true,
-    async read(response, tookMs) {
-      const verified = await verify(response);
-      if (!verified.ok) return verified;
-      // The service signature authenticates the status, but not Retry-After.
-      const failure = answerFailure(request, response, tookMs, false);
-      if (failure === null) return verified;
-      const wait = options.signedRetryMs?.(verified.value);
-      if (wait === undefined) return { ok: false, failure };
-      const until = currentMs() + wait;
-      // The budget must be able to render the deadline when it refuses a call.
-      if (until > 8.64e15) return { ok: false, failure };
-      return { ok: false, failure: { ...failure, retryAfterMs: wait, until } };
-    },
-  });
-}
-
 async function exchangeHttp<T>(
   request: HttpRequest,
   exchange: HttpExchange<T>,

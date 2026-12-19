@@ -37,7 +37,7 @@ export interface ProgressReviewPart {
 }
 
 /** The line's records the review reads for `repo` (its slug and checkout path), from the state database. */
-export function lineInputs(
+function lineInputs(
   db: Database,
   repo: { slug: string; path?: string },
 ): Pick<DigestInput, "launches" | "outcomeLog" | "needs"> {

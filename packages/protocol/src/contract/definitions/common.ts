@@ -418,6 +418,7 @@ export const common: ContractDocument = {
         "proposal-mismatch",
         "exclusivity-held",
         "already-consumed",
+        "reservation-expired",
         "reconciliation-proof-invalid",
         "scan-boundary-expired",
         "host-conflict",

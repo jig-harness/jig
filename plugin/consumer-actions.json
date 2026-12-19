@@ -595,11 +595,11 @@
       "version": "0.361.0",
       "actions": [
         {
-          "id": "0.361.0#9731eeeb",
+          "id": "0.361.0#54843ac9",
           "strength": "advised",
           "levels": ["machine"],
           "description": "The hub applies GitHub and Linear deliveries to its retained copy, checks active pull requests every ten minutes, and runs an hourly reconciliation sweep. Enrolled hosts can request the copy and its last confirmation time. Concurrent stale reads of the same target share one refresh.",
-          "instruction": "To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](plugin/hub/README.md#the-linear-application).",
+          "instruction": "To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#the-linear-application).",
           "hints": []
         }
       ],
@@ -720,10 +720,10 @@
       "version": "0.399.0",
       "actions": [
         {
-          "id": "0.399.0#e937c031",
+          "id": "0.399.0#50b8ed5e",
           "strength": "advised",
           "levels": ["machine"],
-          "description": "On a host enrolled in a [hub](plugin/hub/README.md), a drive pass that waits for its reviewer or for GitHub to show a push reads its pull request from the hub's copy. Each waiting status evaluation makes one hub `read` under the host's watch credential, where it made about four GitHub requests, and takes the pull request's header, its head's check runs and statuses, its reviews and its comments from the copy wherever the hub holds them whole and confirmed within 10 minutes. Everything else, every verdict that ends the wait, and every read before the drive acts (marking ready, pushing, resolving threads, reading its ledger) still come from GitHub. A copy that is stale, held at the hub's limits or absent, and a hub that does not answer, send the evaluation to GitHub as without a hub. `jig budget` counts each evaluation as `drive-status hub evaluation served`, `drive-status hub evaluation direct (<why>)` or `drive-status hub evaluation ends-wait` (a served one whose verdict was gathered again from the forge), and the families a served one read.",
+          "description": "On a host enrolled in a [hub](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md), a drive pass that waits for its reviewer or for GitHub to show a push reads its pull request from the hub's copy. Each waiting status evaluation makes one hub `read` under the host's watch credential, where it made about four GitHub requests, and takes the pull request's header, its head's check runs and statuses, its reviews and its comments from the copy wherever the hub holds them whole and confirmed within 10 minutes. Everything else, every verdict that ends the wait, and every read before the drive acts (marking ready, pushing, resolving threads, reading its ledger) still come from GitHub. A copy that is stale, held at the hub's limits or absent, and a hub that does not answer, send the evaluation to GitHub as without a hub. `jig budget` counts each evaluation as `drive-status hub evaluation served`, `drive-status hub evaluation direct (<why>)` or `drive-status hub evaluation ends-wait` (a served one whose verdict was gathered again from the forge), and the families a served one read.",
           "instruction": "Upgrade the hub before its hosts: an older hub refuses the watch credential's reads, and its hosts' drives then read GitHub as before.",
           "hints": []
         }
@@ -826,11 +826,11 @@
       "version": "0.426.0",
       "actions": [
         {
-          "id": "0.426.0#ad2de22f",
+          "id": "0.426.0#623a021b",
           "strength": "required",
           "levels": ["machine"],
           "description": "The hub assigns a renewable owner lease to one dispatcher per repository. Owner duties pause when the hub cannot confirm permission. Drives and pickups continue. `jig hub release-owner --to HOST-ID` drains the lease and gives one enrolled host a signed proof for offline ownership until its fixed cutoff. An interrupted release can be retried for the same host. Undo revokes the proof and waits for every enrolled host.",
-          "instruction": "Upgrade enrolled dispatchers and let earlier ticks and owner-only passes finish before upgrading the hub. Keep one explicit owner until the other candidates verify lease support. [Repository owners](plugin/hub/README.md#repository-owners).",
+          "instruction": "Upgrade enrolled dispatchers and let earlier ticks and owner-only passes finish before upgrading the hub. Keep one explicit owner until the other candidates verify lease support. [Repository owners](https://github.com/jig-harness/jig/blob/main/plugin/hub/README.md#repository-owners).",
           "hints": []
         }
       ],

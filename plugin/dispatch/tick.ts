@@ -95,9 +95,6 @@ import { hostCodexOptIn } from "./lib/accounts.ts";
 import { defectOf, logDefect } from "./lib/defect.ts";
 import { applyInTurns } from "./lib/apply-order.ts";
 import { hostTurns } from "./lib/host-order.ts";
-import { beginHubTick } from "./lib/hub-tick.ts";
-import { ownerTickTracker } from "./lib/owner-ticks.ts";
-import { hubServed } from "./lib/hub-world.ts";
 import { tickWorld, worldOf } from "./lib/world-view.ts";
 import {
   type ActedRepository,
@@ -232,7 +229,6 @@ const UNANSWERED_FILE = "unanswered.json";
 async function startTick(
   options: TickOptions,
   runId: string,
-  lifetime: TickLifetime,
 ): Promise<StartedTick> {
   // The deadline counts from here, so the startup read below spends it too.
   const startedMs = currentMs();
@@ -260,17 +256,9 @@ async function startTick(
     unreadableLaunches: read.unreadable,
     repos: [],
   };
-  const hub = await beginHubTick(machine, {
-    bound,
-    track: options.apply === true ? ownerTickTracker(lifetime) : undefined,
-  });
   const medium = machine?.sharedRecords;
-  // An enrolled tick reads refs and files through its checkouts' clones.
-  const reads = tickReads(runtime, options.poolSize, bound, !!hub, medium);
-  const hubStatus = hub?.status();
-  if (hubStatus !== undefined) receipt.hub = hubStatus;
+  const reads = tickReads(runtime, options.poolSize, bound, false, medium);
   const context: TickContext = {
-    ...(hub === undefined ? {} : { hub }),
     options,
     runtime,
     nowMs: now.epochMilliseconds,
@@ -283,7 +271,7 @@ async function startTick(
     reflections: [],
     pending: [],
     reads,
-    world: tickWorld(options, reads, bound, hubServed(hub, options.repos)),
+    world: tickWorld(options, reads, bound),
     rerunsHeld: rerunsHeld(),
   };
   return {
@@ -682,10 +670,7 @@ async function closeTick(
   );
   if (costs.unavailable === true) receipt.outboundUnavailable = true;
   else Object.assign(receipt, ledgerFindings(costs, context.startedMs));
-  await context.hub?.report(receipt);
-  const hubStatus = context.hub?.status();
-  if (hubStatus !== undefined) receipt.hub = hubStatus;
-  // The dashboard's copy is written here, so it carries the final hub status; the receipt file adds `close`.
+  // The dashboard's copy is written here; the receipt file adds `close`.
   receipt.phasesMs = { ...timer.ms };
   writeTickLine(receipt, {
     machine,
@@ -830,7 +815,6 @@ export function runTick(options: TickOptions): Promise<TickResult> {
 interface TickLifetime {
   acting: boolean;
   upgrade?: ScheduledUpgrade;
-  releaseOwnerTick?: () => void;
 }
 
 async function runTickWithCaller(
@@ -861,7 +845,6 @@ async function runTickWithCaller(
       );
     throw error;
   } finally {
-    tick.releaseOwnerTick?.();
     stopHolding();
   }
 }
@@ -934,19 +917,14 @@ async function underLocks(
   runId: string,
   acted: Acted,
 ): Promise<TickResult> {
-  const started = await timer.time("start", () =>
-    startTick(options, runId, tick),
-  );
+  const started = await timer.time("start", () => startTick(options, runId));
   // The scheduled upgrade is taken once, so a throw after this carries it.
   if (started.receipt.upgrade !== undefined)
     tick.upgrade = started.receipt.upgrade;
   const locks = new Map<string, Held>();
   try {
     const read = () => observeAll(started.context, locks);
-    const observe = await timer.time(
-      "observe",
-      () => started.context.hub?.observe(read) ?? read(),
-    );
+    const observe = await timer.time("observe", read);
     // Another tick holds every repository: it reads and acts on them, and this one has nothing to do.
     if (
       options.repos.length > 0 &&

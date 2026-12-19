@@ -1,7 +1,6 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { stateDb } from "../../dispatch/lib/state.ts";
 import { gitEnvironment } from "../git.ts";
 
 export const FIXTURE_REMOTE = "fakeforge:acme/app.git";
@@ -11,6 +10,7 @@ export function setupWorktreeFixture(root: string) {
   const repo = join(root, "repo");
   const user = join(root, "home");
   const bin = join(root, "bin");
+  const bareRepository = join(root, "forge", "acme", "app.git");
   for (const dir of [repo, user, bin, join(root, "forge", "acme")])
     mkdirSync(dir, { recursive: true });
   const env: NodeJS.ProcessEnv = {
@@ -43,44 +43,17 @@ export function setupWorktreeFixture(root: string) {
     `#!/bin/sh\nfor last; do :; done\ncd ${JSON.stringify(join(root, "forge"))} && exec sh -c "$last"\n`,
   );
   chmodSync(ssh, 0o755);
-  command(["git", "init", "--bare", join(root, "forge", "acme", "app.git")]);
+  command(["git", "init", "--bare", bareRepository]);
   command(["git", "init", "--initial-branch=main"]);
   command(["git", "config", "user.email", "test@example.invalid"]);
   command(["git", "config", "user.name", "Test"]);
   command(["git", "config", "core.sshCommand", ssh]);
+  // Keep the forge identity for reads and make fixture pushes visibly local.
+  command([
+    "git",
+    "config",
+    `url.${bareRepository}.pushInsteadOf`,
+    FIXTURE_REMOTE,
+  ]);
   return { repo, user, bin, env, command };
-}
-
-/** Seed completion evidence a collector must retire with its worktree. */
-export function preserveCompletion(fixture: {
-  repo: string;
-  tree: string;
-  env: NodeJS.ProcessEnv;
-}): () => unknown[] {
-  const record = {
-    version: 1,
-    id: "20261115T000000Z-aaaaaaaa",
-    token: "token",
-    action: "pickup",
-    repo: "acme/app",
-    repoPath: fixture.repo,
-    item: "#1",
-    pr: null,
-    account: "account",
-    vendor: "codex",
-    configDir: fixture.repo,
-    wallBackoffMs: 1000,
-    replaces: null,
-    facts: "",
-    createdAt: "2026-11-15T00:00:00.000Z",
-    workspace: { id: fixture.tree, path: fixture.tree },
-    attempts: [],
-  };
-  const db = stateDb(
-    join(fixture.env.HOME as string, ".local", "state", "jig", "dispatch"),
-  );
-  db.query(
-    "INSERT INTO process_worktree_completions (id, record, claim, exit) VALUES (?, ?, ?, ?)",
-  ).run(record.id, JSON.stringify(record), "{}", "{}");
-  return () => db.query("SELECT id FROM process_worktree_completions").all();
 }

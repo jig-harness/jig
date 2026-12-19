@@ -1,17 +1,34 @@
-// Scope: stand-in for the dispatcher run on each execution host. It routes
-// one built-in work order and prints the result, so the build checks have a
-// self-contained artifact to install and run. Real code replaces it
+// Scope: stand-in for the dispatcher run on each execution host. It routes one
+// built-in work order and prints the result, so the build checks have a self-
+// contained artifact to install and run. Real code replaces it
 // (packages/README.md).
+import { readFileSync } from "node:fs";
 import { MESSAGE_KINDS, PROTOCOL_VERSION, type WorkOrder } from "@jig/protocol";
 import { routeWorkOrder } from "./handlers/route-work-order.ts";
+import { host } from "@jig/protocol/bindings/host";
+import { worker, runSteps } from "@jig/protocol/bindings/worker";
 
 const order: WorkOrder = { id: "order-1", task: "check", attempt: 1 };
 
-console.log(
-  JSON.stringify({
-    package: "@jig/dispatcher",
-    protocol: PROTOCOL_VERSION,
-    messages: MESSAGE_KINDS.length,
-    routing: routeWorkOrder(order),
-  }),
-);
+// The dispatcher's host and worker bindings. Given the path of a file of steps
+// (packages/README.md), the installed program writes and reads those messages
+// through them and prints the results.
+const bindings = { host, worker };
+const steps = process.argv[2];
+
+if (steps === undefined)
+  console.log(
+    JSON.stringify({
+      package: "@jig/dispatcher",
+      protocol: PROTOCOL_VERSION,
+      messages: MESSAGE_KINDS.length,
+      routing: routeWorkOrder(order),
+    }),
+  );
+else
+  console.log(
+    JSON.stringify({
+      package: "@jig/dispatcher",
+      results: runSteps(bindings, JSON.parse(readFileSync(steps, "utf8"))),
+    }),
+  );

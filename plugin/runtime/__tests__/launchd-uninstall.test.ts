@@ -1,6 +1,6 @@
 /**
- * The uninstall commands of the dispatcher, its dashboard reader, resource
- * collection and the hub remove a launchd job whose plist is not UTF-8, and
+ * The uninstall commands of the dispatcher and resource collection remove
+ * a launchd job whose plist is not UTF-8, and
  * a removal that fails puts the plist back byte for byte. Each case runs the
  * real entry point in a child with a home of its own, `process.platform`
  * reading `darwin` and a fake `launchctl` on `PATH`, so no job of the host
@@ -19,10 +19,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { dashboardJobSpec } from "../../dispatch/dashboard-install.ts";
 import { dispatchJobSpec, probeJobSpec } from "../../dispatch/install.ts";
 import { gcJobSpec } from "../../gc/job-spec.ts";
-import { hubJobSpec } from "../../hub/process/install.ts";
 import { dump } from "../../shared/yaml.ts";
 
 const plugin = resolve(import.meta.dir, "../..");
@@ -40,20 +38,10 @@ const CALLERS: Record<string, Caller> = {
     call: `(await import(${JSON.stringify(join(plugin, "dispatch/install.ts"))})).installDispatch({ intervalMs: null, confirm: true, uninstall: true }, script, null)`,
     restored: "the previous scheduler jobs are restored",
   },
-  dashboard: {
-    labels: [dashboardJobSpec().label],
-    call: `(await import(${JSON.stringify(join(plugin, "dispatch/dashboard-install.ts"))})).dashboardInstall(true, true, script)`,
-    restored: "previous dashboard job restored",
-  },
   gc: {
     labels: [gcJobSpec().label],
     call: `(await import(${JSON.stringify(join(plugin, "gc/install.ts"))})).install({ repository: repo, script, confirm: true, uninstall: true, machine: true })`,
     restored: "machine configuration and previous scheduler job restored",
-  },
-  hub: {
-    labels: [hubJobSpec().label],
-    call: `(await import(${JSON.stringify(join(plugin, "hub/process/install.ts"))})).installHub({ confirm: true, remove: true, machine: true, script })`,
-    restored: "the previous job is restored",
   },
 };
 

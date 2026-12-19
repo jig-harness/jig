@@ -110,6 +110,7 @@ const KIND_NAMES = [
   "tool-state",
   "receipts",
   "orca-terminals",
+  // Receipts written by earlier releases name this kind.
   "dispatch-state",
 ];
 /** Retention orders these as text, which is chronological only in this form. */

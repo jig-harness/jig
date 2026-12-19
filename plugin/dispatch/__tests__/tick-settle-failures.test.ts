@@ -586,3 +586,34 @@ describe("a sweep of two repositories, one item's read of which was answered not
     ]);
   });
 });
+
+describe("the state database's retention", () => {
+  it("removes a pickup read past its reuse window when the tick settles", async () => {
+    const { root, context, receipt } = world(["/a"]);
+    Object.assign(context, { launches: [], nowMs: Date.now() });
+    const db = stateDb(root);
+    db.query(
+      "INSERT INTO pickup_reads (key, value, used_at_ms) VALUES ('stale', '1', 5)",
+    ).run();
+    closeStateDb(root);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--eval",
+        `import { settleOutcomes } from ${JSON.stringify(join(import.meta.dir, "../lib/tick-settle.ts"))};
+await settleOutcomes(${JSON.stringify(receipt)}, ${JSON.stringify(context)}, undefined);`,
+      ],
+      {
+        env: { ...process.env, HOME: root, USERPROFILE: root },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 30_000,
+      },
+    );
+    await expectSpawnExited(child, 0);
+    const left = stateDb(root)
+      .query("SELECT key FROM pickup_reads WHERE key = 'stale'")
+      .all();
+    expect(left).toEqual([]);
+  });
+});

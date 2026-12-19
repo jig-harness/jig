@@ -1,15 +1,13 @@
-# Once a day, the gate set, the drive-pr suite and the dashboard browser
-# suite run on macOS and Windows against main. Pull requests and pushes to
-# main and hub-1.0 run on Linux only (gates.yml): a run on every platform per
-# change costs several times the Linux run and is the slowest part of it, while
-# what breaks only on macOS or Windows is rare enough that finding it within a
-# day is soon enough.
+# Once a day, the gate set and the drive-pr suite run on macOS and Windows
+# against main. Pull requests and pushes to main and hub-1.0 run on Linux only
+# (gates.yml): a run on every platform per change costs several times the
+# Linux run and is the slowest part of it, while what breaks only on macOS or
+# Windows is rare enough that finding it within a day is soon enough.
 #
 # The website parser tests run in their own job on both platforms, with the
 # website dependencies installed. The drive-pr suite runs in its own jobs, one
-# per platform, split into parallel shards; the dashboard browser suite runs
-# in its own job on both platforms; the do-item suite runs inside the gate
-# set on both. On Windows the gate script leaves out only the POSIX-only
+# per platform, split into parallel shards; the do-item suite runs inside
+# the gate set on both. On Windows the gate script leaves out only the POSIX-only
 # and separate suites. Its test legs each take one part of the test files,
 # while the dedicated checks leg runs the non-test gates once.
 # Before its gates, Windows exercises the documented pickup and drive
@@ -79,9 +77,9 @@ jobs:
     # standard image. The checks leg also fits in this budget.
     timeout-minutes: 25
     env:
-      # The drive-pr-suite, drive-pr-suite-windows, dashboard-browser-suite
-      # and website jobs below run the separate suites; on Windows the gate
-      # script also leaves out the POSIX-only suites.
+      # The drive-pr-suite, drive-pr-suite-windows and website jobs below run
+      # the separate suites; on Windows the gate script also leaves out the
+      # POSIX-only suites.
       JIG_GATES_SKIP_SEPARATE_SUITES: "1"
       # The gate-set part this job runs (scripts/gates.ts); empty, on macOS,
       # runs checks and tests together.
@@ -236,51 +234,6 @@ jobs:
         shell: pwsh
         run: Get-Content "$env:RUNNER_TEMP/drive-pr-trace.jsonl" -ErrorAction SilentlyContinue
 
-  dashboard-browser-suite:
-    name: dashboard browser suite (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos
-            runner: macos-latest
-          - os: windows
-            runner: windows-latest
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    env:
-      JIG_NIGHTLY_JOB: dashboard browser suite (${{ matrix.os }})
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
-      - name: Create the /tmp directory Git Bash expects
-        if: matrix.os == 'windows'
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force -Path "C:\Program Files\Git\tmp" | Out-Null
-      - name: Cache Bun packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('mise.toml', 'bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      - name: Install locked dependencies, scripts off
-        run: bun install --frozen-lockfile --ignore-scripts
-      - name: Run the dashboard browser suite
-        env:
-          JIG_REQUIRE_BROWSER: "1"
-          JIG_NIGHTLY_BASELINE: .config/nightly-baseline.yaml
-          JIG_NIGHTLY_RESULTS: ${{ runner.temp }}/nightly-results
-        run: bun run test ./dashboard/browser/
-      - name: Keep this job's test results for the report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: nightly-results-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/nightly-results
-          if-no-files-found: ignore
-          retention-days: 7
-
   website:
     name: website (${{ matrix.os }})
     strategy:
@@ -324,7 +277,7 @@ jobs:
 
   report:
     name: report
-    needs: [platform-gates, drive-pr-suite, drive-pr-suite-windows, dashboard-browser-suite, website]
+    needs: [platform-gates, drive-pr-suite, drive-pr-suite-windows, website]
     # Runs whether the jobs passed or failed, but not for a run a newer one
     # cancelled, and only on main: a dispatch against a branch leaves the
     # tracking issue alone. The concurrency group keeps two reports from

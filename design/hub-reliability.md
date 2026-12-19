@@ -11,7 +11,7 @@ Describe work as an [effect](../GLOSSARY.md#effect). Each operation
 declares its success value, the failures its caller can handle and the
 exact [ports](../GLOSSARY.md#port-and-adapter) it needs. For example,
 this proposed read starts only when run with those services and a
-[unit of work](../plugin/hub/core/unit.ts).
+[unit of work](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/unit.ts).
 
 ```ts
 type Evidence = {
@@ -44,7 +44,7 @@ permits `unsent`. A missing `sent` flag means `unknown`.
 An unexpected throw ends only that request, delivery or job. Report the
 defect once with a private, redacted stack. Never retry a defect.
 
-Prefer Effect behind the [adapters](../plugin/hub/core/ports.ts) if it
+Prefer Effect behind the [adapters](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/ports.ts) if it
 can supervise concurrent work under these contracts. Reopen that choice
 for the hosted workload under [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md).
 Require the same cancellation and cleanup tests through
@@ -116,7 +116,7 @@ retries within a call, under its [failure policy](outbound-calls.md#failure-clas
 | Launch or write may have started, whatever the failure | Keep [exclusive ownership](hosted-hub.md#who-may-publish) even after a timeout, cancellation or lease expiry. Reconcile by identity at the runtime or source. Block replay and reassignment while uncertain. |
 
 Honor `Retry-After` where the source transport trusts it. A
-[hub client](../plugin/hub/host/client.ts) uses only the signed refusal's
+[hub client](https://github.com/jig-harness/jig/blob/main/plugin/hub/host/client.ts) uses only the signed refusal's
 `retryMs` and ignores the unsigned header.
 Only the [delivery protocol](hub-interfaces.md#triggering-a-workflow-elsewhere)
 may resubmit an external notification under its original identity and
@@ -128,7 +128,7 @@ the [transport hold](../plugin/shared/outbound/hold.ts) into a
 calls. Key it by registered destination, quota owner and a fixed operation
 family. Bound registrations and exclude caller-supplied paths and item
 identifiers. Check interruption evidence before counting exhausted
-connectivity and server failures. A [locally aborted call](../plugin/hub/core/outbound.ts)
+connectivity and server failures. A [locally aborted call](https://github.com/jig-harness/jig/blob/main/plugin/hub/core/outbound.ts)
 can report `unreachable`. Exclude it, quota waits and refusals.
 
 Persist the open hold with its cause and next probe time. Refuse calls

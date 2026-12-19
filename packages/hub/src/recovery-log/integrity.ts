@@ -1,0 +1,276 @@
+import { createHash } from "node:crypto";
+import {
+  type AppendRecoveryEntry,
+  EMPTY_RECOVERY_CHECKPOINT,
+  type ReadRecoveryTail,
+  type RecoveryCheckpoint,
+  type RecoveryEntry,
+  type RecoveryFailureCode,
+  type RecoveryFence,
+  type RecoveryResult,
+  type RecoveryTail,
+} from "./port.ts";
+
+export function failure(code: RecoveryFailureCode): {
+  ok: false;
+  code: RecoveryFailureCode;
+} {
+  return { ok: false, code };
+}
+
+export function success<T>(value: T): { ok: true; value: T } {
+  return { ok: true, value };
+}
+
+export function digestBytes(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+export function validDigest(value: string): boolean {
+  return (
+    typeof value === "string" &&
+    value.length === 71 &&
+    /^sha256:[a-f0-9]{64}$/.test(value)
+  );
+}
+
+export function validText(value: string): boolean {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0")
+  );
+}
+
+function validCounter(value: number, minimum = 0): boolean {
+  return Number.isSafeInteger(value) && value >= minimum;
+}
+
+export function validFence(fence: RecoveryFence): boolean {
+  return (
+    validText(fence.instanceId) &&
+    validCounter(fence.coordinatorFenceToken, 1) &&
+    validCounter(fence.recoveryEpoch)
+  );
+}
+
+export function matchesFence(
+  active: RecoveryFence,
+  expected: RecoveryFence,
+): boolean {
+  return (
+    active.instanceId === expected.instanceId &&
+    active.coordinatorFenceToken === expected.coordinatorFenceToken &&
+    active.recoveryEpoch === expected.recoveryEpoch
+  );
+}
+
+export function validateAppend(
+  request: AppendRecoveryEntry,
+): RecoveryFailureCode | undefined {
+  if (request.version !== 1) return "unsupported-version";
+  if (
+    !validFence(request) ||
+    !validText(request.partition) ||
+    !validCounter(request.expectedPrevSeq) ||
+    request.expectedPrevSeq === Number.MAX_SAFE_INTEGER ||
+    !validDigest(request.expectedPrevDigest) ||
+    !validText(request.opId) ||
+    (request.retryKey !== null && !validText(request.retryKey)) ||
+    !validText(request.decidedTransition) ||
+    !(request.payload instanceof Uint8Array)
+  ) {
+    return "invalid-input";
+  }
+  if (digestBytes(request.payload) !== request.payloadDigest)
+    return "payload-digest-mismatch";
+  return undefined;
+}
+
+export function validTail(request: ReadRecoveryTail): boolean {
+  return (
+    validFence(request) &&
+    validText(request.partition) &&
+    validCounter(request.localHead.seq) &&
+    validDigest(request.localHead.digest)
+  );
+}
+
+/** PostgreSQL computes the same digest from length-prefixed UTF-8 fields. */
+export function entryDigest(
+  entry: Omit<RecoveryEntry, "digest" | "payload">,
+): string {
+  const fields = [
+    "jig-recovery-entry-v1",
+    entry.instanceId,
+    entry.partition,
+    String(entry.coordinatorFenceToken),
+    String(entry.seq),
+    String(entry.expectedPrevSeq),
+    entry.expectedPrevDigest,
+    String(entry.version),
+    entry.opId,
+    entry.retryKey === null ? "n" : `s${entry.retryKey}`,
+    entry.payloadDigest,
+    entry.decidedTransition,
+  ];
+  const hash = createHash("sha256");
+  for (const field of fields)
+    hash.update(`${Buffer.byteLength(field)}:`).update(field);
+  return `sha256:${hash.digest("hex")}`;
+}
+
+type StoredCounter = number | bigint | string;
+
+function storedCounter(value: StoredCounter): number {
+  if (typeof value === "number" || typeof value === "bigint")
+    return Number(value);
+  return typeof value === "string" &&
+    /^(?:0|[1-9]\d*)$/.test(value) &&
+    value.trim() === value
+    ? Number(value)
+    : Number.NaN;
+}
+
+export interface CoordinatorRow {
+  instance_id: string;
+  coordinator_fence_token: StoredCounter;
+  recovery_epoch: StoredCounter;
+}
+
+export function decodeFence(
+  row: CoordinatorRow | undefined,
+): RecoveryFence | undefined {
+  if (!row) return undefined;
+  const fence = {
+    instanceId: row.instance_id,
+    coordinatorFenceToken: storedCounter(row.coordinator_fence_token),
+    recoveryEpoch: storedCounter(row.recovery_epoch),
+  };
+  return validFence(fence) ? fence : undefined;
+}
+
+export interface HeadRow {
+  seq: StoredCounter;
+  digest: string;
+}
+
+export function decodeHead(
+  row: HeadRow | undefined,
+): RecoveryCheckpoint | undefined {
+  if (!row) return undefined;
+  const seq = storedCounter(row.seq);
+  return validCounter(seq) && validDigest(row.digest)
+    ? { seq, digest: row.digest }
+    : undefined;
+}
+
+export interface EntryRow {
+  seq: StoredCounter;
+  coordinator_fence_token: StoredCounter;
+  prev_seq: StoredCounter;
+  prev_digest: string;
+  entry_digest: string;
+  version: number;
+  op_id: string;
+  retry_key: string | null;
+  payload_digest: string;
+  decided_transition: string;
+  bytes: Uint8Array | null;
+}
+
+function verifyEntry(
+  request: ReadRecoveryTail,
+  previous: RecoveryCheckpoint,
+  head: RecoveryCheckpoint,
+  row: EntryRow,
+): RecoveryResult<RecoveryEntry> {
+  const seq = storedCounter(row.seq);
+  const expectedPrevSeq = storedCounter(row.prev_seq);
+  if (
+    seq !== previous.seq + 1 ||
+    seq > head.seq ||
+    expectedPrevSeq !== previous.seq
+  ) {
+    return failure("history-gap");
+  }
+  if (row.version !== 1) return failure("unsupported-version");
+  if (!(row.bytes instanceof Uint8Array)) return failure("payload-missing");
+  if (digestBytes(row.bytes) !== row.payload_digest)
+    return failure("payload-digest-mismatch");
+  const entry: RecoveryEntry = {
+    instanceId: request.instanceId,
+    partition: request.partition,
+    coordinatorFenceToken: storedCounter(row.coordinator_fence_token),
+    seq,
+    expectedPrevSeq,
+    expectedPrevDigest: row.prev_digest,
+    digest: row.entry_digest,
+    version: row.version,
+    opId: row.op_id,
+    retryKey: row.retry_key,
+    payloadDigest: row.payload_digest,
+    payload: row.bytes,
+    decidedTransition: row.decided_transition,
+  };
+  if (!matchesEntry(request, previous, entry)) {
+    return failure("entry-digest-mismatch");
+  }
+  return success(entry);
+}
+
+function matchesEntry(
+  request: ReadRecoveryTail,
+  previous: RecoveryCheckpoint,
+  entry: RecoveryEntry,
+): boolean {
+  return (
+    validCounter(entry.coordinatorFenceToken, 1) &&
+    entry.coordinatorFenceToken <= request.coordinatorFenceToken &&
+    entry.expectedPrevDigest === previous.digest &&
+    entryDigest(entry) === entry.digest
+  );
+}
+
+export function tailVerifier(
+  request: ReadRecoveryTail,
+  head: RecoveryCheckpoint,
+) {
+  let previous = EMPTY_RECOVERY_CHECKPOINT;
+  let localDigest = previous.digest;
+  const entries: RecoveryEntry[] = [];
+  return {
+    add(row: EntryRow) {
+      const checked = verifyEntry(request, previous, head, row);
+      if (!checked.ok) return checked;
+      const entry = checked.value;
+      if (entry.seq === request.localHead.seq) localDigest = entry.digest;
+      if (entry.seq > request.localHead.seq) entries.push(entry);
+      previous = { seq: entry.seq, digest: entry.digest };
+      return checked;
+    },
+    finish(): RecoveryResult<RecoveryTail> {
+      if (previous.seq !== head.seq) return failure("history-gap");
+      if (previous.digest !== head.digest)
+        return failure("entry-digest-mismatch");
+      if (request.localHead.digest !== localDigest)
+        return failure("checkpoint-mismatch");
+      return success({ head, entries });
+    },
+  };
+}
+
+export function verifyTail(
+  request: ReadRecoveryTail,
+  head: RecoveryCheckpoint,
+  rows: readonly EntryRow[],
+): RecoveryResult<RecoveryTail> {
+  if (request.localHead.seq > head.seq) return failure("local-ahead");
+  const verifier = tailVerifier(request, head);
+  for (const row of rows) {
+    const checked = verifier.add(row);
+    if (!checked.ok) return checked;
+  }
+  return verifier.finish();
+}

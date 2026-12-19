@@ -294,7 +294,6 @@ code_stats:
         - ".claude-plugin/**"
         - ".agents/plugins/**"
         - "plugin/**"
-        - "dashboard/**"
         - "modules/**"
         - "website/**"
         - "seeds/**"
@@ -339,8 +338,8 @@ code_stats:
   default_area: production
   kinds:
     docs: ["**/LICENSE*", "**/NOTICE"]
-    # Built from dashboard/src by `bun dashboard/build.ts`, and Lean vectors from `formal/`.
-    generated: ["plugin/dispatch/dashboard-page/**", "formal/vectors/**"]
+    # Lean vectors built from `formal/`.
+    generated: ["formal/vectors/**"]
   # The plugin's skills and runtime components, each practice module, and the
   # root folders that are a unit of their own.
   modules:

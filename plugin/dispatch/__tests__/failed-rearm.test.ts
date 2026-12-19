@@ -8,7 +8,6 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import type { ClosingReport } from "../../shared/closing-report.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
@@ -320,15 +319,6 @@ describe("a failed re-arm", () => {
       });
       expect(row?.reason).toContain(`${probe.state}: ${probe.reason}`);
       expect(JSON.stringify(row)).not.toContain("no handoff was recorded");
-
-      const asked = await w.dispatch(
-        ["ask", `drive@${SLUG}#7`],
-        fileURLToPath(new URL("../../jig.ts", import.meta.url)),
-      );
-      expectSpawnExit(asked, 0);
-      expect(
-        asked.stdout.split("\n").find((line) => line.includes("last.run")),
-      ).toContain(probe.reason);
     },
     120_000,
   );

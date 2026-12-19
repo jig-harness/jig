@@ -1,18 +1,12 @@
 /**
  * Repository icons flow from a tick's read (`LineRepo.icon`) into the state
- * database, survive unread merges, and pass through the hub's snapshot fold;
- * an unsafe icon value is stripped at both read boundaries, keeping the rest
- * of the entry and the line.
+ * database and survive unread merges; an unsafe icon value is stripped at
+ * the read boundary, keeping the rest of the entry and the line.
  */
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  foldHostRepoRecords,
-  foldHubSnapshot,
-} from "../../hub/core/feed-fold.ts";
-import { lineRecords } from "../../hub/host/line-parts.ts";
 import { buildLine } from "../lib/line.ts";
 import { mergeLine, readBy } from "../lib/line-merge.ts";
 import { readLine, writeLine } from "../lib/line-store.ts";
@@ -56,8 +50,8 @@ describe("LineRepo.icon", () => {
         repos: [{ ...line.repos[0], icon: "https://example.com/icon.png" }],
       };
       writeLine(bad as unknown as typeof line, "{}", root);
-      // An invalid icon is stripped at the read boundary, the way the hub's
-      // fold strips one: the rest of the line still reads.
+      // An invalid icon is stripped at the read boundary: the rest of the
+      // line still reads.
       const stripped = readLine(root);
       expect(stripped.ok).toBe(true);
       if (stripped.ok) {
@@ -112,76 +106,5 @@ describe("LineRepo.icon", () => {
     );
     const merged = mergeLine(first, failedOpen, [{ path: repo.path }], "fresh");
     expect(merged.repos[0]?.icon).toBe(SVG_ICON);
-  });
-
-  it("carries valid icons through hub replication and strips unsafe ones", () => {
-    const repo = report();
-    const line = buildLine(
-      input({
-        reports: [repo],
-        inputs: new Map([
-          [
-            repo.path,
-            {
-              drives: [],
-              known: [],
-              sessions: { ok: true, source: "test", workspaces: [] },
-              icon: SVG_ICON,
-            },
-          ],
-        ]),
-      }),
-    );
-    const [record] = [...lineRecords(line)];
-    expect(record).toBeDefined();
-    if (!record) throw new Error("missing line record");
-
-    const projection = foldHostRepoRecords({
-      host: "host-a",
-      incarnation: "inc-1",
-      repository: record.repository,
-      line: record.body as Record<string, unknown>,
-      lineRevision: 1,
-      lineReportedAt: 1_700_000_000_000,
-      rows: [],
-    });
-    const folded = foldHubSnapshot({
-      hosts: [
-        {
-          host: "host-a",
-          name: "Alpha",
-          incarnation: "inc-1",
-          version: "0.1.0",
-          repositories: [record.repository],
-          lastReportAt: 1_700_000_000_000,
-          health: "green",
-        },
-      ],
-      projections: [projection],
-      health: null,
-      nowMs: 1_700_000_001_000,
-    });
-    expect(folded?.repos[0]?.icon).toBe(SVG_ICON);
-
-    const poisonedBody = {
-      ...(record.body as Record<string, unknown>),
-      repo: {
-        ...((record.body as Record<string, unknown>).repo as Record<
-          string,
-          unknown
-        >),
-        icon: "javascript:alert(1)",
-      },
-    };
-    const sanitized = foldHostRepoRecords({
-      host: "host-a",
-      incarnation: "inc-1",
-      repository: record.repository,
-      line: poisonedBody,
-      lineRevision: 2,
-      lineReportedAt: 1_700_000_002_000,
-      rows: [],
-    });
-    expect(sanitized.line?.repo.icon).toBeUndefined();
   });
 });

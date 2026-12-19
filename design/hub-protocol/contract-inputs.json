@@ -1,12 +1,12 @@
 {
   "$comment": "The contract input set: the reconciled inputs the shared contracts are generated from, with the decisions recorded beside them. Edit the decisions; `bun tools/design/verify-hub-freeze.ts --write` derives the digests, regressions, aggregate digest and version.",
-  "version": 2,
-  "aggregateDigest": "4dce28e15a34f98ef0b0bffcf48b05197ca0ee4b064a867c6fe7b3b657f140ed",
+  "version": 5,
+  "aggregateDigest": "7d1c01e59c7ab13521d37a27de8b026143e675e055cce03428eaece2531d7355",
   "inputs": [
     {
       "path": "design/hub-parity/cases",
       "role": "parity cases",
-      "sha256": "fa8c55aa66fcb72ae3d9faa5e90def5ff9ba9e126e54b2bda4ea3f0faf47672e"
+      "sha256": "3c9e7569d104e60d358cdc461753f4c9cee15dae31838014160ffa181e156636"
     },
     {
       "path": "design/hub-parity/review-cases",
@@ -16,32 +16,32 @@
     {
       "path": "design/hub-parity/workflows.json",
       "role": "parity workflows",
-      "sha256": "f28442ca302f584710b8a5b65a8789fcd1cf5a7695ca74146ec6f00429117668"
+      "sha256": "5354e7ce6ef069124b9023952243a63513595567300bccb7546f45c97903fda8"
     },
     {
       "path": "design/hub-protocol/README.md",
       "role": "framing and error classes",
-      "sha256": "224bbbd3f567267f45e5f38224ccd97cdb8959abb0554eaee8fdf6865b05f516"
+      "sha256": "d6be0734950be86d16a97a6587864f458e94645690c1a7a6e71449494c71fbcb"
     },
     {
       "path": "design/hub-protocol/catalog-effects-and-extensions.md",
       "role": "catalog",
-      "sha256": "d50fe4a47365105ae5188610392d0fb1af7c79fff8c111482ffc83fb4dd64227"
+      "sha256": "ba67ffb8f635b7b6db7d9c32743cab7802817de005eb07ae20768cb3e00f12c6"
     },
     {
       "path": "design/hub-protocol/catalog-host-and-worker.md",
       "role": "catalog",
-      "sha256": "587e17065f60d740c72dbdf45aa94de09e99ae197fdd58895944bfd605f6a19e"
+      "sha256": "24818a6e01b99282a35243fed7e1c55db43cc1431589a96882d91ea7a9727c65"
     },
     {
       "path": "design/hub-protocol/catalog-identity-and-sources.md",
       "role": "catalog",
-      "sha256": "21ec1bdfc7e0945093418589e9290085ae7f46ea2fd41719c7877f8471538fe9"
+      "sha256": "d01eb2f9f1c10d7a458f91e8670043d023df40d40a1d11611656add6b0378707"
     },
     {
       "path": "design/hub-protocol/catalog.md",
       "role": "catalog",
-      "sha256": "c01f1911ffe1dd64c40fe95252c24a76bfa8061eef1238677085ccb6a68a641f"
+      "sha256": "b176dc15a42ab50a410f02fc18be8e29cbd71d85e693739bb17d6237e4eae8b5"
     },
     {
       "path": "design/hub-protocol/dashboard-ux-inputs.md",
@@ -66,7 +66,7 @@
     {
       "path": "design/hub-protocol/schemas",
       "role": "schemas and operation registry",
-      "sha256": "87fb8a253ee94cc15bf2623b51057e69c2c10c7bd1b0a726862fb15992b6982a"
+      "sha256": "a10ca844a7f6e015244ac790008e4118bf3498ebd8aa96deffc2ef9e7d48c18e"
     },
     {
       "path": "design/hub-protocol/traces.md",
@@ -76,12 +76,12 @@
     {
       "path": "design/hub-protocol/typebox-blueprint.md",
       "role": "generator blueprint",
-      "sha256": "6a6176a97bace079956eb7f566a99d3ef3c6d30f1102e558b4fb523ca0e45e5e"
+      "sha256": "a4a1afbef992f9ebd4aa2ec4c604ce0bcdc3672db5691ff368afc2db79b12b9e"
     },
     {
       "path": "design/hub-protocol/verification-matrix.md",
       "role": "verification matrix",
-      "sha256": "646a45e9e71fda1e2a14f5406676a6c77bc0f11275031d0b35cb8a2567527008"
+      "sha256": "f080dcfd43a951ed754695562a17f6be5c7ecf90c8be60239e442a94d5e08de0"
     },
     {
       "path": "design/hub-storage/README.md",
