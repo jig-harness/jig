@@ -448,7 +448,7 @@ test("a competing recovery fences an append waiting on the old SQLite writer", a
     code: "recovery-paused",
   });
   const writing = old.recordDirectoryGrant(grant);
-  let signing: ReturnType<typeof old.sign<string>> | undefined;
+  let signing: Promise<unknown> | undefined;
   try {
     await arrived.promise;
     expect(old.pendingDirectoryGrants("work")).toEqual([]);
