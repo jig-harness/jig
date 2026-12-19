@@ -273,7 +273,7 @@ describe("memory budget", () => {
     expect(budget.ledger()).toHaveLength(0);
   });
 
-  test("releases the oldest early settlement when its bounded window is full", async () => {
+  test("keeps every early settlement record as more settlements arrive", async () => {
     const budget = createMemoryBudget({
       capacity: 4,
       maxRetainedReservations: 2,
@@ -291,8 +291,8 @@ describe("memory budget", () => {
       sent: false,
     });
     expect(next.ok && next.value.firstSettlement).toBe(true);
-    // The released request stays settled: it is not a new settlement and its
-    // late unsent reserve is still refused.
+    // Every early settlement stays settled: it is not a new settlement and
+    // its late unsent reserve is still refused.
     const again = await budget.settleRequest(first.requestId, {
       sent: false,
     });
@@ -303,7 +303,7 @@ describe("memory budget", () => {
     expect(budget.ledger()).toHaveLength(0);
   });
 
-  test("a late sent reserve charges once after its early settlement leaves the window", async () => {
+  test("a late sent reserve charges once after other requests settle early", async () => {
     const budget = createMemoryBudget({
       capacity: 2,
       maxRetainedReservations: 1,
@@ -318,6 +318,37 @@ describe("memory budget", () => {
       sent: false,
     });
     expect(again.ok && again.value.firstSettlement).toBe(false);
+    expect(budget.charged()).toBe(1);
+  });
+
+  test("a late sent reserve stays charged when the budget is already full", async () => {
+    const budget = createMemoryBudget({ capacity: 1 });
+    const sent = attempt(1);
+    const early = await budget.settleRequest(sent.requestId, {
+      sent: true,
+    });
+    expect(early.ok && early.value.firstSettlement).toBe(true);
+    expect((await budget.reserve(attempt(1))).ok).toBe(true);
+    expect(budget.charged()).toBe(1);
+    const late = await budget.reserve(sent);
+    expect(late.ok).toBe(true);
+    expect(budget.charged()).toBe(2);
+    const again = await budget.settleRequest(sent.requestId, {
+      sent: false,
+    });
+    expect(again.ok && again.value.firstSettlement).toBe(false);
+    expect(budget.charged()).toBe(2);
+    const exhausted = await budget.reserve(attempt(1));
+    expect(exhausted.ok ? "" : exhausted.failure.code).toBe("budget-exhausted");
+  });
+
+  test("a late unsent reserve is refused and a fresh one exhausted when full", async () => {
+    const budget = createMemoryBudget({ capacity: 1 });
+    const unsent = attempt(1);
+    await budget.settleRequest(unsent.requestId, { sent: false });
+    expect((await budget.reserve(attempt(1))).ok).toBe(true);
+    const refused = await budget.reserve(unsent);
+    expect(refused.ok ? "" : refused.failure.code).toBe("budget-unavailable");
     expect(budget.charged()).toBe(1);
   });
 

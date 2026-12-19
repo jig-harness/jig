@@ -4,12 +4,11 @@
 // it when none did; every later settlement of the same reservation is a no-op. The
 // balance is kept in one number, a named reset refills it when the supplied clock reaches
 // that wall time, and only a bounded number of settled reservations keep their record.
-// A request settled before its reservation exists keeps that settlement in a bounded
-// early window: an unsent late reserve is refused and a sent one charged once, and the
-// oldest early record becomes a settled record when the window is full so a reserve
-// that never arrives cannot block a new settlement. The compact settled record keeps
-// each request identity for the budget's life, so a reservation evicted from the
-// bounded ledger is unknown and a reused identity is refused, never a new settlement.
+// One settled-request record keeps each request identity for the budget's life: a
+// request settled before its reservation exists stores its settlement there, so an
+// unsent late reserve is refused and a sent one is charged once even when the budget
+// is already full, and a reservation evicted from the bounded ledger is unknown while
+// a reused identity is refused, never a new settlement.
 import type { HubClock, TimeTrust } from "../core/clock.ts";
 import { type Outcome, failed, ok } from "../core/outcome.ts";
 import type {
@@ -57,15 +56,12 @@ export function createMemoryBudget(options: {
   const entries = new Map<string, LedgerEntry>();
   // Each retained request identity to its reservation id.
   const byRequest = new Map<string, string>();
-  // Requests settled before their reservation arrived, by their settlement.
-  // Retained until that reserve terminates or the bounded early window
-  // releases the oldest record, so a late reserve cannot charge a request
-  // already settled unsent without blocking a settlement forever.
-  const earlySettlements = new Map<string, boolean>();
-  // Settled request identities whose reservation is not retained: a released
-  // early settlement, by whether a late reserve charges or is refused, or a
-  // reservation evicted from the bounded ledger. Kept for the budget's life,
-  // so an evicted identity is unknown and a reused identity is refused.
+  // Settled request identities whose reservation is not retained: an early
+  // settlement awaiting its late reserve, by whether that reserve charges or
+  // is refused, or a reservation evicted from the bounded ledger. Kept for
+  // the budget's life, so an early settlement keeps its outcome however late
+  // its reserve arrives, an evicted identity is unknown and a reused identity
+  // is refused.
   const settledRequests = new Map<
     string,
     "early-sent" | "early-unsent" | "evicted"
@@ -106,14 +102,6 @@ export function createMemoryBudget(options: {
     resetAtMs = undefined;
   }
 
-  /** Remember a settled request identity whose reservation is not retained. */
-  function rememberSettled(
-    requestId: string,
-    kind: "early-sent" | "early-unsent" | "evicted",
-  ): void {
-    settledRequests.set(requestId, kind);
-  }
-
   /** Keep at most `retained` settled reservations; unsettled ones stay until they settle. */
   function trim(): void {
     if (entries.size <= retained) return;
@@ -122,7 +110,7 @@ export function createMemoryBudget(options: {
       if (entry.state === "reserved") continue;
       entries.delete(id);
       byRequest.delete(entry.requestId);
-      rememberSettled(entry.requestId, "evicted");
+      settledRequests.set(entry.requestId, "evicted");
     }
   }
 
@@ -170,25 +158,17 @@ export function createMemoryBudget(options: {
         return Promise.resolve(
           failed("budget-unavailable", { resetAtMs: nextReset() }),
         );
-      const early = earlySettlements.get(request.requestId);
-      if (early === false) {
-        earlySettlements.delete(request.requestId);
-        rememberSettled(request.requestId, "early-unsent");
-        return Promise.resolve(
-          failed("budget-unavailable", { resetAtMs: nextReset() }),
-        );
-      }
+      const sentEarly = settled === "early-sent";
       if (
         !Number.isSafeInteger(request.cost) ||
         request.cost < 0 ||
-        chargedUnits + request.cost > options.capacity
+        (!sentEarly && chargedUnits + request.cost > options.capacity)
       )
         return Promise.resolve(
           failed("budget-exhausted", { resetAtMs: nextReset() }),
         );
       const id = `reservation-${nextId}`;
       nextId += 1;
-      const sentEarly = early === true || settled === "early-sent";
       const entry: LedgerEntry = {
         id,
         requestId: request.requestId,
@@ -199,7 +179,7 @@ export function createMemoryBudget(options: {
       };
       entries.set(id, entry);
       byRequest.set(entry.requestId, id);
-      if (early === true) earlySettlements.delete(request.requestId);
+      if (sentEarly) settledRequests.delete(request.requestId);
       chargedUnits += request.cost;
       if (!sentEarly) counted.add(id);
       trim();
@@ -215,23 +195,14 @@ export function createMemoryBudget(options: {
       if (reservationId !== undefined)
         return Promise.resolve(settleOne(reservationId, settlement));
       const settled = settledRequests.get(requestId);
+      if (settled === "evicted")
+        return Promise.resolve(failed("reservation-unknown"));
       if (settled !== undefined)
-        return Promise.resolve(
-          settled === "evicted"
-            ? failed("reservation-unknown")
-            : ok({ firstSettlement: false }),
-        );
-      if (earlySettlements.has(requestId))
         return Promise.resolve(ok({ firstSettlement: false }));
-      if (earlySettlements.size >= retained) {
-        const oldest = earlySettlements.keys().next().value;
-        if (oldest !== undefined) {
-          const sent = earlySettlements.get(oldest) === true;
-          earlySettlements.delete(oldest);
-          rememberSettled(oldest, sent ? "early-sent" : "early-unsent");
-        }
-      }
-      earlySettlements.set(requestId, settlement.sent);
+      settledRequests.set(
+        requestId,
+        settlement.sent ? "early-sent" : "early-unsent",
+      );
       return Promise.resolve(ok({ firstSettlement: true }));
     },
   };
