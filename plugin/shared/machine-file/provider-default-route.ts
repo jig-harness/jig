@@ -3,7 +3,7 @@ import { codexResponsesConfig } from "../agent-harness/codex.ts";
 import { join } from "node:path";
 import { isMapping } from "../config-layers.ts";
 import { readBoundedText } from "../driver-report.ts";
-import { attempt, failed, ok, type Outcome } from "../outcome.ts";
+import { attempt, ok } from "../outcome.ts";
 import { type Checked, invalid } from "./values.ts";
 import { type Harness, isRoutingVariable } from "./provider-environment.ts";
 
@@ -183,52 +183,4 @@ export function defaultRouteRefusal(
   return claude
     ? claudeRouteRefusal(parsed.value, check, pinnedEndpoint !== undefined)
     : codexRouteRefusal(parsed.value, check);
-}
-
-/** Whether Claude Code's `settings.json` sets `env.ANTHROPIC_BASE_URL` (which outranks process env), failing closed with cause when unreadable or malformed. */
-export function claudeSettingsBaseUrl(
-  configDir: string,
-): Outcome<boolean, "route-settings-unreadable" | "route-settings-invalid"> {
-  const read = attempt("route-settings-unreadable", "settings.json", () =>
-    readBoundedText(join(configDir, "settings.json"), SETTINGS_LIMIT),
-  );
-  if (!read.ok)
-    return (read.failure.cause as NodeJS.ErrnoException).code === "ENOENT"
-      ? ok(false)
-      : failed(
-          "route-settings-unreadable",
-          "settings.json cannot be read to verify the route",
-          read.failure.cause,
-        );
-  if (read.value === null)
-    return failed(
-      "route-settings-unreadable",
-      "settings.json is too large to verify the route",
-    );
-  const parsed = attempt<unknown, "route-settings-invalid">(
-    "route-settings-invalid",
-    "settings.json",
-    () => JSON.parse(read.value as string),
-  );
-  if (!parsed.ok)
-    return failed(
-      "route-settings-invalid",
-      "settings.json cannot be parsed to verify the route",
-      parsed.failure.cause,
-    );
-  if (!isMapping(parsed.value))
-    return failed(
-      "route-settings-invalid",
-      "settings.json cannot be parsed to verify the route",
-    );
-  const env = parsed.value.env;
-  if (env === undefined) return ok(false);
-  if (!isMapping(env))
-    return failed(
-      "route-settings-invalid",
-      "settings.json env must be an object",
-    );
-  return ok(
-    Object.keys(env).some((key) => key.toUpperCase() === "ANTHROPIC_BASE_URL"),
-  );
 }

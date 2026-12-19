@@ -1,6 +1,5 @@
 // The level-1 loop and the round tasks stand alone: the import closure of
-// their entry files reaches no dispatcher, chat, hub, send, ask, worker,
-// dashboard or package code.
+// their entry files reaches no package code.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -13,16 +12,7 @@ const ENTRIES = [
   join(SCRIPTS, "lib/local/loop.ts"),
   join(SCRIPTS, "lib/round-tasks/run.ts"),
 ];
-const FORBIDDEN = [
-  "plugin/dispatch/",
-  "plugin/chat/",
-  "plugin/hub/",
-  "plugin/send/",
-  "plugin/ask/",
-  "plugin/worker/",
-  "dashboard/",
-  "packages/",
-];
+const FORBIDDEN = ["packages/"];
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 

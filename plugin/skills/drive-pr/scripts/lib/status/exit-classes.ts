@@ -1,23 +1,18 @@
 /**
- * How a stopped drive ledger reads by its exit: the one table of classes
- * both the dispatcher's ledger classifier (`dispatch/lib/sources/ledgers.ts`)
- * and the drive's own state label (`lib/driver/state-labels.ts`) read, so the
- * two never disagree on what a stop means.
+ * How a stopped drive ledger reads by its exit: the one table of classes the
+ * drive's own state label (`lib/driver/state-labels.ts`) reads.
  *
  * Each exit has the class its ledger takes when nothing about the pull
- * request changes it. For some exits the dispatcher's classifier reads the
- * pull request first, in branches of its own (a converged stop is stale once
- * the head moved or the pull request conflicts, a park is re-armable once
- * every item is answered, a stop it re-drives is placed by its head), and
- * this table's class is what those exits read as when nothing there changes
- * it. An exit this table does not name is a stop only a person settles
+ * request changes it; a reader that looks at the pull request first (a
+ * converged stop is stale once the head moved or the pull request conflicts,
+ * a park is re-armable once every item is answered) starts from this class.
+ * An exit this table does not name is a stop only a person settles
  * (`needs-person`), and a recorded person's stop (`drives.ts --stop`, a
  * mailbox stop) reads as `stopped-by-person` whatever its exit.
  *
  * The drive writes its state from the same class, except that it never
- * writes `stale`: where the dispatcher would re-drive a stop, the drive
- * labels it `parked`, since without a dispatcher a person is the one who
- * acts, and a dispatcher's tick replaces it with `stale` where one runs.
+ * writes `stale`: where a stop could be re-driven, the drive labels it
+ * `parked`, since a person is the one who acts.
  */
 import type { LedgerClass } from "../../../../../shared/pr-labels/projection.ts";
 import { DRIVE_EXIT, type DriveExitName } from "./terminal-states.ts";
@@ -28,7 +23,7 @@ export interface ExitClass {
 }
 
 const fixed = (c: LedgerClass): ExitClass => ({ class: c });
-/** An exit the dispatcher reads the pull request for first; its class when nothing there changes it. */
+/** An exit whose class a reader may revise from the pull request; its class when nothing there changes it. */
 const readsPr = fixed;
 
 /** Every exit `drive.ts` ends with, by its registry name. */
@@ -75,7 +70,7 @@ export function exitClass(exit: number): ExitClass {
 
 /**
  * The class the drive labels its stop by: the table's, a recorded person's
- * stop as `stopped-by-person`, and a stop the dispatcher would re-drive
+ * stop as `stopped-by-person`, and a stop that could be re-driven
  * (`stale`) as `needs-person`.
  */
 export function driveStopClass(

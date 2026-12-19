@@ -17,19 +17,14 @@ that ends always says so.
   requests every 3 minutes.
 - A refusal to drive beside another clone's driver says that the driver may
   have died and when a takeover becomes possible.
-- [The dispatcher](../plugin/README.md#the-dispatcher): a `jig:rearm` request on
-  a drive whose heartbeat has lapsed is no longer left waiting because the
-  ledger says `running`; the dispatcher takes the drive over on the host that
-  holds its tree.
 
 ### Fixed
 
 - A `running` ledger whose driver this host shows gone counts as stopped at
-  once, for a re-arm, for a takeover and for the dispatcher, however fresh its
-  heartbeat.
+  once, for a re-arm and for a takeover, however fresh its heartbeat.
 - A drive ended by Ctrl-C or another signal marks its own ledger stopped.
 - A drive whose last ledger write fails, because the forge's limit is spent or
-  the disk is full, keeps its exit on the host, and the next recovery or
-  dispatcher tick publishes it.
+  the disk is full, keeps its exit on the host, and the next `drives.ts --stop`
+  or `--doctor` publishes it.
 - A drive that ends but keeps its locks, since a pass may still act, says so in
   its ledger instead of reading as an ordinary running drive.

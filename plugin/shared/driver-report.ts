@@ -1,13 +1,13 @@
 /**
  * How a dispatched drive hands its closing report to the wrapper that runs
- * it. The wrapper (`dispatch/run.ts`) starts `drive.ts` with
+ * it. The wrapper (the dispatcher's, `main`'s release) starts `drive.ts` with
  * `JIG_DRIVER_REPORT` naming a file in the run's own state directory
  * (`~/.local/state/jig/dispatch/runs/<record>/drive-report.json`, readable
  * only by its owner); `drive.ts`, when it stops, writes there the closing
  * report it composed (`skills/drive-pr/scripts/lib/driver/closing-report.ts`),
  * stamped with its launch record; and the wrapper reads it once the drive
  * has ended, checks it again and records it under the record, written by
- * the driver (`dispatch/lib/run-report.ts`). The file also carries the model
+ * the driver. The file also carries the model
  * the driver decided its passes run on, which the wrapper records on the
  * launch's exit so the outcome log's `ended` row reports it.
  *

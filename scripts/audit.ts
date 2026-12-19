@@ -34,6 +34,25 @@ const git = (...args: string[]) =>
 // script or a Windows .cmd file, neither of which Bun can execute as a script.
 const fallow = join(import.meta.dir, "../node_modules/fallow/bin/fallow");
 
+// Git skips exhaustive rename detection once a diff's sources times its
+// destinations pass its default limit, and fallow then reads a function that
+// only moved as new. A long-lived program branch sits near that limit, so the
+// audit lifts it for fallow's own git calls.
+const RENAME_LIMIT = "100000";
+
+/** The variables that add `diff.renameLimit` after any config `env` already carries. */
+export function renameLimitEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const count = Number(env.GIT_CONFIG_COUNT ?? "0");
+  const index = Number.isSafeInteger(count) && count >= 0 ? count : 0;
+  return {
+    GIT_CONFIG_COUNT: String(index + 1),
+    [`GIT_CONFIG_KEY_${index}`]: "diff.renameLimit",
+    [`GIT_CONFIG_VALUE_${index}`]: RENAME_LIMIT,
+  };
+}
+
 function gitError(result: ReturnType<typeof git>): string {
   return result.error?.message ?? result.stderr.trim();
 }
@@ -69,7 +88,12 @@ async function audit(): Promise<number> {
     return await Bun.spawn(
       [process.execPath, fallow, "audit", "-q", "--changed-since", commit],
       {
-        env: { ...process.env, PATH: toolPath, TMPDIR: cache },
+        env: {
+          ...process.env,
+          ...renameLimitEnv(process.env),
+          PATH: toolPath,
+          TMPDIR: cache,
+        },
         stdout: "inherit",
         stderr: "inherit",
       },

@@ -26,10 +26,9 @@ function scratch(files: Record<string, string>): string {
 const lines = (source: string) => throwSites(source).map((s) => s.line);
 
 describe("scope", () => {
-  test("the dispatcher's and resource collection's code, never tests or vendored code", () => {
-    expect(inScope("plugin/dispatch/lib/forge.ts")).toBe(true);
+  test("resource collection's code, never tests or vendored code", () => {
     expect(inScope("plugin/gc/kinds/worktrees.ts")).toBe(true);
-    expect(inScope("plugin/dispatch/__tests__/tick.test.ts")).toBe(false);
+    expect(inScope("plugin/gc/__tests__/plan.test.ts")).toBe(false);
     expect(inScope("plugin/gc/vendor/x.ts")).toBe(false);
     expect(inScope("plugin/shared/proc.ts")).toBe(false);
     expect(inScope("plugin/skills/drive-pr/scripts/drive.ts")).toBe(false);
@@ -126,17 +125,17 @@ export function read(x: number): number {
 
   test("passes when every throw is allowed", () => {
     const dir = scratch({
-      "plugin/dispatch/lib/read.ts": CLEAN,
+      "plugin/gc/read.ts": CLEAN,
       "plugin/gc/plan.ts": "export const plan = 1;\n",
-      "plugin/dispatch/__tests__/read.test.ts": `throw new Error("tests are out of scope");\n`,
+      "plugin/gc/__tests__/read.test.ts": `throw new Error("tests are out of scope");\n`,
     });
     expect(checkThrows(dir)).toBe(0);
   });
 
-  test("fails with a throw added in the dispatcher or resource collection", () => {
-    for (const path of ["plugin/dispatch/lib/read.ts", "plugin/gc/plan.ts"]) {
+  test("fails with a throw added in resource collection", () => {
+    for (const path of ["plugin/gc/read.ts", "plugin/gc/plan.ts"]) {
       const dir = scratch({
-        "plugin/dispatch/lib/read.ts": CLEAN,
+        "plugin/gc/read.ts": CLEAN,
         "plugin/gc/plan.ts": "export const plan = 1;\n",
       });
       mkdirSync(dirname(join(dir, path)), { recursive: true });

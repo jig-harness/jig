@@ -29,7 +29,10 @@ describe("a round that inherits an open merge of its base", () => {
   const { scratchWithOrigin, finishRound } =
     createFindingsFinishRoundFixtures();
 
-  function git(dir: string, ...args: string[]): { code: number; out: string } {
+  function git(
+    dir: string,
+    ...args: string[]
+  ): { code: number | null; out: string } {
     const r = Bun.spawnSync(["git", ...args], {
       cwd: dir,
       env: gitCleanEnv(),
@@ -48,6 +51,11 @@ describe("a round that inherits an open merge of its base", () => {
       `git ${args.join(" ")} → 0:`,
     );
     return r.out;
+  }
+
+  function expectGit(dir: string, code: number, ...args: string[]): void {
+    const r = git(dir, ...args);
+    expectSpawnExit({ exitCode: r.code, stdout: r.out, stderr: null }, code);
   }
 
   /** A pull request that has conflicted since it opened: no required check ever ran. */
@@ -129,7 +137,7 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ["make check"],
 
     // What an earlier pass left: the merge open, its conflict resolved but
     // not committed, and an edit of its own beside it.
-    expect(git(dir, "merge", "origin/develop").code).not.toBe(0);
+    expectGit(dir, 1, "merge", "origin/develop");
     writeFileSync(
       join(dir, "seed.txt"),
       "the change's edit, over the base's\n",
@@ -166,8 +174,6 @@ process.stdout.write(JSON.stringify({ validation: { localChecks: ["make check"],
       0,
     );
     expect(mustGit(dir, "status", "--porcelain")).toBe("");
-    expect(git(dir, "rev-parse", "-q", "--verify", "MERGE_HEAD").code).not.toBe(
-      0,
-    );
+    expectGit(dir, 1, "rev-parse", "-q", "--verify", "MERGE_HEAD");
   }, 120_000);
 });

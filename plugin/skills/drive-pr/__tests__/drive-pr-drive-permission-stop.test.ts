@@ -1,12 +1,11 @@
 import { expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { exitClass } from "../scripts/lib/status/exit-classes.ts";
 import { DRIVE_EXIT } from "../scripts/lib/status/terminal-states.ts";
 import { lastStopEvent } from "../scripts/lib/state/events.ts";
-import { stateDb } from "../../../dispatch/lib/state.ts";
 import { FAILING_RUN, state } from "./drive-loop-harness.ts";
 import { runDriveIn } from "./scratch-policy.ts";
 import {
@@ -57,39 +56,7 @@ it.each(["review", "conflict repair"])(
           };
     const { dir, stateDir } = writeFixture(fixture, tree.dir);
     const home = mkdtempSync(join(tmpRoot, "permission-stop-"));
-    const root = join(home, ".local", "state", "jig", "dispatch");
-    mkdirSync(root, { recursive: true });
-    const launch = "20261120T080000Z-abcdef05";
-    const record = {
-      version: 1,
-      id: launch,
-      token: "fixture",
-      repoPath: dir,
-      configDir: home,
-      facts: "fixture",
-      createdAt: "2026-11-20T08:00:00.000Z",
-      wallBackoffMs: 2000,
-      replaces: null,
-      workspace: null,
-      attempts: [],
-      action: "rearm",
-      repo: "example-org/example-repo",
-      pr: 999,
-      account: "trial-provider-1",
-      vendor: "opencode",
-    };
-    stateDb(root)
-      .query(
-        "INSERT INTO launches (id, repo, action, pr, created_at, record) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        launch,
-        record.repo,
-        record.action,
-        record.pr,
-        "2026-11-20T08:00:00.000Z",
-        JSON.stringify(record),
-      );
+    const account = "provider:melious:abcdefabcdef";
     const pass = writeFakeProgram(
       join(dir, "opencode"),
       [
@@ -110,7 +77,8 @@ it.each(["review", "conflict repair"])(
         env: {
           HOME: home,
           USERPROFILE: home,
-          JIG_LAUNCH: launch,
+          JIG_LAUNCH: "",
+          JIG_PROVIDER_IDENTITY: account,
           DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
         },
       },
@@ -120,7 +88,7 @@ it.each(["review", "conflict repair"])(
       expect(r.stderr).toContain("Running conflict-resolution pass");
     expect(exitClass(26).class).toBe("re-armable");
     expect(r.stderr).toContain("Web Search");
-    expect(r.stderr).toContain("trial-provider-1");
+    expect(r.stderr).toContain(account);
     expect(r.stderr).toContain("leftover.txt");
     const saved = await state(stateDir, ["get", "999"]);
     expectSpawnExit(saved, 0);
@@ -130,7 +98,7 @@ it.each(["review", "conflict repair"])(
       probe: {
         state: "PASS_PERMISSION_REQUIRED",
         reason: expect.stringContaining(
-          "on trial-provider-1 stopped because Web Search requested input",
+          `on ${account} stopped because Web Search requested input`,
         ),
       },
     });
@@ -382,7 +350,6 @@ it("names a manual drive's resolved account in a permission stop", async () => {
     stateDir,
     ["--no-head-sync", "--max-rounds", "1", "--", pass, "--pr-999"],
     tree.dir,
-    // No JIG_LAUNCH: a manual arm has no dispatcher record to read.
     { env: { JIG_PROVIDER_IDENTITY: account, JIG_LAUNCH: "" } },
   );
   expectSpawnExit({ ...result, stdout: null }, 26);

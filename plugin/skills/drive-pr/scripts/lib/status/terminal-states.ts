@@ -30,11 +30,9 @@
  * `drive.ts` writes at its stop (`lib/driver/closing-report.ts`), which the
  * chapter prints too.
  *
- * The dispatcher names no exit code of its own: it reads `drive.ts`'s exits
- * through `DRIVE_EXIT` and the sets below it (`DRIVER_REFUSAL_EXITS`,
- * `PERSON_STOP_EXITS`, `driveExitClosesTab`), and the consistency check fails a
- * dispatcher file that restates one as a number
- * (`__tests__/terminal-states-dispatch.ts`).
+ * A reader of `drive.ts`'s exits takes them from `DRIVE_EXIT` and the sets
+ * below it (`DRIVER_REFUSAL_EXITS`, `PERSON_STOP_EXITS`, `driveExitClosesTab`),
+ * never as a number of its own.
  *
  * Categories of entry (`drive-status.ts`'s "Exit codes — the driver contract"
  * doc comment mixes all but the helper exits in one column, unmarked):
@@ -870,15 +868,13 @@ export function helperExitCode(name: HelperStateName): number {
   return entry.exitCode;
 }
 
-// ── What the dispatcher reads: `drive.ts`'s own exits ─────────────────────
+// ── `drive.ts`'s own exits ────────────────────────────────────────────────
 
 /**
- * The states whose exit the dispatcher reads from `drive.ts`
- * (`dispatch/run.ts`, `dispatch/lib/launches.ts`, `dispatch/lib/log.ts`,
- * `dispatch/lib/sources/ledgers.ts`): every exit `drive.ts` can end with, by
- * the name this table gives it. `SESSION_LEASE_HELD` shares
- * `SINGLE_INSTANCE_LOCK`'s code and `drive.ts` reports neither apart, so the
- * dispatcher names that code by the driver's own refusal.
+ * The states whose exit a reader takes from `drive.ts`: every exit `drive.ts`
+ * can end with, by the name this table gives it. `SESSION_LEASE_HELD` shares
+ * `SINGLE_INSTANCE_LOCK`'s code and `drive.ts` reports neither apart, so a
+ * reader names that code by the driver's own refusal.
  */
 export type DriveExitName =
   | "CONVERGED"

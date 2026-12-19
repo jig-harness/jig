@@ -203,7 +203,7 @@ export function formatStatus(status: ComponentStatus): string {
     run === null
       ? "  last run: none"
       : run.unread !== undefined
-        ? `  last run: unknown, the newest ${run.unread} receipts hold no tick that ran (${run.path})`
+        ? `  last run: unknown, the newest ${run.unread} receipts hold no run that completed (${run.path})`
         : `  last run: ${run.runId}, started ${localMinute(run.startedAt)}, ${run.completed ? `exit ${run.exitStatus}` : "incomplete"} (${run.path})`,
   );
   return lines.join("\n");

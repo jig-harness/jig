@@ -9,11 +9,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { FOLLOWUP_KIND } from "../../../shared/records/followup-claims.ts";
 import {
-  FOLLOWUP_KIND,
-  FOLLOWUP_VERSION,
+  manualMarker,
   markerRun,
-} from "../../../dispatch/lib/followup-marker.ts";
+  tickMarker,
+} from "../../../shared/__tests__/followup-marker-fixtures.ts";
 import {
   LEDGER_KIND,
   LEDGER_VERSION,
@@ -142,7 +143,7 @@ describe("the envelope codec", () => {
     expect(decode("{not json").ok ? "ok" : "failed").toBe("failed");
     const other = readEnvelope(envelope(), "drive-ledger");
     expect(other.ok ? "ok" : other.failure.code).toBe("unexpected-kind");
-    const plain = readEnvelope({ ...envelope(), kind: "dispatch-receipt" });
+    const plain = readEnvelope({ ...envelope(), kind: "gc-receipt" });
     expect(plain.ok ? "ok" : plain.failure.code).toBe("unenveloped-kind");
   });
 
@@ -254,8 +255,6 @@ describe("the registry", () => {
     const enveloped = RECORD_KINDS.filter((k) => k.key !== undefined);
     expect(enveloped.map((k) => k.name).sort()).toEqual([
       "dispatch-followup",
-      "dispatch-launch-claim",
-      "dispatch-rearm-request",
       "drive-answer",
       "drive-ledger",
       "drive-merge-ready",
@@ -310,7 +309,11 @@ describe("the registry", () => {
   });
 
   it("states the versions the code writes", () => {
-    expect(recordKind(FOLLOWUP_KIND)?.version).toBe(FOLLOWUP_VERSION);
+    const written = tickMarker("20261104T093000Z-aaaaaaaa", {
+      pr: 9,
+      writer: { host: digest("host-a") },
+    });
+    expect(written).toContain(`"v":${recordKind(FOLLOWUP_KIND)?.version}`);
     expect(recordKind(ADMISSION_KIND)?.version).toBe(ADMISSION_VERSION);
     for (const kind of [LAUNCH_KIND, HEARTBEAT_KIND])
       expect(recordKind(kind)?.version).toBe(GUARD_VERSION);
@@ -423,9 +426,6 @@ describe("the follow-up marker carries the envelope", () => {
   const id = "20261104T093000Z-aaaaaaaa";
 
   it("writes its record from the second line and reads it back", async () => {
-    const { manualMarker, tickMarker } = await import(
-      "../../../dispatch/lib/followup-marker.ts"
-    );
     const tick = tickMarker(id, post);
     expect(tick.split("\n")[1]).toBe("<!-- jig-dispatch-followup-data");
     expect(tick.split("\n").at(-1)).toBe(

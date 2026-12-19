@@ -1,8 +1,8 @@
 /**
  * Whether a drive ledger's running driver is gone from this host, read
- * without writing anything: for a reader outside the clone that drove it
- * (the dispatcher), which takes a silent drive over only where this host
- * shows its driver's run ended. The run is found in this machine's drive
+ * without writing anything: for a reader outside the clone that drove it,
+ * which takes such a drive over at once only where this host shows its
+ * driver's run ended. The run is found in this machine's drive
  * database by the ledger's clone key, pull request and acquisition time, and
  * shown ended by the evidence recovery itself accepts (`ledger-stop.ts`): a
  * released witness whose driver pid no longer runs, or the acquisition's

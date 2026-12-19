@@ -11,6 +11,21 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import packageJson from "../package.json" with { type: "json" };
+import { renameLimitEnv } from "./audit.ts";
+
+test("audit lifts git's rename limit after the config the caller already set", () => {
+  expect(renameLimitEnv({})).toEqual({
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "diff.renameLimit",
+    GIT_CONFIG_VALUE_0: "100000",
+  });
+  expect(renameLimitEnv({ GIT_CONFIG_COUNT: "2" })).toEqual({
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_2: "diff.renameLimit",
+    GIT_CONFIG_VALUE_2: "100000",
+  });
+  expect(renameLimitEnv({ GIT_CONFIG_COUNT: "x" }).GIT_CONFIG_COUNT).toBe("1");
+});
 
 test("audit checks the pushed branch against the remote default branch", () => {
   const scratch = mkdtempSync(join(tmpdir(), "jig-audit-"));

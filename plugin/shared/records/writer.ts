@@ -1,9 +1,8 @@
 /**
  * Who wrote a record: the `writer` field of the record envelope
  * (`envelope.ts`). It names the forge login where the writer knows it, the
- * host, and the process identity the dispatcher's launch claim captures
- * (`dispatch/lib/launches.ts`): the boot, the process id and the process's
- * start time. A boot id and a start time tell a reused process id apart.
+ * host, and the process identity a launch claim captures: the boot, the
+ * process id and the process's start time. A boot id and a start time tell a reused process id apart.
  *
  * A record on the forge or the tracker is read by everyone who can read the
  * repository, so there the host and the boot id are written as digests

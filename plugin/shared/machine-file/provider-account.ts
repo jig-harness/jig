@@ -89,22 +89,7 @@ import { microsOf } from "../outbound/provider-money.ts";
  * and flat-rate accounts alike; `null` holds none back. The one place a
  * release that must stop provider launches says so.
  */
-export const PROVIDER_ADMISSION_HOLD: string | null = null;
-
-let admissionHold: string | null = PROVIDER_ADMISSION_HOLD;
-
-/**
- * Set the hold this process admits under, returning what restores the one in
- * force before: the seam the admission tests lift it with, to exercise what
- * stands behind it. Nothing outside a test calls it.
- */
-export function setProviderAdmissionHold(reason: string | null): () => void {
-  const before = admissionHold;
-  admissionHold = reason;
-  return () => {
-    admissionHold = before;
-  };
-}
+const PROVIDER_ADMISSION_HOLD: string | null = null;
 
 /**
  * Why `account` is held back from every launch; `null` when it is not. A
@@ -124,8 +109,8 @@ export function providerHold(
     provider.protocol,
   );
   if (unrouted !== null) return `configured, not admitted: ${unrouted}`;
-  if (admissionHold !== null)
-    return `configured, not admitted: ${admissionHold}`;
+  if (PROVIDER_ADMISSION_HOLD !== null)
+    return `configured, not admitted: ${PROVIDER_ADMISSION_HOLD}`;
   if (provider.protocol !== undefined)
     return pinnedProfileHold(provider, account.configDir);
   if (provider.baseUrl !== null) {
@@ -176,21 +161,6 @@ function pinnedProfileHold(
     endpoint,
   );
   return refusal === null ? null : `configured, not admitted: ${refusal}`;
-}
-
-/**
- * Why a provider account runs no interactive session: its stage's output is
- * redacted for the credential as it streams, so the harness's terminal
- * interface would lose its terminal. `null` for a headless stage, or a
- * subscription account.
- */
-export function interactiveProviderRefusal(
-  account: Pick<MachineAccount, "provider">,
-  interactive: boolean,
-): string | null {
-  return account.provider !== undefined && interactive
-    ? "configured, not admitted for an interactive session: a provider account's output is redacted as it streams, so its sessions run headless only"
-    : null;
 }
 
 /** How a provider account is billed. */
@@ -244,23 +214,6 @@ const DEFAULT_CREDENTIAL_TIMEOUT_MS = 10_000;
 
 /** A provider's name, and a repository allow list's entry. */
 export const PROVIDER_NAME = /^[a-z][a-z0-9-]*$/;
-
-/** Every host `provider` is permitted to contact across initial requests and redirects, lower-cased. */
-export function providerAllowedHosts(
-  provider: Pick<
-    ProviderAccount,
-    "provider" | "protocol" | "allowedHosts" | "extraRouteHosts"
-  >,
-): readonly string[] {
-  if (provider.protocol !== undefined)
-    return [...(provider.allowedHosts ?? [])];
-  return [
-    ...new Set([
-      ...ownEntry(PROVIDER_PROFILE_HOSTS, provider.provider),
-      ...(provider.extraRouteHosts ?? []),
-    ]),
-  ];
-}
 
 /**
  * The provider each harness program reaches when no endpoint is set; `null`

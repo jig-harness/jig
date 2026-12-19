@@ -1306,12 +1306,12 @@ The hub's claims sit in front of them:
   lease window. A heartbeat renewed since the lease lapsed refuses it: that
   host is cut off from the hub alone, and the forge's record wins. The drive
   reads no hub lease until it has a hub client. The heartbeat is the rule
-  where no hub runs, or where the hub has no lease for that host to read. A follow-up's marker has no such path:
-  the earlier trusted marker keeps precedence, so a silent host's
+  where no hub runs, or where the hub has no lease for that host to read. A
+  follow-up's marker has no such path: the earlier trusted marker keeps precedence, so a silent host's
   unfinished follow-up is not recovered automatically, and the hub names it
   in the stopped-host notice for a person. A lapsed lease alone never
-  releases a forge claim: it admits the takeover that posts the next one. Making an unfinished claim cease to fence for
-  every reader needs a change to the shared records protocol that every
+  releases a forge claim: it admits the takeover that posts the next one.
+  Making an unfinished claim cease to fence for every reader needs a change to the shared records protocol that every
   reader understands, and is its own item. A host that is not enrolled
   reads the claim as live, as it does today.
 - **A host back from an outage replays.** On its first `hello` after the

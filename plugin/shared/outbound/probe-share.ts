@@ -34,7 +34,7 @@ import { fallbackDivisor } from "./fallback-share.ts";
 export const PROBE_CALLER = "probe";
 
 /** The part of a limit's hourly allowance the probes together may spend when the machine file names none. */
-export const DEFAULT_PROBE_SHARE = 0.1;
+const DEFAULT_PROBE_SHARE = 0.1;
 
 const HOUR = 3_600_000;
 
@@ -52,7 +52,7 @@ export function setProbeShare(share: number | null): void {
  * budget (`fallback-share.ts`). Admission and the floor a probe waits out
  * both take it from here, so a divided share is also paced across the hour.
  */
-export function effectiveProbeShare(
+function effectiveProbeShare(
   system: string,
   share: number | null | undefined,
 ): number {

@@ -173,7 +173,7 @@ of new launches. When the local file is invalid, dispatch continues with
 the last valid local settings that still validate against the machine
 file, or with the machine file's values if there are no usable saved
 settings. The configuration reference lists the accepted keys.
-[Host-local dispatch settings](../plugin/CONFIGURATION.md#host-local-dispatch-settings)
+[Host-local dispatch settings](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#host-local-dispatch-settings)
 
 The weights live in the host's **weights file**
 ([glossary](../GLOSSARY.md)), `$JIG_HOME/weights.local.yaml`

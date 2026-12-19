@@ -49,7 +49,7 @@ const LONGEST_VALUE = 4096;
  * is one line and a vault's error output a few, so 256 is far above any
  * honest command while bounding what one launch holds.
  */
-export const MOST_VALUES_PER_COMMAND = 256;
+const MOST_VALUES_PER_COMMAND = 256;
 
 /**
  * What captured command output would teach this process, added to `into`:
@@ -63,7 +63,7 @@ export const MOST_VALUES_PER_COMMAND = 256;
  * `false` then, and `into` holds one value over the limit. Output of any size
  * is never split whole, so what reading it holds stays bounded by the limit.
  */
-export function learnPrinted(text: string, into: Set<string>): boolean {
+function learnPrinted(text: string, into: Set<string>): boolean {
   const keep = (value: string): boolean => {
     if (isMaskable(value)) into.add(value);
     return into.size <= MOST_VALUES_PER_COMMAND;

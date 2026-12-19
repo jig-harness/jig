@@ -12,7 +12,7 @@
  *
  * A stop that could not be written (a spent forge limit, a full disk) keeps
  * its exit on this host's driver record, and the next recovery publishes it
- * (`../ledger-stop.ts`, which the dispatcher runs on each tick). A driver that
+ * (`../ledger-stop.ts`, which `drives.ts --stop` and `--doctor` run). A driver that
  * ends with no word at all (a kill, a lost host) is read from its missed
  * beats.
  */

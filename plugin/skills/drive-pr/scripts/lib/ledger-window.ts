@@ -15,7 +15,6 @@ import {
   LEDGER_BEAT_SECONDS,
   LEDGER_TAKEOVER_BEATS,
 } from "../../../../shared/liveness.ts";
-import { isoFromMs, parseMs } from "../../../../shared/time.ts";
 import { stallThresholdMs } from "./doctor.ts";
 
 /**
@@ -36,28 +35,4 @@ export function beatWindowMs(
     return long;
   const beat = Math.max(beatSeconds, LEDGER_BEAT_SECONDS);
   return Math.min(beat * LEDGER_TAKEOVER_BEATS * 1000, long);
-}
-
-/** What the takeover rule reads of a ledger's driver. */
-export interface BeatingDriver {
-  heartbeat: string;
-  beatSeconds?: unknown;
-}
-
-/** Whether a running driver's heartbeat is past its lease window at `nowMs`. */
-export function heartbeatLapsed(
-  driver: BeatingDriver,
-  nowMs: number,
-  long?: number,
-): boolean {
-  return (
-    nowMs - parseMs(driver.heartbeat) > beatWindowMs(driver.beatSeconds, long)
-  );
-}
-
-/** When a takeover of a driver that writes nothing more becomes possible. */
-export function takeoverAdmittedAt(driver: BeatingDriver): string {
-  return isoFromMs(
-    parseMs(driver.heartbeat) + beatWindowMs(driver.beatSeconds),
-  );
 }

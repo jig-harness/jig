@@ -3,16 +3,15 @@
  * Installed command entry point: bun <plugin>/jig.ts <command> …, and what
  * the `jig` command on `PATH` runs.
  *
- * It registers the components, resource collection (`gc/component.ts`) and
- * the dispatcher (`dispatch/component.ts`): each defines its own command
- * beside its code, and the lifecycle verbs (`runtime/verbs.ts`: install,
+ * It registers the component, resource collection (`gc/component.ts`), which
+ * defines its own command beside its code, and the lifecycle verbs (`runtime/verbs.ts`: install,
  * uninstall, upgrade, doctor, status, receipts, run) act on them through one
  * interface. Beside them it registers `jig budget` (`budget/component.ts`),
  * a command that runs and exits with nothing to install.
  *
  * Command parsers (`command.ts` / `runtime/verb-commands.ts`) and component
  * implementations (`component.ts`) are loaded lazily by top-level subcommand
- * so single-command runs, `--help`, `completion`, `dispatch run` and withheld
+ * so single-command runs, `--help`, `completion` and withheld
  * `upgrade --scheduled` ticks never load unrelated component code.
  */
 import { fileURLToPath } from "node:url";
@@ -22,7 +21,7 @@ import { ExitError, runMain } from "./shared/cli.ts";
 import type { Parser } from "./shared/vendor/optique.mjs";
 
 /** The lifecycle components, in the order the verbs act on them. */
-const LIFECYCLE_COMPONENTS = ["gc", "dispatch"] as const;
+const LIFECYCLE_COMPONENTS = ["gc"] as const;
 type LifecycleComponentName = (typeof LIFECYCLE_COMPONENTS)[number];
 
 /** Every command beside the verbs: the components', then the ones the verbs never act on. */
@@ -52,8 +51,6 @@ async function loadCommandParser(name: CommandName): Promise<AnyCommandParser> {
   switch (name) {
     case "gc":
       return (await import("./gc/command.ts")).gcCommand;
-    case "dispatch":
-      return (await import("./dispatch/command.ts")).dispatchCommand;
     case "budget":
       return (await import("./budget/command.ts")).budgetCommand;
   }
@@ -65,9 +62,6 @@ async function loadLifecycleComponent(
   switch (name) {
     case "gc":
       return (await import("./gc/component.ts")).gcComponent as Component;
-    case "dispatch":
-      return (await import("./dispatch/component.ts"))
-        .dispatchComponent as Component;
   }
 }
 
@@ -76,7 +70,6 @@ async function loadCommandComponent(
 ): Promise<CommandComponent> {
   switch (name) {
     case "gc":
-    case "dispatch":
       return loadLifecycleComponent(name);
     case "budget":
       return (await import("./budget/component.ts"))
@@ -105,7 +98,7 @@ async function runOptique<T>(
     import("./shared/command-line.ts"),
   ]);
   return runParser(parser, "jig", argv, {
-    brief: message`Jig's machine-level tools: resource collection and the dispatcher, the commands that install, upgrade, check, remove, report on and run them, and the provider budget report.`,
+    brief: message`Jig's machine-level tools: resource collection, the commands that install, upgrade, check, remove, report on and run them, and the provider budget report.`,
     showChoices: true,
     help: {
       command: true,
@@ -169,24 +162,6 @@ export async function parseCommandLine(
   return runOptique(await parserFor(argv), argv);
 }
 
-/** Re-parses a command line strictly when its component asks for it. */
-async function enforceStrict(
-  parsed: ParsedCommand,
-  argv: readonly string[],
-): Promise<void> {
-  if ("verb" in parsed) return;
-  const component = (await loadCommandComponent(parsed.component)) as Component;
-  if (!component.strictArguments) return;
-  const strict = component.strictArguments(parsed.args, argv);
-  if (strict === null) return;
-  const strictCommand = component.strictCommand;
-  if (!strictCommand) return;
-  await runOptique(
-    typeof strictCommand === "function" ? strictCommand() : strictCommand,
-    strict,
-  );
-}
-
 /** A command line's exit carries its message to standard error; anything else reaches `runMain`. */
 function reportExit(error: unknown): void {
   if (error instanceof ExitError) console.error(error.message);
@@ -239,18 +214,7 @@ async function execute(parsed: ParsedCommand, script: string): Promise<number> {
 
 export async function main(argv: string[]): Promise<number> {
   const script = fileURLToPath(import.meta.url);
-  // The wrapper a dispatched pass's terminal runs (dispatch/run.ts), its
-  // arguments passed on as they are.
-  if (argv[0] === "dispatch" && argv[1] === "run")
-    try {
-      const { runMain: dispatchRun } = await import("./dispatch/run.ts");
-      return await dispatchRun(argv.slice(2));
-    } catch (error) {
-      reportExit(error);
-      throw error;
-    }
   const parsed = await parseCommandLine(argv);
-  await enforceStrict(parsed, argv);
   try {
     return await execute(parsed, script);
   } catch (error) {

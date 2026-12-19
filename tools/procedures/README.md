@@ -87,7 +87,12 @@ request is refused.
   worst case reserved, and the report counts it as unclosed. The next process
   ends it and keeps the reservation until you settle the usage.
 - **A killed replay may leave a `jig-check-*` directory** in `/tmp`. It
-  holds copies of the check, its inputs and the runtime.
+  holds copies of the check, its inputs and the runtime. On Linux, opening
+  another stage as the same user and in the same process namespace reclaims
+  private stages whose recorded owner PID no longer exists. Stages with
+  missing or unreadable owner records can remain. To clean up leftovers
+  manually, stop all procedure runs that share that temporary directory,
+  then remove the leftover staging directories owned by your user.
 
 ## Tests
 

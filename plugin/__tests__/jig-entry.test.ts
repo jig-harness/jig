@@ -26,12 +26,20 @@ function jig(...args: string[]) {
   });
 }
 
-test("a dispatch usage error exits 2 and says why", () => {
-  const result = jig("dispatch", "--bogus");
+test("a gc usage error exits 2 and says why", () => {
+  const result = jig("gc", "--bogus");
   expectSpawnExit(result, 2);
   expect(result.stderr.toString()).toContain(
     "Unexpected option or subcommand: `--bogus`",
   );
+});
+
+test("dispatch is not a command", () => {
+  const help = jig("dispatch", "--help");
+  expectSpawnExit(help, 2);
+  expect(help.stdout.toString()).toBe("");
+  expect(help.stderr.toString()).toContain("dispatch");
+  expect(jig("--help").stdout.toString()).not.toContain("dispatch");
 });
 
 const VERBS = [
@@ -45,8 +53,8 @@ const VERBS = [
 ];
 
 test.each([
-  [["--help"], [...VERBS, "gc", "dispatch", "completion"]],
-  [["help"], [...VERBS, "gc", "dispatch", "completion"]],
+  [["--help"], [...VERBS, "gc", "completion"]],
+  [["help"], [...VERBS, "gc", "completion"]],
   [
     ["gc", "--help"],
     ["--collect", "--scheduled", "--kind"],
@@ -60,16 +68,8 @@ test.each([
     ["--repo", "--yes", "--uninstall"],
   ],
   [
-    ["dispatch", "--help"],
-    ["--apply", "--repo", "--followup-since"],
-  ],
-  [
-    ["dispatch", "install", "--help"],
-    ["--interval", "--yes"],
-  ],
-  [
     ["install", "--help"],
-    ["--repo", "--yes", "COMPONENT", "gc, dispatch"],
+    ["--repo", "--yes", "COMPONENT", "gc"],
   ],
   [
     ["uninstall", "--help"],
@@ -119,9 +119,6 @@ test.each([
   [["gc", "install", "--machine"], "`--uninstall`"],
   [["gc", "receipts", "nope"], '"nope"'],
   [["gc", "receipts", "2026-10-31", "extra"], "`extra`"],
-  [["dispatch", "--followup-since", "nope"], '"nope"'],
-  [["dispatch", "install", "--interval", "90s"], "whole minutes"],
-  [["dispatch", "receipts", "one", "two"], "`two`"],
   [["install", "bogus"], '"bogus"'],
   [["install", "--machine"], "`--machine`"],
   [["receipts"], "COMPONENT"],
@@ -144,7 +141,7 @@ test.each([
   expect(result.stderr.toString()).toContain(reason);
 });
 
-test("bare gc parses as a report and bare dispatch as a tick", async () => {
+test("bare gc parses as a report", async () => {
   expect(await parseCommandLine(["gc"])).toEqual({
     component: "gc",
     args: {
@@ -152,16 +149,6 @@ test("bare gc parses as a report and bare dispatch as a tick", async () => {
       mode: undefined,
       repository: undefined,
       kind: undefined,
-      json: false,
-    },
-  });
-  expect(await parseCommandLine(["dispatch"])).toEqual({
-    component: "dispatch",
-    args: {
-      action: "tick",
-      apply: false,
-      repos: [],
-      followupSince: undefined,
       json: false,
     },
   });
@@ -200,64 +187,25 @@ test.each([
     },
   ],
   [
-    ["dispatch", "install", "--interval", "10m", "--yes"],
-    {
-      component: "dispatch",
-      args: {
-        action: "install",
-        intervalMs: 600_000,
-        localIntervalMs: undefined,
-        confirm: true,
-        uninstall: false,
-        env: [],
-      },
-    },
-  ],
-  [
-    ["dispatch", "install", "--env", "LINEAR_API_KEY"],
-    {
-      component: "dispatch",
-      args: {
-        action: "install",
-        intervalMs: undefined,
-        localIntervalMs: undefined,
-        confirm: false,
-        uninstall: false,
-        env: ["LINEAR_API_KEY"],
-      },
-    },
-  ],
-  [
     ["gc", "receipts"],
     { component: "gc", args: { action: "receipts", query: undefined } },
-  ],
-  [
-    ["dispatch", "receipts"],
-    {
-      component: "dispatch",
-      args: { action: "receipts", runId: undefined },
-    },
   ],
 ])("the earlier form jig %p parses as it did", async (args, parsed) => {
   expect((await parseCommandLine(args)) as unknown).toStrictEqual(parsed);
 });
 
 test("the earlier install and receipts forms stay out of help", () => {
-  const help = [
-    jig("--help"),
-    jig("gc", "--help"),
-    jig("dispatch", "--help"),
-    jig("help", "gc"),
-  ].map((result) => {
-    expectSpawnExit(result, 0);
-    return result.stdout.toString();
-  });
+  const help = [jig("--help"), jig("gc", "--help"), jig("help", "gc")].map(
+    (result) => {
+      expectSpawnExit(result, 0);
+      return result.stdout.toString();
+    },
+  );
   for (const text of help) {
-    expect(text).not.toMatch(/jig (gc|dispatch) \[?\(?(install|receipts)/);
+    expect(text).not.toMatch(/jig (gc) \[?\(?(install|receipts)/);
     expect(text).not.toContain(
       "Register a repository and install the daily job.",
     );
-    expect(text).not.toContain("Install the timer that runs dispatch --apply.");
     expect(text).not.toContain(
       "List the receipts of earlier runs, or print one.",
     );
@@ -272,18 +220,16 @@ test.each([
       components: [],
       repository: undefined,
       noUpgrade: false,
-      env: [],
       confirm: false,
     },
   ],
   [
-    ["install", "dispatch", "gc", "--yes"],
+    ["install", "gc", "--yes"],
     {
       verb: "install",
-      components: ["dispatch", "gc"],
+      components: ["gc"],
       repository: undefined,
       noUpgrade: false,
-      env: [],
       confirm: true,
     },
   ],
@@ -294,18 +240,6 @@ test.each([
       components: [],
       repository: undefined,
       noUpgrade: true,
-      env: [],
-      confirm: false,
-    },
-  ],
-  [
-    ["install", "dispatch", "--env", "JIRA_EMAIL", "--env", "JIRA_API_TOKEN"],
-    {
-      verb: "install",
-      components: ["dispatch"],
-      repository: undefined,
-      noUpgrade: false,
-      env: ["JIRA_EMAIL", "JIRA_API_TOKEN"],
       confirm: false,
     },
   ],
@@ -324,24 +258,10 @@ test.each([
     { verb: "status", components: ["gc"], json: true },
   ],
   [
-    ["receipts", "dispatch", "2026-10-31"],
-    { verb: "receipts", component: "dispatch", query: "2026-10-31" },
+    ["receipts", "gc", "2026-10-31"],
+    { verb: "receipts", component: "gc", query: "2026-10-31" },
   ],
   [["run"], { verb: "run", components: [] }],
 ])("the lifecycle verb jig %p parses", async (args, parsed) => {
   expect((await parseCommandLine(args)) as unknown).toStrictEqual(parsed);
-});
-
-test("dispatch --apply reaches the tick, which asks for the machine file", () => {
-  const result = jig("dispatch", "--apply");
-  expectSpawnExit(result, 2);
-  expect(result.stderr.toString()).toContain(
-    "jig dispatch --apply needs the machine file",
-  );
-});
-
-test("dispatch run passes its arguments to the pass wrapper as they are", () => {
-  const result = jig("dispatch", "run", "--help");
-  expectSpawnExit(result, 2);
-  expect(result.stderr.toString()).toContain("usage: run.ts <record> <token>");
 });

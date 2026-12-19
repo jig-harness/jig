@@ -102,7 +102,7 @@ function freshAssigneeRefusal(
 }
 
 /** The canonical states whose tracker name is `name`; empty when none is. */
-export function canonicalStatesOf(
+function canonicalStatesOf(
   tracker: Pick<ClaimTracker, "stateName">,
   name: string,
   context: StateContext = null,
@@ -146,7 +146,7 @@ export function claimFromRefusal(
 }
 
 /** The refusal of a claim from the tracker's `blocked` state; `null` otherwise. */
-export function blockedStateRefusal(
+function blockedStateRefusal(
   tracker: Pick<ClaimTracker, "stateName">,
   key: string,
   stateName: string,
@@ -163,7 +163,7 @@ export function blockedStateRefusal(
 }
 
 /** A named refusal shared by direct, served and inherited claims. */
-export function epicClaimRefusal(
+function epicClaimRefusal(
   key: string,
   issue: PoolIssue | null,
 ): ClaimRefusal | null {

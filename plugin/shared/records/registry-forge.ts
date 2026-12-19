@@ -2,8 +2,8 @@
  * The records registry's kinds on the forge and the tracker
  * (`registry.ts`): comments, bodies and labels on a pull request, and
  * fields, issues and comments on a tracker item. The Jig Protocol's chapters
- * on hidden comment markers and on the follow-up claim are generated from
- * these entries (`plugin/protocol/`).
+ * on hidden comment markers, on the follow-up claim and on forge claims are
+ * generated from these entries (`plugin/protocol/`).
  */
 import { plain, type RecordKind } from "./registry-kind.ts";
 import {
@@ -18,8 +18,6 @@ const PR_NUMBER = /^[1-9]\d*$/;
 const TAKEOVER_KEY = /^takeover:\d+$/;
 /** A follow-up claim's key; one written before claims (version 1) is its pull request's number. */
 const FOLLOWUP_KEY = /^(?:followup|[1-9]\d*)$/;
-/** A launch claim's key: a launch of the drive of the pull request it is on; its generation is the attempt. */
-const LAUNCH_KEY = /^drive$/;
 /** A claim marker's key: the item the comment is on. */
 const CLAIM_MARKER_KEY = /^claim$/;
 const MERGE_READY_KEY = /^merge-ready:[0-9a-f]{7,64}$/;
@@ -32,17 +30,6 @@ const RRC = "skills/resolve-review-comments/scripts/";
 const REFLECT = "skills/reflect/scripts/";
 
 export const FORGE: RecordKind[] = [
-  {
-    name: "dispatch-rearm-request",
-    medium: "forge",
-    owner: "dispatch/lib/rearm-binding.ts",
-    at: "a comment on the pull request per request or withdrawal",
-    markers: ["jig-dispatch-rearm-request", "jig-dispatch-rearm-request-data"],
-    version: 1,
-    key: /^rearm$/,
-    meaning:
-      "Binds the rearm label to a stopped ledger's comment and generation or to the head of an initial arm. The newest trusted record for the label takes precedence, and a withdrawal ends the request.",
-  },
   // The ledger mirrors optional ciActions without extending the control-event vocabulary.
   {
     name: "drive-ledger",
@@ -69,34 +56,13 @@ export const FORGE: RecordKind[] = [
   {
     name: "dispatch-followup",
     medium: "forge",
-    owner: "shared/records/launch-claims.ts",
+    owner: "skills/followup/scripts/marker.ts",
     at: "a claim comment on the merged pull request (`forge-claims.ts`), a shared record (`shared.ts`)",
     markers: ["jig-dispatch-followup", "jig-dispatch-followup-data"],
     version: 2,
     key: FOLLOWUP_KEY,
     meaning:
       "The claim on a merged pull request's one follow-up: which run took it, a dispatcher's tick or a person's, and once it ended, its outcome. A follow-up posts or reads it before it acts, and stops when an earlier trusted marker holds the follow-up.",
-  },
-  {
-    name: "dispatch-launch-claim",
-    medium: "forge",
-    owner: "shared/records/launch-claims.ts",
-    at: "a claim comment on the pull request per drive launch (`forge-claims.ts`), a shared record (`shared.ts`)",
-    markers: ["jig-dispatch-launch-claim", "jig-dispatch-launch-claim-data"],
-    version: 1,
-    key: LAUNCH_KEY,
-    meaning:
-      "A dispatching host's claim of one launch of the pull request's drive (a re-arm, a re-drive, an arm or a takeover), and how that launch ended, so no other host dispatching the repository launches it twice.",
-  },
-  {
-    name: "delegated-merge",
-    medium: "forge",
-    owner: "dispatch/lib/merge-journal.ts",
-    at: "an audit comment on the merged pull request",
-    markers: ["jig-delegated-merge"],
-    version: 0,
-    meaning:
-      "Records the class, head, passing checks and convergence certificate of a delegated merge. A retry recognizes the comment by head and author.",
   },
   {
     name: "drive-merge-ready",
@@ -173,18 +139,18 @@ export const FORGE: RecordKind[] = [
   plain(
     "forge",
     "dispatch-command-label",
-    "dispatch/lib/requests.ts",
-    "a command label on the pull request (`jig:drive`, `jig:hold`), which a person writes",
+    "shared/pr-labels/projection.ts",
+    "a command label on the pull request (`jig:drive`, `jig:rearm`, `jig:hold`), which a person writes",
     0,
-    "A person's command to the dispatcher on a pull request: `drive` arms a drive where there is no ledger, `rearm` re-arms one, and `hold` keeps every stage off the pull request.",
+    "A person's command on a pull request. `hold` keeps a drive from writing its state label and `do-item` from moving the item to or from `blocked`; a drive that writes its state label removes `drive`; a follow-up's end is written whatever command label the pull request carries. A dispatcher on `main`'s release reads `drive` to arm a drive, `rearm` to re-arm one and `hold` to stand down; nothing in this release starts a drive from a label.",
   ),
   plain(
     "forge",
     "dispatch-state-label",
-    "dispatch/lib/actions/labels.ts",
+    "shared/pr-labels/write.ts",
     "a state label on the pull request (`jig:driving`, `jig:parked`, …)",
     0,
-    "Where a managed pull request stands, as the dispatcher derives it from the ledger at each tick (`driving`, `parked`, …), for people and boards to filter by; never read to decide what to start.",
+    "Where a pull request's drive or follow-up stands (`driving`, `parked`, …), written by the drive or the follow-up as it changes, for people and boards to filter by; never read to decide what to start.",
   ),
   {
     name: "ai-review-summary",
@@ -281,22 +247,6 @@ export const TRACKER: RecordKind[] = [
   ),
   plain(
     "tracker",
-    "dispatch-pickup-assignment",
-    "dispatch/lib/requests.ts",
-    "the item assigned to the factory identity in a dispatch state, which a person writes",
-    0,
-    "A person's request that the dispatcher pick an item up: the item assigned to the factory identity in a dispatch state, started only when that person can write to the repository.",
-  ),
-  plain(
-    "tracker",
-    "dispatch-pool-readiness",
-    "dispatch/lib/sources/ready-pool.ts",
-    "an unassigned item a person moved into a ready-pool state, read with who made the move",
-    0,
-    "An unassigned item moved into a ready-pool state, which the dispatcher picks up as the factory's only when the person who made the move can write to the repository.",
-  ),
-  plain(
-    "tracker",
     "deferred-issue",
     `${RRC}file-deferred.ts`,
     "an issue whose description names the deferred finding",
@@ -344,16 +294,6 @@ export const TRACKER: RecordKind[] = [
     key: CLAIM_MARKER_KEY,
     meaning:
       "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing.",
-  },
-  {
-    name: "tracker-steward-settle",
-    medium: "tracker",
-    owner: "dispatch/lib/steward-settle.ts",
-    at: "an audit comment on an item the tick settled",
-    markers: ["jig-steward-settle"],
-    version: 0,
-    meaning:
-      "Identifies the audit of a steward settlement so the tick can verify a trusted comment after a lost response. The comment records the change, the checks and how to reverse it.",
   },
   {
     name: "tracker-related",
