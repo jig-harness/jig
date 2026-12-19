@@ -29,7 +29,6 @@ pre-commit:
         - "biome.json"
         - "package.json"
         - "bun.lock"
-        - "plugin/shared/send-verb-values.ts"
         - "plugin/shared/address.ts"
         - "plugin/shared/autonomy-values.ts"
         - "lib/findings.ts"

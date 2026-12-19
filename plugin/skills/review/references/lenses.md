@@ -72,15 +72,9 @@ selection when the same-session fallback runs, and stop rather than launching
 when the selected harness cannot accept the resolved model. Use the first of
 these the host and the harness offer:
 
-1. **A `jig worker`.** When the host admits the worker role for this
-   review's risk, every brief runs at once on it, as
-   [worker.md](worker.md) says; a brief it does not answer falls back to
-   the next way below. A routine review's role takes the briefs whatever
-   model the review resolved; a high-risk review's role takes them only
-   when its own model is the resolved one (or none was resolved).
-2. **Subagents.** One subagent per lens, all started at once, each told to
+1. **Subagents.** One subagent per lens, all started at once, each told to
    read its brief and follow it. Claude Code's Agent tool is one.
-3. **The harness's agent command, run non-interactively.** One run per
+2. **The harness's agent command, run non-interactively.** One run per
    lens, started inside the base snapshot with the enumerated environment
    and the brief on its standard input, so the harness takes its project
    settings and instruction files from the base branch, never from the
@@ -97,7 +91,7 @@ these the host and the harness offer:
    command keeps under the home directory reach it; one held only in an
    environment variable does not, since the run gets the enumerated
    environment. The run is cancelled after 30 minutes.
-4. **The same session.** Run each brief in turn yourself, and say in the
+3. **The same session.** Run each brief in turn yourself, and say in the
    summary that the lenses shared one context.
 
 Each run returns a JSON array of findings, `[]` when there is none. Collect
@@ -116,7 +110,7 @@ bun --no-env-file --config="<skill-dir>/scripts/bunfig.toml" "<skill-dir>/script
 ```json
 {
   "selection": "<absolute path of lenses.json>",
-  "runner": "subagents | worker | command | same-session",
+  "runner": "subagents | command | same-session",
   "findings": [],
   "semantic": "APPROVED | REJECTED | NONE",
   "tier1": "PASSED | BLOCKED",

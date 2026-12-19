@@ -243,7 +243,7 @@ export const ANSWER_LINES = {
   answer: {
     written: "answer <key>: <text>",
     meaning:
-      "Answers the decision parked under `<key>` with `<text>`: a structured answer when the comment holds nothing but answer and note lines (and blank lines, `jig send`'s record and quotes of the notification), and the text is one of the forms; otherwise a free answer.",
+      "Answers the decision parked under `<key>` with `<text>`: a structured answer when the comment holds nothing but answer and note lines (plus blank lines, an optional answer record and quotes of the notification), and the text is one of the forms; otherwise a free answer.",
   },
   note: {
     written: "note <key>: <text>",
@@ -267,7 +267,7 @@ export const DECISION_LIMITS = {
     value: 500,
     unit: "characters",
     meaning:
-      "The longest an answer's or a note's text may be. A longer one, or one with a line break, another control character or a hidden marker (`<!--`), is not a structured answer, and `jig send` refuses to send it.",
+      "The longest an answer's or a note's text may be. A longer one, or one with a line break, another control character or a hidden marker (`<!--`), is not a structured answer.",
   },
   digest: {
     value: 12,

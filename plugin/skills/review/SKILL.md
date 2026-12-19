@@ -334,11 +334,8 @@ definition leaves its model open. A null result or a pinned reviewer
 keeps the existing model. When the harness cannot accept a configured
 model in an open field, stop the review and report the unsupported model.
 A failed resolution also stops the review. Before Tier 3 starts a read-only
-reviewer (a lens, a plan's design reviewer), read
-[references/worker.md](references/worker.md): where the host admits a
-`jig worker` role for the review's risk, those passes run on it (routine:
-any resolved model), and a refusal falls back to the ways below. A high-risk
-review stays with this session unless the host configures that role.
+reviewer (a lens or a plan's design reviewer), use the native delegation
+order in [references/lenses.md](references/lenses.md#3-run-each-lens-with-fresh-context).
 
 **Tier 1, pattern checks (fast model when the role is unset):** run the applicable rules' patterns
 with grep or a regular expression against the files in `<effective-files>`,
@@ -426,8 +423,7 @@ triggered conditionally:
 - State-transition code → verify it against the repository's state-machine
   decisions, if it has any.
 - Plan document → prepare a design reviewer briefed as the architect, with
-  the plan and the decisions it touches: on an admitted worker, run it in
-  the lens step's one worker run below; otherwise spawn it as a subagent.
+  the plan and the decisions it touches, and spawn it as a subagent.
 - **Any applicable semantic rule** (an entry in the ADR rules file's
   `semantic_rules`, selected in Step 2) → verify it directly against its own
   `trigger` and `prompt`, including a rule that no dedicated skill owns. This
@@ -438,8 +434,8 @@ triggered conditionally:
   rule's `trigger` alone decides.
 - **The lens step**, after the bullets above: select the lenses this diff
   triggers, run each selected lens as its own reviewer with fresh context
-  (on an admitted worker, else one subagent per lens, else the harness's
-  agent command in the base snapshot, else this session, saying so), give
+  (one subagent per lens, else the harness's agent command in the base
+  snapshot, else this session, saying so), give
   each Tier 1's and Tier 2's findings, and summarize. Read
   [references/lenses.md](references/lenses.md) for the commands. A lens's
   finding carries the quality bar's fields plus the lens's `id@version`
