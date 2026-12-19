@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -385,6 +386,32 @@ files:
     });
     expectSpawnExit(result, 2);
     expect(result.stderr.toString()).toContain("could not read HEAD's parents");
+  });
+
+  test("a git command stopped by a signal is reported by that signal", () => {
+    const root = initRepo("version: 1\nfiles: []\n");
+    const head = gitOutput(root, ["rev-parse", "HEAD"]);
+    const event = join(root, "event.json");
+    writeFileSync(
+      event,
+      JSON.stringify({
+        pull_request: { base: { sha: head }, head: { sha: head } },
+      }),
+    );
+    const bin = join(root, "bin");
+    write(
+      bin,
+      "git",
+      `#!/bin/sh\n[ "$1" = rev-list ] && kill -KILL $$\nexec "${Bun.which("git")}" "$@"\n`,
+    );
+    chmodSync(join(bin, "git"), 0o755);
+    const result = runCheck(root, [], {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_EVENT_PATH: event,
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    expectSpawnExit(result, 2);
+    expect(result.stderr.toString()).toContain("git was stopped by SIGKILL");
   });
 });
 

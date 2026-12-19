@@ -38,7 +38,7 @@ function gitOutput(
   env: Env,
 ):
   | { ok: true; stdout: string; stderr: string }
-  | { ok: false; stderr: string; code: number | null } {
+  | { ok: false; detail: string; code: number | null } {
   const result = Bun.spawnSync(["git", ...args], {
     cwd: root,
     env: withoutLeakyGitEnv(env),
@@ -51,9 +51,12 @@ function gitOutput(
       stdout: result.stdout.toString(),
       stderr: result.stderr.toString(),
     };
+  const ended = result.signalCode
+    ? `git was stopped by ${result.signalCode}`
+    : `git exited ${result.exitCode}`;
   return {
     ok: false,
-    stderr: result.stderr.toString().trim(),
+    detail: result.stderr.toString().trim() || ended,
     code: result.exitCode,
   };
 }
@@ -113,7 +116,7 @@ function mergeParent(
   );
   if (!listed.ok)
     return {
-      error: `could not read HEAD's parents: ${listed.stderr || `git exited ${listed.code}`}`,
+      error: `could not read HEAD's parents: ${listed.detail}`,
     };
   const [, first, second, ...more] = listed.stdout.trim().split(" ");
   if (first === undefined || second !== head || more.length > 0) return null;
@@ -125,7 +128,7 @@ function mergeParent(
   if (descends.ok) return { sha: first };
   if (descends.code === 1) return null;
   return {
-    error: `could not check whether the merge's base parent ${first} descends from the event base ${base}: ${descends.stderr || `git exited ${descends.code}`}`,
+    error: `could not check whether the merge's base parent ${first} descends from the event base ${base}: ${descends.detail}`,
   };
 }
 
@@ -196,7 +199,7 @@ function mergedWith(
 ): { sha: string } | { skipped: string } | { error: string } {
   const mergeBase = gitOutput(root, ["merge-base", ref, "HEAD"], env);
   if (!mergeBase.ok) {
-    const why = `could not resolve merge-base with ${ref}: ${mergeBase.stderr || `git exited ${mergeBase.code}`}`;
+    const why = `could not resolve merge-base with ${ref}: ${mergeBase.detail}`;
     return strict ? { error: why } : { skipped: why };
   }
   const sha = mergeBase.stdout.trim();
@@ -243,7 +246,7 @@ function readAtBase(
   );
   if (!listed.ok)
     return {
-      error: `could not inspect ${SLOW_TESTS_BASELINE_FILE} at ${sha}: ${listed.stderr}`,
+      error: `could not inspect ${SLOW_TESTS_BASELINE_FILE} at ${sha}: ${listed.detail}`,
     };
   if (!listed.stdout.trim()) return { text: null };
   const shown = gitOutput(
@@ -253,7 +256,7 @@ function readAtBase(
   );
   if (!shown.ok)
     return {
-      error: `could not read ${SLOW_TESTS_BASELINE_FILE} at ${sha}: ${shown.stderr}`,
+      error: `could not read ${SLOW_TESTS_BASELINE_FILE} at ${sha}: ${shown.detail}`,
     };
   return { text: shown.stdout };
 }
@@ -279,7 +282,7 @@ function pathProblem(root: string, path: string): string | null {
 function trackedProblem(root: string, path: string, env: Env): string | null {
   const listed = gitOutput(root, ["ls-files", "-s", "-z", "--", path], env);
   if (!listed.ok)
-    return `could not check whether ${path} is tracked: ${listed.stderr || `git exited ${listed.code}`}`;
+    return `could not check whether ${path} is tracked: ${listed.detail}`;
   const tracked = listed.stdout
     .split("\0")
     .find((line) => line.endsWith(`\t${path}`));
@@ -337,7 +340,7 @@ export function renamesSince(
   );
   if (!diffed.ok)
     return {
-      error: `could not list renames since ${sha}: ${diffed.stderr || `git exited ${diffed.code}`}`,
+      error: `could not list renames since ${sha}: ${diffed.detail}`,
     };
   // `-z` output is `R<score>\0<old>\0<new>\0` per rename.
   const fields = diffed.stdout.split("\0");
@@ -464,7 +467,7 @@ function squashedValues(
   );
   if (!logged.ok)
     return {
-      error: `could not read the commit messages since ${sha}: ${logged.stderr || `git exited ${logged.code}`}`,
+      error: `could not read the commit messages since ${sha}: ${logged.detail}`,
     };
   const values = logged.stdout
     .split("\0")
@@ -497,7 +500,7 @@ function loosenNames(
   );
   if (!logged.ok)
     return {
-      error: `could not read the commit trailers since ${sha}: ${logged.stderr || `git exited ${logged.code}`}`,
+      error: `could not read the commit trailers since ${sha}: ${logged.detail}`,
     };
   const names = trailers(logged.stdout);
   if (!squashed) return { names };

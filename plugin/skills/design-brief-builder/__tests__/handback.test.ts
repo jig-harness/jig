@@ -20,12 +20,15 @@ test("overlapping round fixes remain conflicts", () => {
   expect(result.conflict).toBe(true);
 });
 test("a merge stopped by a signal fails and returns no text", () => {
-  const spawn = spyOn(Bun, "spawnSync").mockReturnValue({
+  const ended = {
     exitCode: null,
     signalCode: "SIGKILL",
     stdout: Buffer.from("title: partial\n"),
     stderr: Buffer.from(""),
-  } as never);
+  } satisfies Partial<ReturnType<typeof Bun.spawnSync>>;
+  const spawn = spyOn(Bun, "spawnSync").mockReturnValue(
+    ended as unknown as ReturnType<typeof Bun.spawnSync>,
+  );
   try {
     expect(() => mergeText("a\n", "b\n", "c\n")).toThrow(
       "git merge-file failed (SIGKILL)",
