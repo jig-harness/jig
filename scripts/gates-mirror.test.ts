@@ -5,6 +5,7 @@
 // `jq`, which mise.toml provides, and a `timeout` that only runs its command.
 import { afterAll, expect, test } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,6 +28,57 @@ const workflow = load(
   >;
 };
 const step = workflow.jobs.gates?.steps.find((s) => s.name === STEP);
+const probeStep = workflow.jobs["mirror-runner"]?.steps.find(
+  (s) => s.name === "Probe the newest real run",
+);
+
+test("a slim probe reserves a full runner unless the newest real run completed", () => {
+  const probe = workflow.jobs["mirror-runner"] as {
+    needs?: string;
+    if?: string;
+    "runs-on"?: string;
+    permissions?: { actions?: string };
+    steps?: { name?: string; run?: string }[];
+  };
+  const gates = workflow.jobs.gates as {
+    needs?: string[];
+    "runs-on"?: string;
+    "timeout-minutes"?: string;
+  };
+  expect(probe.needs).toBe("areas");
+  expect(probe.if).toContain("!cancelled() && needs.areas.result == 'skipped'");
+  expect(probe["runs-on"]).toBe("ubuntu-slim");
+  expect(probe.permissions?.actions).toBe("read");
+  expect(probe.steps?.some((s) => s.name === "Probe the newest real run")).toBe(
+    true,
+  );
+  expect(gates.needs).toContain("mirror-runner");
+  expect(gates["runs-on"]).toBe(
+    `\${{ needs.mirror-runner.outputs.pending == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}`,
+  );
+  expect(gates["timeout-minutes"]).toBe(
+    `\${{ needs.mirror-runner.outputs.pending == 'true' && 50 || 5 }}`,
+  );
+});
+
+test("the slim probe chooses a full runner unless it confirms completion", () => {
+  for (const status of ["queued", "in_progress", "requested"]) {
+    const result = probe([listing(run(100, status))]);
+    expectSpawnExit(result.result, 0, `${status} real run`);
+    expect(result.output).toBe("pending=true\n");
+  }
+  const completed = probe([
+    listing(run(99, "queued"), run(100, "completed"), self),
+  ]);
+  expectSpawnExit(completed.result, 0, "completed real run");
+  expect(completed.output).toBe("pending=false\n");
+  const missing = probe([listing()]);
+  expectSpawnExit(missing.result, 0, "a missing real run");
+  expect(missing.output).toBe("pending=true\n");
+  const unavailable = probe([FAIL]);
+  expectSpawnExit(unavailable.result, 0, "a bounded unavailable API");
+  expect(unavailable.output).toBe("pending=true\n");
+});
 
 const scratch = mkdtempSync(join(tmpdir(), "gates-mirror-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -62,21 +114,9 @@ const jobs = (gates: string | null) => ({
 /** A read the fake `gh` refuses, as a failed API call would. */
 const FAIL = "FAIL";
 
-/**
- * Runs the step against `runs` (the listing's answers, one per read, the last
- * repeating) and `jobs` (likewise); returns the result and the endpoints read.
- */
-function mirror(
-  runs: (object | string)[],
-  jobsAnswers: (object | string)[],
-  env: Record<string, string> = {},
-) {
-  if (!step?.run || !step.env)
-    throw new Error(`gates.yml has no step '${STEP}'`);
-  const dir = join(scratch, String(cases++));
+function writeFakeGh(dir: string, answers: object) {
   const bin = join(dir, "bin");
   mkdirSync(bin, { recursive: true });
-  const answers = { runs, jobs: jobsAnswers };
   writeFileSync(join(dir, "answers.json"), JSON.stringify(answers));
   writeFakeProgram(
     join(bin, "gh"),
@@ -110,12 +150,30 @@ for (const page of paginate && answer.pages ? answer.pages : [answer]) {
     join(bin, "timeout"),
     `#!/usr/bin/env bash\nshift\nexec "$@"\n`,
   );
+  return bin;
+}
+
+/**
+ * Runs the step against `runs` (the listing's answers, one per read, the last
+ * repeating) and `jobs` (likewise); returns the result and the endpoints read.
+ */
+function mirror(
+  runs: (object | string)[],
+  jobsAnswers: (object | string)[],
+  env: Record<string, string> = {},
+) {
+  if (!step?.run || !step.env)
+    throw new Error(`gates.yml has no step '${STEP}'`);
+  const dir = join(scratch, String(cases++));
+  const answers = { runs, jobs: jobsAnswers };
+  const bin = writeFakeGh(dir, answers);
   const script = join(dir, "step.sh");
   writeFileSync(script, step.run);
   const result = Bun.spawnSync(["bash", "-e", script], {
     env: {
       PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
       MIRROR: step.env.MIRROR ?? "",
+      RUNS_JQ: step.env.RUNS_JQ ?? "",
       DEADLINE_SECONDS: step.env.DEADLINE_SECONDS ?? "",
       GRACE_SECONDS: step.env.GRACE_SECONDS ?? "",
       POLL_SECONDS: "0",
@@ -141,6 +199,34 @@ for (const page of paginate && answer.pages ? answer.pages : [answer]) {
     result,
     out: result.stdout.toString(),
     calls,
+  };
+}
+
+function probe(runs: (object | string)[]) {
+  if (!probeStep?.run || !probeStep.env)
+    throw new Error("gates.yml has no mirror probe");
+  const dir = join(scratch, String(cases++));
+  const bin = writeFakeGh(dir, { runs, jobs: [] });
+  const output = join(dir, "github-output");
+  const script = join(dir, "probe.sh");
+  writeFileSync(script, probeStep.run);
+  const result = Bun.spawnSync(["bash", "-e", script], {
+    env: {
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      ...probeStep.env,
+      GH_TOKEN: "token",
+      HEAD_SHA: "a".repeat(40),
+      SELF: String(SELF),
+      PR: String(PR),
+      GITHUB_REPOSITORY: "owner/repo",
+      GITHUB_OUTPUT: output,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return {
+    result,
+    output: existsSync(output) ? readFileSync(output, "utf8") : "",
   };
 }
 

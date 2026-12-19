@@ -302,7 +302,11 @@ for. Such a pipeline answers an event for any label but the hold's with a
   cancels itself, as in any held run.
 
 A mirror waits as long as the real run it repeats, holding a runner, and the
-head reads as pending meanwhile. Its skipped heavy jobs may show under
+head reads as pending meanwhile. A mirror whose real run already finished has
+nothing to wait for, so a short probe on the lightest runner checks that first,
+and only a mirror that must wait takes a runner that can hold out that long:
+while heavy jobs fill the queue, a label change on a finished head then
+does not leave its required check pending behind them. Its skipped heavy jobs may show under
 their own names as skipped; their real results stay with the real run.
 
 The drive's last push is usually a held one, since no one knows a push is

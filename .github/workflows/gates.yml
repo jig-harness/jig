@@ -68,8 +68,9 @@
 # uses them without charge, and `ubuntu-latest` there is a 4-vCPU machine.
 # The larger runners are charged even on a public repository, so no job
 # names one. `gates` only reads the other jobs' results, so it runs on the
-# smallest, `ubuntu-slim`, except in a mirror run: that waits as long as the real
-# run it copies, and a single-CPU runner ends every job at 15 minutes.
+# smallest, `ubuntu-slim`. A mirror checks there for a completed real run.
+# If it cannot confirm completion, it waits on a full runner because a
+# single-CPU runner ends every job at 15 minutes.
 name: gates
 run-name: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && format('gates mirror ({0} label)', github.event.label.name) || github.event_name == 'pull_request' && format('gates - {0}', github.event.pull_request.title) || '' }}
 
@@ -512,6 +513,42 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Only mirrors skip area resolution while the hold is off.
+  mirror-runner:
+    needs: areas
+    if: ${{ !cancelled() && needs.areas.result == 'skipped' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      pending: ${{ steps.probe.outputs.pending }}
+    steps:
+      - name: Probe the newest real run
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SELF: ${{ github.run_id }}
+          PR: ${{ github.event.pull_request.number }}
+          MIRROR: "gates mirror ("
+          RUNS_JQ: &mirror-runs-jq >-
+            .workflow_runs[] | select(.id != (env.SELF | tonumber) and (.display_title | startswith(env.MIRROR) | not) and ([.pull_requests[].number] == [env.PR | tonumber])) | "\(.id) \(.status)"
+        run: |
+          if ! out=$(timeout 30 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" --jq "$RUNS_JQ"); then
+            # The gates step retries and fails closed if the API stays down.
+            # Keep its existing long wait when this advisory probe cannot read.
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          out=$(printf '%s\n' "$out" | sort -n | tail -n 1)
+          status=${out#* }
+          if [ -z "$out" ] || [ "$status" != completed ]; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pending=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Branch protection requires a check named `gates`; this job reports it,
   # passing only when the areas resolved and every job selected for this
   # run (see `Require every selected job` below) passed or was not needed.
@@ -532,12 +569,14 @@ jobs:
   # judging the skipped jobs, and fails closed: on a real `gates` that did not
   # pass, on no real run, on three API reads in a row that do not answer, and at
   # its deadline, which outlasts the longest real run and ends inside the job's
-  # timeout.
+  # timeout. `mirror-runner` picks that runner and timeout first: only a mirror
+  # whose real run it cannot confirm finished waits on a full runner, so a
+  # label flip on a finished head never queues behind heavy jobs.
   gates:
-    needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages]
+    needs: [areas, gate-set, drive-pr-suite, formal-proofs, packages, mirror-runner]
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 'ubuntu-latest' || 'ubuntu-slim' }}
-    timeout-minutes: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 50 || 5 }}
+    runs-on: ${{ needs.mirror-runner.outputs.pending == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: ${{ needs.mirror-runner.outputs.pending == 'true' && 50 || 5 }}
     permissions:
       actions: write
     steps:
@@ -565,6 +604,7 @@ jobs:
           # The start of every mirror run's name; run-name above writes it, and
           # gives a real pull-request run a name that starts otherwise.
           MIRROR: "gates mirror ("
+          RUNS_JQ: *mirror-runs-jq
           DEADLINE_SECONDS: "2700"
           GRACE_SECONDS: "60"
           POLL_SECONDS: "10"
@@ -589,7 +629,7 @@ jobs:
             fi
             # Every page: label events can push the real run past the first.
             if read_api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/gates.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
-              --jq '.workflow_runs[] | select(.id != (env.SELF | tonumber) and (.display_title | startswith(env.MIRROR) | not) and ([.pull_requests[].number] == [env.PR | tonumber])) | "\(.id) \(.status)"'; then
+              --jq "$RUNS_JQ"; then
               out=$(printf '%s\n' "$out" | sort -n | tail -n 1)
               if [ -z "$out" ]; then
                 if [ "$SECONDS" -ge "$grace" ]; then
