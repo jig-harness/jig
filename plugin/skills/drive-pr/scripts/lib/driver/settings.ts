@@ -388,7 +388,7 @@ export function passTimeoutSeconds(): number {
   // MILLISECOND delay: anything over 2147483647ms overflows and fires
   // IMMEDIATELY, killing the pass at once instead of after the generous
   // window this knob promises — the deadline inverted, exactly like the
-  // other timeout accessors in lib/proc.ts already guard against. `0` is
+  // other timeout accessors in shared/drive/proc.ts already guard against. `0` is
   // exempt: it means "disabled" here, never a delay handed to a timer.
   if (seconds !== 0 && seconds * 1000 > 2_147_483_647) return 90 * 60;
   return seconds;

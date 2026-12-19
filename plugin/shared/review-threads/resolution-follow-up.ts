@@ -1,9 +1,10 @@
 /** Reuse the drive's proof that a later bot post adds no new finding. */
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { fail, failFrom } from "../cli.ts";
+import { failFrom } from "../cli.ts";
 import { siblingSkill } from "../consumer.ts";
+import { isTransparentFollowUp } from "../drive/bot-confirmation.ts";
+import { qualifyingOutcome } from "../drive/outcome.ts";
 import { isRecord } from "../guards.ts";
 
 export interface ResolutionComment {
@@ -31,29 +32,6 @@ export async function resolutionFollowUp(): Promise<TransparentResolutionFollowU
     // The sibling skill's presence opts the repository in; its scripts
     // directory missing means a broken integration.
     lstatSync(join(drive, "scripts"));
-    const [confirmation, outcome] = await Promise.all([
-      import(
-        pathToFileURL(join(import.meta.dirname, "../drive/bot-confirmation.ts"))
-          .href
-      ),
-      import(
-        pathToFileURL(join(import.meta.dirname, "../drive/outcome.ts")).href
-      ),
-    ]);
-    if (
-      typeof confirmation.isTransparentFollowUp !== "function" ||
-      typeof outcome.qualifyingOutcome !== "function"
-    ) {
-      fail(
-        1,
-        "resolve-thread: drive follow-up proof does not export its predicates",
-      );
-    }
-    return (comment) =>
-      confirmation.isTransparentFollowUp(
-        { authorLogin: comment.author, body: comment.body },
-        outcome.qualifyingOutcome,
-      );
   } catch (error) {
     failFrom(
       error,
@@ -61,4 +39,9 @@ export async function resolutionFollowUp(): Promise<TransparentResolutionFollowU
       "resolve-thread: cannot load drive follow-up proof; refusing resolution",
     );
   }
+  return (comment) =>
+    isTransparentFollowUp(
+      { authorLogin: comment.author, body: comment.body },
+      qualifyingOutcome,
+    );
 }

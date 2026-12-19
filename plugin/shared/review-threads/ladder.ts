@@ -62,7 +62,7 @@ export const CATEGORY_UNKNOWN = "unknown";
 /**
  * The exact token set `severityOf` (drive-pr/scripts/summary-findings.ts) can
  * produce, duplicated here rather than imported — same convention as
- * reply-to-thread.ts's duplication of drive-pr/lib/outcome.ts's markers — so
+ * reply-to-thread.ts's duplication of shared/drive/outcome.ts's markers — so
  * `severity_order` can be validated as a permutation of what a real finding
  * will actually carry, not merely "a list of strings". A config that renames
  * or drops one of these makes the real producer value unranked and silently

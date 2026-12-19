@@ -42,7 +42,7 @@ import { definedFields } from "../../../../shared/defined-fields.ts";
  * `checkUntriagedThreads` passes its already-computed `gitCallTimeoutSeconds`
  * budget, matching every OTHER local `git` call that function makes. A stuck
  * lock in a shared worktree is a local-contention hang, not a network one —
- * `lib/proc.ts`'s own `git` header argues local calls "cannot hang on a
+ * `shared/drive/proc.ts`'s own `git` header argues local calls "cannot hang on a
  * network", which is true and beside the point here.
  */
 

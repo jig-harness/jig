@@ -103,7 +103,7 @@ function logPath(): string {
 }
 
 /**
- * Every subprocess here runs with `lib/proc.ts`'s `gitIdentityEnv` — the one
+ * Every subprocess here runs with `shared/drive/proc.ts`'s `gitIdentityEnv` — the one
  * canonical scrub, no longer a private copy of the list.
  *
  * A caller that itself runs inside a git hook (the driving agent's own

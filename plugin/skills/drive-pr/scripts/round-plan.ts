@@ -700,7 +700,7 @@ async function main(): Promise<number> {
 // importing it unconditionally — the pattern `loadWarningLine` otherwise
 // supports — would run the whole CLI for real. This is what lets
 // round-plan.test.ts import `loadWarningLine` directly without triggering the
-// CLI. The predicate is `lib/cli.ts`'s, no longer inlined here: the inline
+// CLI. The predicate is `shared/drive/cli.ts`'s, no longer inlined here: the inline
 // form compared `resolve(argv[1])` rather than its REALPATH, so it answered
 // false — and skipped the CLI entirely — for an invocation through the
 // `.agents/skills/` symlink farm or any path with a symlink component.

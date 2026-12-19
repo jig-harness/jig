@@ -2,7 +2,7 @@
 /**
  * Derive the route an issue's implementer runs on: the agent, the
  * complexity tier and the effort, from the issue JSON `get_issue.ts` prints
- * and the consumer's routing rules (`routing`; `lib/routing.ts`).
+ * and the consumer's routing rules (`routing`; `shared/pickup/routing.ts`).
  *
  * The steps:
  *   1. the agent, exactly as `determine_agent.ts` chooses it;

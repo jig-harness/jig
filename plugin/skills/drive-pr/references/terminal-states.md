@@ -1201,7 +1201,7 @@ process probe for a remote holder's check.
 The remote form uses the lease's **own recorded** `platform`, rather than the
 reader's platform. When the writer recorded no platform, the refusal names
 the pid and host and asks for that host's process check rather than guessing a
-command. `pidCheckCommand` in `lib/proc.ts`
+command. `pidCheckCommand` in `shared/drive/proc.ts`
 owns all of that and `leaseLivenessHint` in `lib/state/lease.ts` owns the
 wording, so the two refusal sites cannot drift. The readers take nothing: the
 session being refused is the one that most needs to see the state and the lease
@@ -2442,8 +2442,8 @@ the platform has no `timeout` utility (stock macOS).
 
 Three properties make it a guard rather than a gesture:
 
-- **Only the chokepoints are exempt** — `lib/proc.ts` for drive-pr, where
-  `ghCall()` carries the deadline; `lib/gh.ts` and `lib/proc.ts` for
+- **Only the chokepoints are exempt** — `shared/drive/proc.ts` for drive-pr, where
+  `ghCall()` carries the deadline; `lib/gh.ts` and `shared/drive/proc.ts` for
   resolve-review-comments. Nothing else, `summary-findings.ts` included: it
   goes through the chokepoint rather than a kill timer of its own over
   `Bun.spawn`, which would also make the documented `node` entry point

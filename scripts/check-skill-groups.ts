@@ -14,6 +14,10 @@
 // The retiring group (`steward`, `capacity`) neither imports nor is
 // imported by the others, so deleting it later touches nothing else.
 //
+// The check reads direct imports. It does not follow one through
+// `plugin/dispatch`, nor see a script run by its path (`jig gc` runs drive-pr's
+// `reap-state.ts` so): such a path is re-pointed with the skill that moves.
+//
 // Only the importing file's place decides: a skill's tests, outside its
 // `scripts/`, move with the skill and are not judged. Imports come from the
 // shared import graph (`import-graph.ts`).

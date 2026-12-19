@@ -9,7 +9,7 @@
  *   request of the checked-out branch.
  *
  * When the pull request was stacked on another branch that has since landed
- * on `<base>` by squash or rebase (`lib/earlier-base.ts`), the merge takes
+ * on `<base>` by squash or rebase (`./earlier-base.ts`), the merge takes
  * the point where this branch left that earlier base as its merge base, so
  * the earlier base's own changes, present on both sides under different
  * commits, cannot conflict. The prepared merge message says so and carries

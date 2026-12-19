@@ -52,8 +52,8 @@
  * `do_item.claim_from`, an item in a state outside it, or in a status that
  * maps to no canonical state, is refused (exit 3, `"why": "state"`). With
  * `do_item.claim_marker`, the claim posts the claim marker
- * (`lib/claim-marker.ts`) before it writes, and of the markers on the item
- * the earliest wins (`lib/claim-token.ts`): a claim that finds an earlier
+ * (`shared/pickup/claim-marker.ts`) before it writes, and of the markers on the item
+ * the earliest wins (`shared/pickup/claim-token.ts`): a claim that finds an earlier
  * one, or cannot post and read back its own, refuses (exit 3,
  * `"why": "marker"`, nothing written to the item). One that finds an
  * earlier one after it wrote, or no longer finds its own, settles who holds
@@ -68,7 +68,7 @@
  * or unreadable blockers (exit 3, `"why": "blockers"`); a person's
  * `--override-blockers <reason>` (`=<reason>` for one that begins with
  * `--`) clears that refusal and a preflight refusal tagged `kind: blockers`,
- * and the claim records it (`lib/blocker-override.ts`, `lib/claim-options.ts`).
+ * and the claim records it (`shared/pickup/blocker-override.ts`, `shared/pickup/claim-options.ts`).
  *
  * Canonical states: backlog, todo, in_progress, in_review, done, canceled,
  * and where the consumer uses them triage, pr_open, blocked, ops_pending,

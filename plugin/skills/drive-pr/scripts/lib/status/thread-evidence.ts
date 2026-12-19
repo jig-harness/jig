@@ -36,7 +36,7 @@ import type { UnresolvedThread } from "./evidence.ts";
  * A second, narrower case is folded in here rather than left to
  * `structuralEscalationDue`'s `--no-outcome` clarification gap: a trusted
  * author's outcome-less last comment counts as an ask-and-wait clarification
- * ONLY when it carries `NO_OUTCOME_MARKER` (`lib/outcome.ts`), which
+ * ONLY when it carries `NO_OUTCOME_MARKER` (`shared/drive/outcome.ts`), which
  * `reply-to-thread.ts` appends itself whenever `--no-outcome` is passed.
  * `qualifyingOutcome(body) === null` alone is NOT sufficient — that is also
  * true of a repository writer posting arbitrary prose straight
@@ -69,7 +69,7 @@ import type { UnresolvedThread } from "./evidence.ts";
  * Two adjacent classes are deliberately NOT chased, both already arbitrated: a
  * trusted author hand-typing `NO_OUTCOME_MARKER`'s exact text into a direct
  * post (accident-class only — same principal, same credential as the legitimate
- * producer; `wont-fix`, see `lib/outcome.ts`'s own marker); and reactivating an
+ * producer; `wont-fix`, see `shared/drive/outcome.ts`'s own marker); and reactivating an
  * already-answered merit-outcome `--leave-open` thread on a later rebuttal
  * (`rejected` — see two paragraphs up). This feeds an advisory signal only and
  * fails toward counting a thread as live, never toward silently excluding one.
@@ -91,7 +91,7 @@ export function asCommentRecord(v: unknown): Record<string, unknown> | null {
 /**
  * Whether a comment after a thread's opening one is the drive's own reply: a
  * verified repository writer's, carrying an outcome or the marker of a
- * clarifying question (`lib/outcome.ts`). A person who answers in the same
+ * clarifying question (`shared/drive/outcome.ts`). A person who answers in the same
  * grammar reads as the drive, as they do wherever a reply is looked for.
  */
 export function isDriveReply(comment: Record<string, unknown>): boolean {
@@ -102,7 +102,7 @@ export function isDriveReply(comment: Record<string, unknown>): boolean {
   );
 }
 
-/** Whether a comment is a transparent follow-up (`lib/bot-confirmation.ts`). */
+/** Whether a comment is a transparent follow-up (`shared/drive/bot-confirmation.ts`). */
 export function isTransparentComment(
   comment: Record<string, unknown>,
 ): boolean {
@@ -174,7 +174,7 @@ function hasLeftOpenDisposition(comments: unknown[]): boolean {
 
 /**
  * The url of this thread's most recent comment that is not a transparent
- * follow-up (`lib/bot-confirmation.ts`: a listed bot's confirmation or
+ * follow-up (`shared/drive/bot-confirmation.ts`: a listed bot's confirmation or
  * finding-free chat acknowledgement), from anyone: what a thread hold's own
  * `commentUrl` is compared against below. A reviewer's new finding in the
  * same thread carries no outcome token, so comparing against the last

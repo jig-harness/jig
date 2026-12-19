@@ -95,7 +95,7 @@ read, but a drift measurement that could not be taken at all — the remote not
 resolving to this PR's own repository, an unresolvable merge-base, or an
 unreadable checkout — is *also* silent there, distinguishable only by
 `base.drift: null` in the JSON. (An unreachable remote alone is NOT this case:
-`lib/base-drift.ts`'s `probeBaseDrift` treats fetch failure as a soft degrade,
+`shared/drive/base-drift.ts`'s `probeBaseDrift` treats fetch failure as a soft degrade,
 not a probe failure, so it still reports — annotated as unfetched — off
 whatever `<remote>/<base>` was last fetched to.) Read the JSON, not the
 narration's silence, when you need to tell "confirmed in sync" apart from

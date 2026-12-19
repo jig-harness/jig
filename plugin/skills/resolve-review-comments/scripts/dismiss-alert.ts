@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Dismiss the code scanning alert behind a code-scanning thread, with the
- * reason its outcome stands for (`lib/code-scanning.ts`). Prints the alert's
+ * reason its outcome stands for (`shared/review-threads/code-scanning.ts`). Prints the alert's
  * resulting state.
  *
  * Usage: bun dismiss-alert.ts <THREAD_NODE_ID> --outcome <rejected|wont-fix|deferred> [--used-in-tests] <<'EOF'

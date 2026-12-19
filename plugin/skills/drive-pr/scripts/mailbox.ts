@@ -53,7 +53,7 @@ async function resolvePrArg(pr: string): Promise<string> {
     );
   }
   // Same `isDigits` guard `guarded-push.ts` applies to its own `pr` argument
-  // (lib/cli.ts): `resolvePr` returns explicit input verbatim, so `mailbox.ts
+  // (shared/drive/cli.ts): `resolvePr` returns explicit input verbatim, so `mailbox.ts
   // send abc ...` would otherwise succeed and write a record no numeric-PR
   // consumer (`foldGateState`, `isPushHeld`, …) ever reads. `'0'` is REJECTED
   // here too, not just non-digits: `isDigits` alone accepts it, but

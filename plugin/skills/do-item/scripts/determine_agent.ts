@@ -26,10 +26,10 @@
  *   4. `default`.
  * More than two agents → `integrator` coordinates.
  *
- * It also prints the implementation guidance (`lib/guidance.ts`): the
+ * It also prints the implementation guidance (`shared/pickup/guidance.ts`): the
  * skills and notes of the matching `do_item.guidance` entries and of the
  * areas the item reaches, and the guidance skills nothing installed
- * answers (`missing_skills`), and the review gates (`lib/gates.ts`): the
+ * answers (`missing_skills`), and the review gates (`shared/pickup/gates.ts`): the
  * `do_item.gates` entries the item meets, and those only its paths could.
  * `--paths <file>` names the files the change plans to touch, one per line,
  * so path entries, gates and areas match on them. Every field is matched by

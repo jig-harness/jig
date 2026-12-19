@@ -456,7 +456,7 @@ async function main(): Promise<number> {
   // Bounded, unlike every other `git` call in this skill: this is the only one
   // that talks to a remote, so it is the only one that can be accepted and
   // never complete — mode 13 in references/terminal-states.md, and the whole
-  // reason `lib/proc.ts` deadlines `gh`. An unattended driver otherwise waits
+  // reason `shared/drive/proc.ts` deadlines `gh`. An unattended driver otherwise waits
   // on it forever, past every advertised deadline.
   //
   // The default is an HOUR rather than gh's thirty seconds because a legitimate

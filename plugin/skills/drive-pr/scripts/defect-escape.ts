@@ -2294,7 +2294,7 @@ async function main(): Promise<number> {
 // Gated behind `import.meta.main` rather than run at module scope: this module's
 // side effect is a live GitHub sweep, so importing it unconditionally — the
 // pattern this family's pure helpers otherwise support — would run it for
-// real. The predicate is `lib/cli.ts`'s, no longer inlined here — see
+// real. The predicate is `shared/drive/cli.ts`'s, no longer inlined here — see
 // round-plan.ts's note for the symlink case the inline form got wrong
 //. This is what lets `renameHistoryOf`/
 // `renameEquivalents` be imported and tested directly against a real git

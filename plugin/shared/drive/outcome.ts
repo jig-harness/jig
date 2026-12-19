@@ -11,8 +11,8 @@
  * Three copies of a machine-read contract is three chances for the harvested
  * dataset to disagree with the enforcer about what a sample IS. The copies also
  * carried a comment claiming they were duplicated "per this skill's established
- * convention of self-contained scripts" — a convention `lib/cli.ts`,
- * `lib/proc.ts` and `lib/state/` already superseded. One home, here.
+ * convention of self-contained scripts" — a convention `./cli.ts`,
+ * `./proc.ts` and `lib/state/` already superseded. One home, here.
  *
  * NOT merged with `summary-findings.ts`'s `outcomeOf`, which looks the same and
  * is not: that one requires the `—` separator because `answer-summary-finding.ts`

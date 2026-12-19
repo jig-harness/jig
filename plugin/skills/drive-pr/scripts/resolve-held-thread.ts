@@ -107,7 +107,7 @@ interface LiveComment {
 /**
  * A comment landing AFTER the held reply is compatible with that reply only
  * when it is transparent: a listed review bot's confirmation, or its chat
- * acknowledgement carrying no finding (`./lib/bot-confirmation.ts`, the one
+ * acknowledgement carrying no finding (`shared/drive/bot-confirmation.ts`, the one
  * predicate `finish-round.ts`'s pre-push guard and the status gate share).
  * Bots post such a follow-up within seconds of an outcome reply, and this
  * script runs only after a push and a reviewer wait, so without it every

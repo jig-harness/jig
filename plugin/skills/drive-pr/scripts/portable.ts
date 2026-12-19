@@ -37,7 +37,9 @@ export async function collectFindings(
     kind === "threads"
       ? [
           process.execPath,
-          script("../../../shared/review-threads/list-unresolved-threads.ts"),
+          script(
+            "../../resolve-review-comments/scripts/list-unresolved-threads.ts",
+          ),
           ...args,
         ]
       : [

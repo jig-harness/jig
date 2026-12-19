@@ -55,7 +55,7 @@
  *     opened for a code scanning alert (CodeQL, SonarQube Cloud, any tool that
  *     uploads to GitHub code scanning), recognised by its opening comment's
  *     author and its details link to an alert of this repository
- *     (`lib/code-scanning.ts`). Carries the alert's `number`, `state` (on
+ *     (`./code-scanning.ts`). Carries the alert's `number`, `state` (on
  *     this pull request; `null`, with `stateUnknown` saying why, when that
  *     cannot be established), `tool`, `rule`, `severity` and `category`, read
  *     from the alert itself because the comment states neither. An alert that could not be read (a token

@@ -18,7 +18,7 @@
  *  - its author is in the effective `review.bots` list (compared by login
  *    without regard to case or a `[bot]` suffix), and it carries that bot's
  *    chat marker and none of the bot's finding shape: no line a severity
- *    format for that login reads as a severity (`lib/severity-formats.ts`).
+ *    format for that login reads as a severity (`./severity-formats.ts`).
  *    CodeRabbit's generated-chat marker additionally needs prose made only of
  *    acknowledgement clauses from a closed set (an opener alone — thanks,
  *    noted, understood, makes sense — a fix noted, no further work, a fix

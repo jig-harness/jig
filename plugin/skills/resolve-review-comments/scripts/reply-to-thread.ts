@@ -43,7 +43,7 @@ import { assertThreadPrOpen } from "../../../shared/review-threads/thread-livene
 
 /**
  * The reply POST's `gh`: the real binary by absolute path
- * (`realGhForAuthorizedCall`, this skill's `lib/gh.ts` chokepoint), the
+ * (`realGhForAuthorizedCall`, this skill's `shared/review-threads/gh.ts` chokepoint), the
  * authorized route `guarded-push.ts` established for the push. This script's
  * own checks — the liveness read, the lease fence, the marker rules above —
  * are what authorize the post, so it does not also depend on the request

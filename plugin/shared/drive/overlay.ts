@@ -258,7 +258,7 @@ export function reviewBots(): string[] {
 }
 
 /**
- * `review.severity_formats`, unparsed: `lib/severity-formats.ts` validates
+ * `review.severity_formats`, unparsed: `./severity-formats.ts` validates
  * it.
  */
 export function reviewSeverityFormats(): unknown {
@@ -687,7 +687,7 @@ export async function pullRequestBaseBranch(
 
 /**
  * `pr`, or for `""` on a detached head the pull request the tree's attach
- * recorded (`lib/driven-branch.ts`), since a detached head has no branch for
+ * recorded (`./driven-branch.ts`), since a detached head has no branch for
  * `gh pr view` to read; `""` otherwise.
  */
 async function attachedPr(

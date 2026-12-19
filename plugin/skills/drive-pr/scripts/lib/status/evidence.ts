@@ -67,7 +67,7 @@ import {
 // from every reviewer-SHAPED check that does not.
 //
 // The slug is the consumer's value (`review.reviewer_app`, or the
-// `DRIVE_PR_REVIEWER_APP` override; see `lib/overlay.ts`). A repository that
+// `DRIVE_PR_REVIEWER_APP` override; see `shared/drive/overlay.ts`). A repository that
 // names none falls back to the check name alone, and to `review.bots` for the
 // sticky comment's author: weaker, because a decoy arm with a reviewer-shaped
 // name is then indistinguishable, which is why naming the app is recommended.

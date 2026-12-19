@@ -588,7 +588,7 @@ interface ReviewComment {
  * measures BETWEEN calls, so an accepted-but-never-completed connection here
  * would hang the unattended driver past every deadline it advertises.
  *
- * The call goes through `lib/proc.ts` like every other `gh` call, so there is
+ * The call goes through `shared/drive/proc.ts` like every other `gh` call, so there is
  * one deadline implementation, and the raw-gh sweep covers this file too.
  */
 async function gh(args: string[], answer = ghCall(args)): Promise<string> {

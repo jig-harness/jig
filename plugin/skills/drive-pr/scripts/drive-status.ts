@@ -269,7 +269,7 @@ import {
   ghCall,
   git,
   gitCallTimeoutSeconds,
-  // The ONE scrubbed-env derivation (lib/proc.ts), not a fourth private copy:
+  // The ONE scrubbed-env derivation (shared/drive/proc.ts), not a fourth private copy:
   // three had drifted, and only this file's carried `GIT_NAMESPACE` and the
   // Windows case-folding that two measured leaks had already been fixed for.
   gitIdentityEnv,
@@ -909,7 +909,7 @@ async function main(
   /**
    * Base drift, measured ONCE per invocation at the moment the round is
    * reported — the earliest point in a round anything reads state, and the
-   * only one where acting on drift is still cheap (lib/base-drift.ts argues
+   * only one where acting on drift is still cheap (shared/drive/base-drift.ts argues
    * why, and what "cheap" costs when the answer arrives at the announce gate
    * instead).
    *

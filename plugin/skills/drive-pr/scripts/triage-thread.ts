@@ -103,7 +103,7 @@
  *                       fallback path on a BOT-started thread; the explicit
  *                       `--leave-open` flag refuses one with exit 2 before any
  *                       post, hold or resolve: see `LEAVE_OPEN_MARKER`'s own header in
- *                       `lib/outcome.ts` for the accepted provenance residual
+ *                       `shared/drive/outcome.ts` for the accepted provenance residual
  *                       this flag lives inside of. That fallback still owes ONE
  *                       follow-up call — `--cleanup-only` below — since
  *                       stopping after the post means this script's own
@@ -148,7 +148,7 @@
  *      author (`summary-findings.ts --trusted-associations`, the same set
  *      `reconcile-replied-threads.ts` and `announce-merge-ready.ts` already
  *      use) whose body opens with the outcome grammar
- *      (`lib/outcome.ts#qualifyingOutcome` — the ONE implementation this
+ *      (`shared/drive/outcome.ts#qualifyingOutcome` — the ONE implementation this
  *      script shares with `reconcile-replied-threads.ts`, so the two can
  *      never disagree about what counts as a qualifying reply). Done
  *      unconditionally here, BEFORE step 4's `isResolved` check, so both that
@@ -696,7 +696,7 @@ async function main(): Promise<number> {
   }
 
   // The SAME predicate reconcile-replied-threads.ts uses for its own
-  // standalone sweep (lib/outcome.ts#qualifyingOutcome + this trusted set) —
+  // standalone sweep (shared/drive/outcome.ts#qualifyingOutcome + this trusted set) —
   // one implementation, so the inline check here and that sweep can never
   // disagree about what counts as a qualifying reply. Needed
   // by BOTH the isResolved stale-hold decision below and the ordinary

@@ -1,3 +1,27 @@
+/**
+ * The repository's preflight command, run by every claim before it takes
+ * the claim lock or writes anything. It is a repository's command
+ * (`shared/repo-command.ts`): its text is read from `.config/jig.yaml` as
+ * the default branch holds it, and it runs from the repository root with a
+ * scrubbed environment, a deadline and bounded output. It gets
+ * `get_issue.ts`'s JSON for the item on standard input, and answers by its
+ * exit code:
+ *
+ * - 0 proceeds;
+ * - 3 refuses, and the first line of its standard output is the reason;
+ *   a second line that reads `kind: blockers` after trimming says the refusal is
+ *   only for the item's open blockers, which a person's
+ *   `--override-blockers` may clear (`shared/pickup/blocker-override.ts`); an untagged
+ *   refusal never clears;
+ * - any other exit, a command that cannot start, one still running past the
+ *   deadline, or one writing too much output is a failed check, which
+ *   refuses as well.
+ *
+ * A refusal is a value, never a throw: the caller prints the reason and
+ * exits 3 like any other refused claim. A setting that is not a command is
+ * an error, so a misconfigured repository fails the claim instead of
+ * running it unchecked.
+ */
 import type { Outcome } from "../../../../shared/outcome.ts";
 import { readTimeoutEnv } from "../../../../shared/proc.ts";
 import {

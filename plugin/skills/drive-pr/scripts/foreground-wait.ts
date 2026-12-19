@@ -14,7 +14,7 @@
  * pass can stop its recorded tree after the launcher exits. A descendant
  * which escapes observation remains the residual described below.
  *
- * Raw `spawn` rather than `lib/proc.ts`'s `run()`, on purpose: `run()` blocks
+ * Raw `spawn` rather than `shared/drive/proc.ts`'s `run()`, on purpose: `run()` blocks
  * until its child exits, and this helper's whole job is to outlive the `launch`
  * call. It is bounded twice instead: by belonging to the pass's cancellation
  * tree (above), which `drive.ts` ends on PASS_DEADLINE/stop, and by the runner's own

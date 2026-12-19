@@ -1,3 +1,27 @@
+/**
+ * The repository's own follow-up arms (`followup.arms[]` in
+ * `.config/jig.yaml`): obligations one repository has after a merge and no
+ * other does, settled under the same record-and-settle rules as the core
+ * arms. Each arm names when it applies (`when`, change areas; absent: every
+ * merge) and what settles it, in one of three forms:
+ *
+ * - `instructions`: a path to an instructions (prompt) file the agent
+ *   carries out, read from the integration branch, never the pull request's
+ *   tree, so a pull request cannot rewrite the arm that follows it up;
+ * - `check_command`: a read-only command a repository supplies
+ *   (`shared/repo-command.ts`): the facts JSON on standard input, a verdict
+ *   JSON on standard output, run from the repository root without the
+ *   tracker and forge tokens, bounded in time and output. A run past its
+ *   limit, a nonzero exit or output that does not read as a verdict is
+ *   `unread`, never `not-owed`;
+ * - `skill`: the slash command of a skill from any source, which the agent
+ *   runs and then records the arm's verdict.
+ *
+ * An arm may pair an instructions file with a check command: the check
+ * reads the verdict, the instructions say what to carry out. A skill stands
+ * alone. Configuration never widens the fixed authority table: what an arm
+ * carries out is an act of that table like any other.
+ */
 import { ok, type Outcome } from "../../../../shared/outcome.ts";
 import { readTimeoutEnv } from "../../../../shared/proc.ts";
 import {

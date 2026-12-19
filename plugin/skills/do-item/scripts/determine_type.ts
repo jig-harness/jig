@@ -2,7 +2,7 @@
 /**
  * Derive an issue's work type, and the depth its row gives, from the issue
  * JSON `get_issue.ts` prints and the consumer's configuration
- * (`issue_tracker.types`, `do_item.work_types`; `lib/work-types.ts`).
+ * (`issue_tracker.types`, `do_item.work_types`; `shared/pickup/work-types.ts`).
  *
  * The steps, first answer wins:
  *   1. the issue's type (its type facet, `type`: a type of the label

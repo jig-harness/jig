@@ -45,7 +45,7 @@ export interface CaptureInput {
   title: string;
   body: string;
   /**
-   * The branch the worktree being driven drives (`lib/driven-branch.ts`): its
+   * The branch the worktree being driven drives (`shared/drive/driven-branch.ts`): its
    * checked-out branch, or the branch a detached tree's attach recorded.
    */
   checkedOutBranch: string;

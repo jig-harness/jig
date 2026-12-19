@@ -140,7 +140,7 @@ but cannot be opened. A "small read-only lease reader" at that specification
 does not exist.
 
 The coupling is the deciding cost, not the size. `resolve-review-comments`
-already carries parity copies of `lib/cli.ts` and `lib/proc.ts`, but those copy
+already carries parity copies of `shared/drive/cli.ts` and `shared/drive/proc.ts`, but those copy
 *process plumbing*, whose contract belongs to the runtime. A lease reader would
 copy `drive-pr`'s on-disk **file format** into a skill that ships to repositories
 with no `drive-pr` to produce one, and make every lease-schema change a

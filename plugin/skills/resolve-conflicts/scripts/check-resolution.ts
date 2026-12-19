@@ -21,7 +21,7 @@ import { definedFields } from "../../../shared/defined-fields.ts";
  * catalog as they stand now classify a mapped path differently from the map
  * (its decision answered another requirement), or the catalog cannot be read.
  * Both, and the attributes, are read from the index, as the commit carries
- * them (lib/staged-config.ts), so a file changed on disk and not staged
+ * them (shared/conflicts/staged-config.ts), so a file changed on disk and not staged
  * decides nothing;
  * and when a side's change is dropped
  * without that being the recorded decision (the dropped-change check; see

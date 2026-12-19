@@ -14,7 +14,7 @@ import { shellQuote } from "../cli.ts";
 import { definedFields } from "../defined-fields.ts";
 import { gitIdentityEnv } from "../proc.ts";
 
-/** The git seam the callers already inject (`lib/base-drift.ts`'s shape). */
+/** The git seam the callers already inject (`./base-drift.ts`'s shape). */
 type Git = (
   args: string[],
   opts?: { timeoutSec?: number; env?: Record<string, string | undefined> },

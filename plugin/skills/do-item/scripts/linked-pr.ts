@@ -2,7 +2,7 @@
 /**
  * Whether each item's linked pull request merged, for the parent roll-up
  * (SKILL.md Step 5a) where `pr_open` shares its tracker name with
- * `in_review`. See `lib/linked-pr.ts` for how the pull requests are found
+ * `in_review`. See `shared/pickup/linked-pr.ts` for how the pull requests are found
  * and read.
  *
  * Type: Discovery

@@ -259,7 +259,7 @@ export interface SelfInflictedLabel {
  * IN FLIGHT needing to be cancelled — the per-call timeout is still the
  * backstop for that half, and adding cancellation on top of it was judged
  * not worth threading an `AbortSignal` through `LabelDeps.blame`, `gitDeps`
- * and `lib/proc.ts`'s `run()`/`git()` for a caller nothing here has: the
+ * and `shared/drive/proc.ts`'s `run()`/`git()` for a caller nothing here has: the
  * range scan is not embedded in anything a human is watching mid-call, so
  * there is nothing for a mid-call abort to unblock sooner than the per-call
  * timeout already does. Defaults to `Infinity` (no bound) for the many
@@ -343,7 +343,7 @@ export async function labelRecord(
     // resemblance: clock injection is for business temporal logic (retention,
     // disposal eligibility, SLA deadlines), not for operational timestamps, and
     // this is one: a subprocess call budget, the same unchallenged pattern used
-    // throughout this skill (`drive.ts`, `drive-status.ts`, `lib/proc.ts`,
+    // throughout this skill (`drive.ts`, `drive-status.ts`, `shared/drive/proc.ts`,
     // `lib/state/lock.ts`, `lib/state/claims.ts`, `lib/state/lease.ts`,
     // `lib/status/evaluate.ts`) where `IClock`/`SystemClock`/`FixedClock`
     // appears nowhere. This comment exists so the question is not re-opened.
@@ -436,7 +436,7 @@ export async function labelSummaryFinding(
  * Git-backed dependencies.
  *
  * Every call carries `env: gitIdentityEnv()` and an explicit `cwd`, for the
- * reason `lib/proc.ts` gives: a leaked `GIT_DIR` overrides `cwd` outright, and
+ * reason `shared/drive/proc.ts` gives: a leaked `GIT_DIR` overrides `cwd` outright, and
  * this script would then blame a different repository's history while
  * reporting confidently about this PR's.
  *
@@ -647,7 +647,7 @@ export function gitDeps(repo: string, base: string, head: string): LabelDeps {
  * PR's own, mislabelling a finding on one of them a confident
  * `selfInflicted: true` that can license skipping the blast-radius reread.
  * An EARLIER revision made this
- * best-effort, on the reasoning that `lib/base-drift.ts`'s own fetch degrades
+ * best-effort, on the reasoning that `shared/drive/base-drift.ts`'s own fetch degrades
  * the same way — but that probe's `fetched` flag only ever feeds an advisory
  * "N commits behind" line, while a stale answer HERE feeds a `true`/`false`
  * claim a caller acts on directly. A failed fetch is therefore UNRESOLVED
