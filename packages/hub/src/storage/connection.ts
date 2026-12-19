@@ -1,0 +1,351 @@
+import { Database, SQLiteError } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL, sql } from "drizzle-orm/sql";
+import { requireHubSchema } from "./schema.ts";
+
+export interface ListenerStorageConfig {
+  readonly databasePath: string;
+  readonly instance: {
+    readonly instanceId: string;
+    readonly generation: number;
+    readonly manifestDigest: string;
+  };
+}
+
+export type StorageRefusal =
+  | "busy"
+  | "missing-partition"
+  | "revision-conflict"
+  | "stale-revision"
+  | "exclusive-target-conflict"
+  | "stale-evidence"
+  | "grant-unavailable"
+  | "work-unavailable"
+  | "lease-unavailable";
+
+export class HubStorageError extends Error {
+  readonly code: "invalid-input" | "invalid-database";
+
+  constructor(
+    code: HubStorageError["code"],
+    message: string,
+    options?: { readonly cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "HubStorageError";
+    this.code = code;
+  }
+}
+
+export type Decision =
+  | { readonly ok: true; readonly changed: boolean }
+  | { readonly ok: false; readonly code: Exclude<StorageRefusal, "busy"> }
+  | {
+      readonly ok: false;
+      readonly code: "busy";
+      readonly sqliteErrno: number;
+      readonly sqliteCode?: string;
+      readonly cause?: unknown;
+    };
+
+export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run">;
+
+export const changed: Decision = { ok: true, changed: true };
+export const unchanged: Decision = { ok: true, changed: false };
+export function refuse(code: Exclude<StorageRefusal, "busy">): Decision {
+  return { ok: false, code };
+}
+
+export function first<T>(db: Queries, query: SQL): T | undefined {
+  return db.all<T>(query)[0];
+}
+
+export function safeInteger(
+  value: unknown,
+  field: string,
+  minimum = 0,
+): number {
+  const number = typeof value === "bigint" ? Number(value) : value;
+  if (
+    typeof number !== "number" ||
+    !Number.isSafeInteger(number) ||
+    number < minimum
+  )
+    throw new HubStorageError("invalid-input", `invalid Hub integer: ${field}`);
+  return number;
+}
+
+export function isIdentifier(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    !value.includes("\0") &&
+    value.isWellFormed()
+  );
+}
+
+export function identifier(value: string): string {
+  if (!isIdentifier(value))
+    throw new HubStorageError("invalid-input", "invalid Hub identifier");
+  return value;
+}
+
+export function compareBytes(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+}
+
+export function orderedPartitions(partitions: readonly string[]): string[] {
+  const keys = new Set(partitions.map(identifier));
+  const ordered = ["directory", "work"].filter((p) => keys.delete(p));
+  return [...ordered, ...[...keys].sort(compareBytes)];
+}
+
+function quote(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+/** Check storage classes and ranges on the original SQLite values. */
+function verifyIntegers(db: Database) {
+  const tables = db
+    .query<{ name: string }, []>(
+      "SELECT name FROM main.sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'",
+    )
+    .all();
+  for (const { name } of tables) {
+    const columns = db
+      .query<{ name: string }, [string]>(
+        "SELECT name FROM pragma_table_info(?) WHERE upper(type) IN ('INTEGER','BIGINT')",
+      )
+      .all(name);
+    if (!columns.length) continue;
+    const checks = columns.map(({ name }) => {
+      const col = quote(name);
+      return `(${col} IS NOT NULL AND (typeof(${col}) <> 'integer' OR ${col} NOT BETWEEN -9007199254740991 AND 9007199254740991))`;
+    });
+    const row = db
+      .query<unknown, []>(
+        `SELECT ${checks.join(",")} FROM ${quote(name)} WHERE ${checks.join(" OR ")} LIMIT 1`,
+      )
+      .values()[0];
+    const invalid = row?.indexOf(1n);
+    if (invalid !== undefined && invalid >= 0)
+      throw new HubStorageError(
+        "invalid-database",
+        `invalid Hub integer: ${name}.${columns[invalid]?.name}`,
+      );
+  }
+}
+
+function verifyDatabase(db: Database, pin: ListenerStorageConfig["instance"]) {
+  requireHubSchema(db);
+  const root = db
+    .query<
+      { instance_id: string; generation: bigint; manifest_digest: string },
+      []
+    >(
+      "SELECT instance_id,generation,manifest_digest FROM instance_root WHERE singleton=1",
+    )
+    .get();
+  if (
+    !root ||
+    root.instance_id !== pin.instanceId ||
+    safeInteger(root.generation, "instance_root.generation", 1) !==
+      pin.generation ||
+    root.manifest_digest !== pin.manifestDigest
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "Hub instance identity mismatch",
+    );
+  const heads = db
+    .query<{ p: string; kind: string }, []>("SELECT p,kind FROM partition_head")
+    .all();
+  for (const key of ["directory", "work"])
+    if (!heads.some((head) => head.p === key && head.kind === key))
+      throw new HubStorageError("invalid-database", `missing ${key} partition`);
+  for (const { p, kind } of heads) {
+    if (kind === "directory" || kind === "work") continue;
+    if (!p.startsWith(`${kind}:`) || p.length <= kind.length + 1)
+      throw new HubStorageError(
+        "invalid-database",
+        `invalid ${kind} partition identity`,
+      );
+  }
+  if (db.query("PRAGMA main.encoding").values()[0]?.[0] !== "UTF-8")
+    throw new HubStorageError(
+      "invalid-database",
+      "Hub SQLite requires UTF-8 encoding",
+    );
+  verifyIntegers(db);
+  if (db.query("PRAGMA main.foreign_key_check").get())
+    throw new HubStorageError(
+      "invalid-database",
+      "Hub SQLite foreign key violation",
+    );
+}
+
+function databaseFailure(error: unknown): HubStorageError {
+  if (error instanceof HubStorageError && error.code === "invalid-database")
+    return error;
+  return new HubStorageError(
+    "invalid-database",
+    error instanceof Error ? error.message : "invalid Hub database",
+    { cause: error },
+  );
+}
+
+function provisionedPath(databasePath: string): string {
+  let provisioned = false;
+  try {
+    provisioned = isAbsolute(databasePath) && statSync(databasePath).isFile();
+  } catch (error) {
+    throw new HubStorageError(
+      "invalid-database",
+      "Hub SQLite requires a provisioned absolute database path",
+      { cause: error },
+    );
+  }
+  if (!provisioned)
+    throw new HubStorageError(
+      "invalid-database",
+      "Hub SQLite requires a provisioned absolute database path",
+    );
+  return databasePath;
+}
+
+export function connect(config: ListenerStorageConfig) {
+  const { databasePath, instance } = config;
+  identifier(instance.instanceId);
+  identifier(instance.manifestDigest);
+  safeInteger(instance.generation, "pinned generation", 1);
+  const path = provisionedPath(databasePath);
+  const sqlite = new Database(path, {
+    readwrite: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  try {
+    sqlite.exec(
+      "PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL",
+    );
+    sqlite
+      .transaction(() => {
+        try {
+          verifyDatabase(sqlite, instance);
+        } catch (error) {
+          throw databaseFailure(error);
+        }
+      })
+      .deferred();
+    if (sqlite.query("PRAGMA main.journal_mode=WAL").values()[0]?.[0] !== "wal")
+      throw new HubStorageError(
+        "invalid-database",
+        "Hub SQLite requires write-ahead logging",
+      );
+    if (
+      sqlite.query("PRAGMA foreign_keys").values()[0]?.[0] !== 1n ||
+      sqlite.query("PRAGMA main.synchronous").values()[0]?.[0] !== 2n
+    )
+      throw new HubStorageError(
+        "invalid-database",
+        "Hub SQLite connection settings did not take effect",
+      );
+    return { sqlite, db: drizzle(sqlite) };
+  } catch (error) {
+    sqlite.close();
+    throw error;
+  }
+}
+
+export function readHead(db: Queries, partition: string) {
+  const row = first<{
+    applied_seq: bigint;
+    op_id: string | null;
+    entry_digest: string | null;
+  }>(
+    db,
+    sql`SELECT applied_seq,op_id,entry_digest FROM partition_head WHERE p=${identifier(partition)} COLLATE BINARY`,
+  );
+  return (
+    row && {
+      sequence: safeInteger(row.applied_seq, "partition_head.applied_seq"),
+      operationId: row.op_id,
+      entryDigest: row.entry_digest,
+    }
+  );
+}
+
+class NoChange extends Error {
+  readonly result: Decision;
+
+  constructor(result: Decision) {
+    super("Hub decision made no change");
+    this.result = result;
+  }
+}
+
+export type Mutate = (
+  partition: string,
+  alsoLock: readonly string[],
+  decide: (tx: Queries) => Decision,
+) => Decision;
+
+export function contention(error: unknown): Decision | undefined {
+  const native =
+    error instanceof Error && error.cause instanceof SQLiteError
+      ? error.cause
+      : error;
+  if (!(native instanceof SQLiteError)) return undefined;
+  const primary = native.errno & 0xff;
+  // SQLite puts the primary result in the low byte of an extended result.
+  if (primary !== 5 && primary !== 6) return undefined;
+  const refusal: Decision = {
+    ok: false,
+    code: "busy",
+    sqliteErrno: native.errno,
+    ...(native.code === undefined ? {} : { sqliteCode: native.code }),
+  };
+  // Keep the native failure (message, stack and outer query) reachable for
+  // diagnostics without changing the refusal's serialized shape.
+  Object.defineProperty(refusal, "cause", { value: error, enumerable: false });
+  return refusal;
+}
+
+/** SQLite's writer lock covers all partitions. Check the existing logical
+ * heads in the same order used to acquire them on a row-locking store. */
+export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
+  return (partition, alsoLock, decide) => {
+    const ordered = orderedPartitions([partition, ...alsoLock]);
+    try {
+      return db.transaction(
+        (tx) => {
+          let sequence: number | undefined;
+          for (const key of ordered) {
+            const head = readHead(tx, key);
+            if (!head) return refuse("missing-partition");
+            if (key === partition) sequence = head.sequence;
+          }
+          const result = decide(tx);
+          if (!result.ok || !result.changed) throw new NoChange(result);
+          const next = safeInteger(
+            (sequence ?? Number.NaN) + 1,
+            "next partition sequence",
+          );
+          tx.run(
+            sql`UPDATE partition_head SET applied_seq=${next},op_id=${randomUUID()},entry_digest=NULL WHERE p=${partition}`,
+          );
+          return result;
+        },
+        { behavior: "immediate" },
+      );
+    } catch (error) {
+      if (error instanceof NoChange) return error.result;
+      const refusal = contention(error);
+      if (refusal) return refusal;
+      throw error;
+    }
+  };
+}

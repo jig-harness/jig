@@ -4,6 +4,7 @@
 # gate-set job is a matrix of parts (JIG_GATES_PART in scripts/gates.ts): one
 # `checks` leg runs every stage but the tests, which reports in a couple of
 # minutes, and the `tests` legs run the test stage split into parallel shards.
+# Each leg prepares the shared protocol first.
 # The drive-pr and procedures suites are long too, so each runs in its own job
 # (the catalog's separate suites, read by scripts/gates.ts; a few reached
 # drive-pr tests run in gate-set's test legs instead of starting every shard);
@@ -256,8 +257,9 @@ jobs:
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
-          # the test files (scripts/gates.ts). Together the legs run every
-          # stage once.
+          # the test files (scripts/gates.ts). Each leg prepares the shared
+          # protocol. The checks leg runs the fast checks and the other
+          # stages such as build, and the test shards cover the test stage.
           JIG_GATES_PART: ${{ matrix.part }}
           # The live read-audit test fails here when strace is missing
           # instead of being skipped.
@@ -733,7 +735,8 @@ jobs:
   # its deadline. The slim probe selects the short path, where the required
   # job must confirm the same passing attempt again after it starts.
   gates:
-    needs: [areas, gate-set, drive-pr-suite, procedures-suite, formal-proofs, packages, mirror-runner]
+    needs:
+      [areas, gate-set, drive-pr-suite, procedures-suite, formal-proofs, packages, mirror-runner]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event.label.name != '' && github.event.label.name != 'ci:hold' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && needs.mirror-runner.outputs.passed_run == '' && 50 || 5 }}

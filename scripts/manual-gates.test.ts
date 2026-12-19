@@ -418,7 +418,12 @@ test("manual scoping respects explicit modes, CI, and a dispatched opt-out", () 
     )[0],
   ).toContain("--shard=1/2");
   expect(testNames(gateRun(true, undefined, root, {}))).toEqual([]);
-  expect(names(gateRun(false, "tests", root, {}))).toHaveLength(1);
+  const testsPart = gateRun(false, "tests", root, {});
+  expect(testNames(testsPart)).toHaveLength(1);
+  expect(names(testsPart)).toEqual([
+    "bun run --cwd packages/protocol generate",
+    ...testNames(testsPart),
+  ]);
 });
 
 test("explicit separate-suite exclusion cannot accidentally run the full suite", () => {
