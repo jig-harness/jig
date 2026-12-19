@@ -303,6 +303,19 @@ describe("package failures", () => {
     ]);
   });
 
+  test("turbo's failure summary stays a gap when turbo failed before any task recorded evidence", () => {
+    const result = extractPackageRun({
+      findings: [turboFailedFinding(1)],
+      evidence: [],
+      required,
+      ranStatus: 1,
+    });
+    expect(result.packages).toHaveLength(2);
+    expect(result.unparsed).toEqual([
+      "task-failed: turbo exited 1: at least one task failed",
+    ]);
+  });
+
   test("a finding's words are written as literal code, never as a live link", () => {
     const dir = tempDir("jig-literal-");
     recordPackageFailures(
