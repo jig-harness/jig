@@ -15,6 +15,7 @@ import {
   readDriverRecord,
   writeDriverRecord,
 } from "../scripts/lib/ledger-stop.ts";
+import { driveDb } from "../scripts/lib/state/db.ts";
 import { cloneId } from "../scripts/lib/state/ledger-mirror.ts";
 import { recordPersonStop } from "../scripts/lib/state/person-stop.ts";
 import {
@@ -129,6 +130,27 @@ describe("a drive a signal ends", () => {
       `beginShutdown(); await driverRuntime.settleOnSignal(false);`,
     );
     expectSpawnExit(r, 0);
+    expect(driverOf(s)).toMatchObject({
+      state: "running",
+      retained: expect.stringContaining("may still act"),
+    });
+  }, 60_000);
+
+  it("still publishes the retained ledger when its local record cannot be updated", async () => {
+    const s = driving();
+    const { db } = driveDb(s.leaf);
+    db.run(
+      "CREATE TRIGGER block_driver_update BEFORE UPDATE ON driver_records BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+    );
+    db.close();
+    const r = await asDriver(
+      s,
+      `beginShutdown(); await driverRuntime.settleOnSignal(false);`,
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stderr).toContain(
+      "retained decision could not be saved on this host",
+    );
     expect(driverOf(s)).toMatchObject({
       state: "running",
       retained: expect.stringContaining("may still act"),

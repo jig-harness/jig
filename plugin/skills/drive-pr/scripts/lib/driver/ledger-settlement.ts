@@ -538,6 +538,24 @@ async function withinMs(
     );
 }
 
+/** Keep or drop the retained decision on this host, reporting a local failure without refusing the ledger write. */
+function updateRetained(
+  stateDir: string,
+  pr: string,
+  started: string | undefined,
+  keep: boolean,
+): void {
+  if (started === undefined) return;
+  try {
+    if (keep) rememberRetained(stateDir, pr, started, RETAINED);
+    else forgetRetained(stateDir, pr, started);
+  } catch (error) {
+    console.error(
+      `ledger: PR #${pr}'s retained decision could not be ${keep ? "saved" : "dropped"} on this host (${failureText(error)}).`,
+    );
+  }
+}
+
 /** Tell the ledger's readers that this driver ended and kept its locks. */
 async function leaveRunning(
   pr: string,
@@ -546,19 +564,17 @@ async function leaveRunning(
   const stateDir = await resolveStateDir();
   // Kept on this host before the attempt, so the decision survives a write
   // that does not land: the next `--stop` or `--doctor` publishes it.
-  if (driver.started !== undefined)
-    rememberRetained(stateDir, pr, driver.started, RETAINED);
+  updateRetained(stateDir, pr, driver.started, true);
   const code = await writeRetainedHandoff(pr, driver, RETAINED);
   if (afterHandoff(code) === "refused") {
-    if (driver.started !== undefined)
-      forgetRetained(stateDir, pr, driver.started);
+    updateRetained(stateDir, pr, driver.started, false);
     console.error(
       `ledger: PR #${pr}'s locks are retained, since its pass may still act; its ledger is not this driver's to write now.`,
     );
     return;
   }
-  if (afterHandoff(code) === "label" && driver.started !== undefined)
-    forgetRetained(stateDir, pr, driver.started);
+  if (afterHandoff(code) === "label")
+    updateRetained(stateDir, pr, driver.started, false);
   console.error(
     `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act${afterHandoff(code) === "unwritten" ? " (the ledger could not be told so; its retained decision is kept for the next --stop or --doctor)" : ""}.`,
   );
