@@ -11,7 +11,7 @@ import {
   AUDIT_RESULTS_ENV,
 } from "../../tools/packages/audit-env.ts";
 import type { PackageTaskFailure } from "../../tools/packages/audit-record.ts";
-import { outcomes } from "../nightly/classify.ts";
+import { outcomes, type Summary } from "../nightly/classify.ts";
 
 /** Explicit override listing failed producer (job) names, for local runs. */
 export const FAILED_JOBS_ENV = "JIG_SELECTION_AUDIT_FAILED_JOBS";
@@ -34,6 +34,12 @@ export interface SelectionAuditRecord {
   step?: string;
   tests?: TestFailure[];
   packages?: PackageTaskFailure[];
+  /**
+   * Failures the producer saw but could not name as a test or package task
+   * (a test file that failed to load, a package finding it could not parse):
+   * evidence the full run failed beyond the entries listed.
+   */
+  gaps?: string[];
 }
 
 export type Env = Record<string, string | undefined>;
@@ -63,6 +69,93 @@ function writeRecord(
   writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 }
 
+/** The distinct failing tests of a parsed JUnit report, each attributed to `job`. */
+function failedTests(
+  report: ReturnType<typeof parseJunitReport>,
+  job: string | undefined,
+): TestFailure[] {
+  const seen = new Set<string>();
+  const tests: TestFailure[] = [];
+  for (const outcome of outcomes(report)) {
+    if (outcome.result !== "failed") continue;
+    const file = normalizePath(outcome.file);
+    const key = `${file}\0${outcome.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
+  }
+  return tests;
+}
+
+/**
+ * What the run's status, bun's closing summary and the JUnit report leave
+ * unexplained: an exit other than bun's status for failing tests, errors
+ * outside any test, and failures the report left out, which a test file that
+ * failed to load produces. `failedCases` counts the report's failed cases as
+ * bun counts them, duplicates of one name included. A caller that captured the
+ * output passes the summary, or null when none was found, which cannot be shown
+ * complete either; one that did not capture it passes nothing.
+ */
+function testRunGaps(
+  failedCases: number,
+  summary: Summary | null | undefined,
+  status: number | undefined,
+): string[] {
+  const gaps: string[] = [];
+  if (status !== undefined && status !== TEST_FAILURE_STATUS)
+    gaps.push(
+      `the suite exited ${status}, not ${TEST_FAILURE_STATUS}, the status of failing tests: it was stopped or crashed`,
+    );
+  else if (status !== undefined && failedCases === 0)
+    gaps.push(
+      `the suite exited ${status} but its report records no failing test`,
+    );
+  if (summary === undefined) return gaps;
+  if (summary === null)
+    return [...gaps, "bun's closing summary is missing from its output"];
+  if (summary.error > 0)
+    gaps.push(
+      `bun reported ${summary.error} error(s) outside any test, such as a test file that failed to load`,
+    );
+  if (summary.fail !== failedCases)
+    gaps.push(
+      `bun counted ${summary.fail} failure(s) but the report lists ${failedCases}`,
+    );
+  return gaps;
+}
+
+/** Parser text as one literal code span: the report posts it, and input text must not render as Markdown. */
+function literal(text: string): string {
+  return `\`${text.replace(/\s+/g, " ").replaceAll("`", "'").trim()}\``;
+}
+
+/** The status bun exits with when tests fail; any other exit is never explained by the report's tests. */
+const TEST_FAILURE_STATUS = 1;
+
+/** The report's failed cases with the gaps its content leaves, or the gap of its being unreadable. */
+function readReport(
+  junitPath: string,
+  job: string | undefined,
+): { tests: TestFailure[]; failedCases: number; gaps: string[] } {
+  try {
+    const report = parseJunitReport(readFileSync(junitPath, "utf8"));
+    return {
+      tests: failedTests(report, job),
+      failedCases: outcomes(report).filter((o) => o.result === "failed").length,
+      gaps: [],
+    };
+  } catch (error) {
+    swallow(error, "selection-audit: could not read the test report");
+    return {
+      tests: [],
+      failedCases: 0,
+      gaps: [
+        `the test report could not be read: ${literal(error instanceof Error ? error.message : String(error))}`,
+      ],
+    };
+  }
+}
+
 /**
  * Extract failing tests from a JUnit XML report and write them for the
  * selection audit. No-op when `JIG_SELECTION_AUDIT_RESULTS` is unset or empty.
@@ -71,33 +164,30 @@ function writeRecord(
 export function recordTestFailures(
   junitPath: string,
   env: Env = process.env,
+  summary?: Summary | null,
+  status?: number,
 ): void {
   const dir = env[AUDIT_RESULTS_ENV]?.trim();
   if (!dir) return;
   try {
-    const report = parseJunitReport(readFileSync(junitPath, "utf8"));
     const job =
       env[AUDIT_PRODUCER_ENV] ||
       env.JIG_NIGHTLY_JOB ||
       env.GITHUB_JOB ||
       undefined;
-    const seen = new Set<string>();
-    const tests: TestFailure[] = [];
-    for (const outcome of outcomes(report)) {
-      if (outcome.result !== "failed") continue;
-      const file = normalizePath(outcome.file);
-      const key = `${file}\0${outcome.name}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      tests.push({ file, name: outcome.name, ...(job ? { job } : {}) });
-    }
-    if (!tests.length) return;
+    const read = readReport(junitPath, job);
+    const gaps = [
+      ...read.gaps,
+      ...testRunGaps(read.failedCases, summary, status),
+    ];
+    if (!read.tests.length && !gaps.length) return;
     const step = env.GITHUB_ACTION || undefined;
     writeRecord(dir, "test-failures", {
       kind: "test-failures",
       ...(job ? { job } : {}),
       ...(step ? { step } : {}),
-      tests,
+      tests: read.tests,
+      ...(gaps.length ? { gaps } : {}),
     });
   } catch (error) {
     swallow(error, "selection-audit: could not record test failures");
