@@ -141,7 +141,11 @@ function setup(
     asked,
     text,
     settled: () => until(() => !fleet.root.querySelector("[aria-busy='true']")),
-    change(next: Partial<LiveState>, health?: Partial<ViewerHealthSummary>) {
+    change(
+      next: Partial<LiveState>,
+      health?: Partial<ViewerHealthSummary>,
+      hostId = options.hostId,
+    ) {
       const view = state.view;
       if (!view) throw new Error("Missing test view");
       state = { ...state, ...next };
@@ -150,7 +154,7 @@ function setup(
           ...state,
           view: { ...view, health: { ...view.health, ...health } },
         };
-      fleet.update(state, options.hostId);
+      fleet.update(state, hostId);
     },
   };
 }
@@ -438,6 +442,212 @@ test("a failed capacity read keeps the feed's hosts and waits before retrying", 
     expect(view.asked).toHaveLength(1);
     view.change({ now: NOW + 30_000 });
     expect(view.asked).toHaveLength(2);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("hosts only a page describes are read again while the feed stays quiet", async () => {
+  let usedSlots = 1;
+  const view = setup({ reply: () => ({ items: [{ ...mine, usedSlots }] }) });
+  const used = () => fact(view.fleet.root, "Slots in use");
+  try {
+    await view.settled();
+    expect(used()).toBe("1");
+    usedSlots = 4;
+    view.change({ now: NOW + 29_000 });
+    expect(view.asked).toHaveLength(1);
+    view.change({ now: NOW + 30_000 });
+    await until(() => used() === "4");
+    usedSlots = 2;
+    view.change({ phase: "offline", now: NOW + 31_000 });
+    view.change({ phase: "live", now: NOW + 32_000 });
+    await until(() => used() === "2");
+    expect(view.asked).toHaveLength(3);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a host that enrolls after an empty page appears", async () => {
+  let items: HostCapacityEntry[] = [];
+  const view = setup({ reply: () => ({ items }) });
+  try {
+    await view.settled();
+    expect(view.text()).toContain("No hosts to show.");
+    items = [mine];
+    view.change({}, { activeHosts: 1 });
+    await until(() => view.text().includes(mine.displayName));
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("health changes and filters never outrun the Hub's retry delay", async () => {
+  const view = setup({
+    reply: () => {
+      throw new ViewerError("rate-limited", undefined, 300_000);
+    },
+  });
+  try {
+    await until(() => view.text().includes("Host capacity unavailable."));
+    for (let step = 1; step <= 5; step += 1)
+      view.change({ now: NOW + step * 1_000 }, { activeHosts: step });
+    view.change({ now: NOW + 40_000 }, {}, mine.hostId);
+    expect(view.asked).toHaveLength(1);
+    expect(view.text()).toContain("Host capacity unavailable.");
+    view.change({ now: NOW + 300_000 }, {}, mine.hostId);
+    expect(view.asked).toHaveLength(2);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a failed filter read clears once the feed supplies the host", async () => {
+  const view = setup({
+    hostId: mine.hostId,
+    reply: () => {
+      throw new ViewerError("internal-defect");
+    },
+  });
+  try {
+    await until(() => view.text().includes("Host capacity unavailable."));
+    view.change({}, { hosts: [mine] });
+    expect(view.text()).toContain(mine.displayName);
+    expect(view.text()).not.toContain("Host capacity unavailable.");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("after a failed read a host the feed dropped is only last reported", async () => {
+  let fail = false;
+  const view = setup({
+    health: { hosts: [mine, shared] },
+    reply: () => {
+      if (fail) throw new ViewerError("internal-defect");
+      return { items: [mine, shared] };
+    },
+  });
+  try {
+    await view.settled();
+    fail = true;
+    view.change({}, { hosts: [mine] });
+    await until(() => view.text().includes("Host capacity unavailable."));
+    const tags = [...view.fleet.root.querySelectorAll(".host-card")].map(
+      (card) => card.querySelector(".tag")?.textContent,
+    );
+    expect(tags).toEqual(["Online", "Last reported online"]);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("an unknown grant reads as waiting, not as refused access", () => {
+  const view = setup();
+  try {
+    view.change({ authority: undefined, phase: "connecting", scopeEpoch: 1 });
+    expect(view.text()).toContain("Waiting for the Hub feed.");
+    expect(view.text()).not.toContain("Your access does not include");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a host hold counts down to its check, apart from a hold's age", async () => {
+  const idle = {
+    ...metrics,
+    completedAttempts: 0,
+    abortedAttempts: 0,
+    medianAttemptDurationMs: 0,
+  };
+  const view = setup({
+    health: {
+      hosts: [
+        {
+          ...mine,
+          metrics24h: idle,
+          circuitBreakerStates: [
+            {
+              dependency: "tracker-a",
+              state: "open",
+              opensUntilAtMs: NOW + 5 * minute,
+            },
+          ],
+        },
+      ],
+    },
+  });
+  try {
+    await view.settled();
+    expect(view.text()).toContain("tracker-a: Held. Next check in 5 min");
+    expect(view.text()).not.toContain("Held for");
+    expect(fact(view.fleet.root, "Median attempt")).toBe("No attempts");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("paging moves both ways and says when a lost cursor restarts it", async () => {
+  let lost = false;
+  const view = setup({
+    reply: (cursor) => {
+      if (!cursor) return { items: [mine], nextCursor: "page-two" };
+      if (lost) throw new ViewerError("cursor-invalid");
+      return { items: [shared] };
+    },
+  });
+  const press = (label: string) =>
+    [...view.fleet.root.querySelectorAll("button")]
+      .find((item) => item.textContent === label)
+      ?.click();
+  try {
+    await view.settled();
+    press("Next");
+    await until(() => view.text().includes(shared.displayName));
+    press("Previous");
+    expect(view.fleet.root.querySelector("nav")?.hidden).toBe(false);
+    await until(() => view.text().includes(mine.displayName));
+    lost = true;
+    press("Next");
+    await until(() => view.text().includes("restarted from its first page"));
+    await view.settled();
+    expect(view.text()).toContain("(cursor-invalid)");
+    expect(view.text()).toContain(mine.displayName);
+    expect(view.asked).toEqual([
+      undefined,
+      "page-two",
+      undefined,
+      "page-two",
+      undefined,
+    ]);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("the picker filters by route and keeps its other choices", async () => {
+  // The feed holds the chosen host, so choosing it sends no new read.
+  const view = setup({
+    health: { hosts: [shared] },
+    reply: () => ({ items: [mine, shared] }),
+  });
+  const picker = view.fleet.root.querySelector("select");
+  if (!picker) throw new Error("Missing host picker");
+  try {
+    await view.settled();
+    picker.value = shared.hostId;
+    picker.dispatchEvent(new Event("change"));
+    expect(location.hash).toBe(hostHref(shared.hostId));
+    view.change({}, {}, shared.hostId);
+    await view.settled();
+    expect(view.fleet.root.querySelectorAll(".host-card")).toHaveLength(1);
+    expect([...picker.options].map((option) => option.value)).toEqual([
+      "",
+      shared.hostId,
+      mine.hostId,
+    ]);
+    expect(view.asked).toHaveLength(1);
   } finally {
     view.fleet.dispose();
   }

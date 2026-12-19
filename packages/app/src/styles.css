@@ -376,7 +376,6 @@ kbd { color: var(--muted); font-size: 0.76em; font-weight: normal; }
 .host-heading { display: grid; gap: 6px; }
 .host-section { gap: 6px; border-top: 1px solid var(--line); padding-block-start: 10px; }
 .host-section h4 { margin: 0; font-size: 12px; font-weight: 680; }
-.results-panel > .notice + .host-cards { margin-block-start: 10px; }
 
 .palette {
   width: min(94vw, 560px);

@@ -4,7 +4,13 @@ import { Window } from "happy-dom";
 
 export function useDocument(): void {
   let window: Window;
-  const names = ["document", "Node", "HTMLElement", "location"] as const;
+  const names = [
+    "document",
+    "Node",
+    "HTMLElement",
+    "Event",
+    "location",
+  ] as const;
   const originals = names.map(
     (name) =>
       [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,

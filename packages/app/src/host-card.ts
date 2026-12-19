@@ -138,7 +138,7 @@ function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
         : opens == null
           ? "Held. Next check unknown"
           : opens > now
-            ? `Held for ${wait(opens, now)}`
+            ? `Held. Next check in ${wait(opens, now)}`
             : "Held. Check was due";
     list.append(h("li", "checking-text", `${breaker.dependency}: ${timing}`));
   }
@@ -156,12 +156,19 @@ function rollingResults(host: HostCapacityEntry): (HTMLElement | false)[] {
   const metrics = host.metrics24h;
   if (!metrics) return [h("p", "muted", "24-hour results unavailable")];
   const tokens = metrics.tokenSummary;
+  const attempts =
+    metrics.completedAttempts +
+    metrics.failedAttempts +
+    metrics.abortedAttempts;
   return [
     facts(
       ["Completed attempts", reported(metrics.completedAttempts)],
       ["Failed attempts", reported(metrics.failedAttempts)],
       ["Aborted attempts", reported(metrics.abortedAttempts)],
-      ["Median attempt", duration(metrics.medianAttemptDurationMs)],
+      [
+        "Median attempt",
+        attempts ? duration(metrics.medianAttemptDurationMs) : "No attempts",
+      ],
       ["Slot use", `${Math.round(metrics.slotUtilizationPct)}%`],
     ),
     tokens
