@@ -2148,7 +2148,7 @@ line acts on the value: `main`'s dispatcher does.
 | `workers` | mapping, below | none | the audit, for brief profiles | The one-shot worker roles of `main`'s `jig worker` |
 | other keys | any | none | nothing on this line | The dispatcher's own settings (`interval`, `notify`, `steward`, `load`, `priorities` and the rest), which this line neither checks nor refuses. [`main`'s page](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#the-machines-dispatch-file) lists them |
 
-Each entry of `accounts[]` is a subscription account or, with
+<a id="provider-accounts"></a>Each entry of `accounts[]` is a subscription account or, with
 `kind: provider`, a provider account. A key its kind does not take is refused.
 
 | Key of `accounts[]` | Kind | Type | Default | Read by | What it is |
