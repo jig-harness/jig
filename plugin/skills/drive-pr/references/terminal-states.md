@@ -2433,9 +2433,10 @@ load-bearing safety check that must not be an unbounded call.
 
 That universal claim is **mechanized, not asserted** —
 `__tests__/drive-pr-proc.test.ts` sweeps every `scripts/**/*.ts` under
-drive-pr and resolve-review-comments for a spawn of `gh` outside each root's
-sanctioned chokepoints, and asserts that no shell script (`.sh`) exists under
-either root. It is a test because, merely stated, a claim like this drifts:
+drive-pr and resolve-review-comments, and the shared modules those scripts
+call (`shared/drive/` and `shared/review-threads/`), for a spawn of `gh`
+outside the sanctioned chokepoints, and asserts that no shell script (`.sh`)
+exists under either root. It is a test because, merely stated, a claim like this drifts:
 one migration can leave a single read on raw `gh` while the documentation
 still claims otherwise, and a raw call degrades to an unbounded one wherever
 the platform has no `timeout` utility (stock macOS).
@@ -2443,8 +2444,11 @@ the platform has no `timeout` utility (stock macOS).
 Three properties make it a guard rather than a gesture:
 
 - **Only the chokepoints are exempt** — `shared/drive/proc.ts` for drive-pr, where
-  `ghCall()` carries the deadline; `lib/gh.ts` and `shared/drive/proc.ts` for
-  resolve-review-comments. Nothing else, `summary-findings.ts` included: it
+  `ghCall()` carries the deadline; `shared/review-threads/gh.ts` (the
+  straight-line scripts' spawn-print-exit helper) and `shared/drive/proc.ts`
+  (the polling scripts' deadline runner) for resolve-review-comments. Both
+  helpers now live in shared code, one source packaged at build time into
+  each installation. Nothing else, `summary-findings.ts` included: it
   goes through the chokepoint rather than a kill timer of its own over
   `Bun.spawn`, which would also make the documented `node` entry point
   unusable. A companion probe asserts the pattern matches each chokepoint's

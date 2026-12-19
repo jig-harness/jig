@@ -1,13 +1,13 @@
 // The local skills' scripts import across move groups only through shared code.
 //
-// The harness split moves the skills' execution scripts out of the plugin one
-// group of skills at a time, and the plugin's artifact is built without the
-// harness. A script that imports a module under another group's `scripts/`
-// ties the two groups together, and a plugin file (shared code, `jig gc`,
-// `jig budget`) that imports any skill's `scripts/` breaks when that skill
-// moves. This check fails on both, and on a skill directory with a `scripts/`
-// that the group table below does not name, so a new skill picks its group
-// before it lands.
+// A move group is a set of skills that move together, one group per move; the
+// groups are named in the table below. The plugin's shared code (`jig gc`,
+// `jig budget` included) imports nothing from a skill's tree, and a skill's
+// `scripts/` imports another group's files only through shared code. A file
+// that imports a module another group moves with ties the two groups
+// together. This check fails on both, on a skill the table lists twice, and
+// on a skill directory with a `scripts/` that the table does not name, so a
+// new skill picks its group before it lands.
 //
 // A module used by several groups lives under `plugin/shared/`; a module used
 // by one group lives in that group's own `scripts/`. There is no allow list.
@@ -77,6 +77,7 @@ const DIRECTORY_GROUPS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const SKILL_SCRIPTS = /^plugin\/skills\/([^/]+)\/scripts\//;
+const SKILL_FILE = /^plugin\/skills\/([^/]+)\//;
 
 const GROUP_OF_SKILL = new Map(
   Object.entries(SKILL_GROUPS).flatMap(([group, skills]) =>
@@ -87,6 +88,16 @@ const GROUP_OF_SKILL = new Map(
 /** The skill whose `scripts/` holds `path`, or `null`. */
 function skillScriptsOf(path: string): string | null {
   return SKILL_SCRIPTS.exec(path)?.[1] ?? null;
+}
+
+/** The skill whose tree holds `path`, or `null`. */
+function skillOf(path: string): string | null {
+  return SKILL_FILE.exec(path)?.[1] ?? null;
+}
+
+/** The move group of `skill`, or a group of its own when the table names none. */
+function groupOfSkill(skill: string): string {
+  return GROUP_OF_SKILL.get(skill) ?? `skill:${skill}`;
 }
 
 /**
@@ -127,16 +138,21 @@ function advice(from: string): { importer: string; remedy: string } {
 
 /** The finding for an edge that crosses a group boundary, or `null`. */
 function judgeEdge(edge: Edge): Finding | null {
-  const skill = skillScriptsOf(edge.to);
+  const skill = skillOf(edge.to);
   const from = placeOf(edge.from);
-  const to = placeOf(edge.to);
-  if (skill === null || from === null || from === to) return null;
+  if (skill === null || from === null) return null;
+  const to = groupOfSkill(skill);
+  if (from === to) return null;
   const { importer, remedy } = advice(from);
+  const what =
+    skillScriptsOf(edge.to) === null
+      ? `a file of the ${skill} skill`
+      : `a script of the ${skill} skill`;
   return {
     rule: RULE,
     file: edge.from,
     line: edge.line,
-    problem: `${importer} imports ${edge.to}, a script of the ${skill} skill (${to} group)`,
+    problem: `${importer} imports ${edge.to}, ${what} (${to} group)`,
     remedy,
   };
 }
@@ -170,7 +186,36 @@ export function unnamedSkills(paths: readonly string[]): Finding[] {
     }));
 }
 
+/** A finding for each skill the group table lists more than once. */
+export function duplicateMembers(
+  groups: Readonly<Record<string, readonly string[]>> = SKILL_GROUPS,
+): Finding[] {
+  const seen = new Map<string, string>();
+  const findings: Finding[] = [];
+  for (const [group, skills] of Object.entries(groups)) {
+    for (const skill of skills) {
+      const earlier = seen.get(skill);
+      if (earlier === undefined) {
+        seen.set(skill, group);
+        continue;
+      }
+      findings.push({
+        rule: GROUP_RULE,
+        file: "scripts/check-skill-groups.ts",
+        problem: `the ${skill} skill is in both the ${earlier} and ${group} groups`,
+        remedy: "list each skill in one group only",
+      });
+    }
+  }
+  return findings;
+}
+
 export function checkSkillGroups(root = "."): number {
+  const table = duplicateMembers();
+  if (table.length > 0) {
+    reportFindings(table);
+    return 1;
+  }
   let edges: Edge[];
   let paths: string[];
   try {
@@ -185,7 +230,7 @@ export function checkSkillGroups(root = "."): number {
     return 1;
   }
   console.log(
-    `${RULE}: OK — no skill script imports another move group's scripts, and plugin shared code, gc and budget import no skill's scripts`,
+    `${RULE}: OK — no skill script imports another move group's files, and plugin shared code, gc and budget import nothing from a skill`,
   );
   return 0;
 }

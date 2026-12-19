@@ -37,8 +37,9 @@ import {
 import {
   fakeForge,
   forgeComment,
-  ledgerBody,
-} from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+} from "../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-body.ts";
+
 import {
   type Ledger,
   ledgerFromState,

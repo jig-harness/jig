@@ -654,3 +654,33 @@ test("withRepoFilesCache memoizes snapshots inside its scope and stays live outs
   expect(inside.second).toEqual(["a.txt"]);
   expect(repoFiles(dir)).toEqual(["a.txt", "b.txt"]);
 });
+
+test("withImportGraphCache memoizes graphs inside its scope and stays live outside", async () => {
+  const { repositoryGraph, withImportGraphCache } = await import(
+    "./import-graph.ts"
+  );
+  const dir = mkdtempSync(join(tmpdir(), "jig-graph-cache-"));
+  roots.push(dir);
+  const retiring = "plugin/dispatch/lib/state.ts";
+  mkdirSync(join(dir, "plugin/shared"), { recursive: true });
+  mkdirSync(join(dir, "plugin/dispatch/lib"), { recursive: true });
+  writeFileSync(
+    join(dir, "plugin/shared/a.ts"),
+    'import { s } from "../dispatch/lib/state.ts";\nexport const a = s;\n',
+  );
+  writeFileSync(join(dir, retiring), "export const s = 1;\n");
+  const inside = withImportGraphCache(() => {
+    const first = repositoryGraph(dir).map((edge) => edge.from);
+    writeFileSync(
+      join(dir, "plugin/shared/b.ts"),
+      'import { s } from "../dispatch/lib/state.ts";\nexport const b = s;\n',
+    );
+    return { first, second: repositoryGraph(dir).map((edge) => edge.from) };
+  });
+  expect(inside.first).toEqual(["plugin/shared/a.ts"]);
+  expect(inside.second).toEqual(inside.first);
+  expect(repositoryGraph(dir).map((edge) => edge.from)).toEqual([
+    "plugin/shared/a.ts",
+    "plugin/shared/b.ts",
+  ]);
+});

@@ -6,23 +6,36 @@
 // `mock.module(…)` with a relative literal path. A path the code assembles at
 // run time is not seen, and a source file that does not parse, or that is a
 // link, stops a check (exit 2) rather than pass unread.
-import { lstatSync } from "node:fs";
-import { join, posix } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { lstatSync, statSync } from "node:fs";
+import { join, posix, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { readRegularFile, repoFiles } from "../lib/files.ts";
 import { type AstNode, isNode } from "./check-throws.ts";
 
 export const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+
+// Bun's local ESM resolution order (bun.com/docs/runtime/module-resolution):
+// the exact path, then the path with each extension appended, then the
+// TypeScript remap of an explicit JavaScript extension.
 const EXTENSIONS = [
-  "",
-  ".ts",
   ".tsx",
-  ".mts",
-  ".cts",
-  ".js",
   ".jsx",
+  ".mts",
+  ".ts",
   ".mjs",
+  ".js",
+  ".cts",
   ".cjs",
+  ".json",
+];
+
+/** The TypeScript siblings Bun tries, in order, for an explicit JS extension. */
+const REMAPPED: ReadonlyArray<readonly [string, readonly string[]]> = [
+  [".js", [".ts", ".tsx"]],
+  [".jsx", [".ts", ".tsx"]],
+  [".mjs", [".mts"]],
+  [".cjs", [".cts"]],
 ];
 
 /** One import of a file: the path it names and its line. */
@@ -161,11 +174,20 @@ export function resolveImport(
   files: ReadonlySet<string>,
 ): string | null {
   const base = posix.normalize(posix.join(posix.dirname(from), specifier));
+  if (files.has(base)) return base;
   for (const extension of EXTENSIONS) {
     const candidate = `${base}${extension}`;
     if (files.has(candidate)) return candidate;
   }
-  for (const extension of EXTENSIONS.slice(1)) {
+  for (const [fromExtension, siblings] of REMAPPED) {
+    if (!base.endsWith(fromExtension)) continue;
+    const stem = base.slice(0, -fromExtension.length);
+    for (const extension of siblings) {
+      const candidate = `${stem}${extension}`;
+      if (files.has(candidate)) return candidate;
+    }
+  }
+  for (const extension of EXTENSIONS) {
     const candidate = `${base}/index${extension}`;
     if (files.has(candidate)) return candidate;
   }
@@ -199,19 +221,43 @@ export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Whether a path's link hides code from the graph: a source file's link, or a link to a directory or to nothing. */
+function linkedPath(root: string, path: string): boolean {
+  if (!lstatSync(join(root, path)).isSymbolicLink()) return false;
+  if (SOURCE.test(path)) return true;
+  const target = statSync(join(root, path), { throwIfNoEntry: false });
+  return target === undefined || !target.isFile();
+}
+
+const graphCache = new AsyncLocalStorage<Map<string, Edge[]>>();
+
+/**
+ * Memoize `repositoryGraph()` across the checks invoked within `run`.
+ * Outside this scope `repositoryGraph()` reads live state from disk.
+ */
+export function withImportGraphCache<T>(run: () => T): T {
+  if (graphCache.getStore() !== undefined) return run();
+  return graphCache.run(new Map<string, Edge[]>(), run);
+}
+
 /**
  * The import graph of the repository under `root`, or the reason it cannot be
  * read: a source file that is a link would read as the area it sits in while
- * reaching another, so it stops the check.
+ * reaching another, and a link to a directory or to nothing would hide the
+ * tree behind it from the walk, so either stops the check.
  */
 export function repositoryGraph(root: string): Edge[] {
-  const paths = repoFiles(root);
-  const linked = paths.find(
-    (path) => SOURCE.test(path) && lstatSync(join(root, path)).isSymbolicLink(),
-  );
+  const cache = graphCache.getStore();
+  const key = resolve(root);
+  const cached = cache?.get(key);
+  if (cached !== undefined) return [...cached];
+  const paths = repoFiles(root, { everyEntry: true });
+  const linked = paths.find((path) => linkedPath(root, path));
   if (linked !== undefined)
     throw new UnreadableSource(
-      `${linked} is a link; replace it with a regular file`,
+      `${linked} is a link; replace it with a regular file or directory`,
     );
-  return importGraph(paths, (path) => readRegularFile(join(root, path)));
+  const edges = importGraph(paths, (path) => readRegularFile(join(root, path)));
+  cache?.set(key, edges);
+  return [...edges];
 }

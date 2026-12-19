@@ -151,7 +151,7 @@ const ACCEPTANCE_BLOCKS: Record<
   "ACCEPT-WITH-FOLLOWUPS": {
     verdict: "followups_required",
     reason:
-      "The epic's newest acceptance verdict is ACCEPT-WITH-FOLLOWUPS, which does not close it. Settle the follow-ups with epic-sweep.ts --settle-followups, remove the status-page entries, then run a fresh /jig:accept-epic: its clean ACCEPT closes the epic via epic-sweep.ts --close-accepted. Leave the epic open.",
+      "The epic's newest acceptance verdict is ACCEPT-WITH-FOLLOWUPS, which does not close it. Remove the status-page entries in a pull request and merge it, then settle the follow-ups with epic-sweep.ts --settle-followups, then run a fresh /jig:accept-epic: its clean ACCEPT closes the epic via epic-sweep.ts --close-accepted. Leave the epic open.",
   },
 };
 

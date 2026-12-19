@@ -725,9 +725,10 @@ grant as `/jig:orchestrate`:
      `epic-sweep.ts --close-accepted` with its content-bound scope input to
      close the epic.
    - On `ACCEPT-WITH-FOLLOWUPS`: present the tails and plan/roadmap leftovers;
-     on confirmation, run `epic-sweep.ts --settle-followups`, hand the
-     status-page cleanup to a pull request, and ensure a fresh acceptance
-     pass runs (`jig send ... accept` when the watermark did not move), as
+     on confirmation, hand the status-page cleanup to a pull request and merge
+     it before the tails are settled, run `epic-sweep.ts --settle-followups`,
+     and ensure a fresh acceptance pass runs (`jig send ... accept` when the
+     watermark did not move), as
      [Closing an `ACCEPT-WITH-FOLLOWUPS` epic](#closing-an-accept-with-followups-epic)
      describes; only that pass's clean `ACCEPT` is closed.
    - On `REJECT`: present each unmet criterion and proposed gap sub-issues for

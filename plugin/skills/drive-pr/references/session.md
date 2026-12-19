@@ -445,8 +445,9 @@ spawned the child. On Windows, tree enumeration uses the native process
 provider through PowerShell. The
 resolve-review-comments scripts the loop invokes (`await-round.ts`,
 `converge.ts`, `reply-to-thread.ts`, `list-unresolved-threads.ts`,
-`resolve-thread.ts`) are TypeScript too and get the same guarantee from that
-skill's own chokepoints (`lib/gh.ts`, `shared/drive/proc.ts`). Every deadline ends
+`resolve-thread.ts`) are TypeScript too and get the same guarantee from the
+shared chokepoints their scripts import (`shared/review-threads/gh.ts`,
+`shared/drive/proc.ts`). Every deadline ends
 the process **group** on POSIX, or the captured process identities on Windows:
 the caller is waiting on the pipe, not on the command,
 so a surviving descendant keeps it blocked no matter what happened to the

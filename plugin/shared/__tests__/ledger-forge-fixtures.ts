@@ -42,13 +42,20 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
-import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
-import { type Ledger, renderLedger } from "../scripts/lib/state/ledger.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
+import { gitIdentityEnv } from "../drive/proc.ts";
 import { copyEmptyRepo } from "./scratch-repo-templates.ts";
 
-export const SCRIPTS = join(import.meta.dir, "..", "scripts");
+/** The drive-pr skill's scripts, which the fake forge's suites run. */
+export const SCRIPTS = join(
+  import.meta.dir,
+  "..",
+  "..",
+  "skills",
+  "drive-pr",
+  "scripts",
+);
 
 const FAKE_GH = `#!/usr/bin/env bun
 const fs = require("node:fs");
@@ -253,12 +260,6 @@ export function forgeComment(
     author_association: association,
     updated_at: "2026-10-01T11:00:00Z",
   };
-}
-
-export function ledgerBody(ledger: Ledger): string {
-  const r = renderLedger(ledger);
-  if ("error" in r) throw new Error(r.error);
-  return r.body;
 }
 
 /** The environment every child of the suite starts from, minus inherited drive and git state. */

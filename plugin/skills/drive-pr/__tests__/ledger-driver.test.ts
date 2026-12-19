@@ -23,8 +23,8 @@ import {
   driverEnv,
   fakeForge,
   forgeComment,
-  ledgerBody,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
+import { ledgerBody } from "./ledger-body.ts";
 
 const DRIVER = JSON.stringify(join(SCRIPTS, "lib", "driver", "ledger.ts"));
 const LEDGER = JSON.stringify(join(SCRIPTS, "lib", "state", "ledger.ts"));

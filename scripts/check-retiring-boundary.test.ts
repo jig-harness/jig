@@ -113,6 +113,50 @@ describe("what counts as an import", () => {
     );
   });
 
+  test("resolves as Bun's local ESM resolver does: extension order, remapping and appended extensions", () => {
+    const both = new Set(["a/b/view.ts", "a/b/view.tsx"]);
+    expect(resolveImport("a/b/x.ts", "./view", both)).toBe("a/b/view.tsx");
+    expect(resolveImport("a/b/x.ts", "./view.js", both)).toBe("a/b/view.ts");
+    expect(resolveImport("a/b/x.ts", "./view.jsx", both)).toBe("a/b/view.ts");
+    expect(
+      resolveImport("a/b/x.ts", "./view.js", new Set(["a/b/view.tsx"])),
+    ).toBe("a/b/view.tsx");
+    expect(
+      resolveImport("a/b/x.ts", "./view.mjs", new Set(["a/b/view.mts"])),
+    ).toBe("a/b/view.mts");
+    expect(
+      resolveImport("a/b/x.ts", "./view.cjs", new Set(["a/b/view.cts"])),
+    ).toBe("a/b/view.cts");
+    expect(
+      resolveImport("a/b/x.ts", "./view.world", new Set(["a/b/view.world.ts"])),
+    ).toBe("a/b/view.world.ts");
+    expect(resolveImport("a/b/x.ts", "./d", new Set(["a/b/d/index.ts"]))).toBe(
+      "a/b/d/index.ts",
+    );
+    expect(resolveImport("a/b/x.ts", "./d", new Set(["a/b/d/index.tsx"]))).toBe(
+      "a/b/d/index.tsx",
+    );
+  });
+
+  test("fails on a kept import whose path reaches a retiring file only through Bun's resolution", () => {
+    const dir = scratch({
+      [KEPT]:
+        'import { s } from "../../../../dispatch/lib/state.js";\nexport const a = s;\n',
+      [RETIRING]: "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    expect(checkRetiringBoundary(dir)).toBe(1);
+  });
+
+  test("fails on an extensionless import whose .tsx file reaches the retiring area", () => {
+    const dir = scratch({
+      [KEPT]: 'export { s } from "../../../../dispatch/lib/view";\n',
+      "plugin/dispatch/lib/view.jsx": "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    expect(checkRetiringBoundary(dir)).toBe(1);
+  });
+
   test("names the areas the program retires and nothing else", () => {
     for (const path of [
       "plugin/dispatch/lib/state.ts",
@@ -306,6 +350,20 @@ describe("the check", () => {
     expect(checkRetiringBoundary(linked)).toBe(2);
     const broken = scratch({ [KEPT]: "import {\n", [ALLOW_FILE]: "" });
     expect(checkRetiringBoundary(broken)).toBe(2);
+  });
+
+  test("cannot check a tree with a linked directory in its checked scope", () => {
+    const dir = scratch({
+      [KEPT]: "export const a = 1;\n",
+      [RETIRING]: "export const s = 1;\n",
+      [ALLOW_FILE]: "",
+    });
+    mkdirSync(join(dir, "plugin/skills/x/scripts"), { recursive: true });
+    symlinkSync(
+      join(dir, "plugin/dispatch/lib"),
+      join(dir, "plugin/skills/x/scripts/linked"),
+    );
+    expect(checkRetiringBoundary(dir)).toBe(2);
   });
 
   test("reports the line of the path, not of the keyword", () => {

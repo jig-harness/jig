@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   checkSkillGroups,
+  duplicateMembers,
   judgeEdges,
   placeOf,
   SKILL_GROUPS,
@@ -78,9 +79,23 @@ describe("the edges", () => {
           to: DO_ITEM,
           line: 1,
         },
-        { from: DRIVE, to: "plugin/skills/do-item/SKILL.ts", line: 1 },
+        { from: DO_ITEM, to: "plugin/skills/followup/SKILL.md", line: 1 },
       ]),
     ).toEqual([]);
+  });
+
+  test("flags an import into another skill outside its scripts/", () => {
+    const findings = judgeEdges([
+      { from: DRIVE, to: "plugin/skills/do-item/SKILL.ts", line: 1 },
+      { from: DRIVE, to: "plugin/skills/do-item/__tests__/b.test.ts", line: 2 },
+      {
+        from: "plugin/shared/__tests__/a.test.ts",
+        to: "plugin/skills/drive-pr/__tests__/fixtures.ts",
+        line: 3,
+      },
+    ]);
+    expect(findings.map((f) => f.line)).toEqual([1, 2, 3]);
+    expect(findings[2]?.problem).toContain("a file of the drive-pr skill");
   });
 
   test("flags shared, gc and budget code that import any skill's scripts", () => {
@@ -89,8 +104,13 @@ describe("the edges", () => {
       { from: "plugin/shared/__tests__/a.test.ts", to: DRIVE, line: 3 },
       { from: "plugin/gc/a.ts", to: DRIVE, line: 4 },
       { from: "plugin/budget/a.ts", to: DO_ITEM, line: 5 },
+      {
+        from: "plugin/shared/a.ts",
+        to: "plugin/skills/do-item/SKILL.md",
+        line: 6,
+      },
     ]);
-    expect(findings.map((f) => f.line)).toEqual([2, 3, 4, 5]);
+    expect(findings.map((f) => f.line)).toEqual([2, 3, 4, 5, 6]);
   });
 
   test("keeps the retiring group apart in both directions", () => {
@@ -105,6 +125,17 @@ describe("the edges", () => {
 });
 
 describe("the group table", () => {
+  test("flags a skill the table lists in more than one group", () => {
+    const [finding, ...rest] = duplicateMembers({
+      one: ["x", "y"],
+      two: ["y", "z"],
+      three: ["x"],
+    });
+    expect(rest).toHaveLength(1);
+    expect(finding?.problem).toContain("both the one and two groups");
+    expect(duplicateMembers(SKILL_GROUPS)).toEqual([]);
+  });
+
   test("flags a skill with scripts/ that no group names", () => {
     const [finding] = unnamedSkills([
       DRIVE,
@@ -141,6 +172,16 @@ describe("the check", () => {
       {
         "plugin/shared/a.ts":
           'import { b } from "../skills/do-item/scripts/b.ts";\nexport const a = b;\n',
+        [DO_ITEM]: "export const b = 1;\n",
+      },
+      {
+        "plugin/shared/__tests__/a.test.ts":
+          'import { f } from "../../skills/drive-pr/__tests__/fixtures.ts";\nexport const g = f;\n',
+        "plugin/skills/drive-pr/__tests__/fixtures.ts": "export const f = 1;\n",
+      },
+      {
+        [DRIVE]:
+          'import { b } from "../../do-item/scripts/b.js";\nexport const a = b;\n',
         [DO_ITEM]: "export const b = 1;\n",
       },
       { "plugin/skills/brand-new/scripts/x.ts": "export const x = 1;\n" },

@@ -22,7 +22,7 @@ import {
   type FakeForge,
   fakeForge,
   forgeComment,
-} from "./ledger-forge-fixtures.ts";
+} from "../../../shared/__tests__/ledger-forge-fixtures.ts";
 import { MERGE_READY, OPENER } from "../scripts/lib/announce.ts";
 import {
   CLAIM_MARKER,

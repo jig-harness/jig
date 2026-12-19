@@ -6,7 +6,7 @@ import { cloneId } from "../../skills/drive-pr/scripts/lib/state/ledger-mirror.t
 import { cloneKey } from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
 import { worktreePathKey } from "../../skills/drive-pr/scripts/lib/state/actor.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { forgeComment } from "../../shared/__tests__/ledger-forge-fixtures.ts";
 import { claimBody } from "../../shared/records/forge-claims.ts";
 import { localWriter } from "../../shared/records/writer.ts";
 import { currentIso } from "../../shared/time.ts";

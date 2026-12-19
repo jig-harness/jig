@@ -32,7 +32,7 @@ import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { gitIdentityEnv } from "../../../shared/drive/proc.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
-import { copyEmptyRepo } from "./scratch-repo-templates.ts";
+import { copyEmptyRepo } from "../../../shared/__tests__/scratch-repo-templates.ts";
 import { commitPolicyBase } from "../../../../lib/test-helpers/policy-base.ts";
 
 export const SCRIPTS = join(import.meta.dir, "..", "scripts");
