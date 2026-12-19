@@ -11,7 +11,10 @@ import {
   withoutLeakyGitEnv,
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import type { GhTransport } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
-import { extractPackageRun } from "../../tools/packages/audit-record.ts";
+import {
+  extractPackageRun,
+  turboFailedFinding,
+} from "../../tools/packages/audit-record.ts";
 import type { ComputedSelection } from "./compare.ts";
 import { cleanupTemporary, tempDir } from "./audit-fixtures.ts";
 import {
@@ -254,6 +257,49 @@ describe("package failures", () => {
     expect(result.packages).toHaveLength(1);
     expect(result.unparsed).toEqual([
       "evidence-unreadable: an evidence file cannot be read as evidence: x.json",
+    ]);
+  });
+
+  test("turbo's failure summary is explained by the failed task, not a gap", () => {
+    const result = extractPackageRun({
+      findings: [turboFailedFinding(1)],
+      evidence: [
+        {
+          package: "@jig/hub",
+          task: "replay",
+          inputDigest: "d",
+          status: "failed",
+          cases: 1,
+          skipped: 0,
+        },
+      ],
+      required,
+      ranStatus: 1,
+    });
+    expect(result.packages.map((p) => `${p.package}#${p.task}`)).toEqual([
+      "@jig/hub#replay",
+      "@jig/hub-tunnel#replay",
+    ]);
+    expect(result.unparsed).toEqual([]);
+  });
+
+  test("turbo's failure summary stays a gap when no task failure explains it", () => {
+    const passed = required.map((key) => ({
+      ...key,
+      inputDigest: "d",
+      status: "passed" as const,
+      cases: 1,
+      skipped: 0,
+    }));
+    const result = extractPackageRun({
+      findings: [turboFailedFinding(1)],
+      evidence: passed,
+      required,
+      ranStatus: 1,
+    });
+    expect(result.packages).toEqual([]);
+    expect(result.unparsed).toEqual([
+      "task-failed: turbo exited 1: at least one task failed",
     ]);
   });
 

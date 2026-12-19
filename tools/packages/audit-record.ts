@@ -21,6 +21,27 @@ export interface PackageTaskFailure {
   problem: string;
 }
 
+/** The rule of the run's summary finding when turbo exits non-zero. */
+const TURBO_FAILED_RULE = "task-failed";
+
+/**
+ * The summary finding `tools/packages/check.ts` adds when turbo exits
+ * non-zero. It names no task: the failed tasks are read from the evidence and
+ * the other findings.
+ */
+export function turboFailedFinding(status: number): Finding {
+  return {
+    rule: TURBO_FAILED_RULE,
+    problem: `turbo exited ${status}: at least one task failed`,
+    remedy: "read the task output above, fix it and rerun",
+  };
+}
+
+/** Whether a finding is the run's summary of turbo's exit, naming no task. */
+function isTurboSummary(finding: Finding): boolean {
+  return finding.rule === TURBO_FAILED_RULE && !findingTask(finding);
+}
+
 /** A task a finding names by its structured task identity, when it has one. */
 function findingTask(finding: Finding): EvidenceKey | undefined {
   return typeof finding.package === "string" && typeof finding.task === "string"
@@ -123,7 +144,8 @@ interface PackageRun {
 /**
  * The failed tasks of a package-check run, and the task failures it reported
  * that no task could be read from: each of those is a failure the audit cannot
- * compare, so it is recorded rather than dropped.
+ * compare, so it is recorded rather than dropped. Turbo's exit summary is one
+ * of them only when no failed task explains a non-zero exit.
  */
 export function extractPackageRun(input: PackageRun): {
   packages: PackageTaskFailure[];
@@ -136,12 +158,21 @@ export function extractPackageRun(input: PackageRun): {
     if (!byKey.has(id)) byKey.set(id, entry);
   };
   collectEvidenceFailures(input.evidence, add);
+  const summaries: Finding[] = [];
   for (const finding of input.findings) {
+    if (isTurboSummary(finding)) {
+      summaries.push(finding);
+      continue;
+    }
     const failure = findingToFailure(finding, input.required);
     if ("unparsed" in failure) unparsed.add(failure.unparsed);
     else add(failure);
   }
   collectUnpassedRequired(input.evidence, input.required, input.ranStatus, add);
+  if (input.ranStatus !== 0 && byKey.size === 0) {
+    const summary = summaries[0] ?? turboFailedFinding(input.ranStatus);
+    unparsed.add(`${summary.rule}: ${summary.problem}`);
+  }
   return {
     packages: [...byKey.values()].sort((a, b) =>
       keyId(a) < keyId(b) ? -1 : keyId(a) > keyId(b) ? 1 : 0,
