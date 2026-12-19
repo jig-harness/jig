@@ -78,13 +78,17 @@ export function safeInteger(
   return number;
 }
 
+export function isIdentifier(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    !value.includes("\0") &&
+    value.isWellFormed()
+  );
+}
+
 export function identifier(value: string): string {
-  if (
-    typeof value !== "string" ||
-    !value ||
-    value.includes("\0") ||
-    !value.isWellFormed()
-  )
+  if (!isIdentifier(value))
     throw new HubStorageError("invalid-input", "invalid Hub identifier");
   return value;
 }

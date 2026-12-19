@@ -403,7 +403,7 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
   const delivery = {
     partition: position.partition,
     target: position.target,
-    receivedAtMs: 160,
+    receivedAtMs: 100,
     bodyDigest: `sha256:${"a".repeat(64)}`,
     authenticatedIdentity: "delivery",
     providerDeliveryId: "hint",
@@ -437,16 +437,21 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
     ok: false,
     code: "stale-evidence",
   });
+  expect(store.pendingSourceRefresh(hint)).toEqual(hint);
   expect(store.applySourceInvalidation(hint)).toEqual(accepted);
+  expect(store.pendingSourceRefresh(hint)).toEqual(hint);
   expect(
     store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
   ).toEqual(unchanged);
   expect(
-    store.recordSourceObservation({
-      ...trusted,
-      kind: "tracker",
-      observation: { ...observation, observedAtMs: 170 },
-    }),
+    store.recordSourceObservation(
+      {
+        ...trusted,
+        kind: "tracker",
+        observation,
+      },
+      hint,
+    ),
   ).toEqual(accepted);
   expect(
     store.recordSourceObservation({ ...trusted, kind: "tracker", observation }),
@@ -471,7 +476,7 @@ test("applies source invalidations in order, and webhook hints cannot authorize 
         "SELECT json_extract(delta, '$.observedAtMs') AS observed FROM invalidation WHERE watermark=3",
       )
       .get(),
-  ).toEqual({ observed: 170 });
+  ).toEqual({ observed: 100 });
   expect(store.nextSourceInvalidation(position.partition)).toBeUndefined();
 });
 
@@ -744,7 +749,18 @@ test("trusted source revisions can confirm equal or newer connector hints", () =
         ...confirmation,
         observation: { ...observation, observedAtMs: 126 },
       }),
-    ).toEqual(accepted);
+    ).toEqual(unchanged);
+    expect(store.recordSourceObservation(confirmation, hint)).toEqual(
+      unchanged,
+    );
+    const refresh = store.pendingSourceRefresh(hint);
+    expect(refresh).toEqual({ ...hint, watermark: 3 });
+    expect(store.recordSourceObservation(confirmation, refresh)).toEqual(
+      accepted,
+    );
+    expect(store.recordSourceObservation(confirmation, refresh)).toEqual(
+      unchanged,
+    );
   }
 });
 

@@ -341,6 +341,20 @@ export function sourceEvidenceMatches(
   );
 }
 
+function latestRefreshHint(tx: Queries, partition: string, target: string) {
+  const hint = first<{ watermark: bigint }>(
+    tx,
+    sql`SELECT i.watermark FROM source_fence AS f JOIN invalidation AS i
+      ON i.p=f.p AND i.target=f.target AND i.watermark=f.latest
+    WHERE f.p=${partition} AND f.target=${target}
+      AND CASE WHEN json_valid(i.delta) THEN
+        json_extract(i.delta,'$.kind')='delivery'
+        OR json_extract(i.delta,'$.trust')='connector'
+      END`,
+  );
+  return hint && safeInteger(hint.watermark, "refresh hint watermark", 1);
+}
+
 export function sourceOperations(db: Queries, mutate: Mutate) {
   return {
     nextSourceInvalidation(partition: string): SourcePosition | undefined {
@@ -360,7 +374,22 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
       );
     },
 
-    recordSourceObservation(input: SourceObservation) {
+    // Capture before the trusted source read, including for an already applied hint.
+    pendingSourceRefresh(
+      binding: Pick<SourcePosition, "partition" | "target">,
+    ): SourcePosition | undefined {
+      const partition = checkSourcePartition(binding.partition);
+      const target = identifier(binding.target);
+      const watermark = latestRefreshHint(db, partition, target);
+      return watermark === undefined
+        ? undefined
+        : { partition, target, watermark };
+    },
+
+    recordSourceObservation(
+      input: SourceObservation,
+      refresh?: SourcePosition,
+    ) {
       const { partition, target, entity } = sourceKeys(input);
       const trust = sourceTrust(input.trust);
       const coverage = sourceCoverage(input.coverage);
@@ -410,14 +439,22 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
         coverage,
       };
       return mutate(partition, [], (tx) => {
+        if (
+          refresh &&
+          (trust !== "trusted" ||
+            refresh.partition !== partition ||
+            refresh.target !== target ||
+            safeInteger(refresh.watermark, "refresh hint watermark", 1) !==
+              latestRefreshHint(tx, partition, target))
+        )
+          return unchanged;
         const prior = first<{
           revision: bigint;
           details: string;
-          observed_ms: bigint;
           same_content: bigint;
         }>(
           tx,
-          sql`SELECT revision,details,observed_ms,
+          sql`SELECT revision,details,
             CASE WHEN json_valid(details) THEN
               json_remove(details,'$.observation.observedAtMs') =
               json_remove(${body},'$.observation.observedAtMs')
@@ -436,36 +473,7 @@ export function sourceOperations(db: Queries, mutate: Mutate) {
           );
           if (revision !== sourceRevision) return unchanged;
           if (trust === "trusted" && prior.same_content === 1n) {
-            // Revision orders source content. The hint's clock orders the reread.
-            const hint = first<{ hint_ms: bigint | null }>(
-              tx,
-              sql`SELECT CASE
-                WHEN json_extract(i.delta,'$.kind')='delivery' THEN (
-                  SELECT occurred_ms FROM event_record
-                  WHERE p=i.p AND family='delivery' AND revision=1 AND binding=i.target
-                    AND entity=json_extract(i.delta,'$.entity')
-                )
-                WHEN json_extract(i.delta,'$.trust')='connector' THEN (
-                  SELECT observed_ms FROM observation
-                  WHERE p=i.p AND binding=i.target AND source=json_extract(i.delta,'$.kind')
-                    AND revision=json_extract(i.delta,'$.sourceRevision')
-                    AND event_id IN ('connector:' || json_extract(i.delta,'$.entity'),
-                      json_extract(i.delta,'$.entity'))
-                    AND CASE WHEN json_valid(details) THEN json_extract(details,'$.trust') END='connector'
-                  ORDER BY (event_id='connector:' || json_extract(i.delta,'$.entity')) DESC LIMIT 1
-                )
-              END AS hint_ms FROM source_fence AS f JOIN invalidation AS i
-                ON i.p=f.p AND i.target=f.target AND i.watermark=f.latest
-              WHERE f.p=${partition} AND f.target=${target} AND json_valid(i.delta)`,
-            );
-            if (
-              !hint ||
-              hint.hint_ms === null ||
-              observedAtMs <= safeInteger(hint.hint_ms, "source hint time") ||
-              observedAtMs <=
-                safeInteger(prior.observed_ms, "prior observation time")
-            )
-              return unchanged;
+            if (!refresh) return unchanged;
             addInvalidation(
               tx,
               partition,

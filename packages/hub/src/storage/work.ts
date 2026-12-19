@@ -6,6 +6,7 @@ import {
   first,
   HubStorageError,
   identifier,
+  isIdentifier,
   orderedPartitions,
   type Mutate,
   type Queries,
@@ -159,26 +160,13 @@ function offerBody(input: WorkOffer) {
 
 function storedTargetId(kind: string, id: unknown): id is string {
   if (typeof id !== "string" || !id) return false;
-  let value: unknown;
-  try {
-    value = JSON.parse(id);
-  } catch {
-    return false;
-  }
-  if (!Array.isArray(value) || value.some((part) => typeof part !== "string"))
-    return false;
-  const parts = value as string[];
+  const parts = parseStoredJson(id);
+  if (!Array.isArray(parts) || !parts.every(isIdentifier)) return false;
   if (kind === "branch") {
     if (parts.length !== 3) return false;
     const ref = parts[2];
     if (!ref?.startsWith("refs/heads/") || ref === "refs/heads/") return false;
   } else if (parts.length !== 2) return false;
-  if (parts.some((part) => !part)) return false;
-  try {
-    parts.forEach(identifier);
-  } catch {
-    return false;
-  }
   return canonicalJson(parts) === id;
 }
 

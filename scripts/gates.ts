@@ -6,9 +6,9 @@
 // broken link is reported at the start of a run, not after the suite.
 // `--fast` runs the protocol preparation and those fast stages, for the
 // pre-push hook (lefthook.yml); CI runs the full set as two parts at once
-// (`JIG_GATES_PART`): `checks` runs every stage except the tests,
-// and `tests` runs the tests. Both parts prepare the shared
-// protocol first.
+// (`JIG_GATES_PART`): `checks` runs the fast checks and the remaining
+// stages such as build. The `tests` part runs the test stage. Both parts
+// prepare the shared protocol first.
 //
 // Every stage reports. The stages are independent, so a failing one does not
 // end the run: each remaining stage still runs, the run ends with the list of
