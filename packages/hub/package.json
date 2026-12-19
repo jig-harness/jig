@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@jig/protocol": "workspace:*"
+    "@jig/protocol": "workspace:*",
+    "@logtape/logtape": "2.4.2"
   },
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",
