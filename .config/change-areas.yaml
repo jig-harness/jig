@@ -777,7 +777,7 @@ areas:
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/packages/ ./tools/design/"
+      ownTests: "bun run test ./tools/packages/ ./tools/design/ ./tools/formal/"
 
   package-app:
     title: "Stand-in hub app package"
@@ -901,14 +901,25 @@ areas:
         command: "bun tools/formal/check-formal.ts --write"
         check: "bun tools/formal/check-formal.ts --check"
         notes: >-
-          Compiled from the Lean 4 models under formal/ by Lake. Only the
-          drive lease vectors are replayed against the TypeScript
-          implementation (by tools/formal/); the delegated-merge vectors are
-          checked for freshness alone. Skips
-          with a warning locally when lake is absent; CI enforces freshness
-          with JIG_REQUIRE_LEAN=1 in the formal-proofs job. The hub-admission
-          vectors, whose hub has no implementation yet, are checked against
-          their safety facts instead.
+          Compiled from the Lean 4 models under formal/ by Lake. The drive
+          lease suite and the hosted Hub admission suite replay their
+          supported cases against the TypeScript implementations. The
+          delegated-merge vectors are checked for freshness. Skips with a
+          warning locally when lake is absent. CI enforces freshness with
+          JIG_REQUIRE_LEAN=1 in the formal-proofs job.
+      - outputs: ["tools/formal/fixtures/hub-storage-quint-traces.json"]
+        source:
+          - "formal/hub/index.json"
+          - "formal/quint/hub/access.qnt"
+          - "formal/quint/hub/recovery.qnt"
+          - "tools/formal/generate-hub-storage-traces.ts"
+        command: "bun tools/formal/generate-hub-storage-traces.ts --write"
+        check: "bun tools/formal/generate-hub-storage-traces.ts --check"
+        notes: >-
+          Quint records attempted actions in deterministic counterexamples
+          for access and recovery. The input check runs without Quint. The
+          formal proof job also runs the pinned simulator and compares the
+          resulting actions with the fixture.
 
   # What the formal-proofs CI job reads, so it runs only when one of these
   # changes: the Lean and Quint models with their toolchain pin, vectors and

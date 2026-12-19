@@ -17,6 +17,20 @@ export interface ListenerStorageConfig {
 
 export type StorageRefusal =
   | "busy"
+  | "recovery-paused"
+  | "quarantine-active"
+  | "key-reused"
+  | "lease-expired"
+  | "attempt-closed"
+  | "already-consumed"
+  | "reservation-expired"
+  | "grant-stale"
+  | "lease-lost"
+  | "reconciliation-proof-invalid"
+  | "escalation-required"
+  | "proposal-mismatch"
+  | "evidence-purged"
+  | "not-found"
   | "missing-partition"
   | "revision-conflict"
   | "stale-revision"
@@ -53,10 +67,15 @@ export type Decision =
 
 export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run">;
 
-export const changed: Decision = { ok: true, changed: true };
-export const unchanged: Decision = { ok: true, changed: false };
-export function refuse(code: Exclude<StorageRefusal, "busy">): Decision {
-  return { ok: false, code };
+export const changed = { ok: true, changed: true } as const satisfies Decision;
+export const unchanged = {
+  ok: true,
+  changed: false,
+} as const satisfies Decision;
+export function refuse<Code extends Exclude<StorageRefusal, "busy">>(
+  code: Code,
+) {
+  return { ok: false, code } as const;
 }
 
 export function first<T>(db: Queries, query: SQL): T | undefined {
@@ -287,11 +306,11 @@ class NoChange extends Error {
   }
 }
 
-export type Mutate = (
+export type Mutate<Result = Decision> = (
   partition: string,
   alsoLock: readonly string[],
   decide: (tx: Queries) => Decision,
-) => Decision;
+) => Result;
 
 export function contention(error: unknown): Decision | undefined {
   const native =
@@ -322,6 +341,8 @@ export function gatedWriter(db: ReturnType<typeof drizzle>): Mutate {
     try {
       return db.transaction(
         (tx) => {
+          if (first(tx, sql`SELECT 1 FROM recovery_position`))
+            return refuse("recovery-paused");
           let sequence: number | undefined;
           for (const key of ordered) {
             const head = readHead(tx, key);
