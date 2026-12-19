@@ -76,10 +76,8 @@ away from the desk, nobody does, and the work waits at the next station. The
 [dispatcher](GLOSSARY.md) is a small program on the machine that runs the
 agent sessions. A timer runs it every few minutes, and each run, a
 [tick](GLOSSARY.md), starts the stations that should be running and are not.
-The plugin released from `main` ships the dispatcher, which the rest of this
-section describes; this development line ships neither the dispatcher nor a
-hosted hub, so the stations that should run start by hand or from a
-scheduler of your own.
+The plugin released from `main` ships the dispatcher described below.
+On this development branch, start the stations by hand or with your own scheduler.
 
 ### What it starts
 
