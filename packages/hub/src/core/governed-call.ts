@@ -141,8 +141,8 @@ export interface CallRequest<Value> {
   readonly key: string;
   readonly cost: number;
   readonly deadline: Deadline;
-  /** The caller's own attempt identity; generated when omitted. */
-  readonly requestId?: string;
+  /** The caller's durable unique identity for this attempt. */
+  readonly requestId: string;
   readonly send: (input: {
     destination: string;
     deadline: Deadline;
@@ -151,19 +151,14 @@ export interface CallRequest<Value> {
 
 /** Microtask turns a late reservation answer may use to be refunded before the call returns. */
 const LATE_RESERVE_TURNS = 512;
-let nextAttemptId = 1;
-
-function newRequestId(): string {
-  const id = `attempt-${nextAttemptId}`;
-  nextAttemptId += 1;
-  return id;
-}
 
 /**
  * A reserve whose acknowledgement never arrived is reported as bounded
  * uncertainty; the request is returned so a reconciler can settle it later.
  * A reservation that answers promptly is refunded before return, and one that
  * answers later is refunded in a cleanup turn, never awaited indefinitely.
+ * A cleanup that does not complete leaves the reservation retained, so the
+ * returned request still settles it.
  */
 async function unacknowledgedReserve(
   deps: GovernedDependencies,
@@ -182,7 +177,8 @@ async function unacknowledgedReserve(
     answered = true;
     answer = settled;
     // The bounded window has ended, so the late answer is refunded here
-    // instead of being left charged with no way back.
+    // instead of being left charged; a failed cleanup keeps it reserved
+    // for the returned request's settleRequest.
     if (!waiting && settled.kind === "done" && settled.value.ok) {
       const cleanup = startDeadline(deps.clock, { allowancesMs: [0] });
       void releaseUnsent(deps, cleanup, settled.value.value);
@@ -453,7 +449,7 @@ async function reserveCall(
       key: request.key,
       kind: "call",
       cost: request.cost,
-      requestId: request.requestId ?? newRequestId(),
+      requestId: request.requestId,
     },
     request.deadline,
   );
@@ -572,8 +568,8 @@ export interface ProbeRequest {
   readonly key: string;
   /** The identity of the probe's owner. */
   readonly owner: string;
-  /** The caller's own attempt identity; generated when omitted. */
-  readonly requestId?: string;
+  /** The caller's durable unique identity for this attempt. */
+  readonly requestId: string;
   readonly coordinatorFence: number;
   /** The coordinator's current fence, read again just before the send. */
   readonly currentFence: () => number;
@@ -679,7 +675,7 @@ async function reserveProbe(
       key: request.key,
       kind: "probe",
       cost: request.cost,
-      requestId: request.requestId ?? newRequestId(),
+      requestId: request.requestId,
     },
     deadline,
   );

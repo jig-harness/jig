@@ -16,6 +16,7 @@ import {
   createHarness,
   probeOk,
   probeRequest,
+  uniqueRequestId,
   unreachableExhausted,
 } from "./harness.ts";
 
@@ -27,6 +28,7 @@ async function holdOpen(harness: Harness): Promise<void> {
   await governedCall(harness, {
     key: TRACKER,
     cost: 1,
+    requestId: uniqueRequestId("call-attempt"),
     deadline: startDeadline(harness.clock, { allowancesMs: [30_000] }),
     send: () => Promise.resolve(unreachableExhausted),
   });
@@ -144,6 +146,7 @@ describe("one permit per probe", () => {
     const refused = await governedCall(harness, {
       key: TRACKER,
       cost: 1,
+      requestId: uniqueRequestId("call-attempt"),
       deadline: startDeadline(harness.clock, { allowancesMs: [30_000] }),
       send: () => Promise.reject(new Error("must not send")),
     });

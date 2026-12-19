@@ -20,6 +20,14 @@ export const TRACKER = "tracker-read";
 export const DELIVERY = "delivery";
 const DESTINATION = "https://tracker.internal.example/graphql";
 
+let nextRequestId = 0;
+
+/** A fresh attempt identity, as a durable caller supplies. */
+export function uniqueRequestId(prefix = "test-attempt"): string {
+  nextRequestId += 1;
+  return `${prefix}-${nextRequestId}`;
+}
+
 export interface Harness extends GovernedDependencies {
   readonly clock: ScriptedClock;
   readonly budget: MemoryBudget;
@@ -94,6 +102,7 @@ export function probeRequest(
 ): ProbeRequest {
   return {
     key: TRACKER,
+    requestId: uniqueRequestId("probe-attempt"),
     owner: "owner-a",
     coordinatorFence: 7,
     currentFence: () => 7,

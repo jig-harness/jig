@@ -12,6 +12,7 @@ import {
   TRACKER,
   controlledSend,
   createHarness,
+  uniqueRequestId,
   unreachableExhausted,
 } from "./harness.ts";
 
@@ -23,6 +24,7 @@ function request(
   return {
     key,
     cost: 1,
+    requestId: uniqueRequestId("call-attempt"),
     deadline: startDeadline(harness.clock, { allowancesMs: [30_000] }),
     send,
   };
@@ -166,6 +168,7 @@ describe("an ordinary call", () => {
     const result = await governedCall(harness, {
       key: TRACKER,
       cost: 1,
+      requestId: uniqueRequestId("call-attempt"),
       deadline: startDeadline(harness.clock, {
         allowancesMs: [30_000],
         signal: controller.signal,
@@ -188,6 +191,7 @@ describe("an ordinary call", () => {
     const result = await governedCall(harness, {
       key: TRACKER,
       cost: 1,
+      requestId: uniqueRequestId("call-attempt"),
       deadline: startDeadline(harness.clock, {
         allowancesMs: [30_000],
         signal: controller.signal,
@@ -405,6 +409,7 @@ describe("an ordinary call", () => {
     const result = await governedCall(harness, {
       key: TRACKER,
       cost: 1,
+      requestId: uniqueRequestId("call-attempt"),
       deadline: startDeadline(harness.clock, {
         allowancesMs: [30_000],
         signal: controller.signal,
@@ -429,6 +434,7 @@ describe("an ordinary call", () => {
     const result = await governedCall(harness, {
       key: TRACKER,
       cost: 1,
+      requestId: uniqueRequestId("call-attempt"),
       deadline: startDeadline(harness.clock, { allowancesMs: [1_000] }),
       send: async () => {
         await harness.clock.advance(1_000);
@@ -449,6 +455,7 @@ describe("an ordinary call", () => {
     const running = governedCall(harness, {
       key: TRACKER,
       cost: 1,
+      requestId: uniqueRequestId("call-attempt"),
       deadline: startDeadline(harness.clock, { allowancesMs: [1_000] }),
       send: () => hangs,
     });
@@ -553,6 +560,7 @@ describe("an ordinary call", () => {
     const running = governedCall(harness, {
       key: TRACKER,
       cost: 1,
+      requestId: uniqueRequestId("call-attempt"),
       deadline: startDeadline(harness.clock, {
         allowancesMs: [30_000],
         wallDeadlineMs: harness.clock.wallMs() + 30_000,
@@ -633,6 +641,52 @@ describe("an ordinary call", () => {
     expect(harness.budget.ledger()[0]?.state).toBe("refunded");
   });
 
+  test("a failed late cleanup leaves the reservation for settleRequest", async () => {
+    const harness = createHarness();
+    const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });
+    const gate = Promise.withResolvers<void>();
+    let settleAttempts = 0;
+    const budget = {
+      ...harness.budget,
+      reserve: async (
+        attempt: Parameters<typeof harness.budget.reserve>[0],
+      ) => {
+        await gate.promise;
+        return harness.budget.reserve(attempt);
+      },
+      settle: async (...args: Parameters<typeof harness.budget.settle>) => {
+        settleAttempts += 1;
+        if (settleAttempts === 1)
+          return {
+            ok: false as const,
+            failure: { code: "budget-unavailable" as const },
+          };
+        return harness.budget.settle(...args);
+      },
+    };
+    const running = governedCall(
+      { ...harness, budget },
+      { ...request(harness, succeeds), deadline },
+    );
+    await harness.clock.advance(0);
+    await harness.clock.advance(1_000);
+    const result = await running;
+    const reconciliation = result.ok
+      ? undefined
+      : result.failure.reconciliation;
+    gate.resolve();
+    await harness.clock.advance(0);
+    expect(harness.budget.charged()).toBe(1);
+    expect(harness.budget.ledger()[0]?.state).toBe("reserved");
+    if (reconciliation?.request === undefined) return;
+    const settled = await budget.settleRequest(
+      reconciliation.request.requestId,
+      { sent: false },
+    );
+    expect(settled.ok && settled.value.firstSettlement).toBe(true);
+    expect(harness.budget.charged()).toBe(0);
+  });
+
   test("an unacknowledged reserve's request carries its own identity for reconciliation", async () => {
     const harness = createHarness();
     const deadline = startDeadline(harness.clock, { allowancesMs: [1_000] });
@@ -656,6 +710,6 @@ describe("an ordinary call", () => {
       reconciliation.request.requestId,
       { sent: false },
     );
-    expect(settled.ok ? "" : settled.failure.code).toBe("reservation-unknown");
+    expect(settled.ok && settled.value.firstSettlement).toBe(true);
   });
 });

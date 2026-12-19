@@ -253,7 +253,40 @@ describe("memory budget", () => {
     });
     expect(again.ok && again.value.firstSettlement).toBe(false);
     const missing = await budget.settleRequest("missing", { sent: false });
-    expect(missing.ok ? "" : missing.failure.code).toBe("reservation-unknown");
+    expect(missing.ok && missing.value.firstSettlement).toBe(true);
+  });
+
+  test("settles a request before its late reserve arrives and refuses that reserve", async () => {
+    const budget = createMemoryBudget({ capacity: 1 });
+    const request = attempt(1);
+    const early = await budget.settleRequest(request.requestId, {
+      sent: false,
+    });
+    expect(early.ok && early.value.firstSettlement).toBe(true);
+    const again = await budget.settleRequest(request.requestId, {
+      sent: false,
+    });
+    expect(again.ok && again.value.firstSettlement).toBe(false);
+    const late = await budget.reserve(request);
+    expect(late.ok ? "" : late.failure.code).toBe("budget-unavailable");
+    expect(budget.charged()).toBe(0);
+    expect(budget.ledger()).toHaveLength(0);
+  });
+
+  test("trims settled reservations that were reserved together", async () => {
+    const budget = createMemoryBudget({
+      capacity: 10,
+      maxRetainedReservations: 2,
+    });
+    const reserved: string[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      const result = await budget.reserve(attempt(1));
+      if (!result.ok) throw new Error("the fixture budget must reserve");
+      reserved.push(result.value.id);
+    }
+    for (const id of reserved) await budget.settle(id, { sent: true });
+    expect(budget.ledger().length).toBeLessThanOrEqual(2);
+    expect(budget.charged()).toBe(4);
   });
 
   test("a sent settlement keeps the charge once, however often it is reported", async () => {

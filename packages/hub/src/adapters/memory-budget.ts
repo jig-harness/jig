@@ -51,6 +51,8 @@ export function createMemoryBudget(options: {
   const entries = new Map<string, LedgerEntry>();
   // Each retained request identity to its reservation id.
   const byRequest = new Map<string, string>();
+  // Requests settled before any reservation existed, by their settlement.
+  const settledRequests = new Map<string, boolean>();
   // The reservations whose cost sits in the current balance.
   const counted = new Set<string>();
   let chargedUnits = 0;
@@ -117,7 +119,16 @@ export function createMemoryBudget(options: {
       counted.delete(reservationId);
       if (state === "refunded") chargedUnits -= entry.cost;
     }
+    trim();
     return ok({ firstSettlement: true });
+  }
+
+  function settledEarly(requestId: string, sent: boolean): void {
+    if (settledRequests.size >= retained) {
+      const oldest = settledRequests.keys().next().value;
+      if (oldest !== undefined) settledRequests.delete(oldest);
+    }
+    settledRequests.set(requestId, sent);
   }
 
   return {
@@ -133,6 +144,11 @@ export function createMemoryBudget(options: {
         request.requestId.length === 0 ||
         byRequest.has(request.requestId)
       )
+        return Promise.resolve(
+          failed("budget-unavailable", { resetAtMs: nextReset() }),
+        );
+      const early = settledRequests.get(request.requestId);
+      if (early === false)
         return Promise.resolve(
           failed("budget-unavailable", { resetAtMs: nextReset() }),
         );
@@ -152,12 +168,12 @@ export function createMemoryBudget(options: {
         key: request.key,
         kind: request.kind,
         cost: request.cost,
-        state: "reserved",
+        state: early === true ? "sent" : "reserved",
       };
       entries.set(id, entry);
       byRequest.set(entry.requestId, id);
-      counted.add(id);
       chargedUnits += request.cost;
+      if (early !== true) counted.add(id);
       trim();
       return Promise.resolve(ok({ id, cost: request.cost }));
     },
@@ -168,9 +184,12 @@ export function createMemoryBudget(options: {
     settleRequest(requestId, settlement) {
       refill();
       const reservationId = byRequest.get(requestId);
-      if (reservationId === undefined)
-        return Promise.resolve(failed("reservation-unknown"));
-      return Promise.resolve(settleOne(reservationId, settlement));
+      if (reservationId !== undefined)
+        return Promise.resolve(settleOne(reservationId, settlement));
+      if (settledRequests.has(requestId))
+        return Promise.resolve(ok({ firstSettlement: false }));
+      settledEarly(requestId, settlement.sent);
+      return Promise.resolve(ok({ firstSettlement: true }));
     },
   };
 }
