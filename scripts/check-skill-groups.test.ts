@@ -136,6 +136,17 @@ describe("the group table", () => {
     expect(duplicateMembers(SKILL_GROUPS)).toEqual([]);
   });
 
+  test("orders findings by code unit, not the host's locale", () => {
+    const findings = unnamedSkills([
+      "plugin/skills/a/scripts/x.ts",
+      "plugin/skills/Z/scripts/x.ts",
+    ]);
+    expect(findings.map((finding) => finding.file)).toEqual([
+      "plugin/skills/Z/scripts",
+      "plugin/skills/a/scripts",
+    ]);
+  });
+
   test("flags a skill with scripts/ that no group names", () => {
     const [finding] = unnamedSkills([
       DRIVE,

@@ -85,6 +85,11 @@ const GROUP_OF_SKILL = new Map(
   ),
 );
 
+/** Code-unit order, so findings sort the same on every host's locale. */
+function byCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** The skill whose `scripts/` holds `path`, or `null`. */
 function skillScriptsOf(path: string): string | null {
   return SKILL_SCRIPTS.exec(path)?.[1] ?? null;
@@ -177,7 +182,7 @@ export function unnamedSkills(paths: readonly string[]): Finding[] {
   }
   return [...skills]
     .filter((skill) => !GROUP_OF_SKILL.has(skill))
-    .sort((a, b) => a.localeCompare(b))
+    .sort(byCodeUnit)
     .map((skill) => ({
       rule: GROUP_RULE,
       file: `plugin/skills/${skill}/scripts`,
