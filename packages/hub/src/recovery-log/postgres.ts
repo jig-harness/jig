@@ -3,21 +3,26 @@ import {
   type CoordinatorRow,
   decodeFence,
   decodeHead,
+  digestBytes,
   type EntryRow,
   failure,
   type HeadRow,
   matchesFence,
   success,
+  synchronousValue,
   validDigest,
+  validEvidenceKey,
   validateAppend,
   validFence,
+  validPurgeMarker,
   validTail,
   validText,
   tailVerifier,
 } from "./integrity.ts";
 import type {
+  HostedRecoveryLog,
   RecoveryCoordinatorPort,
-  RecoveryLogPort,
+  RecoveryPurgeMarker,
   RecoveryResult,
   RecoveryFence,
   ReadRecoveryTail,
@@ -45,6 +50,7 @@ const refusals = [
   "unknown-head",
   "payload-missing",
   "payload-digest-mismatch",
+  "evidence-purged",
   "unsupported-version",
   "duplicate-operation",
   "invalid-input",
@@ -333,8 +339,23 @@ async function readVerifiedTail(
 export function openPostgresRecoveryLog(
   url: string | URL,
   options: PostgresOptions = {},
-): RecoveryLogPort & Connection {
+): HostedRecoveryLog & Connection {
   const { bounded, write, close, maxTailBytes } = open(url, options);
+  const fencedRead = <T>(
+    expected: RecoveryFence,
+    read: (query: Bun.TransactionSQL) => Promise<RecoveryResult<T>>,
+  ) =>
+    bounded((deadline, db) =>
+      db.begin("isolation level repeatable read read only", async (query) => {
+        if (!validFence(expected)) return failure("invalid-input");
+        if (deadline.aborted) return failure("unavailable");
+        const active = await coordinator(query, expected.instanceId);
+        if (!active.ok) return active;
+        if (!matchesFence(active.value, expected))
+          return failure("stale-fence");
+        return read(query);
+      }),
+    );
   return {
     close,
     async append(input) {
@@ -342,8 +363,16 @@ export function openPostgresRecoveryLog(
       if (request.payload instanceof Uint8Array) {
         request.payload = new Uint8Array(request.payload);
       }
+      if (request.evidence && request.evidence.bytes instanceof Uint8Array) {
+        request.evidence = {
+          ...request.evidence,
+          bytes: new Uint8Array(request.evidence.bytes),
+        };
+      }
       const invalid = validateAppend(request);
       if (invalid) return failure(invalid);
+      if (request.evidence && request.evidence.bytes.byteLength > maxTailBytes)
+        return failure("tail-limit-exceeded");
       return bounded(async (deadline, db) => {
         const {
           instanceId,
@@ -358,9 +387,20 @@ export function openPostgresRecoveryLog(
           payloadDigest,
           payload,
           decidedTransition,
+          evidence,
         } = request;
 
         const stored = await write(db, deadline, async (query) => {
+          if (evidence) {
+            const [checked] = await query<{ result: string }[]>`
+              SELECT public.recovery_store_evidence(
+                ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
+                ${evidence.objectId}, ${evidence.revision}::bigint, ${evidence.digest}, ${evidence.bytes}::bytea
+              ) AS result
+            `;
+            if (checked?.result !== "ok" || deadline.aborted)
+              return checked?.result;
+          }
           const [row] = await query<{ result: string }[]>`
             SELECT public.recovery_store_payload(
               ${instanceId}, ${coordinatorFenceToken}::bigint, ${recoveryEpoch}::bigint,
@@ -416,6 +456,86 @@ export function openPostgresRecoveryLog(
             );
           },
         );
+      });
+    },
+    async readPartitions(input) {
+      const expected = { ...input };
+      return fencedRead(expected, async (query) => {
+        const rows = await query<{ p: string }[]>`
+          SELECT p FROM public.anchor_head WHERE instance_id=${expected.instanceId} ORDER BY p COLLATE "C"
+        `;
+        return rows.every(({ p }) => validText(p))
+          ? success(rows.map(({ p }) => p))
+          : failure("invalid-anchor-evidence");
+      });
+    },
+    async withCurrentFence(input, emit) {
+      const expected = { ...input };
+      if (!validFence(expected)) return failure("invalid-input");
+      return bounded((deadline, db) =>
+        db.begin(async (query) => {
+          const [row] = await query<{ result: string }[]>`
+          SELECT public.recovery_hold_fence(
+            ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint
+          ) AS result
+        `;
+          if (deadline.aborted) return failure("unavailable");
+          return row?.result === "ok"
+            ? synchronousValue(emit)
+            : refusal(row?.result);
+        }),
+      );
+    },
+    async readEvidence(input, evidenceKey) {
+      const expected = { ...input };
+      const key = { ...evidenceKey };
+      if (!validEvidenceKey(key)) return failure("invalid-input");
+      return fencedRead(expected, async (query) => {
+        const [row] = await query<{ digest: string; bytes: Uint8Array }[]>`
+          SELECT e.digest,e.bytes FROM public.recovery_evidence AS e
+          WHERE e.instance_id=${expected.instanceId} AND e.object_id=${key.objectId} AND e.revision=${key.revision}::bigint
+            AND NOT EXISTS (SELECT 1 FROM public.purge_marker AS m WHERE m.instance_id=e.instance_id
+              AND m.object_id=e.object_id AND m.through_rev>=e.revision)
+        `;
+        if (!row) return success(undefined);
+        return digestBytes(row.bytes) === row.digest
+          ? success({ ...key, ...row })
+          : failure("payload-digest-mismatch");
+      });
+    },
+    async readPurgeMarkers(input) {
+      const expected = { ...input };
+      return fencedRead(expected, async (query) => {
+        const rows = await query<{ object_id: string; through_rev: bigint }[]>`
+          SELECT object_id,through_rev FROM public.purge_marker WHERE instance_id=${expected.instanceId} ORDER BY object_id COLLATE "C"
+        `;
+        const markers: RecoveryPurgeMarker[] = rows.map(
+          ({ object_id, through_rev }) => ({
+            objectId: object_id,
+            throughRevision: Number(through_rev),
+          }),
+        );
+        return markers.every(validPurgeMarker)
+          ? success(markers)
+          : failure("invalid-anchor-evidence");
+      });
+    },
+    async purgeEvidence(input, marker) {
+      const expected = { ...input };
+      const purge = { ...marker };
+      if (!validFence(expected) || !validPurgeMarker(purge))
+        return failure("invalid-input");
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_purge_evidence(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${purge.objectId}, ${purge.throughRevision}::bigint
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
       });
     },
   };

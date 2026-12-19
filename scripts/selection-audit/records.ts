@@ -310,9 +310,28 @@ export interface FailedProducers {
    * never started, so no record of theirs can come from that attempt.
    */
   neverStarted?: string[];
+  /**
+   * States of this run the audit could not read, each a phrase naming the run,
+   * the job and the step where there is one: each keeps the evidence incomplete.
+   */
+  unknown?: string[];
 }
 
+/** Decides whether a job name is one the workflow configures to run the record step. */
+export type ProducerMatcher = (name: string) => boolean;
+
 const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
+
+/** The conclusions GitHub reports for a job or a step. */
+const CONCLUSIONS = new Set([
+  ...PASSING_CONCLUSIONS,
+  "failure",
+  "cancelled",
+  "timed_out",
+  "action_required",
+  "startup_failure",
+  "stale",
+]);
 
 /** The step a gates.yml producer job runs to upload its failure records. */
 export const MAIN_PRODUCER_STEP = "Upload selection-audit failure records";
@@ -322,9 +341,14 @@ export const NIGHTLY_PRODUCER_STEP =
   "Keep this job's test results for the report";
 
 /** A concrete job name matches a configured template's literal ends. */
-function jobNameMatcher(template: string): (name: string) => boolean {
+function jobNameMatcher(template: string, matrix: boolean): ProducerMatcher {
   const first = template.indexOf("${{");
-  if (first < 0) return (name) => name === template;
+  if (first < 0)
+    // GitHub shows a matrix leg of a job whose name has no expression as the
+    // name followed by the leg's values.
+    return (name) =>
+      name === template ||
+      (matrix && name.startsWith(`${template} (`) && name.endsWith(")"));
   const last = template.lastIndexOf("}}") + 2;
   const prefix = template.slice(0, first);
   const suffix = template.slice(last);
@@ -334,51 +358,86 @@ function jobNameMatcher(template: string): (name: string) => boolean {
     name.endsWith(suffix);
 }
 
+/** The name a job shows: its `name`, or its id when it has none; undefined when `name` cannot be read as text. */
+function displayName(id: string, name: unknown): string | undefined {
+  if (name === undefined || name === null || name === "") return id;
+  if (typeof name === "string") return name;
+  return typeof name === "number" || typeof name === "boolean"
+    ? String(name)
+    : undefined;
+}
+
+const runsStep = (job: Record<string, unknown>, step: string): boolean =>
+  Array.isArray(job.steps) &&
+  job.steps.some((s) => isRecord(s) && s.name === step);
+
 /**
- * Match the job names a workflow configures to run `producerStep`, or
- * undefined when the workflow cannot be read. A failed job whose step list
- * ends before its upload step is still a producer by its configured name.
+ * Match the job names a workflow definition configures to run `producerStep`,
+ * or undefined when the definition cannot be read well enough to name every
+ * such job. A failed job whose step list ends before its upload step is still
+ * a producer by its configured name.
  */
-export function configuredProducerJob(
-  workflowPath: string,
+export function producerJobMatcher(
+  workflowText: string,
   producerStep: string,
-): ((name: string) => boolean) | undefined {
+): ProducerMatcher | undefined {
   try {
-    const workflow: unknown = loadYaml(readFileSync(workflowPath, "utf8"));
+    const workflow: unknown = loadYaml(workflowText);
     if (!isRecord(workflow) || !isRecord(workflow.jobs)) return undefined;
-    const matchers: Array<(name: string) => boolean> = [];
-    for (const job of Object.values(workflow.jobs)) {
-      if (!isRecord(job) || typeof job.name !== "string") continue;
-      if (!Array.isArray(job.steps)) continue;
-      if (
-        job.steps.some((step) => isRecord(step) && step.name === producerStep)
-      )
-        matchers.push(jobNameMatcher(job.name));
+    const matchers: ProducerMatcher[] = [];
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (!isRecord(job)) return undefined;
+      if (!runsStep(job, producerStep)) continue;
+      const name = displayName(id, job.name);
+      if (name === undefined) return undefined;
+      matchers.push(jobNameMatcher(name, job.strategy !== undefined));
     }
     return matchers.length
       ? (name) => matchers.some((matches) => matches(name))
       : undefined;
+  } catch (error) {
+    swallow(
+      error,
+      "the workflow definition is unreadable; producer jobs are unknown",
+    );
+    return undefined;
+  }
+}
+
+/** The producer jobs a workflow file configures; see {@link producerJobMatcher}. */
+export function configuredProducerJob(
+  workflowPath: string,
+  producerStep: string,
+): ProducerMatcher | undefined {
+  try {
+    return producerJobMatcher(readFileSync(workflowPath, "utf8"), producerStep);
   } catch (error) {
     swallow(error, `${workflowPath} is unreadable; producer jobs are unknown`);
     return undefined;
   }
 }
 
-function isProducerJob(
+/**
+ * How a listed job relates to the workflow's record step: `named` (positively
+ * a producer, by its configured name or by listing the step), `assumed` (a
+ * producer for want of steps to tell, or a run with no record step to tell by),
+ * `unsure` (steps listed without the record step and no workflow definition to
+ * say), or `other` (known not to be one).
+ */
+type Role = "named" | "assumed" | "unsure" | "other";
+
+function producerRole(
   job: Record<string, unknown>,
-  producerStep: string,
-  configuredProducer?: (name: string) => boolean,
-): boolean {
-  if (!Array.isArray(job.steps)) return true;
+  producerStep: string | undefined,
+  configuredProducer?: ProducerMatcher,
+): Role {
+  if (producerStep === undefined) return "assumed";
+  if (runsStep(job, producerStep)) return "named";
+  if (configuredProducer?.(String(job.name))) return "named";
   // A failed job with no steps never started (the runner was lost), so its
   // tests never ran: it is a producer that left no record, not an aggregate job.
-  if (job.steps.length === 0) return true;
-  if (job.steps.some((step) => isRecord(step) && step.name === producerStep))
-    return true;
-  // A listing that ends before the upload step still names a configured
-  // producer by its configured job name. Without that configuration, treat
-  // the job as a producer rather than drop a producer's missing records.
-  return configuredProducer ? configuredProducer(String(job.name)) : true;
+  if (!Array.isArray(job.steps) || job.steps.length === 0) return "assumed";
+  return configuredProducer ? "other" : "unsure";
 }
 
 /** How many of a listed job's steps ended unsuccessfully, when it lists them. */
@@ -392,19 +451,54 @@ function unsuccessfulSteps(job: Record<string, unknown>): number | undefined {
   ).length;
 }
 
-/** Whether a listed job completed unsuccessfully and, where the workflow names one, runs its record step. */
-function isFailedProducer(
-  job: Record<string, unknown>,
-  producerStep: string | undefined,
-  configuredProducer?: (name: string) => boolean,
-): boolean {
+/** Whether a step's outcome is not one GitHub reports for a finished step. */
+function stepOutcomeUnknown(step: unknown): boolean {
+  if (!isRecord(step)) return true;
+  if (step.status !== undefined && step.status !== "completed") return true;
   return (
-    job.status === "completed" &&
-    typeof job.conclusion === "string" &&
-    !PASSING_CONCLUSIONS.has(job.conclusion) &&
-    (producerStep === undefined ||
-      isProducerJob(job, producerStep, configuredProducer))
+    typeof step.conclusion !== "string" || !CONCLUSIONS.has(step.conclusion)
   );
+}
+
+/** The steps of a failed producer whose outcome the listing leaves unknown, each described. */
+function unknownSteps(job: Record<string, unknown>, where: string): string[] {
+  if (!Array.isArray(job.steps))
+    return [
+      `the steps of ${where} are not listed, so their outcomes are unknown`,
+    ];
+  return job.steps
+    .filter(stepOutcomeUnknown)
+    .map(
+      (step) =>
+        `step ${isRecord(step) ? String(step.name) : "?"} of ${where} has no outcome GitHub reports`,
+    );
+}
+
+/** What the audit cannot read about a listed job, each as a phrase naming the run and job. */
+function unknownStates(
+  job: Record<string, unknown>,
+  role: Role,
+  runId: string,
+): string[] {
+  const name = String(job.name);
+  if (role === "other") return [];
+  if (job.status !== "completed")
+    return role === "named"
+      ? [
+          `job ${name} of run ${runId} is ${String(job.status)}, so its outcome is unknown`,
+        ]
+      : [];
+  const conclusion = String(job.conclusion);
+  if (PASSING_CONCLUSIONS.has(conclusion)) return [];
+  const failed = `failed job ${name} of run ${runId}`;
+  if (role === "unsure")
+    return [
+      `could not tell whether ${failed} is a producer: no definition of its workflow that names producers could be read`,
+    ];
+  const states = unknownSteps(job, failed);
+  if (!CONCLUSIONS.has(conclusion))
+    states.push(`${failed} ended ${conclusion}, which GitHub does not report`);
+  return states;
 }
 
 /**
@@ -414,7 +508,7 @@ function isFailedProducer(
  * Jobs that run the workflow's failure-record step are producers, and so are
  * jobs the workflow configures to run it when the listing's steps end before
  * it; an aggregate required job or reporting job fails without ever writing
- * records.
+ * records. A state the listing leaves unread is named in `unknown`.
  */
 export function failedProducersFromRun(
   repo: string,
@@ -423,7 +517,7 @@ export function failedProducersFromRun(
   api: GhTransport,
   deadlineMs = 30_000,
   producerStep?: string,
-  configuredProducer?: (name: string) => boolean,
+  configuredProducer?: ProducerMatcher,
 ): FailedProducers {
   const path = attempt
     ? `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
@@ -433,16 +527,33 @@ export function failedProducersFromRun(
     return {
       names: [],
       complete: false,
-      reason: `the run's jobs could not be listed: ${res.stderr.trim() || "no detail"}`,
+      reason: `run ${runId}: its jobs could not be listed: ${res.stderr.trim() || "no detail"}`,
     };
   const listed = parseRunJobList(res.stdout);
-  if (!listed.ok) return { names: [], complete: false, reason: listed.reason };
+  if (!listed.ok)
+    return {
+      names: [],
+      complete: false,
+      reason: `run ${runId}: ${listed.reason}`,
+    };
+  return readJobs(runId, listed.jobs, producerStep, configuredProducer);
+}
+
+/** The failed producers and unread states of a run's listed jobs. */
+function readJobs(
+  runId: string,
+  jobs: ReadonlyArray<Record<string, unknown>>,
+  producerStep: string | undefined,
+  configuredProducer: ProducerMatcher | undefined,
+): FailedProducers {
   const names = new Set<string>();
   const failedSteps: Record<string, number> = {};
   const neverStarted = new Set<string>();
-  for (const job of listed.jobs.filter((j) =>
-    isFailedProducer(j, producerStep, configuredProducer),
-  )) {
+  const unknown: string[] = [];
+  for (const job of jobs) {
+    const role = producerRole(job, producerStep, configuredProducer);
+    unknown.push(...unknownStates(job, role, runId));
+    if (!isFailedProducerRole(job, role)) continue;
     const name = job.name as string;
     names.add(name);
     const steps = unsuccessfulSteps(job);
@@ -457,7 +568,20 @@ export function failedProducersFromRun(
     ...(neverStarted.size
       ? { neverStarted: [...neverStarted].sort(compareText) }
       : {}),
+    ...(unknown.length ? { unknown } : {}),
   };
+}
+
+/** Whether a listed job completed unsuccessfully and is, or is assumed to be, a producer. */
+function isFailedProducerRole(
+  job: Record<string, unknown>,
+  role: Role,
+): boolean {
+  return (
+    job.status === "completed" &&
+    !PASSING_CONCLUSIONS.has(String(job.conclusion)) &&
+    (role === "named" || role === "assumed")
+  );
 }
 
 /**
@@ -475,6 +599,10 @@ export function producerEvidenceGaps(
   const gaps = failures.recordedGaps.map(
     (gap) => `${context}failure the records could not name: ${gap}`,
   );
+  for (const state of failed.unknown ?? [])
+    gaps.push(
+      `${context}jobs include a state the audit could not read: ${state}`,
+    );
   if (!failed.complete)
     return [
       ...gaps,

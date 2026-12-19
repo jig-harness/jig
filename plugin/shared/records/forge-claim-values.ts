@@ -51,7 +51,13 @@ export const TAKEOVER_CLAIM_FIELDS = {
     type: "string",
     carried: "always",
     meaning:
-      "The clone the claiming driver runs in: a driver that finds a claim in force from another clone stops at its next round boundary.",
+      "The clone the claiming driver runs in: a driver that finds a claim in force from another clone stops at its next check, at most one ledger beat later.",
+  },
+  beatSeconds: {
+    type: "integer",
+    carried: "sometimes",
+    meaning:
+      "How often, in seconds, the claiming driver will renew its ledger's heartbeat. A claim that names it and whose owner never writes the ledger lapses after three of those beats; a claim without it keeps the long lease window.",
   },
 } as const satisfies Readonly<Record<string, ForgeClaimField>>;
 

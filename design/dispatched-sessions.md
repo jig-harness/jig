@@ -23,7 +23,8 @@ a worktree Jig opens itself, so a host needs no terminal kept open and no
 desktop app to dispatch. The process runtime is the default on Linux and
 macOS. A host can opt into Orca through its machine file.
 
-This design covers what dispatched sessions leave and where they run. The
+This design covers what dispatched sessions leave and where they run on `main`'s
+release (`v0.442.5`). The
 [build order](#how-it-was-built) delivered the `closing-report/v1` check,
 `jig dispatch report`, the report on the launch record and the outcome
 log, and the prompts that ask for it; a drive's round reports, the report
@@ -39,12 +40,12 @@ for such a run, from the copy's excerpt in its digest, for pickups and
 follow-ups; and the run tab closed on every exit the wrapper records,
 with `endRun` in the session runtime interface, which the tick calls for a
 record that ended without its wrapper; and the worktree opener and process
-runtime; and `jig dispatch attach`, which follows a process run's spool or
+runtime; and `main`'s release `jig dispatch attach`, which follows a process run's spool or
 takes the run over. The design builds on the dispatcher (item 33,
 [dark-factory-dispatch.md](dark-factory-dispatch.md)), whose
 [session runtime interface](dark-factory-dispatch.md#the-session-runtime-interface)
 the process runtime implements, and on the
-[steward](https://github.com/jig-harness/jig/blob/main/plugin/skills/steward/README.md), which reads a run's
+[steward](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/skills/steward/README.md), which reads a run's
 transcript when the run left no report. It amends
 [ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md).
 
@@ -72,7 +73,7 @@ conclusions, never output:
 | --- | --- | --- |
 | `concluded` | yes | What the run concluded, in the agent's words: at most 600 characters. "Opened #812 for the item; its drive is armed." "Stopped: the item asks for a schema the repository does not have." |
 | `question` | when a person must decide | The question for a person, one line ending in `?`, at most 1000 characters. With a framed decision, its `call.question` |
-| `decision` | with `question`, where the pass can frame it | A [`parked-decision/v1`](structured-answers.md) record, checked as `jig dispatch result --decision` checks one today |
+| `decision` | with `question`, where the pass can frame it | A [`parked-decision/v1`](structured-answers.md) record, checked as `main`'s release `jig dispatch result --decision` checks one |
 | `suggested_next` | yes | The next step the agent suggests: `step`, at most 300 characters, and `owner`, one of `line` (a stage of the line takes it: a drive, a follow-up), `person` (with `act` from the steward's closed list: `Merge`, `Decide`, `Authorize`, `Reply`, `Do`, `Investigate`) or `none` |
 | `cause` | when the run ended short of its goal | One class from the closed list below |
 | `retry_safe` | only on a tool-failure stop the failing step classified as retry-safe | `true`, never another value, with cause `tool-failed` and a line-owned next step. The dispatcher's bounded re-drive of an exit-1 stop requires it, so the signal is the failing step's own classification, never an inference from the cause |
@@ -84,7 +85,7 @@ token with `<redacted>`, as the drive ledger does.
 
 **One list of causes, each with its writers.** A run's `cause` says why it
 fell short; the outcome log's existing `class` (`OUTCOME_CLASSES` in
-[`plugin/dispatch/lib/log.ts`](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/log.ts)) says how it
+[`plugin/dispatch/lib/log.ts`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/dispatch/lib/log.ts)) says how it
 ended, read from its exit and result, and both are kept: a run that ended
 `failed` may have fallen short for any of these reasons.
 
@@ -95,7 +96,7 @@ ended, read from its exit and result, and both are kept: a run that ended
 | `crashed` | the steward, from a transcript |
 | `unknown` | anyone, when nothing else fits |
 
-**Who writes it, and how.** One command, `jig dispatch report <record>
+**Who writes it, and how.** On `main`'s release, one command, `jig dispatch report <record>
 <token> <file>`, takes the report, separate from `jig dispatch result`. A
 pass may run it more than once, before or after its result; the last report
 that passes the check stands. A report that fails the check is refused with
@@ -367,7 +368,7 @@ in the tick changes but the new `endRun`. The implementation is
    resolve to a drive letter makes every worktree's answer unknown, as an incomplete
    listing does everywhere. On Windows the machine file
    defaults to `orca` and accepts `runtime: process`.
-   [`main`'s Windows process-runtime workflow](https://github.com/jig-harness/jig/blob/main/.github/workflows/windows-process-runtime.yml)
+   [`main`'s Windows process-runtime workflow](https://github.com/jig-harness/jig/blob/v0.442.5/.github/workflows/windows-process-runtime.yml)
    verifies it on a
    GitHub-hosted Windows runner, as a standard local user the job creates: it
    checks that
@@ -431,12 +432,12 @@ in the tick changes but the new `endRun`. The implementation is
    uses now, so a host that goes back to Orca still has its old runs
    collected.
 
-**Attaching to a run.** A person may watch a run or take it over:
+**Attaching to a run.** On `main`'s release, a person may watch a run or take it over:
 
 - `jig dispatch attach <record>` prints the run's worktree, account name,
   stage and how long it has run, then follows its spool until the run ends.
   Interrupting it detaches the person and leaves the run going.
-- `jig dispatch attach <record> --take-over` first holds the run's target in
+- `jig dispatch attach <record> --take-over` (on `main`'s release) first holds the run's target in
   the person's name, as `jig send hold` does, while the run still holds its
   slot and its in-flight launch, so a tick already planning the target
   finds it held and admits nothing. Only then does it stop the run (its
@@ -615,15 +616,15 @@ claimed here. The change and its approval are in the
 The design shipped in steps that each stood alone. The order is kept because
 it still explains the dependencies:
 
-- The closing report came first: its checker and redaction, `jig dispatch
-  report`, the report on the launch record and the outcome log, and the
+- The closing report came first: its checker and redaction, `main`'s release
+  `jig dispatch report`, the report on the launch record and the outcome log, and the
   prompts that ask for it. A drive's round reports, and the dashboard, `jig
   ask` and steward readings of the report, followed it.
 - A run's tab closes on every exit only because the report or a recorded
   cause holds what the tab showed, so that step waits on the report and the
   steward's `cause` record.
 - The worktree opener with shared admission precedes the process runtime,
-  which needs its worktrees and owner records. `jig dispatch attach` needs
+  which needs its worktrees and owner records. On `main`'s release, `jig dispatch attach` needs
   the runtime.
 - The process runtime binds a process to an account and decides what reaches
   the pass's environment, so its change carries the `security` flag.

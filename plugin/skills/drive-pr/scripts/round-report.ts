@@ -9,7 +9,7 @@
  * `shared/closing-report.ts`): what the round concluded, the question for a
  * person and its framed decision where one must decide, the next step it
  * suggests, the cause when the round fell short, and references as evidence.
- * It is redacted and checked as `jig dispatch report` checks a report, then
+ * It is redacted and checked as `main`'s release `jig dispatch report` checks a report, then
  * kept in the drive's state directory, stamped with the pass's launch
  * (`JIG_LAUNCH`) and round (`DRIVE_PR_ROUND`), which the driver hands every
  * pass, and replacing the report before it (`lib/state/round-report.ts`).
