@@ -313,12 +313,16 @@ function runGenerator(root: string): string | undefined {
       timeout: GENERATE_TIMEOUT_MS,
     },
   );
-  return result.exitCode === 0
-    ? undefined
-    : `the generator failed: ${result.stderr.toString().trim()}`;
+  if (result.exitCode === 0) return undefined;
+  const ended = result.exitedDueToTimeout
+    ? `timed out after ${GENERATE_TIMEOUT_MS} ms`
+    : `ended with ${result.signalCode ?? `exit ${result.exitCode}`}`;
+  const said =
+    result.stderr.toString().trim() || result.stdout.toString().trim();
+  return `the generator ${ended}: ${said}`;
 }
 
-/** The generated audience bindings the skeleton's listeners read with; one that did not load is absent, so the check that needs it fails. */
+/** The generated audience bindings the skeleton's listeners read with. Throws when a file does not export its binding. */
 export async function loadBindings(root: string): Promise<Bindings> {
   const entries = await Promise.all(
     BINDING_NAMES.map(async (name) => {
@@ -326,10 +330,10 @@ export async function loadBindings(root: string): Promise<Bindings> {
         join(root, BINDING_DIR, `${name}.ts`)
       );
       const binding = isRecord(module) ? module[name] : undefined;
-      return isRecord(binding)
-        ? [[name, binding as unknown as AudienceBinding] as const]
-        : [];
+      if (!isRecord(binding))
+        throw new Error(`${BINDING_DIR}/${name}.ts does not export ${name}`);
+      return [name, binding as unknown as AudienceBinding] as const;
     }),
   );
-  return Object.fromEntries(entries.flat());
+  return Object.fromEntries(entries);
 }

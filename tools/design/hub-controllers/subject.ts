@@ -3,8 +3,10 @@
  * handlers (epoch, claim, consume and hold) mounted through the test-only
  * skeleton, so a retired legacy route is answered `not-found` because nothing
  * is registered there. The skeleton here routes by the registry and checks
- * only a reply's kind (see ./codec.ts), so the judge still sees a faulty
- * reply as the handler wrote it.
+ * that a reply's kind is declared and that its status goes with it (see
+ * ./codec.ts), not its fields, so the judge sees a faulty field as the
+ * handler wrote it. A stand-in route that cannot be mounted throws: its cases
+ * would otherwise read as refusals.
  */
 import type { Fault } from "../hub-contract/cases.ts";
 import {
@@ -13,8 +15,8 @@ import {
   standInHandlers,
 } from "../hub-contract/stand-in.ts";
 import { registryCodec } from "./codec.ts";
-import { failureCatalog } from "./failures.ts";
-import { fixtureHandler, Skeleton } from "./skeleton.ts";
+import { failureCatalog, refusalIssues } from "./failures.ts";
+import { fixtureHandler, Skeleton, SkeletonDefect } from "./skeleton.ts";
 import {
   hubEndpoints,
   methodAndPath,
@@ -38,8 +40,9 @@ function mountStandIn(
     const signature = signatures.find((s) =>
       hubEndpoints(s).some((e) => e.route === route),
     );
-    if (!signature) continue;
-    skeleton.mount(
+    if (!signature)
+      throw new SkeletonDefect(`no registry signature serves ${route}`);
+    const mounting = skeleton.mount(
       signature.key,
       fixtureHandler((call) => {
         const { status, reply, state, effects } = run({
@@ -52,6 +55,10 @@ function mountStandIn(
         return { status, reply, state, effects };
       }),
     );
+    if (mounting.status !== "mounted")
+      throw new SkeletonDefect(
+        `the stand-in's ${route} was ${mounting.status}: ${mounting.reason}`,
+      );
   }
 }
 
@@ -59,8 +66,10 @@ function mountStandIn(
 export function caseSubject(
   root: string,
 ): (faults: readonly Fault[]) => ContractSubject {
-  const { signatures } = readSignatures(root);
+  const { signatures, issues } = readSignatures(root);
   const failures = failureCatalog(root);
+  const wrong = [...issues, ...refusalIssues(failures)];
+  if (wrong.length > 0) throw new SkeletonDefect(wrong.join("\n"));
   const codec = registryCodec(signatures);
   return (faults) => {
     const skeleton = new Skeleton("test", signatures, codec, failures);

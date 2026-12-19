@@ -38,8 +38,9 @@ How to read the columns:
   none applies: the signature is not served on a Hub listener, or it is
   deferred.
 - **Proof** is `lean: hub-admission` when the
-  [Lean admission model](../../formal/README.md) covers the operation (its
-  Quint model stays owed), `owed` when the matrix requires a formal model
+  [Lean admission model](../../formal/README.md) covers the operation. The
+  model covers part of what the matrix asks of it, and its Quint model stays
+  owed. The other values are `owed` when the matrix requires a formal model
   that does not exist, `not required` for risk class C and `deferred` for
   risk class D.
 - **Replay** is `owed` wherever the matrix requires replay. No Hub handler
@@ -127,7 +128,7 @@ How to read the columns:
 | `OP-EFF-04` | `effect.reconcile` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/reconcile` | hub | M3 | K | owed | lean: hub-admission | owed |
 | `OP-EFF-04` | `admin.effect.resolve @ admin-cli` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | M3 | K | n/a | lean: hub-admission | owed |
 | `OP-EFF-05` | `merge.delegate` | 1 | outbound | cutover | `host client-to-hub outbound` | dispatcher / hub | M5 | A | n/a | owed | owed |
-| `OP-EFF-06` | `authority.transfer` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | O2 | S | n/a | owed | owed |
+| `OP-EFF-06` | `authority.transfer` | 1 | admin | cutover | `local admin-cli-to-hub admin-cli` | hub | A6 | S | n/a | owed | owed |
 | `OP-EFF-07` | `grant.propagate` | 1 | internal | cutover | `internal hub-internal internal` | hub | A6 | S | n/a | lean: hub-admission | owed |
 | `OP-EFF-08` | `effect.abandon` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/abandon` | hub | M3 | K | owed | lean: hub-admission | owed |
 | `OP-EFF-09` | `effect.escalate` | 1 | hub | cutover | `host client-to-hub POST /v1/effect/escalate` | hub | M3 | K | owed | lean: hub-admission | owed |
@@ -156,8 +157,9 @@ How to read the columns:
 
 Each batch is a later pull request that replaces the skeleton's fixture
 handlers with production ones for its rows. A deferred batch builds
-post-cutover extensions. `E7` has no child issue yet: its parent is the
-deferred epic for post-cutover infrastructure.
+post-cutover extensions. `E7` has no child issue yet: an epic of its own
+tracks it. No issue names `OP-EFF-06` yet; its route is the server's
+administration command line, which A6 builds.
 
 | Batch | Issue | Subject |
 | --- | --- | --- |
@@ -176,11 +178,10 @@ deferred epic for post-cutover infrastructure.
 | M6 | [#3563](https://github.com/jig-harness/jig/issues/3563) | Supported notifications and Slack chat actions |
 | R2 | [#3565](https://github.com/jig-harness/jig/issues/3565) | Direct browser Inbox replies and personal dispatch |
 | R3 | [#3566](https://github.com/jig-harness/jig/issues/3566) | Relay Fleet Health |
-| O2 | [#3579](https://github.com/jig-harness/jig/issues/3579) | Open obligations, backup and authority generation |
 | E1 | [#3588](https://github.com/jig-harness/jig/issues/3588) | Outbound workflow webhooks and agent inbox and outbox messages (deferred) |
 | E2 | [#3585](https://github.com/jig-harness/jig/issues/3585) | Enterprise identity provider sign-in and host self-enrollment (deferred) |
 | E3 | [#3589](https://github.com/jig-harness/jig/issues/3589) | Advanced analytics comparisons and JSON Lines export (deferred) |
 | E4 | [#3586](https://github.com/jig-harness/jig/issues/3586) | Hierarchical teams, host configuration overlays and ownership reassignment (deferred) |
 | E5 | [#3587](https://github.com/jig-harness/jig/issues/3587) | Shared organizational scaffolding bundles (deferred) |
 | E6 | [#3592](https://github.com/jig-harness/jig/issues/3592) | Offline verification-coverage, change-quality and learnings trials (deferred) |
-| E7 | [#3539](https://github.com/jig-harness/jig/issues/3539) | Post-cutover infrastructure epic, no child issue yet (deferred) |
+| E7 | [#3408](https://github.com/jig-harness/jig/issues/3408) | Shared account slot pools (deferred) |

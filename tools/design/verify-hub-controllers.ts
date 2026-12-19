@@ -140,7 +140,9 @@ export async function buildRig(
     recordedSamples(inventory.signatures, tally),
   );
   const failures = failureCatalog(options.root);
-  tally.fail(...refusalIssues(failures));
+  const wrong = refusalIssues(failures);
+  tally.fail(...wrong);
+  if (wrong.length > 0) return undefined;
   return {
     signatures: inventory.signatures,
     bindings,
@@ -221,7 +223,7 @@ function summary(report: Report): (phases: string, total: number) => string {
       )
       .join("; ");
     return [
-      `hub controllers: OK — ${c.signatures} signatures; ${c.endpoints} Hub endpoints exercised: ${c.requests} requests and ${c.replies} replies, ${c.deliveries} deliveries, ${c.webhooks} webhooks, ${c.delegated} delegated; ${c.unservedRefused} unserved, ${c.codedRefused} coded, ${c.productionRefused} production and ${c.absentRefused} absent routes refused, ${c.mountRefused} mounts refused; ${c.filesScanned} files scanned for imports`,
+      `hub controllers: OK — ${c.signatures} signatures; ${c.endpoints} Hub endpoints: ${c.requests} requests and ${c.replies} replies, ${c.deliveries} deliveries and ${c.webhooks} webhooks exercised, ${c.delegated} checked through the call that carries them; ${c.unservedRefused} unserved, ${c.codedRefused} coded, ${c.productionRefused} production and ${c.absentRefused} absent routes refused, ${c.mountRefused} mounts refused; ${c.filesScanned} files scanned for imports`,
       `rows and evidence owed per batch (batch: rows, cases, proof, replay): ${owed}`,
       `(${phases}; total ${total} ms)`,
     ].join("\n");

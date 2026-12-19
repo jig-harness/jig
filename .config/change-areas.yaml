@@ -717,12 +717,13 @@ areas:
   # by path, but the portable declarations under packages/protocol must still
   # reproduce it: an edit here selects the contract check, so a contract change
   # made on this side alone fails the same comparison as one made in the package.
-  # The test-only controller map is joined to the registry by the same tests, so
-  # an edit to it selects them too.
+  # The test-only controller map is joined to the registry and to the
+  # independent contract cases by the same tests, so an edit to either selects
+  # them too.
   hub-protocol-frozen:
-    title: "Frozen hosted hub protocol documents and the controller map (compared with the portable declarations)"
+    title: "Frozen hosted hub protocol documents, the controller map and the contract cases (compared with the portable declarations)"
     category: library
-    paths: ["design/hub-protocol/**", "design/hub-controllers/**"]
+    paths: ["design/hub-protocol/**", "design/hub-controllers/**", "design/hub-contract-cases/**"]
     workspace: []
     impliedBy: []
     deployTier: none

@@ -63,14 +63,24 @@ export interface Handler {
 }
 
 const PRODUCTION = new WeakSet<Handler>();
+/** Every fixture's answer function, so one cannot be handed on as production's. */
+const FIXTURE_ANSWERS = new WeakSet<Handler["answer"]>();
 
 /** A handler that answers a recorded sample. It is never mounted in production mode. */
 export function fixtureHandler(answer: (call: Call) => Answer): Handler {
+  FIXTURE_ANSWERS.add(answer);
   return Object.freeze({ origin: "fixture" as const, answer });
 }
 
-/** A handler that is a Hub's own. Later batches write these. */
+/** The skeleton itself failed to build a message the contract accepts, or was handed parts it cannot use. */
+export class SkeletonDefect extends Error {
+  override name = "SkeletonDefect";
+}
+
+/** A handler that is a Hub's own. Later batches write these. Refuses a fixture's answer function. */
 export function productionHandler(answer: (call: Call) => Answer): Handler {
+  if (FIXTURE_ANSWERS.has(answer))
+    throw new SkeletonDefect("a fixture's answer is not a production handler");
   const handler = Object.freeze({ origin: "production" as const, answer });
   PRODUCTION.add(handler);
   return handler;
@@ -101,11 +111,6 @@ export interface Response {
   readonly reply: unknown;
   readonly state: HubState;
   readonly effects: readonly Effect[];
-}
-
-/** The skeleton itself failed to build a message the contract accepts. */
-export class SkeletonDefect extends Error {
-  override name = "SkeletonDefect";
 }
 
 /**
@@ -213,8 +218,17 @@ export class Skeleton {
 
   private refuse(code: string, reason: string, ctx: Context): Response {
     const status = REFUSAL_STATUS[code];
-    if (status === undefined || this.failures.get(code) !== status)
-      return this.refuse("internal-defect", `${code}: no catalog status`, ctx);
+    if (status === undefined || this.failures.get(code) !== status) {
+      if (code === "internal-defect")
+        throw new SkeletonDefect(
+          `the coded failure catalog does not give internal-defect the status ${status}: ${reason}`,
+        );
+      return this.refuse(
+        "internal-defect",
+        `${code}: no catalog status (${reason})`,
+        ctx,
+      );
+    }
     this.refusals += 1;
     const payload = {
       code,

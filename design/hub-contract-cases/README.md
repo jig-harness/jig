@@ -74,13 +74,14 @@ No hub handler exists yet, so a small
 [stand-in subject](../../tools/design/hub-contract/stand-in.ts) answers the
 routes the cases call, following the catalog's rules, and carries the
 fault switches. It shows the cases catch each fault before anything is
-built. The stand-in's four handlers (epoch, claim, consume and hold) are
+built. The stand-in's handlers (epoch, claim, consume and hold) are
 mounted through the [test-only route skeleton](../hub-controllers/README.md),
 which is the subject: a route the registry does not list, such as a retired
 legacy route, answers `not-found` because nothing is registered there. For
-the cases the skeleton routes by the registry and checks only that a reply's
-kind is one the route declares, so the generator stays out of this fast
-check and the judge still sees a reply as the handler wrote it. Each real
+the cases the skeleton routes by the registry and checks that a reply's kind
+is one the route declares and that its status goes with it, not its fields.
+The generator stays out of this fast check, and the judge sees a faulty field
+as the handler wrote it. Each real
 subject reports its state through the same tables, and the cases and the
 judge stay unchanged.
 

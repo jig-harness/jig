@@ -26,6 +26,7 @@ import {
   type Skeleton,
 } from "./hub-controllers/skeleton.ts";
 import { hubEndpoints, type Signature } from "./hub-controllers/signatures.ts";
+import { caseSubject } from "./hub-controllers/subject.ts";
 import { Tally } from "./hub-controllers/tally.ts";
 import { buildRig, verifyHubControllers } from "./verify-hub-controllers.ts";
 
@@ -286,6 +287,35 @@ describe("the skeleton", () => {
     expect(send(other, claim).status).toBe(404);
   });
 
+  test("refuses a fixture's answer handed on as a production handler", () => {
+    const fixture = fixtureFor(claim, rig.samples);
+    expect(() => productionHandler(fixture.answer)).toThrow(
+      "a fixture's answer is not a production handler",
+    );
+  });
+
+  test("throws, not loops, when the failure catalog gives internal-defect no status", () => {
+    const bare = buildSkeleton({ ...rig, failures: new Map() }, "test");
+    expect(() => send(bare, claim)).toThrow(
+      "the coded failure catalog does not give internal-defect the status 500",
+    );
+  });
+
+  test("sends an effect refusal only with the statuses the catalog gives it", () => {
+    const consume = signature("OP-EFF-02");
+    const refused = consume.alternates.find((a) => a.kind === "effect.refused");
+    const reply = sampleOf(rig.samples, refused?.schemaRef);
+    const statusFor = (status: number) => {
+      const skeleton = buildSkeleton(rig, "test");
+      skeleton.mount(
+        consume.key,
+        fixtureHandler(() => ({ status, reply })),
+      );
+      return send(skeleton, consume).status;
+    };
+    expect([403, 409, 200].map(statusFor)).toEqual([403, 409, 500]);
+  });
+
   test("refuses a deferred, retired, non-Hub, wrong-listener or unknown mount in every mode", () => {
     for (const mode of ["test", "production"] as const) {
       const skeleton = buildSkeleton(rig, mode);
@@ -419,6 +449,20 @@ describe("the check", () => {
     ]);
   });
 
+  test("stops with the cause when the failure catalog cannot be read", async () => {
+    const dir = copyRoot();
+    const path = join(dir, "design/hub-protocol/README.md");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replace("| Code |", "| Error code |"),
+    );
+    const report = await verifyHubControllers({ root: dir });
+    expect(report.failures).toContain(
+      "skeleton answers 500 internal-defect, but the coded failure catalog gives internal-defect no status",
+    );
+    expect(() => caseSubject(dir)).toThrow("internal-defect no status");
+  });
+
   test("finds a test-only import in a shipped package", () => {
     expect(isolationIssues(ROOT).issues).toEqual([]);
     const dir = mkdtempSync(join(tmpdir(), "jig-hub-isolation-"));
@@ -430,12 +474,21 @@ describe("the check", () => {
       'import { Skeleton } from "../../../tools/design/hub-controllers/skeleton.ts";\n',
     );
     writeFileSync(join(dir, "plugin/y/ok.ts"), 'import { x } from "./x.ts";\n');
+    writeFileSync(
+      join(dir, "plugin/y/template.ts"),
+      "await import(`../../tools/design/hub-contract/stand-in.ts`);\n",
+    );
     expect(isolationIssues(dir)).toEqual({
-      files: 2,
+      files: 3,
       issues: [
         "packages/x/src/a.ts: imports a test-only Hub controller module",
+        "plugin/y/template.ts: imports a test-only Hub controller module",
       ],
     });
+    rmSync(join(dir, "plugin"), { recursive: true });
+    expect(isolationIssues(dir).issues).toContain(
+      "plugin/: not found, so its imports were not checked",
+    );
   });
 
   test("exits 0 on the tree, 1 on a broken copy and 2 on a usage error", () => {

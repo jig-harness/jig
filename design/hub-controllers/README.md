@@ -1,7 +1,8 @@
 # Test-only controllers for the hosted Hub
 
-The hosted Hub will answer about a hundred kinds of call across four
-listeners, and several later batches will write its handlers. Without a
+The hosted Hub will answer many kinds of call on four listeners
+(webhooks, host, feed and auth), and several later batches will write its
+handlers. Without a
 shared picture, one batch can leave a call out, answer it on the wrong
 listener, claim a capability nobody built, or leave a stand-in answer that
 looks like a real success. This folder is that picture, written and checked
@@ -43,13 +44,22 @@ A signature is `cutover`, `deferred` (registry scope `later`) or `retired`.
 The `OP-HOST-18` legacy routes and capability stay absent in every mode.
 
 The check fails when the map disagrees with the registry, the catalog, the
-storage map, the matrix, the contract cases or the Lean model. It names each
+storage map, the matrix, the contract cases or the
+[Lean](../../GLOSSARY.md#lean) model. It names each
 difference: an omitted, extra or duplicate row; a wrong version, listener,
 direction, route or tool; a wrong boundary, status, owner or storage class; an
 unknown batch, or a cutover row without one; and a case, proof or replay a
 row claims that does not exist, or that exists and is not claimed. No Hub
-handler exists, so every replay column reads `owed`, and a row that claims a
-replay fails.
+handler exists, so a replay reads `owed`, or `deferred` on a deferred row, and
+a row that claims a replay fails.
+
+Routes come from the registry. From the catalog the check compares each
+operation's kind, scope, retry class and owner, not its route column. The
+catalog names some deferred routes the registry does not hold yet:
+`POST /v1/slot/end` and `POST /v1/slot/sync` (`OP-EXT-07`),
+`POST /auth/enroll/approve` (`OP-EXT-11`) and `POST /v1/inbox`
+(`OP-EXT-12`). The batch that builds each operation adds its route to the
+registry first.
 
 ## The skeleton's rules
 
@@ -60,7 +70,8 @@ handler, in a mode, `test` or `production`.
 - In production mode a fixture handler is never mounted. Its route stays
   unregistered and answers the protocol's `not-found` refusal, and the
   skeleton does not advertise it. Only `productionHandler` makes a handler
-  production's, so a copy that says `production` is still a fixture.
+  production's, so a copy that says `production` is still a fixture, and it
+  refuses a fixture's own answer function.
 - Mounting a deferred or retired signature, a signature outside the hub
   boundary, a signature on a listener the registry does not give it, or an
   unknown signature is refused in every mode.
@@ -79,9 +90,10 @@ handler, in a mode, `test` or `production`.
   of its own (`feed.watch`) is checked against the calls that carry it.
 
 The [contract cases](../hub-contract-cases/README.md#the-subject) mount the
-stand-in's four handlers on the same skeleton. They route by the registry and
-check only that a reply's kind is declared, so the generator is not part of
-that fast check and the judge still sees a faulty reply as written.
+stand-in's handlers on the same skeleton. They route by the registry and
+check that a reply's kind is declared and its status goes with it, not its
+fields, so the generator is not part of that fast check and the judge sees a
+faulty field as written.
 
 ## Replacing a fixture with a handler
 
@@ -90,9 +102,13 @@ batch table. It makes the handler with `productionHandler`, mounts it on the
 same signature key, and deletes the fixture's use for that signature. The
 route table does not change. Then the batch fills its rows: it writes the
 missing contract cases, moves `Proof` and `Replay` from `owed` to what now
-exists, and the check fails until the row says so. A fixture can never become
-the production answer, because production mode refuses every handler
-`productionHandler` did not make.
+exists, and the check fails until the row says so.
+
+Two checks keep a fixture out of production: production mode mounts no
+handler that `productionHandler` did not make, and nothing under `packages/`
+or `plugin/` may import these modules. The code cannot tell whether a new
+handler merely repeats a sample, so each batch's own contract cases and
+review must show its handler does the work.
 
 ## How to run it
 
@@ -101,9 +117,9 @@ bun tools/design/verify-hub-controllers.ts
 bun test tools/design/verify-hub-controllers.test.ts
 ```
 
-The command checks six things: the map joins cleanly; every cutover Hub
-signature is exercised end to end on each endpoint it has, and every
-delivery is written and read; every signature sent to a listener that does
+The command checks that the map joins cleanly; every cutover Hub signature
+is exercised end to end on each endpoint it has, and every delivery is
+written and read; every signature sent to a listener that does
 not serve it is refused; the same route table in production mode answers no
 success and advertises nothing; deferred, retired and non-Hub signatures are
 absent in both modes; and nothing under `packages/` or `plugin/` imports

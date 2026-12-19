@@ -175,7 +175,9 @@ export function exerciseCoded(
     const e = s ? hubEndpoints(s)[0] : undefined;
     const prepared = s && e ? writeWire(rig, s, e) : undefined;
     if (typeof prepared !== "object") {
-      tally.fail(`${c.op}: cannot prepare a request for ${c.what}`);
+      tally.fail(
+        `${c.op}: cannot prepare a request for ${c.what}: ${prepared ?? "no such signature or Hub endpoint"}`,
+      );
       continue;
     }
     const response = skeleton.handle(c.tamper(prepared.wire), {

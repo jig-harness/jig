@@ -232,11 +232,15 @@ function exerciseDelivery(
   if (!sent.ok)
     return failed(tally, u, `the delivery was not written: ${sent.reason}`);
   const found = routeOf(rig.bindings, u.signature, u.endpoint);
-  const read = found
-    ? readDelivery(found.binding, found.route.name, sent.body)
-    : undefined;
-  if (!read?.ok)
-    return failed(tally, u, "the client binding did not read the delivery");
+  if (!found)
+    return failed(tally, u, "no generated binding serves its delivery");
+  const read = readDelivery(found.binding, found.route.name, sent.body);
+  if (!read.ok)
+    return failed(
+      tally,
+      u,
+      `the client binding refused the delivery: ${read.code}: ${read.reason}`,
+    );
   tally.add("deliveries");
   return true;
 }
