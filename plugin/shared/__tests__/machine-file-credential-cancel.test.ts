@@ -17,7 +17,7 @@ it("refuses a value printed by a command that traps the cancellation and exits 0
     settings(
       // The value is printed before the cancellation, so no platform needs a
       // gentle signal to deliver it; the handler also exits 0 where one exists.
-      "process.stdout.write('sk-valid-looking-value'); process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000);",
+      "process.stdout.write('sk-valid-looking-value'); process.stderr.write('sk-cancelled-stderr-value'); process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000);",
     ),
     "op://vault/item/field",
     process.env,
@@ -31,6 +31,7 @@ it("refuses a value printed by a command that traps the cancellation and exits 0
   // What it printed is still learned, so a later record masks it.
   try {
     expect(redactExact("[sk-valid-looking-value]", "<r>")).toBe("[<r>]");
+    expect(redactExact("[sk-cancelled-stderr-value]", "<r>")).toBe("[<r>]");
   } finally {
     release();
   }
