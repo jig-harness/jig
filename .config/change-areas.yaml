@@ -54,7 +54,10 @@ vocabularies:
 # suite CI runs in a job of its own: the gate set leaves its directories out
 # (scripts/gates.ts reads them from here), the job runs for the deepest profile
 # and whenever a test in it depends on the change, and gates.test.ts fails while
-# a workflow does not run it.
+# a workflow does not run it. Adding `validation.narrowReach: true` lets a
+# change that neither resolves to the suite nor owes the whole suite run a
+# small number of reached test files directly in the gate-set test legs instead
+# of starting the suite's own sharded job.
 profiles:
   docs:
     notes: >-
@@ -98,6 +101,7 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/drive-pr/"
       separateSuite: true
+      narrowReach: true
 
   resolve-review-comments:
     title: "resolve-review-comments skill"
@@ -623,6 +627,22 @@ areas:
       ownTests: "bun run test ./scripts/"
     reviewRisk: high
 
+  ci-selection:
+    title: "CI test selection and change-area routing"
+    category: infra
+    paths:
+      - "scripts/test-reach.ts"
+      - "scripts/area-validation.ts"
+      - "scripts/change-areas.ts"
+      - "scripts/gates-narrow.ts"
+      - "scripts/gates.ts"
+    workspace: []
+    impliedBy: []
+    deployTier: none
+    validation:
+      profile: deep
+      ownTests: "bun run test ./scripts/"
+
   repo-skills:
     title: "Jig's own skills, for work on this repository"
     category: docs
@@ -638,13 +658,66 @@ areas:
   tools:
     title: "Machine-level tools"
     category: tooling
-    paths: ["tools/**"]
+    paths:
+      - "tools/README.md"
+      - "tools/blind-reading/**"
+      - "tools/factory-atoms/**"
+      - "tools/herdr/**"
+      - "tools/orca/**"
+      - "tools/outcome-check/**"
+      - "tools/plugin/**"
+      - "tools/pre-pr-simplification/**"
+      - "tools/quality/**"
+      - "tools/recurring-rework/**"
+      - "tools/review-capacity/**"
+      - "tools/review-finding-cost/**"
     workspace: []
     impliedBy: [shared-lib, toolchain]
     deployTier: none
     validation:
       profile: area
-      ownTests: "bun run test ./tools/"
+      # Each tool directory's tests, not ./tools/: the design, packages and
+      # procedures tools are areas of their own.
+      ownTests: >-
+        bun run test ./tools/blind-reading/ ./tools/factory-atoms/
+        ./tools/herdr/ ./tools/orca/
+        ./tools/outcome-check/ ./tools/plugin/ ./tools/pre-pr-simplification/
+        ./tools/quality/ ./tools/recurring-rework/ ./tools/review-capacity/
+        ./tools/review-finding-cost/
+
+  tools-procedures:
+    title: "Offline study and procedure replay harness"
+    category: tooling
+    paths: ["tools/procedures/**"]
+    workspace: []
+    impliedBy: [shared-lib, toolchain]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/procedures/"
+      separateSuite: true
+
+  tools-design:
+    title: "Design verifiers and export unpackers"
+    category: tooling
+    paths: ["tools/design/**"]
+    workspace: []
+    impliedBy: [shared-lib, toolchain]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/design/"
+
+  tools-packages:
+    title: "Workspace package boundary and build checks"
+    category: tooling
+    paths: ["tools/packages/**"]
+    workspace: []
+    impliedBy: [shared-lib, toolchain]
+    deployTier: none
+    validation:
+      profile: area
+      ownTests: "bun run test ./tools/packages/"
 
   # The workspace packages under packages/ (packages/README.md): one area per
   # package, so an edit to one selects only that package and what depends on
