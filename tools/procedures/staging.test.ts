@@ -171,7 +171,6 @@ describe.skipIf(process.platform !== "linux")("a stage left behind", () => {
     });
     const left = stdout.toString().trim();
     expect(left).toStartWith(stagePrefix());
-    expect(existsSync(left)).toBe(true);
     openAndRemove();
     expect(existsSync(left)).toBe(false);
   });

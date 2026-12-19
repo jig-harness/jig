@@ -9,15 +9,22 @@
  * process that made it, and the next one opened on the machine removes every
  * directory whose process has ended.
  */
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   constants,
   copyFileSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
+  readSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -44,36 +51,31 @@ export interface Stage {
   remove(): void;
 }
 
-/** The file in a staging directory that names the process that made it. */
 const OWNER = ".owner";
 
-interface Owner {
-  pid: number;
-  /** The process-id namespace `pid` is a number in. */
-  namespace: string;
-}
-
-/** This process, as a staging directory names it; `null` where the system has no process namespaces to tell a number's owner by. */
-function thisOwner(): Owner | null {
+function namespaceId(): string | null {
   try {
-    return { pid: process.pid, namespace: readlinkSync("/proc/self/ns/pid") };
+    return (
+      /^pid:\[(\d+)\]$/.exec(readlinkSync("/proc/self/ns/pid"))?.[1] ?? null
+    );
   } catch (error) {
     swallow(error, "no process namespace to name a staging directory's owner");
     return null;
   }
 }
 
-function ownerOf(directory: string): Owner | null {
+function ownerTag(directory: string): string {
+  const descriptor = openSync(
+    join(directory, OWNER),
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+  );
   try {
-    const { pid, namespace } = JSON.parse(
-      readFileSync(join(directory, OWNER), "utf8"),
-    );
-    return Number.isSafeInteger(pid) && pid > 0 && typeof namespace === "string"
-      ? { pid, namespace }
-      : null;
-  } catch (error) {
-    swallow(error, "a staging directory that names no owner, or not yet");
-    return null;
+    if (!fstatSync(descriptor).isFile()) return "";
+    const bytes = Buffer.alloc(64);
+    const length = readSync(descriptor, bytes);
+    return length < bytes.length ? bytes.toString("utf8", 0, length) : "";
+  } finally {
+    closeSync(descriptor);
   }
 }
 
@@ -87,65 +89,95 @@ function ended(pid: number): boolean {
   }
 }
 
-/**
- * Remove every staging directory of this machine whose process has ended
- * without removing it. Only a directory that names its process in this
- * process's namespace is judged; any other is left as it is.
- */
-function sweepEnded(self: Owner): void {
+/** Reclaim this user's stages whose owning process has ended. */
+export function sweepEndedStages(): void {
+  const namespace = namespaceId();
+  const uid = process.geteuid?.();
+  if (namespace !== null && uid !== undefined) sweepEnded(namespace, uid);
+}
+
+function sweepEnded(namespace: string, uid: number): void {
   const prefix = stagePrefix();
+  const root = dirname(prefix);
+  const localPrefix = basename(prefix);
   let names: string[];
   try {
-    names = readdirSync(dirname(prefix));
+    names = readdirSync(root);
   } catch (error) {
     swallow(error, "the system's temporary directory could not be listed");
     return;
   }
   for (const name of names) {
-    if (!name.startsWith(basename(prefix))) continue;
-    const directory = join(dirname(prefix), name);
-    const owner = ownerOf(directory);
-    if (owner === null || owner.namespace !== self.namespace) continue;
-    if (owner.pid === self.pid || !ended(owner.pid)) continue;
+    if (!name.startsWith(localPrefix)) continue;
+    const directory = join(root, name);
     try {
-      rmSync(directory, { recursive: true, force: true });
+      if (
+        ownedDirectory(directory, uid) &&
+        stageOwnerEnded(directory, namespace)
+      ) {
+        rmSync(directory, { recursive: true, force: true });
+      }
     } catch (error) {
-      swallow(
-        error,
-        "an ended process's staging directory could not be removed",
-      );
+      swallow(error, "a staging directory could not be inspected or removed");
     }
   }
 }
 
+function ownedDirectory(directory: string, uid: number): boolean {
+  const entry = lstatSync(directory);
+  return entry.isDirectory() && entry.uid === uid && (entry.mode & 0o077) === 0;
+}
+
+function stageOwnerEnded(directory: string, namespace: string): boolean {
+  const preparation = /^prep-(\d+-[1-9]\d{0,9})-[A-Za-z0-9]{6}$/.exec(
+    directory.slice(stagePrefix().length),
+  );
+  const owner = /^(\d+)-([1-9]\d{0,9})$/.exec(
+    preparation?.[1] ?? ownerTag(directory),
+  );
+  if (!owner || owner[1] !== namespace) return false;
+  const pid = Number(owner[2]);
+  return pid <= 0x7fffffff && pid !== process.pid && ended(pid);
+}
+
 /** A new staging directory. */
 export function openStage(): Outcome<Stage, "unwritable"> {
-  const self = thisOwner();
-  if (self !== null) sweepEnded(self);
+  const namespace = namespaceId();
+  const uid = process.geteuid?.();
+  if (namespace !== null && uid !== undefined) sweepEnded(namespace, uid);
+  const owner = namespace === null ? null : `${namespace}-${process.pid}`;
   const made = attempt(
     "unwritable",
     "the staging directory could not be made",
-    () => mkdtempSync(stagePrefix()),
+    () =>
+      mkdtempSync(
+        owner === null ? stagePrefix() : `${stagePrefix()}prep-${owner}-`,
+      ),
   );
   if (!made.ok) return made;
-  const directory = made.value;
+  let directory = made.value;
   const cleanup = registerCleanup(() =>
     rmSync(directory, { recursive: true, force: true }),
   );
-  if (self === null)
-    return ok({ directory, remove: () => cleanup[Symbol.dispose]() });
-  const named = attempt(
-    "unwritable",
-    "the staging directory could not name its process",
-    () =>
-      writeFileSync(join(directory, OWNER), JSON.stringify(self), {
-        flag: "wx",
-        mode: 0o600,
-      }),
-  );
-  if (!named.ok) {
-    cleanup[Symbol.dispose]();
-    return named;
+  if (owner !== null) {
+    const named = attempt(
+      "unwritable",
+      "the staging directory could not be published",
+      () => {
+        // The preparation name identifies its owner even if the process dies during this write.
+        writeFileSync(join(directory, OWNER), owner, {
+          flag: "wx",
+          mode: 0o600,
+        });
+        const published = `${stagePrefix()}${randomUUID().replaceAll("-", "")}`;
+        renameSync(directory, published);
+        directory = published;
+      },
+    );
+    if (!named.ok) {
+      cleanup[Symbol.dispose]();
+      return named;
+    }
   }
   return ok({ directory, remove: () => cleanup[Symbol.dispose]() });
 }
