@@ -762,6 +762,9 @@ behind one interface, a spend cap and cost record per run, and a comparison
 of cost and review quality against the Codex engine. A service that
 watches multiple repositories would follow.
 
+The [standalone transition](post-hub.md#move-the-reviewer) covers
+repository handoff and source retirement.
+
 For teams that opt into [managed review](hub-managed-review.md), the
 hosted hub would schedule the work instead of the service's poller.
 The reviewer would remain independently usable. First reconcile the
@@ -784,6 +787,8 @@ The [design reviews](hosted-hub.md#what-to-review-before-planning-delivery)
 consider both database engines before implementation planning. Use
 SQLite at cutover. Production PostgreSQL is the first infrastructure
 priority afterwards. Serverless deployment requires a separate design.
+The [expansion design](post-hub.md) maps the subsequent work to
+installation sizes and describes how to qualify each capability.
 
 Before generating the shared validators, exercise the
 [capture boundaries](hub-storage/evidence.md#capture-boundaries) with
