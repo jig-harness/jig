@@ -52,3 +52,26 @@ test("the wrapper process exits while a descendant still holds standard error", 
   expect(Date.now() - started).toBeLessThan(DRAIN_GRACE_MS * 3);
   expect(readFileSync(tailFile, "utf8")).toContain("closing summary");
 });
+
+test("a tail that cannot be written leaves the command's own status", async () => {
+  const unwritable = join(root, "missing-dir", "tail.txt");
+  const direct = await captureOutput([
+    unwritable,
+    process.execPath,
+    "-e",
+    'console.error("closing summary"); process.exit(4);',
+  ]);
+  expect(direct).toBe(4);
+  const child = Bun.spawnSync(
+    [
+      process.execPath,
+      join(import.meta.dir, "capture-output.ts"),
+      unwritable,
+      process.execPath,
+      "-e",
+      'console.error("closing summary"); process.exit(4);',
+    ],
+    { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+  );
+  expectSpawnExit(child, 4);
+});

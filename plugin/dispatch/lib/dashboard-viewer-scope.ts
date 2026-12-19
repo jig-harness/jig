@@ -16,7 +16,6 @@ import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type {
   HubHealth,
   LineAnsweredHold,
-  LineHealth,
   LineHost,
   LineNeed,
   LineReady,
@@ -420,33 +419,8 @@ export function filterLineSnapshotForViewer(
   };
 }
 
-/** Withhold a `LineHealth`'s host capacity figures from a viewer without fleet visibility. */
-export function filterLineHealthForViewer(
-  health: LineHealth,
-  scope: ViewerScope,
-): LineHealth {
-  if (viewerSeesFleetResources(scope)) return health;
-  const gap = {
-    field: "slots",
-    reason: "what a host runs is shown to a viewer of the whole fleet only",
-  };
-  const gaps = health.gaps.some(
-    (existing) =>
-      existing.field === gap.field && existing.reason === gap.reason,
-  )
-    ? health.gaps
-    : [...health.gaps, gap];
-  return {
-    ...health,
-    busy: null,
-    slots: null,
-    hosts: health.hosts.map((host) => ({ ...host, busy: null, slots: null })),
-    gaps,
-  };
-}
-
 /** Filter a host-local `LocalView` against `scope` (`null` when viewer lacks fleet/machine visibility). */
-export function filterLocalViewForViewer(
+function filterLocalViewForViewer(
   local: LocalView | null | undefined,
   scope: ViewerScope,
 ): LocalView | null {

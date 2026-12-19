@@ -129,7 +129,7 @@ areas:
   # (such as `plugin/jig.ts`) is reached through `plugin` alone and falls
   # back to the deepest profile.
   dispatch:
-    title: "The dispatcher (jig dispatch) and its dashboard server"
+    title: "The dispatcher (jig dispatch)"
     category: skill
     paths: ["plugin/dispatch/**"]
     workspace: []
@@ -557,32 +557,6 @@ areas:
     validation:
       profile: area
     generated:
-      - outputs:
-          - "plugin/dispatch/dashboard-page/index.html"
-          - "plugin/dispatch/dashboard-page/refused.html"
-          - "plugin/dispatch/dashboard-page/bundle.LICENSE"
-        source:
-          - "package.json"
-          - "bun.lock"
-          - "mise.toml"
-          - "dashboard/**"
-          - "website/public/brand/jig-mark-adaptive.svg"
-          - "plugin/dispatch/lib/dashboard-contract.ts"
-          - "plugin/shared/forge-logins.ts"
-          - "plugin/shared/repo-icon-url.ts"
-          - "plugin/dispatch/dashboard-page/manifest.webmanifest"
-          - "plugin/dispatch/dashboard-page/icons/**"
-        command: "bun dashboard/build.ts"
-        check: "bun dashboard/build.ts --check"
-        parallel: true
-        notes: >-
-          The page jig dispatch dashboard serves. The plugin runs from a copy
-          without node_modules, so it carries the page as one HTML document
-          with its script and styles inline, built by Bun from the source in
-          dashboard/src and the pinned packages, minified since
-          a phone loads it (ADR-0001), with the licence of each package the
-          bundler read. dashboard/build.test.ts rebuilds and
-          compares the files as well.
       - outputs:
           - "plugin/hub/storage/migrations/0000_hub.sql"
           - "plugin/hub/storage/migrations/meta/0000_snapshot.json"
@@ -1181,40 +1155,6 @@ areas:
           The check also reads the drive's held restatements and code
           bindings through its compiler-backed consistency check; these
           inputs are listed alongside the generated tables' sources.
-
-  dashboard:
-    title: "The source of the page jig dispatch dashboard serves"
-    # Built into plugin/dispatch/dashboard-page/, whose generated-file entry
-    # lists this source; the page reads the dispatcher's types. Its browser
-    # suite runs in its own CI job (`dashboard-browser-suite`), leaving the
-    # unit tests here in the gate set.
-    category: tooling
-    paths: ["dashboard/**"]
-    workspace: []
-    impliedBy: [plugin-shared, shared-lib, toolchain]
-    deployTier: none
-    validation:
-      profile: area
-      ownTests: "bun run test ./dashboard/"
-
-  dashboard-browser:
-    title: "The dispatch dashboard's browser tests"
-    # Drives Chromium against the built page over the fixture server. Runs in
-    # its own CI job whenever the dashboard, its contract with the dispatcher,
-    # the served page, or the whole suite is affected.
-    category: tooling
-    paths:
-      - "dashboard/browser/**"
-      - "plugin/dispatch/dashboard-page/**"
-      - "plugin/dispatch/lib/dashboard-contract.ts"
-      - "plugin/dispatch/lib/dashboard-relay-contract.ts"
-    workspace: []
-    impliedBy: [dashboard, plugin-shared, shared-lib, toolchain]
-    deployTier: none
-    validation:
-      profile: area
-      ownTests: "bun run test ./dashboard/browser/"
-      separateSuite: true
 
   module-reference:
     title: "Module reference code"

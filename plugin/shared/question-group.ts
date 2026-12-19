@@ -184,7 +184,7 @@ export function questionGroupId(need: GroupedNeed): string | null {
 }
 
 /** A short digest of `text`, 28 hex digits: what a reader keeps in place of a long text it only compares. */
-export function textDigest(text: string): string {
+function textDigest(text: string): string {
   return `${hash53(text, 1)}${hash53(text, 2)}`;
 }
 

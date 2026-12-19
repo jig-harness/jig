@@ -65,7 +65,7 @@ import {
   selectEvidence,
 } from "./select.ts";
 import { plannedTasks, runTasks, turboCommand } from "./turbo.ts";
-import { recordPackageFailures } from "./audit-record.ts";
+import { recordPackageFailures, turboFailedFinding } from "./audit-record.ts";
 
 const USAGE = "usage: bun tools/packages/check.ts [--base <ref>] [--all]";
 const NAME = "tools/packages/check.ts";
@@ -413,12 +413,7 @@ function judge(
     base: scope.base,
     candidate: scope.candidate,
   });
-  if (ran.status !== 0)
-    findings.push({
-      rule: "task-failed",
-      problem: `turbo exited ${ran.status}: at least one task failed`,
-      remedy: "read the task output above, fix it and rerun",
-    });
+  if (ran.status !== 0) findings.push(turboFailedFinding(ran.status));
   if (findings.length > 0 || ran.status !== 0)
     recordPackageFailures(
       {

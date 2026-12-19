@@ -355,6 +355,7 @@ describe("fixture repository selection audit (AC #1 & #3)", () => {
             packages: [],
             unreadable: [],
             producers: ["gate-set"],
+            recordedGaps: [],
           },
         };
       }
