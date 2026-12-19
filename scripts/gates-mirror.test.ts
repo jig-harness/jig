@@ -32,13 +32,14 @@ const probeStep = workflow.jobs["mirror-runner"]?.steps.find(
   (s) => s.name === "Probe the newest real run",
 );
 
-test("a slim probe reserves a full runner unless the newest real run completed", () => {
+test("only unheld mirrors without a confirmed verdict need a full runner", () => {
   const probe = workflow.jobs["mirror-runner"] as {
     needs?: string;
     if?: string;
     "runs-on"?: string;
+    "timeout-minutes"?: number;
+    outputs?: Record<string, string>;
     permissions?: { actions?: string };
-    steps?: { name?: string; run?: string }[];
   };
   const gates = workflow.jobs.gates as {
     needs?: string[];
@@ -46,38 +47,67 @@ test("a slim probe reserves a full runner unless the newest real run completed",
     "timeout-minutes"?: string;
   };
   expect(probe.needs).toBe("areas");
-  expect(probe.if).toContain("!cancelled() && needs.areas.result == 'skipped'");
+  const held = "contains(github.event.pull_request.labels.*.name, 'ci:hold')";
+  expect(probe.if).toBe(
+    `\${{ !cancelled() && needs.areas.result == 'skipped' && !${held} }}`,
+  );
   expect(probe["runs-on"]).toBe("ubuntu-slim");
+  expect(probe["timeout-minutes"]).toBe(5);
   expect(probe.permissions?.actions).toBe("read");
-  expect(probe.steps?.some((s) => s.name === "Probe the newest real run")).toBe(
-    true,
+  expect(probe.outputs?.passed_run).toBe(
+    "${{ steps.probe.outputs.passed_run }}",
   );
+  expect(probeStep).toHaveProperty("id", "probe");
   expect(gates.needs).toContain("mirror-runner");
+  const longWait = `github.event.label.name != '' && github.event.label.name != 'ci:hold' && !${held} && needs.mirror-runner.outputs.passed_run == ''`;
   expect(gates["runs-on"]).toBe(
-    `\${{ needs.mirror-runner.outputs.pending == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}`,
+    `\${{ ${longWait} && 'ubuntu-latest' || 'ubuntu-slim' }}`,
   );
-  expect(gates["timeout-minutes"]).toBe(
-    `\${{ needs.mirror-runner.outputs.pending == 'true' && 50 || 5 }}`,
-  );
+  expect(gates["timeout-minutes"]).toBe(`\${{ ${longWait} && 50 || 5 }}`);
 });
 
-test("the slim probe chooses a full runner unless it confirms completion", () => {
-  for (const status of ["queued", "in_progress", "requested"]) {
-    const result = probe([listing(run(100, status))]);
-    expectSpawnExit(result.result, 0, `${status} real run`);
-    expect(result.output).toBe("pending=true\n");
+test("the probe confirms only a stable passing result for the newest eligible run", () => {
+  const older = run(99, "completed");
+  const completed = run(100, "completed");
+  const pending = run(100, "queued");
+  for (const [label, runs, verdict] of [
+    [
+      "newest eligible run pending on page two",
+      [
+        pages(
+          [
+            older,
+            run(200, "completed", "gates mirror (docs label)"),
+            run(201, "completed", "gates - Other PR", [436]),
+            self,
+          ],
+          [pending],
+        ),
+      ],
+      jobs("success"),
+    ],
+    ["missing real run", [listing(self)], jobs("success")],
+    ["unreadable listing", [FAIL], jobs("success")],
+    ["unreadable verdict", [listing(completed)], FAIL],
+    ["failing verdict", [listing(completed)], jobs("failure")],
+    [
+      "newer run queued",
+      [listing(completed), listing(run(101, "queued"))],
+      jobs("success"),
+    ],
+    [
+      "same run restarted",
+      [listing(completed), listing({ ...completed, run_attempt: 2 })],
+      jobs("success"),
+    ],
+  ] as const) {
+    const result = probe([...runs], verdict);
+    expectSpawnExit(result.result, 0, label);
+    expect(result.output).toBe("");
   }
-  const completed = probe([
-    listing(run(99, "queued"), run(100, "completed"), self),
-  ]);
-  expectSpawnExit(completed.result, 0, "completed real run");
-  expect(completed.output).toBe("pending=false\n");
-  const missing = probe([listing()]);
-  expectSpawnExit(missing.result, 0, "a missing real run");
-  expect(missing.output).toBe("pending=true\n");
-  const unavailable = probe([FAIL]);
-  expectSpawnExit(unavailable.result, 0, "a bounded unavailable API");
-  expect(unavailable.output).toBe("pending=true\n");
+  const confirmed = probe([listing(older, completed, self)], jobs("success"));
+  expectSpawnExit(confirmed.result, 0, "stable passing run");
+  expect(confirmed.output).toBe("passed_run=100\n");
 });
 
 const scratch = mkdtempSync(join(tmpdir(), "gates-mirror-"));
@@ -95,6 +125,7 @@ const run = (
 ) => ({
   id,
   status,
+  run_attempt: 1,
   display_title: title,
   pull_requests: prs.map((number) => ({ number })),
 });
@@ -202,11 +233,11 @@ function mirror(
   };
 }
 
-function probe(runs: (object | string)[]) {
+function probe(runs: (object | string)[], verdict: object | string) {
   if (!probeStep?.run || !probeStep.env)
     throw new Error("gates.yml has no mirror probe");
   const dir = join(scratch, String(cases++));
-  const bin = writeFakeGh(dir, { runs, jobs: [] });
+  const bin = writeFakeGh(dir, { runs, jobs: [verdict] });
   const output = join(dir, "github-output");
   const script = join(dir, "probe.sh");
   writeFileSync(script, probeStep.run);
@@ -266,7 +297,9 @@ test("it reads every page of runs", () => {
     [jobs("failure")],
   );
   expectSpawnExit(result, 1, "the only real run is on the second page");
-  expect(calls.at(-1)).toContain("/actions/runs/100/jobs");
+  expect(calls.find((call) => call.includes("/jobs?"))).toContain(
+    "/actions/runs/100/jobs",
+  );
 });
 
 test("it repeats only this pull request's runs", () => {
@@ -280,7 +313,9 @@ test("it repeats only this pull request's runs", () => {
     [jobs("failure")],
   );
   expectSpawnExit(other.result, 1, "another pull request's newer passing run");
-  expect(other.calls.at(-1)).toContain("/actions/runs/100/jobs");
+  expect(other.calls.find((call) => call.includes("/jobs?"))).toContain(
+    "/actions/runs/100/jobs",
+  );
   for (const [what, prs] of [
     ["a run linked to no pull request, as a fork's is", []],
     ["a run linked to several, as on a commit that heads several", [PR, 436]],
@@ -335,7 +370,9 @@ test("it repeats the newest real run, never a mirror run or itself", () => {
     1,
     "the newest real run failed, older and mirror runs passed",
   );
-  expect(calls.at(-1)).toContain("/actions/runs/100/jobs");
+  expect(calls.find((call) => call.includes("/jobs?"))).toContain(
+    "/actions/runs/100/jobs",
+  );
 });
 
 test("it waits for a real run in flight", () => {
@@ -350,7 +387,7 @@ test("it waits for a real run in flight", () => {
   expectSpawnExit(result, 0, "the run completed on the third read");
   expect(
     calls.filter((c) => c.includes("/workflows/gates.yml/runs")).length,
-  ).toBe(3);
+  ).toBe(4);
 });
 
 test("it fails when no real run appears within the grace period", () => {
@@ -376,6 +413,18 @@ test("three failed reads in a row fail it; fewer do not", () => {
     [FAIL, jobs("success")],
   );
   expectSpawnExit(recovering.result, 0, "two failed reads, then answers");
+});
+
+test("three failed jobs reads fail it even when the listings succeed", () => {
+  const result = mirror(
+    [listing(run(100, "completed"))],
+    [FAIL, FAIL, FAIL, jobs("success")],
+  );
+  expectSpawnExit(result.result, 1, "three failed jobs reads");
+  expect(result.out).toContain("three API reads in a row failed");
+  expect(result.calls.filter((call) => call.includes("/jobs?"))).toHaveLength(
+    3,
+  );
 });
 
 test("it fails at its deadline while the real run is still running", () => {
