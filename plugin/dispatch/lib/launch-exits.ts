@@ -15,7 +15,7 @@ import { existingStateDb } from "./state.ts";
  * Every row's recorded exit among `ids`, read in chunks so none exceeds the
  * query's parameters.
  */
-export function launchExitRows(
+function launchExitRows(
   db: Database,
   ids: readonly string[],
 ): Array<Pick<LaunchRow, "id" | "exit">> {

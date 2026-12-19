@@ -186,14 +186,9 @@ function selectOwner(
     context.options.machine ?? null,
     path,
   )?.ownerReleaseProof;
-  if (context.hub === undefined && proof !== undefined) {
+  if (proof !== undefined) {
     opened.owner = false;
     opened.ownerPermit = async () => false;
-  } else if (context.hub !== undefined) {
-    const slug = opened.repo.slug.toLowerCase();
-    const local = opened.listed && opened.owner;
-    opened.owner = context.hub.owner(slug, local, proof);
-    opened.ownerPermit = context.hub.permitOwner(slug, local, proof);
   }
 }
 

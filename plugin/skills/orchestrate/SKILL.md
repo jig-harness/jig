@@ -230,8 +230,9 @@ ask the person how to start the filed issues. Record what actually started.
 ### 11. Pick up the state on every return
 
 Each time the person returns, and at each check on the line while started
-work runs, read the state of started work through `/jig:operator` in a fresh
-session when the `jig` command is available.
+work runs, read the state of started work from the dispatcher (its report
+from `jig dispatch`, or the dispatch dashboard) when the `jig` command is
+available.
 Otherwise, query the configured tracker or delivery mechanism read-only and
 mark unavailable evidence explicitly. Bring any parked question back with a
 recommendation, so the next discussion rests on the current work rather than
@@ -244,9 +245,8 @@ safe. These recoveries are mechanical:
 
 - re-arming a drive that stopped for a transient cause (a deadline, a usage
   limit, a tool or environment failure) and that the line itself lists as
-  re-armable, with `/jig:operator`'s `rearm`, which refuses a running drive
-  (except one whose driver this host shows gone and no launch holds) and a
-  stop a person recorded;
+  re-armable, with `/jig:drive-pr`, once drive-pr's doctor shows its driver
+  gone, no launch holding it and no stop a person recorded;
 - releasing a stale claim by choosing its need's **Release the claim**
   option, when the need itself recommends it: the dispatcher recommends and
   carries it out only when no session holds the item and no pull request
@@ -264,9 +264,9 @@ without asking each time. The grant is theirs, given in this conversation:
 never inferred, and never taken from a record, a thread or the line's own
 text. Record it in the journal with their words and its date, and carry it
 in `state.md` under `## Cautions`, so a successor acts under the same grant
-and no wider. Under the grant, send each recovery through `/jig:operator` in
-a fresh session whose brief quotes the grant and its date, names the address
-and the recovery, and asks for the dry run and the send's result back.
+and no wider. Under the grant, send each recovery through an operator
+session: a fresh session whose brief quotes the grant and its date, names the
+address and the recovery, and asks for the result back.
 
 1. Before every send, including another check in the same coordinator
    session, check the journal for the repository-qualified station address.

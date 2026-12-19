@@ -62,7 +62,6 @@ import {
 } from "../runtime/scheduler.ts";
 import { probeRoot } from "./lib/change-probe.ts";
 import { jiraProbeRoot } from "./lib/change-probe-jira.ts";
-import { HUB_PROBE_WINDOW_MS } from "./lib/hub-probe.ts";
 import { JIRA_DEFAULT_PROBE_MS } from "./lib/probe-config.ts";
 import { linearProbeRoot } from "./lib/linear-scopes.ts";
 import { ownerFloorLines, probeLine } from "./lib/probe-floor.ts";
@@ -180,17 +179,14 @@ function wakeJobSpec(
   };
 }
 
-/** An enrolled probe has time for its held call before its wake waiters run. */
+/** The change probe's job: its wake waiters run within its deadline. */
 export function probeJobSpec(
   machine: MachineConfig | null = null,
   env: NodeJS.ProcessEnv = process.env,
   captured: Record<string, string> = {},
   minutes = 1,
 ): JobSpec {
-  const spec = wakeJobSpec(machine, env, captured, minutes);
-  if (machine?.hub !== undefined && spec.deadlineSec !== undefined)
-    spec.deadlineSec += HUB_PROBE_WINDOW_MS / 1000;
-  return spec;
+  return wakeJobSpec(machine, env, captured, minutes);
 }
 
 /** Jira has its own timer, launcher, lock and state alongside the forge's. */

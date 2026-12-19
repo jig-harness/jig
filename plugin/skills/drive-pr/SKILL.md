@@ -394,6 +394,28 @@ Fields and limits: [§ 8 in full](references/round-validate.md#8-report-and-hand
   [announcing merge-readiness](references/session.md#announcing-merge-readiness)
   and [deadlines](references/session.md#deadlines).
 
+### The level-1 loop
+
+**exact** — With no dispatcher and no hub, a person drives an unmanaged pull
+request with the local loop instead of the driver:
+`bun "${CLAUDE_SKILL_DIR}/scripts/drive-local.ts" <PR> [--max-rounds N] [--model M] [--pass-args "W"] [--dry-run]`.
+Each round it reads the pull request and runs one
+[round task](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#round-task),
+in this order: conflict repair, CI repair, review comments. It publishes the
+proposal with the person's own credentials, takes the session lease through
+the driver's admission, and checks forge ledger ownership before running a
+round task and before each push, reply and thread resolution. An unreadable
+ledger or a refused ledger write stops the loop. It honours the mailbox's
+`hold-push` before each push and its `pause` and `stop` at each round
+boundary, and parks when a review round leaves threads to a person. The
+agent gets `drive.pass_args` (or `--pass-args`) and no permission mode of its
+own. Its exits are the driver's (`0` converged, `5` not open, `6` round
+budget spent, `8` parked, `11` or `13` held by another session or tree, `18`
+stopped; the script's header lists them all). Its exit `0` means no conflict,
+no failed or pending check and no unresolved thread on the head it last
+read, not the driver's certified convergence. `scripts/round-task.ts` runs one round task from a work-order frame
+on stdin, the entry point a dispatcher calls.
+
 ### The drive mailbox
 
 **judgment** — Choose the authorized note/directive for the situation; directive enforcement and the exact CLI forms are fixed.

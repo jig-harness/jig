@@ -1,7 +1,6 @@
 # Edges from kept code into the areas the hosted-hub program retires
-# (plugin/dispatch, plugin/chat, plugin/hub, plugin/send, plugin/ask,
-# plugin/worker and the root dashboard), each tagged with the item that
-# removes it. One edge per line, '<importing file> -> <imported file> #<item>',
+# (plugin/dispatch, plugin/chat and the root dashboard), each tagged with the
+# item that removes it. One edge per line, '<importing file> -> <imported file> #<item>',
 # under '#' lines giving the reason. See check-retiring-boundary.ts: an
 # edge that is no longer an import fails the gate, so the list only shrinks,
 # and the dispatcher's area deletion removes the check with this list.
@@ -13,54 +12,6 @@ plugin/runtime/__tests__/job-status.test.ts -> plugin/dispatch/install.ts #3653
 plugin/runtime/__tests__/launchd-uninstall.test.ts -> plugin/dispatch/install.ts #3653
 plugin/shared/__tests__/forge-claims.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
 plugin/shared/__tests__/records.test.ts -> plugin/dispatch/lib/followup-marker.ts #3653
-
-# #3654: The jig command frame still registers send, ask and worker, and their tests import them. Deleting the three commands removes these edges.
-plugin/jig.ts -> plugin/ask/command.ts #3654
-plugin/jig.ts -> plugin/ask/component.ts #3654
-plugin/jig.ts -> plugin/send/command.ts #3654
-plugin/jig.ts -> plugin/send/component.ts #3654
-plugin/jig.ts -> plugin/worker/command.ts #3654
-plugin/jig.ts -> plugin/worker/component.ts #3654
-plugin/skills/operator/__tests__/skill.test.ts -> plugin/ask/cli.ts #3654
-plugin/skills/operator/__tests__/skill.test.ts -> plugin/send/cli.ts #3654
-plugin/skills/operator/__tests__/skill.test.ts -> plugin/send/lib/verbs.ts #3654
-
-# #3655: The hub plugin and the drive-pr, tooling and test code tied to it. Deleting the hub removes these edges.
-design/hub-stack/observability/check.ts -> plugin/hub/process/otlp.ts #3655
-plugin/jig.ts -> plugin/hub/command.ts #3655
-plugin/jig.ts -> plugin/hub/component.ts #3655
-plugin/runtime/__tests__/launchd-uninstall.test.ts -> plugin/hub/process/install.ts #3655
-plugin/skills/drive-pr/__tests__/drive-status-hub-fixture.ts -> plugin/hub/host/__tests__/signed-hub.ts #3655
-plugin/skills/drive-pr/__tests__/drive-status-hub-fixture.ts -> plugin/hub/host/credentials.ts #3655
-plugin/skills/drive-pr/__tests__/drive-status-hub.test.ts -> plugin/hub/host/drive-polls.ts #3655
-plugin/skills/drive-pr/__tests__/fleet-health-hub.test.ts -> plugin/dispatch/lib/hub-tick.ts #3655
-plugin/skills/drive-pr/__tests__/fleet-health-hub.test.ts -> plugin/hub/host/client.ts #3655
-plugin/skills/drive-pr/__tests__/hub-copy.test.ts -> plugin/hub/core/world-refresh.ts #3655
-plugin/skills/drive-pr/__tests__/hub-copy.test.ts -> plugin/hub/host/held.ts #3655
-plugin/skills/drive-pr/__tests__/hub-copy.test.ts -> plugin/hub/host/pass-read.ts #3655
-plugin/skills/drive-pr/__tests__/hub-wait.test.ts -> plugin/hub/core/change-kinds.ts #3655
-plugin/skills/drive-pr/__tests__/hub-wait.test.ts -> plugin/hub/core/host-wire.ts #3655
-plugin/skills/drive-pr/__tests__/hub-wait.test.ts -> plugin/hub/host/watch.ts #3655
-plugin/skills/drive-pr/__tests__/waiting-cache.test.ts -> plugin/hub/core/change-kinds.ts #3655
-plugin/skills/drive-pr/scripts/lib/fleet-health-hub.ts -> plugin/dispatch/lib/hub-forge-facts.ts #3655
-plugin/skills/drive-pr/scripts/lib/fleet-health-hub.ts -> plugin/dispatch/lib/hub-tick.ts #3655
-plugin/skills/drive-pr/scripts/lib/fleet-health-hub.ts -> plugin/dispatch/lib/machine-config.ts #3655
-plugin/skills/drive-pr/scripts/lib/fleet-health-hub.ts -> plugin/hub/core/host-read-size.ts #3655
-plugin/skills/drive-pr/scripts/lib/fleet-health-hub.ts -> plugin/hub/core/world-operations.ts #3655
-plugin/skills/drive-pr/scripts/lib/fleet-health-hub.ts -> plugin/hub/host/client.ts #3655
-plugin/skills/drive-pr/scripts/lib/fleet-health-hub.ts -> plugin/hub/host/credentials.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/hub-copy.ts -> plugin/hub/core/world-refresh.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/hub-copy.ts -> plugin/hub/host/held.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/hub-copy.ts -> plugin/hub/host/pass-read.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/hub-copy.ts -> plugin/hub/host/watch.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/hub-wait.ts -> plugin/hub/core/change-kinds.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/hub-wait.ts -> plugin/hub/core/host-wire.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/hub-wait.ts -> plugin/hub/host/drive-polls.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/hub-wait.ts -> plugin/hub/host/watch.ts #3655
-plugin/skills/drive-pr/scripts/lib/status/waiting-cache.ts -> plugin/hub/core/change-kinds.ts #3655
-scripts/check-hub-telemetry.ts -> plugin/hub/core/observability.ts #3655
-scripts/check-hub-telemetry.ts -> plugin/hub/process/jobs.ts #3655
-tools/hub/webhook-replay.ts -> plugin/hub/core/webhook-signature.ts #3655
 
 # #3657: The dispatcher, and the managed-only drive-pr, do-item, steward and capacity code and tests that read its records (launch records, pickup claims, served queues, round sessions, morning report). Deleting the dispatcher and that machinery removes these edges.
 plugin/jig.ts -> plugin/dispatch/command.ts #3657

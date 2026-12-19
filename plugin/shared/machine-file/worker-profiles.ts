@@ -20,7 +20,7 @@ import type { WorkerRoleConfig, WorkersSettings } from "./workers-config.ts";
 export const MAX_PROFILE_BYTES = 64 * 1024;
 
 /** The model a role and account combination routes to, or `null` when neither names one. */
-export function resolvedModelFor(
+function resolvedModelFor(
   roleConfig: WorkerRoleConfig,
   account: MachineAccount,
 ): string | null {

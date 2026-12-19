@@ -64,7 +64,7 @@
  *   allowed_hosts: []       # host names that front forwards under (tokenless only)
  *   # front: https://host.example.ts.net:8443/ # that front's token-free address (tokenless only)
  *   # socket: /run/user/1000/jig-dashboard.sock # a second listener, mode 0600, for a front to target
- *   # acts: {logins: [me@example.com]} # the act route on that socket: dashboard-acts.ts
+ *   # acts: {logins: [me@example.com]}
  * records:
  *   shared: forge
  * send: true
@@ -92,7 +92,7 @@
  * reader adds the dispatcher's own keys and the refusal.
  */
 import { resolve } from "node:path";
-import { hubOrigin, isHubFingerprint } from "../../hub/host/client.ts";
+import { serviceOrigin } from "../../shared/outbound/http.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import {
   accountSettings,
@@ -114,7 +114,6 @@ import {
   SHARED_MEDIA,
   type SharedMedium,
 } from "../../shared/records/shared.ts";
-import type { MachineStage } from "../../shared/machine-file/stages.ts";
 import {
   serveDefaults,
   servedPeople,
@@ -173,7 +172,7 @@ import {
 
 export { duration };
 
-export type { MachineAccount, MachineRepository, MachineStage };
+export type { MachineAccount, MachineRepository };
 
 export interface MachineHub {
   url: string;
@@ -487,9 +486,9 @@ function parseMachineHub(value: unknown): Checked<MachineHub | undefined> {
   const { url, fingerprint } = value;
   if (typeof url !== "string")
     return invalid("hub.url must be an absolute HTTPS origin");
-  const parsed = hubOrigin(url);
+  const parsed = serviceOrigin(url);
   if (!parsed.ok) return invalid(`hub.url: ${parsed.failure.reason}`);
-  if (!isHubFingerprint(fingerprint))
+  if (typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint))
     return invalid("hub.fingerprint must be a lower-case SHA-256 fingerprint");
   return ok({ url: parsed.value.origin, fingerprint });
 }

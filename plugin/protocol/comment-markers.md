@@ -11,7 +11,7 @@ descriptions on the tracker. A hidden marker is an HTML comment,
 a comment, or a part of a body, is, and some markers carry the record's data
 as well. A drive, the
 [dispatcher](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), the
-review and pickup skills and `jig send` write them; the same parts read them
+review and pickup skills write them; the same parts read them
 back, and so may a dashboard, a board or a repository's own scripts. This
 chapter lists the markers Jig writes or reads on the forge and the tracker,
 with the record each marks and what that record means, except the kinds it

@@ -391,7 +391,7 @@ function tallyWorkerLease(
  * that cannot be read, or a lease that cannot be read, is `unreadable`, and
  * the account admits no new launch until it reads.
  */
-function workerSlotsOn(stateDir: string): {
+export function workerSlotsOn(stateDir: string): {
   byAccount: Map<string, number>;
   unreadable?: string;
 } {
@@ -456,7 +456,7 @@ function unrecordedAccounts(
 const DEFAULT_WALL_BACKOFF_MS = 60 * 60_000;
 
 /** Effective wall on `account`: explicit walls, outside-consumer quota-failure reports, and reserve/unread holds. */
-export function effectiveAccountWall(
+function effectiveAccountWall(
   account: MachineAccount,
   nowMs: number,
   root: string | undefined,
