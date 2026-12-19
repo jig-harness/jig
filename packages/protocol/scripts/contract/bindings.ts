@@ -208,6 +208,29 @@ function plannedRoute(
   };
 }
 
+function checkBodilessRoutes(
+  decl: BindingDeclaration,
+  routes: Iterable<PlannedRoute>,
+  problems: string[],
+): void {
+  const bodiless = new Map<string, PlannedRoute>();
+  for (const route of routes) {
+    if (!route.bodiless) continue;
+    for (const endpoint of route.endpoints) {
+      const key = JSON.stringify(endpoint);
+      const known = bodiless.get(key);
+      if (known === undefined) {
+        bodiless.set(key, route);
+        continue;
+      }
+      if (known.name !== route.name)
+        problems.push(
+          `binding ${decl.name}: ${known.opIds.join(", ")} and ${route.opIds.join(", ")} both serve body-less calls at ${endpoint.method} ${endpoint.path} on ${endpoint.listener}`,
+        );
+    }
+  }
+}
+
 function merged(
   decl: BindingDeclaration,
   taken: Candidate[],
@@ -236,22 +259,7 @@ function merged(
     )
       known.endpoints.push(endpoint);
   }
-  const bodiless = new Map<string, PlannedRoute>();
-  for (const route of byName.values()) {
-    if (!route.bodiless) continue;
-    for (const endpoint of route.endpoints) {
-      const key = JSON.stringify(endpoint);
-      const known = bodiless.get(key);
-      if (known === undefined) {
-        bodiless.set(key, route);
-        continue;
-      }
-      if (known.name !== route.name)
-        problems.push(
-          `binding ${decl.name}: ${known.opIds.join(", ")} and ${route.opIds.join(", ")} both serve body-less calls at ${endpoint.method} ${endpoint.path} on ${endpoint.listener}`,
-        );
-    }
-  }
+  checkBodilessRoutes(decl, byName.values(), problems);
   return [...byName.values()].sort((a, b) =>
     a.name.localeCompare(b.name, "en"),
   );
