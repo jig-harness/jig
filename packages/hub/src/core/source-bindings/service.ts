@@ -1,0 +1,165 @@
+// Scope: the source-binding service one entry point (hub, dispatcher or
+// harness) holds for one registry: verification, the three changes to a
+// record, and the publication check, each returning a refusal as a value,
+// and whether the registry holds a subject at all.
+// It remembers only the last head it verified, to see a rewritten branch.
+import type { VerifiedBinding } from "./binding.ts";
+import {
+  type ActivationInput,
+  activation,
+  applyChange,
+  type RemovalInput,
+  removal,
+  type TransferInput,
+  transfer,
+} from "./changes.ts";
+import type { GitRefStore } from "./git-ref-store.ts";
+import { Continuity } from "./history.ts";
+import { isCount } from "./mode-record.ts";
+import {
+  affectedSubjects,
+  decidePublication,
+  type PublicationAllowed,
+  type PublicationInput,
+  publicationProblem,
+} from "./publication.ts";
+import { coverageProblem, type RegistryLocation } from "./registry-location.ts";
+import { type Refusal, refuse, settle } from "./refusals.ts";
+import { idProblem, type SourceSubject, subjectProblem } from "./subjects.ts";
+import { type Registry, readSubject } from "./verify.ts";
+
+export interface SourceBindings {
+  /** Whether this registry holds `subject`, from its location alone (no read). */
+  covers(subject: SourceSubject): boolean;
+  verify(subject: SourceSubject): Promise<VerifiedBinding | Refusal>;
+  activate(
+    subject: SourceSubject,
+    input: ActivationInput,
+  ): Promise<VerifiedBinding | Refusal>;
+  transfer(
+    subject: SourceSubject,
+    input: TransferInput,
+  ): Promise<VerifiedBinding | Refusal>;
+  remove(
+    subject: SourceSubject,
+    input: RemovalInput,
+  ): Promise<VerifiedBinding | Refusal>;
+  checkPublication(
+    input: PublicationInput,
+  ): Promise<PublicationAllowed | Refusal>;
+}
+
+/** The `OP-ID-11` deadline for one verification. */
+const DEFAULT_DEADLINE_MS = 5_000;
+
+function requireNoUnresolvedSends(count: number): void {
+  if (!isCount(count))
+    refuse(
+      "unresolved-sends-unknown: the count of unresolved sends is not a safe integer >= 0",
+    );
+  if (count > 0)
+    refuse(`unresolved-send: ${count} send(s) may still take effect`);
+}
+
+function requireId(label: string, value: unknown): void {
+  const problem = idProblem(value);
+  if (problem !== null) refuse(`invalid-input: ${label} ${problem}`);
+}
+
+function requireCount(label: string, value: unknown): void {
+  if (!isCount(value))
+    refuse(`invalid-input: ${label} is not a safe integer >= 0`);
+}
+
+function activate(
+  registry: Registry,
+  subject: SourceSubject,
+  input: ActivationInput,
+) {
+  requireNoUnresolvedSends(input.unresolvedSends);
+  requireId("the instance", input.instanceId);
+  if (input.authorityGeneration !== undefined)
+    requireCount("the requested generation", input.authorityGeneration);
+  return applyChange(registry, subject, activation(input));
+}
+
+function moveBinding(
+  registry: Registry,
+  subject: SourceSubject,
+  input: TransferInput,
+) {
+  requireNoUnresolvedSends(input.unresolvedSends);
+  if (input.drained !== true)
+    refuse(
+      "not-drained: close admissions and drain the old instance before a transfer",
+    );
+  requireId("the current instance", input.fromInstanceId);
+  requireId("the new instance", input.toInstanceId);
+  requireCount("the expected generation", input.expectedGeneration);
+  return applyChange(registry, subject, transfer(input));
+}
+
+function removeBinding(
+  registry: Registry,
+  subject: SourceSubject,
+  input: RemovalInput,
+) {
+  requireNoUnresolvedSends(input.unresolvedSends);
+  const drained = input.drainedRemoval;
+  if (drained === null)
+    refuse(
+      "removal-not-drained: only an owner-authorized drained removal restores local publication",
+    );
+  requireId("the instance", input.instanceId);
+  requireId("the authorizing owner", drained.authorizedBy);
+  requireCount("the drain time", drained.drainedAtMs);
+  requireCount("the expected generation", input.expectedGeneration);
+  return applyChange(
+    registry,
+    subject,
+    removal({ ...input, drainedRemoval: drained }),
+  );
+}
+
+async function checkPublication(
+  registry: Registry,
+  input: PublicationInput,
+): Promise<PublicationAllowed | Refusal> {
+  const problem = publicationProblem(input);
+  if (problem !== null) refuse(`invalid-publication: ${problem}`);
+  const bindings: VerifiedBinding[] = [];
+  for (const subject of affectedSubjects(input.target))
+    bindings.push((await readSubject(registry, subject)).binding);
+  return decidePublication(input, bindings, registry.nowMs());
+}
+
+/** The service over one registry; `nowMs` is the only clock it reads. */
+export function createSourceBindings(options: {
+  store: GitRefStore;
+  location: RegistryLocation;
+  nowMs: () => number;
+  deadlineMs?: number;
+}): SourceBindings {
+  const registry: Registry = {
+    store: options.store,
+    location: options.location,
+    nowMs: options.nowMs,
+    deadlineMs: options.deadlineMs ?? DEFAULT_DEADLINE_MS,
+    continuity: new Continuity(),
+  };
+  return {
+    covers: (subject) =>
+      subjectProblem(subject) === null &&
+      coverageProblem(registry.location, subject) === null,
+    verify: (subject) =>
+      settle(async () => (await readSubject(registry, subject)).binding),
+    activate: (subject, input) =>
+      settle(async () => activate(registry, subject, input)),
+    transfer: (subject, input) =>
+      settle(async () => moveBinding(registry, subject, input)),
+    remove: (subject, input) =>
+      settle(async () => removeBinding(registry, subject, input)),
+    checkPublication: (input) =>
+      settle(async () => checkPublication(registry, input)),
+  };
+}
