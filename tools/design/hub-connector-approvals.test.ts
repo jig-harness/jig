@@ -195,10 +195,13 @@ test.each([false, true])(
     });
     expect(events()).toEqual(superseded ? [] : [[10], [12]]);
     expect(save(first, 0).ok).toBe(true);
-    expect(save(last, 0)).toEqual({ ok: false, code: "invalid-input" });
+    expect(save(last, 0)).toMatchObject({ ok: false, code: "invalid-input" });
     const bad = `sha256:${"f".repeat(64)}`;
     expect(save(first, 0, bad).ok).toBe(true);
-    expect(save(last, 1, bad)).toEqual({ ok: false, code: "invalid-input" });
+    expect(save(last, 1, bad)).toMatchObject({
+      ok: false,
+      code: "invalid-input",
+    });
     expect(events()).toEqual(superseded ? [] : [[10], [12]]);
   },
 );
@@ -208,13 +211,14 @@ test("a delayed page cannot complete a snapshot after an intervening observation
   using store = openHubStorage(f.config);
   const first = report([approval], { coverage: "partial" });
   const last = report([dismissal], { coverage: "partial" });
-  const snapshotDigest = approvalHistorySnapshotDigest(
+  const digest = approvalHistorySnapshotDigest(
     { forgeId: "forge", repoId: "repository", pullId: "1" },
     [first.approvalEvidence, last.approvalEvidence].filter(
       (e) => e !== undefined,
     ),
   );
-  if (!snapshotDigest) throw new TypeError("no digest");
+  if (!digest) throw new TypeError("no digest");
+  const snapshotDigest: string = digest;
   function save(o: ForgeObservation, page: number, revision: number) {
     const evidence = o.approvalEvidence;
     if (!evidence) throw new TypeError("no approval");

@@ -16,7 +16,7 @@ import {
   type TrackerObservation,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
-import { startHub } from "../../packages/hub/src/server.ts";
+import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import {
   createSourceIntakeHandlers,
   type IntegrationIntakeGrant,
@@ -145,7 +145,7 @@ async function withIntake(
       expectedManifestDigest: MANIFEST_DIGEST,
       expectedPackageDigest: MANIFEST_DIGEST,
       packageDigest: MANIFEST_DIGEST,
-      schemaVersion: 1,
+      schemaVersion: HUB_SCHEMA_VERSION,
       recovery: {
         local: EMPTY_RECOVERY_CHECKPOINT,
         anchor: EMPTY_RECOVERY_CHECKPOINT,

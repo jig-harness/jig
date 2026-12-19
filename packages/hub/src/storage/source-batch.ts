@@ -10,6 +10,7 @@ import {
   HubStorageError,
   type Mutate,
   type Queries,
+  refuse,
   storedInteger,
   unchanged,
 } from "./connection.ts";
@@ -151,17 +152,30 @@ export function sourceBatchOperations(mutate: Mutate) {
         )
           return invalidInput();
         const assignedEvidenceRevisions: EvidenceAssignments = [];
+        // The storage writer wraps whatever a decision throws, so a refused
+        // grant rolls the transaction back as a decision and is rethrown here.
+        let grantRefusal: unknown;
+        const grantHolds = () => {
+          try {
+            checkGrant();
+            return true;
+          } catch (error) {
+            grantRefusal = error;
+            return false;
+          }
+        };
         const result = mutate(partition, ["directory"], (tx) => {
-          checkGrant();
+          if (!grantHolds()) return refuse("grant-stale");
           const decision = applyObservations(
             tx,
             partition,
             members,
             assignedEvidenceRevisions,
           );
-          if (decision.ok) checkGrant();
+          if (decision.ok && !grantHolds()) return refuse("grant-stale");
           return decision;
         });
+        if (grantRefusal !== undefined) throw grantRefusal;
         if (!result.ok) return result;
         const acceptedCount = assignedEvidenceRevisions.length;
         return {
