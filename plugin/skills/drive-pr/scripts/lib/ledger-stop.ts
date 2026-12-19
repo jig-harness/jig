@@ -162,17 +162,19 @@ export function recordRetained(
   );
 }
 
-/** Keep the retained decision for the next recovery to publish, reporting when this acquisition's record is gone. */
+/** Keep the retained decision for the next recovery to publish, returning whether this acquisition's record took it; reports when the record is gone. */
 export function rememberRetained(
   stateDir: string,
   pr: string,
   started: string,
   why: string,
-): void {
-  if (started !== "" && !recordRetained(stateDir, pr, started, why))
-    console.error(
-      `ledger: PR #${pr}'s retained decision could not be saved because this acquisition's driver record is absent.`,
-    );
+): boolean {
+  if (started === "") return false;
+  if (recordRetained(stateDir, pr, started, why)) return true;
+  console.error(
+    `ledger: PR #${pr}'s retained decision could not be saved because this acquisition's driver record is absent.`,
+  );
+  return false;
 }
 
 /** Drop a retained decision a published ledger has made moot. */

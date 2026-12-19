@@ -157,6 +157,33 @@ describe("a drive a signal ends", () => {
     });
   }, 60_000);
 
+  it("says neither place saved the retained decision when the ledger write fails too", async () => {
+    const s = stage({ beatSeconds: 180 });
+    plantLock(s, process.pid);
+    recordDriver(s, process.pid);
+    const { db } = driveDb(s.leaf);
+    db.run(
+      "CREATE TRIGGER block_driver_update BEFORE UPDATE ON driver_records BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+    );
+    db.close();
+    writeFileSync(join(s.forge.dir, "fail-patch"), "");
+    const r = await asDriver(
+      s,
+      `beginShutdown(); await driverRuntime.settleOnSignal(false);
+const { readDriverRecord } = await import(${module("ledger-stop.ts")});
+console.log("RETAINED " + JSON.stringify(readDriverRecord(process.env.DRIVE_PR_STATE_DIR, "999")?.retained));`,
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stderr).toContain(
+      "retained decision could not be saved on this host",
+    );
+    expect(r.stderr).toContain("saved neither on this host nor on the ledger");
+    expect(r.stderr).not.toContain("kept for the next --stop or --doctor");
+    expect(driverOf(s)).toMatchObject({ state: "running", beatSeconds: 180 });
+    expect(driverOf(s)).not.toHaveProperty("retained");
+    expect(r.stdout).toContain("RETAINED undefined");
+  }, 60_000);
+
   it("says so too when the drive had given its locks up before the signal", async () => {
     const s = driving();
     const r = await asDriver(

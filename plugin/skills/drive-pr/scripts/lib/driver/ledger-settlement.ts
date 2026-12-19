@@ -538,21 +538,23 @@ async function withinMs(
     );
 }
 
-/** Keep or drop the retained decision on this host, reporting a local failure without refusing the ledger write. */
+/** Keep or drop the retained decision on this host, reporting a local failure without refusing the ledger write; returns whether the keep was saved. */
 function updateRetained(
   stateDir: string,
   pr: string,
   started: string | undefined,
   keep: boolean,
-): void {
-  if (started === undefined) return;
+): boolean {
+  if (started === undefined) return false;
   try {
-    if (keep) rememberRetained(stateDir, pr, started, RETAINED);
-    else forgetRetained(stateDir, pr, started);
+    if (keep) return rememberRetained(stateDir, pr, started, RETAINED);
+    forgetRetained(stateDir, pr, started);
+    return true;
   } catch (error) {
     console.error(
       `ledger: PR #${pr}'s retained decision could not be ${keep ? "saved" : "dropped"} on this host (${failureText(error)}).`,
     );
+    return false;
   }
 }
 
@@ -564,19 +566,25 @@ async function leaveRunning(
   const stateDir = await resolveStateDir();
   // Kept on this host before the attempt, so the decision survives a write
   // that does not land: the next `--stop` or `--doctor` publishes it.
-  updateRetained(stateDir, pr, driver.started, true);
+  const saved = updateRetained(stateDir, pr, driver.started, true);
   const code = await writeRetainedHandoff(pr, driver, RETAINED);
-  if (afterHandoff(code) === "refused") {
+  const next = afterHandoff(code);
+  if (next === "refused") {
     updateRetained(stateDir, pr, driver.started, false);
     console.error(
       `ledger: PR #${pr}'s locks are retained, since its pass may still act; its ledger is not this driver's to write now.`,
     );
     return;
   }
-  if (afterHandoff(code) === "label")
-    updateRetained(stateDir, pr, driver.started, false);
+  if (next === "label") updateRetained(stateDir, pr, driver.started, false);
+  if (next === "unwritten" && !saved) {
+    console.error(
+      `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act; its retained decision was saved neither on this host nor on the ledger, so the ledger keeps its beat window and another clone may take it over while its pass may still act.`,
+    );
+    return;
+  }
   console.error(
-    `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act${afterHandoff(code) === "unwritten" ? " (the ledger could not be told so; its retained decision is kept for the next --stop or --doctor)" : ""}.`,
+    `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act${next === "unwritten" ? " (the ledger could not be told so; its retained decision is kept for the next --stop or --doctor)" : ""}.`,
   );
 }
 
