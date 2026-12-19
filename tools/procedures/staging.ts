@@ -46,6 +46,29 @@ import { pathProblem } from "./staged-paths.ts";
 /** How the path of every staging directory starts: in the system's own temporary directory, whatever the environment calls its own. */
 export const stagePrefix = (): string => "/tmp/jig-check-";
 
+/** A test's random scope, told apart from another concurrently running suite's. */
+export const STAGE_SCOPE_ENV = "JIG_CHECK_STAGE_SCOPE";
+
+const STAGE_SCOPE = /^[a-z0-9]{16}$/;
+
+/**
+ * How the path of a staging directory starts for this process: the base
+ * prefix, widened by an opaque digest of a test's scope while one is active.
+ * Hashing keeps caller-chosen text out of the path a check can read, and a
+ * scope applies only to test runs and only when it is 16 lowercase
+ * alphanumerics. A scope never chooses the directory.
+ */
+export const scopedStagePrefix = (scope?: string): string => {
+  const chosen =
+    scope ??
+    (process.env.NODE_ENV === "test"
+      ? process.env[STAGE_SCOPE_ENV]
+      : undefined);
+  if (chosen === undefined || !STAGE_SCOPE.test(chosen)) return stagePrefix();
+  const opaque = sha256(`stage scope ${chosen}`).slice(0, 16);
+  return `${stagePrefix()}${opaque}_`;
+};
+
 export interface Stage {
   directory: string;
   /** Remove the directory and everything in it; more than once does no harm. */
@@ -133,9 +156,10 @@ function ownedDirectory(directory: string, uid: number): boolean {
 }
 
 function stageOwnerEnded(directory: string, namespace: string): boolean {
-  const preparation = /^prep-(\d+-[1-9]\d{0,9})-[A-Za-z0-9]{6}$/.exec(
-    directory.slice(stagePrefix().length),
-  );
+  const preparation =
+    /^(?:[0-9a-f]{16}_)?prep-(\d+-[1-9]\d{0,9})-[A-Za-z0-9]{6}$/.exec(
+      directory.slice(stagePrefix().length),
+    );
   const owner = /^(\d+)-([1-9]\d{0,9})$/.exec(
     preparation?.[1] ?? ownerTag(directory),
   );
@@ -149,13 +173,11 @@ export function openStage(): Outcome<Stage, "unwritable"> {
   const namespace = namespaceId();
   sweepInNamespace(namespace);
   const owner = namespace === null ? null : `${namespace}-${process.pid}`;
+  const prefix = scopedStagePrefix();
   const made = attempt(
     "unwritable",
     "the staging directory could not be made",
-    () =>
-      mkdtempSync(
-        owner === null ? stagePrefix() : `${stagePrefix()}prep-${owner}-`,
-      ),
+    () => mkdtempSync(owner === null ? prefix : `${prefix}prep-${owner}-`),
   );
   if (!made.ok) return made;
   let directory = made.value;
@@ -172,7 +194,7 @@ export function openStage(): Outcome<Stage, "unwritable"> {
           flag: "wx",
           mode: 0o600,
         });
-        const published = `${stagePrefix()}${randomUUID().replaceAll("-", "")}`;
+        const published = `${prefix}${randomUUID().replaceAll("-", "")}`;
         renameSync(directory, published);
         directory = published;
       },

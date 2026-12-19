@@ -7,7 +7,7 @@ exercise before any real runtime is built on top of them: a shared contract,
 the packages that consume it, handlers with proofs, and a map of who
 releases what.
 
-The package entry points are stand-ins that report which protocol they were
+The command-line entry points are stand-ins that report which protocol they were
 built against. The workspace also contains the hosted hub contract in
 `protocol` (below), the [independent recovery log](hub/README.md), the
 hub's first real core module,
@@ -24,7 +24,7 @@ names, the boundary map and the tasks, so the checks carry over.
 | `protocol` | The shared message contract: the hosted hub contract's declarations, and the stand-in messages the other packages print. Internal to the build; installs and releases nothing. | none |
 | `harness` | The standalone local harness. | `harness-v` |
 | `hub` | The hub server. | `hub-v` |
-| `app` | The dashboard the hub serves. | `hub-v` |
+| `app` | The Relay dashboard the hub serves. | `hub-v` |
 | `dispatcher` | The dispatcher on each execution host. | `hub-v` |
 | `integration` | The private integration runtime. | `hub-v` |
 
@@ -52,7 +52,11 @@ The plugin keeps its own line (`v`) and lives in `plugin/`. Nothing in
   the root test run so CI executes each replay once).
 - Each consumer builds a self-contained artifact in `dist/`: one bundle
   (`main.js`, with the protocol inlined) and a manifest (`package.json`) with
-  no scripts and no dependencies. The install test copies it to a fresh
+  no scripts and no dependencies. The app also builds `relay.html`, `relay.js`
+  and `styles.css` for the Hub to serve together on the viewer origin. Run
+  `bun run --cwd packages/app build` from the repository root to produce
+  them. Only those browser files belong on the viewer origin. Keep `main.js`
+  for the installed binding checks. The install test copies the artifact to a fresh
   directory outside the checkout and runs it with no inherited environment and
   with the network, name lookups, shells, workers and child processes denied.
 - The dispatcher's `src/handlers/route-work-order.ts` is a pure handler. Its
