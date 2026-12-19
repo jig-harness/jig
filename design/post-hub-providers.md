@@ -128,8 +128,8 @@ in-flight payer. Broader adoption waits for review of this evidence.
 ### Supply the pilot's shared tools
 
 The pilot requires a configurable organization repository containing
-skills, agents, commands, policies, a Python library and scripts associated
-with each skill. Follow [the extension catalog](hub-protocol/catalog-effects-and-extensions.md)
+skills, agents, commands, policies and pinned, isolated helpers (a script
+or library, in any runtime) associated with each skill. Follow [the extension catalog](hub-protocol/catalog-effects-and-extensions.md)
 for `scaffolding.bundles` and `learnings.loop`. A reviewed manifest maps
 namespaced entries to relative paths, required runtime and dependencies,
 logical connectors and each procedure's permitted operations. Reject path
@@ -162,7 +162,7 @@ pin for new attempts. Block revoked revisions even if cached.
    mismatch, lost receipts and an older host. Enable only proven routes.
    Disable new choices before rollback and retain unsettled receipts.
 3. [#3587](https://github.com/jig-harness/jig/issues/3587) supplies the
-   pilot bundle after activation. Run a skill with its Python helper on a
+   pilot bundle after activation. Run a skill with its pinned helper on a
    clean host, verify a clean target diff and reject tampering, missing
    runtime, connector revocation and an unauthorized script.
 4. Qualify the gateway by full adoption with separate project budgets,

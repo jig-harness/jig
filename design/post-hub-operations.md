@@ -131,7 +131,7 @@ storage properties.
 | --- | --- |
 | Jig | Supply a runnable container or reproducible build tied to a signed release. Publish supported schema and client versions, upgrade procedure and readiness probes. |
 | Jig | Document environment variables for instance identity, listener, public origin, engine, primary connection and schema, independent log connection, trust roots and secret references. Require explicit identities and destinations. Default admissions to closed. Reject missing or incompatible settings before serving and redact credentials. |
-| Consumer platform | Own Helm charts, Kubernetes manifests, the local `RDP` deployment label (confirm the platform’s meaning and interface before pilot), deployment procedures, network routes, Kubernetes Secrets, rotation, managed PostgreSQL backups and restoration. Keep staging and production on distinct schemas with separate roles, keys, origins and one active writer each. |
+| Consumer platform | Own Helm charts, Kubernetes manifests, deployment procedures, network routes, Kubernetes Secrets, rotation, managed PostgreSQL backups and restoration. Keep staging and production on distinct schemas with separate roles, keys, origins and one active writer each. |
 | Recovery operator | Verify a dedicated log database per trust boundary, expected schema, separate writer and operator roles, synchronous standby and independent backups and failure domains. Primary schema separation alone cannot supply this independence. |
 
 In staging replace a process under load, rotate credentials and upgrade
