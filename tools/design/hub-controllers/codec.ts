@@ -21,6 +21,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, posix } from "node:path";
+import { byCodeUnit } from "../../../plugin/shared/code-unit-order.ts";
 import { swallow } from "../../../plugin/shared/errors.ts";
 import { inputDigest, listPackages } from "../../packages/evidence.ts";
 import {
@@ -350,7 +351,7 @@ function generatorOutputs(root: string): string[] | undefined {
     if (!existsSync(abs) || !statSync(abs).isFile()) return undefined;
     paths.push(path);
   }
-  return [...new Set(paths)].sort();
+  return [...new Set(paths)].sort(byCodeUnit);
 }
 
 function digestFiles(root: string, files: readonly string[]): string {

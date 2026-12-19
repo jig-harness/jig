@@ -22,6 +22,7 @@
  */
 import { join, resolve } from "node:path";
 import { cli, optionValue } from "../../lib/cli.ts";
+import { byCodeUnit } from "../../plugin/shared/code-unit-order.ts";
 import { loadCases } from "./hub-contract/cases.ts";
 import {
   bindingCodec,
@@ -112,7 +113,7 @@ async function recordedSamples(
   tally: Tally,
 ): Promise<Samples> {
   const names = definitionsOf(signatures);
-  const key = [...names].sort().join("\0");
+  const key = [...names].sort(byCodeUnit).join("\0");
   let promise = sampled.get(key);
   if (promise === undefined) {
     promise = (async () => {
