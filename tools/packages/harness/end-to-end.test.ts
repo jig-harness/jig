@@ -610,6 +610,21 @@ describe.skipIf(
       SLOW,
     );
 
+    test("ends a cancelled order before starting its agent", async () => {
+      planAgent(suite, { stays: "until signalled" });
+      const attempt = newAttempt(suite, "cancelled-before-start");
+      const session = new Dispatcher(suite, installed, attempt.root);
+      await session.send(handshake(installed, true));
+      expect((await session.next())?.kind).toBe("harness.handshake");
+      const order = attempt.order();
+      await session.raw(
+        `${JSON.stringify(order)}\n${JSON.stringify(cancel(10_000))}\n`,
+      );
+      expect(await session.next()).toBeUndefined();
+      expectSpawnExit(await session.ended(), 10, "a cancelled order");
+      expect(agentLog(suite)).toEqual([]);
+    });
+
     test("ends with everything the agent started when it is cancelled", async () => {
       planAgent(suite, {
         stays: "until signalled",

@@ -3,8 +3,10 @@
 // and a missing object, a non-commit name, a staged change, a changed or
 // missing file and an untracked file are refused.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { deflateSync } from "node:zlib";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -17,7 +19,9 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { checkoutProblem } from "../../../packages/harness/src/checkout.ts";
+import { GitObjects } from "../../../packages/harness/src/git-objects.ts";
 import type { Order } from "../../../packages/harness/src/protocol.ts";
+import { refuse } from "../../../packages/harness/src/refusal.ts";
 import type { Snapshot } from "../../../packages/harness/src/snapshot.ts";
 
 const GIT = requireUnshimmedGit();
@@ -100,93 +104,179 @@ const order = (edit: Record<string, unknown> = {}): Order =>
 const snapshot = (): Snapshot =>
   ({ pr: { baseSha: base, headSha: head } }) as unknown as Snapshot;
 
-const check = (): string | undefined =>
-  checkoutProblem(repository, order(), snapshot(), FORGES)?.reason;
+type Checked = Awaited<ReturnType<typeof checkoutProblem>>;
+
+const reasonOf = (found: Checked): string | undefined =>
+  found !== undefined && "reason" in found ? found.reason : undefined;
+
+const check = async (): Promise<string | undefined> =>
+  reasonOf(await checkoutProblem(repository, order(), snapshot(), FORGES));
 
 describe.skipIf(
   skipsOnWindows("file-system", "the rules read POSIX modes and links"),
 )("the prepared checkout", () => {
-  test("a clean worktree of loose objects is accepted", () => {
-    expect(check()).toBeUndefined();
+  test("a clean worktree of loose objects is accepted", async () => {
+    expect(await check()).toBeUndefined();
   });
 
-  test("a clean worktree of packed objects is accepted", () => {
+  test("a clean worktree of packed objects is accepted", async () => {
     git(repository, ["gc", "-q"]);
-    expect(check()).toBeUndefined();
+    expect(await check()).toBeUndefined();
   });
 
-  test("a commit the repository does not hold is refused", () => {
-    const reason = checkoutProblem(
-      repository,
-      order({ headSha: "c".repeat(40) }),
-      snapshot(),
-      FORGES,
-    )?.reason;
+  test("a commit the repository does not hold is refused", async () => {
+    const reason = reasonOf(
+      await checkoutProblem(
+        repository,
+        order({ headSha: "c".repeat(40) }),
+        snapshot(),
+        FORGES,
+      ),
+    );
     expect(reason).toContain("the workspace is at");
     expect(reason).toContain("not the order's");
   });
 
-  test("a reflected object that is not a commit is refused", () => {
+  test("a reflected object that is not a commit is refused", async () => {
     const blob = git(repository, ["rev-parse", `${head}:a.txt`]);
     const headFile = join(repository, ".git", "HEAD");
     const saved = git(repository, ["symbolic-ref", "HEAD"]);
     writeFileSync(headFile, `${blob}\n`);
     try {
-      const reason = checkoutProblem(
-        repository,
-        order({ headSha: blob }),
-        snapshot(),
-        FORGES,
-      )?.reason;
+      const reason = reasonOf(
+        await checkoutProblem(
+          repository,
+          order({ headSha: blob }),
+          snapshot(),
+          FORGES,
+        ),
+      );
       expect(reason).toContain(`has a blob at the checked-out commit ${blob}`);
     } finally {
       git(repository, ["symbolic-ref", "HEAD", saved]);
     }
   });
 
-  test("a staged change is refused", () => {
+  test("a staged change is refused", async () => {
     writeFileSync(join(repository, "a.txt"), "changed\n");
     git(repository, ["add", "a.txt"]);
     try {
-      expect(check()).toContain("staged");
+      expect(await check()).toContain("staged");
     } finally {
       git(repository, ["reset", "-q", "--hard", "HEAD"]);
     }
   });
 
-  test("a changed file is refused", () => {
+  test("a changed file is refused", async () => {
     writeFileSync(join(repository, "a.txt"), "changed\n");
     try {
-      expect(check()).toContain("a.txt changed");
+      expect(await check()).toContain("a.txt changed");
     } finally {
       git(repository, ["reset", "-q", "--hard", "HEAD"]);
     }
   });
 
-  test("a changed mode is refused", () => {
+  test("a changed mode is refused", async () => {
     chmodSync(join(repository, "run.sh"), 0o644);
     try {
-      expect(check()).toContain("run.sh changed");
+      expect(await check()).toContain("run.sh changed");
     } finally {
       git(repository, ["reset", "-q", "--hard", "HEAD"]);
     }
   });
 
-  test("a missing file is refused", () => {
+  test("a missing file is refused", async () => {
     unlinkSync(join(repository, "a.txt"));
     try {
-      expect(check()).toContain("is missing a.txt");
+      expect(await check()).toContain("is missing a.txt");
     } finally {
       git(repository, ["reset", "-q", "--hard", "HEAD"]);
     }
   });
 
-  test("an untracked file is refused", () => {
+  test("an untracked file is refused", async () => {
     writeFileSync(join(repository, "earlier.txt"), "earlier work\n");
     try {
-      expect(check()).toContain("untracked file earlier.txt");
+      expect(await check()).toContain("untracked file earlier.txt");
     } finally {
       unlinkSync(join(repository, "earlier.txt"));
     }
+  });
+
+  test("more than one installed forge makes the repository ambiguous", async () => {
+    const reason = reasonOf(
+      await checkoutProblem(repository, order(), snapshot(), [
+        FORGES[0] as string,
+        "other.example",
+      ]),
+    );
+    expect(reason).toContain("more than one installed forge");
+  });
+
+  test("a gitlink with a directory present is refused", async () => {
+    const saved = git(repository, ["rev-parse", "HEAD"]);
+    try {
+      git(repository, [
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${saved},sub`,
+      ]);
+      git(repository, ["commit", "-q", "-m", "gitlink"]);
+      const linked = git(repository, ["rev-parse", "HEAD"]);
+      mkdirSync(join(repository, "sub"), { recursive: true });
+      const reason = reasonOf(
+        await checkoutProblem(
+          repository,
+          order({ headSha: linked }),
+          snapshot(),
+          FORGES,
+        ),
+      );
+      expect(reason).toContain("has a gitlink at sub");
+    } finally {
+      git(repository, ["reset", "-q", "--hard", saved]);
+      rmSync(join(repository, "sub"), { recursive: true, force: true });
+    }
+  });
+
+  test("an object stored under another name is refused", () => {
+    const name = "f".repeat(40);
+    const dir = join(repository, ".git", "objects", name.slice(0, 2));
+    const path = join(dir, name.slice(2));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path, deflateSync(Buffer.from("blob 5\0other")));
+    try {
+      const read = new GitObjects(join(repository, ".git")).read(name);
+      expect(read.ok).toBe(false);
+      expect(read.ok ? "" : read.problem).toContain("corrupt");
+    } finally {
+      unlinkSync(path);
+    }
+  });
+
+  test("a loose object that inflates past the size bound is refused", async () => {
+    const huge = Buffer.alloc(64 * 1024 * 1024 + 129);
+    const name = "a".repeat(40);
+    const dir = join(repository, ".git", "objects", name.slice(0, 2));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name.slice(2)), deflateSync(huge));
+    const read = new GitObjects(join(repository, ".git")).read(name);
+    expect(read.ok).toBe(false);
+    expect(read.ok ? "" : read.problem).toContain("larger than");
+  });
+
+  test("a checkpoint refusal stops the worktree check", async () => {
+    const stop = refuse("deadline-passed", "the order's deadline passed");
+    let calls = 0;
+    const found = await checkoutProblem(
+      repository,
+      order(),
+      snapshot(),
+      FORGES,
+      () => (++calls > 1 ? stop : undefined),
+    );
+    expect(found).toBe(stop);
+    expect(calls).toBeGreaterThan(1);
   });
 });

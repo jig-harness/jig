@@ -33,6 +33,11 @@ export class Inbox {
     return this.reader.waiting !== 0;
   }
 
+  /** Whether an arrival is already waiting to be taken. */
+  get hasArrival(): boolean {
+    return this.waiting.length > 0;
+  }
+
   private terminal = false;
   private cancelled = false;
   private readonly stopped = (): void => {

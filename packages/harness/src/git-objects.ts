@@ -12,6 +12,7 @@ import {
   readdirSync,
   statSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { constants as zlib, inflateSync } from "node:zlib";
 import { errorName } from "./refusal.ts";
@@ -60,6 +61,19 @@ const problemOf = (error: unknown): string =>
     ? error.message
     : errorName(error);
 
+/** Whether a zlib overflow refused the inflate before it allocated past its bound. */
+const overflowed = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE";
+
+/** The SHA-1 of a git object's bytes, as git names its objects. */
+function gitObjectSha(type: GitObjectType, body: Buffer): string {
+  return createHash("sha1") // NOSONAR: git names objects by SHA-1 by its repository format.
+    .update(`${type} ${body.length}\0`)
+    .update(body)
+    .digest("hex");
+}
+
 type Problem = { readonly ok: false; readonly problem: string };
 const problem = (text: string): Problem => ({ ok: false, problem: text });
 
@@ -79,6 +93,22 @@ function readAt(
   return got;
 }
 
+/** The zlib stream's bytes in `chunk` at `size`, or a refusal when its output overruns `size`. */
+function inflatePacked(chunk: Buffer, size: number): Buffer {
+  let out: Buffer | undefined;
+  try {
+    out = inflateSync(chunk, {
+      finishFlush: zlib.Z_SYNC_FLUSH,
+      maxOutputLength: Math.max(size, 1),
+    });
+  } catch (error) {
+    if (!overflowed(error)) throw error;
+  }
+  if (out === undefined || out.length > size)
+    throw new Error("the packed object is larger than its header says");
+  return out;
+}
+
 /** The first `size` uncompressed bytes of the zlib stream at `start` before `end`. */
 function inflateFrom(
   fd: number,
@@ -92,10 +122,8 @@ function inflateFrom(
     const at = Math.min(start + length, end);
     const chunk = Buffer.allocUnsafe(at - start);
     const got = readAt(fd, chunk, chunk.length, start);
-    const out = inflateSync(chunk.subarray(0, got), {
-      finishFlush: zlib.Z_SYNC_FLUSH,
-    });
-    if (out.length >= size) return out.subarray(0, size);
+    const out = inflatePacked(chunk.subarray(0, got), size);
+    if (out.length === size) return out;
     if (got < chunk.length || at >= end)
       throw new Error("the packed object is not complete");
     length *= 2;
@@ -120,6 +148,8 @@ function splitObject(sha: string, inflated: Buffer): ObjectRead {
     Number(written) !== body.length
   )
     return failed(`the object ${sha} has a header that does not fit its bytes`);
+  if (body.length > MAX_OBJECT_BYTES)
+    return failed(`the object ${sha} is larger than ${MAX_OBJECT_BYTES} bytes`);
   return okObject({ type, body });
 }
 
@@ -486,6 +516,15 @@ export class GitObjects {
       return failed("a delta chain is longer than this harness follows");
     if (!/^[0-9a-f]{40}$/.test(sha))
       return failed(`the object name ${sha} is not a commit name`);
+    const found = this.#locate(sha, depth);
+    if (!found.ok || found.object === undefined) return found;
+    const actual = gitObjectSha(found.object.type, found.object.body);
+    return actual === sha
+      ? found
+      : failed(`the object ${sha} is corrupt (its bytes are ${actual})`);
+  }
+
+  #locate(sha: string, depth: number): ObjectRead {
     const loose = this.#loose(sha);
     if (loose !== undefined) return loose;
     const indexes = this.#indexNames();
@@ -529,8 +568,14 @@ export class GitObjects {
       const got = readAt(fd, compressed, stat.size, 0);
       let inflated: Buffer;
       try {
-        inflated = inflateSync(compressed.subarray(0, got));
+        inflated = inflateSync(compressed.subarray(0, got), {
+          maxOutputLength: MAX_OBJECT_BYTES + 64,
+        });
       } catch (error) {
+        if (overflowed(error))
+          return failed(
+            `the object ${sha} is larger than ${MAX_OBJECT_BYTES} bytes`,
+          );
         return failed(
           `the object ${sha} is not readable as a git object (${problemOf(error)})`,
         );

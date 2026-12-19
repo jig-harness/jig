@@ -12,9 +12,15 @@ import { orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
 import { type Order, readIncoming, replyBody } from "./protocol.ts";
 import { EXIT, exitCodeOf, type Refusal, refuse } from "./refusal.ts";
-import { now } from "./time.ts";
+import { now, type Checkpoint, yieldInput } from "./time.ts";
 import { TOOLS } from "./tools.ts";
-import { type Broken, type Ending, LATE, watch } from "./watch.ts";
+import {
+  type Broken,
+  type Ending,
+  LATE,
+  pendingEnding,
+  watch,
+} from "./watch.ts";
 
 function launch(order: Order, prepared: Prepared, root: string): Agent {
   const { tool, workspace, outputDir } = prepared;
@@ -61,21 +67,37 @@ async function sendRefusal(
   return exitCodeOf(refusal.code);
 }
 
+/** What ends an attempt before its agent starts: its deadline or pending input. */
+function prelaunchEnding(order: Order, session: Session): Ending | undefined {
+  if (order.payload.execution.deadlineAtMs <= now()) return LATE;
+  return pendingEnding(order, session);
+}
+
 /** Does the work and returns the finished reply, or how the attempt ended without one. */
 async function attemptOrder(
   order: Order,
   session: Session,
 ): Promise<{ readonly reply: string } | Ending> {
-  const prepared = prepare(order, session);
-  if (!prepared.ok) return prepared;
+  const checkpoint: Checkpoint = () => prelaunchEnding(order, session);
+  await yieldInput();
+  const early = checkpoint();
+  if (early !== undefined) return early;
+  const prepared = await prepare(order, session, checkpoint);
+  if (!("ok" in prepared) || !prepared.ok) return prepared;
+  const afterPrepare = checkpoint();
+  if (afterPrepare !== undefined) return afterPrepare;
   // The worktree is checked once more right before the worker starts.
-  const checkout = checkoutProblem(
+  const checkout = await checkoutProblem(
     prepared.value.workspace,
     order,
     prepared.value.snapshot,
     session.installed.record.forges.map(({ host }) => host),
+    checkpoint,
   );
   if (checkout !== undefined) return checkout;
+  await yieldInput();
+  const late = checkpoint();
+  if (late !== undefined) return late;
   const startedAtMs = now();
   const agent = launch(order, prepared.value, session.root);
   const end = await watch(agent, order, session);

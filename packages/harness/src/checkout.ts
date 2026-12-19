@@ -15,6 +15,8 @@ import {
   type Refusal,
 } from "./refusal.ts";
 import type { Snapshot } from "./snapshot.ts";
+import { type Checkpoint, checkPoint, Stopped, yieldInput } from "./time.ts";
+import type { Ending } from "./watch.ts";
 
 const SHA = /^[0-9a-f]{40}$/;
 const GITDIR = /^gitdir:\s*(.+)$/;
@@ -198,12 +200,19 @@ function sourceProblem(
 ): Refusal | undefined {
   if (typeof repo !== "string")
     return stale("is not for a repository the order names");
+  const [forge] = forges;
+  if (forges.length !== 1 || forge === undefined)
+    return stale(
+      forges.length === 0
+        ? `has no installed forge to bind its origin to ${repo}`
+        : `has more than one installed forge (${forges.join(", ")}), so the order's repository ${repo} names no one forge`,
+    );
   const url = originOf(dirs.commonDir);
   if (url === undefined) return stale(`has no origin to bind it to ${repo}`);
   const origin = originOfUrl(url);
-  if (origin?.host === undefined || !forges.includes(origin.host))
+  if (origin?.host === undefined || origin.host !== forge)
     return stale(
-      `has an origin on ${origin?.host ?? "no forge"}, which is not an installed forge`,
+      `has an origin on ${origin?.host ?? "no forge"}, which is not the installed forge ${forge}`,
     );
   const found = repoOf(origin.path);
   return found !== undefined && found.toLowerCase() === repo.toLowerCase()
@@ -237,6 +246,7 @@ function commitsProblem(
   order: Order,
   snapshot: Snapshot,
   commit: string,
+  checkpoint?: Checkpoint,
 ): Refusal | undefined {
   const payload = order.payload as Readonly<Record<string, unknown>>;
   const base =
@@ -249,6 +259,7 @@ function commitsProblem(
   const check: [string, string][] = [[expected, "checked-out"]];
   if (base !== undefined && base !== commit) check.push([base, "base"]);
   for (const [sha, what] of check) {
+    checkPoint(checkpoint);
     const read = objects.read(sha);
     if (!read.ok)
       return stale(`cannot read the ${what} commit ${sha} (${read.problem})`);
@@ -266,39 +277,58 @@ function commitsProblem(
  * Why the workspace is not the checkout of the order's repository and exact
  * commits, or none when it is. It reads only the worktree's git files and
  * the files on disk, and refuses a checkout whose binding cannot be read.
+ * Its scan yields to pending input and stops at the checkpoint's deadline or
+ * cancellation before the agent starts.
  */
-export function checkoutProblem(
+export async function checkoutProblem(
   workspace: string,
   order: Order,
   snapshot: Snapshot,
   forges: readonly string[],
-): Refusal | undefined {
-  const dirs = gitDirs(workspace);
-  if ("ok" in dirs) return dirs;
-  const payload = order.payload as Readonly<Record<string, unknown>>;
-  const source = sourceProblem(dirs, payload.repo, forges);
-  if (source !== undefined) return source;
-  const head = headOf(dirs);
-  if ("ok" in head) return head;
-  const wrong = headProblem(order, snapshot, payload.branch, head);
-  if (wrong !== undefined) return wrong;
-  const objects = new GitObjects(dirs.commonDir);
-  const commits = commitsProblem(objects, order, snapshot, head.commit);
-  if (commits !== undefined) return commits;
-  const commit = objects.read(head.commit);
-  if (!commit.ok)
-    return stale(
-      `cannot read the checked-out commit ${head.commit} (${commit.problem})`,
+  checkpoint?: Checkpoint,
+): Promise<Ending | undefined> {
+  try {
+    checkPoint(checkpoint);
+    const dirs = gitDirs(workspace);
+    if ("ok" in dirs) return dirs;
+    const payload = order.payload as Readonly<Record<string, unknown>>;
+    const source = sourceProblem(dirs, payload.repo, forges);
+    if (source !== undefined) return source;
+    const head = headOf(dirs);
+    if ("ok" in head) return head;
+    const wrong = headProblem(order, snapshot, payload.branch, head);
+    if (wrong !== undefined) return wrong;
+    const objects = new GitObjects(dirs.commonDir);
+    const commits = commitsProblem(
+      objects,
+      order,
+      snapshot,
+      head.commit,
+      checkpoint,
     );
-  if (commit.object === undefined || commit.object.type !== "commit")
-    return stale(
-      `has a ${commit.object?.type ?? "missing object"} at the checked-out commit ${head.commit}, not a commit`,
+    if (commits !== undefined) return commits;
+    checkPoint(checkpoint);
+    const commit = objects.read(head.commit);
+    if (!commit.ok)
+      return stale(
+        `cannot read the checked-out commit ${head.commit} (${commit.problem})`,
+      );
+    if (commit.object === undefined || commit.object.type !== "commit")
+      return stale(
+        `has a ${commit.object?.type ?? "missing object"} at the checked-out commit ${head.commit}, not a commit`,
+      );
+    await yieldInput();
+    checkPoint(checkpoint);
+    const worktree = await worktreeProblem(
+      objects,
+      workspace,
+      dirs.gitDir,
+      commit.object.body,
+      checkpoint,
     );
-  const worktree = worktreeProblem(
-    objects,
-    workspace,
-    dirs.gitDir,
-    commit.object.body,
-  );
-  return worktree === undefined ? undefined : stale(worktree);
+    return worktree === undefined ? undefined : stale(worktree);
+  } catch (error) {
+    if (error instanceof Stopped) return error.ending;
+    throw error;
+  }
 }

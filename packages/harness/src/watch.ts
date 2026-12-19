@@ -73,6 +73,18 @@ const INCOMPLETE = refuse(
 
 export const LATE = refuse("deadline-passed", "the order's deadline passed");
 
+/** What pending input ends the attempt with before its agent starts, or undefined. */
+export function pendingEnding(
+  order: Order,
+  session: Session,
+): Ending | undefined {
+  while (session.inbox.hasArrival) {
+    const stop = interruption(order, session);
+    if (stop !== undefined) return stop.ending;
+  }
+  return undefined;
+}
+
 async function stopAgent(
   agent: Agent,
   stop: Stop,

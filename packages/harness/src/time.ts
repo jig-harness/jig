@@ -1,10 +1,33 @@
 // Scope: the two ways the harness uses time: the wall clock, in the epoch
 // milliseconds deadlines are written in, and a bound on how long it waits.
+import type { Ending } from "./watch.ts";
 
 export const now = (): number => Temporal.Now.instant().epochMilliseconds;
 
 export const pause = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Lets pending input and stop signals run before a synchronous step goes on. */
+export const yieldInput = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve));
+
+/** Stops a verification scan when the attempt's deadline or cancellation arrives. */
+export type Checkpoint = () => Ending | undefined;
+
+/** Thrown inside a scan when its checkpoint returns an ending; the scan's caller returns it. */
+export class Stopped extends Error {
+  readonly ending: Ending;
+  constructor(ending: Ending) {
+    super("stopped");
+    this.ending = ending;
+  }
+}
+
+/** Stops the current scan when `checkpoint` returns an ending. */
+export const checkPoint = (checkpoint?: Checkpoint): void => {
+  const ending = checkpoint?.();
+  if (ending !== undefined) throw new Stopped(ending);
+};
 
 /** The longest wait a timer takes; a later deadline is waited for in turns. */
 const LONGEST = 2 ** 31 - 1;

@@ -13,8 +13,9 @@ import { ok, type Outcome, type Refusal, refuse } from "./refusal.ts";
 import { reviewTargets, type ReviewTargets } from "./review.ts";
 import { readSnapshot, type Snapshot } from "./snapshot.ts";
 import type { WriteFrame } from "./stdout.ts";
-import { now } from "./time.ts";
+import { type Checkpoint, now } from "./time.ts";
 import { TOOLS, toolFor } from "./tools.ts";
+import type { Ending } from "./watch.ts";
 
 export interface Session {
   readonly installed: Installed;
@@ -62,7 +63,11 @@ function scaffoldingProblem(order: Order): Refusal | undefined {
     : undefined;
 }
 
-export function prepare(order: Order, session: Session): Outcome<Prepared> {
+export async function prepare(
+  order: Order,
+  session: Session,
+  checkpoint?: Checkpoint,
+): Promise<Outcome<Prepared> | Ending> {
   const { installed, root } = session;
   const { execution, snapshot: delivery } = order.payload;
   const early =
@@ -105,11 +110,12 @@ export function prepare(order: Order, session: Session): Outcome<Prepared> {
   // more, last of all: the agent starts next.
   const drift = managedProblem(installed);
   if (drift !== undefined) return drift;
-  const checkout = checkoutProblem(
+  const checkout = await checkoutProblem(
     workspace.value,
     order,
     snapshot.value,
     installed.record.forges.map(({ host }) => host),
+    checkpoint,
   );
   if (checkout !== undefined) return checkout;
   return ok({
