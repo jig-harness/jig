@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { type BrowserCalls, browser } from "../../src/bindings/browser.ts";
+import type { BrowserCalls } from "../../src/bindings/browser.ts";
 import {
   type AudienceBinding,
   createClient,
+  type MessageBinding,
   type Peer,
   readDelivery,
   readReply,
@@ -18,13 +17,58 @@ import {
   type BindingDeclaration,
 } from "../../src/contract/bindings.ts";
 import { DOCUMENTS, registry } from "../../src/contract/index.ts";
-import { bindingPlan } from "./bindings.ts";
+import { type PlannedBinding, bindingPlan } from "./bindings.ts";
+import { contractOutputs } from "./outputs.ts";
 
-const GENERATED = join(import.meta.dir, "..", "..", "generated", "contract");
 const PEER: Peer = { versions: [1], capabilities: ["work.read"] };
 
 const plan = (decls: readonly BindingDeclaration[] = BINDINGS) =>
   bindingPlan(DOCUMENTS, registry, decls);
+
+/**
+ * The binding a generated module exports, with checks that accept any message
+ * of their kind. The runtime tests need no generated files, which a clean
+ * checkout does not hold.
+ */
+function runtimeBinding(binding: PlannedBinding): AudienceBinding {
+  const message = (m: { kind: string }): MessageBinding => ({
+    kind: m.kind,
+    check: () => true,
+  });
+  return {
+    name: binding.declaration.name,
+    routes: Object.fromEntries(
+      binding.routes.map((route) => [
+        route.name,
+        {
+          name: route.name,
+          opIds: route.opIds,
+          endpoints: route.endpoints,
+          version: route.version,
+          idempotencyClass: route.idempotencyClass,
+          ...(route.capabilities === undefined
+            ? {}
+            : { capabilities: route.capabilities }),
+          ...(route.bodiless ? { bodiless: true } : {}),
+          ...(route.request === undefined
+            ? {}
+            : { request: message(route.request) }),
+          replies: route.replies.map(message),
+          deliveries: route.deliveries.map(message),
+        },
+      ]),
+    ),
+  };
+}
+
+const browserPlan = plan().bindings.find(
+  (b) => b.declaration.name === "browser",
+);
+if (browserPlan === undefined)
+  throw new Error("the plan holds no browser binding");
+const browser: AudienceBinding<BrowserCalls> = runtimeBinding(
+  browserPlan,
+) as AudienceBinding<BrowserCalls>;
 
 const declared = (
   name: string,
@@ -125,15 +169,13 @@ describe("the generator refuses", () => {
   });
 
   test("two body-less routes of one binding sharing an endpoint", () => {
+    const health = registry.operations.find((op) => op.opId === "OP-ID-12");
+    if (health === undefined) throw new Error("the registry has no OP-ID-12");
     const reg = {
       ...registry,
       operations: [
         ...registry.operations,
-        {
-          ...registry.operations.find((op) => op.opId === "OP-ID-12")!,
-          opId: "OP-TEST-01",
-          kind: "health.probe",
-        },
+        { ...health, opId: "OP-TEST-01", kind: "health.probe" },
       ],
     };
     const { problems } = bindingPlan(DOCUMENTS, reg, BINDINGS);
@@ -144,11 +186,11 @@ describe("the generator refuses", () => {
 });
 
 test("each binding module imports only the validators its routes name", () => {
+  const outputs = contractOutputs(DOCUMENTS, registry);
   for (const { declaration, routes } of plan().bindings) {
-    const text = readFileSync(
-      join(GENERATED, "bindings", `${declaration.name}.ts`),
-      "utf8",
-    );
+    const text = outputs.get(`contract/bindings/${declaration.name}.ts`);
+    if (text === undefined)
+      throw new Error(`no generated ${declaration.name} binding`);
     const runtime = [
       ...text.matchAll(/^import (?!type )[^;]* from "([^"]+)";/gm),
     ]
