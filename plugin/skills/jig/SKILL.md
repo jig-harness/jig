@@ -60,17 +60,15 @@ merges.
   `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, `followup`,
   which settles what a merge still owes, `accept-epic`, which records
   whether a finished epic delivered its designed scope.
-  `steward` is the dispatcher-launched pass that proposes guarded recovery
-  records and frames the needs that remain a person's.
 - **Review a change:** `change-areas`, `review`, `github-actions`.
 - **Understand, decide and record:** `explain`, `orchestrate`, `priorities`,
-  which declares what the dispatcher's shortlist ranks first, `decide`,
+  which declares what the dispatcher's shortlist ranks first (the dispatcher
+  runs from `main`'s release until the hosted hub's cutover), `decide`,
   `adr`, `red-team`, `design-brief-builder`.
 - **Learn from the work:** `reflect`, `review-reflections`,
   `promote-memory`, `descar`.
 - **Inspect and analyse:** `audit`, `code-stats`, `docs`, `changelog`,
-  `programmatic-execution`, and `capacity`, which measures what a dispatch
-  host's accounts spend and simulates other plan mixes.
+  `programmatic-execution`.
 
 A skill is run as `/jig:<name>` in Claude Code, or by name in Codex ("use
 the jig:<name> skill"); reading its `SKILL.md` works in any tool.

@@ -172,7 +172,7 @@ function confinedBatchRunner(
   return async (commands) => {
     const request: SandboxRequest = {
       plugin: "/procedure/plugin",
-      bunfig: "/procedure/plugin/dispatch/bunfig.toml",
+      bunfig: "/procedure/plugin/gc/bunfig.toml",
       preload: "/procedure/fixed-clock.ts",
       clock: CLOCK,
       timeoutMs: COMMAND_TIMEOUT_MS,

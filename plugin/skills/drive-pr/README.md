@@ -692,10 +692,6 @@ It builds the command above for that tree and prints it with what to do next, as
 | `background` | With the session's background execution, as below |
 | `print` | Nowhere: the command is printed for a person to run |
 
-Unless arming is set to `print`, a pickup the dispatcher started gets `status: owed`. It hands
-the pull request to the dispatcher, which admits its first drive after
-the pickup ends.
-
 A tab outlives the session and shows the passes as they run, and the session that armed it ends without a drive running beside it. Once the drive ends with nothing for a person (converged, merged or closed, taken over, re-armable, stopped or paused by a person, or refused because another driver holds the pull request) the tab closes itself; a park or a failure keeps it open for you, and arming the pull request again closes that earlier tab if nothing is running in it. What the tab showed stays in the driver log, the ledger and the pass's session transcript. It is a fresh login shell of yours: `bun`, the agent's command (`claude` or `codex`) and the account or profile the drive uses come from that shell, not from the session. Since that shell does not inherit the session's `JIG_LAUNCH`, a dispatched session's tab carries its launch as `JIG_DISPATCHED_FROM`, which the driver hands to every pass, so a gate command that runs less in dispatched sessions (Jig's own `gates.dispatch_fast`) treats those passes as dispatched; a drive armed outside any dispatched session carries no launch record and keeps the full gates. The script waits for `drives.ts` to list the new drive (`DRIVE_PR_ARM_CONFIRM_SEC`, 45 seconds by default), and opens no tab while a drive already holds the pull request; under `auto`, a drive it does not see in time is started in the background instead, and one the tab did start meets the second on its lock ([the lock or lease refusal](../../protocol/drive-exits.md)). A Windows host opens no tab, since Orca's tab there can run `cmd.exe` or PowerShell and the command is quoted for a POSIX shell. `--mode` overrides the setting for one arm, `--pass-model` the pass model and `--pass-args` the extra pass arguments (both forwarded to `drive.ts`, so the driver log names them), and `--max-rounds`, `--keep-draft`, `--handoff-at`, `--rearm-budget` and `--past-ceiling` pass through to `drive.ts`. A failure answers with the same JSON, `status: failed` and its `reason`. The command is the pass command of the agent tool the session runs in: a Codex session arms Codex's, in a tab where it can open one and otherwise through its managed command tool (`exec_command`, then `write_stdin` with the returned session handle). If the host exposes no managed background tool, print the command and report the limitation. Keep the session alive while the driver runs if the host terminates children on session exit; use a terminal tab for a drive that must outlive it. `--pass-model` works for a registered harness. `--pass-args` remains Claude Code's and is refused for Codex. An OpenCode session arms OpenCode's pass command in the background, never in a tab, whose fresh shell would drop its provider account's pin, directories and key; its model follows the precedence above, and it takes no `--pass-args` words. A session of any other tool, or a human checkpoint the run has no clearance for, gets the command only.
 
 When a takeover checks the existing driver, it reads the doctor verdict and
@@ -1135,60 +1131,10 @@ by you, naming the decision and the option you chose, and leaves the pull
 request's labels as parked. Only **Continue driving** and **Allow one more
 budget** have it re-arm the drive.
 
-### The morning report
-
-After a night of unattended drives, one command says what happened:
-
-```bash
-bun "<skill-dir>/scripts/drives.ts" --report
-```
-
-It covers every pull request this clone's state has news of, and every open
-one your account authored or drove, found through the drive ledger, since
-the last full report (remembered in the state directory only by a report
-with no `--since` that read everything; the last day for a first
-one) or `--since <time>` (a time such as `2026-10-29T06:00Z`, or a span such as `12h`). For
-each it gives the terminal state and what it means for you, the provisional
-decisions first (and whether someone reversed them), the takeovers and
-re-arms, the parked decisions in full, the issues filed and the deferred
-findings not yet filed, with the `file-deferred.ts` command that files them.
-A local process identity matching the ledger's actor and start time that
-has exited overrides its fresh `running` heartbeat. Foreign or uncorrelated
-drivers still use the heartbeat window; their local liveness is not known.
-Where the [dispatcher](../../README.md#the-dispatcher) runs on the machine,
-it then lists what the dispatcher did over the same time, from its tick
-receipts: the sessions it launched, the launches it refused, and the
-notifications it sent (a refusal repeated tick after tick is listed once),
-and, for a repository that turns
-[pull request state labels](../../CONFIGURATION.md#dispatch) on, how many pull
-requests its latest run projected each label for (the labels it wanted,
-not read back after its writes). It also lists the workspaces the
-dispatcher launched into, found by the dispatched mark on their launch
-records rather than by their names and listed by the night the launch was
-recorded, each with the name it carries now, whether its comment still
-carries the mark, and how its launch went when it did not start, so a
-workspace a person renamed is still there. Last come the plugin upgrades
-the machine's timers ran over the same time, from the jobs' receipts: each
-that moved the plugin (`0.114.0 -> 0.115.0`) and each that failed, with the
-agent tool's error ([automatic updates](../../README.md#automatic-updates)).
-`--json` prints the same as data, the dispatcher's part under `dispatch`,
-the label counts under `dispatchLabels`, the workspaces under
-`dispatchedWorkspaces` and the upgrades under `upgrades`.
-
 On a machine whose timers keep the plugin current, a drive's rounds may
 span plugin versions: the driver keeps running the copy it started with,
 which stays in its own versioned directory, and each pass starts with the
 copy installed at that moment.
-
-Where your repository has a pre-merge follow-up step, have its list include
-the pull request's provisional decisions, so the person merging reads each
-one, and whether it stands, before the merge. The morning report lists them
-under `provisional` when run with `--since` set to when the pull request
-opened, and `--json`:
-
-```bash
-bun "<skill-dir>/scripts/drives.ts" --report --since <opened-at> --json
-```
 
 ## The exit states — what you do now
 
@@ -1330,7 +1276,7 @@ Orca failure only warns.
   Each held item's `actor` stamp reuses that same tree key, but it only **records** which tree made a promise — it grants no exclusivity of its own.
 
   A lock or a lease names its holder by the plugin's shared process identity ([`shared/liveness.ts`](../../shared/liveness.ts)): the host id (compared before the host name, so a machine whose host name changed still recognises its own driver), the boot, the process id and its start time. A holder on another machine is never judged by this one's process table; one judged dead here (its pid gone, another process started under it, or the machine restarted since) is recovered at once, and one whose process still answers keeps its lock while it renews its heartbeat. On Windows a process records no start time and the machine no boot id, so a process id that now belongs to another process is not told apart from the holder: the lock is recovered when its heartbeat ages out. Releasing a lock deletes its row, so nothing is left behind. A session lease carries a generation that only grows: a command admitted on one generation is refused when it comes to mutate after another session took the lease over, and a pass whose lease was cleared and taken by a successor is refused its post (`assert-post-allowed.ts`).
-- **The clone's directory** — `~/.local/state/jig/drive-pr/<clone-key>/`, beside the database (`resolveStateDir()` in `<skill-dir>/scripts/lib/state/store.ts`): what is read or appended as a file and queried by nothing — the driver log (`drive-pr-<PR>.log`), the answers a re-arm kept for its pass (`drive-pr-<PR>.answers.json`), a pass notice too long for one variable (`drive-pr-<PR>.notice.md`), the arm output (`drive-arm-<PR>.out`), the last pass's round report (`drive-pr-<PR>.round-report.json`), how the last passes' `finish-round.ts` ended (`drive-pr-<PR>.round-finish.json`), the morning report's memory (`drives-report.json`) and, on Windows, a driver's process registry.
+- **The clone's directory** — `~/.local/state/jig/drive-pr/<clone-key>/`, beside the database (`resolveStateDir()` in `<skill-dir>/scripts/lib/state/store.ts`): what is read or appended as a file and queried by nothing — the driver log (`drive-pr-<PR>.log`), the answers a re-arm kept for its pass (`drive-pr-<PR>.answers.json`), a pass notice too long for one variable (`drive-pr-<PR>.notice.md`), the arm output (`drive-arm-<PR>.out`), the last pass's round report (`drive-pr-<PR>.round-report.json`), how the last passes' `finish-round.ts` ended (`drive-pr-<PR>.round-finish.json`) and, on Windows, a driver's process registry.
 - **`.context/pr-drive-<PR>.md`** — the human-readable handoff: where the drive stands and how to resume.
 - **The drive ledger** — one comment on the pull request, opening with the hidden marker [ledger marker](../../protocol/comment-markers.md), that mirrors the resumable part of the drive state so a drive started in another clone or on another machine picks up where the last one left off: the round and phase, the last counted and verified heads, the Ready mark, every parked item with its decision, every held item with its outcome and pushed commit, the takeovers, the driver's working tree and last heartbeat, and the last twenty lines of the handoff narrative. The driver's `clone` is the clone key and, after an `@`, the first 16 characters of the host's id (a digest of the machine's id), so a reader can tell which host claims the drive and the comment names no machine; a ledger an earlier release wrote, which names its clone another way, still seeds. Nothing that identifies an account is posted: no account hash in the ledger or a takeover claim (the drive state keeps the quota park's account locally, so a re-arm from another clone simply tries, and the usage-limit handling meets the wall again if it is still there), and anything shaped like an email address or an account identifier in the narrative, a parked decision or a held finding's answer is replaced with `<redacted>`. It carries a version and a generation that grows with every write. The driver writes it at every round boundary, park and takeover, through a usage-limit sleep or a mailbox pause (as the wait starts, then every quarter of the shortest lease window any clone applies; a write that does not land is retried within minutes, and a newer takeover claim from another clone ends the wait with `TAKEN_OVER`), and when it stops. A driver stopped by `--stop` cannot write it itself, so `bun "<skill-dir>/scripts/drives.ts" --stop <PR>` marks the ledger stopped once the driver is witnessed gone. After Ctrl-C or another signal stop, run `--stop <PR>` or `--doctor` in that clone: against the driver record a driver marks released as it releases its locks, they do the same. A `--doctor` run asks the forge client who it is once, for the recovery of every record and the diagnosis of every CI hold; a client that names no login (no credential, or one that cannot answer) reads no comment in that run, so the run's only forge call is that question: it prints one line on standard error and nothing on standard output, and exits `4`, leaving every record for a later run. The read-only reader (`drives-read-only.ts`) declines the same way. The read-only mode skips the recovery but still diagnoses CI holds, which read the forge. Each writes only while the ledger still names that driver (its working tree, clone and run) with no newer takeover claim, so a successor's ledger is left as it is. A driver killed outright can leave a detached pass running. Dispatch and doctor reconcile its ledger only when acquisition-bound persistent observations prove the local driver and its observed and registered work gone; missing or uncertain evidence leaves it running and dispatch notifies a person. Recovery reserves the exact PR slot, publishes its termination witness atomically, and releases only its own temporary session leases, including on a retry after an interrupted recovery. A reset keeps the ledger's generation, so the next drive does not seed back what the reset forgot. A drive that starts with no state for the pull request, or with state older than the ledger's generation, seeds its state from it; a ledger version it cannot read stops it with [`INDETERMINATE`](../../protocol/drive-exits.md), naming the version. Only a ledger written by the drive's own login or by an author with verified repository write access is trusted; any other comment carrying the marker is ignored and reported. A ledger too long for one comment loses the held items' outcomes first and the narrative second, never a parked decision. `DRIVE_PR_LEDGER=off` drives without it.
 - **The pull request's state label** — where the repository turns the [pull request state labels](../../CONFIGURATION.md#dispatch) on (`dispatch.labels.enabled`, read from the default branch as the dispatcher reads it, no dispatcher needed), the drive labels its own pull request whenever it writes its ledger: `jig:driving` (under the default prefix) once it arms, before its first round, removing `jig:drive` in the same write, and at its stop the state the exit table it shares with the dispatcher gives (`scripts/lib/status/exit-classes.ts`): `jig:converged` for `CONVERGED` while the head is still the one it verified; `jig:parked` for a park, a stop only you settle (`MAX_ROUNDS`, `REVIEWER_FAILED`, `REVIEW_SKIPPED` among them), your own stop (a mailbox stop, or one through `drives.ts`) and a stop the dispatcher would re-drive (`PR_CONFLICTING`, `WORKTREE_UNCLEAN`, `STALLED`, `PASS_DEADLINE`, `CI_REPAIR_SPENT`, `CI_INFRA_PERSISTED`), which a dispatcher's tick turns into `jig:stale` where one runs; `jig:driving` for a stop the dispatcher re-arms (which a dispatcher's tick turns into `jig:stale`) or a second driver refused; nothing for a pull request no longer open or a drive taken over (the full list is in [terminal states](references/terminal-states.md#exit-codes)). It never writes `jig:stale` or `jig:held`, labels only a ledger it wrote itself, writes in one `gh` call only when the labels disagree, never on a pull request carrying `jig:hold` or `jig:held`, and never creates a label: run `jig dispatch labels --yes` once to create them. A refused write is one `labels:` line on the drive's output and never changes its exit; a dispatcher's next run corrects it where one runs, and otherwise create the missing label or set it by hand. Where the repository also names a `blocked` state (`issue_tracker.states.blocked`), the same write moves each item the pull request links to `blocked` when it labels `jig:parked`, with a comment naming each park's class and reason, and back to the state it left when it labels `jig:driving` again ([configuration reference](../../CONFIGURATION.md#issue_tracker)). The drive never writes `jig:ready`, the merge signal the dispatcher's tick grants from the facts on the head ([readiness label](../../protocol/pr-labels.md#readiness-label)). To have `jig:converged` replaced with `jig:stale`, and `jig:ready` removed, as soon as a commit is pushed, copy [`templates/github/state-labels.yml`](templates/github/state-labels.yml) to `.github/workflows/` and set its `PREFIX`.

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { readPickups } from "../../../dispatch/lib/sources/tracker.ts";
 import type { TrackerConfigError } from "../scripts/lib/tracker/config-error.ts";
 import { TrackerRequestError } from "../scripts/lib/tracker/port.ts";
 import { JiraApiError } from "../scripts/lib/tracker/jira/transport.ts";
@@ -862,38 +861,6 @@ describe("Jira adapter: assignments", () => {
     await expect(t.assignedBy("ENG-1")).rejects.toThrow(
       "Jira omits assignments made at issue creation. To start a pickup, have a trusted person unassign the issue and assign it again.",
     );
-  });
-
-  it("gives the dispatcher a trusted pickup for a member's assignment and none for an app's", async () => {
-    const section = {
-      identity: "factory@example.com",
-      states: ["todo"],
-      followupCommand: null,
-      stalledAfterMs: 1_800_000,
-      stalledScope: "claimed" as const,
-      stalledRelaunch: "finish-once" as const,
-      blockedAfterMs: 1_800_000,
-      driveRoundsFlat: 3,
-      pickupWithinMs: 7_200_000,
-      pickupDeadlineMs: 10_800_000,
-      followupWithinMs: 3_600_000,
-      followupStaleAfterMs: 86_400_000,
-      noticesLingerMs: 3_600_000,
-      noticesBranch: null,
-      renotifyAfterMs: 86_400_000,
-      labels: { enabled: false, prefix: "jig:", onlyLabeled: false },
-      adopt: { enabled: false, authors: null, withinMs: 604_800_000 },
-    };
-    const member = await readPickups(() => jira(assigned(MEMBER)).t, section);
-    expect(member.read.ok).toBe(true);
-    expect(member.wanted.map((w) => [w.key, w.assignedBy])).toEqual([
-      ["ENG-42", "Dana Lee"],
-    ]);
-    expect(member.unplaced).toEqual([]);
-    const app = await readPickups(() => jira(assigned(APP)).t, section);
-    expect(app.wanted).toEqual([]);
-    expect(app.unplaced.map((u) => u.target)).toEqual(["ENG-42"]);
-    expect(app.unplaced[0]?.reason).toContain("Automation for Jira");
   });
 });
 

@@ -26,11 +26,8 @@ The agent's contract is [SKILL.md](SKILL.md).
 /jig:followup <PR number>
 ```
 
-By hand after a merge, or started by the [dispatcher](../../README.md#the-dispatcher)
-when the repository sets `dispatch.followup_command` to `/jig:followup`
-and the machine turns the follow-up stage on. Either way a marker comment
-on the pull request claims the follow-up first, so one run settles each
-merge.
+By hand after a merge. A marker comment on the pull request claims the
+follow-up first (`scripts/marker.ts claim`), so one run settles each merge.
 
 A release that still owes a tag and needs a person gets one tracker item
 per version. Dispatched follow-ups refer to that item and finish once their
@@ -112,6 +109,13 @@ follows the same steps:
 | `settle` | The report, one row per arm, and how the run ends: done, a wait, failed, or a preview |
 | `authority` | What the follow-up may do, as the repository's configuration tightens it |
 | `release` | What the release arm reads: the merge's change notes and whether each still waits for a release, and the changelog skill's status report from a throwaway checkout of the integration branch |
+
+`scripts/marker.ts` honours the follow-up marker: `claim <PR>` posts a
+person's run's marker and exits 3 when an earlier one holds the follow-up,
+`check|done|failed <PR> --comment <id>` re-reads it before an outside act,
+marks it done (setting `followed-up`) or records a failed run
+(`followup-failed`, marker left as it is). Exits: 0 done, 1 the forge could not
+be read or written, 2 usage or an untrusted marker, 3 an earlier marker holds.
 
 ## Authority
 

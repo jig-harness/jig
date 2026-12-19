@@ -2,8 +2,7 @@
  * The closing report, `closing-report/v1`: what a dispatched run concluded,
  * in the words of the agent that did the work, as one JSON record that holds
  * conclusions and never output. `jig dispatch report` stores it; the launch
- * record keeps it whole and the outcome log's `ended` row keeps its fields
- * (`dispatch/lib/closing-report-store.ts`).
+ * record keeps it whole and the outcome log's `ended` row keeps its fields.
  *
  * | Field | Rule |
  * | --- | --- |
@@ -35,7 +34,7 @@ import { redact, redactStrings } from "./redact.ts";
 export const CLOSING_REPORT_SCHEMA = "closing-report/v1";
 
 /** Why a run fell short, from a closed list; `unknown` when nothing else fits. */
-export const REPORT_CAUSES = [
+const REPORT_CAUSES = [
   "needs-person",
   "refused",
   "gates-failed",
@@ -50,35 +49,8 @@ export const REPORT_CAUSES = [
 ] as const;
 export type ReportCause = (typeof REPORT_CAUSES)[number];
 
-/**
- * The causes the steward records for a run that left no report, from what
- * its transcript shows: its own, and `unknown`. What the wrapper or the
- * driver observed (`deadline`, `startup`, `usage-limit`) is theirs to record.
- */
-export const STEWARD_CAUSES = [
-  "needs-person",
-  "refused",
-  "tool-failed",
-  "environment",
-  "scope",
-  "crashed",
-  "unknown",
-] as const satisfies readonly ReportCause[];
-export type StewardCause = (typeof STEWARD_CAUSES)[number];
-
-/** Who wrote a run's report; `none` for a run that ended without one. */
-export const REPORT_WRITERS = [
-  "agent",
-  "driver",
-  "wrapper",
-  "steward",
-  "person",
-  "none",
-] as const;
-export type ReportWriter = (typeof REPORT_WRITERS)[number];
-
 /** Who takes the next step the report suggests. */
-export const NEXT_OWNERS = ["line", "person", "none"] as const;
+const NEXT_OWNERS = ["line", "person", "none"] as const;
 export type NextStepOwner = (typeof NEXT_OWNERS)[number];
 
 /** Whether a pickup delegated its implementation to a subagent or implemented in its own session. */
@@ -92,7 +64,7 @@ export const CONCLUDED_MAX = 600;
 const QUESTION_MAX = 1000;
 export const STEP_MAX = 300;
 const ROLE_MAX = 300;
-export const EVIDENCE_MAX = 10;
+const EVIDENCE_MAX = 10;
 /** The longest one evidence reference may be: a reference, never contents. */
 const REFERENCE_MAX = 300;
 /** The largest report the command reads: its fields at their limits, and a decision at its own. */
@@ -110,7 +82,7 @@ export interface GateFailure {
   check: string;
 }
 
-export function isGateFailure(value: unknown): value is GateFailure {
+function isGateFailure(value: unknown): value is GateFailure {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return false;
   const { base, check } = value as Json;
@@ -119,19 +91,6 @@ export function isGateFailure(value: unknown): value is GateFailure {
     /^[0-9a-f]{40}$/.test(base) &&
     typeof check === "string" &&
     /^[a-zA-Z0-9_][a-zA-Z0-9_./:-]{0,199}$/.test(check)
-  );
-}
-
-export function isPickupDelegation(value: unknown): value is PickupDelegation {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return false;
-  const v = value as Json;
-  if (v.mode === "in-session") return !Object.hasOwn(v, "role");
-  return (
-    v.mode === "delegated" &&
-    typeof v.role === "string" &&
-    v.role.trim() !== "" &&
-    chars(v.role) <= ROLE_MAX
   );
 }
 
@@ -146,7 +105,7 @@ export interface ClosingReport {
    * Only on a tool-failure stop the failing step itself recorded as
    * retry-safe: another unattended attempt on the same head is safe.
    * `true` whenever present; the dispatcher's bounded re-drive of an
-   * exit-1 stop requires it (`dispatch/lib/drive-report-need.ts`).
+   * exit-1 stop requires it.
    */
   retry_safe?: true;
   gate_failure?: GateFailure;
@@ -154,7 +113,7 @@ export interface ClosingReport {
   delegation?: PickupDelegation;
   /**
    * The circuit park whose recorded answer keeps a drive stopped. Only the
-   * driver's report is read for it (`dispatch/lib/log.ts`): pass output can
+   * driver's report is read for it: pass output can
    * print anything, so it is never inferred from output.
    */
   person_stop?: PersonStop;
@@ -183,7 +142,7 @@ const EVIDENCE_FORMS: ReadonlyArray<[string, RegExp]> = [
 ];
 
 /** The forms, as a refusal and a prompt name them. */
-export const EVIDENCE_FORM_NAMES = EVIDENCE_FORMS.map(([name]) => name);
+const EVIDENCE_FORM_NAMES = EVIDENCE_FORMS.map(([name]) => name);
 
 function chars(text: string): number {
   return [...text].length;

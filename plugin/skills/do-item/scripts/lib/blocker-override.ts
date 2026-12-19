@@ -6,11 +6,10 @@
  * whose state is not completed, canceled or duplicate, or one that cannot be
  * read, since an unreadable blocker is not known to be finished. An
  * interactive plain claim (`tracker.ts claim` with `JIG_LAUNCH` unset and
- * without a served or factory claim's options or `--work-batch`) refuses
- * such an item with nothing written (`"why": "blockers"`, the blockers and
- * the consequence statement in its JSON), as a served claim withholds it
- * (`served-claim.ts`). A dispatched claim reads no blockers here: the
- * dispatcher chose the item.
+ * without `--work-batch`) refuses such an item with nothing written
+ * (`"why": "blockers"`, the blockers and the consequence statement in its
+ * JSON). A claim in a session the line started reads no blockers here: the
+ * session's launcher chose the item.
  *
  * A person who knowingly decides to start the work anyway passes
  * `--override-blockers "<reason>"` (`claim-options.ts` refuses it outside an
@@ -293,10 +292,9 @@ export type BlockerGate =
 
 export interface GateInput {
   /**
-   * The claim reads blockers at all: a plain claim (no served or factory
-   * claim's options, not a work-batch member's) in an interactive session
-   * (`JIG_LAUNCH` unset). A dispatched claim leaves blockers to the
-   * dispatcher, as before the gate existed.
+   * The claim reads blockers at all: a plain claim (not a work-batch
+   * member's) in an interactive session (`JIG_LAUNCH` unset). A claim in a
+   * session the line started leaves blockers to its launcher.
    */
   applies: boolean;
   /** `--override-blockers`' reason, when the person gave one. */
@@ -322,8 +320,7 @@ export interface GateInput {
  * returned for the claim to record. A refusal the claim would meet anyway
  * (the item in progress, in `pr_open`, outside `do_item.claim_from`, or
  * someone else's) is returned instead of the blockers', so an overridable
- * refusal is one an override clears. A served or factory claim reads no
- * blockers here: it checks its own.
+ * refusal is one an override clears.
  */
 export async function blockerGate(
   tracker: BlockerTracker,

@@ -1,9 +1,6 @@
 /**
  * `tracker.ts claim`'s options, read from its command line:
  *
- * - `--for <person>`, `--ancestor <epic>` and `--blocking <item>`: a served
- *   claim, made on a person's behalf (`served-claim.ts`);
- * - `--factory-ancestor <epic>`: a factory-inherited claim;
  * - `--override-blockers "<reason>"`: a person's decision to start the item
  *   ahead of its open blockers (`blocker-override.ts`), with the reason it is
  *   recorded under;
@@ -12,8 +9,7 @@
  *
  * The override is a person's, made in an interactive session: it is refused
  * (a usage error, exit 2, nothing read or written) in a session the line
- * started (`JIG_LAUNCH` set), with a served or factory claim's options, and
- * in a work-batch claim.
+ * started (`JIG_LAUNCH` set) and in a work-batch claim.
  */
 import { readFile } from "node:fs/promises";
 import { launchOf } from "../../../../shared/launched-session.ts";
@@ -24,14 +20,7 @@ const displayReason = (value: string) =>
   value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
 
 /** The options a claim takes a value for, written `--flag value` or `--flag=value`. */
-const VALUED = [
-  "--for",
-  "--ancestor",
-  "--blocking",
-  "--factory-ancestor",
-  "--override-blockers",
-  "--override-blockers-file",
-] as const;
+const VALUED = ["--override-blockers", "--override-blockers-file"] as const;
 
 /** Each valued option with its value, as the generic flag check admits it. */
 export const CLAIM_VALUED_OPTION = new RegExp(
@@ -43,10 +32,6 @@ export const CLAIM_VALUED_OPTION = new RegExp(
 export const WORK_BATCH_FLAG = "--work-batch";
 
 export interface ClaimOptions {
-  person?: string | undefined;
-  ancestor?: string | undefined;
-  blocking?: string | undefined;
-  factoryAncestor?: string | undefined;
   /** The person's reason for starting ahead of open blockers. */
   overrideBlockers?: string | undefined;
   /** File holding the person's literal reason, avoiding shell quoting. */
@@ -55,12 +40,10 @@ export interface ClaimOptions {
   workBatch?: boolean;
 }
 
-const needs = (flag: string) =>
+const needs = (flag: "--override-blockers" | "--override-blockers-file") =>
   flag === "--override-blockers"
     ? "--override-blockers requires a reason (write --override-blockers=<reason> for one that begins with --)"
-    : flag === "--override-blockers-file"
-      ? "--override-blockers-file requires a path"
-      : `${flag} requires an identity or issue key`;
+    : "--override-blockers-file requires a path";
 
 /** Join each valued option to its value before generic positional and flag validation. */
 export function normalizeClaimOptions(rest: string[]): void {
@@ -76,15 +59,8 @@ export function normalizeClaimOptions(rest: string[]): void {
       throw new UsageError("duplicate claim option");
 }
 
-const SERVED_MISUSE =
-  "claim accepts one nonempty --for=PERSON, --ancestor=ISSUE and --blocking=ISSUE";
-
 /** What each valued option's misuse is reported as. */
 const MISUSE: Record<(typeof VALUED)[number], string> = {
-  "--for": SERVED_MISUSE,
-  "--ancestor": SERVED_MISUSE,
-  "--blocking": SERVED_MISUSE,
-  "--factory-ancestor": "claim accepts one nonempty --factory-ancestor=ISSUE",
   "--override-blockers": needs("--override-blockers"),
   "--override-blockers-file": needs("--override-blockers-file"),
 };
@@ -120,8 +96,6 @@ export function overrideRefusal(
     return needs("--override-blockers-file");
   if (launchOf(env) !== null)
     return "--override-blockers is a person's decision in an interactive session; a session the line started (JIG_LAUNCH is set) cannot take it";
-  if (options.person !== undefined || options.factoryAncestor !== undefined)
-    return "--override-blockers cannot be combined with a served or factory claim's options";
   if (workBatch)
     return "--override-blockers cannot be taken by a work-batch member's claim";
   return null;
@@ -134,27 +108,10 @@ export function claimOptions(
 ): ClaimOptions {
   const read = (flag: (typeof VALUED)[number]) => optionValue(flags, flag);
   const options: ClaimOptions = {
-    person: read("--for"),
-    ancestor: read("--ancestor"),
-    blocking: read("--blocking"),
-    factoryAncestor: read("--factory-ancestor"),
     overrideBlockers: read("--override-blockers"),
     overrideBlockersFile: read("--override-blockers-file"),
     workBatch: flags.has(WORK_BATCH_FLAG),
   };
-  const served =
-    options.person !== undefined ||
-    options.ancestor !== undefined ||
-    options.blocking !== undefined;
-  if (options.factoryAncestor !== undefined && served)
-    throw new UsageError(
-      "--factory-ancestor cannot be combined with served claim options",
-    );
-  if (
-    (options.ancestor !== undefined || options.blocking !== undefined) &&
-    options.person === undefined
-  )
-    throw new UsageError("--ancestor and --blocking require --for");
   const refused = overrideRefusal(options, options.workBatch === true, env);
   if (refused !== null) throw new UsageError(refused);
   return options;

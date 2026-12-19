@@ -245,7 +245,6 @@ test("the skills are in families, in the order they are used, each saying how it
         "resolve-conflicts",
         "fix-ci",
         "followup",
-        "steward",
       ],
     ],
     ["Review a change", ["change-areas", "review", "github-actions"]],
@@ -267,14 +266,7 @@ test("the skills are in families, in the order they are used, each saying how it
     ],
     [
       "Inspect and analyse",
-      [
-        "audit",
-        "code-stats",
-        "docs",
-        "changelog",
-        "capacity",
-        "programmatic-execution",
-      ],
+      ["audit", "code-stats", "docs", "changelog", "programmatic-execution"],
     ],
   ]);
 });

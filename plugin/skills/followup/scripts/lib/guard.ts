@@ -1,16 +1,16 @@
 /**
  * The check before every act a follow-up takes outside the pull request:
- * `jig dispatch marker check <PR> --comment <marker>` from this plugin, its
- * exit passed on. Any nonzero exit stops the pass: `1` the forge could not be
- * read, `2` the marker is missing or not trusted, `3` an earlier marker holds
- * the follow-up. A preview acts nowhere outside the pull request, so it is
+ * `marker.ts check <PR> --comment <marker>` of this skill, its exit passed
+ * on. Any nonzero exit stops the pass: `1` the forge could not be read, `2`
+ * the marker is missing or not trusted, `3` an earlier marker holds the
+ * follow-up. A preview acts nowhere outside the pull request, so it is
  * refused before anything is asked.
  */
 import { resolve } from "node:path";
-import { run, type RunResult } from "../../../../shared/proc.ts";
+import { run, type RunResult, tsArgv } from "../../../../shared/proc.ts";
 
-/** The plugin's root: the directory holding `jig.ts`, three levels above `scripts/lib`. */
-const PLUGIN = resolve(import.meta.dir, "../../../..");
+/** The skill's marker command, in `scripts/` beside this directory. */
+const MARKER = resolve(import.meta.dir, "../marker.ts");
 
 /** How long the marker check may take before it counts as unreadable. */
 const CHECK_TIMEOUT_SEC = 120;
@@ -20,25 +20,19 @@ export const PREVIEW_EXIT = 4;
 
 export type MarkerRunner = (argv: string[]) => Promise<RunResult>;
 
-/** The command line of the marker check, under the dispatcher's trusted startup. */
+/** The command line of the marker check. */
 export function markerCheckArgv(
   pr: number,
   marker: number,
   repo: string | null,
 ): string[] {
-  return [
-    process.execPath,
-    "--no-env-file",
-    `--config=${resolve(PLUGIN, "dispatch", "bunfig.toml")}`,
-    resolve(PLUGIN, "jig.ts"),
-    "dispatch",
-    "marker",
+  return tsArgv(MARKER, [
     "check",
     String(pr),
     "--comment",
     String(marker),
     ...(repo === null ? [] : ["--repo", repo]),
-  ];
+  ]);
 }
 
 const defaultRunner: MarkerRunner = (argv) =>

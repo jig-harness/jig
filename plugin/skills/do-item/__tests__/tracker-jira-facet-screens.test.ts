@@ -1,10 +1,3 @@
-import { readPickups } from "../../../dispatch/lib/sources/tracker.ts";
-import { facetBound } from "../../../dispatch/lib/sources/tracker-facets.ts";
-import {
-  applyStewardFacet,
-  missingFacets,
-} from "../../../dispatch/lib/steward-facets.ts";
-import type { DispatchSection } from "../../../dispatch/lib/types.ts";
 import { facetPolicy } from "../../work-batch/__tests__/helpers.ts";
 import {
   batchScreenAllowance,
@@ -178,59 +171,6 @@ describe("Jira: a facet field missing from an issue type's screen", () => {
 
   /** Bug's create screen with and without the field: only the edit screen decides. */
   const CREATE_SCREENS = [{ lacking: ["t1"] }, { lacking: [] as string[] }];
-
-  it.each(CREATE_SCREENS)(
-    "reports and offers steward repairs only for editable missing sizes (create lacks $lacking)",
-    async ({ lacking }) => {
-      const { t, calls } = screenPair(...lacking);
-      const rows = (await t.openIssues({ withSomeOf: [["web"]] })).map((i) => ({
-        ...i,
-        assignee: { id: "u", name: "factory" },
-      }));
-      const tracker = {
-        ...t,
-        assignedIssues: async (_: string, states: readonly string[]) =>
-          states.includes("todo") ? rows : [],
-        assignedBy: async () => ({
-          id: "p",
-          name: "maintainer",
-          trusted: true,
-        }),
-        listRelations: async () => [],
-        poolIssue: async () => rows[0] ?? null,
-      };
-      const bound = facetBound(undefined);
-      const read = await readPickups(
-        () => tracker,
-        { identity: "factory", states: ["todo"] } as unknown as DispatchSection,
-        { bound: () => bound },
-      );
-      expect(read.read.facets?.gaps).toEqual([
-        { key: "ENG-2", missing: ["size"] },
-      ]);
-      expect(
-        read.wanted.map((w) => w.queueIssue && missingFacets(w.queueIssue)),
-      ).toEqual([[], ["size"]]);
-      expect(
-        calls
-          .filter((c) => c.route.endsWith("/editmeta"))
-          .map((c) => c.signal === bound.signal),
-      ).toEqual([true, true]);
-      const stale = await applyStewardFacet(
-        tracker,
-        {
-          kind: "facet",
-          target: "ENG-1",
-          facet: "size",
-          value: "small",
-          reason: "small change",
-        },
-        rows,
-      );
-      expect(stale).toEqual({ ok: true, value: "skipped" });
-      expect(writes(calls)).toHaveLength(0);
-    },
-  );
 
   it.each(CREATE_SCREENS)(
     "keeps both unsized issues out of a batch and advises sizing only the editable one (create lacks $lacking)",

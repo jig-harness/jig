@@ -410,7 +410,7 @@ observations without a reliable order before relying on them.
   items. Limit unverified sources to display and notifications
   until a trusted [tracker adapter](../plugin/skills/do-item/scripts/lib/tracker/index.ts)
   can check current facts and enforce the requested operation.
-- **Slack.** Keep [notification delivery](../plugin/chat/webhook.ts)
+- **Slack.** Keep [notification delivery](https://github.com/jig-harness/jig/blob/main/plugin/chat/webhook.ts)
   separate from the [chat bridge](../docs/adr/ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md).
   The bridge opens Socket Mode outbound, verifies workspace, linked login
   and repository rights, then submits one checked request per interaction.

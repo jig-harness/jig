@@ -17,21 +17,12 @@ import {
   FOLLOWUP_OUTCOMES,
   FOLLOWUP_RUNS,
 } from "../../../plugin/shared/records/followup-values.ts";
-import {
-  FORGE_CLAIM_FIELDS,
-  LAUNCH_CLAIM_VALUES,
-} from "../../../plugin/shared/records/forge-claim-values.ts";
+import { FORGE_CLAIM_FIELDS } from "../../../plugin/shared/records/forge-claim-values.ts";
 import {
   NOT_RECORDS,
   RECORD_KINDS,
 } from "../../../plugin/shared/records/registry.ts";
 import { STATIONS } from "../../../plugin/shared/address.ts";
-import {
-  STEWARD_CAUSE_VALUES,
-  STEWARD_COMMON_FIELDS,
-  STEWARD_RECORD_KINDS,
-  STEWARD_RECORD_LIMITS,
-} from "../../../plugin/shared/records/steward-record-values.ts";
 import {
   ADAPTER_FACET_STORES,
   type AdapterStoreCells,
@@ -47,7 +38,6 @@ import { COMMENT_MARKERS } from "../chapters/comment-markers.ts";
 import { DRIVE_EXITS } from "../chapters/drive-exits.ts";
 import { FOLLOWUP_CLAIM_CHAPTER } from "../chapters/followup-claim.ts";
 import { FORGE_CLAIMS_CHAPTER } from "../chapters/forge-claims.ts";
-import { STEWARD_RECORDS_CHAPTER } from "../chapters/steward-records.ts";
 import { TRACKER_FACETS } from "../chapters/tracker-facets.ts";
 import { NEEDS_AND_ANSWERS } from "../chapters/needs-and-answers.ts";
 import { CLASS_ACTS, NEED_ACT_VALUES } from "../../../plugin/shared/acts.ts";
@@ -411,35 +401,26 @@ describe("the follow-up claim and its result", () => {
   });
 });
 
-describe("forge claims: takeover, launch and merge-ready", () => {
+describe("forge claims: takeover and merge-ready", () => {
   // Enumerated from the registry and the tables on their own, not through the chapter.
   const claims = Object.keys(FORGE_CLAIM_FIELDS);
   const kinds = claims.map((name) => RECORD_KINDS.find((k) => k.name === name));
   const fields = Object.entries(FORGE_CLAIM_FIELDS).flatMap(([claim, f]) =>
     Object.keys(f).map((name) => [claim, name]),
   );
-  const closed = Object.entries(LAUNCH_CLAIM_VALUES).flatMap(([field, v]) =>
-    Object.keys(v).map((value) => `${field}.${value}`),
-  );
   const values = FORGE_CLAIMS_CHAPTER.values();
   const of = (kind: string) =>
     values.filter((v) => v.kind === kind).map((v) => [v.claim, v.name]);
 
-  test("renders each claim's kind and markers, every field of each claim and every closed value, and nothing else", () => {
+  test("renders each claim's kind and markers, and every field of each claim, and nothing else", () => {
     expect(kinds.every((k) => k?.medium === "forge")).toBe(true);
     expect(of("record")).toEqual(claims.map((c) => [c, c]));
     expect(of("marker")).toEqual(
       kinds.flatMap((k) => (k?.markers ?? []).map((m) => [k?.name, m])),
     );
     expect(of("field")).toEqual(fields);
-    expect(of("value")).toEqual(
-      closed.map((v) => ["dispatch-launch-claim", v]),
-    );
     expect(values).toHaveLength(
-      ["record", "marker", "field", "value"].reduce(
-        (n, k) => n + of(k).length,
-        0,
-      ),
+      ["record", "marker", "field"].reduce((n, k) => n + of(k).length, 0),
     );
     expect(FORGE_CLAIMS_CHAPTER.excluded).toEqual([]);
   });
@@ -461,9 +442,10 @@ describe("forge claims: takeover, launch and merge-ready", () => {
       });
   });
 
-  test("shows each kind, each field with its claim and each closed value with its field in its own section", () => {
-    const [kindSection, valueSection, fieldSection] =
-      FORGE_CLAIMS_CHAPTER.sections.map((s) => s.render());
+  test("shows each kind, and each field with its claim in its own section", () => {
+    const [kindSection, fieldSection] = FORGE_CLAIMS_CHAPTER.sections.map((s) =>
+      s.render(),
+    );
     const missing = (text: string | undefined, rows: readonly string[]) =>
       rows.filter((r) => !(text ?? "").includes(`\n${r}`));
     expect(
@@ -476,15 +458,6 @@ describe("forge claims: takeover, launch and merge-ready", () => {
       missing(
         fieldSection,
         fields.map(([claim, name]) => `| \`${claim}\` | \`${name}\` |`),
-      ),
-    ).toEqual([]);
-    expect(
-      missing(
-        valueSection,
-        closed.map((v) => {
-          const at = v.lastIndexOf(".");
-          return `| \`${v.slice(0, at)}\` | \`${v.slice(at + 1)}\` |`;
-        }),
       ),
     ).toEqual([]);
   });
@@ -664,106 +637,5 @@ describe("needs and structured answers", () => {
         missing: [],
       });
     });
-  });
-});
-
-describe("steward records", () => {
-  // Enumerated from the registry and the tables on their own, not through the chapter.
-  const kept = RECORD_KINDS.find((k) => k.name === "dispatch-steward-record");
-  const kinds = Object.keys(STEWARD_RECORD_KINDS);
-  const common = Object.keys(STEWARD_COMMON_FIELDS);
-  const own = Object.entries(STEWARD_RECORD_KINDS).flatMap(([kind, k]) =>
-    Object.entries(k.fields as Record<string, { type: string }>).map(
-      ([field, f]) => ({ kind, field, type: f.type }),
-    ),
-  );
-  const causes = Object.keys(STEWARD_CAUSE_VALUES);
-  const limits = Object.entries(STEWARD_RECORD_LIMITS);
-  const values = STEWARD_RECORDS_CHAPTER.values();
-  const of = (kind: string) =>
-    values.filter((v) => v.kind === kind).map((v) => String(v.name));
-
-  test("renders the registry's kind, each record kind, every field, cause and bound, in the tables' order, and nothing else", () => {
-    expect(kept?.medium).toBe("machine");
-    expect(of("registry")).toEqual(["dispatch-steward-record"]);
-    expect(of("record")).toEqual(kinds);
-    expect(of("field")).toEqual([
-      ...common,
-      ...own.map((f) => `${f.kind}.${f.field}`),
-    ]);
-    expect(of("cause")).toEqual(causes);
-    expect(of("limit")).toEqual(limits.map(([name]) => name));
-    expect(values).toHaveLength(
-      1 +
-        kinds.length +
-        common.length +
-        own.length +
-        causes.length +
-        limits.length,
-    );
-    expect(STEWARD_RECORDS_CHAPTER.excluded).toEqual([]);
-  });
-
-  test("identifies each value by its kind and name alone", () => {
-    const identities = values.map((v) => JSON.stringify([v.kind, v.name]));
-    expect(new Set(identities).size).toBe(identities.length);
-  });
-
-  test("carries the registry's meaning and version, each field's kind and type, and each bound's value", () => {
-    expect(values.find((v) => v.kind === "registry")).toMatchObject({
-      meaning: kept?.meaning,
-      version: kept?.version,
-    });
-    for (const f of own)
-      expect(
-        values.find(
-          (v) => v.kind === "field" && v.name === `${f.kind}.${f.field}`,
-        ),
-      ).toMatchObject({ record: f.kind, type: f.type });
-    for (const [name, limit] of limits)
-      expect(
-        values.find((v) => v.kind === "limit" && v.name === name)?.limit,
-      ).toBe(limit.value);
-  });
-
-  test("shows each table's entries in its own section", () => {
-    const [registry, kindSection, fieldSection, causeSection, limitSection] =
-      STEWARD_RECORDS_CHAPTER.sections.map((s) => s.render());
-    const missing = (text: string | undefined, rows: readonly string[]) =>
-      rows.filter((r) => !(text ?? "").includes(`\n${r}`));
-    expect(missing(registry, ["| `dispatch-steward-record` |"])).toEqual([]);
-    expect(
-      missing(
-        kindSection,
-        kinds.map((k) => `| \`${k}\` |`),
-      ),
-    ).toEqual([]);
-    expect(
-      missing(fieldSection, [
-        ...common.map((f) => `| every kind | \`${f}\` |`),
-        ...own.map((f) => `| \`${f.kind}\` | \`${f.field}\` |`),
-      ]),
-    ).toEqual([]);
-    expect(
-      missing(
-        causeSection,
-        causes.map((c) => `| \`${c}\` |`),
-      ),
-    ).toEqual([]);
-    expect(
-      missing(
-        limitSection,
-        limits.map(([name, l]) => `| \`${name}\` | ${l.value} |`),
-      ),
-    ).toEqual([]);
-  });
-
-  test("takes the steward's registry kind, which no other chapter takes", () => {
-    const entry =
-      "plugin/shared/records/registry.ts#RECORD_KINDS.dispatch-steward-record";
-    expect(STEWARD_RECORDS_CHAPTER.takes()).toContain(entry);
-    for (const chapter of CHAPTERS)
-      if (chapter.id !== STEWARD_RECORDS_CHAPTER.id)
-        expect(chapter.takes()).not.toContain(entry);
   });
 });

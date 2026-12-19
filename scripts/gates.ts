@@ -32,7 +32,6 @@ import { checkInstructionPaths } from "./check-instruction-paths.ts";
 import { checkTables } from "./check-md-tables.ts";
 import { checkGlossary } from "./check-glossary-coverage.ts";
 import { checkTracker } from "./check-no-tracker-refs.ts";
-import { checkRetiringBoundary } from "./check-retiring-boundary.ts";
 import { checkTrackerBoundary } from "./check-tracker-boundary.ts";
 import { checkRecordsRegistry } from "./check-records-registry.ts";
 import { checkLicences } from "./check-licences.ts";
@@ -77,8 +76,7 @@ const root = join(import.meta.dir, "..");
  * Suites that need a POSIX system: the Herdr workspace tool's serve a runtime
  * that runs on macOS and Linux; and the Orca workspace tool's reach the clone
  * through `sh`, `test` and `mkdir` on its host and the hook supervisor and
- * process records the Herdr tool shares with it, which read `/proc` or `ps`; and the dispatcher's, whose session runtime
- * is Orca, which runs only on POSIX hosts; and the gates workflow's mirror
+ * process records the Herdr tool shares with it, which read `/proc` or `ps`; and the gates workflow's mirror
  * step's, which runs that step's script under bash as GitHub's Linux runner
  * does; and the procedure replay's, whose checks run in a
  * Linux sandbox and whose grants file is held to its owner and mode. Windows
@@ -88,7 +86,6 @@ const root = join(import.meta.dir, "..");
 export const POSIX_ONLY_SUITES = [
   "tools/herdr/**",
   "tools/orca/**",
-  "plugin/dispatch/**",
   "tools/procedures/**",
   "scripts/gates-mirror.test.ts",
 ];
@@ -244,7 +241,6 @@ export const CHECKS: Stage[] = [
   check("check-glossary-coverage.ts", checkGlossary),
   check("check-no-tracker-refs.ts", checkTracker),
   check("check-tracker-boundary.ts", checkTrackerBoundary),
-  check("check-retiring-boundary.ts", checkRetiringBoundary),
   check("check-records-registry.ts", checkRecordsRegistry),
   check("check-throws.ts", checkThrows),
   check("check-portability.ts", checkPortability),

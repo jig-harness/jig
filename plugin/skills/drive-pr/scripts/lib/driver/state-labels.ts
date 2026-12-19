@@ -2,26 +2,23 @@
  * The drive's own pull request state label, written when the drive itself
  * writes its ledger: `driving` once the arm has published the running
  * ledger (removing the `drive` command label in the same write), and at the
- * stop the stopped ledger records, as the exit table both the drive and the
- * dispatcher read gives it (`../status/exit-classes.ts`): `converged` for
+ * stop the stopped ledger records, as the exit table gives it
+ * (`../status/exit-classes.ts`): `converged` for
  * `CONVERGED` while the pull request's head is still the head the drive
  * verified, `parked` for a park, a stop only a person settles, a person's
- * stop and a stop the dispatcher would re-drive, `driving` for a stop the
- * dispatcher re-arms. A stop on a pull request no longer open, and a drive
+ * stop and a stop that could be re-driven. A stop on a pull request no longer open, and a drive
  * with no ledger (a dry run, `$DRIVE_PR_LEDGER=off`), leave the labels. A
  * ledger write the guards refused (a lost acquisition, a newer takeover
  * claim) is not this drive's, so no label follows it.
  *
- * The state comes from the shared projection (`shared/pr-labels/`), the one
- * the dispatcher's tick projects with, and the setting from `dispatch.labels`
- * on the repository's default branch, as the tick and the label setup read it
- * (`default-branch-labels.ts`), so a repository with no dispatcher turns
- * the labels on the same way. The write is best effort and bounded: every
+ * The state comes from the shared projection (`shared/pr-labels/`) and the
+ * setting from `dispatch.labels` on the repository's default branch
+ * (`default-branch-labels.ts`). The write is best effort and bounded: every
  * `gh` call goes through `ghCall`'s deadline, and the edit is made only when
  * the labels disagree; a refusal is one line on the drive's output and never
  * changes its exit, and a defect is reported with its stack, never thrown. It
  * leaves a pull request carrying `hold` or `held` as it is, and never creates
- * a label: the one-time label setup does (`jig dispatch labels`).
+ * a label: the repository's one-time label setup does.
  *
  * The same write carries the projection's tracker output where the
  * repository names `issue_tracker.states.blocked`: a stop with only parked
@@ -87,7 +84,7 @@ export type DriveMoment =
       parks?: ParkLike[];
     };
 
-/** How the dispatcher will read the ledger this moment writes, as the drive labels it; `null` for a stop with no exit and no person's stop. */
+/** How the ledger this moment writes reads, as the drive labels it; `null` for a stop with no exit and no person's stop. */
 export function ledgerAt(moment: DriveMoment): LedgerReading | null {
   if ("armed" in moment) return { class: "driven" };
   // A stop from outside the drive (`drives.ts --stop`) names no exit; a person's recorded stop still reads as theirs.

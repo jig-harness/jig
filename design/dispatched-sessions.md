@@ -44,7 +44,7 @@ takes the run over. The design builds on the dispatcher (item 33,
 [dark-factory-dispatch.md](dark-factory-dispatch.md)), whose
 [session runtime interface](dark-factory-dispatch.md#the-session-runtime-interface)
 the process runtime implements, and on the
-[steward](../plugin/skills/steward/README.md), which reads a run's
+[steward](https://github.com/jig-harness/jig/blob/main/plugin/skills/steward/README.md), which reads a run's
 transcript when the run left no report. It amends
 [ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md).
 
@@ -84,7 +84,7 @@ token with `<redacted>`, as the drive ledger does.
 
 **One list of causes, each with its writers.** A run's `cause` says why it
 fell short; the outcome log's existing `class` (`OUTCOME_CLASSES` in
-[`plugin/dispatch/lib/log.ts`](../plugin/dispatch/lib/log.ts)) says how it
+[`plugin/dispatch/lib/log.ts`](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/log.ts)) says how it
 ended, read from its exit and result, and both are kept: a run that ended
 `failed` may have fallen short for any of these reasons.
 

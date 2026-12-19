@@ -160,7 +160,7 @@ describe("the recorded release baseline", () => {
 const PLUGIN_FILES: Record<string, string> = {
   ".claude-plugin/marketplace.json": '{"name":"fixture"}',
   ".agents/plugins/marketplace.json": '{"name":"fixture"}',
-  "plugin/dispatch/bunfig.toml": "# no preloads\n",
+  "plugin/gc/bunfig.toml": "# no preloads\n",
   "plugin/skills/one/SKILL.md":
     '---\nname: one\ndescription: Does one thing.\nargument-hint: "<item> [--dry-run]"\n---\n\n# One\n',
   "plugin/skills/one/__tests__/ignored.test.ts": "// test only\n",

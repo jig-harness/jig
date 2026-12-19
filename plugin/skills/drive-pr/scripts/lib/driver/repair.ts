@@ -306,7 +306,6 @@ export async function runRepairPass(
       return { dispatched: false, resumed: false, code: await stop };
     const resolvedDeadlineSec =
       typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
-    const session = prepared?.correlation.sessionId ?? null;
     // The before half of reading a refused sign-in, taken last before the
     // spawn as a review pass takes its own (`review-dispatch.ts`), and the
     // account the pass bills, as it is spawned — attributing a wall to the
@@ -318,7 +317,7 @@ export async function runRepairPass(
     res = await span("pass", { kind: "repair" }, () =>
       runRoundPass(
         passPrepared,
-        { pr, round, session },
+        { round },
         {
           env: prepared?.env ?? env,
           ...(resolvedDeadlineSec > 0

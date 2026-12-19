@@ -371,7 +371,7 @@ The pilot examines continuous integration (CI) and documentation separately.
 | Procedure | Deterministic check | Controls and later verification |
 | --- | --- | --- |
 | CI efficiency | Reconstruct why [test routing](../scripts/area-validation.ts) selects every test for a pull request. Flag a missing test owner as a possible cause. | Exclude deliberate full runs and [held or mirrored jobs](../.github/workflows/gates.yml). Keep global dependencies and path-list fallbacks as explicit negative controls. Reconstruct the historical selection, then run a separately recorded counterfactual of the same changes with the post-intervention routing inputs and compare required coverage. |
-| Documentation drift | Pair claims in the [configuration reference](../plugin/CONFIGURATION.md) with observed behavior for an omitted, supplied or ignored setting at the same revision. | Use a matching [default](../plugin/dispatch/lib/progress-review-config.ts), an [accepted but ignored option](../plugin/dispatch/lib/steward-config.ts) and a synthetic mismatch. Recheck the same setting after a correction. |
+| Documentation drift | Pair claims in the [configuration reference](../plugin/CONFIGURATION.md) with observed behavior for an omitted, supplied or ignored setting at the same revision. | Use a matching [default](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/progress-review-config.ts), an [accepted but ignored option](https://github.com/jig-harness/jig/blob/main/plugin/dispatch/lib/steward-config.ts) and a synthetic mismatch. Recheck the same setting after a correction. |
 
 Compute the routing decision using the historical catalog, dependencies
 and workflow rules. Local Git history can show what a change **would select**.

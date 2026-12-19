@@ -514,16 +514,14 @@ test("on Jig's catalog a change to a file only its own skill uses runs that skil
 });
 
 test("on Jig's catalog a change runs the tests that depend on it outside its areas", () => {
-  const { areas, seedAreas, matrix } = planOf(
-    "plugin/dispatch/lib/station-answers.ts",
-  );
+  const { areas, seedAreas, matrix } = planOf("plugin/gc/receipts.ts");
   const [leg] = testsOf(matrix);
   const paths = leg?.paths?.split(" ") ?? [];
-  expect(paths).toContain("./plugin/dispatch/");
-  expect(paths).toContain("./plugin/gc/__tests__/integration.test.ts");
+  expect(paths).toContain("./plugin/gc/");
+  expect(paths).toContain("./plugin/runtime/__tests__/launcher.test.ts");
   // Nothing already under a listed directory is listed again.
-  expect(paths.filter((p) => p.startsWith("./plugin/dispatch/"))).toEqual([
-    "./plugin/dispatch/",
+  expect(paths.filter((p) => p.startsWith("./plugin/gc/"))).toEqual([
+    "./plugin/gc/",
   ]);
   // A dependent test in the drive-pr suite selects its job, not a leg.
   expect(paths.some((p) => p.startsWith("./plugin/skills/drive-pr/"))).toBe(
@@ -531,15 +529,6 @@ test("on Jig's catalog a change runs the tests that depend on it outside its are
   );
   expect(areas).toContain("drive-pr");
   expect(seedAreas).not.toContain("drive-pr");
-});
-
-test("on Jig's catalog a change to the steward script also runs the dispatcher suite that copies it", () => {
-  // Built in parts: a test that spelled the file's name would depend on it.
-  const script = `plugin/skills/${"steward"}/scripts/${"steward"}.ts`;
-  // The dispatcher's runtime installs a copy of this script and checks its
-  // imports, and that production reference is invisible to the test walk,
-  // so only the catalog's edge selects the dispatcher's tests.
-  expect(ciTestDirs([script], jig)).toContain("plugin/dispatch/");
 });
 
 test("on Jig's catalog an unmatched file, or code no own tests cover, runs every shard and every separate suite", () => {

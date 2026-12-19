@@ -483,7 +483,7 @@ function pagesOf(stdout: string): Outcome<unknown[], "unreadable"> {
  * for a reader that reads a pull request's comments once and shares them
  * between several kinds.
  */
-export function listedFrom(
+function listedFrom(
   kind: ClaimKind,
   comments: readonly unknown[],
   target: ClaimTarget,

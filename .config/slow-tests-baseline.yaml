@@ -19,48 +19,6 @@ files:
   - path: plugin/__tests__/upgrade-doctor.test.ts
     issue: "#3607"
     reason: "Upgrade doctor integration suite takes ~93-126 s in CI."
-  - path: plugin/dispatch/__tests__/board-tick.test.ts
-    issue: "#3606"
-    reason: "Dispatch board-tick suite takes ~90-99 s in CI."
-  - path: plugin/dispatch/__tests__/failed-rearm.test.ts
-    issue: "#3604"
-    reason: "Dispatch failed-rearm integration suite takes ~82-122 s in CI."
-  - path: plugin/dispatch/__tests__/followup-pending-waits.test.ts
-    issue: "#3604"
-    reason: "Dispatch follow-up pending-waits suite takes ~88-140 s in CI."
-  - path: plugin/dispatch/__tests__/followup-routine.test.ts
-    issue: "#3604"
-    reason: "Dispatch follow-up routine suite takes ~110-155 s in CI."
-  - path: plugin/dispatch/__tests__/followup.test.ts
-    issue: "#3604"
-    reason: "Dispatch follow-up suite takes ~83-125 s in CI."
-  - path: plugin/dispatch/__tests__/notices-retire.test.ts
-    issue: "#3604"
-    reason: "Dispatch notices-retire suite takes ~127-187 s in CI."
-  - path: plugin/dispatch/__tests__/notify.test.ts
-    issue: "#3606"
-    reason: "Dispatch notify suite takes ~90-101 s in CI."
-  - path: plugin/dispatch/__tests__/pickup.test.ts
-    issue: "#3604"
-    reason: "Dispatch pickup integration suite takes ~193-199 s in CI."
-  - path: plugin/dispatch/__tests__/redrive-conflict.test.ts
-    issue: "#3604"
-    reason: "Dispatch redrive-conflict suite takes ~164-227 s in CI."
-  - path: plugin/dispatch/__tests__/release-groups.test.ts
-    issue: "#3604"
-    reason: "Dispatch release-groups suite takes ~105-118 s in CI."
-  - path: plugin/dispatch/__tests__/startup.test.ts
-    issue: "#3604"
-    reason: "Dispatch startup suite takes ~98-114 s in CI."
-  - path: plugin/dispatch/__tests__/steward-tick.test.ts
-    issue: "#3604"
-    reason: "Dispatch steward-tick suite takes ~102-150 s in CI."
-  - path: plugin/dispatch/__tests__/tick-line.test.ts
-    issue: "#3604"
-    reason: "Dispatch tick-line suite takes ~84-109 s in CI."
-  - path: plugin/dispatch/__tests__/unclean-tree.test.ts
-    issue: "#3604"
-    reason: "Dispatch unclean-tree suite takes ~108-116 s in CI."
   - path: plugin/gc/__tests__/agent-worktrees.test.ts
     issue: "#3607"
     reason: "GC agent-worktrees suite takes ~88-95 s in CI."

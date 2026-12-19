@@ -1312,7 +1312,7 @@ verification record. Setup must:
    headers on that port or promise per-repository grants. When the front
    preserves its public `Host` header, add that hostname to
    `dashboard.allowed_hosts` as
-   [the dashboard configuration](../plugin/CONFIGURATION.md#dashboard) requires;
+   [the dashboard configuration](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#dashboard) requires;
    alternatively configure the upstream to send an allowed host. Do not
    widen the allowlist beyond the front names in use.
 3. Print the token-free HTTPS address and a QR (quick response) code for

@@ -235,9 +235,3 @@ export function reviewCommentPages(
     );
   };
 }
-
-/** Every comment on `target`, revalidated page by page against what was kept. */
-export const listCommentsKept = commentPages();
-
-/** Every review comment on pull request `target`, revalidated the same way. */
-export const listReviewCommentsKept = reviewCommentPages();

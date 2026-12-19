@@ -59,7 +59,7 @@ Before launching a scout, routine review, high-risk review, or a delegated
 mechanical CI or gate repair, resolve its role for the delegated runtime:
 
 ```bash
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
 ```
 
 Use `scout`, `review_standard`, `review_high_risk`, or `ci_repair`. Use the
@@ -254,9 +254,7 @@ pre-flight.
    `pr_open`. A person resuming their own interrupted `in_progress` pickup
    follows the authorized resume branch in
    [claim-and-delegation.md § Blocker override](references/claim-and-delegation.md#blocker-override)
-   before the command. Otherwise claim (pass `--for <identity>` /
-   `--ancestor <epic>` or `--factory-ancestor <epic>` when the dispatch prompt
-   supplies them):
+   before the command. Otherwise claim:
 
    ```bash
    bun "${CLAUDE_SKILL_DIR}/scripts/tracker.ts" claim "<KEY>"
@@ -440,7 +438,7 @@ named dependencies (`--until-merged` / `--until-closed`), while a batch
 test-lock timeout records `failed`; record `--refused` for start-rule refusals carrying
 `updatedAt`; run all work in the foreground (pushing committed work early
 where allowed) and finish stalled/retried pickups without a second claim; hand
-off `owed` or unarmable `spawn` drives with `done --pr <number>`; and write
+off unarmable `spawn` drives with `done --pr <number>`; and write
 the `closing-report/v1` via `jig dispatch report` last. Its `delegation`
 field is `{"mode":"delegated","role":"<role>"}` when implementation ran in a
 subagent, `{"mode":"in-session"}` when it ran in this session even if scouts or

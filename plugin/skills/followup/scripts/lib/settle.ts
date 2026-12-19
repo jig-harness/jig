@@ -308,8 +308,10 @@ function referencedLines(referenced: readonly ReferencedItem[]): string[] {
 /** How the session ends the run, for each way it was started. */
 function endingLines(s: Settled): string[] {
   const marker = s.marker === null ? "<marker>" : String(s.marker);
-  const markerDone = `jig dispatch marker done ${s.pr} --comment ${marker}`;
-  const markerFailed = `jig dispatch marker failed ${s.pr} --comment ${marker}`;
+  const markerCommand = (verb: "done" | "failed") =>
+    `bun "\${CLAUDE_SKILL_DIR}/scripts/marker.ts" ${verb} ${s.pr} --comment ${marker}`;
+  const markerDone = markerCommand("done");
+  const markerFailed = markerCommand("failed");
   switch (s.ending) {
     case "preview":
       return [

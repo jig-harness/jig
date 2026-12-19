@@ -385,7 +385,7 @@ exit 1
       );
       const result = await runRoundPass(
         prepared,
-        { pr: "999", round: 1, session: null },
+        { round: 1 },
         { env: { ...process.env, [PASS_GUARD_ENV]: "1" }, timeoutSec: 60 },
       );
       expect(result.code).toBe(2);

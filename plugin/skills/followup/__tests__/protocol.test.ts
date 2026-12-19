@@ -171,7 +171,7 @@ describe("settling a run", () => {
     );
     const text = renderSettled(answer.value);
     expect(text).toContain("Nothing is owed.");
-    expect(text).toContain("jig dispatch marker done 7 --comment 42");
+    expect(text).toContain('marker.ts" done 7 --comment 42');
   });
 
   test("escapes backslashes before table delimiters in report evidence", () => {
@@ -217,7 +217,7 @@ describe("settling a run", () => {
     expect(text).toContain(pendingArm(wait.value));
     expect(text).toContain("leave the marker open");
     expect(text).toContain("this marker (42)");
-    expect(text).not.toContain("jig dispatch marker done 7 --comment 42");
+    expect(text).not.toContain('marker.ts" done 7 --comment 42');
     expect(text).not.toContain("record done");
   });
 

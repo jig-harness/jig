@@ -338,7 +338,6 @@ export async function dispatchReviewPass(
     const charged = await chargeReviewPass(context, apiHead, round);
     if (charged !== null) return charged;
     context.passIdentity = resolveAccountIdentity(context.agent);
-    const session = prepared?.correlation.sessionId ?? null;
     // Recalculated immediately before the spawn: the preparation, the mailbox
     // checkpoint and the attempt write all ran after the first calculation.
     const spawnDeadlineSec = passDeadlineUnderCap(
@@ -351,7 +350,7 @@ export async function dispatchReviewPass(
     passRes = await span("pass", { round }, () =>
       runRoundPass(
         passPrepared,
-        { pr: context.pr, round, session },
+        { round },
         {
           env: prepared?.env ?? baseEnv,
           // `0` disables, matching every other deadline knob in this skill; `run()`

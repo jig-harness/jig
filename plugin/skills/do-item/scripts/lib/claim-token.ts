@@ -62,7 +62,6 @@ import { type Clock, systemClock } from "../../../../shared/clock.ts";
 import { launchOf } from "../../../../shared/launched-session.ts";
 import { markerOverride, type BlockerOverride } from "./blocker-override.ts";
 import { claimStillStands, type ClaimResult } from "./claim.ts";
-import { servedClaimStillStands, type ServedClaim } from "./served-claim.ts";
 import {
   type ClaimMarkerFacts,
   type ClaimOutcome,
@@ -174,62 +173,6 @@ async function view(tracker: TokenTracker, key: string): Promise<View> {
       });
   }
   return { markers, outcomes };
-}
-
-/** A tracker marker still holding the item for another session, read without posting a new marker. */
-export async function foreignHoldingClaimMarker(
-  tracker: TokenTracker,
-  key: string,
-  launch: string,
-  noted: boolean,
-): Promise<boolean> {
-  const claims = await view(tracker, key);
-  const session = claimSession();
-  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
-  return claims.markers.some(
-    (marker) =>
-      marker.createdAt >= cutoff &&
-      !released(claims, marker.attempt) &&
-      marker.session !== launch &&
-      (marker.session === "unknown" ? !noted : marker.session !== session),
-  );
-}
-
-/** Whether this pickup launch left a live tracker marker for the claim it is replaying. */
-export async function holdingClaimMarkerForLaunch(
-  tracker: TokenTracker,
-  key: string,
-  launch: string,
-): Promise<boolean> {
-  const claims = await view(tracker, key);
-  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
-  return claims.markers.some(
-    (marker) =>
-      marker.createdAt >= cutoff &&
-      !released(claims, marker.attempt) &&
-      marker.session === launch,
-  );
-}
-
-/**
- * The recorded result of this launch's still-visible marker. A marker alone
- * only proves that a claim was about to be attempted; `claimed` is the
- * post-write evidence that permits a dispatched pickup to reconcile it.
- */
-export async function claimMarkerOutcomeForLaunch(
-  tracker: TokenTracker,
-  key: string,
-  launch: string,
-): Promise<ClaimOutcome | "unrecorded" | null> {
-  const claims = await view(tracker, key);
-  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
-  const marker = claims.markers.find(
-    (candidate) =>
-      candidate.createdAt >= cutoff && candidate.session === launch,
-  );
-  return marker === undefined
-    ? null
-    : (claims.outcomes.get(marker.attempt) ?? "unrecorded");
 }
 
 /** An attempt that recorded it holds nothing. */
@@ -545,15 +488,11 @@ export async function claimWithMarkerFor(
   tracker: Tracker,
   root: string,
   key: string,
-  person: string | undefined,
   override: BlockerOverride | null,
-  assignment: ServedClaim | null,
   body: () => Promise<ClaimResult>,
 ) {
   // The marker names who the item will be assigned to, before it is.
-  const claimant = person
-    ? (await tracker.user(person)).name
-    : (await tracker.viewer()).name;
+  const claimant = (await tracker.viewer()).name;
   return claimWithMarker(
     tracker,
     key,
@@ -565,10 +504,6 @@ export async function claimWithMarkerFor(
     },
     body,
     undefined,
-    async (claimed) =>
-      (await claimStillStands(tracker, key, claimed)) ??
-      (assignment
-        ? await servedClaimStillStands(tracker, key, assignment)
-        : null),
+    (claimed) => claimStillStands(tracker, key, claimed),
   );
 }

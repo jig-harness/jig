@@ -5,9 +5,7 @@
  * remembers the round and start time of the last pass it started, the only
  * round report its closing report reads, and only when the pass wrote it (`closing-report.ts`). A
  * documented pass's prompt also states the deadline of its spawn
- * (`withPassDeadline`), after the wall-clock cap's cut. Under the
- * dispatcher's wrapper (`shared/driver-report.ts`), the driver records each
- * known session id on the launch record, round by round.
+ * (`withPassDeadline`), after the wall-clock cap's cut.
  *
  * A pass is prepared (`prepareRoundPass`) and spawned (`runRoundPass`) in
  * two steps on purpose: the preparation installs the pass-guard shims,
@@ -17,7 +15,6 @@
  * them would be missed.
  */
 import { StringDecoder } from "node:string_decoder";
-import { recordRoundSession } from "../../../../../dispatch/lib/round-sessions.ts";
 import {
   CODEX_NAME,
   CODEX_PROFILE_BASE_URL_ENV,
@@ -28,13 +25,11 @@ import {
   harnessOfProgram,
   type PermissionRequestScanner,
 } from "../../../../../shared/agent-harness/index.ts";
-import { driverReportPath } from "../../../../../shared/driver-report.ts";
 import {
   type InstalledPassGuardShims,
   installPassGuardShims,
 } from "../../../../../shared/drive-pass-shim.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import { launchOf } from "../../../../../shared/launched-session.ts";
 import { currentIso } from "../../../../../shared/time.ts";
 import { runObservedPass } from "../driver-observation.ts";
 import { withPassDeadline } from "../pass-command.ts";
@@ -72,68 +67,6 @@ export async function repairRound(pr: string): Promise<number> {
   return state?.rounds ?? 0;
 }
 
-/** A failed launch-record write is logged without interrupting the pass. */
-function recordSession(
-  launch: string,
-  pr: string,
-  round: number,
-  session: string,
-  startedAt: string,
-): void {
-  try {
-    const refused = recordRoundSession(
-      launch,
-      Number(pr),
-      round,
-      session,
-      undefined,
-      startedAt,
-    );
-    if (refused !== null)
-      console.error(
-        `drive.ts: round ${round}'s pass session was not recorded on launch record ${launch}: ${refused}`,
-      );
-  } catch (error) {
-    swallow(error, "a pass session could not be saved on its launch record");
-    console.error(
-      `drive.ts: round ${round}'s pass session was not recorded on launch record ${launch} (${error instanceof Error ? error.message : String(error)})`,
-    );
-  }
-}
-
-/** A harness that prints its session id (Codex) writes it in its startup header. Inspect a bounded prefix of each stream. */
-const STARTUP_BYTES = 16 * 1024;
-
-function printedSession(harness: AgentHarness, keep: (id: string) => void) {
-  const prefix = { stdout: "", stderr: "" };
-  const remaining = { stdout: STARTUP_BYTES, stderr: STARTUP_BYTES };
-  let found = false;
-  const inspect = (text: string) => {
-    if (found) return;
-    const session = harness.sessionIdIn(text);
-    if (session === null) return;
-    found = true;
-    keep(session);
-  };
-  return {
-    observe(stream: "stdout" | "stderr", bytes: Buffer) {
-      if (found || remaining[stream] === 0) return;
-      const chunk = bytes.subarray(0, remaining[stream]);
-      remaining[stream] -= chunk.length;
-      const text = prefix[stream] + chunk.toString("utf8");
-      const lineEnd = text.lastIndexOf("\n") + 1;
-      prefix[stream] = text.slice(lineEnd);
-      inspect(text.slice(0, lineEnd));
-    },
-    finish() {
-      // An unterminated line can only be accepted after the output ends.
-      for (const stream of ["stdout", "stderr"] as const) {
-        if (remaining[stream] > 0) inspect(prefix[stream]);
-      }
-    },
-  };
-}
-
 // Read a bounded amount of each stream and keep only the classified tool name.
 function permissionObserver(make: () => PermissionRequestScanner) {
   const decoders = {
@@ -168,15 +101,7 @@ export interface RoundPassResult extends RunResult {
   permissionRequest: string | null;
 }
 
-function observePassOutput(
-  harness: AgentHarness | null,
-  options: RunOptions,
-  keep: ((id: string) => void) | null,
-) {
-  const startup =
-    keep !== null && harness?.capabilities.sessionId === "printed"
-      ? printedSession(harness, keep)
-      : null;
+function observePassOutput(harness: AgentHarness | null, options: RunOptions) {
   const identity = (options.env ?? process.env)[PROVIDER_IDENTITY_VARIABLE];
   const wall =
     harness !== null && PROVIDER_IDENTITY.test(identity ?? "")
@@ -192,7 +117,6 @@ function observePassOutput(
     stream,
     bytes,
   ) => {
-    startup?.observe(stream, bytes);
     wall?.observe(stream, bytes);
     transport.observe(stream, bytes);
     permission?.observe(stream, bytes);
@@ -201,7 +125,6 @@ function observePassOutput(
   return {
     options: { onInheritedOutput },
     finish(result: RunResult): RoundPassResult {
-      startup?.finish();
       const request = permission?.finish() ?? null;
       const passEnded = !result.timedOut && !result.spawnFailed;
       const reset = transport.finish(result.code === 0);
@@ -331,24 +254,15 @@ export function cleanupPreparedPass(prepared: PreparedRoundPass): void {
   if (prepared.ok) prepared.installed.cleanup();
 }
 
-/** Stamp a pass's round at spawn and record its id as soon as it is known. */
+/** Stamp a pass's round at spawn. */
 export async function runRoundPass(
   prepared: PreparedRoundPass,
-  { pr, round, session }: { pr: string; round: number; session: string | null },
+  { round }: { round: number },
   options: RunOptions,
 ): Promise<RoundPassResult> {
   if (!prepared.ok) return prepared.result;
-  const launch = driverReportPath() === null ? null : launchOf(process.env);
   let startedAt: string | null = null;
-  const keep = (id: string) => {
-    if (launch !== null && startedAt !== null)
-      recordSession(launch, pr, round, id, startedAt);
-  };
-  const output = observePassOutput(
-    prepared.harness,
-    options,
-    launch === null ? null : keep,
-  );
+  const output = observePassOutput(prepared.harness, options);
   // The prompt states the deadline this spawn runs under, after the cap's cut.
   const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
   let result: RunResult;
@@ -367,7 +281,6 @@ export async function runRoundPass(
         driverRuntime.passRound = round;
         driverRuntime.passStartedAt = startedAt;
         driverRuntime.quotaScanTruncated = [];
-        if (session !== null) keep(session);
         options.onSpawn?.(handle);
       },
     });

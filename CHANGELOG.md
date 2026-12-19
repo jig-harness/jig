@@ -2385,7 +2385,7 @@ Dispatcher shared-account quota reserves, Codex usage reporting, and urgent aler
   directory) is left out and counted in the report; standard error names
   the first five with their cause. It is read-only
   and sends nothing off the machine; its collector is a function another
-  program can import. See [the capacity skill](plugin/skills/capacity/README.md).
+  program can import. See [the capacity skill](https://github.com/jig-harness/jig/blob/main/plugin/skills/capacity/README.md).
 - `/jig:capacity` writes an offline, theme-aware scenario simulator page
   from that report and a plan catalog that ships with each price and term's
   vendor page and the day it was read: it scales development throughput,
@@ -2397,7 +2397,7 @@ Dispatcher shared-account quota reserves, Codex usage reporting, and urgent aler
   `~/.jig/capacity-plans.yaml` replaces or adds plans and names each
   account's plan ([the capacity plan catalog](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
 - An external AI reviewer can have its work counted by writing a
-  [review-usage export](plugin/skills/capacity/references/review-usage-schema.md),
+  [review-usage export](https://github.com/jig-harness/jig/blob/main/plugin/skills/capacity/references/review-usage-schema.md),
   a SQLite file in the `jig-review-usage` schema Jig defines; Jig reads no
   reviewer's own database.
 - The agent-harness interface gains an optional `telemetry` operation: the
@@ -7192,7 +7192,7 @@ be told this tick` and waits for the next run, as the drives already did;
 ### Added
 
 - A pickup's or a follow-up's run that ends without a closing report, and whose end its wrapper cannot explain, now has the end of its transcript copied to `~/.local/state/jig/dispatch/runs/<record>/` (at most 2 MiB, credentials redacted, readable only by you), found by the session id Claude Code was given or the one a Codex pass printed. The dashboard's run line and `jig ask`'s `last.run` name the copy's path. The copy is removed seven days after the steward records the run's cause, and at the latest after `receipts_days`; Jig keeps no copy of a reported run's transcript and never deletes the vendor's files. See [plugin/README.md](plugin/README.md#the-closing-report).
-- The steward's digest lists those runs with an excerpt of each copy (the run's last assistant turns and the tool errors after its last success, as evidence), and the steward submits a new `cause` record for each: a cause from its closed list and a summary of what the run had got to. The next tick writes it onto the run's outcome row as its closing report, `by: steward`, redacted as a pass's report is. It writes no tracker state and starts no pass. See [the steward](plugin/skills/steward/README.md).
+- The steward's digest lists those runs with an excerpt of each copy (the run's last assistant turns and the tool errors after its last success, as evidence), and the steward submits a new `cause` record for each: a cause from its closed list and a summary of what the run had got to. The next tick writes it onto the run's outcome row as its closing report, `by: steward`, redacted as a pass's report is. It writes no tracker state and starts no pass. See [the steward](https://github.com/jig-harness/jig/blob/main/plugin/skills/steward/README.md).
 - When a pass leaves no report, its wrapper records what it saw as the report, `by: wrapper`: a pass that could not start (`startup`, or `usage-limit` on the vendor's notice), one it stopped at its deadline (`deadline`), and every steward pass, with the cause it saw, else `unknown`.
 
 ## [0.257.0] - 2026-11-16

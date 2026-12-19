@@ -26,7 +26,7 @@ Without such a runner, ask as in [Asking the user](../SKILL.md#asking-the-user).
 
 ## Dispatched passes
 
-`jig dispatch` starts this skill as a headless pass for an item assigned to
+`jig dispatch` (which runs from `main`'s release until the hosted hub's cutover) starts this skill as a headless pass for an item assigned to
 the factory identity, or an unassigned one from the repository's ready pool
 (`dispatch.pool`), which Step 4a's claim assigns: `/jig:do-item` followed by
 the line `route: rules`, with nobody at the keyboard and nobody to answer while
@@ -220,11 +220,6 @@ the `jig dispatch report` command for its closing report. In such a pass:
   the tree's edits that belong to the item, push the branch, then go on
   from where the work stands (validation, the pre-PR review, the pull
   request and its drive) and record how it ended.
-- **The process dispatcher starts a pickup's first drive.** When the arm
-  script answers `owed`, record `done --pr <number>` and give the line the
-  next step in the closing report. The dispatcher reads that handoff after
-  the pickup ends and admits the first drive through its own account and
-  launch checks.
 - **A drive the pass cannot arm is handed off, not dropped.** When the arm
   script answers `spawn`, the pass cannot start the drive itself and
   first checks `drives.ts` for one on this pull request. With none, it

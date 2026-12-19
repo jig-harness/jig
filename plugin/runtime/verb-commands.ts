@@ -96,7 +96,7 @@ export function verbCommands(names: readonly string[]) {
   );
   const repository = optional(
     option("--repo", pathValue, {
-      description: message`The repository resource collection registers or removes, and whose missing dispatch labels the dispatcher's install creates. Without it, the current checkout for resource collection, and no labels.`,
+      description: message`The repository resource collection registers or removes. Without it, the current checkout.`,
     }),
   );
   const confirm = option("--yes", {
@@ -112,16 +112,11 @@ export function verbCommands(names: readonly string[]) {
         noUpgrade: option("--no-upgrade", {
           description: message`Opt this machine out of the timers' upgrades: writes upgrade.enabled: false to the user file (~/.jig/jig.yaml).`,
         }),
-        env: multiple(
-          option("--env", string({ metavar: "NAME" }), {
-            description: message`With dispatch named alone, on macOS: write this variable's value from this shell into the dispatcher's launchd jobs; a name only, never NAME=VALUE. Repeat for more. The preview names it and never shows its value.`,
-          }),
-        ),
         confirm,
       }),
       {
         brief: message`Install each component's timer, and the jig command on PATH.`,
-        description: message`Previews, and with --yes writes, each component's scheduled job and the jig command (~/.local/bin/jig), which runs the installed plugin copy, so a plugin update reaches it. Before each job the timer upgrades the plugin, at most once per upgrade.every, unless --no-upgrade or upgrade: off in the user file opts the machine out. Without a component named, it installs resource collection, and the dispatcher only when its machine file (~/.jig/dispatch.yaml) exists.`,
+        description: message`Previews, and with --yes writes, each component's scheduled job and the jig command (~/.local/bin/jig), which runs the installed plugin copy, so a plugin update reaches it. Before each job the timer upgrades the plugin, at most once per upgrade.every, unless --no-upgrade or upgrade: off in the user file opts the machine out. Without a component named, it installs every component.`,
       },
     ),
     command(
@@ -187,7 +182,7 @@ export function verbCommands(names: readonly string[]) {
     ),
     command("run", object({ verb: constant("run"), components }), {
       brief: message`Run what each component's timer runs, now.`,
-      description: message`Runs each component's scheduled command (jig gc --scheduled, jig dispatch --apply) as its timer would. Without a component named, it leaves out the dispatcher when its machine file does not exist.`,
+      description: message`Runs each component's scheduled command (jig gc --scheduled) as its timer would.`,
     }),
   );
 }

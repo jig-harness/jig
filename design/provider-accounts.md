@@ -231,7 +231,7 @@ setting without showing its value.
 | `opencode` | `opencode-go` | `OPENCODE_API_KEY` | none | the provider pin |
 | `opencode` | `openrouter` | `OPENROUTER_API_KEY` | none | the provider pin |
 
-Machine-file [provider profiles](../plugin/CONFIGURATION.md#compatible-provider-profiles)
+Machine-file [provider profiles](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#compatible-provider-profiles)
 extend this table for compatible endpoints. A profile binds a new provider
 name to one protocol, one harness credential variable, and a list of pinned
 hosts. Claude Code uses `anthropic-messages` with the same bearer route as
@@ -280,7 +280,7 @@ definite tool permissions and disable web search in the inline settings,
 and deny the tools that would ask for input (`websearch`, `webfetch`,
 `question`) in the account's global policy file, the layer that outranks a
 repository's or inline configuration's rules.
-The [configuration reference](../plugin/CONFIGURATION.md#provider-accounts)
+The [configuration reference](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#provider-accounts)
 describes the tools available to a pass.
 
 **Where OpenCode keeps its state.** OpenCode reads its configuration,

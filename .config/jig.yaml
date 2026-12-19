@@ -183,7 +183,6 @@ do_item:
       "area:gates": gates
       "area:tools": tools
       "area:website": website
-      "area:dispatch": dispatch
       "area:gc": gc
       "area:tracker": tracker
       "area:audit": audit

@@ -57,9 +57,9 @@
  * configuration; 3 `facts`: the pull request is neither merged nor open, or
  * its base is not the integration branch; 4 `guard` in a preview; 5 `facts`:
  * the forge refused for its rate limit (`RATE-LIMITED until <time>`).
- * `guard` otherwise exits as `jig dispatch marker check` did: 1 the forge
- * could not be read, 2 the marker is missing or not trusted, 3 an earlier
- * marker holds the follow-up. `deploy-run` exits 1 when the forge could not
+ * `guard` otherwise exits as `marker.ts check` does: 1 the forge could not
+ * be read, 2 the marker is missing or not trusted, 3 an earlier marker holds
+ * the follow-up. `deploy-run` exits 1 when the forge could not
  * be read and 5 when it refused for its rate limit. `references` preserves
  * tracker failure exits, including 10 for a missing Linear reference.
  */

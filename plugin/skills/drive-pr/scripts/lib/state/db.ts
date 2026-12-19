@@ -8,8 +8,7 @@
  * (`clone-key.ts`), which is also the name of that clone's state directory
  * beside the database, `<root>/<clone key>/`. That directory keeps what is not
  * a record other code queries: the driver log, the kept answers and the long
- * pass notice (`pass-handoff.ts`), the arm output, the morning report's
- * memory and, on Windows, a driver's process registry. A function that is
+ * pass notice (`pass-handoff.ts`), the arm output and, on Windows, a driver's process registry. A function that is
  * handed a clone's state directory therefore reaches the database beside it
  * and the clone it names, which is what `driveDb` resolves.
  *

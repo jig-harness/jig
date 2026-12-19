@@ -75,12 +75,11 @@ it posted: that claim is this session's, so use that id and post none of
 your own. Run by hand, claim it before any arm acts:
 
 ```bash
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../jig.ts" dispatch marker claim <PR>
+bun "${CLAUDE_SKILL_DIR}/scripts/marker.ts" claim <PR>
 ```
 
 Only exit `0` holds the follow-up (it prints `{"pr": …, "comment": <id>}`);
-on any other exit stop and say so. A preview claims nothing. Where the `jig`
-command is installed, `jig dispatch marker claim <PR>` is the same command.
+on any other exit stop and say so. A preview claims nothing.
 
 ## Step 2: the arms
 
@@ -499,7 +498,7 @@ claim, and stop the pass on any nonzero exit:
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" guard <PR> --comment <marker>
 ```
 
-It exits as `jig dispatch marker check` does (`1` the forge could not be
+It exits as `marker.ts check` does (`1` the forge could not be
 read, `2` the marker is missing or not trusted, `3` an earlier marker holds
 the follow-up) and `4` in a preview, which writes nothing outside.
 
@@ -546,9 +545,9 @@ Then end as `settle` says:
 
 | Ending | When | Run by hand | Started by the dispatcher |
 |---|---|---|---|
-| done | every arm settled | `jig dispatch marker done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names |
+| done | every arm settled | `bun "${CLAUDE_SKILL_DIR}/scripts/marker.ts" done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names |
 | wait | an arm is `pending` | report each pending arm and leave the marker open (it keeps the claim); once the arm can settle, run the follow-up again with the same marker instead of claiming a new one | report each pending arm, then record `waits --until <when to look again> --reason pending --arm "<arm>"` with the `jig dispatch result` command your prompt names (the time at most a day ahead; the arm as `settle` prints it, naming the release tag or the deploy run's link it waits for); the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending past `dispatch.followup_within` unless every release tag it names exists and every deploy run it links to has finished without being cancelled |
-| failed | an arm is `unread`, or an item the merge names is `ambiguous` | `jig dispatch marker failed <PR> --comment <marker>` | record failed |
+| failed | an arm is `unread`, or an item the merge names is `ambiguous` | `bun "${CLAUDE_SKILL_DIR}/scripts/marker.ts" failed <PR> --comment <marker>` | record failed |
 | preview | an open pull request | nothing to mark | nothing to record |
 
 In a run by hand, mark the marker done as soon as the last act succeeds and
@@ -592,13 +591,7 @@ rebuilding it.
 
 Report first the pull request's **provisional decisions**: the calls a
 drive took at the `wide` autonomy level that a person may still reverse
-before the merge. List them from the drive's report,
-`bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drives.ts" --report --since <when the pull request opened> --json`
-(its `provisional` entries for this pull request), each with its thread or
-record and whether it stands or was reversed. The report lists only the
-pull requests the signed-in account authored or wrote a drive ledger on:
-when this one's entry is absent, read its drive ledger comment and its
-provisional replies directly rather than listing none. An entry whose
-status is `unread`, or errors in the report's top-level `unread`, make the
-list incomplete: say which part is unread, and never present it as
-complete.
+before the merge. Read the pull request's drive ledger comment and its
+provisional replies, and list each with its thread or record and whether it
+stands or was reversed. A part that cannot be read makes the list
+incomplete: say which part is unread, and never present it as complete.

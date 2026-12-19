@@ -25,7 +25,7 @@ there: the dispatcher's re-drives and recovery budget
 as a decision the tick carries out on a person's answer
 ([structured-answers.md § Every need framed](structured-answers.md#every-need-framed)),
 the structured answers sent from the dashboard, and the
-[steward](../plugin/skills/steward/README.md).
+[steward](https://github.com/jig-harness/jig/blob/main/plugin/skills/steward/README.md).
 [ADR-0018](../docs/adr/ADR-0018-the-steward-proposes-within-a-remit-the-host-widens.md)
 records the steward's widened remit.
 

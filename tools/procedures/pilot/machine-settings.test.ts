@@ -365,25 +365,17 @@ describe("this repository's own settings", () => {
    * The code the map probes, by the names CI looks for in a test to run it when
    * one of these files changes (scripts/test-reach.ts).
    */
-  const PROBED = [
-    "plugin/dispatch/lib/progress-review-config.ts",
-    "plugin/dispatch/lib/progress-review-tick.ts",
-    "plugin/dispatch/lib/steward-apply.ts",
-    "plugin/dispatch/lib/steward-config.ts",
-  ];
+  const PROBED = ["plugin/gc/config.ts", "plugin/gc/job-spec.ts"];
   /** As long as the longest entry the reference has had. */
-  const LONG = "The pass reads a digest and submits closed records. ".repeat(
+  const LONG = "A receipt is kept while a newer one covers its kinds. ".repeat(
     46,
   );
   /** Entries in the form the reference has, for the defaults the code has. */
   const ENTRIES = {
-    "steward.enabled": `\`false\`; enables the host's [steward](skills/steward/README.md). ${LONG}`,
-    "steward.every":
-      "none; still read as a duration, so a file that sets it keeps loading, and ignored. A pass starts when the backlog holds a member no earlier pass saw",
-    "progress_review.enabled":
-      "`false`; runs the host's progress review on each owned repository",
-    "progress_review.every":
-      "`6h`; how long after the last review the next scheduled one is due: a positive duration such as `90m` or `6h`",
+    receipts: `\`false\`; enable collection of old receipts. ${LONG}`,
+    receipts_days:
+      "30; positive days to retain receipts; each kind's latest receipt is always kept",
+    hour: "4; local hour (0–23) for the daily scheduled run",
   };
   type Name = keyof typeof ENTRIES;
   const NAMES = Object.keys(ENTRIES) as Name[];
@@ -432,21 +424,18 @@ describe("this repository's own settings", () => {
   });
 
   confinedTest(
-    "agree with a reference that states their default, and that one is ignored",
+    "agree with a reference that states their default",
     async () => {
       const before = documented({
-        "progress_review.enabled": "`true`; another text",
-        "steward.every": "`20m`; another text",
+        receipts: "`true`; another text",
+        hour: "20; another text",
       });
       const comparison = await referenceChange(before, documented());
       const snapshot = await frozen("own-settings", comparison, SETTING_MAP);
-      expect(settingsIn(snapshot)).toEqual([
-        "progress_review.enabled",
-        "steward.every",
-      ]);
+      expect(settingsIn(snapshot)).toEqual(["receipts", "hour"]);
       const observed = snapshot.contents.get("setting_behavior");
-      expect(observed).toContain("first tick: no review; 5h later: no review");
-      expect(observed).toContain("first tick: reviewed; 5h later: not-due");
+      expect(observed).toContain("daily job at hour 4");
+      expect(observed).toContain("daily job at hour 22");
       expect(await replay(snapshot, {})).toMatchObject({
         reason: null,
         check: { value: { findings: [] } },
@@ -459,14 +448,12 @@ describe("this repository's own settings", () => {
   confinedTest(
     "contradict a reference that states another default",
     async () => {
-      const wrong = documented({
-        "progress_review.enabled": "`true`; another text",
-      });
+      const wrong = documented({ receipts: "`true`; another text" });
       const comparison = await referenceChange(documented(), wrong);
       const snapshot = await frozen("own-altered", comparison, SETTING_MAP);
       const { check } = await replay(snapshot, uncertain);
       expect(settled(check).findings).toMatchObject([
-        { scope: "progress_review.enabled", cause: "stale-default" },
+        { scope: "receipts", cause: "stale-default" },
       ]);
     },
     TIMEOUT,

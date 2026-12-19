@@ -17,8 +17,7 @@ release: minor
   Releases from `main` still provide the retired dashboard, commands and skill.
   **Consumer action:** advised at machine, instructions. Before upgrading,
   run `jig uninstall hub --machine --yes` as the hub's OS user on the old release.
-  Follow the [ownership migration](../plugin/CONFIGURATION.md#moving-from-owner-leases-to-standalone-ownership).
-  Use `jig dispatch line --json` and `jig dispatch log` for status and logs.
+  Follow the [ownership migration](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md#moving-from-owner-leases-to-standalone-ownership).
   Answer parked drive decisions on the pull request as directed by its ledger.
   **Detect:** `text:jig send`, `text:jig ask`, `text:jig worker`,
   `text:jig hub`, `text:/jig:operator`, `text:jig dispatch dashboard`.

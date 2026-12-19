@@ -124,13 +124,12 @@ describe("a plain claim and the item's open blockers", () => {
 });
 
 describe("a claim that reads no blockers", () => {
-  it("refuses a session that names no valid launch record", async () => {
+  it("claims in a session the line started without reading its blockers", async () => {
     const out = await claim([OPEN], { env: { JIG_LAUNCH: "launch-1" } });
-    expectSpawnExit(out, 3);
+    expectSpawnExit(out, 0);
     const result = JSON.parse(out.stdout);
-    expect(result).toMatchObject({ outcome: "refused", why: "state" });
+    expect(result).toMatchObject({ outcome: "claimed" });
     expect(result.override).toBeUndefined();
-    expect(out.writes).toEqual([]);
   });
 
   it("claims as before for a work-batch member", async () => {
@@ -443,17 +442,6 @@ describe("--override-blockers outside an interactive person's plain claim", () =
     refusedAsUsage(
       await overriding([OPEN], { env: { JIG_LAUNCH: "launch-1" } }),
       "JIG_LAUNCH is set",
-    );
-  });
-
-  it("is refused beside a served or factory claim's options", async () => {
-    refusedAsUsage(
-      await overriding([OPEN], { args: ["--for", "dana"] }),
-      "served or factory claim",
-    );
-    refusedAsUsage(
-      await overriding([OPEN], { args: ["--factory-ancestor", "#1"] }),
-      "served or factory claim",
     );
   });
 
