@@ -1,10 +1,33 @@
 import type { KeyObject } from "node:crypto";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
+import type { Failure, Outcome } from "./outcome.ts";
 
 type Awaitable<T> = T | Promise<T>;
 
 export type HubListener = "host" | "webhooks" | "feed" | "auth";
 export type HubAuthMode = "front" | "hub" | "both";
+
+export type HubStartupFailureCode =
+  | "package-incompatible"
+  | "schema-incompatible"
+  | "recovery-unsafe"
+  | "invalid-configuration"
+  | "listener-bind-failed"
+  | "listener-close-failed"
+  | "internal-defect";
+
+export type HubStartupOutcome = Outcome<
+  RunningHub,
+  Failure<HubStartupFailureCode>
+>;
+export type HubStopOutcome = Outcome<void, Failure<"listener-close-failed">>;
+
+export interface HubDefect {
+  readonly phase: "startup" | "request" | "clock";
+  readonly listener?: HubListener;
+  readonly traceId?: string;
+  readonly cause: unknown;
+}
 
 export interface HubAddress {
   readonly hostname: string;
@@ -194,11 +217,13 @@ export interface HubOptions {
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;
   readonly now?: () => number;
+  /** Receives original errors through the supervisor's private diagnostic channel. */
+  readonly onDefect?: (event: HubDefect) => Awaitable<void>;
 }
 
 export interface RunningHub {
   readonly listeners: Readonly<Record<Exclude<HubListener, "auth">, URL>> & {
     readonly auth?: URL;
   };
-  stop(): Promise<void>;
+  stop(): Promise<HubStopOutcome>;
 }

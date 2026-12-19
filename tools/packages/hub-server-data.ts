@@ -36,6 +36,7 @@ export type RunningScenario = "both" | "front" | "quarantined";
 export type UnsafeScenario =
   | "package-digest"
   | "manifest-digest"
+  | "listener-bind"
   | "schema-version"
   | "recovery-position"
   | "recovery-epoch";
@@ -46,6 +47,7 @@ export type Statistics = {
   readonly dispatches: readonly { listener: HubListener; id: string }[];
   readonly decodes: Readonly<Record<string, number>>;
   readonly nonceRecords: readonly HostNonce[];
+  readonly defects: readonly { traceId?: string; detail: string }[];
 };
 
 export type FixtureMessage =

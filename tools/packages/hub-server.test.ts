@@ -77,7 +77,7 @@ function result(reply: WireReply) {
     kind: string;
     v: number;
     replyTo?: string;
-    meta?: { retryMs?: number };
+    meta?: { retryMs?: number; traceId?: string };
     payload: { code?: string; [name: string]: unknown };
   };
 }
@@ -712,6 +712,12 @@ describe("installed Hub listeners", () => {
     );
     const after = await hub.statistics();
     expect(after.decodes["decode-expect"]).toBeUndefined();
+    expect(after.defects.slice(before.defects.length)).toEqual([
+      {
+        traceId: String(result(failed).payload.traceId),
+        detail: expect.stringContaining("private diagnostic detail"),
+      },
+    ]);
     expect(after.dispatches.slice(before.dispatches.length)).toEqual([
       { listener: "host", id: "handler-defect" },
     ]);
@@ -798,13 +804,17 @@ describe("installed Hub listeners", () => {
     const id = "held-renew-handler";
     const signed = hostMessage(renewPath, renewMessage(id));
     try {
-      await signedRefusal(
+      const expired = await signedRefusal(
         { ...signed.message, deadlineMs: 2_750 },
         504,
         "deadline-passed",
         signed.nonce,
       );
       expect((await hub.cancelled(id)).deadlineAtMs).toBe(CLOCK_MS + 2_000);
+      expect((await hub.statistics()).defects.at(-1)).toEqual({
+        traceId: String(result(expired).meta?.traceId),
+        detail: expect.stringContaining("late fixture defect"),
+      });
       await checkRenewal("renew-after-deadline");
     } finally {
       hub.release();
@@ -958,18 +968,24 @@ test("serves the verified recovery epoch and signs refusals during quarantine", 
 });
 
 test.each([
-  ["package-digest", "package-incompatible"],
-  ["manifest-digest", "package-incompatible"],
-  ["schema-version", "schema-incompatible"],
-  ["recovery-position", "recovery-unsafe"],
-  ["recovery-epoch", "recovery-unsafe"],
+  ["package-digest", "package-incompatible", 0],
+  ["manifest-digest", "package-incompatible", 0],
+  ["schema-version", "schema-incompatible", 0],
+  ["recovery-position", "recovery-unsafe", 0],
+  ["recovery-epoch", "recovery-unsafe", 0],
+  ["listener-bind", "listener-bind-failed", 2],
 ] as const)(
-  "refuses incompatible %s evidence before binding a socket",
-  (scenario, code) => {
+  "returns a structured %s startup failure and leaves no open listener",
+  (scenario, code, bindAttempts) => {
     const run = installation.unsafeStartup(scenario);
     expectSpawnExit(run, 1, `installed Hub on ${scenario} evidence`);
-    expect(run.stdout.toString().trim(), run.stderr.toString()).toBe(
-      JSON.stringify({ code, bindAttempts: 0 }),
-    );
+    const stdout = run.stdout.toString().trim();
+    expect(stdout, run.stderr.toString()).not.toBe("");
+    expect(JSON.parse(stdout)).toEqual({
+      code,
+      reason: expect.any(String),
+      bindAttempts,
+      openListeners: 0,
+    });
   },
 );

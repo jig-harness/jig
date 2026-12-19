@@ -8,6 +8,7 @@ import {
   checkEpoch,
 } from "./auth.ts";
 import { type RequestScope, withinRequestDeadline } from "./deadline.ts";
+import { reportDefect } from "./defect.ts";
 import {
   type createChallengeQuota,
   type createLanes,
@@ -15,14 +16,17 @@ import {
   laneFor,
   REQUEST_DEADLINE_MS,
 } from "./lanes.ts";
-import { RequestRefusal } from "./refusal.ts";
+import type { Outcome } from "./outcome.ts";
+import {
+  type RequestFailure,
+  requestFailure,
+  RequestRefusal,
+} from "./refusal.ts";
 import {
   checkReply,
-  frameRefusal,
-  frameReply,
   type ReplyContext,
   type ReplyCorrelation,
-  type ReplyFrame,
+  replyTraceId,
 } from "./reply.ts";
 import {
   bodyLimit,
@@ -503,6 +507,13 @@ async function runRequest(
         leave();
       }
     },
+    (cause) =>
+      reportDefect(context.onDefect, {
+        phase: "request",
+        listener,
+        traceId: replyTraceId(correlation),
+        cause,
+      }),
   );
 }
 
@@ -510,8 +521,8 @@ export async function dispatch(
   context: DispatchContext,
   listener: HubListener,
   raw: IncomingMessage,
-): Promise<ReplyFrame> {
-  const correlation: ReplyCorrelation = {};
+  correlation: ReplyCorrelation,
+): Promise<Outcome<HubReply, RequestFailure>> {
   if (raw.method) correlation.method = raw.method;
   let headers: Headers | undefined;
   let route: RoutedRequest | undefined;
@@ -527,7 +538,7 @@ export async function dispatch(
       route,
       correlation,
     );
-    return frameReply(context, listener, correlation, reply);
+    return { ok: true, value: reply };
   } catch (error) {
     if (
       listener === "host" &&
@@ -538,6 +549,11 @@ export async function dispatch(
       const nonce = hostSignatureNonce(headers);
       if (nonce !== undefined) correlation.nonce = nonce;
     }
-    return frameRefusal(context, listener, correlation, error);
+    const failure =
+      error instanceof RequestRefusal &&
+      error.failure.code !== "internal-defect"
+        ? error.failure
+        : requestFailure("internal-defect", undefined, error);
+    return { ok: false, failure };
   }
 }

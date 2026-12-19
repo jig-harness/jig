@@ -8,11 +8,20 @@ export interface RequestScope {
   readonly expire: () => void;
 }
 
+function expectedCancellation(error: unknown): boolean {
+  return (
+    (error instanceof RequestRefusal &&
+      error.failure.code !== "internal-defect") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
 export async function withinRequestDeadline<T>(
   socket: Socket,
   now: number,
   timeoutMs: number,
   run: (scope: RequestScope) => Promise<T>,
+  reportLateDefect: (cause: unknown) => void,
 ): Promise<T> {
   const { promise: cancelled, reject } = Promise.withResolvers<never>();
   const controller = new AbortController();
@@ -36,10 +45,16 @@ export async function withinRequestDeadline<T>(
   socket.once("close", disconnected);
   if (socket.destroyed) disconnected();
   try {
-    const result = await Promise.race([
-      run({ deadline: { signal, deadlineAtMs }, check, expire }),
-      cancelled,
-    ]);
+    const work = run({
+      deadline: { signal, deadlineAtMs },
+      check,
+      expire,
+    }).catch((cause) => {
+      if (signal.aborted && !expectedCancellation(cause))
+        reportLateDefect(cause);
+      throw cause;
+    });
+    const result = await Promise.race([work, cancelled]);
     check();
     return result;
   } catch (error) {

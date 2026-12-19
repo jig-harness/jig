@@ -15,7 +15,10 @@ it, the supervisor must measure the installed package independently of the
 approved package digest, supply the digest of the verified release manifest,
 read the database schema version and verify the local and external recovery
 checkpoints and quarantine status. Startup compares that evidence before
-binding any listener. Stop the instance before changing its
+binding any listener. `startHub` returns an [Outcome](../../docs/adr/ADR-0012-failures-as-values.md)
+with a running server in `value` on success or a `failure` with `code` and
+`reason`. A bind failure closes every listener opened during that startup.
+Stop the instance before changing its
 [recovery epoch](../../GLOSSARY.md#recovery-epoch).
 
 Keep the host socket behind an ingress that preserves the signed authority,
@@ -38,7 +41,13 @@ signal and finish promptly on cancellation. Their slots remain occupied
 until they settle, so a timed-out operation cannot silently double the
 work in flight. Under pressure the listener can cancel the oldest incomplete
 upload to accept another request on the same lane. Call `stop()` on the
-returned handle to close the listeners.
+running handle to close the listeners and check its outcome.
+
+Startup validation and request guards use private control-flow errors, which
+their service boundaries convert to failure values. The HTTP adapter turns a
+dispatch failure into a coded reply and signs it on the host listener. Supply
+`onDefect` to receive original exceptions for private operator diagnostics.
+Request diagnostics carry the same trace ID as the coded reply.
 
 ## Independent Hub recovery log
 

@@ -9,7 +9,7 @@ import type {
   HubReply,
   HubRequest,
   HubRequestDeadline,
-  RunningHub,
+  HubStartupOutcome,
 } from "../../packages/hub/src/server/types.ts";
 import {
   BEARER,
@@ -32,12 +32,13 @@ import {
   webhookSignature,
 } from "./hub-server-data.ts";
 
-type StartHub = (options: HubOptions) => Promise<RunningHub>;
+type StartHub = (options: HubOptions) => Promise<HubStartupOutcome>;
 const localhost = { hostname: "127.0.0.1", port: 0 };
 const heldRequests = new Set<() => void>();
 const dispatches: Statistics["dispatches"][number][] = [];
 const decodes: Record<string, number> = {};
 const nonceRecords: Statistics["nonceRecords"][number][] = [];
+const defects: Statistics["defects"][number][] = [];
 const retainedNonces = new Set<string>();
 
 function send(value: FixtureMessage): void {
@@ -123,6 +124,7 @@ const handlers: HubHandlers = {
       const { id } = envelope(request);
       if (id === "held-renew-handler") {
         await holdRequest(request, id);
+        throw new HubFixtureError("late fixture defect");
       }
       return reply(request, "lease.renewed", {
         serverTimeMs: CLOCK_MS,
@@ -239,6 +241,12 @@ function options(
     dashboardOrigin: ORIGIN,
     signingKey,
     now: () => CLOCK_MS,
+    onDefect({ traceId, cause }) {
+      defects.push({
+        ...(traceId === undefined ? {} : { traceId }),
+        detail: String(cause),
+      });
+    },
     handlers,
     lanes: { normal: 2, renew: 1, challenge: 1, retryMs: BUSY_RETRY_MS },
     auth: {
@@ -317,10 +325,15 @@ async function main(): Promise<void> {
 
   const scenario = process.argv[2] as StartupScenario;
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  let bindAttempts = 0;
+  const servers: Server[] = [];
   Server.prototype.listen = new Proxy(Server.prototype.listen, {
     apply(listen, server, args) {
-      bindAttempts += 1;
+      if (scenario === "listener-bind" && servers.length === 1) {
+        const bound = servers[0]?.address();
+        if (bound && typeof bound !== "string")
+          args[0] = { ...args[0], port: bound.port };
+      }
+      servers.push(server);
       server.prependListener("request", (request: IncomingMessage) => {
         const id = request.headers["x-test-held-request"];
         if (typeof id === "string") send({ type: "request", id });
@@ -340,18 +353,22 @@ async function main(): Promise<void> {
     },
   });
 
-  let hub: RunningHub;
-  try {
-    hub = await startHub(
-      options(scenario, packageDigest, hostPublicKey, privateKey),
+  const started = await startHub(
+    options(scenario, packageDigest, hostPublicKey, privateKey),
+  );
+  if (!started.ok) {
+    console.log(
+      JSON.stringify({
+        code: started.failure.code,
+        reason: started.failure.reason,
+        bindAttempts: servers.length,
+        openListeners: servers.filter((server) => server.listening).length,
+      }),
     );
-  } catch (error) {
-    const code = error instanceof Error && "code" in error ? error.code : null;
-    console.log(JSON.stringify({ code, bindAttempts }));
-    console.error(error);
     process.exitCode = 1;
     return;
   }
+  const hub = started.value;
   if (
     scenario !== "both" &&
     scenario !== "front" &&
@@ -367,17 +384,22 @@ async function main(): Promise<void> {
       case "statistics":
         send({
           type: "statistics",
-          statistics: { dispatches, decodes, nonceRecords },
+          statistics: { dispatches, decodes, nonceRecords, defects },
         });
         break;
       case "release":
         releaseRequests();
         break;
-      case "stop":
+      case "stop": {
         releaseRequests();
-        await hub.stop();
+        const stopped = await hub.stop();
+        if (!stopped.ok) {
+          console.error(stopped.failure);
+          process.exitCode = 1;
+        }
         process.disconnect?.();
         break;
+      }
     }
   });
   send({
@@ -388,7 +410,7 @@ async function main(): Promise<void> {
         address.href,
       ]),
     ),
-    bindAttempts,
+    bindAttempts: servers.length,
     hubPublicKey: publicKey
       .export({ format: "der", type: "spki" })
       .toString("base64url"),

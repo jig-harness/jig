@@ -9,19 +9,15 @@ import type {
   HubListener,
   HubOptions,
   HubStartupEvidence,
+  HubStartupFailureCode,
 } from "./types.ts";
 
-type StartupCode =
-  | "package-incompatible"
-  | "schema-incompatible"
-  | "recovery-unsafe"
-  | "invalid-configuration";
-
+/** Startup validation control flow caught by startHub. */
 export class HubStartupError extends Error {
   override name = "HubStartupError";
-  readonly code: StartupCode;
+  readonly code: HubStartupFailureCode;
 
-  constructor(code: StartupCode, message: string) {
+  constructor(code: HubStartupFailureCode, message: string) {
     super(message);
     this.code = code;
   }

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { RequestRefusal } from "./refusal.ts";
+import { reportDefect } from "./defect.ts";
+import { type RequestFailure, RequestRefusal } from "./refusal.ts";
 import type { ListenerRoute } from "./routes.ts";
 import type { createHubReplySigner } from "./signatures.ts";
-import type { HubListener, HubReply } from "./types.ts";
+import type { HubListener, HubOptions, HubReply } from "./types.ts";
 import { object } from "./wire.ts";
 
 type ReplySigner = ReturnType<typeof createHubReplySigner>;
@@ -13,6 +14,7 @@ export interface ReplyContext {
   readonly expectedManifestDigest: string;
   readonly signer: ReplySigner;
   readonly now: () => number;
+  readonly onDefect: HubOptions["onDefect"];
 }
 
 export interface ReplyCorrelation {
@@ -26,6 +28,11 @@ export interface ReplyFrame {
   readonly status: number;
   readonly headers: Headers;
   readonly bytes: Buffer;
+}
+
+export function replyTraceId(correlation: ReplyCorrelation): string {
+  correlation.traceId ??= randomUUID().replaceAll("-", "");
+  return correlation.traceId;
 }
 
 export function checkReply(
@@ -91,17 +98,27 @@ export function frameRefusal(
   context: ReplyContext,
   listener: HubListener,
   correlation: ReplyCorrelation,
-  error: unknown,
+  refused: RequestFailure,
 ): ReplyFrame {
-  const refused =
-    error instanceof RequestRefusal
-      ? error
-      : new RequestRefusal("internal-defect");
-  const traceId = correlation.traceId ?? randomUUID().replaceAll("-", "");
+  const traceId = replyTraceId(correlation);
+  if (refused.cause !== undefined) {
+    reportDefect(context.onDefect, {
+      phase: "request",
+      listener,
+      traceId,
+      cause: refused.cause,
+    });
+  }
   let serverTimeMs: number;
   try {
     serverTimeMs = context.now();
-  } catch {
+  } catch (cause) {
+    reportDefect(context.onDefect, {
+      phase: "clock",
+      listener,
+      traceId,
+      cause,
+    });
     serverTimeMs = Temporal.Now.instant().epochMilliseconds;
   }
   return frameReply(context, listener, correlation, {
@@ -118,7 +135,7 @@ export function frameRefusal(
         reason:
           refused.code === "version-incompatible"
             ? `Reinstall the tested release with manifest digest sha256:${context.expectedManifestDigest}.`
-            : refused.message,
+            : refused.reason,
         ...(refused.code === "internal-defect" ? { traceId } : {}),
       },
       meta: {

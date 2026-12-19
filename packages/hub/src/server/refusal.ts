@@ -1,3 +1,5 @@
+import type { Failure } from "./outcome.ts";
+
 const REFUSALS = {
   "invalid-request": [400, "The request is invalid"],
   "digest-mismatch": [400, "The body does not match Content-Digest"],
@@ -29,17 +31,34 @@ const REFUSALS = {
 
 export type RefusalCode = keyof typeof REFUSALS;
 
+export interface RequestFailure extends Failure<RefusalCode> {
+  readonly status: number;
+  readonly retryMs?: number;
+}
+
+export function requestFailure(
+  code: RefusalCode,
+  retryMs?: number,
+  cause?: unknown,
+): RequestFailure {
+  const [status, reason] = REFUSALS[code];
+  return {
+    code,
+    status,
+    reason,
+    ...(retryMs === undefined ? {} : { retryMs }),
+    ...(cause === undefined ? {} : { cause }),
+  };
+}
+
+/** Private request control flow converted to a failure value at dispatch. */
 export class RequestRefusal extends Error {
   override name = "RequestRefusal";
-  readonly code: RefusalCode;
-  readonly status: number;
-  readonly retryMs: number | undefined;
+  readonly failure: RequestFailure;
 
   constructor(code: RefusalCode, retryMs?: number) {
-    const [status, reason] = REFUSALS[code];
-    super(reason);
-    this.code = code;
-    this.status = status;
-    this.retryMs = retryMs;
+    const failure = requestFailure(code, retryMs);
+    super(failure.reason);
+    this.failure = failure;
   }
 }
