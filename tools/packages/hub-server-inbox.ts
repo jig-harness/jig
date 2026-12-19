@@ -14,12 +14,8 @@ export interface InboxWaits {
   readonly lateMs: number;
 }
 
-/**
- * Most messages follow a request at once, and the slowest follows the
- * server's own 2 s request deadline. The rest is room for a loaded host,
- * where the Hub's process or its message can wait seconds for a turn.
- */
-export const INBOX_WAITS: InboxWaits = { messageMs: 15_000, lateMs: 10_000 };
+/** The slowest message follows the server's own 2 s request deadline. */
+export const INBOX_WAITS: InboxWaits = { messageMs: 5_000, lateMs: 5_000 };
 
 /** `result`, or undefined when it takes longer than `ms`. */
 export async function within<T>(
@@ -27,6 +23,7 @@ export async function within<T>(
   ms: number,
 ): Promise<T | undefined> {
   const { promise: expired, resolve } = Promise.withResolvers<undefined>();
+  // fixed-delay: the deadline of the wait it races
   const timer = setTimeout(() => resolve(undefined), ms);
   try {
     return await Promise.race([result, expired]);

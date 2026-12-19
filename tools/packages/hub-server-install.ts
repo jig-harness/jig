@@ -127,7 +127,14 @@ async function startInstalled(scenario: RunningScenario, config: SpawnConfig) {
       inbox.receive("request", ended, (message) => message.id === id),
     cancelled: (id: string) =>
       inbox.receive("cancelled", ended, (message) => message.id === id),
-    release: () => child.send("release"),
+    /**
+     * Releases the requests held now. Await it: a release still on its way
+     * also releases whatever the next request holds.
+     */
+    async release() {
+      child.send("release");
+      await inbox.receive("released", ended);
+    },
     async statistics() {
       child.send("statistics");
       return (await inbox.receive("statistics", ended)).statistics;

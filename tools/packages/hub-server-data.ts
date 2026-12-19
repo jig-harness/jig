@@ -64,6 +64,7 @@ export type FixtureMessage =
       readonly id: string;
       readonly deadlineAtMs: number;
     }
+  | { readonly type: "released" }
   | { readonly type: "statistics"; readonly statistics: Statistics };
 
 /** A message as the Hub's process sent it, with that process's own clock. */

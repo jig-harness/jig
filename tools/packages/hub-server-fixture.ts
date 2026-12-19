@@ -394,6 +394,7 @@ async function main(): Promise<void> {
         break;
       case "release":
         releaseRequests();
+        send({ type: "released" });
         break;
       case "stop": {
         releaseRequests();
